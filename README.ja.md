@@ -49,9 +49,15 @@ CCCC は、Claude Code、Codex とほか 20 以上のエージェントを、ひ
 | プラットフォーム | コマンド |
 |---|---|
 | macOS / Linux | `curl -fsSL https://dweb-channel.github.io/4c/install.sh \| sh` |
-| Windows（CMD または PowerShell） | `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' \| Invoke-Expression"` |
+| Windows（CMD または PowerShell） | 下のコマンド |
 | Docker | [`docker/`](docker/) で `docker compose up -d` |
 | ソースから | [インストールとアップグレード](#installation-and-upgrades)をご覧ください |
+
+Windows では CMD または PowerShell で実行します：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' | Invoke-Expression"
+```
 
 Linux x86-64（glibc 2.28 以降）、Apple Silicon の macOS 11 以降、Windows x86-64 で動きます。
 

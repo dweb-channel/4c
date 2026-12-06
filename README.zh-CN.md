@@ -49,9 +49,15 @@ CCCC 把 Claude Code、Codex 和另外 20 多种智能体运行成一支持久�
 | 平台 | 命令 |
 |---|---|
 | macOS / Linux | `curl -fsSL https://dweb-channel.github.io/4c/install.sh \| sh` |
-| Windows（CMD 或 PowerShell） | `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' \| Invoke-Expression"` |
+| Windows（CMD 或 PowerShell） | 见下方命令 |
 | Docker | 在 [`docker/`](docker/) 中运行 `docker compose up -d` |
 | 从源码构建 | 见[安装与升级](#installation-and-upgrades) |
+
+Windows，在 CMD 或 PowerShell 中运行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' | Invoke-Expression"
+```
 
 支持 Linux x86-64（glibc 2.28+）、Apple Silicon macOS 11+ 和 Windows x86-64。
 

@@ -4,7 +4,7 @@ The first phase of T968 ships instance-wide style mods. Scripts, extension slots
 
 ## Using a style mod
 
-Install a package directory under `<CCCC_HOME>/web_mods/<id>/`. Each directory needs a matching lowercase `id`, `"api": 1`, and a `style` entry naming a CSS file. The included [Codex mono example](../../examples/web-mods/codex-mono/) uses the current Preview theme and follows the browser's light or dark selection.
+Install a package directory under `<CCCC_HOME>/web_mods/<id>/`. Each directory needs a matching lowercase `id`, `"api": 1`, and a `style` entry naming a CSS file. The included [Codex mono example](https://github.com/dweb-channel/4c/tree/main/examples/web-mods/codex-mono) uses the current Preview theme and follows the browser's light or dark selection.
 
 - `GET /api/v1/web_mods` lists packages, validation errors and the current revision. New packages start disabled.
 - An administrator can `PUT /api/v1/web_mods/<id>/enabled` with `{"enabled":true}` or `{"enabled":false}`. The switch applies to the instance.

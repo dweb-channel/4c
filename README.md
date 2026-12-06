@@ -49,9 +49,15 @@ One install command. No Rust toolchain, database server, message broker or Docke
 | Platform | Command |
 |---|---|
 | macOS / Linux | `curl -fsSL https://dweb-channel.github.io/4c/install.sh \| sh` |
-| Windows (CMD or PowerShell) | `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' \| Invoke-Expression"` |
+| Windows (CMD or PowerShell) | The command below |
 | Docker | `docker compose up -d` in [`docker/`](docker/) |
 | From source | See [Installation and upgrades](#installation-and-upgrades) |
+
+Windows, in CMD or PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod 'https://dweb-channel.github.io/4c/install.ps1' | Invoke-Expression"
+```
 
 Runs on Linux x86-64 (glibc 2.28+), Apple Silicon macOS 11+ and Windows x86-64.
 
