@@ -1,0 +1,2 @@
+# Staged Tauri sidecar binaries are release build artifacts.
+/src-tauri/binaries/

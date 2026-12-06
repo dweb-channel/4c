@@ -1,0 +1,392 @@
+# 4C Desktop Shell
+
+A native Tauri 2 shell around the existing 4C Web UI. The shell does not
+reimplement the UI: it makes sure the daemon is running, then opens a native
+window onto the Web UI served by that daemon. The Web UI assets are embedded
+in the `cccc` binary (`crates/cccc-web`, `rust-embed` over the Vite build in
+`web/dist`).
+
+This is an initial, buildable shell structure, not yet a release-ready
+desktop distribution. The maintainer-supplied signing keys, real icons,
+sidecar packaging, and release workflow listed below are still required
+before publishing installers.
+
+## Architecture
+
+```text
+┌──────────────────────────────┐       http://127.0.0.1:8848
+│ Tauri shell                  │ ─────────────────────────► ┌──────────────┐
+│                              │                            │ cccc daemon  │
+│  cccc-shell-core             │   spawn `cccc --headless`  │ + Web UI     │
+│  - discover cccc binary      │ ─────────────────────────► │ (embedded    │
+│  - probe /api/v1/ready       │      only if down          │  web/dist)   │
+│  - wait until ready          │                            └──────────────┘
+│                              │
+│  src-tauri                   │
+│  - native window             │
+│  - updater + restart prompt  │
+└──────────────────────────────┘
+```
+
+| Path | Contents |
+| --- | --- |
+| `crates/cccc-shell-core/` | Pure Rust daemon lifecycle logic with no GUI dependencies |
+| `src-tauri/` | Tauri 2 application: window, updater, process plugin |
+| `ui/index.html` | Local fallback page shown while the daemon starts or if startup fails |
+| `src-tauri/icons/` | Placeholder icons ported from the prototype |
+
+The shell is a launcher plus window, not a second client. State,
+authentication, and realtime updates remain in the daemon and Web UI.
+
+## Why a separate Cargo workspace?
+
+`apps/desktop/` is a separate Cargo workspace and is listed in the root
+workspace's `exclude` array. That keeps the root workspace independent from
+desktop GUI system libraries:
+
+- Root `cargo build --workspace`, Clippy, tests, and existing CI do not need
+  GTK, WebKitGTK, WebView2, or macOS GUI frameworks.
+- The desktop app has its own `Cargo.lock`, so Tauri dependency updates do
+  not churn the daemon lockfile.
+- `cccc-shell-core` is the desktop workspace's default member, so ordinary
+  desktop-workspace test commands exercise the pure Rust lifecycle logic
+  without building Tauri.
+- Current Tauri 2 releases require Rust 1.92 or newer, while the root
+  workspace pins Rust 1.91. The Tauri package declares Rust 1.92;
+  `cccc-shell-core` remains Rust 1.91-compatible so it can be tested with
+  the root toolchain.
+
+The tradeoff is deliberate duplication: the desktop version must be bumped
+with the root version, and desktop CI must be added separately when the
+maintainer is ready to own GUI runners. See [Proposed CI](#proposed-ci).
+
+## Daemon lifecycle
+
+On startup the shell:
+
+1. Resolves the Web UI port from `CCCC_WEB_PORT`, defaulting to `8848`.
+   Missing, malformed, and zero values fall back to `8848`.
+2. Probes `GET http://127.0.0.1:<port>/api/v1/ready` and verifies the
+   standard success envelope with `"web":"ready"`. An unrelated HTTP
+   service occupying the port is therefore not mistaken for 4C.
+3. If the probe fails, discovers the `cccc` binary and spawns
+   `cccc --headless`, passing the resolved port through `CCCC_WEB_PORT`.
+4. Polls readiness for up to 30 seconds, then navigates the window from the
+   local fallback page to `http://127.0.0.1:<port>/`. By default that is
+   `http://127.0.0.1:8848/`.
+5. If startup fails, leaves the fallback page visible with the error.
+
+Binary discovery order:
+
+1. `$CCCC_BIN`
+2. Bundled sidecar named `cccc` (`cccc.exe` on Windows) next to the shell
+   executable
+3. `~/.local/bin/cccc` (`cccc.exe` on Windows)
+4. `PATH`
+
+An explicit `$CCCC_BIN` is used even if it does not exist, so a
+misconfiguration fails against the configured path instead of silently
+starting a different daemon binary.
+
+**Closing the shell does not kill the daemon.** The spawned daemon is
+detached from the shell's process group and console, and the shell contains
+no exit handler that stops it. Agents keep working after the window closes.
+A future “Quit 4C entirely” action must stop the daemon explicitly.
+
+### Known lifecycle limitations
+
+- The shell currently discovers only the environment/default loopback port.
+  The daemon CLI also honors a saved Web Access host/port setting, which
+  takes precedence over `CCCC_WEB_PORT`. If a user saved a non-default port
+  or a non-loopback host, the shell may probe the wrong address. Discovering
+  the live daemon binding or saved setting is follow-up work.
+- The readiness endpoint does not expose the daemon version. See
+  [Post-update daemon handshake](#post-update-daemon-handshake-todo).
+- There is no single-instance handling yet; launching the shell twice opens
+  two windows onto the same daemon.
+- Tray icon, Waiting-count badge, native notifications, deep links, and
+  package-manager distribution are not implemented yet.
+
+## Development
+
+### Pure Rust core
+
+These commands run headlessly and with the root Rust 1.91 toolchain:
+
+```bash
+cd apps/desktop
+cargo test -p cccc-shell-core --locked
+cargo fmt --all --check
+cargo clippy -p cccc-shell-core --all-targets --locked -- -D warnings
+```
+
+### Tauri application
+
+The GUI package requires Rust 1.92 or newer. The repository root
+`rust-toolchain.toml` also applies under `apps/desktop/`, so use a newer
+installed toolchain explicitly until the maintainer chooses a desktop
+toolchain pin:
+
+```bash
+cd apps/desktop
+RUSTUP_TOOLCHAIN=stable cargo check -p cccc-desktop --locked
+```
+
+Install the Tauri CLI once if you want `cargo tauri dev` / `cargo tauri
+build`:
+
+```bash
+cargo install tauri-cli --version '^2' --locked
+cd apps/desktop
+RUSTUP_TOOLCHAIN=stable cargo tauri dev
+```
+
+During development the shell finds `cccc` through `$CCCC_BIN`, a sidecar
+next to the shell executable, `~/.local/bin/cccc`, or `PATH`. Set
+`CCCC_BIN=/path/to/cccc` to test a specific daemon build.
+
+### Per-OS build prerequisites
+
+- **Linux:** Rust 1.92+, a C toolchain, GTK 3 and WebKitGTK 4.1 development
+  packages, and librsvg. On Debian/Ubuntu:
+
+  ```bash
+  sudo apt install build-essential libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
+  ```
+
+  AppImage bundling may also require `patchelf` and the usual Tauri Linux
+  bundling tools for the target distribution.
+
+- **macOS:** Rust 1.92+, Xcode Command Line Tools, and the Rust target for
+  the architecture being built (`aarch64-apple-darwin` and/or
+  `x86_64-apple-darwin`).
+
+- **Windows:** Rust 1.92+ with the MSVC target, Microsoft C++ Build Tools
+  with the desktop C++ workload, and the Microsoft Edge WebView2 runtime.
+
+## Bundling the `cccc` sidecar
+
+Release builds should ship one versioned bundle: the shell installer
+contains the matching `cccc` daemon as a Tauri sidecar, and an update
+replaces both together. Separate shell and daemon update channels would let
+the two drift across protocol changes.
+
+`bundle.externalBin` is intentionally empty in the checked-in
+`tauri.conf.json`, so development builds do not fail when no sidecar binary
+has been staged. A release build must stage the daemon with Tauri's
+target-triple suffix and enable `externalBin` for that build:
+
+```bash
+cd apps/desktop
+mkdir -p src-tauri/binaries
+cp /path/to/cccc src-tauri/binaries/cccc-aarch64-apple-darwin
+RUSTUP_TOOLCHAIN=stable cargo tauri build \
+  --config '{"bundle":{"externalBin":["binaries/cccc"]}}'
+```
+
+Use the actual target triple for the build, for example
+`cccc-x86_64-unknown-linux-gnu`, `cccc-x86_64-apple-darwin`, or
+`cccc-x86_64-pc-windows-msvc.exe` on Windows. Tauri installs the sidecar as
+`cccc` (`cccc.exe` on Windows) next to the shell executable, which is where
+`cccc-shell-core` looks after `$CCCC_BIN`.
+
+Staged sidecar binaries are build artifacts and must not be committed;
+`apps/desktop/.gitignore` ignores `src-tauri/binaries/`.
+
+## Auto-update
+
+The updater is wired through `tauri-plugin-updater`, with
+`tauri-plugin-process` registered for the future Web UI restart action. No
+JavaScript capability is granted yet; update checks and the restart prompt
+are driven from Rust.
+
+- **Endpoint:**
+  `https://github.com/dweb-channel/4c/releases/latest/download/latest.json`
+- **Check cadence:** on startup, then every 6 hours.
+- **UX:** silent download and install in the background. After installation,
+  the shell emits `cccc://update-ready` and shows a restart prompt. If the
+  user declines, the installed update applies on the next shell restart and
+  the same version is not downloaded again in that process.
+- **Windows:** the Tauri updater launches the passive installer and exits
+  the shell, so the in-window restart prompt may not be shown there.
+- **Updater artifacts:** `bundle.createUpdaterArtifacts` is `true`.
+- **Public key:** `plugins.updater.pubkey` in `tauri.conf.json` is the
+  clearly marked placeholder
+  `PLACEHOLDER_REPLACE_WITH_MINISIGN_PUBLIC_KEY`. Updates cannot verify
+  until the maintainer replaces it with the real minisign public key.
+
+### Updater signing custody
+
+Tauri updater artifacts are minisign-signed. The maintainer must generate
+the keypair, for example with:
+
+```bash
+cargo tauri signer generate
+```
+
+Then:
+
+1. Put the public key in `src-tauri/tauri.conf.json` under
+   `plugins.updater.pubkey`.
+2. Store the private key and its password in CI secrets
+   (`TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`).
+3. Keep an offline backup under maintainer custody.
+
+Losing the private key means existing installs can never verify another
+auto-update. Rotating it requires shipping an intermediate release signed
+with the old key that contains the new public key; plan custody before the
+first public desktop release.
+
+Updater signing is separate from operating-system code signing:
+
+- macOS still needs an Apple Developer ID certificate and notarization, or
+  first install hits Gatekeeper warnings.
+- Windows still needs Authenticode signing, or first install hits
+  SmartScreen warnings.
+- Linux package repositories, if added later, have their own signing keys.
+
+Verified updates do not remove first-install OS trust prompts.
+
+## Post-update daemon handshake TODO
+
+This is not solved yet and must be designed before release.
+
+After an update, the new shell probes the Web UI. If the old daemon is still
+running, the shell currently opens that old daemon's Web UI even though the
+bundle now contains a newer sidecar. The unauthenticated readiness endpoint
+does not report a version, and the shell has no authenticated Web session
+with which to call the version-reporting ping endpoint.
+
+The maintainer needs to choose and implement a handshake, for example:
+
+- expose a deliberately public daemon version/build identity on the
+  readiness endpoint, accepting the information-disclosure tradeoff;
+- read and verify the daemon runtime identity from `CCCC_HOME`; or
+- compare the bundled sidecar version with a daemon identity obtained
+  through an authenticated local channel.
+
+The handshake also needs controlled restart semantics: restarting the
+daemon may interrupt agents, so the shell should not silently kill it just
+because the shell updated. On Windows there is an additional packaging
+risk: a running sidecar `cccc.exe` may lock the file the passive updater
+installer needs to replace. Release testing must cover updating while the
+daemon is running on every OS.
+
+## Versioning
+
+Ship one versioned bundle. The shell, sidecar daemon, installer, and
+updater metadata all carry the same product version.
+
+The version currently appears in three places and must be bumped together:
+
+- root `Cargo.toml` → `workspace.package.version`
+- `apps/desktop/Cargo.toml` → `workspace.package.version`
+- `apps/desktop/src-tauri/tauri.conf.json` → `version`
+
+All three are `0.4.65` in this change. A release-script or contract-test
+check should be added with the release workflow so the three cannot drift.
+
+The root README is intentionally not modified here. The shell is not yet
+downloadable or signed, so this file is the entry point until the release
+workflow exists; user-facing install instructions belong in the root README
+only once there is a real installer to link to.
+
+## Release workflow outline
+
+No release workflow is added in this change. The proposed workflow, to be
+owned by the maintainer with the signing secrets, is:
+
+1. Trigger on the same version tag as the standalone `cccc` release, or on
+   a maintainer-approved desktop release tag that maps to the same product
+   version.
+2. Build the Web UI and `cccc` sidecar from the tagged commit for each
+   target: macOS Apple Silicon, macOS Intel if supported, Windows x64, and
+   Linux x64.
+3. Stage each sidecar under `apps/desktop/src-tauri/binaries/` with its
+   target-triple suffix.
+4. Build and bundle the shell with `tauri-apps/tauri-action`, passing the
+   `externalBin` config override shown above.
+5. Sign updater artifacts with the minisign CI secrets; sign and notarize
+   macOS bundles; Authenticode-sign Windows installers.
+6. Upload installers, updater artifacts, `latest.json`, and checksums to a
+   draft GitHub Release. Coordinate asset names with the existing
+   standalone-archive release so neither workflow overwrites the other.
+7. Install the previous desktop version, leave its daemon running, and
+   verify the update path on each OS before publishing the draft.
+8. Publish the release. The updater endpoint resolves through GitHub's
+   `releases/latest/download/latest.json`, so `latest.json` must be present
+   on the published latest release.
+
+## Proposed CI
+
+No CI is added in this change, to avoid introducing a red job before the
+maintainer chooses runners, GUI dependencies, and required-check policy.
+The proposed path-filtered desktop workflow is:
+
+| Job | Runner | Checks |
+| --- | --- | --- |
+| `desktop-core` | Linux, macOS, Windows | Rust 1.91; `cargo fmt --all --check`; Clippy and tests for `cccc-shell-core` |
+| `desktop-gui` | Linux with GTK/WebKitGTK, macOS, Windows | Rust 1.92+; `cargo check -p cccc-desktop --locked`; Clippy for `cccc-desktop` |
+| `desktop-bundle` | Same GUI matrix, nightly or manual first | Stage a sidecar, run `cargo tauri build`, verify the installed sidecar sits next to the shell |
+
+Start `desktop-gui` and `desktop-bundle` as non-required jobs, fix platform
+flakiness, then promote the stable subset to required checks. The existing
+root CI remains unchanged and does not need GUI libraries.
+
+## Icons
+
+The PNG and ICO files under `src-tauri/icons/` are placeholders ported from
+the prototype. There is no `icon.icns` yet, and it is intentionally not
+referenced in `tauri.conf.json` until a real file exists. Before release,
+generate the full icon set from the real 4C logo, including `.icns` for
+macOS and the final `.ico` for Windows, and add `icons/icon.icns` back to
+the bundle icon list.
+
+## Security notes for release review
+
+- `app.security.csp` is currently `null`, inherited from the prototype,
+  because the window's real content is the daemon Web UI served from
+  loopback. The local fallback page is static. Revisit CSP and Tauri
+  capabilities before release, especially before granting the Web UI any
+  Tauri JavaScript commands.
+- The updater endpoint is HTTPS on GitHub Releases and artifacts must
+  verify against the minisign public key before installation.
+- The shell probes only loopback. It does not expose the daemon on a new
+  network interface.
+
+## Mobile reuse path
+
+Tauri 2 can target iOS and Android from the same Rust application shell, but
+the mobile product should be an approval surface, not a full desktop
+client: Waiting queue, one-tap approve/reply, and task status, connected to
+the home daemon through the existing Connect/Tunnel/Tailscale path with QR
+pairing and APNs/FCM push.
+
+The shared piece to extract first is a future `cccc-client-core` crate:
+daemon API client, event subscription, and Waiting-queue state model. That
+crate would serve desktop tray/notifications and mobile alike.
+`cccc-shell-core` is intentionally narrower: desktop daemon discovery,
+readiness probing, and process startup do not map directly to a phone,
+where the daemon runs elsewhere.
+
+## Maintainer must supply
+
+Before a public desktop release, the maintainer must provide or decide:
+
+1. Minisign updater keypair, public key in `tauri.conf.json`, private key
+   and password in CI secrets, and offline backup/custody policy.
+2. Apple Developer ID signing and notarization credentials.
+3. Windows Authenticode signing credentials.
+4. Real application icons, including `icon.icns`.
+5. Release workflow using `tauri-action` or equivalent, including sidecar
+   staging, `latest.json` publication, and coordination with the existing
+   standalone release assets.
+6. Desktop CI runners and required-check policy.
+7. Post-update daemon version handshake and controlled daemon restart
+   semantics, tested while the old daemon is running.
+8. Saved Web Access host/port discovery, or an explicit product decision
+   that the desktop shell supports only the default/environment loopback
+   binding.
+9. Final bundle identifier, product name, installer formats, and supported
+   OS/architecture matrix.
