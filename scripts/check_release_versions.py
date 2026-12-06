@@ -139,13 +139,18 @@ def _validate_workspace_parity(root: Path, rust_version: str) -> None:
 
 
 def _validate_desktop_version(root: Path, rust_version: str) -> None:
-    """The desktop shell ships as one versioned bundle with the daemon.
+    _validate_shell_version(root, rust_version, "desktop")
+    _validate_shell_version(root, rust_version, "mobile")
 
-    Its version is duplicated in the desktop workspace manifest and in
+
+def _validate_shell_version(root: Path, rust_version: str, shell: str) -> None:
+    """Each shell ships as one versioned bundle with the daemon.
+
+    Its version is duplicated in the shell workspace manifest and in
     tauri.conf.json (the updater compares against the latter), outside
     the root workspace, so workspace parity alone cannot see drift.
     """
-    desktop_manifest = root / "apps" / "desktop" / "Cargo.toml"
+    desktop_manifest = root / "apps" / shell / "Cargo.toml"
     if desktop_manifest.is_file():
         with desktop_manifest.open("rb") as handle:
             manifest = tomllib.load(handle)
@@ -154,17 +159,16 @@ def _validate_desktop_version(root: Path, rust_version: str) -> None:
         )
         if str(version).strip() != rust_version:
             raise ValueError(
-                "CCCC desktop version mismatch in apps/desktop/Cargo.toml: "
+                f"CCCC shell version mismatch in apps/{shell}/Cargo.toml: "
                 f"found {version!r}, expected {rust_version!r}"
             )
-    tauri_config = root / "apps" / "desktop" / "src-tauri" / "tauri.conf.json"
+    tauri_config = root / "apps" / shell / "src-tauri" / "tauri.conf.json"
     if tauri_config.is_file():
         config = json.loads(tauri_config.read_text(encoding="utf-8"))
         version = config.get("version", "") if isinstance(config, dict) else ""
         if str(version).strip() != rust_version:
             raise ValueError(
-                "CCCC desktop version mismatch in "
-                "apps/desktop/src-tauri/tauri.conf.json: "
+                f"CCCC shell version mismatch in apps/{shell}/src-tauri/tauri.conf.json: "
                 f"found {version!r}, expected {rust_version!r}"
             )
 

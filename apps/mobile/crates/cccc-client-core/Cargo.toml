@@ -1,0 +1,18 @@
+[package]
+name = "cccc-client-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.91"
+description = "Daemon client logic for the 4C mobile approval shell"
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "cccc_client_core"
+
+[dependencies]
+serde_json.workspace = true
