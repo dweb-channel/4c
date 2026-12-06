@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/cccc-client-core", "src-tauri"]
+default-members = ["crates/cccc-client-core"]
+
+[workspace.package]
+version = "0.4.65"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/dweb-channel/4c"
+# The Tauri application requires Rust 1.92 or newer. cccc-client-core
+# overrides this back to 1.91 so its tests run with the root toolchain.
+rust-version = "1.92"
+
+[workspace.dependencies]
+serde_json = "1"
+tauri = "2.13"
+tauri-build = "2.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+disallowed_methods = "allow"
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.test]
+debug = 0
+incremental = true

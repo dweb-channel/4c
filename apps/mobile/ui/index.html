@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>4C</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  h1 { font-size: 20px; }
+  textarea, input { width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px; }
+  button { padding: 10px 14px; margin: 4px 4px 4px 0; }
+  .item { border: 1px solid #8884; border-radius: 12px; padding: 12px; margin: 12px 0; }
+  .meta { opacity: .65; font-size: 13px; }
+  .error { color: #c00; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>4C — Waiting for you</h1>
+<section id="pairing">
+  <p>Paste the pairing code from your desktop (QR scanning lands with the
+  camera plugin; the payload format is identical).</p>
+  <textarea id="payload" rows="3" placeholder="cccc://pair?v=1&amp;endpoint=…&amp;token=…"></textarea>
+  <button id="pair">Pair</button>
+</section>
+<section id="queue" hidden>
+  <p class="meta" id="endpoint"></p>
+  <button id="refresh">Refresh</button>
+  <div id="items"></div>
+</section>
+<p class="error" id="error"></p>
+<script>
+const invoke = window.__TAURI__.core.invoke;
+const $ = (id) => document.getElementById(id);
+const showError = (e) => { $("error").textContent = String(e); };
+
+$("pair").onclick = async () => {
+  try {
+    const display = await invoke("pair", { payload: $("payload").value });
+    $("payload").value = "";
+    $("pairing").hidden = true;
+    $("queue").hidden = false;
+    $("endpoint").textContent = (display.name ? display.name + " · " : "") + display.endpoint;
+    await refresh();
+  } catch (e) { showError(e); }
+};
+$("refresh").onclick = () => refresh().catch(showError);
+
+async function refresh() {
+  $("error").textContent = "";
+  const data = await invoke("waiting");
+  const root = $("items");
+  root.replaceChildren();
+  let total = 0;
+  for (const group of data.groups) {
+    if (group.pending === null) {
+      root.append(note(`Group ${group.group_id}: state unknown`));
+      continue;
+    }
+    for (const item of group.items) { total += 1; root.append(render(item)); }
+  }
+  if (total === 0) root.append(note("Nothing waiting."));
+}
+function note(text) {
+  const p = document.createElement("p"); p.textContent = text; return p;
+}
+function render(item) {
+  const box = document.createElement("div"); box.className = "item";
+  const meta = document.createElement("div"); meta.className = "meta";
+  meta.textContent = `${item.by} · ${item.ts}`;
+  box.append(meta);
+  const text = document.createElement("p");
+  // textContent only: agent text is untrusted and must never become HTML.
+  text.textContent = item.question ? item.question.prompt : item.text;
+  box.append(text);
+  if (item.question && item.question.context) {
+    const context = document.createElement("p");
+    context.className = "meta"; context.textContent = item.question.context;
+    box.append(context);
+  }
+  // One idempotency key per rendered item, reused across retries of the
+  // same tap: if the first answer landed but its response was lost, the
+  // daemon returns the first result instead of answering twice.
+  const tapId = `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const clientId = () => tapId;
+  if (item.question) {
+    for (const option of item.question.options) {
+      const button = document.createElement("button");
+      button.textContent = option.consequence
+        ? `${option.id}. ${option.label} — ${option.consequence}`
+        : `${option.id}. ${option.label}`;
+      if (item.question.recommended_option_id === option.id) {
+        button.textContent += " (recommended)";
+      }
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          await invoke("answer", {
+            groupId: item.group_id, eventId: item.event_id,
+            clientId: clientId(), optionId: option.id, text: null, note: null,
+          });
+          await refresh();
+        } catch (e) { button.disabled = false; showError(e); }
+      };
+      box.append(button);
+    }
+  }
+  const input = document.createElement("input");
+  input.placeholder = "Reply…";
+  const send = document.createElement("button");
+  send.textContent = "Reply";
+  send.onclick = async () => {
+    if (!input.value.trim()) return;
+    send.disabled = true;
+    try {
+      await invoke("answer", {
+        groupId: item.group_id, eventId: item.event_id,
+        clientId: clientId(), optionId: null, text: input.value, note: null,
+      });
+      await refresh();
+    } catch (e) { send.disabled = false; showError(e); }
+  };
+  box.append(input, send);
+  return box;
+}
+</script>
+</body>
+</html>
