@@ -2,8 +2,11 @@
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+/// Overall budget for one probe exchange. The daemon is on loopback, so a
+/// healthy answer arrives in milliseconds; 800ms is generous headroom that
+/// still keeps the 250ms readiness poll responsive.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const MAX_PROBE_RESPONSE_BYTES: usize = 8192;
 
@@ -33,14 +36,18 @@ impl ProbeTransport for TcpProbeTransport {
         request: &[u8],
         timeout: Duration,
     ) -> io::Result<Vec<u8>> {
-        let mut stream = TcpStream::connect_timeout(&address, timeout)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(timeout))?;
+        // One deadline for the whole exchange, not per operation: a
+        // service that drips one byte just inside each read timeout must
+        // not stall the probe (and with it the readiness loop) forever.
+        let deadline = Instant::now() + timeout;
+        let mut stream = TcpStream::connect_timeout(&address, remaining(deadline)?)?;
+        stream.set_write_timeout(Some(remaining(deadline)?))?;
         stream.write_all(request)?;
 
         let mut response = Vec::new();
         let mut buffer = [0_u8; 1024];
         while response.len() < MAX_PROBE_RESPONSE_BYTES {
+            stream.set_read_timeout(Some(remaining(deadline)?))?;
             match stream.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(count) => {
@@ -126,6 +133,13 @@ pub fn parse_probe_response(response: &[u8]) -> bool {
             == Some("ready")
 }
 
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "probe deadline elapsed"))
+}
+
 fn is_chunked(headers: &[u8]) -> bool {
     String::from_utf8_lossy(headers).lines().any(|line| {
         let mut parts = line.splitn(2, ':');
@@ -147,7 +161,8 @@ fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(decoded);
         }
-        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+        let chunk_end = size.checked_add(2)?;
+        if rest.len() < chunk_end || &rest[size..chunk_end] != b"\r\n" {
             return None;
         }
         decoded.extend_from_slice(&rest[..size]);
@@ -279,6 +294,22 @@ mod tests {
         response.extend_from_slice(body);
         response.extend_from_slice(b"\r\n0\r\n\r\n");
         assert!(parse_probe_response(&response));
+    }
+
+    #[test]
+    fn oversized_chunk_size_is_not_ready_instead_of_overflowing() {
+        // usize::MAX as a chunk size must not panic on size + 2.
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+            usize::MAX
+        );
+        assert!(!parse_probe_response(response.as_bytes()));
+    }
+
+    #[test]
+    fn probe_deadline_remaining_expires() {
+        assert!(remaining(Instant::now() + Duration::from_secs(5)).is_ok());
+        assert!(remaining(Instant::now() - Duration::from_secs(1)).is_err());
     }
 
     #[test]

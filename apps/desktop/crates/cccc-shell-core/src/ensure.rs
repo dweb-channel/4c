@@ -262,7 +262,13 @@ where
             return Ok(EnsureOutcome::Spawned(child));
         }
 
-        if let Ok(Some(status)) = child.try_exit() {
+        let exit = match child.try_exit() {
+            Ok(exit) => exit,
+            // Waiting itself failed; the child state is unknowable, so
+            // fail fast with that fact instead of probing to the timeout.
+            Err(error) => Some(format!("wait failed: {error}")),
+        };
+        if let Some(status) = exit {
             // Two shells racing to start the daemon: the loser exits on
             // the home lock while the winner's Web UI comes up. That is
             // success, not a startup failure.
@@ -355,22 +361,30 @@ mod tests {
     #[derive(Debug)]
     struct FakeChild {
         exit_status: Option<String>,
+        wait_error: bool,
     }
 
     impl FakeChild {
         fn running() -> Self {
-            Self { exit_status: None }
+            Self {
+                exit_status: None,
+                wait_error: false,
+            }
         }
 
         fn exited(status: &str) -> Self {
             Self {
                 exit_status: Some(status.to_owned()),
+                wait_error: false,
             }
         }
     }
 
     impl SpawnedDaemon for FakeChild {
         fn try_exit(&mut self) -> io::Result<Option<String>> {
+            if self.wait_error {
+                return Err(io::Error::other("wait exploded"));
+            }
             Ok(self.exit_status.clone())
         }
     }
@@ -435,7 +449,10 @@ mod tests {
 
         assert!(matches!(
             outcome,
-            EnsureOutcome::Spawned(FakeChild { exit_status: None })
+            EnsureOutcome::Spawned(FakeChild {
+                exit_status: None,
+                wait_error: false
+            })
         ));
         assert_eq!(
             spawned_binary.borrow().as_deref(),
@@ -529,6 +546,31 @@ mod tests {
         .expect("race outcome");
 
         assert!(matches!(outcome, EnsureOutcome::AlreadyRunning));
+        assert!(clock.sleeps.borrow().is_empty());
+    }
+
+    #[test]
+    fn wait_failure_fails_fast_instead_of_probing_to_timeout() {
+        let probe = |_| false;
+        let spawner = |_: &Path| -> io::Result<FakeChild> {
+            Ok(FakeChild {
+                exit_status: None,
+                wait_error: true,
+            })
+        };
+        let clock = ManualClock::new();
+
+        let error = ensure_daemon_with(
+            &config(Duration::from_secs(30), Duration::from_millis(250)),
+            Path::new("/opt/4c/cccc"),
+            &probe,
+            &spawner,
+            &clock,
+        )
+        .expect_err("wait failure error");
+
+        assert!(matches!(error, EnsureError::Exited { .. }));
+        assert!(error.to_string().contains("wait failed: wait exploded"));
         assert!(clock.sleeps.borrow().is_empty());
     }
 

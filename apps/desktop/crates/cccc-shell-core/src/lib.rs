@@ -36,9 +36,15 @@ pub const DEFAULT_WEB_HOST: &str = "127.0.0.1";
 pub const DEFAULT_WEB_PORT: u16 = 8848;
 
 /// Default time to wait for a spawned daemon Web UI to become ready.
+///
+/// A cold daemon start is normally a second or two; 30s absorbs slow disks
+/// and first-run setup without leaving the fallback page spinning forever.
+/// This bounds only the shell's waiting, not the daemon: on timeout the
+/// daemon keeps starting and the shell keeps probing in the background.
 pub const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Default interval between Web UI readiness probes.
+/// Default interval between Web UI readiness probes. Loopback probes are
+/// cheap; 250ms keeps navigation snappy without busy-waiting.
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Configuration for locating and starting the daemon Web UI.
