@@ -78,7 +78,11 @@ On startup the shell:
    race, port taken, startup crash), the shell fails fast with the exit
    status instead of probing for the full timeout; if the Web UI answers
    anyway, another shell or daemon won the race and that counts as success.
-5. If startup fails, leaves the fallback page visible with the error.
+5. If startup fails, leaves the fallback page visible with the error and
+   keeps probing every 2 seconds, navigating as soon as the daemon
+   answers — a daemon that needed longer than the ready timeout, or one
+   started manually after fixing the reported problem, still replaces
+   the error page without a shell restart.
 
 Binary discovery order:
 
@@ -114,7 +118,9 @@ A future “Quit 4C entirely” action must stop the daemon explicitly.
   [Post-update daemon handshake](#post-update-daemon-handshake-todo).
 - There is no single-instance handling yet; launching the shell twice opens
   two windows onto the same daemon. The daemon home lock keeps the second
-  spawn from starting a second daemon.
+  spawn from starting a second daemon. On macOS, closing the window keeps
+  the app alive; clicking the Dock icon recreates the window and re-runs
+  the daemon starter.
 - There is no navigation policy yet: external links in the Web UI navigate
   the shell window itself. Restricting navigation to loopback needs care
   not to break in-window sign-in flows, so it is a deliberate follow-up.
@@ -221,8 +227,14 @@ rejected.
 - **Check cadence:** on startup, then every 6 hours.
 - **UX:** silent download and install in the background. After installation,
   the shell emits `cccc://update-ready` and shows a restart prompt. If the
-  user declines, the installed update applies on the next shell restart and
-  the same version is not downloaded again in that process.
+  user declines, the same version is not downloaded again in that process,
+  but the restart is re-offered at the next check instead of one declined
+  prompt becoming a permanent dead end.
+- **Signed version required:** `requireSignedVersion` is `true`. The
+  endpoint response is not itself signed, so without this a crafted
+  `latest.json` could pair an inflated version with an older genuine
+  artifact's URL and signature and force a downgrade. It is enabled from
+  the start, before any release exists that would need re-signing.
 - **Windows:** the Tauri updater launches the passive installer and exits
   the shell, so the in-window restart prompt may not be shown there.
 - **Updater artifacts:** `bundle.createUpdaterArtifacts` is `true`.

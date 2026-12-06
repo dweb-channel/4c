@@ -30,7 +30,8 @@
       "pubkey": "PLACEHOLDER_REPLACE_WITH_MINISIGN_PUBLIC_KEY",
       "windows": {
         "installMode": "passive"
-      }
+      },
+      "requireSignedVersion": true
     }
   },
   "productName": "4C",
