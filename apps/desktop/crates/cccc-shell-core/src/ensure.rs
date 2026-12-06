@@ -34,10 +34,25 @@ impl DaemonProbe for TcpDaemonProbe {
     }
 }
 
+/// A spawned daemon process whose exit can be observed without blocking.
+pub trait SpawnedDaemon {
+    /// Return the exit status description if the process has exited.
+    ///
+    /// Observing the exit also reaps the process on Unix, so a daemon
+    /// that died during startup does not linger as a zombie.
+    fn try_exit(&mut self) -> io::Result<Option<String>>;
+}
+
+impl SpawnedDaemon for Child {
+    fn try_exit(&mut self) -> io::Result<Option<String>> {
+        Ok(self.try_wait()?.map(|status| status.to_string()))
+    }
+}
+
 /// Process spawner used by [`ensure_daemon_with`].
 pub trait DaemonSpawner {
     /// Handle returned for a spawned daemon.
-    type Child;
+    type Child: SpawnedDaemon;
 
     /// Spawn `binary --headless`.
     fn spawn(&self, binary: &Path) -> io::Result<Self::Child>;
@@ -46,6 +61,7 @@ pub trait DaemonSpawner {
 impl<F, T> DaemonSpawner for F
 where
     F: Fn(&Path) -> io::Result<T>,
+    T: SpawnedDaemon,
 {
     type Child = T;
 
@@ -130,6 +146,19 @@ pub enum EnsureError {
         /// Operating-system spawn error.
         source: io::Error,
     },
+    /// The spawned daemon exited before its Web UI became ready.
+    ///
+    /// This fails fast instead of probing for the full timeout: a daemon
+    /// that lost the home-lock race, found the port taken, or crashed on
+    /// startup will never answer.
+    Exited {
+        /// Executable that was spawned.
+        binary: PathBuf,
+        /// Port that was probed.
+        port: u16,
+        /// Exit status description.
+        status: String,
+    },
     /// The daemon was spawned, but its Web UI did not become ready in time.
     ///
     /// The daemon is not killed on timeout; it may still finish starting,
@@ -154,6 +183,15 @@ impl fmt::Display for EnsureError {
                     binary.display()
                 )
             }
+            Self::Exited {
+                binary,
+                port,
+                status,
+            } => write!(
+                formatter,
+                "daemon spawned from {} exited ({status}) before its Web UI answered on 127.0.0.1:{port}",
+                binary.display()
+            ),
             Self::TimedOut {
                 binary,
                 port,
@@ -172,7 +210,7 @@ impl Error for EnsureError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Spawn { source, .. } => Some(source),
-            Self::TimedOut { .. } => None,
+            Self::Exited { .. } | Self::TimedOut { .. } => None,
         }
     }
 }
@@ -212,7 +250,7 @@ where
         return Ok(EnsureOutcome::AlreadyRunning);
     }
 
-    let child = spawner.spawn(binary).map_err(|source| EnsureError::Spawn {
+    let mut child = spawner.spawn(binary).map_err(|source| EnsureError::Spawn {
         binary: binary.to_path_buf(),
         source,
     })?;
@@ -222,6 +260,20 @@ where
     loop {
         if probe.is_ready(config.port) {
             return Ok(EnsureOutcome::Spawned(child));
+        }
+
+        if let Ok(Some(status)) = child.try_exit() {
+            // Two shells racing to start the daemon: the loser exits on
+            // the home lock while the winner's Web UI comes up. That is
+            // success, not a startup failure.
+            if probe.is_ready(config.port) {
+                return Ok(EnsureOutcome::AlreadyRunning);
+            }
+            return Err(EnsureError::Exited {
+                binary: binary.to_path_buf(),
+                port: config.port,
+                status,
+            });
         }
 
         let elapsed = clock.now().saturating_duration_since(started);
@@ -300,6 +352,29 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct FakeChild {
+        exit_status: Option<String>,
+    }
+
+    impl FakeChild {
+        fn running() -> Self {
+            Self { exit_status: None }
+        }
+
+        fn exited(status: &str) -> Self {
+            Self {
+                exit_status: Some(status.to_owned()),
+            }
+        }
+    }
+
+    impl SpawnedDaemon for FakeChild {
+        fn try_exit(&mut self) -> io::Result<Option<String>> {
+            Ok(self.exit_status.clone())
+        }
+    }
+
     fn config(timeout: Duration, poll_interval: Duration) -> DaemonConfig {
         DaemonConfig {
             port: 9001,
@@ -315,9 +390,9 @@ mod tests {
             true
         };
         let spawn_calls = Cell::new(0);
-        let spawner = |_: &Path| -> io::Result<u32> {
+        let spawner = |_: &Path| -> io::Result<FakeChild> {
             spawn_calls.set(spawn_calls.get() + 1);
-            Ok(42)
+            Ok(FakeChild::running())
         };
         let clock = ManualClock::new();
 
@@ -343,9 +418,9 @@ mod tests {
             responses.borrow_mut().pop_front().expect("probe response")
         };
         let spawned_binary = RefCell::new(None);
-        let spawner = |binary: &Path| -> io::Result<u32> {
+        let spawner = |binary: &Path| -> io::Result<FakeChild> {
             *spawned_binary.borrow_mut() = Some(binary.to_path_buf());
-            Ok(42)
+            Ok(FakeChild::running())
         };
         let clock = ManualClock::new();
 
@@ -358,7 +433,10 @@ mod tests {
         )
         .expect("spawned outcome");
 
-        assert!(matches!(outcome, EnsureOutcome::Spawned(42)));
+        assert!(matches!(
+            outcome,
+            EnsureOutcome::Spawned(FakeChild { exit_status: None })
+        ));
         assert_eq!(
             spawned_binary.borrow().as_deref(),
             Some(Path::new("/opt/4c/cccc"))
@@ -376,7 +454,7 @@ mod tests {
             probe_calls.set(probe_calls.get() + 1);
             false
         };
-        let spawner = |_: &Path| -> io::Result<u32> { Ok(42) };
+        let spawner = |_: &Path| -> io::Result<FakeChild> { Ok(FakeChild::running()) };
         let clock = ManualClock::new();
 
         let error = ensure_daemon_with(
@@ -411,9 +489,53 @@ mod tests {
     }
 
     #[test]
+    fn exited_daemon_fails_fast_instead_of_waiting_out_the_timeout() {
+        let probe = |_| false;
+        let spawner =
+            |_: &Path| -> io::Result<FakeChild> { Ok(FakeChild::exited("exit status: 1")) };
+        let clock = ManualClock::new();
+
+        let error = ensure_daemon_with(
+            &config(Duration::from_secs(30), Duration::from_millis(250)),
+            Path::new("/opt/4c/cccc"),
+            &probe,
+            &spawner,
+            &clock,
+        )
+        .expect_err("exited error");
+
+        assert!(matches!(error, EnsureError::Exited { port: 9001, .. }));
+        assert!(error.to_string().contains("exit status: 1"));
+        assert!(clock.sleeps.borrow().is_empty());
+    }
+
+    #[test]
+    fn exited_loser_of_a_startup_race_is_already_running() {
+        // Initial probe down, post-spawn probe down, then the winner's
+        // Web UI answers after our child exits on the home lock.
+        let responses = RefCell::new(VecDeque::from([false, false, true]));
+        let probe = |_| responses.borrow_mut().pop_front().expect("probe response");
+        let spawner =
+            |_: &Path| -> io::Result<FakeChild> { Ok(FakeChild::exited("exit status: 1")) };
+        let clock = ManualClock::new();
+
+        let outcome = ensure_daemon_with(
+            &config(Duration::from_secs(30), Duration::from_millis(250)),
+            Path::new("/opt/4c/cccc"),
+            &probe,
+            &spawner,
+            &clock,
+        )
+        .expect("race outcome");
+
+        assert!(matches!(outcome, EnsureOutcome::AlreadyRunning));
+        assert!(clock.sleeps.borrow().is_empty());
+    }
+
+    #[test]
     fn spawn_failure_names_binary_and_preserves_source() {
         let probe = |_| false;
-        let spawner = |_: &Path| -> io::Result<u32> {
+        let spawner = |_: &Path| -> io::Result<FakeChild> {
             Err(io::Error::new(io::ErrorKind::NotFound, "missing binary"))
         };
         let clock = ManualClock::new();

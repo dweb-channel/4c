@@ -12,7 +12,7 @@ pub enum BinarySource {
     Sidecar,
     /// Per-user install at `~/.local/bin/cccc`.
     UserLocalBin,
-    /// A `PATH` entry, or the bare executable name for OS `PATH` lookup.
+    /// An absolute `PATH` entry.
     Path,
 }
 
@@ -52,18 +52,24 @@ pub struct DiscoveryInputs<'a> {
 ///
 /// An explicit `$CCCC_BIN` is returned even when it does not exist, so a
 /// misconfiguration is reported against the configured path instead of
-/// silently starting a different daemon binary. When no `PATH` entry
-/// contains the executable, the bare executable name is returned and the
-/// operating system performs its normal lookup at spawn time.
+/// silently starting a different daemon binary.
+///
+/// `is_executable` decides whether a candidate file can be run. Relative
+/// `PATH` entries (including the empty entry, which means the current
+/// directory) are skipped, and there is no bare-name fallback: on Windows
+/// a bare name would be resolved through the current directory before
+/// `PATH`, letting a planted `cccc.exe` next to wherever the shell was
+/// launched from win. `None` means no candidate was found and the caller
+/// should say so instead of spawning a guess.
 pub fn discover_binary(
     inputs: &DiscoveryInputs<'_>,
-    exists: impl Fn(&Path) -> bool,
-) -> DiscoveredBinary {
+    is_executable: impl Fn(&Path) -> bool,
+) -> Option<DiscoveredBinary> {
     if let Some(configured) = inputs.configured_binary.filter(|value| !value.is_empty()) {
-        return DiscoveredBinary {
+        return Some(DiscoveredBinary {
             path: PathBuf::from(configured),
             source: BinarySource::Environment,
-        };
+        });
     }
 
     let executable_name = executable_name(inputs.windows);
@@ -72,45 +78,45 @@ pub fn discover_binary(
         .shell_executable
         .and_then(Path::parent)
         .map(|directory| directory.join(executable_name))
-        .filter(|candidate| exists(candidate))
+        .filter(|candidate| is_executable(candidate))
     {
-        return DiscoveredBinary {
+        return Some(DiscoveredBinary {
             path: sidecar,
             source: BinarySource::Sidecar,
-        };
+        });
     }
 
     if let Some(user_local) = inputs
         .home_dir
         .map(|home| home.join(".local").join("bin").join(executable_name))
-        .filter(|candidate| exists(candidate))
+        .filter(|candidate| is_executable(candidate))
     {
-        return DiscoveredBinary {
+        return Some(DiscoveredBinary {
             path: user_local,
             source: BinarySource::UserLocalBin,
-        };
+        });
     }
 
     if let Some(path_env) = inputs.path_env {
         for directory in std::env::split_paths(path_env) {
+            if !directory.is_absolute() {
+                continue;
+            }
             let candidate = directory.join(executable_name);
-            if exists(&candidate) {
-                return DiscoveredBinary {
+            if is_executable(&candidate) {
+                return Some(DiscoveredBinary {
                     path: candidate,
                     source: BinarySource::Path,
-                };
+                });
             }
         }
     }
 
-    DiscoveredBinary {
-        path: PathBuf::from(executable_name),
-        source: BinarySource::Path,
-    }
+    None
 }
 
 /// Discover the `cccc` executable from the current process environment.
-pub fn discover_binary_from_env() -> DiscoveredBinary {
+pub fn discover_binary_from_env() -> Option<DiscoveredBinary> {
     let configured_binary = std::env::var_os("CCCC_BIN");
     let shell_executable = std::env::current_exe().ok();
     let home_dir = std::env::var_os("HOME")
@@ -126,7 +132,20 @@ pub fn discover_binary_from_env() -> DiscoveredBinary {
         path_env: path_env.as_deref(),
         windows: cfg!(windows),
     };
-    discover_binary(&inputs, |candidate| candidate.is_file())
+    discover_binary(&inputs, is_executable_file)
+}
+
+fn is_executable_file(candidate: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(candidate)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        candidate.is_file()
+    }
 }
 
 fn executable_name(windows: bool) -> &'static str {
@@ -176,7 +195,8 @@ mod tests {
                 Some(path.as_os_str()),
             ),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/opt/custom/cccc"));
         assert_eq!(discovered.source, BinarySource::Environment);
@@ -191,7 +211,8 @@ mod tests {
         let discovered = discover_binary(
             &inputs(Some(configured.as_os_str()), Some(shell), None, None),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/missing/cccc"));
         assert_eq!(discovered.source, BinarySource::Environment);
@@ -206,7 +227,8 @@ mod tests {
         let discovered = discover_binary(
             &inputs(Some(configured.as_os_str()), Some(shell), None, None),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/opt/4c/cccc"));
         assert_eq!(discovered.source, BinarySource::Sidecar);
@@ -228,7 +250,8 @@ mod tests {
         let discovered = discover_binary(
             &inputs(None, Some(shell), Some(home), Some(path.as_os_str())),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/opt/4c/cccc"));
         assert_eq!(discovered.source, BinarySource::Sidecar);
@@ -249,7 +272,8 @@ mod tests {
         let discovered = discover_binary(
             &inputs(None, Some(shell), Some(home), Some(path.as_os_str())),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(
             discovered.path,
@@ -272,14 +296,15 @@ mod tests {
         let discovered = discover_binary(
             &inputs(None, None, None, Some(path.as_os_str())),
             |candidate| existing.contains(candidate),
-        );
+        )
+        .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/opt/first/cccc"));
         assert_eq!(discovered.source, BinarySource::Path);
     }
 
     #[test]
-    fn bare_name_is_returned_when_no_candidate_exists() {
+    fn no_candidate_is_none_instead_of_a_bare_name() {
         let shell = Path::new("/opt/4c/cccc-desktop");
         let home = Path::new("/home/tester");
         let path = OsString::from("/usr/local/bin");
@@ -289,7 +314,31 @@ mod tests {
             |_| false,
         );
 
-        assert_eq!(discovered.path, PathBuf::from("cccc"));
+        assert_eq!(discovered, None);
+    }
+
+    #[test]
+    fn relative_path_entries_are_skipped() {
+        // An empty or relative PATH entry resolves against the current
+        // directory; a planted ./cccc must not be selected.
+        let path = std::env::join_paths(["", ".", "relative/bin", "/opt/real"])
+            .expect("join test PATH entries");
+        let existing: HashSet<PathBuf> = [
+            PathBuf::from("cccc"),
+            PathBuf::from("./cccc"),
+            PathBuf::from("relative/bin/cccc"),
+            PathBuf::from("/opt/real/cccc"),
+        ]
+        .into_iter()
+        .collect();
+
+        let discovered = discover_binary(
+            &inputs(None, None, None, Some(path.as_os_str())),
+            |candidate| existing.contains(candidate),
+        )
+        .expect("discovered binary");
+
+        assert_eq!(discovered.path, PathBuf::from("/opt/real/cccc"));
         assert_eq!(discovered.source, BinarySource::Path);
     }
 
@@ -303,7 +352,8 @@ mod tests {
             ..DiscoveryInputs::default()
         };
 
-        let discovered = discover_binary(&inputs, |candidate| existing.contains(candidate));
+        let discovered = discover_binary(&inputs, |candidate| existing.contains(candidate))
+            .expect("discovered binary");
 
         assert_eq!(discovered.path, PathBuf::from("/opt/4c/cccc.exe"));
         assert_eq!(discovered.source, BinarySource::Sidecar);

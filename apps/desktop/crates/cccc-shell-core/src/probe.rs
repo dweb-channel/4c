@@ -82,8 +82,10 @@ pub fn probe_web_ui_with_transport(port: u16, transport: &dyn ProbeTransport) ->
 
 /// Parse an HTTP response from `/api/v1/ready`.
 ///
-/// A ready response is HTTP 200 with the standard success envelope and
-/// `"web":"ready"` in the result. Whitespace in the JSON body is ignored.
+/// A ready response is HTTP 200 whose body is the standard success
+/// envelope with `"web":"ready"` in the result. The body is parsed as
+/// JSON rather than substring-matched, so an unrelated service that
+/// merely quotes those strings is not mistaken for 4C.
 pub fn parse_probe_response(response: &[u8]) -> bool {
     let Some((headers, body)) = split_response(response) else {
         return false;
@@ -103,12 +105,54 @@ pub fn parse_probe_response(response: &[u8]) -> bool {
         return false;
     }
 
-    let compact_body: Vec<u8> = body
-        .iter()
-        .copied()
-        .filter(|byte| !byte.is_ascii_whitespace())
-        .collect();
-    contains(&compact_body, br#""ok":true"#) && contains(&compact_body, br#""web":"ready""#)
+    let decoded;
+    let body = if is_chunked(headers) {
+        let Some(bytes) = decode_chunked(body) else {
+            return false;
+        };
+        decoded = bytes;
+        &decoded
+    } else {
+        body
+    };
+    let Ok(envelope) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    envelope.get("ok") == Some(&serde_json::Value::Bool(true))
+        && envelope
+            .get("result")
+            .and_then(|result| result.get("web"))
+            .and_then(serde_json::Value::as_str)
+            == Some("ready")
+}
+
+fn is_chunked(headers: &[u8]) -> bool {
+    String::from_utf8_lossy(headers).lines().any(|line| {
+        let mut parts = line.splitn(2, ':');
+        matches!(parts.next(), Some(name) if name.trim().eq_ignore_ascii_case("transfer-encoding"))
+            && matches!(parts.next(), Some(value) if value
+                    .split(',')
+                    .any(|coding| coding.trim().eq_ignore_ascii_case("chunked")))
+    })
+}
+
+fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
+    let mut decoded = Vec::new();
+    let mut rest = body;
+    loop {
+        let line_end = find(rest, b"\r\n")?;
+        let size_text = std::str::from_utf8(&rest[..line_end]).ok()?;
+        let size = usize::from_str_radix(size_text.split(';').next()?.trim(), 16).ok()?;
+        rest = &rest[line_end + 2..];
+        if size == 0 {
+            return Some(decoded);
+        }
+        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+            return None;
+        }
+        decoded.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
 }
 
 fn split_response(response: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -117,10 +161,6 @@ fn split_response(response: &[u8]) -> Option<(&[u8], &[u8])> {
     }
     let index = find(response, b"\n\n")?;
     Some((&response[..index], &response[index + 2..]))
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    find(haystack, needle).is_some()
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -216,6 +256,29 @@ mod tests {
     fn unrelated_http_service_is_not_ready() {
         let response = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html>hello</html>";
         assert!(!parse_probe_response(response));
+    }
+
+    #[test]
+    fn quoted_ready_strings_are_not_ready() {
+        // Substring matching would accept these; JSON parsing must not.
+        for response in [
+            b"HTTP/1.1 200 OK\r\n\r\n<html>{\"ok\":true,\"result\":{\"web\":\"ready\"}}</html>"
+                .as_slice(),
+            b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":trueish,\"result\":{\"web\":\"ready\"}}".as_slice(),
+            b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"result\":{\"web\":\"ready-ish\"}}".as_slice(),
+        ] {
+            assert!(!parse_probe_response(response));
+        }
+    }
+
+    #[test]
+    fn chunked_ready_response_is_ready() {
+        let body = br#"{"ok":true,"result":{"web":"ready"}}"#;
+        let mut response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        response.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
+        response.extend_from_slice(body);
+        response.extend_from_slice(b"\r\n0\r\n\r\n");
+        assert!(parse_probe_response(&response));
     }
 
     #[test]

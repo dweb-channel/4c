@@ -21,8 +21,8 @@ pub use discovery::{
     BinarySource, DiscoveredBinary, DiscoveryInputs, discover_binary, discover_binary_from_env,
 };
 pub use ensure::{
-    Clock, DaemonProbe, DaemonSpawner, EnsureError, EnsureOutcome, ProcessSpawner, SystemClock,
-    TcpDaemonProbe, ensure_daemon, ensure_daemon_with,
+    Clock, DaemonProbe, DaemonSpawner, EnsureError, EnsureOutcome, ProcessSpawner, SpawnedDaemon,
+    SystemClock, TcpDaemonProbe, ensure_daemon, ensure_daemon_with,
 };
 pub use probe::{
     ProbeTransport, TcpProbeTransport, parse_probe_response, probe_web_ui,

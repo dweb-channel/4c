@@ -14,3 +14,6 @@ workspace = true
 
 [lib]
 name = "cccc_shell_core"
+
+[dependencies]
+serde_json.workspace = true
