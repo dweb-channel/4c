@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cccc-shell-core"]
+members = ["crates/cccc-shell-core", "src-tauri"]
 default-members = ["crates/cccc-shell-core"]
 
 [workspace.package]
@@ -8,7 +8,19 @@ version = "0.4.65"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/dweb-channel/4c"
-rust-version = "1.91"
+# The Tauri application requires Rust 1.92 or newer. cccc-shell-core
+# overrides this back to 1.91 so its tests run with the root toolchain.
+rust-version = "1.92"
+
+[workspace.dependencies]
+serde_json = "1"
+# Floor versions match the ported prototype. Without them, Cargo's
+# MSRV-aware resolver would select older Tauri releases solely because
+# cccc-shell-core remains Rust 1.91-compatible.
+tauri = "2.13"
+tauri-build = "2.8"
+tauri-plugin-process = "2.4"
+tauri-plugin-updater = "2.14"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

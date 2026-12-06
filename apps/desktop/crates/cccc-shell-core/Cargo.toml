@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# Keep the pure lifecycle crate buildable with the root workspace toolchain.
+rust-version = "1.91"
 description = "Daemon lifecycle logic for the 4C desktop shell"
 publish = false
 
