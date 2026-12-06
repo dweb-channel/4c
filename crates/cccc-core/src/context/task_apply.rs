@@ -246,6 +246,7 @@ pub(super) fn update(doc: &mut ContextDoc, op: &Map<String, Value>) -> io::Resul
     let waiting_on = enum_value(op, "waiting_on", WAITING_ON)?;
     let task_type = enum_value(op, "task_type", TASK_TYPES)?;
     let task = find_mut(doc, &task_id)?;
+    let previous_assignee = task_assignee(task);
     let allowed = [
         "title",
         "outcome",
@@ -266,15 +267,15 @@ pub(super) fn update(doc: &mut ContextDoc, op: &Map<String, Value>) -> io::Resul
         }
     }
     // Reassigning the task away from the claim holder ends their claim, so
-    // the new assignee can claim it. Round-tripping the holder as assignee,
-    // or an update that does not touch assignee, keeps the claim.
+    // the new assignee can claim it. Only an actual change of assignee
+    // counts: an update that does not touch assignee, or resends the current
+    // one, keeps a claim held by anyone, including a handoff target or the
+    // foreman; assigning the task to the holder also keeps it.
     if op.contains_key("assignee") {
-        let assignee = task
-            .get("assignee")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|assignee| !assignee.is_empty());
-        if task.get("claimed_by").and_then(Value::as_str) != assignee {
+        let assignee = task_assignee(task);
+        if assignee != previous_assignee
+            && task.get("claimed_by").and_then(Value::as_str) != assignee.as_deref()
+        {
             clear_claim(task);
         }
     }
@@ -439,6 +440,14 @@ pub(super) fn release(doc: &mut ContextDoc, op: &Map<String, Value>, by: &str) -
     clear_claim(task);
     task.insert("updated_at".into(), Value::String(utc_now()));
     Ok(())
+}
+
+fn task_assignee(task: &Map<String, Value>) -> Option<String> {
+    task.get("assignee")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|assignee| !assignee.is_empty())
+        .map(str::to_owned)
 }
 
 fn clear_claim(task: &mut Map<String, Value>) {
@@ -1031,6 +1040,40 @@ mod tests {
             "user",
         )
         .expect("force release");
+        assert!(doc.tasks[0].get("claimed_by").is_none());
+    }
+
+    #[test]
+    fn resending_an_unchanged_assignee_keeps_another_holders_claim() {
+        let mut doc = claimed_doc();
+        update(
+            &mut doc,
+            &operation(json!({"task_id":"T001","assignee":"codex-1","handoff_to":"claude-1"})),
+        )
+        .expect("assign and hand off");
+        claim_at(
+            &mut doc,
+            &operation(json!({"task_id":"T001"})),
+            "claude-1",
+            at(0),
+        )
+        .expect("handoff target claims");
+
+        // A client that saves the whole task resends the unchanged assignee;
+        // the handoff target's claim survives.
+        update(
+            &mut doc,
+            &operation(json!({"task_id":"T001","assignee":"codex-1","notes":"edited"})),
+        )
+        .expect("resend unchanged assignee");
+        assert_eq!(doc.tasks[0]["claimed_by"], "claude-1");
+
+        // Actually changing the assignee away from the holder ends it.
+        update(
+            &mut doc,
+            &operation(json!({"task_id":"T001","assignee":"other"})),
+        )
+        .expect("reassign");
         assert!(doc.tasks[0].get("claimed_by").is_none());
     }
 

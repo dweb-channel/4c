@@ -353,8 +353,9 @@ Rules:
   the holder. The holder claiming again is a no-op that refreshes
   `claimed_at`.
 - A claim ends when the holder releases it, the task moves to `done` or
-  `archived`, the task is reassigned away from the holder, the holder is
-  removed from the group, or the foreman/user force-releases it.
+  `archived`, the task's `assignee` changes to someone other than the holder
+  (an update that resends the unchanged `assignee` keeps the claim), the
+  holder is removed from the group, or the foreman/user force-releases it.
 - Claiming an unowned task sets `assignee` to the claimant. Claim fields
   carried by `task.create` or `task.update` are ignored, never stored.
 - Claiming is advisory for existing flows: `task.update` and `task.move`

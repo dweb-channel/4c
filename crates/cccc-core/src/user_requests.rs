@@ -642,10 +642,6 @@ mod tests {
         pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn ids(page: &Page) -> Vec<&str> {
-        page.events.iter().map(|event| event.id.as_str()).collect()
-    }
-
     #[test]
     fn stored_bytes_that_are_not_a_complete_event_make_the_requests_unreadable() {
         let damaged: [&[u8]; 5] = [

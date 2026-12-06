@@ -646,16 +646,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn page(projection: &Projection, snapshot: &Snapshot) -> io::Result<Vec<Event>> {
-        snapshot.events(
-            &projection.boxes["reader"]
-                .page
-                .iter()
-                .map(|mail| mail.location)
-                .collect::<Vec<_>>(),
-        )
-    }
-
     #[test]
     fn archive_replacement_before_or_after_page_read_retries_publication() {
         for replace_before_read in [true, false] {
