@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/cccc-shell-core"]
+default-members = ["crates/cccc-shell-core"]
+
+[workspace.package]
+version = "0.4.65"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/dweb-channel/4c"
+rust-version = "1.91"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Product crate roots deny the process-constructor bypass outside tests. The
+# workspace-level allowance keeps test fixtures usable, matching the root
+# workspace policy.
+disallowed_methods = "allow"
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.test]
+debug = 0
+incremental = true
