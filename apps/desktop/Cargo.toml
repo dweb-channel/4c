@@ -19,7 +19,6 @@ serde_json = "1"
 # cccc-shell-core remains Rust 1.91-compatible.
 tauri = "2.13"
 tauri-build = "2.8"
-tauri-plugin-process = "2.4"
 tauri-plugin-updater = "2.14"
 
 [workspace.lints.rust]

@@ -6,7 +6,7 @@ window onto the Web UI served by that daemon. The Web UI assets are embedded
 in the `cccc` binary (`crates/cccc-web`, `rust-embed` over the Vite build in
 `web/dist`).
 
-This is an initial, buildable shell structure, not yet a release-ready
+This is an initial shell structure, not yet a release-ready
 desktop distribution. The maintainer-supplied signing keys, real icons,
 sidecar packaging, and release workflow listed below are still required
 before publishing installers.
@@ -31,7 +31,7 @@ before publishing installers.
 | Path | Contents |
 | --- | --- |
 | `crates/cccc-shell-core/` | Pure Rust daemon lifecycle logic with no GUI dependencies |
-| `src-tauri/` | Tauri 2 application: window, updater, process plugin |
+| `src-tauri/` | Tauri 2 application: window and updater |
 | `ui/index.html` | Local fallback page shown while the daemon starts or if startup fails |
 | `src-tauri/icons/` | Placeholder icons ported from the prototype |
 
@@ -66,14 +66,18 @@ On startup the shell:
 
 1. Resolves the Web UI port from `CCCC_WEB_PORT`, defaulting to `8848`.
    Missing, malformed, and zero values fall back to `8848`.
-2. Probes `GET http://127.0.0.1:<port>/api/v1/ready` and verifies the
-   standard success envelope with `"web":"ready"`. An unrelated HTTP
-   service occupying the port is therefore not mistaken for 4C.
+2. Probes `GET http://127.0.0.1:<port>/api/v1/ready` and parses the
+   standard success envelope as JSON, requiring `"web":"ready"` in the
+   result. An unrelated HTTP service occupying the port — including one
+   that merely quotes those strings — is therefore not mistaken for 4C.
 3. If the probe fails, discovers the `cccc` binary and spawns
    `cccc --headless`, passing the resolved port through `CCCC_WEB_PORT`.
 4. Polls readiness for up to 30 seconds, then navigates the window from the
    local fallback page to `http://127.0.0.1:<port>/`. By default that is
-   `http://127.0.0.1:8848/`.
+   `http://127.0.0.1:8848/`. If the spawned daemon exits first (home-lock
+   race, port taken, startup crash), the shell fails fast with the exit
+   status instead of probing for the full timeout; if the Web UI answers
+   anyway, another shell or daemon won the race and that counts as success.
 5. If startup fails, leaves the fallback page visible with the error.
 
 Binary discovery order:
@@ -86,7 +90,13 @@ Binary discovery order:
 
 An explicit `$CCCC_BIN` is used even if it does not exist, so a
 misconfiguration fails against the configured path instead of silently
-starting a different daemon binary.
+starting a different daemon binary. Candidates must be executable files.
+Relative `PATH` entries (including the empty entry, which means the
+current directory) are skipped, and there is no bare-name fallback: on
+Windows a bare name resolves through the current directory before `PATH`,
+so a planted `cccc.exe` where the shell was launched from must not win.
+When nothing is found and no daemon is answering, the fallback page says
+so and points at `CCCC_BIN`.
 
 **Closing the shell does not kill the daemon.** The spawned daemon is
 detached from the shell's process group and console, and the shell contains
@@ -103,7 +113,11 @@ A future “Quit 4C entirely” action must stop the daemon explicitly.
 - The readiness endpoint does not expose the daemon version. See
   [Post-update daemon handshake](#post-update-daemon-handshake-todo).
 - There is no single-instance handling yet; launching the shell twice opens
-  two windows onto the same daemon.
+  two windows onto the same daemon. The daemon home lock keeps the second
+  spawn from starting a second daemon.
+- There is no navigation policy yet: external links in the Web UI navigate
+  the shell window itself. Restricting navigation to loopback needs care
+  not to break in-window sign-in flows, so it is a deliberate follow-up.
 - Tray icon, Waiting-count badge, native notifications, deep links, and
   package-manager distribution are not implemented yet.
 
@@ -195,10 +209,12 @@ Staged sidecar binaries are build artifacts and must not be committed;
 
 ## Auto-update
 
-The updater is wired through `tauri-plugin-updater`, with
-`tauri-plugin-process` registered for the future Web UI restart action. No
-JavaScript capability is granted yet; update checks and the restart prompt
-are driven from Rust.
+The updater is wired through `tauri-plugin-updater`. No JavaScript
+capability is granted yet; update checks and the restart prompt are driven
+from Rust. While the placeholder public key is in place (below), the
+update checker does not run at all: the placeholder can never verify a
+signature, so checking would only download installers that are then
+rejected.
 
 - **Endpoint:**
   `https://github.com/dweb-channel/4c/releases/latest/download/latest.json`
@@ -284,8 +300,10 @@ The version currently appears in three places and must be bumped together:
 - `apps/desktop/Cargo.toml` → `workspace.package.version`
 - `apps/desktop/src-tauri/tauri.conf.json` → `version`
 
-All three are `0.4.65` in this change. A release-script or contract-test
-check should be added with the release workflow so the three cannot drift.
+All three are `0.4.65` in this change, and
+`scripts/check_release_versions.py` now rejects drift between them (with
+contract tests in `tests/test_release_versions.py`), so a version bump
+that forgets the desktop shell fails the existing release check.
 
 The root README is intentionally not modified here. The shell is not yet
 downloadable or signed, so this file is the entry point until the release

@@ -20,6 +20,11 @@ use tauri_plugin_updater::UpdaterExt;
 const MAIN_WINDOW_LABEL: &str = "main";
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const UPDATE_READY_EVENT: &str = "cccc://update-ready";
+/// Placeholder in `tauri.conf.json` until the maintainer generates the
+/// minisign keypair. While it is in place the update checker stays off:
+/// the placeholder can never verify a signature, so checking would only
+/// download installers that are then rejected.
+const PLACEHOLDER_UPDATER_PUBKEY: &str = "PLACEHOLDER_REPLACE_WITH_MINISIGN_PUBLIC_KEY";
 
 #[derive(Default)]
 struct ShellState {
@@ -35,18 +40,36 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn spawn_daemon_starter(app: AppHandle) {
     let config = DaemonConfig::from_env();
+    // Even with no binary to spawn, an already-running daemon may answer;
+    // ensure_daemon probes before it spawns, so only fail up front when
+    // there is nothing to spawn *and* nothing answering. That check needs
+    // the probe, so hand the missing-binary case to the starter task.
     let binary = discover_binary_from_env();
-    eprintln!(
-        "4C desktop shell: using daemon binary {} ({:?})",
-        binary.path.display(),
-        binary.source
-    );
+    match &binary {
+        Some(binary) => eprintln!(
+            "4C desktop shell: using daemon binary {} ({:?})",
+            binary.path.display(),
+            binary.source
+        ),
+        None => eprintln!("4C desktop shell: no cccc binary found to spawn"),
+    }
+    let binary_path = binary.map(|binary| binary.path);
 
     tauri::async_runtime::spawn(async move {
-        let binary_path = binary.path.clone();
-        let result =
-            tauri::async_runtime::spawn_blocking(move || ensure_daemon(&config, &binary_path))
-                .await;
+        let result = tauri::async_runtime::spawn_blocking(move || match &binary_path {
+            Some(binary_path) => ensure_daemon(&config, binary_path),
+            None if cccc_shell_core::probe_web_ui(config.port) => {
+                Ok(EnsureOutcome::AlreadyRunning)
+            }
+            None => Err(cccc_shell_core::EnsureError::Spawn {
+                binary: "cccc".into(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "no cccc binary found next to the shell, in ~/.local/bin, or on PATH; install 4C or set CCCC_BIN",
+                ),
+            }),
+        })
+        .await;
 
         match result {
             Ok(Ok(EnsureOutcome::AlreadyRunning)) => {
@@ -73,7 +96,13 @@ fn spawn_daemon_starter(app: AppHandle) {
             }
             Ok(Err(error)) => {
                 eprintln!("4C desktop shell: {error}");
-                show_fallback_error(&app, &error.to_string());
+                // A saved Web Access host/port takes precedence over
+                // CCCC_WEB_PORT in the daemon CLI, so the shell can be
+                // probing a different address than the daemon bound.
+                let message = format!(
+                    "{error}. If you saved a custom Web Access host or port, the daemon may be listening there instead."
+                );
+                show_fallback_error(&app, &message);
             }
             Err(error) => {
                 let message = format!("daemon startup task failed: {error}");
@@ -123,6 +152,20 @@ fn show_fallback_error(app: &AppHandle, message: &str) {
 /// the minisign signature against the public key in `tauri.conf.json`
 /// before installing anything.
 fn spawn_update_checker(app: AppHandle) {
+    let pubkey = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("pubkey"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if pubkey == PLACEHOLDER_UPDATER_PUBKEY {
+        eprintln!(
+            "4C desktop shell: updater disabled until the maintainer replaces              the placeholder minisign public key"
+        );
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         loop {
             check_for_update(&app).await;
@@ -221,7 +264,6 @@ async fn sleep(duration: Duration) {
 pub fn run() -> Result<(), tauri::Error> {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(ShellState::default())
         .setup(|app| {
             WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
