@@ -60,6 +60,11 @@ jobs:
       - name: Select the release build Python
         run: echo "/opt/python/cp314-cp314/bin" >> "$GITHUB_PATH"
 
+      - name: Set up Node for the code_exec replacement smoke
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.19.0"
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.91.0
 
