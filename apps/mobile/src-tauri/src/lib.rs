@@ -30,11 +30,19 @@ fn current_pairing(state: &State<'_, AppState>) -> Result<Pairing, String> {
         .ok_or_else(|| "not paired yet".to_owned())
 }
 
+/// Largest daemon response the shell will buffer. A Waiting page is
+/// small; anything past this is a broken or foreign endpoint, and the
+/// 15s timeout alone does not bound memory.
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
 async fn send(request: HttpRequest) -> Result<Value, String> {
     // Bounded total time: a tunnel that stalls must fail the refresh,
-    // not hang the approval surface.
+    // not hang the approval surface. Redirects are refused outright:
+    // the daemon API never redirects, and following one would carry
+    // the bearer token to wherever it points.
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| error.to_string())?;
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
@@ -47,9 +55,16 @@ async fn send(request: HttpRequest) -> Result<Value, String> {
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    let response = builder.send().await.map_err(|error| error.to_string())?;
+    let mut response = builder.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
-    let value: Value = response.json().await.map_err(|error| error.to_string())?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err("daemon response is too large".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
     if !status.is_success() {
         let message = value
             .get("error")
@@ -86,11 +101,13 @@ async fn waiting(state: State<'_, AppState>) -> Result<Value, String> {
     let summary = send(summary_request(&pairing)).await?;
     let mut groups = Vec::new();
     for group in parse_summary(&summary) {
+        // One Group failing to load must not blank the whole queue:
+        // it degrades to the same "state unknown" the summary uses.
+        let mut pending = group.pending;
         let items = match group.pending {
-            Some(0) => Vec::new(),
-            Some(_) => {
-                let page = send(pending_request(&pairing, &group.group_id)).await?;
-                parse_pending(&group.group_id, &page)
+            Some(0) | None => Vec::new(),
+            Some(_) => match send(pending_request(&pairing, &group.group_id)).await {
+                Ok(page) => parse_pending(&group.group_id, &page)
                     .into_iter()
                     .map(|item| {
                         json!({
@@ -111,13 +128,16 @@ async fn waiting(state: State<'_, AppState>) -> Result<Value, String> {
                             })),
                         })
                     })
-                    .collect()
-            }
-            None => Vec::new(),
+                    .collect(),
+                Err(_) => {
+                    pending = None;
+                    Vec::new()
+                }
+            },
         };
         groups.push(json!({
             "group_id": group.group_id,
-            "pending": group.pending,
+            "pending": pending,
             "oldest_ts": group.oldest_ts,
             "items": items,
         }));

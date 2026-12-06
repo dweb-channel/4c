@@ -18,6 +18,14 @@ const MAX_PAYLOAD_BYTES: usize = 2048;
 const MAX_TOKEN_BYTES: usize = 512;
 const MAX_NAME_CHARS: usize = 80;
 
+fn parse_port(raw: &str) -> Result<u16, PairingError> {
+    let port: u16 = raw.parse().map_err(|_| PairingError::BadEndpoint)?;
+    if port == 0 {
+        return Err(PairingError::BadEndpoint);
+    }
+    Ok(port)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     /// Normalized origin: `https://host[:port]`, no path/query/fragment.
@@ -41,23 +49,51 @@ impl Endpoint {
         {
             return Err(PairingError::BadEndpoint);
         }
-        let (host, port) = match rest.rsplit_once(':') {
-            Some((host, port)) if !host.is_empty() && !port.is_empty() => {
-                let port: u16 = port.parse().map_err(|_| PairingError::BadEndpoint)?;
-                if port == 0 {
-                    return Err(PairingError::BadEndpoint);
-                }
-                (host, Some(port))
+        // A bracketed IPv6 host contains colons of its own, so the port
+        // split must respect the brackets: `[::1]` and `[::1]:8848` are
+        // both origins, and neither may fall into the hostname path.
+        let (host, port) = if let Some(after_bracket) = rest.strip_prefix('[') {
+            let (inside, tail) = after_bracket
+                .split_once(']')
+                .ok_or(PairingError::BadEndpoint)?;
+            if inside.is_empty()
+                || !inside
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
+            {
+                return Err(PairingError::BadEndpoint);
             }
-            _ => (rest, None),
+            let port = match tail {
+                "" => None,
+                _ => Some(parse_port(
+                    tail.strip_prefix(':').ok_or(PairingError::BadEndpoint)?,
+                )?),
+            };
+            (format!("[{inside}]"), port)
+        } else {
+            let (host, port) = match rest.rsplit_once(':') {
+                Some((host, port)) if !host.is_empty() && !port.is_empty() => {
+                    (host, Some(parse_port(port)?))
+                }
+                _ => (rest, None),
+            };
+            // DNS labels: non-empty, alphanumeric/hyphen, no leading or
+            // trailing hyphen. This refuses "..", "a..b", "-x", and ":"
+            // shapes that a character whitelist alone would wave through
+            // to fail later, less clearly, in the transport.
+            let valid_host = !host.is_empty()
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                });
+            if !valid_host {
+                return Err(PairingError::BadEndpoint);
+            }
+            (host.to_owned(), port)
         };
-        if host.is_empty()
-            || !host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '[' | ']' | ':'))
-        {
-            return Err(PairingError::BadEndpoint);
-        }
+        let host = host.as_str();
         let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
         if scheme == "http" && !loopback {
             return Err(PairingError::InsecureEndpoint);
@@ -98,14 +134,20 @@ impl Pairing {
         let mut endpoint = None;
         let mut token = None;
         let mut name = String::new();
+        let mut seen_name = false;
         for pair in query.split('&') {
             let (key, value) = pair.split_once('=').ok_or(PairingError::Malformed)?;
             let value = percent_decode(value)?;
+            // A duplicated key is ambiguous about which value pairs;
+            // refuse it for the same reason unknown keys are refused.
             match key {
-                "v" => version = Some(value),
-                "endpoint" => endpoint = Some(value),
-                "token" => token = Some(value),
-                "name" => name = value,
+                "v" if version.is_none() => version = Some(value),
+                "endpoint" if endpoint.is_none() => endpoint = Some(value),
+                "token" if token.is_none() => token = Some(value),
+                "name" if !seen_name => {
+                    seen_name = true;
+                    name = value;
+                }
                 // Unknown keys are refused, not ignored: a future field
                 // could change meaning, and silently dropping it would
                 // pair against semantics we do not understand.
@@ -229,6 +271,45 @@ mod tests {
         }
         assert_eq!(
             Pairing::parse(&format!("{GOOD}&admin=1")),
+            Err(PairingError::Malformed)
+        );
+    }
+
+    #[test]
+    fn bracketed_ipv6_hosts_parse_with_and_without_port() {
+        for (raw, origin) in [
+            ("http://[::1]", "http://[::1]"),
+            ("http://[::1]:8848", "http://[::1]:8848"),
+            ("https://[2001:db8::1]", "https://[2001:db8::1]"),
+        ] {
+            assert_eq!(
+                Endpoint::parse(raw).expect("ipv6 origin").origin(),
+                origin,
+                "{raw}"
+            );
+        }
+        // Plain http to a non-loopback IPv6 host is still refused.
+        assert_eq!(
+            Endpoint::parse("http://[2001:db8::1]"),
+            Err(PairingError::InsecureEndpoint)
+        );
+    }
+
+    #[test]
+    fn refuses_malformed_hosts_and_duplicate_keys() {
+        for bad in [
+            "https://..",
+            "https://a..b",
+            "https://-bad.example",
+            "https://bad-.example",
+            "https://:",
+            "https://[::1",
+            "https://[::1]extra",
+        ] {
+            assert!(Endpoint::parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            Pairing::parse(&format!("{GOOD}&token=tok_other")),
             Err(PairingError::Malformed)
         );
     }

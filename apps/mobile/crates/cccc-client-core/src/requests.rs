@@ -34,6 +34,12 @@ fn authorized(
 /// but they arrive from the network; never interpolate them raw, or a
 /// crafted id could walk the path (`../`) into another endpoint.
 fn segment(raw: &str) -> String {
+    // A bare "." or ".." segment survives percent-encoding of slashes
+    // and is then collapsed by URL normalization in the transport,
+    // walking the path exactly as a raw "../" would. Encode its dots.
+    if matches!(raw, "." | "..") {
+        return raw.replace('.', "%2E");
+    }
     let mut out = String::with_capacity(raw.len());
     for byte in raw.bytes() {
         match byte {
@@ -189,6 +195,14 @@ mod tests {
             pending.url.contains("/groups/..%2Faccess-tokens/"),
             "{}",
             pending.url
+        );
+        // Bare dot segments must not survive for URL normalization to
+        // collapse into a different endpoint.
+        let dotdot = pending_request(&pairing(), "..");
+        assert!(
+            dotdot.url.contains("/groups/%2E%2E/reply-requests/pending"),
+            "{}",
+            dotdot.url
         );
     }
 
