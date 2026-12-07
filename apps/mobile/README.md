@@ -87,7 +87,9 @@ The daemon already has Web Push (VAPID) for browsers
 
 ## Build
 
-Prerequisites: Rust 1.92+, Tauri CLI, Xcode (iOS) or Android SDK/NDK.
+Prerequisites: Rust 1.92+ (`apps/mobile/rust-toolchain.toml` pins Rust
+1.94.0 for this workspace, overriding the root 1.91.0 pin; `rustup`
+installs it automatically), Tauri CLI, Xcode (iOS) or Android SDK/NDK.
 `cargo tauri ios init` / `cargo tauri android init` generate the
 platform projects (not checked in yet); then `cargo tauri ios dev` /
 `cargo tauri android dev`. The pure core verifies anywhere:
