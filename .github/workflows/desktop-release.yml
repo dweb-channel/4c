@@ -1,0 +1,510 @@
+name: Desktop Release
+
+# Builds the Tauri desktop shell (apps/desktop) with the matching cccc daemon
+# as a bundled sidecar, signs the updater artifacts, and uploads installers,
+# signatures, and latest.json to the same v* GitHub release that
+# .github/workflows/release.yml creates for the standalone daemon archives.
+# The shell's updater endpoint is
+# https://github.com/dweb-channel/4c/releases/latest/download/latest.json,
+# so latest.json must land on that release, not on a desktop-only one.
+#
+# INERT UNTIL CONFIGURED: until the maintainer generates the minisign
+# updater keypair, replaces the placeholder public key in
+# apps/desktop/src-tauri/tauri.conf.json, and stores the private key in the
+# TAURI_SIGNING_PRIVATE_KEY secret, the preflight job reports the workflow
+# as inert and every build job is skipped. No unsigned desktop artifacts are
+# ever produced, and the daemon release is unaffected. Half-configured
+# signing (key without public key, or public key without key) fails a tag
+# build loudly instead of silently shipping nothing. See
+# apps/desktop/RELEASING.md for the maintainer runbook.
+#
+# workflow_dispatch is a build-only dry run: it produces workflow artifacts
+# for inspection and never uploads to a release, even when dispatched from
+# a tag. Only a v* tag push publishes.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      enabled: ${{ steps.signing.outputs.enabled }}
+      apple_configured: ${{ steps.signing.outputs.apple_configured }}
+      version: ${{ steps.signing.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Verify shared release identity
+        shell: bash
+        run: |
+          # A tag ref must name exactly the version in the manifests,
+          # whether it arrived by tag push or by dispatching from the tag.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python scripts/check_release_versions.py --tag "$GITHUB_REF_NAME"
+          else
+            python scripts/check_release_versions.py
+          fi
+      - name: Check updater signing configuration
+        id: signing
+        shell: bash
+        env:
+          # Presence is all this step reads; values are never printed.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          config = json.loads(
+              Path("apps/desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+          )
+          version = str(config.get("version", "")).strip()
+          pubkey = str(config.get("plugins", {}).get("updater", {}).get("pubkey", "")).strip()
+          placeholder = pubkey in ("", "PLACEHOLDER_REPLACE_WITH_MINISIGN_PUBLIC_KEY")
+          if not placeholder:
+              # The checked-in value must be the base64 minisign *public* key.
+              # Catching a pasted private key here is the last chance to
+              # rotate it before it ships in a public repository history.
+              try:
+                  decoded = base64.b64decode(pubkey, validate=True)
+              except Exception:
+                  decoded = b""
+              if b"secret key" in decoded:
+                  print("::error::tauri.conf.json updater pubkey decodes to a minisign "
+                        "SECRET key. Remove it, rotate the keypair, and treat the "
+                        "exposed private key as compromised.")
+                  sys.exit(1)
+              if b"minisign public key" not in decoded:
+                  print("::error::tauri.conf.json updater pubkey is neither the "
+                        "placeholder nor a base64 minisign public key.")
+                  sys.exit(1)
+
+          has_key = bool(os.environ.get("TAURI_SIGNING_PRIVATE_KEY"))
+          tag_push = os.environ.get("GITHUB_EVENT_NAME") == "push"
+          enabled = has_key and not placeholder
+          if has_key != (not placeholder):
+              detail = (
+                  "TAURI_SIGNING_PRIVATE_KEY secret is set but the updater pubkey "
+                  "is still the placeholder"
+                  if has_key
+                  else "updater pubkey is configured but the "
+                  "TAURI_SIGNING_PRIVATE_KEY secret is missing"
+              )
+              if tag_push:
+                  print(f"::error::Desktop signing is half-configured: {detail}. "
+                        "Refusing to tag-release without signed updater artifacts. "
+                        "See apps/desktop/RELEASING.md.")
+                  sys.exit(1)
+              print(f"::warning::Desktop signing is half-configured: {detail}.")
+          if not enabled:
+              print("::notice::Desktop release is inert: updater signing is not "
+                    "configured yet, so no desktop artifacts will be built. "
+                    "See apps/desktop/RELEASING.md.")
+
+          apple_names = [
+              "APPLE_CERTIFICATE",
+              "APPLE_CERTIFICATE_PASSWORD",
+              "APPLE_SIGNING_IDENTITY",
+              "APPLE_ID",
+              "APPLE_PASSWORD",
+              "APPLE_TEAM_ID",
+          ]
+          apple_present = [name for name in apple_names if os.environ.get(name)]
+          apple_configured = len(apple_present) == len(apple_names)
+          if enabled and apple_present and not apple_configured:
+              missing = ", ".join(n for n in apple_names if n not in apple_present)
+              if tag_push:
+                  print(f"::error::Apple signing/notarization is half-configured; "
+                        f"missing secrets: {missing}. Set all of them or none. "
+                        "See apps/desktop/RELEASING.md.")
+                  sys.exit(1)
+              print(f"::warning::Apple signing/notarization is half-configured; "
+                    f"missing secrets: {missing}. macOS bundles will be unsigned.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"enabled={'true' if enabled else 'false'}\n")
+              out.write(f"apple_configured={'true' if apple_configured else 'false'}\n")
+              out.write(f"version={version}\n")
+          PY
+
+  # Build the Web UI once, exactly like release.yml, so every sidecar embeds
+  # identical assets and no matrix job needs its own npm install.
+  web:
+    needs: preflight
+    if: needs.preflight.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.19.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build shared Web UI once
+        run: node scripts/prepare_rust_web_assets.mjs --install-deps
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-web-bundle
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    needs: [preflight, web]
+    if: needs.preflight.outputs.enabled == 'true'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            arch_label: aarch64
+            native: true
+          # Cross-built from the Apple Silicon runner, as in tauri-action's
+          # own example; there is no Intel runner in this matrix. The
+          # daemon binary cannot be executed for a version probe here.
+          - os: macos-15
+            target: x86_64-apple-darwin
+            arch_label: x64
+            native: false
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            arch_label: x64
+            native: true
+          # ubuntu-22.04 keeps the glibc baseline of the AppImage and the
+          # bundled sidecar older than ubuntu-latest would.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch_label: amd64
+            native: true
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-web-bundle
+          path: web/dist
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.19.0"
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file patchelf \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+      # Two toolchains: the daemon builds with the root pin (1.91.0), the
+      # Tauri shell with the apps/desktop pin (1.94.0). Each directory's
+      # rust-toolchain.toml selects its own; both need the matrix target.
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop -> target
+          # A cache key distinct from release.yml's standalone-* keys, so
+          # neither workflow can poison the other's release cache.
+          shared-key: desktop-release-${{ matrix.target }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Build the cccc daemon sidecar
+        env:
+          TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          # Touching the downloaded bundle marks it current for
+          # crates/cccc-web/build.rs, mirroring release.yml.
+          touch web/dist/index.html
+          # Deliberately no CCCC_RELEASE_ARTIFACT=1 (release.yml sets it for
+          # the standalone archive): that flag enables the daemon's own
+          # periodic update check, but inside the desktop bundle the shell
+          # updater owns updates and replaces shell and sidecar together.
+          cargo build --release --locked --features standalone \
+            --target "$TARGET" \
+            -p cccc --bin cccc
+      - name: Verify and stage the sidecar
+        env:
+          TARGET: ${{ matrix.target }}
+          NATIVE: ${{ matrix.native }}
+        run: |
+          binary="target/$TARGET/release/cccc"
+          if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
+          if [ "$RUNNER_OS" = macOS ]; then strip "$binary"; fi
+          if [ "$NATIVE" = true ]; then
+            python scripts/check_release_versions.py --rust-binary "$binary"
+            "$binary" --version
+          fi
+          mkdir -p apps/desktop/src-tauri/binaries
+          staged="apps/desktop/src-tauri/binaries/cccc-$TARGET"
+          if [ "$RUNNER_OS" = Windows ]; then staged="$staged.exe"; fi
+          cp "$binary" "$staged"
+          chmod +x "$staged"
+      - name: Enable the sidecar in the bundle config (runner-local)
+        run: |
+          # bundle.externalBin is empty in the checked-in config so dev
+          # builds work without a staged sidecar. Flip it only in this
+          # runner's checkout; equivalent to the --config override in
+          # apps/desktop/README.md, without shell-quoting a JSON blob.
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("apps/desktop/src-tauri/tauri.conf.json")
+          config = json.loads(path.read_text(encoding="utf-8"))
+          if config["bundle"].get("externalBin") not in ([], None):
+              raise SystemExit("unexpected checked-in bundle.externalBin; refusing to guess")
+          config["bundle"]["externalBin"] = ["binaries/cccc"]
+          path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+          PY
+      # Tauri's bundler reads the Apple credentials from the environment.
+      # Forward them only when the full set is configured: exporting empty
+      # strings would make the bundler attempt to import an empty
+      # certificate instead of producing an unsigned bundle. The forwarded
+      # values remain in the environment of later steps in this job only.
+      - name: Forward Apple signing credentials to the bundler
+        if: runner.os == 'macOS' && needs.preflight.outputs.apple_configured == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
+                      APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            case "$value" in
+              *$'\n'*) echo "::error::$name must be a single line"; exit 1 ;;
+            esac
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
+      # tauri-action in build-only mode (no tagName/releaseId): it knows how
+      # to drive the Tauri CLI and locate bundles, but it must not create
+      # the GitHub release or upload latest.json from parallel matrix jobs.
+      # The single publish job below owns the release upload and assembles
+      # latest.json once, from all four targets.
+      - name: Build and sign the desktop bundle
+        uses: tauri-apps/tauri-action@v1
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        with:
+          projectPath: apps/desktop
+          uploadUpdaterJson: false
+          args: --target ${{ matrix.target }}
+      - name: Stage bundles and signatures
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH_LABEL: ${{ matrix.arch_label }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          version = os.environ["VERSION"]
+          bundle_dir = Path(f"apps/desktop/target/{target}/release/bundle")
+          stage = Path("dist-desktop") / target
+          stage.mkdir(parents=True, exist_ok=True)
+
+          keep_suffixes = (".dmg", ".app.tar.gz", ".msi", "-setup.exe",
+                           ".AppImage", ".deb", ".rpm", ".sig")
+          staged = []
+          for path in sorted(bundle_dir.rglob("*")):
+              if not path.is_file() or not path.name.endswith(keep_suffixes):
+                  continue
+              name = path.name
+              # Both macOS architectures produce "4C.app.tar.gz"; rename so
+              # the two updater tarballs (and their signatures) cannot
+              # collide as release assets. Signatures cover file contents,
+              # so renaming does not invalidate them.
+              if name.endswith(".app.tar.gz") or name.endswith(".app.tar.gz.sig"):
+                  sig = ".sig" if name.endswith(".sig") else ""
+                  name = f"4C_{version}_{os.environ['ARCH_LABEL']}.app.tar.gz{sig}"
+              if name in staged:
+                  raise SystemExit(f"duplicate staged bundle name: {name}")
+              shutil.copy2(path, stage / name)
+              staged.append(name)
+
+          updater = {
+              "aarch64-apple-darwin": f"4C_{version}_aarch64.app.tar.gz",
+              "x86_64-apple-darwin": f"4C_{version}_x64.app.tar.gz",
+              "x86_64-pc-windows-msvc": f"4C_{version}_x64-setup.exe",
+              "x86_64-unknown-linux-gnu": f"4C_{version}_amd64.AppImage",
+          }[target]
+          for required in (updater, updater + ".sig"):
+              if required not in staged:
+                  raise SystemExit(
+                      f"expected updater artifact {required} was not produced; "
+                      f"staged: {sorted(staged)}"
+                  )
+          print("staged:", ", ".join(sorted(staged)))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.target }}
+          compression-level: 0
+          path: dist-desktop/${{ matrix.target }}/*
+          if-no-files-found: error
+          # Signed bundles for possibly-unreleased code; keep the window
+          # for re-running a failed publish job, not the 90-day default.
+          retention-days: 30
+
+  publish:
+    needs: [preflight, build]
+    # Only a tag push to the upstream repository publishes. The updater
+    # endpoint and public key belong to dweb-channel/4c; a fork's tag build
+    # stops at workflow artifacts. Dispatch never publishes.
+    if: >-
+      needs.preflight.outputs.enabled == 'true' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.repository == 'dweb-channel/4c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      # Explicit per-target downloads: a desktop-* glob would also match
+      # the desktop-web-bundle artifact and upload Web UI files as release
+      # assets.
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-aarch64-apple-darwin
+          path: artifacts/desktop-aarch64-apple-darwin
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-x86_64-apple-darwin
+          path: artifacts/desktop-x86_64-apple-darwin
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-x86_64-pc-windows-msvc
+          path: artifacts/desktop-x86_64-pc-windows-msvc
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-x86_64-unknown-linux-gnu
+          path: artifacts/desktop-x86_64-unknown-linux-gnu
+      - name: Assemble latest.json and checksums
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          python scripts/check_release_versions.py --tag "$GITHUB_REF_NAME"
+          python scripts/build_desktop_latest_json.py \
+            --artifacts artifacts \
+            --version "$VERSION" \
+            --tag "$GITHUB_REF_NAME" \
+            --repository "$GITHUB_REPOSITORY" \
+            --output artifacts/latest.json \
+            --checksums-output artifacts/desktop-SHA256SUMS.txt \
+            --asset-list-output artifacts/desktop-assets.txt
+      - name: Confirm the remote tag still names this checkout
+        shell: bash
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_REF"
+          if [ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::The remote tag moved during the desktop build."
+            exit 1
+          fi
+      # release.yml owns creating the release (with the release notes) and
+      # runs in parallel with this workflow. Wait for it instead of racing
+      # to create a second, notes-less release. If it never appears, fail
+      # and let the maintainer re-run this job; never move the tag.
+      - name: Wait for the daemon release to exist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deadline=$((SECONDS + 3600))
+          while true; do
+            draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)"
+            if [ "$draft" = false ]; then
+              echo "Release $GITHUB_REF_NAME exists and is published."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for release $GITHUB_REF_NAME from release.yml. " \
+                   "Check that workflow, then re-run the failed jobs of this run."
+              exit 1
+            fi
+            echo "Waiting for release $GITHUB_REF_NAME (draft=${draft:-absent})..."
+            sleep 30
+          done
+      - name: Upload desktop assets, latest.json last
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Bundles and signatures first, manifest last: an updater that
+          # reads latest.json must never be pointed at a missing asset.
+          # --clobber makes re-running this job idempotent.
+          gh release upload "$GITHUB_REF_NAME" \
+            artifacts/desktop-*/* \
+            artifacts/desktop-SHA256SUMS.txt \
+            --clobber
+          gh release upload "$GITHUB_REF_NAME" artifacts/latest.json --clobber
+      - name: Verify uploaded assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json assets \
+            --jq '.assets[].name' > uploaded-assets.txt
+          missing=0
+          while IFS= read -r name; do
+            if ! grep -Fxq "$name" uploaded-assets.txt; then
+              echo "::error::release asset missing after upload: $name"
+              missing=1
+            fi
+          done < artifacts/desktop-assets.txt
+          exit "$missing"
