@@ -180,6 +180,7 @@
   "agentId": "エージェント ID",
   "agentRole": "グループ内ロール",
   "avatarTitle": "アバター",
+  "avatarChangeTitle": "アバターを変更",
   "avatarModeDefault": "デフォルト",
   "avatarModeInitials": "頭文字",
   "avatarModeImage": "画像",

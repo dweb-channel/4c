@@ -180,6 +180,7 @@
   "agentId": "Agent ID",
   "agentRole": "Agent role",
   "avatarTitle": "Avatar",
+  "avatarChangeTitle": "Change avatar",
   "avatarModeDefault": "Default",
   "avatarModeInitials": "Initials",
   "avatarModeImage": "Image",

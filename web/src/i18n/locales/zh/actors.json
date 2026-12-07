@@ -180,6 +180,7 @@
   "agentId": "智能体 ID",
   "agentRole": "组内角色",
   "avatarTitle": "头像",
+  "avatarChangeTitle": "更换头像",
   "avatarModeDefault": "默认",
   "avatarModeInitials": "缩写",
   "avatarModeImage": "图片",
