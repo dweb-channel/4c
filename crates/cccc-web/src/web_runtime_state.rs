@@ -19,6 +19,9 @@ pub(super) fn write(
         &path(home),
         &json!({
             "pid":std::process::id(),
+            // Lets the desktop shell notice a daemon older than itself
+            // after an update and offer a controlled restart.
+            "version":env!("CARGO_PKG_VERSION"),
             "runtime_id":runtime_id,
             "runtime_proof_key":runtime_proof_key,
             "host":host,

@@ -14,6 +14,10 @@ pub struct GroupWaiting {
     /// `None` when the daemon could not read the Group (`state: unknown`).
     pub pending: Option<u64>,
     pub oldest_ts: Option<String>,
+    /// Opaque per-Group revision from the summary, when the daemon sends
+    /// one. Equal revisions mean the pending page has not changed, so the
+    /// shell may reuse what it fetched last time.
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +72,11 @@ pub fn parse_summary(body: &Value) -> Vec<GroupWaiting> {
                 oldest_ts: group
                     .get("oldest_ts")
                     .and_then(Value::as_str)
+                    .map(str::to_owned),
+                revision: group
+                    .get("revision")
+                    .and_then(Value::as_str)
+                    .filter(|revision| !revision.is_empty())
                     .map(str::to_owned),
             })
         })
@@ -169,13 +178,15 @@ mod tests {
     #[test]
     fn summary_parses_counts_and_unknown_groups() {
         let body = json!({"ok":true,"result":{"groups":[
-            {"group_id":"g1","state":"fresh","pending":3,"oldest_ts":"2026-12-06T00:00:00Z"},
+            {"group_id":"g1","state":"fresh","pending":3,"oldest_ts":"2026-12-06T00:00:00Z","revision":"r7"},
             {"group_id":"g2","state":"unknown","pending":null}
         ]}});
         let groups = parse_summary(&body);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].pending, Some(3));
         assert_eq!(groups[1].pending, None);
+        assert_eq!(groups[0].revision.as_deref(), Some("r7"));
+        assert_eq!(groups[1].revision, None);
     }
 
     #[test]

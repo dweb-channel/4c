@@ -6,63 +6,252 @@
 <title>4C</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
-  h1 { font-size: 20px; }
+  header { display: flex; align-items: center; gap: 10px; }
+  header img { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; }
+  h1 { font-size: 20px; margin: 12px 0; }
   textarea, input { width: 100%; box-sizing: border-box; margin: 8px 0; padding: 10px; }
   button { padding: 10px 14px; margin: 4px 4px 4px 0; }
   .item { border: 1px solid #8884; border-radius: 12px; padding: 12px; margin: 12px 0; }
   .meta { opacity: .65; font-size: 13px; }
+  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bar .meta { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .error { color: #c00; white-space: pre-wrap; }
 </style>
 </head>
 <body>
-<h1>4C — Waiting for you</h1>
-<section id="pairing">
+<header>
+  <img id="logo" alt="" hidden />
+  <h1><span id="product">4C</span> — Waiting for you</h1>
+</header>
+<section id="pairing" hidden>
   <p>Paste the pairing code from your desktop (QR scanning lands with the
   camera plugin; the payload format is identical).</p>
   <textarea id="payload" rows="3" placeholder="cccc://pair?v=1&amp;endpoint=…&amp;token=…"></textarea>
   <button id="pair">Pair</button>
 </section>
 <section id="queue" hidden>
-  <p class="meta" id="endpoint"></p>
-  <button id="refresh">Refresh</button>
+  <div class="bar">
+    <p class="meta" id="endpoint"></p>
+    <button id="refresh">Refresh</button>
+    <button id="unpair">Unpair</button>
+  </div>
+  <p class="meta" id="sync"></p>
   <div id="items"></div>
 </section>
 <p class="error" id="error"></p>
 <script>
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
-const showError = (e) => { $("error").textContent = String(e); };
+const showError = (e) => { $("error").textContent = e ? String(e) : ""; };
+
+// Poll cadence while the app is in the foreground. The summary is cheap
+// and revision-aware; pending pages are refetched only when a Group's
+// revision changes (the shell caches them in Rust).
+const POLL_MS = 15000;
+
+let paired = false;
+let pollTimer = null;
+let refreshing = null;   // in-flight refresh promise
+let refreshAgain = false; // a refresh was requested while one ran
+let lastQueueSignature = null;
+let lastBrandingStamp = undefined;
+
+// --- pairing -------------------------------------------------------------
+
+function showPaired(display) {
+  paired = true;
+  $("pairing").hidden = true;
+  $("queue").hidden = false;
+  $("endpoint").textContent = (display.name ? display.name + " · " : "") + display.endpoint;
+}
+
+function showUnpaired(message) {
+  paired = false;
+  stopPolling();
+  lastQueueSignature = null;
+  lastBrandingStamp = undefined;
+  rendered.clear();
+  $("items").replaceChildren();
+  $("queue").hidden = true;
+  $("pairing").hidden = false;
+  applyBranding(null);
+  showError(message || "");
+}
 
 $("pair").onclick = async () => {
   try {
     const display = await invoke("pair", { payload: $("payload").value });
     $("payload").value = "";
-    $("pairing").hidden = true;
-    $("queue").hidden = false;
-    $("endpoint").textContent = (display.name ? display.name + " · " : "") + display.endpoint;
-    await refresh();
+    showError(display.persist_error
+      ? `Paired for this session only; it could not be saved: ${display.persist_error}`
+      : "");
+    showPaired(display);
+    startPolling();
   } catch (e) { showError(e); }
 };
-$("refresh").onclick = () => refresh().catch(showError);
 
-async function refresh() {
-  $("error").textContent = "";
-  const data = await invoke("waiting");
-  const root = $("items");
-  root.replaceChildren();
-  let total = 0;
+$("unpair").onclick = async () => {
+  try {
+    await invoke("unpair");
+    showUnpaired("");
+  } catch (e) { showUnpaired(`Unpaired, but the saved pairing could not be removed: ${e}`); }
+};
+
+$("refresh").onclick = () => refresh();
+
+// --- branding ------------------------------------------------------------
+
+function applyBranding(branding) {
+  const name = branding && branding.product_name ? branding.product_name : "4C";
+  $("product").textContent = name;
+  document.title = name;
+  const logo = $("logo");
+  if (branding && branding.logo) {
+    if (logo.src !== branding.logo) logo.src = branding.logo;
+    logo.hidden = false;
+  } else {
+    logo.hidden = true;
+    logo.removeAttribute("src");
+  }
+}
+
+async function refreshBranding() {
+  try {
+    const branding = await invoke("branding");
+    const stamp = branding ? `${branding.product_name}|${branding.updated_at}|${branding.logo ? branding.logo.length : 0}` : null;
+    if (stamp !== lastBrandingStamp) {
+      lastBrandingStamp = stamp;
+      applyBranding(branding);
+    }
+  } catch (_) {
+    // Branding is decoration: keep whatever is shown and let the queue
+    // refresh report connectivity problems.
+  }
+}
+
+// --- refresh scheduling --------------------------------------------------
+
+function startPolling() {
+  stopPolling();
+  if (!paired || document.visibilityState !== "visible") return;
+  refresh();
+  pollTimer = setInterval(refresh, POLL_MS);
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+// Coming back to the foreground refreshes at once; while hidden nothing
+// polls, so a backgrounded phone spends no radio time on the queue.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") startPolling();
+  else stopPolling();
+});
+
+// Never overlap refreshes: one that is requested while another runs is
+// coalesced into a single follow-up.
+function refresh() {
+  if (!paired) return Promise.resolve();
+  if (refreshing) { refreshAgain = true; return refreshing; }
+  refreshing = (async () => {
+    $("sync").textContent = "Updating…";
+    try {
+      const [data] = await Promise.all([invoke("waiting"), refreshBranding()]);
+      if (!paired) return;
+      showError("");
+      renderQueue(data);
+      $("sync").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    } catch (e) {
+      $("sync").textContent = "";
+      showError(e);
+    } finally {
+      refreshing = null;
+      if (refreshAgain) { refreshAgain = false; refresh(); }
+    }
+  })();
+  return refreshing;
+}
+
+// --- keyed, incremental queue rendering ----------------------------------
+
+// key -> { el, sig }. Unchanged entries keep their DOM node (and whatever
+// the user is typing); only new, changed, or removed entries touch the DOM.
+const rendered = new Map();
+// event_id -> { signature, id }: one idempotency key per distinct answer.
+const attempts = new Map();
+
+function renderQueue(data) {
+  const signature = JSON.stringify(data.groups);
+  if (signature === lastQueueSignature) return;
+  lastQueueSignature = signature;
+
+  const wanted = [];
   for (const group of data.groups) {
     if (group.pending === null) {
-      root.append(note(`Group ${group.group_id}: state unknown`));
+      wanted.push({ key: `unknown:${group.group_id}`, sig: "unknown",
+        make: () => note(`Group ${group.group_id}: state unknown`) });
       continue;
     }
-    for (const item of group.items) { total += 1; root.append(render(item)); }
+    for (const item of group.items) {
+      wanted.push({ key: `item:${item.group_id}:${item.event_id}`, sig: JSON.stringify(item),
+        make: () => render(item) });
+    }
   }
-  if (total === 0) root.append(note("Nothing waiting."));
+  if (wanted.length === 0) {
+    wanted.push({ key: "empty", sig: "empty", make: () => note("Nothing waiting.") });
+  }
+
+  const root = $("items");
+  const keep = new Set(wanted.map((entry) => entry.key));
+  for (const [key, entry] of rendered) {
+    if (!keep.has(key)) { entry.el.remove(); rendered.delete(key); }
+  }
+  for (const id of attempts.keys()) {
+    if (![...keep].some((key) => key.endsWith(`:${id}`))) attempts.delete(id);
+  }
+  let cursor = root.firstChild;
+  for (const entry of wanted) {
+    let current = rendered.get(entry.key);
+    if (current && current.sig !== entry.sig) {
+      const replacement = entry.make();
+      carryDraft(current.el, replacement);
+      current.el.replaceWith(replacement);
+      current = { el: replacement, sig: entry.sig };
+      rendered.set(entry.key, current);
+    } else if (!current) {
+      current = { el: entry.make(), sig: entry.sig };
+      rendered.set(entry.key, current);
+    }
+    if (current.el !== cursor) root.insertBefore(current.el, cursor);
+    else cursor = cursor.nextSibling;
+  }
 }
+
+// If an item's content changes while the user is typing a reply, keep
+// the draft and the focus.
+function carryDraft(from, to) {
+  const before = from.querySelector("input");
+  const after = to.querySelector("input");
+  if (!before || !after || !before.value) return;
+  after.value = before.value;
+  if (document.activeElement === before) after.focus();
+}
+
 function note(text) {
   const p = document.createElement("p"); p.textContent = text; return p;
 }
+
+// Drop an answered item at once instead of waiting for the next refresh.
+function removeItem(item) {
+  const key = `item:${item.group_id}:${item.event_id}`;
+  const entry = rendered.get(key);
+  if (entry) { entry.el.remove(); rendered.delete(key); }
+  attempts.delete(item.event_id);
+  lastQueueSignature = null;
+}
+
 function render(item) {
   const box = document.createElement("div"); box.className = "item";
   const meta = document.createElement("div"); meta.className = "meta";
@@ -82,15 +271,24 @@ function render(item) {
   // returns the first result instead of answering twice. A different
   // option or text after a failure is a new answer and must mint a fresh
   // key, or the daemon would silently return the first answer's result.
-  let lastAttempt = null;
+  // Keys live outside the element so a re-render keeps them.
   const clientId = (signature) => {
-    if (!lastAttempt || lastAttempt.signature !== signature) {
-      lastAttempt = {
-        signature,
-        id: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      };
-    }
-    return lastAttempt.id;
+    const last = attempts.get(item.event_id);
+    if (last && last.signature === signature) return last.id;
+    const id = `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    attempts.set(item.event_id, { signature, id });
+    return id;
+  };
+  const submit = async (button, args, signature) => {
+    button.disabled = true;
+    try {
+      await invoke("answer", {
+        groupId: item.group_id, eventId: item.event_id,
+        clientId: clientId(signature), ...args,
+      });
+      removeItem(item);
+      refresh();
+    } catch (e) { button.disabled = false; showError(e); }
   };
   if (item.question) {
     for (const option of item.question.options) {
@@ -101,17 +299,8 @@ function render(item) {
       if (item.question.recommended_option_id === option.id) {
         button.textContent += " (recommended)";
       }
-      button.onclick = async () => {
-        button.disabled = true;
-        try {
-          await invoke("answer", {
-            groupId: item.group_id, eventId: item.event_id,
-            clientId: clientId(`option:${option.id}`),
-            optionId: option.id, text: null, note: null,
-          });
-          await refresh();
-        } catch (e) { button.disabled = false; showError(e); }
-      };
+      button.onclick = () => submit(button,
+        { optionId: option.id, text: null, note: null }, `option:${option.id}`);
       box.append(button);
     }
   }
@@ -119,21 +308,27 @@ function render(item) {
   input.placeholder = "Reply…";
   const send = document.createElement("button");
   send.textContent = "Reply";
-  send.onclick = async () => {
+  send.onclick = () => {
     if (!input.value.trim()) return;
-    send.disabled = true;
-    try {
-      await invoke("answer", {
-        groupId: item.group_id, eventId: item.event_id,
-        clientId: clientId(`text:${input.value}`),
-        optionId: null, text: input.value, note: null,
-      });
-      await refresh();
-    } catch (e) { send.disabled = false; showError(e); }
+    submit(send, { optionId: null, text: input.value, note: null }, `text:${input.value}`);
   };
   box.append(input, send);
   return box;
 }
+
+// --- startup -------------------------------------------------------------
+
+(async () => {
+  try {
+    const state = await invoke("status");
+    if (state.paired) {
+      showPaired(state.pairing);
+      startPolling();
+    } else {
+      showUnpaired(state.error ? `Saved pairing could not be loaded: ${state.error}` : "");
+    }
+  } catch (e) { showUnpaired(String(e)); }
+})();
 </script>
 </body>
 </html>

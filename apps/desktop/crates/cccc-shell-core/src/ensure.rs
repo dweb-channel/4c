@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{DaemonConfig, probe_web_ui};
+use crate::{DaemonConfig, WebLocator, WebTarget, probe_web_ui};
 
 /// Readiness probe used by [`ensure_daemon_with`].
 pub trait DaemonProbe {
@@ -73,18 +73,39 @@ where
 /// Production spawner for `cccc --headless`.
 ///
 /// The child is detached from the shell's process group and console so
-/// closing the shell does not stop the daemon. Standard streams are closed
-/// because the daemon owns its own logs and runtime state.
-#[derive(Clone, Copy, Debug)]
+/// closing the shell does not stop the daemon. Without a log path the
+/// standard streams are closed, because the daemon owns its own logs and
+/// runtime state; with one, stdout and stderr go to that file (truncated
+/// per spawn) so an early crash leaves its reason behind.
+#[derive(Clone, Debug)]
 pub struct ProcessSpawner {
     port: u16,
+    log: Option<PathBuf>,
 }
 
 impl ProcessSpawner {
     /// Create a spawner that passes `port` to the daemon through
     /// `CCCC_WEB_PORT`.
     pub fn new(port: u16) -> Self {
-        Self { port }
+        Self { port, log: None }
+    }
+
+    /// Send the daemon's stdout and stderr to `path`.
+    pub fn with_log(mut self, path: impl Into<PathBuf>) -> Self {
+        self.log = Some(path.into());
+        self
+    }
+
+    fn output(&self) -> (Stdio, Stdio) {
+        let opened = self.log.as_deref().and_then(|path| {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).ok()?;
+            }
+            let file = std::fs::File::create(path).ok()?;
+            let copy = file.try_clone().ok()?;
+            Some((Stdio::from(file), Stdio::from(copy)))
+        });
+        opened.unwrap_or_else(|| (Stdio::null(), Stdio::null()))
     }
 }
 
@@ -92,13 +113,61 @@ impl DaemonSpawner for ProcessSpawner {
     type Child = Child;
 
     fn spawn(&self, binary: &Path) -> io::Result<Self::Child> {
+        let (stdout, stderr) = self.output();
         background_command(binary)
             .arg("--headless")
             .env("CCCC_WEB_PORT", self.port.to_string())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
             .spawn()
+    }
+}
+
+/// The last `max_bytes` of a log file as text, starting at a line
+/// boundary, or `None` when it is missing or empty.
+pub fn read_log_tail(path: &Path, max_bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    let start = length.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = if start > 0 {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        &text
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Stop the daemon with `binary daemon stop --keep-agents`, waiting at
+/// most `timeout`. Running agents keep running. Returns whether the
+/// command reported success.
+pub fn stop_daemon_keeping_agents(binary: &Path, timeout: Duration) -> io::Result<bool> {
+    let mut child = background_command(binary)
+        .args(["daemon", "stop", "--keep-agents"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.success());
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "daemon stop did not finish in time",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -246,8 +315,77 @@ where
     S: DaemonSpawner,
     C: Clock,
 {
-    if probe.is_ready(config.port) {
-        return Ok(EnsureOutcome::AlreadyRunning);
+    ensure_until_ready(
+        config,
+        binary,
+        || probe.is_ready(config.port).then_some(()),
+        spawner,
+        clock,
+    )
+    .map(|(outcome, ())| outcome)
+}
+
+/// Where [`ensure_daemon_located`] found the Web UI.
+#[derive(Debug)]
+pub struct Located<C> {
+    /// Whether a daemon was already answering or this call spawned one.
+    pub outcome: EnsureOutcome<C>,
+    /// The address that answered.
+    pub target: WebTarget,
+}
+
+/// Ensure the daemon Web UI is ready wherever the daemon actually binds.
+///
+/// Like [`ensure_daemon`], but each probe round re-reads the binding the
+/// daemon recorded (see [`WebLocator`]), so a saved custom Web Access
+/// host/port is followed, including one the freshly spawned daemon picks.
+/// When `log` is given the spawned daemon's stdout and stderr go there,
+/// so a startup crash leaves its reason behind.
+pub fn ensure_daemon_located(
+    config: &DaemonConfig,
+    locator: &WebLocator,
+    binary: &Path,
+    log: Option<&Path>,
+) -> Result<Located<Child>, EnsureError> {
+    let mut spawner = ProcessSpawner::new(config.port);
+    if let Some(log) = log {
+        spawner = spawner.with_log(log);
+    }
+    ensure_until_ready(
+        config,
+        binary,
+        || find_ready_target(locator, &crate::probe_target),
+        &spawner,
+        &SystemClock,
+    )
+    .map(|(outcome, target)| Located { outcome, target })
+}
+
+/// The first of `locator`'s candidates that answers as the 4C Web UI.
+pub fn find_ready_target(
+    locator: &WebLocator,
+    probe: &dyn Fn(&WebTarget) -> bool,
+) -> Option<WebTarget> {
+    locator
+        .candidates()
+        .into_iter()
+        .find(|target| probe(target))
+}
+
+fn ensure_until_ready<T, R, S, C>(
+    config: &DaemonConfig,
+    binary: &Path,
+    ready: R,
+    spawner: &S,
+    clock: &C,
+) -> Result<(EnsureOutcome<S::Child>, T), EnsureError>
+where
+    R: Fn() -> Option<T>,
+    S: DaemonSpawner,
+    C: Clock,
+{
+    if let Some(found) = ready() {
+        return Ok((EnsureOutcome::AlreadyRunning, found));
     }
 
     let mut child = spawner.spawn(binary).map_err(|source| EnsureError::Spawn {
@@ -258,8 +396,8 @@ where
     let started = clock.now();
     let poll_interval = config.poll_interval.max(Duration::from_millis(1));
     loop {
-        if probe.is_ready(config.port) {
-            return Ok(EnsureOutcome::Spawned(child));
+        if let Some(found) = ready() {
+            return Ok((EnsureOutcome::Spawned(child), found));
         }
 
         let exit = match child.try_exit() {
@@ -272,8 +410,8 @@ where
             // Two shells racing to start the daemon: the loser exits on
             // the home lock while the winner's Web UI comes up. That is
             // success, not a startup failure.
-            if probe.is_ready(config.port) {
-                return Ok(EnsureOutcome::AlreadyRunning);
+            if let Some(found) = ready() {
+                return Ok((EnsureOutcome::AlreadyRunning, found));
             }
             return Err(EnsureError::Exited {
                 binary: binary.to_path_buf(),
@@ -600,5 +738,74 @@ mod tests {
             Some("missing binary")
         );
         assert!(clock.sleeps.borrow().is_empty());
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cccc-shell-core-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn ready_target_follows_the_first_answering_candidate() {
+        let home = scratch_dir("ready-target");
+        std::fs::create_dir_all(home.join("daemon")).expect("daemon dir");
+        std::fs::write(
+            home.join("daemon").join("web_runtime.json"),
+            br#"{"host":"0.0.0.0","port":9400}"#,
+        )
+        .expect("record");
+        let locator = WebLocator::new(Some(home.clone()), &DaemonConfig::new(8848));
+
+        let saved_port_answers = |target: &WebTarget| target.port == 9400;
+        assert_eq!(
+            find_ready_target(&locator, &saved_port_answers),
+            Some(WebTarget::loopback(9400))
+        );
+        let only_fallback_answers = |target: &WebTarget| target.port == 8848;
+        assert_eq!(
+            find_ready_target(&locator, &only_fallback_answers),
+            Some(WebTarget::loopback(8848))
+        );
+        assert_eq!(find_ready_target(&locator, &|_: &WebTarget| false), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn log_tail_starts_at_a_line_boundary() {
+        let dir = scratch_dir("log-tail");
+        let log = dir.join("daemon.log");
+        assert_eq!(read_log_tail(&log, 64), None);
+        std::fs::write(&log, "first line\nsecond line\nthird line\n").expect("log");
+        assert_eq!(
+            read_log_tail(&log, 1024).as_deref(),
+            Some("first line\nsecond line\nthird line")
+        );
+        assert_eq!(read_log_tail(&log, 15).as_deref(), Some("third line"));
+        std::fs::write(&log, "\n\n").expect("log");
+        assert_eq!(read_log_tail(&log, 64), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawned_process_output_is_captured_in_the_log() {
+        let dir = scratch_dir("spawn-log");
+        let log = dir.join("logs").join("daemon.log");
+        // `sh --headless` rejects the unknown option on stderr and exits,
+        // standing in for a daemon that crashes during startup.
+        let mut child = ProcessSpawner::new(8848)
+            .with_log(&log)
+            .spawn(Path::new("/bin/sh"))
+            .expect("spawn");
+        let status = child.wait().expect("wait");
+        assert!(!status.success());
+        assert!(read_log_tail(&log, 4096).is_some_and(|tail| tail.contains("headless")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

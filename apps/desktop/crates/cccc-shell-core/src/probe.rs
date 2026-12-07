@@ -4,9 +4,11 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use crate::WebTarget;
+
 /// Overall budget for one probe exchange. The daemon is on loopback, so a
 /// healthy answer arrives in milliseconds; 800ms is generous headroom that
-/// still keeps the 250ms readiness poll responsive.
+/// still keeps the readiness poll responsive.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const MAX_PROBE_RESPONSE_BYTES: usize = 8192;
 
@@ -36,30 +38,41 @@ impl ProbeTransport for TcpProbeTransport {
         request: &[u8],
         timeout: Duration,
     ) -> io::Result<Vec<u8>> {
-        // One deadline for the whole exchange, not per operation: a
-        // service that drips one byte just inside each read timeout must
-        // not stall the probe (and with it the readiness loop) forever.
-        let deadline = Instant::now() + timeout;
-        let mut stream = TcpStream::connect_timeout(&address, remaining(deadline)?)?;
-        stream.set_write_timeout(Some(remaining(deadline)?))?;
-        stream.write_all(request)?;
-
-        let mut response = Vec::new();
-        let mut buffer = [0_u8; 1024];
-        while response.len() < MAX_PROBE_RESPONSE_BYTES {
-            stream.set_read_timeout(Some(remaining(deadline)?))?;
-            match stream.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    let remaining = MAX_PROBE_RESPONSE_BYTES - response.len();
-                    response.extend_from_slice(&buffer[..count.min(remaining)]);
-                }
-                Err(_) if !response.is_empty() => break,
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(response)
+        exchange_limited(address, request, timeout, MAX_PROBE_RESPONSE_BYTES)
     }
+}
+
+/// One HTTP/1.0 exchange with a single deadline and a response cap.
+fn exchange_limited(
+    address: SocketAddr,
+    request: &[u8],
+    timeout: Duration,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    // One deadline for the whole exchange, not per operation: a
+    // service that drips one byte just inside each read timeout must
+    // not stall the probe (and with it the readiness loop) forever.
+    let deadline = Instant::now() + timeout;
+    let mut stream = TcpStream::connect_timeout(&address, remaining(deadline)?)?;
+    stream.set_nodelay(true)?;
+    stream.set_write_timeout(Some(remaining(deadline)?))?;
+    stream.write_all(request)?;
+
+    let mut response = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    while response.len() < max_bytes {
+        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                let remaining = max_bytes - response.len();
+                response.extend_from_slice(&buffer[..count.min(remaining)]);
+            }
+            Err(_) if !response.is_empty() => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(response)
 }
 
 /// Probe the daemon Web UI on `127.0.0.1:port`.
@@ -73,18 +86,116 @@ pub fn probe_web_ui(port: u16) -> bool {
 
 /// Probe the daemon Web UI using an injected transport.
 pub fn probe_web_ui_with_transport(port: u16, transport: &dyn ProbeTransport) -> bool {
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let request = format!(
-        "GET /api/v1/ready HTTP/1.0\r\n\
-         Host: 127.0.0.1:{port}\r\n\
-         Accept: application/json\r\n\
-         User-Agent: cccc-desktop-shell\r\n\
-         Connection: close\r\n\
-         \r\n"
-    );
+    probe_target_with_transport(&WebTarget::loopback(port), transport)
+}
+
+/// Probe the daemon Web UI at `target` (see [`probe_web_ui`]).
+pub fn probe_target(target: &WebTarget) -> bool {
+    probe_target_with_transport(target, &TcpProbeTransport)
+}
+
+/// Probe `target` using an injected transport.
+pub fn probe_target_with_transport(target: &WebTarget, transport: &dyn ProbeTransport) -> bool {
+    let Some(address) = target.socket_addr() else {
+        return false;
+    };
+    let request = get_request(target, "/api/v1/ready");
     transport
         .exchange(address, request.as_bytes(), PROBE_TIMEOUT)
         .is_ok_and(|response| parse_probe_response(&response))
+}
+
+fn get_request(target: &WebTarget, path: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.0\r\n\
+         Host: {}\r\n\
+         Accept: application/json\r\n\
+         User-Agent: cccc-desktop-shell\r\n\
+         Connection: close\r\n\
+         \r\n",
+        target.authority()
+    )
+}
+
+/// A small HTTP response read by [`http_get`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HttpResponse {
+    /// Status code.
+    pub status: u16,
+    /// `Content-Type`, lowercased, without parameters.
+    pub content_type: Option<String>,
+    /// `Location` header, for redirects.
+    pub location: Option<String>,
+    /// Decoded body.
+    pub body: Vec<u8>,
+}
+
+/// `GET path` on `target`, buffering at most `max_bytes` of response.
+///
+/// For small loopback reads (branding, icons). A response over the cap is
+/// an error, never a silently shortened body.
+pub fn http_get(
+    target: &WebTarget,
+    path: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> io::Result<HttpResponse> {
+    let address = target
+        .socket_addr()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Web UI address did not resolve"))?;
+    let request = get_request(target, path);
+    // One extra byte tells "exactly max_bytes" from "truncated".
+    let raw = exchange_limited(address, request.as_bytes(), timeout, max_bytes + 1)?;
+    if raw.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "response too large",
+        ));
+    }
+    parse_http_response(&raw)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed HTTP response"))
+}
+
+/// Parse a complete HTTP/1.x response.
+pub fn parse_http_response(response: &[u8]) -> Option<HttpResponse> {
+    let (headers, body) = split_response(response)?;
+    let status_line = headers.split(|byte| *byte == b'\n').next()?;
+    let status_line = String::from_utf8_lossy(status_line);
+    let mut parts = status_line.split_whitespace();
+    if !parts.next()?.starts_with("HTTP/") {
+        return None;
+    }
+    let status = parts.next()?.parse::<u16>().ok()?;
+    let body = if is_chunked(headers) {
+        decode_chunked(body)?
+    } else {
+        body.to_vec()
+    };
+    Some(HttpResponse {
+        status,
+        content_type: header(headers, "content-type").map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        }),
+        location: header(headers, "location"),
+        body,
+    })
+}
+
+fn header(headers: &[u8], name: &str) -> Option<String> {
+    String::from_utf8_lossy(headers)
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_owned())
+        })
 }
 
 /// Parse an HTTP response from `/api/v1/ready`.
@@ -94,35 +205,13 @@ pub fn probe_web_ui_with_transport(port: u16, transport: &dyn ProbeTransport) ->
 /// JSON rather than substring-matched, so an unrelated service that
 /// merely quotes those strings is not mistaken for 4C.
 pub fn parse_probe_response(response: &[u8]) -> bool {
-    let Some((headers, body)) = split_response(response) else {
+    let Some(response) = parse_http_response(response) else {
         return false;
     };
-    let Some(status_line) = headers.split(|byte| *byte == b'\n').next() else {
-        return false;
-    };
-    let status_line = String::from_utf8_lossy(status_line);
-    let mut parts = status_line.split_whitespace();
-    let Some(version) = parts.next() else {
-        return false;
-    };
-    let Some(status) = parts.next() else {
-        return false;
-    };
-    if !version.starts_with("HTTP/") || status != "200" {
+    if response.status != 200 {
         return false;
     }
-
-    let decoded;
-    let body = if is_chunked(headers) {
-        let Some(bytes) = decode_chunked(body) else {
-            return false;
-        };
-        decoded = bytes;
-        &decoded
-    } else {
-        body
-    };
-    let Ok(envelope) = serde_json::from_slice::<serde_json::Value>(body) else {
+    let Ok(envelope) = serde_json::from_slice::<serde_json::Value>(&response.body) else {
         return false;
     };
     envelope.get("ok") == Some(&serde_json::Value::Bool(true))
@@ -310,6 +399,33 @@ mod tests {
     fn probe_deadline_remaining_expires() {
         assert!(remaining(Instant::now() + Duration::from_secs(5)).is_ok());
         assert!(remaining(Instant::now() - Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn http_response_exposes_status_type_location_and_body() {
+        let response = parse_http_response(
+            b"HTTP/1.1 307 Temporary Redirect\r\nContent-Type: Image/PNG; q=1\r\nLocation: /ui/logo.png\r\n\r\nbody",
+        )
+        .expect("response");
+        assert_eq!(response.status, 307);
+        assert_eq!(response.content_type.as_deref(), Some("image/png"));
+        assert_eq!(response.location.as_deref(), Some("/ui/logo.png"));
+        assert_eq!(response.body, b"body");
+    }
+
+    #[test]
+    fn probe_uses_the_target_authority() {
+        let transport = FakeTransport::returning(
+            b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"result\":{\"web\":\"ready\"}}",
+        );
+        let target = WebTarget::from_bound("::1", 9100).expect("target");
+        assert!(probe_target_with_transport(&target, &transport));
+        let calls = transport.calls.borrow();
+        assert_eq!(
+            calls[0].0,
+            SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 9100))
+        );
+        assert!(calls[0].1.contains("Host: [::1]:9100\r\n"));
     }
 
     #[test]

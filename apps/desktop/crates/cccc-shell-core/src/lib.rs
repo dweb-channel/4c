@@ -11,23 +11,38 @@
 //! to keep working after the window closes. Nothing in this crate kills a
 //! daemon process.
 
+mod binding;
+pub mod branding;
 mod discovery;
 mod ensure;
 mod probe;
 
 use std::time::Duration;
 
+pub use binding::{
+    LiveRuntime, WebLocator, WebTarget, cccc_home_from_env, parse_live_runtime, read_live_runtime,
+    resolve_cccc_home,
+};
 pub use discovery::{
     BinarySource, DiscoveredBinary, DiscoveryInputs, discover_binary, discover_binary_from_env,
 };
 pub use ensure::{
-    Clock, DaemonProbe, DaemonSpawner, EnsureError, EnsureOutcome, ProcessSpawner, SpawnedDaemon,
-    SystemClock, TcpDaemonProbe, ensure_daemon, ensure_daemon_with,
+    Clock, DaemonProbe, DaemonSpawner, EnsureError, EnsureOutcome, Located, ProcessSpawner,
+    SpawnedDaemon, SystemClock, TcpDaemonProbe, ensure_daemon, ensure_daemon_located,
+    ensure_daemon_with, find_ready_target, read_log_tail, stop_daemon_keeping_agents,
 };
 pub use probe::{
-    ProbeTransport, TcpProbeTransport, parse_probe_response, probe_web_ui,
+    HttpResponse, ProbeTransport, TcpProbeTransport, http_get, parse_http_response,
+    parse_probe_response, probe_target, probe_target_with_transport, probe_web_ui,
     probe_web_ui_with_transport,
 };
+
+/// Whether a daemon reporting `daemon_version` should be restarted to
+/// match a shell at `shell_version`. A record without a version comes
+/// from a daemon older than this check, so it is outdated by definition.
+pub fn daemon_is_outdated(daemon_version: Option<&str>, shell_version: &str) -> bool {
+    daemon_version.is_none_or(|version| version.trim() != shell_version.trim())
+}
 
 /// Loopback host used by the desktop shell to reach the daemon Web UI.
 pub const DEFAULT_WEB_HOST: &str = "127.0.0.1";
@@ -43,9 +58,11 @@ pub const DEFAULT_WEB_PORT: u16 = 8848;
 /// daemon keeps starting and the shell keeps probing in the background.
 pub const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Default interval between Web UI readiness probes. Loopback probes are
-/// cheap; 250ms keeps navigation snappy without busy-waiting.
-pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Default interval between Web UI readiness probes. A refused loopback
+/// connect costs microseconds, so 100ms makes the window switch to the
+/// Web UI within a frame or two of the daemon answering, without
+/// busy-waiting.
+pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Configuration for locating and starting the daemon Web UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -121,6 +138,13 @@ mod tests {
         for value in [None, Some(""), Some("not-a-port"), Some("0"), Some("65536")] {
             assert_eq!(resolve_web_port(value), DEFAULT_WEB_PORT, "{value:?}");
         }
+    }
+
+    #[test]
+    fn daemon_version_mismatch_or_absence_is_outdated() {
+        assert!(!daemon_is_outdated(Some("0.4.66"), "0.4.66"));
+        assert!(daemon_is_outdated(Some("0.4.65"), "0.4.66"));
+        assert!(daemon_is_outdated(None, "0.4.66"));
     }
 
     #[test]

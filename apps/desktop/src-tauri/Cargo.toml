@@ -25,6 +25,8 @@ tauri-build.workspace = true
 cccc-shell-core = { path = "../crates/cccc-shell-core" }
 serde_json.workspace = true
 tauri.workspace = true
+tauri-plugin-opener.workspace = true
+tauri-plugin-single-instance.workspace = true
 tauri-plugin-updater.workspace = true
 
 [lints]

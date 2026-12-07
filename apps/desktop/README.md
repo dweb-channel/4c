@@ -64,16 +64,20 @@ maintainer is ready to own GUI runners. See [Proposed CI](#proposed-ci).
 
 On startup the shell:
 
-1. Resolves the Web UI port from `CCCC_WEB_PORT`, defaulting to `8848`.
-   Missing, malformed, and zero values fall back to `8848`.
-2. Probes `GET http://127.0.0.1:<port>/api/v1/ready` and parses the
+1. Finds the Web UI address: the binding the daemon recorded (see
+   [Finding the live binding](#finding-the-live-binding)), then the port
+   from `CCCC_WEB_PORT`, defaulting to `8848`. Missing, malformed, and
+   zero values fall back to `8848`.
+2. Probes `GET http://<host>:<port>/api/v1/ready` and parses the
    standard success envelope as JSON, requiring `"web":"ready"` in the
    result. An unrelated HTTP service occupying the port — including one
    that merely quotes those strings — is therefore not mistaken for 4C.
 3. If the probe fails, discovers the `cccc` binary and spawns
-   `cccc --headless`, passing the resolved port through `CCCC_WEB_PORT`.
-4. Polls readiness for up to 30 seconds, then navigates the window from the
-   local fallback page to `http://127.0.0.1:<port>/`. By default that is
+   `cccc --headless`, passing the resolved port through `CCCC_WEB_PORT`
+   (a saved Web Access setting still takes precedence in the daemon).
+4. Polls readiness for up to 30 seconds, re-reading the recorded binding
+   each round, then navigates the window from the local fallback page to
+   the address that answered. By default that is
    `http://127.0.0.1:8848/`. If the spawned daemon exits first (home-lock
    race, port taken, startup crash), the shell fails fast with the exit
    status instead of probing for the full timeout; if the Web UI answers
@@ -107,25 +111,52 @@ detached from the shell's process group and console, and the shell contains
 no exit handler that stops it. Agents keep working after the window closes.
 A future “Quit 4C entirely” action must stop the daemon explicitly.
 
+### Finding the live binding
+
+The daemon CLI resolves its Web binding from flags, the saved Web Access
+host/port setting, `CCCC_WEB_HOST`/`CCCC_WEB_PORT`, then the default, and
+records what it actually bound in `<CCCC_HOME>/daemon/web_runtime.json`
+(`CCCC_HOME` defaults to `~/.cccc`). On every probe round the shell reads
+that record first and falls back to the environment/default loopback
+port, so a saved custom port or host is followed without the shell
+re-implementing the precedence. Wildcard (`0.0.0.0`, `::`) and `localhost`
+bindings are opened on `127.0.0.1`.
+
+### Shell behavior
+
+- **Startup output:** a spawned daemon's stdout/stderr go to
+  `<app log dir>/daemon-spawn.log` (truncated per spawn); when startup
+  fails, its last lines are shown on the fallback page.
+- **Single instance:** a second launch focuses the existing window
+  (`tauri-plugin-single-instance`). At most one starter/recovery watcher
+  runs at a time; the watcher stops when the window is closed. On macOS,
+  clicking the Dock icon after closing the window recreates it.
+- **Navigation policy:** the window shows only the bundled fallback page
+  and the daemon Web UI origin. Other `http(s)`/`mailto` links, and
+  `window.open`/`target=_blank`, open in the system browser.
+- **Version handshake:** the daemon records its `version` in
+  `web_runtime.json`. When a bundled-sidecar shell finds an already-running
+  daemon with a different (or no recorded) version, it offers a restart:
+  `cccc daemon stop --keep-agents`, then the normal start. With a daemon
+  from `CCCC_BIN`/PATH (development) the mismatch is only logged, since a
+  restart could start the same old binary.
+- **Branding:** the window title follows the Web UI product name and the
+  window icon follows the branding PNG (`/apple-touch-icon.png`), re-read
+  every 5s and on focus; the icon is refetched only when branding changes.
+  Window icons show in the Windows taskbar and on Linux. On macOS the Dock
+  keeps the bundle icon: changing it at runtime needs an `unsafe` AppKit
+  call, which the workspace forbids. A custom logo that is not PNG (SVG,
+  JPEG) leaves the default icon, matching the daemon's touch-icon route.
+- **Smooth start:** the window stays hidden until the fallback page has
+  painted (no blank frame), readiness is polled every 100ms, and release
+  builds use LTO with one codegen unit.
+
 ### Known lifecycle limitations
 
-- The shell currently discovers only the environment/default loopback port.
-  The daemon CLI also honors a saved Web Access host/port setting, which
-  takes precedence over `CCCC_WEB_PORT`. If a user saved a non-default port
-  or a non-loopback host, the shell may probe the wrong address. Discovering
-  the live daemon binding or saved setting is follow-up work.
-- The readiness endpoint does not expose the daemon version. See
-  [Post-update daemon handshake](#post-update-daemon-handshake-todo).
-- There is no single-instance handling yet; launching the shell twice opens
-  two windows onto the same daemon. The daemon home lock keeps the second
-  spawn from starting a second daemon. On macOS, closing the window keeps
-  the app alive; clicking the Dock icon recreates the window and re-runs
-  the daemon starter.
-- There is no navigation policy yet: external links in the Web UI navigate
-  the shell window itself. Restricting navigation to loopback needs care
-  not to break in-window sign-in flows, so it is a deliberate follow-up.
 - Tray icon, Waiting-count badge, native notifications, deep links, and
   package-manager distribution are not implemented yet.
+- Links that must complete a sign-in inside the window would now open in
+  the system browser; no such flow exists in the Web UI today.
 
 ## Development
 
@@ -275,27 +306,20 @@ Updater signing is separate from operating-system code signing:
 
 Verified updates do not remove first-install OS trust prompts.
 
-## Post-update daemon handshake TODO
+## Post-update daemon handshake
 
-This is not solved yet and must be designed before release.
+The shell reads the daemon's identity from `CCCC_HOME` rather than from a
+public endpoint: the daemon records its `version` (and `runtime_id`) in
+`daemon/web_runtime.json`, which only the local user can read. Nothing new
+is disclosed over HTTP.
 
-After an update, the new shell probes the Web UI. If the old daemon is still
-running, the shell currently opens that old daemon's Web UI even though the
-bundle now contains a newer sidecar. The unauthenticated readiness endpoint
-does not report a version, and the shell has no authenticated Web session
-with which to call the version-reporting ping endpoint.
-
-The maintainer needs to choose and implement a handshake, for example:
-
-- expose a deliberately public daemon version/build identity on the
-  readiness endpoint, accepting the information-disclosure tradeoff;
-- read and verify the daemon runtime identity from `CCCC_HOME`; or
-- compare the bundled sidecar version with a daemon identity obtained
-  through an authenticated local channel.
-
-The handshake also needs controlled restart semantics: restarting the
-daemon may interrupt agents, so the shell should not silently kill it just
-because the shell updated. On Windows there is an additional packaging
+When a bundled-sidecar shell finds an already-running daemon whose record
+names a different version, or no version (it predates the field), and the
+record describes the address that answered, it asks once per daemon start
+whether to restart the daemon. Accepting runs `cccc daemon stop
+--keep-agents` with the bundled binary, shows the fallback page, and starts
+the bundled daemon; agents keep running. Declining leaves the old daemon in
+place. The shell never restarts the daemon silently. On Windows there is an additional packaging
 risk: a running sidecar `cccc.exe` may lock the file the passive updater
 installer needs to replace. Release testing must cover updating while the
 daemon is running on every OS.
@@ -349,13 +373,15 @@ owned by the maintainer with the signing secrets, is:
 
 ## Proposed CI
 
-No CI is added in this change, to avoid introducing a red job before the
-maintainer chooses runners, GUI dependencies, and required-check policy.
-The proposed path-filtered desktop workflow is:
+`.github/workflows/shells.yml` runs the pure cores of both shells
+(`cccc-shell-core` here, `cccc-client-core` in `apps/mobile`) on Linux for
+changes under `apps/`: `cargo fmt --all --check`, Clippy with
+`-D warnings`, and tests, using each workspace's pinned toolchain. It is
+not part of `ci-required` yet. The remaining proposed jobs are:
 
 | Job | Runner | Checks |
 | --- | --- | --- |
-| `desktop-core` | Linux, macOS, Windows | Pinned Rust (1.94.0); `cargo fmt --all --check`; Clippy and tests for `cccc-shell-core` |
+| `desktop-core` | macOS, Windows (Linux runs in `shells.yml`) | Pinned Rust (1.94.0); `cargo fmt --all --check`; Clippy and tests for `cccc-shell-core` |
 | `desktop-gui` | Linux with GTK/WebKitGTK, macOS, Windows | Pinned Rust (1.94.0); `cargo check -p cccc-desktop --locked`; Clippy for `cccc-desktop` |
 | `desktop-bundle` | Same GUI matrix, nightly or manual first | Stage a sidecar, run `cargo tauri build`, verify the installed sidecar sits next to the shell |
 
@@ -412,10 +438,7 @@ Before a public desktop release, the maintainer must provide or decide:
    staging, `latest.json` publication, and coordination with the existing
    standalone release assets.
 6. Desktop CI runners and required-check policy.
-7. Post-update daemon version handshake and controlled daemon restart
-   semantics, tested while the old daemon is running.
-8. Saved Web Access host/port discovery, or an explicit product decision
-   that the desktop shell supports only the default/environment loopback
-   binding.
-9. Final bundle identifier, product name, installer formats, and supported
+7. Release testing of the post-update daemon restart prompt while the old
+   daemon is running, on every OS.
+8. Final bundle identifier, product name, installer formats, and supported
    OS/architecture matrix.

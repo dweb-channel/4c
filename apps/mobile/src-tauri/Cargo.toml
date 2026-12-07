@@ -24,6 +24,12 @@ cccc-client-core = { path = "../crates/cccc-client-core" }
 serde_json.workspace = true
 tauri.workspace = true
 reqwest.workspace = true
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+
+# Pairing persistence: the Keychain on Apple platforms. Other targets use
+# an app-private 0600 file (see src/store.rs).
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
 
 [lints]
 workspace = true

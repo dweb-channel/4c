@@ -19,6 +19,8 @@ async fn live_ready_endpoint_proves_the_secret_runtime_identity() {
     let port = runtime["port"].as_u64().expect("port");
     let runtime_id = runtime["runtime_id"].as_str().expect("runtime id");
     let proof_key = runtime["runtime_proof_key"].as_str().expect("proof key");
+    // The desktop shell compares this with its own version after updates.
+    assert_eq!(runtime["version"], env!("CARGO_PKG_VERSION"));
     let challenge = "caller-generated-challenge";
     let payload: Value = reqwest::Client::new()
         .get(format!("http://127.0.0.1:{port}/api/v1/ready"))

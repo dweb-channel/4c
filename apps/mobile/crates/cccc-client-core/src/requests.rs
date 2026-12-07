@@ -16,7 +16,7 @@ pub struct HttpRequest {
     pub body: Option<String>,
 }
 
-fn authorized(
+pub(crate) fn authorized(
     pairing: &Pairing,
     method: &'static str,
     path: &str,
