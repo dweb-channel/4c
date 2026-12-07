@@ -14,7 +14,7 @@ use cccc_client_core::{
     summary_request,
 };
 use serde_json::{Value, json};
-use tauri::{Manager, State};
+use tauri::State;
 
 #[derive(Default)]
 struct AppState {
