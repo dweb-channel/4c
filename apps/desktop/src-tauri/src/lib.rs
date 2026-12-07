@@ -338,13 +338,12 @@ pub fn run() -> Result<(), tauri::Error> {
             has_visible_windows: false,
             ..
         } = event
+            && app.get_webview_window(MAIN_WINDOW_LABEL).is_none()
         {
-            if app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
-                match create_main_window(app) {
-                    Ok(()) => spawn_daemon_starter(app.clone()),
-                    Err(error) => {
-                        eprintln!("4C desktop shell: failed to recreate window: {error}");
-                    }
+            match create_main_window(app) {
+                Ok(()) => spawn_daemon_starter(app.clone()),
+                Err(error) => {
+                    eprintln!("4C desktop shell: failed to recreate window: {error}");
                 }
             }
         }

@@ -52,9 +52,9 @@ desktop GUI system libraries:
   desktop-workspace test commands exercise the pure Rust lifecycle logic
   without building Tauri.
 - Current Tauri 2 releases require Rust 1.92 or newer, while the root
-  workspace pins Rust 1.91. The Tauri package declares Rust 1.92;
-  `cccc-shell-core` remains Rust 1.91-compatible so it can be tested with
-  the root toolchain.
+  workspace pins Rust 1.91. `apps/desktop/rust-toolchain.toml` pins Rust
+  1.94.0 for this workspace; `cccc-shell-core` itself stays Rust
+  1.91-compatible.
 
 The tradeoff is deliberate duplication: the desktop version must be bumped
 with the root version, and desktop CI must be added separately when the
@@ -131,7 +131,8 @@ A future “Quit 4C entirely” action must stop the daemon explicitly.
 
 ### Pure Rust core
 
-These commands run headlessly and with the root Rust 1.91 toolchain:
+These commands run headlessly, with the toolchain pinned in
+`apps/desktop/rust-toolchain.toml`:
 
 ```bash
 cd apps/desktop
@@ -142,14 +143,12 @@ cargo clippy -p cccc-shell-core --all-targets --locked -- -D warnings
 
 ### Tauri application
 
-The GUI package requires Rust 1.92 or newer. The repository root
-`rust-toolchain.toml` also applies under `apps/desktop/`, so use a newer
-installed toolchain explicitly until the maintainer chooses a desktop
-toolchain pin:
+The GUI package requires Rust 1.92 or newer; `apps/desktop/rust-toolchain.toml`
+pins 1.94.0, which `rustup` installs automatically:
 
 ```bash
 cd apps/desktop
-RUSTUP_TOOLCHAIN=stable cargo check -p cccc-desktop --locked
+cargo check -p cccc-desktop --locked
 ```
 
 Install the Tauri CLI once if you want `cargo tauri dev` / `cargo tauri
@@ -158,7 +157,7 @@ build`:
 ```bash
 cargo install tauri-cli --version '^2' --locked
 cd apps/desktop
-RUSTUP_TOOLCHAIN=stable cargo tauri dev
+cargo tauri dev
 ```
 
 During development the shell finds `cccc` through `$CCCC_BIN`, a sidecar
@@ -200,7 +199,7 @@ target-triple suffix and enable `externalBin` for that build:
 cd apps/desktop
 mkdir -p src-tauri/binaries
 cp /path/to/cccc src-tauri/binaries/cccc-aarch64-apple-darwin
-RUSTUP_TOOLCHAIN=stable cargo tauri build \
+cargo tauri build \
   --config '{"bundle":{"externalBin":["binaries/cccc"]}}'
 ```
 
@@ -356,8 +355,8 @@ The proposed path-filtered desktop workflow is:
 
 | Job | Runner | Checks |
 | --- | --- | --- |
-| `desktop-core` | Linux, macOS, Windows | Rust 1.91; `cargo fmt --all --check`; Clippy and tests for `cccc-shell-core` |
-| `desktop-gui` | Linux with GTK/WebKitGTK, macOS, Windows | Rust 1.92+; `cargo check -p cccc-desktop --locked`; Clippy for `cccc-desktop` |
+| `desktop-core` | Linux, macOS, Windows | Pinned Rust (1.94.0); `cargo fmt --all --check`; Clippy and tests for `cccc-shell-core` |
+| `desktop-gui` | Linux with GTK/WebKitGTK, macOS, Windows | Pinned Rust (1.94.0); `cargo check -p cccc-desktop --locked`; Clippy for `cccc-desktop` |
 | `desktop-bundle` | Same GUI matrix, nightly or manual first | Stage a sidecar, run `cargo tauri build`, verify the installed sidecar sits next to the shell |
 
 Start `desktop-gui` and `desktop-bundle` as non-required jobs, fix platform
