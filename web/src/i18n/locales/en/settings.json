@@ -54,6 +54,19 @@
     "sessionAccess": "Session access",
     "trackers": "Issue sources"
   },
+  "installApp": {
+    "title": "Install as an app",
+    "install": "Install",
+    "dismissed": "Cancelled. You can still install it later from the address bar or the browser menu.",
+    "state": {
+      "installed": "CCCC is running as an installed app.",
+      "justInstalled": "Installed. Open CCCC from your desktop, Dock, Start menu or Home Screen.",
+      "prompt": "Installed, CCCC gets its own window and icon and opens from your desktop, Dock or Home Screen.",
+      "manualIos": "In Safari, tap Share, then Add to Home Screen. On iPhone and iPad, notifications work only when CCCC is opened from the Home Screen.",
+      "manual": "This browser offers no install button here. Look for Install app or Add to Home screen in its menu; Chrome, Edge and Safari support it.",
+      "insecure": "This address is not HTTPS, so browsers will not install CCCC or turn on notifications. Open it at http://localhost on this computer, or through an HTTPS address."
+    }
+  },
   "notifications": {
     "title": "Notifications",
     "description": "With CCCC Web running, get notifications for messages addressed to you even when the page is closed.",
@@ -1467,6 +1480,7 @@
     "buildMismatchHint": "These components use different builds. Check the running CCCC installation; save your drafts before restarting or reloading."
   },
   "webAccess": {
+    "pwaInsecure": "This page is not served over HTTPS: browsers will not install CCCC as an app or turn on notifications. On a phone, open CCCC through an HTTPS address, such as a public address or a tunnel.",
     "overviewTab": "Overview",
     "title": "Web Access",
     "description": "Manage who can reach Web and who can sign in.",

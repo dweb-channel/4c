@@ -10,6 +10,7 @@ import { applyUiStylePrefs } from "./utils/uiStyle";
 import { recoverDynamicImportError } from "./utils/vitePreloadRecovery";
 import { cleanupLegacyWorkers } from "./features/pushNotifications/legacyWorkers";
 import { WebRoot } from "./WebRoot";
+import { captureInstallPrompt } from "./features/pwaInstall/install";
 import { reloadForNewBuild } from "./features/connect/reloadPage";
 
 const reloadForNewModules = () => reloadForNewBuild(window.sessionStorage);
@@ -51,6 +52,8 @@ function startWorkbench() {
   void useBrandingStore.getState().refreshBranding();
 }
 
+// The browser offers installing once, possibly before the first render.
+captureInstallPrompt();
 applyBrandingToDocument(DEFAULT_WEB_BRANDING);
 applyTextScale(getStoredTextScale());
 applyUiStylePrefs();

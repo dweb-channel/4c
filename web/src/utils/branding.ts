@@ -70,6 +70,16 @@ function ensureLink(rel: string): HTMLLinkElement {
   return el;
 }
 
+function ensureMeta(name: string): HTMLMetaElement {
+  let el = document.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+  if (!el) {
+    el = document.createElement("meta");
+    el.name = name;
+    document.head.appendChild(el);
+  }
+  return el;
+}
+
 export function resolveWebAppManifestUrl(updatedAt: string | null | undefined): string {
   const version = String(updatedAt || "").trim();
   return version
@@ -87,6 +97,8 @@ export function applyBrandingToDocument(
   ensureLink("icon").href = iconHref;
   ensureLink("apple-touch-icon").href = APPLE_TOUCH_ICON_URL;
   ensureLink("manifest").href = resolveWebAppManifestUrl(branding.updated_at);
+  // iOS names a Home Screen app from this, not from the manifest, on older versions.
+  ensureMeta("apple-mobile-web-app-title").content = branding.product_name;
   return branding;
 }
 

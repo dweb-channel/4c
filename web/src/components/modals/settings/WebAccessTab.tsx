@@ -1426,6 +1426,14 @@ export function WebAccessTab({
           </button>
         </div>
 
+        {!window.isSecureContext && (
+          <div className={settingsWorkspaceBodyClass}>
+            <SettingsNotice tone="warning" role={null} className="break-words">
+              {t("webAccess.pwaInsecure")}
+            </SettingsNotice>
+          </div>
+        )}
+
         {(error || hint) && (
           <div className={settingsWorkspaceBodyClass}>
             <SettingsNotice

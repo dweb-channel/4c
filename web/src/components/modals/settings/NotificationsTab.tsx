@@ -19,6 +19,7 @@ import {
   type PreparedPush,
   type PushNotificationLevel,
 } from "../../../features/pushNotifications/subscription";
+import { InstallAppSection } from "../../../features/pwaInstall/InstallAppSection";
 import { SettingsPage } from "./SettingsKit";
 import { primaryButtonClass, secondaryButtonClass } from "./types";
 
@@ -408,6 +409,7 @@ export function NotificationsTab() {
           </p>
         </fieldset>
       )}
+      <InstallAppSection />
     </SettingsPage>
   );
 }

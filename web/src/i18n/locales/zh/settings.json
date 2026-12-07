@@ -51,6 +51,19 @@
     "sessionAccess": "会话接入",
     "trackers": "议题来源"
   },
+  "installApp": {
+    "title": "安装为应用",
+    "install": "安装",
+    "dismissed": "已取消。之后也可以从浏览器地址栏或菜单安装。",
+    "state": {
+      "installed": "当前正以已安装的应用打开。",
+      "justInstalled": "已安装。可以从桌面、Dock、开始菜单或主屏幕打开 CCCC。",
+      "prompt": "安装后 CCCC 有自己的窗口和图标，可以从桌面、Dock 或主屏幕直接打开。",
+      "manualIos": "在 Safari 中点「分享」，再选「添加到主屏幕」。iPhone 和 iPad 需从主屏幕打开 CCCC 才能开启通知。",
+      "manual": "这个浏览器没有提供安装入口。可以在浏览器菜单里找「安装应用」或「添加到主屏幕」；Chrome、Edge 和 Safari 都支持。",
+      "insecure": "当前地址不是 HTTPS，浏览器不允许安装，也无法开启通知。请在本机用 http://localhost 打开，或通过 HTTPS 地址打开。"
+    }
+  },
   "notifications": {
     "title": "通知",
     "description": "CCCC Web 保持运行时，关闭页面也能收到发给你的消息通知。",
@@ -1464,6 +1477,7 @@
     "buildMismatchHint": "这些组件使用了不同构建。请检查实际运行的 CCCC 安装；重启或刷新前先保存草稿。"
   },
   "webAccess": {
+    "pwaInsecure": "当前页面不是通过 HTTPS 打开的：浏览器不允许把 CCCC 安装为应用，也无法开启通知。手机上请通过 HTTPS 地址访问，例如配置公网地址或隧道。",
     "overviewTab": "概览",
     "title": "Web 访问",
     "description": "管理谁能连到 Web，以及连上后谁能登录。",
