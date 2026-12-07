@@ -7,9 +7,11 @@ in the `cccc` binary (`crates/cccc-web`, `rust-embed` over the Vite build in
 `web/dist`).
 
 This is an initial shell structure, not yet a release-ready
-desktop distribution. The maintainer-supplied signing keys, real icons,
-sidecar packaging, and release workflow listed below are still required
-before publishing installers.
+desktop distribution. The release workflow now exists
+(`.github/workflows/desktop-release.yml`) but is inert until the
+maintainer supplies the signing keys; real icons and the other items
+listed below are still required before publishing installers. See
+[RELEASING.md](RELEASING.md) for the maintainer runbook.
 
 ## Architecture
 
@@ -317,35 +319,25 @@ contract tests in `tests/test_release_versions.py`), so a version bump
 that forgets the desktop shell fails the existing release check.
 
 The root README is intentionally not modified here. The shell is not yet
-downloadable or signed, so this file is the entry point until the release
-workflow exists; user-facing install instructions belong in the root README
-only once there is a real installer to link to.
+downloadable or signed, so this file is the entry point until the first
+signed release is published; user-facing install instructions belong in
+the root README only once there is a real installer to link to.
 
-## Release workflow outline
+## Release workflow
 
-No release workflow is added in this change. The proposed workflow, to be
-owned by the maintainer with the signing secrets, is:
+`.github/workflows/desktop-release.yml` triggers on the same `v*` tag as
+the standalone `cccc` release, builds the shell with the matching daemon
+sidecar for macOS (Apple Silicon and Intel), Windows x64, and Linux x64,
+signs the updater artifacts, and uploads installers, signatures, and
+`latest.json` to the daemon's GitHub release. It is inert — builds
+skipped, no unsigned artifacts — until the maintainer stores the minisign
+private key as a CI secret and replaces the placeholder public key above;
+half-configured signing fails a tag build loudly. `workflow_dispatch` is
+a build-only dry run that never publishes.
 
-1. Trigger on the same version tag as the standalone `cccc` release, or on
-   a maintainer-approved desktop release tag that maps to the same product
-   version.
-2. Build the Web UI and `cccc` sidecar from the tagged commit for each
-   target: macOS Apple Silicon, macOS Intel if supported, Windows x64, and
-   Linux x64.
-3. Stage each sidecar under `apps/desktop/src-tauri/binaries/` with its
-   target-triple suffix.
-4. Build and bundle the shell with `tauri-apps/tauri-action`, passing the
-   `externalBin` config override shown above.
-5. Sign updater artifacts with the minisign CI secrets; sign and notarize
-   macOS bundles; Authenticode-sign Windows installers.
-6. Upload installers, updater artifacts, `latest.json`, and checksums to a
-   draft GitHub Release. Coordinate asset names with the existing
-   standalone-archive release so neither workflow overwrites the other.
-7. Install the previous desktop version, leave its daemon running, and
-   verify the update path on each OS before publishing the draft.
-8. Publish the release. The updater endpoint resolves through GitHub's
-   `releases/latest/download/latest.json`, so `latest.json` must be present
-   on the published latest release.
+[RELEASING.md](RELEASING.md) is the maintainer runbook: key generation
+and custody, CI secrets, Apple notarization, Windows signing options, the
+first-release checklist, and key-loss/rotation consequences.
 
 ## Proposed CI
 
@@ -408,9 +400,9 @@ Before a public desktop release, the maintainer must provide or decide:
 2. Apple Developer ID signing and notarization credentials.
 3. Windows Authenticode signing credentials.
 4. Real application icons, including `icon.icns`.
-5. Release workflow using `tauri-action` or equivalent, including sidecar
-   staging, `latest.json` publication, and coordination with the existing
-   standalone release assets.
+5. ~~Release workflow~~ — done: `.github/workflows/desktop-release.yml`
+   stages the sidecar, publishes `latest.json` to the daemon release, and
+   stays inert until items 1–3 are supplied. See [RELEASING.md](RELEASING.md).
 6. Desktop CI runners and required-check policy.
 7. Post-update daemon version handshake and controlled daemon restart
    semantics, tested while the old daemon is running.
