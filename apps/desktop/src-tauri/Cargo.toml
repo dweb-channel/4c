@@ -1,0 +1,31 @@
+[package]
+name = "cccc-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# Current Tauri 2 releases require a newer compiler than the root
+# workspace's Rust 1.91 pin. cccc-shell-core remains 1.91-compatible.
+rust-version.workspace = true
+description = "4C desktop shell"
+publish = false
+
+[lib]
+name = "cccc_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "cccc-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+cccc-shell-core = { path = "../crates/cccc-shell-core" }
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-updater.workspace = true
+
+[lints]
+workspace = true
