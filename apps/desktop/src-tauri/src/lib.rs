@@ -126,10 +126,14 @@ fn daemon_log_path(app: &AppHandle) -> Option<PathBuf> {
 
 fn spawn_daemon_starter(app: AppHandle) {
     let state = app.state::<ShellState>();
+    // Request first, then try to take the run: a starter finishing in
+    // between either sees the request in its guard or loses the race to us,
+    // so a request is never stranded.
+    state.starter_rerun.store(true, Ordering::Release);
     if state.starter_running.swap(true, Ordering::AcqRel) {
-        state.starter_rerun.store(true, Ordering::Release);
         return;
     }
+    state.starter_rerun.store(false, Ordering::Release);
     let config = DaemonConfig::from_env();
     let locator = WebLocator::from_env(&config);
     // Even with no binary to spawn, an already-running daemon may answer;
@@ -506,7 +510,18 @@ fn on_main_frame_load(window: &tauri::WebviewWindow, url: &Url, event: PageLoadE
                 }
             });
         }
-        (PageLoadEvent::Finished, _) => {}
+        // The stop and the timed check above are only fast paths: if an
+        // outside page still committed (stop ignored, or it committed after
+        // the check), return as soon as it finishes. It was already handed
+        // to the system browser when it started.
+        (PageLoadEvent::Finished, _) => {
+            let back = lock(&state.last_allowed_url)
+                .clone()
+                .or_else(|| lock(&state.fallback_url).clone());
+            if let Some(back) = back {
+                let _ = window.navigate(back);
+            }
+        }
     }
 }
 
