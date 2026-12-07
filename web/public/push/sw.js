@@ -153,14 +153,30 @@ self.addEventListener("push", (event) => {
   // Even malformed data produces a visible generic notification: a silent
   // push can cause browsers to revoke the subscription.
   event.waitUntil(
-    self.registration.showNotification(details.title, {
-      body: details.body,
-      ...(details.tag ? { tag: details.tag } : {}),
-      icon: "/ui/logo.png",
-      data: details.target,
-    }),
+    Promise.all([
+      self.registration.showNotification(details.title, {
+        body: details.body,
+        ...(details.tag ? { tag: details.tag } : {}),
+        icon: "/ui/logo.png",
+        data: details.target,
+      }),
+      markAppBadge(),
+    ]),
   );
 });
+
+// With no CCCC page in view, mark the installed app's icon; an open page
+// replaces the mark with the exact "waiting for you" count, or clears it.
+async function markAppBadge() {
+  try {
+    if (typeof self.navigator.setAppBadge !== "function") return;
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (windows.some((client) => client.visibilityState === "visible")) return;
+    await self.navigator.setAppBadge();
+  } catch {
+    // The badge is a hint; the notification is what matters.
+  }
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

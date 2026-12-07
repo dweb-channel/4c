@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use crate::HomeLayout;
 use crate::fs::atomic_write;
 
-pub use crate::branding_icon::{apple_touch_icon_url, pwa_icon_svg};
+pub use crate::branding_icon::{apple_touch_icon_url, pwa_icon_svg, raster_icon_source};
 
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -206,8 +206,55 @@ pub fn web_app_manifest(raw: &Map<String, Value>) -> Value {
         "background_color": "#0f172a",
         "scope": "/ui/",
         "start_url": "/ui/",
+        "description": "Multi-agent AI collaboration workbench",
+        // An installed app that is already open takes notification clicks
+        // and links in its existing window instead of opening another one.
+        "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
+        "screenshots": [
+            {
+                "src": "/ui/screenshots/wide.webp",
+                "sizes": "1280x872",
+                "type": "image/webp",
+                "form_factor": "wide",
+                "label": "Group conversation with a reply waiting for you"
+            },
+            {
+                "src": "/ui/screenshots/narrow.webp",
+                "sizes": "540x1251",
+                "type": "image/webp",
+                "form_factor": "narrow",
+                "label": "Answering an agent from a phone"
+            }
+        ],
         "icons": icons
     })
+}
+
+/// The manifest with PNG install icons added when the custom icon can be
+/// rasterized: some platforms (Android's installed app icon) need a PNG and
+/// would otherwise show a generic icon or refuse to install.
+pub fn web_app_manifest_for(home: &HomeLayout, raw: &Map<String, Value>) -> Value {
+    let mut manifest = web_app_manifest(raw);
+    let branding = payload(raw);
+    if !branding.has_custom_logo_icon || raster_icon_source(home, raw).is_none() {
+        return manifest;
+    }
+    let version = branding.updated_at.as_deref().unwrap_or("default");
+    if let Some(icons) = manifest.get_mut("icons").and_then(Value::as_array_mut) {
+        icons.push(json!({
+            "src": format!("/pwa-icon.png?v={version}"),
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        }));
+        icons.push(json!({
+            "src": format!("/pwa-icon-maskable.png?v={version}"),
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }));
+    }
+    manifest
 }
 
 pub fn asset_relative(raw: &Map<String, Value>, kind: &str) -> io::Result<String> {
@@ -310,5 +357,60 @@ mod tests {
         assert_eq!(manifest["icons"][0]["sizes"], "any");
         assert_eq!(manifest["icons"][1]["purpose"], "maskable");
         assert_eq!(manifest["icons"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn manifest_reuses_an_open_window_and_offers_screenshots() {
+        let manifest = web_app_manifest(&Map::new());
+
+        assert_eq!(
+            manifest["launch_handler"]["client_mode"],
+            json!(["navigate-existing", "auto"])
+        );
+        let screenshots = manifest["screenshots"].as_array().expect("screenshots");
+        assert_eq!(screenshots[0]["form_factor"], "wide");
+        assert_eq!(screenshots[1]["form_factor"], "narrow");
+        assert!(
+            manifest["description"]
+                .as_str()
+                .is_some_and(|value| !value.is_empty())
+        );
+    }
+
+    #[test]
+    fn png_install_icons_follow_a_raster_custom_logo_only() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = crate::HomeLayout::from_path(temp.path().join("home")).expect("home");
+        home.initialize().expect("home");
+        let branding = |logo: &str| {
+            json!({ "logo_icon_asset_path": logo, "updated_at": "v2" })
+                .as_object()
+                .cloned()
+                .expect("branding object")
+        };
+
+        // Named .png but not a PNG: only the SVG icons, as it cannot be drawn.
+        let fake =
+            super::store(&home, "logo_icon", b"png-bytes", "image/png", "logo.png").expect("fake");
+        let manifest = super::web_app_manifest_for(&home, &branding(&fake.rel_path));
+        assert_eq!(manifest["icons"].as_array().map(Vec::len), Some(2));
+
+        let png_bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let png =
+            super::store(&home, "logo_icon", png_bytes, "image/png", "logo.png").expect("PNG");
+        let manifest = super::web_app_manifest_for(&home, &branding(&png.rel_path));
+        let icons = manifest["icons"].as_array().expect("icons");
+        assert_eq!(icons.len(), 4);
+        assert_eq!(icons[2]["src"], "/pwa-icon.png?v=v2");
+        assert_eq!(icons[2]["sizes"], "512x512");
+        assert_eq!(icons[3]["purpose"], "maskable");
+
+        let svg =
+            super::store(&home, "logo_icon", b"<svg/>", "image/svg+xml", "logo.svg").expect("SVG");
+        let manifest = super::web_app_manifest_for(&home, &branding(&svg.rel_path));
+        assert_eq!(manifest["icons"].as_array().map(Vec::len), Some(2));
+
+        let manifest = super::web_app_manifest_for(&home, &Map::new());
+        assert_eq!(manifest["icons"][1]["src"], "/ui/logo.png");
     }
 }

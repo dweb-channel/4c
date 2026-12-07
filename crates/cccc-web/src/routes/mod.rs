@@ -39,6 +39,7 @@ mod nomcp_send;
 mod presentation;
 mod presentation_browser;
 pub(crate) mod process_recovery;
+mod pwa_png_icon;
 mod quick_reply_templates;
 mod realtime;
 mod remote_access;

@@ -15,6 +15,7 @@ function worker() {
   const showNotification = vi.fn().mockResolvedValue(undefined);
   const matchAll = vi.fn().mockResolvedValue([]);
   const openWindow = vi.fn().mockResolvedValue(undefined);
+  const setAppBadge = vi.fn().mockResolvedValue(undefined);
   class FakeChannel {
     port1 = { onmessage: (_event: { data: unknown }) => {}, close: () => {} };
     port2 = {
@@ -26,6 +27,7 @@ function worker() {
       location: { origin: "https://cccc.example" },
       registration: { showNotification },
       clients: { matchAll, openWindow },
+      navigator: { setAppBadge },
       addEventListener: (name: string, handler: (event: WorkerEvent) => void) => {
         handlers.set(name, handler);
       },
@@ -36,7 +38,7 @@ function worker() {
     clearTimeout,
     Date,
   });
-  return { handlers, showNotification, matchAll, openWindow };
+  return { handlers, showNotification, matchAll, openWindow, setAppBadge };
 }
 
 async function click(handler: (event: WorkerEvent) => void, target: unknown) {
@@ -54,6 +56,30 @@ async function click(handler: (event: WorkerEvent) => void, target: unknown) {
 }
 
 describe("push-only service worker", () => {
+  it("marks the app icon for a push only while no CCCC page is in view", async () => {
+    const push = async (w: ReturnType<typeof worker>) => {
+      let completion: Promise<unknown> | undefined;
+      w.handlers.get("push")!({
+        data: { json: () => ({ notification: { title: "Lead", body: "Ready?" } }) },
+        waitUntil: (promise: Promise<unknown>) => {
+          completion = promise;
+        },
+      });
+      await completion;
+    };
+    const hidden = worker();
+    hidden.matchAll.mockResolvedValue([{ visibilityState: "hidden" }]);
+    await push(hidden);
+    expect(hidden.showNotification).toHaveBeenCalledOnce();
+    expect(hidden.setAppBadge).toHaveBeenCalledOnce();
+
+    const visible = worker();
+    visible.matchAll.mockResolvedValue([{ visibilityState: "visible" }]);
+    await push(visible);
+    expect(visible.showNotification).toHaveBeenCalledOnce();
+    expect(visible.setAppBadge).not.toHaveBeenCalled();
+  });
+
   // The former capability center address now opens the workbench, which can show the message.
 
   it("does not replace a focused page that cannot acknowledge the click", async () => {

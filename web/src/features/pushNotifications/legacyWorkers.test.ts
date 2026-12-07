@@ -16,12 +16,18 @@ describe("legacy service worker cleanup", () => {
     const old = registration("/ui/", "/ui/sw.js");
     const impersonator = registration("/ui/push/", "/ui/other.js");
     const unrelated = registration("/other/", "/other/sw.js");
+    const offline = registration("/ui/", "/ui/offline-sw.js");
+    const offlineElsewhere = registration("/ui/push/", "/ui/offline-sw.js");
     cleanupLegacyWorkers([
       push,
       old,
       impersonator,
       unrelated,
+      offline,
+      offlineElsewhere,
     ] as unknown as ServiceWorkerRegistration[]);
+    expect(offline.unregister).not.toHaveBeenCalled();
+    expect(offlineElsewhere.unregister).toHaveBeenCalledOnce();
     expect(push.unregister).not.toHaveBeenCalled();
     expect(push.update).toHaveBeenCalledOnce();
     expect(old.unregister).toHaveBeenCalledOnce();

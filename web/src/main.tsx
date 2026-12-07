@@ -9,6 +9,7 @@ import { applyTextScale, getStoredTextScale } from "./utils/textScale";
 import { applyUiStylePrefs } from "./utils/uiStyle";
 import { recoverDynamicImportError } from "./utils/vitePreloadRecovery";
 import { cleanupLegacyWorkers } from "./features/pushNotifications/legacyWorkers";
+import { registerOfflineWorker } from "./features/offlinePage/offlineWorker";
 import { WebRoot } from "./WebRoot";
 import { captureInstallPrompt } from "./features/pwaInstall/install";
 import { reloadForNewBuild } from "./features/connect/reloadPage";
@@ -39,14 +40,20 @@ window.addEventListener("unhandledrejection", (event) => {
 
 function startWorkbench() {
   // Keep removing old page-controlling workers: their caches can serve stale UI.
-  // The narrowly scoped push worker handles no fetches and is retained.
+  // The narrowly scoped push worker handles no fetches and is retained, as is
+  // the offline worker, which caches nothing and only answers page loads the
+  // network failed. It is registered after the cleanup so the two never race.
   if (
     "serviceWorker" in navigator &&
     typeof navigator.serviceWorker.getRegistrations === "function"
   ) {
-    void navigator.serviceWorker
+    const workers = navigator.serviceWorker;
+    void workers
       .getRegistrations()
       .then(cleanupLegacyWorkers)
+      .then(() => {
+        if (import.meta.env.PROD) registerOfflineWorker(workers);
+      })
       .catch(() => {});
   }
   void useBrandingStore.getState().refreshBranding();

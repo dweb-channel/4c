@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAppBadge } from "./appBadge";
 import { PendingSummaryContext } from "./context";
 import { createPendingReplyStore, PendingReplyStoreContext } from "./store";
 import { usePendingSummary } from "./usePendingSummary";
@@ -16,6 +17,7 @@ export function PendingReplyProvider({
   const [store] = useState(createPendingReplyStore);
   const { summaries, refresh } = usePendingSummary(enabled, groupIds);
   const denied = Object.values(summaries).some((summary) => summary.accessDenied);
+  useAppBadge(enabled && !denied, summaries);
   const value = useMemo(() => ({ summaries, refresh }), [summaries, refresh]);
   const key = JSON.stringify([...new Set(groupIds.filter(Boolean))].sort());
   useEffect(() => {

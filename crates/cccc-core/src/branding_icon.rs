@@ -33,6 +33,31 @@ pub fn apple_touch_icon_url(home: &HomeLayout, raw: &Map<String, Value>) -> Stri
     "/ui/logo.png".into()
 }
 
+/// The custom icon a server can rasterize into the PNG install icons: the
+/// first file of the logo icon and the favicon, in that order, that starts
+/// like a PNG or WebP image. Other formats are offered only through the SVG
+/// install icons.
+pub fn raster_icon_source(
+    home: &HomeLayout,
+    raw: &Map<String, Value>,
+) -> Option<std::path::PathBuf> {
+    ["logo_icon_asset_path", "favicon_asset_path"]
+        .into_iter()
+        .filter_map(|key| raw.get(key).and_then(Value::as_str).map(str::trim))
+        .filter(|relative| !relative.is_empty())
+        .filter_map(|relative| crate::branding::resolve(home, relative).ok())
+        .find(|path| is_png_or_webp(path))
+}
+
+fn is_png_or_webp(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 12];
+    let read = fs::File::open(path).and_then(|mut file| file.read_exact(&mut head));
+    read.is_ok()
+        && (head.starts_with(b"\x89PNG\r\n\x1a\n")
+            || (&head[..4] == b"RIFF" && &head[8..] == b"WEBP"))
+}
+
 pub fn pwa_icon_svg(
     home: &HomeLayout,
     raw: &Map<String, Value>,

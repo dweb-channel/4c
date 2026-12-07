@@ -189,6 +189,8 @@ export default defineConfig({
       "/ui/manifest.webmanifest": { target: backendTarget, changeOrigin: true },
       "/pwa-icon.svg": { target: backendTarget, changeOrigin: true },
       "/pwa-icon-maskable.svg": { target: backendTarget, changeOrigin: true },
+      "/pwa-icon.png": { target: backendTarget, changeOrigin: true },
+      "/pwa-icon-maskable.png": { target: backendTarget, changeOrigin: true },
       "/apple-touch-icon.png": { target: backendTarget, changeOrigin: true },
     },
   },

@@ -200,6 +200,60 @@ async fn branding_is_public_to_read_and_admin_only_to_mutate() {
         false
     );
 
+    // A logo that is a real PNG also gets PNG install icons, which some
+    // platforms need; "png-bytes" above could not be drawn and got none.
+    assert_eq!(custom_manifest["icons"].as_array().map(Vec::len), Some(2));
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([255, 0, 0, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("PNG logo");
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(&png);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let uploaded = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/branding/assets/logo_icon")
+                .header(header::AUTHORIZATION, format!("Bearer {}", token.token))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .expect("request"),
+        )
+        .await
+        .expect("uploaded PNG");
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let manifest = app
+        .clone()
+        .oneshot(
+            Request::get("/ui/manifest.webmanifest")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("manifest");
+    let manifest = json(manifest).await;
+    assert_eq!(manifest["icons"].as_array().map(Vec::len), Some(4));
+    assert_eq!(manifest["icons"][2]["type"], "image/png");
+    assert_eq!(manifest["icons"][2]["sizes"], "512x512");
+    for path in ["/pwa-icon.png", "/pwa-icon-maskable.png"] {
+        let icon = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).expect("request"))
+            .await
+            .expect("PNG install icon");
+        assert_eq!(icon.status(), StatusCode::OK);
+        assert_eq!(icon.headers()[header::CONTENT_TYPE], "image/png");
+        let body = icon.into_body().collect().await.expect("body").to_bytes();
+        let decoded = image::load_from_memory(&body).expect("decoded icon");
+        assert_eq!((decoded.width(), decoded.height()), (512, 512));
+    }
+
     let _ = cccc_client::DaemonClient::new(home)
         .call(&DaemonRequest {
             v: 1,

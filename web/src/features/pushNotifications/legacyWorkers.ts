@@ -1,6 +1,7 @@
+import { isOfflineWorkerRegistration } from "../offlinePage/offlineWorker";
 import { isPushWorkerRegistration } from "./subscription";
 
-/** Remove older UI workers without unregistering the dedicated push worker. */
+/** Remove older UI workers without unregistering the push or offline worker. */
 export function cleanupLegacyWorkers(registrations: readonly ServiceWorkerRegistration[]): void {
   for (const registration of registrations) {
     try {
@@ -10,7 +11,7 @@ export function cleanupLegacyWorkers(registrations: readonly ServiceWorkerRegist
         // No UI page is inside this scope, so page navigations cannot be
         // relied on to check for worker updates.
         void registration.update().catch(() => {});
-      } else {
+      } else if (!isOfflineWorkerRegistration(registration)) {
         void registration.unregister().catch(() => {});
       }
     } catch {

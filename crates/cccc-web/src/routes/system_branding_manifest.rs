@@ -11,14 +11,19 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/ui/manifest.webmanifest", get(manifest))
         .route("/pwa-icon.svg", get(pwa_icon))
         .route("/pwa-icon-maskable.svg", get(pwa_icon_maskable))
+        .route("/pwa-icon.png", get(pwa_png_icon))
+        .route("/pwa-icon-maskable.png", get(pwa_png_icon_maskable))
         .route("/apple-touch-icon.png", get(apple_touch_icon))
 }
 
 async fn manifest(State(state): State<AppState>) -> Result<Response, crate::api::ApiError> {
     let settings = cccc_core::settings::load(&state.home)
         .map_err(|error| crate::api::ApiError::bad(error.to_string()))?;
-    let mut response =
-        Json(cccc_core::branding::web_app_manifest(&settings.branding)).into_response();
+    let mut response = Json(cccc_core::branding::web_app_manifest_for(
+        &state.home,
+        &settings.branding,
+    ))
+    .into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/manifest+json"),
@@ -52,6 +57,44 @@ fn pwa_icon_response(state: &AppState, maskable: bool) -> Result<Response, crate
     Ok((
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn pwa_png_icon(State(state): State<AppState>) -> Result<Response, crate::api::ApiError> {
+    pwa_png_icon_response(state, false).await
+}
+
+async fn pwa_png_icon_maskable(
+    State(state): State<AppState>,
+) -> Result<Response, crate::api::ApiError> {
+    pwa_png_icon_response(state, true).await
+}
+
+async fn pwa_png_icon_response(
+    state: AppState,
+    maskable: bool,
+) -> Result<Response, crate::api::ApiError> {
+    let unavailable = || crate::api::ApiError::not_found("branding icon unavailable");
+    let settings = cccc_core::settings::load(&state.home).map_err(|error| {
+        tracing::warn!(%error, maskable, "failed to load settings for the PNG install icon");
+        unavailable()
+    })?;
+    let source = cccc_core::branding::raster_icon_source(&state.home, &settings.branding)
+        .ok_or_else(unavailable)?;
+    let bytes = tokio::task::spawn_blocking(move || super::pwa_png_icon::render(&source, maskable))
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|error| {
+            tracing::warn!(%error, maskable, "failed to render the PNG install icon");
+            unavailable()
+        })?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
         bytes,
