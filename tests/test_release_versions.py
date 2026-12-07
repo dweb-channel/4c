@@ -126,31 +126,3 @@ def test_the_release_identity_comes_from_cargo_alone(tmp_path: Path) -> None:
         '[project]\nname = "cccc-pair"\nversion = "9.9.9"\n', encoding="utf-8"
     )
     assert MODULE.main(["--root", str(tmp_path), "--tag", "v0.4.61"]) == 0
-
-
-@pytest.mark.parametrize("shell", ["desktop", "mobile"])
-def test_shell_version_must_match_the_release(tmp_path: Path, shell: str) -> None:
-    _write_workspace(tmp_path)
-    shell_dir = tmp_path / "apps" / shell
-    (shell_dir / "src-tauri").mkdir(parents=True)
-    (shell_dir / "Cargo.toml").write_text(
-        '[workspace.package]\nversion = "0.4.61"\n', encoding="utf-8"
-    )
-    tauri_config = shell_dir / "src-tauri" / "tauri.conf.json"
-    tauri_config.write_text('{"version": "0.4.61"}', encoding="utf-8")
-    assert MODULE.main(["--root", str(tmp_path)]) == 0
-
-    tauri_config.write_text('{"version": "0.4.60"}', encoding="utf-8")
-    with pytest.raises(
-        ValueError, match=rf"shell version mismatch.*apps/{shell}/src-tauri/tauri.conf.json"
-    ):
-        MODULE.main(["--root", str(tmp_path)])
-    tauri_config.write_text('{"version": "0.4.61"}', encoding="utf-8")
-
-    (shell_dir / "Cargo.toml").write_text(
-        '[workspace.package]\nversion = "0.4.60"\n', encoding="utf-8"
-    )
-    with pytest.raises(
-        ValueError, match=rf"shell version mismatch.*apps/{shell}/Cargo.toml"
-    ):
-        MODULE.main(["--root", str(tmp_path)])

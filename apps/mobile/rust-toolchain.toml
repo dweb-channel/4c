@@ -1,6 +1,0 @@
-# Tauri 2 needs Rust 1.92+, newer than the root workspace pin (1.91.0).
-# This file overrides the root pin for everything under apps/mobile/.
-[toolchain]
-channel = "1.94.0"
-components = ["clippy", "rustfmt"]
-profile = "minimal"

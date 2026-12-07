@@ -17,8 +17,6 @@ members = [
   "crates/cccc-cli",
 ]
 exclude = [
-  "apps/desktop",
-  "apps/mobile",
   "crates/third-party/sherpa-onnx-sys",
   "crates/third-party/sherpa-onnx",
 ]
