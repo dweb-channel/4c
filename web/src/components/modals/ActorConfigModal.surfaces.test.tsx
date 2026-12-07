@@ -56,10 +56,13 @@ vi.mock("./ActorSecretManager", () => ({ ActorSecretManager: () => <div>env-edit
 vi.mock("../ActorAvatarField", () => ({
   ActorAvatarField: ({
     onDraftBadgeChange,
+    aside,
   }: {
     onDraftBadgeChange?: (badge: ActorAvatarBadge | null, invalid: boolean) => void;
+    aside?: ReactNode;
   }) => (
     <div>
+      {aside}
       <button
         type="button"
         onClick={() => onDraftBadgeChange?.({ text: "Cu", color: "teal" }, false)}

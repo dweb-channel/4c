@@ -41,12 +41,26 @@
 /* Selected toggles that paint themselves with the text colour (pure white), such as
    the runtime category picker, sit quiet here: one step below the solid primary
    action, which takes --color-accent-primary. */
-:root[data-ui-style="preview"] button[aria-pressed="true"].bg-\[var\(--color-text-primary\)\],
-:root[data-ui-style="preview"] [data-mode-choice][aria-pressed="true"] {
+:root[data-ui-style="preview"] button[aria-pressed="true"].bg-\[var\(--color-text-primary\)\] {
   background: var(--preview-selected-bg) !important;
   color: var(--preview-selected-text) !important;
   border-color: var(--preview-selected-border) !important;
   box-shadow: none !important;
+}
+
+/* A selected mode choice is the one lifted segment of its track. */
+:root[data-ui-style="preview"] [data-mode-choice][aria-pressed="true"] {
+  background: var(--color-bg-primary) !important;
+  color: var(--color-text-primary) !important;
+  border-color: transparent !important;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.05) !important;
+}
+
+:root[data-ui-style="preview"].dark [data-mode-choice][aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
 }
 
 /* Switches & segmented choices */
@@ -476,16 +490,16 @@
   color: var(--preview-mark-fg);
 }
 
-/* An unselected mode choice is flat on the card; only its outline shows. */
+/* An unselected mode choice is a flat segment of its track; only the selected one lifts. */
 :root[data-ui-style="preview"] [data-mode-choice][aria-pressed="false"] {
   background: transparent;
-  border-color: var(--preview-choice-border);
+  border-color: transparent;
   color: var(--color-text-secondary);
 }
 
 :root[data-ui-style="preview"] [data-mode-choice][aria-pressed="false"]:not(:disabled):hover {
   background: var(--preview-choice-hover-bg);
-  border-color: var(--preview-choice-hover-border);
+  color: var(--color-text-primary);
 }
 
 /* Preview hides pending counts (above), so their fixed column in each Group row goes

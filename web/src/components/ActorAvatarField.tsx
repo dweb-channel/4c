@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActorAvatarBadge, ActorAvatarBadgeColor } from "../types";
 import {
@@ -12,7 +12,7 @@ import {
 import { classNames } from "../utils/classNames";
 import { ActorAvatar } from "./ActorAvatar";
 import { CameraIcon } from "./Icons";
-import { modeChoiceProps } from "./modals/modeChoice";
+import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "./modals/modeChoice";
 import { Button } from "./ui/button";
 
 // The Group blob endpoint serves active formats, including SVG, as binary data
@@ -52,6 +52,11 @@ type ActorAvatarFieldProps = {
   onApplyBadge?: (payload: { initials: string; color: ActorAvatarBadgeColor }) => void;
   onDraftBadgeChange?: (badge: ActorAvatarBadge | null, invalid: boolean) => void;
   onReset: () => void;
+  /**
+   * Shown beside the avatar, such as the name and role. With it, the avatar style choice
+   * stays closed until the avatar is clicked, instead of always sitting beside it.
+   */
+  aside?: ReactNode;
 };
 
 export function ActorAvatarField({
@@ -74,11 +79,16 @@ export function ActorAvatarField({
   onApplyBadge,
   onDraftBadgeChange,
   onReset,
+  aside,
 }: ActorAvatarFieldProps) {
   const { t } = useTranslation("actors");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const initialsInputId = useId();
   const [formatError, setFormatError] = useState(false);
+  const choicesId = useId();
+  const [choicesOpen, setChoicesOpen] = useState(false);
+  const collapsible = aside != null;
+  const showChoices = !collapsible || choicesOpen;
 
   // In Create mode there is no persisted avatar; keep local draft state decoupled from parent props.
   const savedBadge = useMemo(
@@ -220,15 +230,20 @@ export function ActorAvatarField({
         </label>
       ) : null}
 
-      <div className="flex flex-wrap sm:flex-nowrap items-start gap-4">
+      <div className={`flex flex-wrap items-start gap-4 ${collapsible ? "" : "sm:flex-nowrap"}`}>
         <div className="flex flex-col items-center shrink-0">
           <button
             type="button"
             className="group relative inline-flex rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(35,36,37)]/35 dark:focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-bg)] disabled:cursor-not-allowed"
-            onClick={() => inputRef.current?.click()}
+            onClick={() =>
+              collapsible ? setChoicesOpen((open) => !open) : inputRef.current?.click()
+            }
             disabled={disabled}
-            aria-label={t("uploadAvatar")}
-            title={t("uploadAvatar")}
+            aria-label={collapsible ? t("avatarTitle") : t("uploadAvatar")}
+            title={collapsible ? t("avatarTitle") : t("uploadAvatar")}
+            aria-expanded={collapsible ? choicesOpen : undefined}
+            aria-controls={collapsible ? choicesId : undefined}
+            data-avatar-trigger=""
           >
             <ActorAvatar
               avatarUrl={previewAvatarUrl}
@@ -262,11 +277,22 @@ export function ActorAvatarField({
           ) : null}
         </div>
 
-        <div className="min-w-0 flex-1 space-y-2.5">
+        {collapsible ? <div className="min-w-0 flex-1 self-center">{aside}</div> : null}
+
+        <div
+          id={choicesId}
+          hidden={!showChoices}
+          data-avatar-choices=""
+          className={
+            collapsible
+              ? "w-full min-w-0 basis-full space-y-2.5 rounded-xl border border-[var(--glass-border-subtle)] p-3"
+              : "min-w-0 flex-1 space-y-2.5"
+          }
+        >
           <div
             role="group"
             aria-label={t("avatarTitle")}
-            className="grid grid-cols-3 gap-1.5 max-w-xs"
+            className={`${MODE_CHOICE_GROUP_CLASS} grid-cols-3 max-w-xs`}
           >
             {modeButtons.map((option) => {
               const choice = modeChoiceProps(activeMode === option.id);

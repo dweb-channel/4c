@@ -13,7 +13,7 @@ import {
   runtimeProfileRuntimeLabel,
 } from "./runtimeProfileControlsModel";
 import { LcdIcon } from "../Icons";
-import { modeChoiceProps } from "./modeChoice";
+import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "./modeChoice";
 
 export type RuntimeConfigurationMode = "custom" | "profile";
 
@@ -59,7 +59,11 @@ export function RuntimeConfigurationModePicker({
       <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
         {t("creationMode")}
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div
+        role="group"
+        aria-label={t("creationMode")}
+        className={`${MODE_CHOICE_GROUP_CLASS} grid-cols-2`}
+      >
         <Button
           type="button"
           variant="outline"

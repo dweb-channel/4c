@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { modeChoiceProps } from "../../components/modals/modeChoice";
+import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "../../components/modals/modeChoice";
 import type { RuntimeCategory } from "./runtimeCategory";
 
 export function RuntimeCategoryPicker({
@@ -28,7 +28,7 @@ export function RuntimeCategoryPicker({
         {t("runtimeSwitch.category")}
       </div>
       <div
-        className={`grid gap-1.5 ${choices.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}
+        className={`${MODE_CHOICE_GROUP_CLASS} ${choices.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}
         role="group"
         aria-label={t("runtimeSwitch.category")}
       >

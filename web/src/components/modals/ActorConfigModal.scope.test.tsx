@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createRef, useState } from "react";
+import { act, createRef, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { Actor, ActorProfile } from "../../types";
@@ -22,14 +22,17 @@ vi.mock("../ActorAvatarField", () => ({
     avatarUrl,
     resetDisabled,
     onReset,
+    aside,
   }: {
     onSelectFile: (file: File) => void;
     disabled?: boolean;
     avatarUrl?: string | null;
     resetDisabled?: boolean;
     onReset: () => void;
+    aside?: ReactNode;
   }) => (
     <div data-avatar-url={avatarUrl || ""}>
+      {aside}
       <button
         type="button"
         disabled={disabled}

@@ -185,6 +185,8 @@ it("requires applying pending initials before saving a native member's title", a
   config = { ...config, title: "Changed" };
   await render();
 
+  // The avatar style choices open from the avatar itself.
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-avatar-trigger]")!.click());
   await act(async () => button("avatarModeInitials").click());
   const initials = host.querySelector<HTMLInputElement>("[data-avatar-initials-input]")!;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -349,7 +351,7 @@ it("does not fetch the admin-only session list for a non-admin editor", async ()
   expect(mocks.fetchLocalSessions).not.toHaveBeenCalled();
   expect(mocks.fetchSecrets).not.toHaveBeenCalled();
   expect(button("runtimeSwitch.managed").disabled).toBe(true);
-  expect(host.querySelector('[aria-label="uploadAvatar"]')).not.toBeNull();
+  expect(host.querySelector('[data-avatar-trigger][aria-label="avatarTitle"]')).not.toBeNull();
 });
 
 it("does not apply a delayed avatar response to a different editor visit", async () => {
