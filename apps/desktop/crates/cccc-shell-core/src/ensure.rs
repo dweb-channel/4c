@@ -797,15 +797,40 @@ mod tests {
     fn spawned_process_output_is_captured_in_the_log() {
         let dir = scratch_dir("spawn-log");
         let log = dir.join("logs").join("daemon.log");
-        // `sh --headless` rejects the unknown option on stderr and exits,
-        // standing in for a daemon that crashes during startup.
-        let mut child = ProcessSpawner::new(8848)
-            .with_log(&log)
-            .spawn(Path::new("/bin/sh"))
-            .expect("spawn");
+        // A stand-in daemon that writes to both streams and crashes during
+        // startup. A script keeps the output identical on every platform
+        // (system shells word their own errors differently).
+        let daemon = dir.join("fake-daemon");
+        std::fs::write(
+            &daemon,
+            "#!/bin/sh\necho \"started with $1 port $CCCC_WEB_PORT\"\necho 'fatal: home lock busy' >&2\nexit 3\n",
+        )
+        .expect("script");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&daemon, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        let spawner = ProcessSpawner::new(8848).with_log(&log);
+        // Linux can briefly report ETXTBSY for a script just written while
+        // another test thread forks; retry instead of flaking.
+        let mut attempts = 0;
+        let mut child = loop {
+            match spawner.spawn(&daemon) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::ExecutableFileBusy && attempts < 20 =>
+                {
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                result => break result.expect("spawn"),
+            }
+        };
         let status = child.wait().expect("wait");
-        assert!(!status.success());
-        assert!(read_log_tail(&log, 4096).is_some_and(|tail| tail.contains("headless")));
+        assert_eq!(status.code(), Some(3));
+        let tail = read_log_tail(&log, 4096).expect("log tail");
+        assert!(tail.contains("started with --headless port 8848"), "{tail}");
+        assert!(tail.contains("fatal: home lock busy"), "{tail}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
