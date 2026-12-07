@@ -244,6 +244,10 @@ async fn pending_page(
 /// that reports any. Pending pages are fetched concurrently and reused
 /// while the Group's summary revision is unchanged. Groups whose state is
 /// unknown are surfaced as such instead of silently dropped.
+/// Error returned by a refresh that finished after the pairing changed.
+/// The UI drops such results silently; a newer refresh is already due.
+const PAIRING_CHANGED: &str = "pairing_changed";
+
 #[tauri::command]
 async fn waiting(state: State<'_, AppState>) -> Result<Value, String> {
     let (pairing, generation) = current_pairing(&state)?;
@@ -291,9 +295,13 @@ async fn waiting(state: State<'_, AppState>) -> Result<Value, String> {
             "items": items,
         }));
     }
-    if state.generation.load(Ordering::SeqCst) == generation {
-        *lock(&state.pending_cache) = next_cache;
+    // A pair/unpair while this ran: the result belongs to the previous
+    // pairing, so neither cache it nor show it (an answer tapped on it
+    // would go to the new daemon with the old ids).
+    if state.generation.load(Ordering::SeqCst) != generation {
+        return Err(PAIRING_CHANGED.to_owned());
     }
+    *lock(&state.pending_cache) = next_cache;
     Ok(json!({ "groups": groups }))
 }
 
@@ -323,13 +331,14 @@ async fn branding(state: State<'_, AppState>) -> Result<Value, String> {
         "logo": logo,
         "updated_at": branding.updated_at,
     });
-    if state.generation.load(Ordering::SeqCst) == generation {
-        *lock(&state.branding_cache) = Some(CachedBranding {
-            updated_at: branding.updated_at.clone(),
-            logo_path: branding.logo_icon_path.clone(),
-            display: display.clone(),
-        });
+    if state.generation.load(Ordering::SeqCst) != generation {
+        return Err(PAIRING_CHANGED.to_owned());
     }
+    *lock(&state.branding_cache) = Some(CachedBranding {
+        updated_at: branding.updated_at.clone(),
+        logo_path: branding.logo_icon_path.clone(),
+        display: display.clone(),
+    });
     Ok(display)
 }
 

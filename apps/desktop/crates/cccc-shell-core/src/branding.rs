@@ -28,6 +28,9 @@ pub struct Branding {
     pub product_name: String,
     /// Changes whenever any branding setting or asset changes.
     pub updated_at: Option<String>,
+    /// Whether a custom logo or favicon is configured. Without one the
+    /// shell keeps its bundled app icon.
+    pub has_custom_icon: bool,
 }
 
 impl Branding {
@@ -60,9 +63,16 @@ pub fn parse_branding(body: &[u8]) -> Option<Branding> {
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
+    let flag = |key: &str| {
+        branding
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
     Some(Branding {
         product_name,
         updated_at,
+        has_custom_icon: flag("has_custom_logo_icon") || flag("has_custom_favicon"),
     })
 }
 
@@ -139,6 +149,12 @@ mod tests {
         assert_eq!(branding.product_name, "Acme Ops");
         assert_eq!(branding.updated_at.as_deref(), Some("2026-12-07T00:00:00Z"));
         assert_eq!(branding.window_title("4C"), "Acme Ops");
+        assert!(!branding.has_custom_icon);
+        let custom = parse_branding(
+            br#"{"ok":true,"result":{"branding":{"product_name":"X","has_custom_favicon":true}}}"#,
+        )
+        .expect("branding");
+        assert!(custom.has_custom_icon);
     }
 
     #[test]

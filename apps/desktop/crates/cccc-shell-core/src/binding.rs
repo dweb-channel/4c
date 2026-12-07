@@ -130,13 +130,35 @@ pub fn parse_live_runtime(bytes: &[u8]) -> Option<LiveRuntime> {
 
 /// Read `<home>/daemon/web_runtime.json`, if a daemon recorded one.
 pub fn read_live_runtime(home: &Path) -> Option<LiveRuntime> {
-    use std::io::Read;
-    let file = std::fs::File::open(home.join("daemon").join("web_runtime.json")).ok()?;
-    let mut bytes = Vec::new();
-    file.take(MAX_RUNTIME_RECORD_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let bytes = read_regular_file(
+        &home.join("daemon").join("web_runtime.json"),
+        MAX_RUNTIME_RECORD_BYTES,
+    )?;
     parse_live_runtime(&bytes)
+}
+
+/// Read at most `max_bytes` from `path` if it is a regular file.
+///
+/// The file is opened non-blocking on Unix and checked with `fstat` before
+/// reading, so a FIFO or device planted at the path can neither block the
+/// caller nor feed it endless data. Larger files are refused, not cut.
+pub fn read_regular_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max_bytes).then_some(bytes)
 }
 
 /// Resolve `CCCC_HOME` the way the daemon does: the variable when set
@@ -300,6 +322,38 @@ mod tests {
             Some(PathBuf::from("/srv/cccc"))
         );
         assert_eq!(resolve_cccc_home(None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_regular_and_oversized_files_are_not_read() {
+        let temp = std::env::temp_dir().join(format!(
+            "cccc-shell-core-regular-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).expect("mkdir");
+        // A directory, and a FIFO, which would block a plain open().
+        assert_eq!(read_regular_file(&temp, 1024), None);
+        let fifo = temp.join("fifo");
+        // mkfifo(1) rather than libc::mkfifo keeps the crate free of unsafe.
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success());
+        assert!(made, "mkfifo");
+        {
+            assert_eq!(read_regular_file(&fifo, 1024), None);
+        }
+        let big = temp.join("big");
+        std::fs::write(&big, vec![b'x'; 2048]).expect("write");
+        assert_eq!(read_regular_file(&big, 1024), None);
+        assert_eq!(
+            read_regular_file(&big, 4096).map(|bytes| bytes.len()),
+            Some(2048)
+        );
+        let _ = std::fs::remove_dir_all(&temp);
     }
 
     #[test]

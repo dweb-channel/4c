@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use cccc_shell_core::branding::{Branding, fetch_app_icon, fetch_branding};
+use cccc_shell_core::navigation::{TopLevelPolicy, top_level_policy};
 use cccc_shell_core::{
     BinarySource, DaemonConfig, DiscoveredBinary, EnsureError, EnsureOutcome, Located, WebLocator,
     WebTarget, daemon_is_outdated, discover_binary_from_env, ensure_daemon_located,
@@ -66,6 +67,10 @@ struct ShellState {
     /// One starter (and its recovery watcher) at a time; a Dock reopen or
     /// second launch while one runs must not stack probing threads.
     starter_running: AtomicBool,
+    starter_rerun: AtomicBool,
+    /// Last top-level page the policy allowed, to return to after a link
+    /// is handed to the system browser.
+    last_allowed_url: Mutex<Option<Url>>,
     branding_started: AtomicBool,
     branding_wake: Mutex<Option<Sender<()>>>,
     /// The outdated-daemon prompt is offered once per daemon start.
@@ -79,6 +84,8 @@ impl Default for ShellState {
             target: Arc::new(Mutex::new(None)),
             fallback_url: Mutex::new(None),
             starter_running: AtomicBool::new(false),
+            starter_rerun: AtomicBool::new(false),
+            last_allowed_url: Mutex::new(None),
             branding_started: AtomicBool::new(false),
             branding_wake: Mutex::new(None),
             version_prompted_for: Mutex::new(None),
@@ -93,15 +100,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
-/// Clears `starter_running` however the starter thread ends.
+/// Clears `starter_running` however the starter thread ends, then runs the
+/// starter once more if a request arrived meanwhile (for example a window
+/// recreated just as a recovery watcher gave up on the old one).
 struct StarterGuard(AppHandle);
 
 impl Drop for StarterGuard {
     fn drop(&mut self) {
-        self.0
-            .state::<ShellState>()
-            .starter_running
-            .store(false, Ordering::Release);
+        let state = self.0.state::<ShellState>();
+        state.starter_running.store(false, Ordering::Release);
+        if state.starter_rerun.swap(false, Ordering::AcqRel)
+            && self.0.get_webview_window(MAIN_WINDOW_LABEL).is_some()
+        {
+            spawn_daemon_starter(self.0.clone());
+        }
     }
 }
 
@@ -113,11 +125,9 @@ fn daemon_log_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn spawn_daemon_starter(app: AppHandle) {
-    if app
-        .state::<ShellState>()
-        .starter_running
-        .swap(true, Ordering::AcqRel)
-    {
+    let state = app.state::<ShellState>();
+    if state.starter_running.swap(true, Ordering::AcqRel) {
+        state.starter_rerun.store(true, Ordering::Release);
         return;
     }
     let config = DaemonConfig::from_env();
@@ -335,16 +345,32 @@ fn check_daemon_version(
 
 fn restart_daemon(app: AppHandle, binary: PathBuf) {
     std::thread::spawn(move || {
-        // Show the local page while the Web UI is down, instead of the
+        let failure = match stop_daemon_keeping_agents(&binary, DAEMON_STOP_TIMEOUT) {
+            Ok(true) => None,
+            // Daemons from before `--keep-agents` answer it with
+            // `unknown_op` and keep running; say so instead of silently
+            // landing back on the old Web UI.
+            Ok(false) => Some(
+                "The running 4C daemon could not be stopped while keeping agents running; it may be too old to support that. Stop it with `cccc daemon stop` when your agents can be interrupted, then reopen 4C.".to_owned(),
+            ),
+            Err(error) => Some(format!(
+                "Stopping the running 4C daemon failed: {error}. It is still running; try again later or stop it with `cccc daemon stop`."
+            )),
+        };
+        if let Some(message) = failure {
+            eprintln!("4C desktop shell: {message}");
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL)
+                && let Ok(encoded) = serde_json::to_string(&message)
+            {
+                let _ = window.eval(format!("window.alert({encoded})"));
+            }
+            return;
+        }
+        // Show the local page while the new daemon starts, instead of the
         // daemon page failing to reload.
         let fallback = lock(&app.state::<ShellState>().fallback_url).clone();
         if let Some(fallback) = fallback {
             navigate_to(&app, fallback.as_str());
-        }
-        match stop_daemon_keeping_agents(&binary, DAEMON_STOP_TIMEOUT) {
-            Ok(true) => {}
-            Ok(false) => eprintln!("4C desktop shell: daemon stop reported failure"),
-            Err(error) => eprintln!("4C desktop shell: daemon stop failed: {error}"),
         }
         spawn_daemon_starter(app);
     });
@@ -399,16 +425,20 @@ fn run_branding_watcher(app: &AppHandle, woken: &Receiver<()>) {
             eprintln!("4C desktop shell: failed to set window title: {error}");
         }
         // Window icons show in the Windows taskbar and on Linux; macOS
-        // shows the bundle icon in the Dock and ignores window icons.
-        match fetch_app_icon(&target).and_then(|png| {
-            tauri::image::Image::from_bytes(&png)
-                .map(|image| image.to_owned())
-                .map_err(std::io::Error::other)
-        }) {
-            Ok(icon) => {
-                if let Err(error) = window.set_icon(icon) {
-                    eprintln!("4C desktop shell: failed to set window icon: {error}");
+        // ignores them and shows the application icon in the Dock instead.
+        match fetch_app_icon(&target) {
+            Ok(png) => {
+                match tauri::image::Image::from_bytes(&png) {
+                    Ok(icon) => {
+                        if let Err(error) = window.set_icon(icon.to_owned()) {
+                            eprintln!("4C desktop shell: failed to set window icon: {error}");
+                        }
+                    }
+                    Err(error) => eprintln!("4C desktop shell: app icon unreadable: {error}"),
                 }
+                // Without a custom icon the Dock keeps the bundle icon.
+                #[cfg(target_os = "macos")]
+                dock::set_icon(app, branding.has_custom_icon.then_some(png));
             }
             Err(error) => eprintln!("4C desktop shell: app icon unavailable: {error}"),
         }
@@ -416,43 +446,68 @@ fn run_branding_watcher(app: &AppHandle, woken: &Receiver<()>) {
     }
 }
 
-/// Navigation policy: the window shows the bundled fallback page and the
-/// daemon Web UI. Every other http(s)/mailto link opens in the system
-/// browser instead of replacing the app with a page it cannot leave.
-fn navigation_allowed(app: &AppHandle, target: &Mutex<Option<WebTarget>>, url: &Url) -> bool {
-    if is_app_url(url) || is_daemon_url(target, url) {
-        return true;
+fn page_policy(target: &Mutex<Option<WebTarget>>, url: &Url) -> TopLevelPolicy {
+    let target = lock(target).clone();
+    top_level_policy(
+        target.as_ref(),
+        url.scheme(),
+        url.host_str(),
+        url.port_or_known_default(),
+    )
+}
+
+/// Top-level navigation policy, applied from page-load events.
+///
+/// Tauri's `on_navigation` hook also fires for iframes on macOS (WKWebView
+/// asks for every frame without saying which), so filtering there would
+/// break the Web UI's cross-origin frames (Connect remote workbenches,
+/// presentation previews). Page-load events report only the main frame on
+/// every platform, so the policy acts there: a top-level load that leaves
+/// the app is stopped, handed to the system browser, and the window returns
+/// to the last page it was allowed to show.
+fn on_main_frame_load(window: &tauri::WebviewWindow, url: &Url, event: PageLoadEvent) {
+    let app = window.app_handle();
+    let state = app.state::<ShellState>();
+    let policy = page_policy(&state.target, url);
+    match (event, policy) {
+        (PageLoadEvent::Finished, TopLevelPolicy::Allow) => {
+            *lock(&state.last_allowed_url) = Some(url.clone());
+            if !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        (_, TopLevelPolicy::Allow) => {}
+        (PageLoadEvent::Started, policy) => {
+            if policy == TopLevelPolicy::OpenExternally {
+                open_externally(app, url);
+            }
+            // Cancel the pending load while the current page is still
+            // alive, so the Web UI keeps its state; if that did not take,
+            // navigate back explicitly.
+            let _ = window.eval("window.stop()");
+            let back = lock(&state.last_allowed_url)
+                .clone()
+                .or_else(|| lock(&state.fallback_url).clone());
+            let app = app.clone();
+            let left = url.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+                    return;
+                };
+                let state = app.state::<ShellState>();
+                let current = window.url().ok();
+                let still_out = current.as_ref().is_some_and(|current| {
+                    current == &left || page_policy(&state.target, current) != TopLevelPolicy::Allow
+                });
+                if still_out && let Some(back) = back {
+                    let _ = window.navigate(back);
+                }
+            });
+        }
+        (PageLoadEvent::Finished, _) => {}
     }
-    open_externally(app, url);
-    false
-}
-
-fn is_app_url(url: &Url) -> bool {
-    match url.scheme() {
-        "tauri" | "asset" | "about" => true,
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        _ => false,
-    }
-}
-
-fn is_daemon_url(target: &Mutex<Option<WebTarget>>, url: &Url) -> bool {
-    let Some(target) = lock(target).clone() else {
-        return false;
-    };
-    let host = url
-        .host_str()
-        .map(|host| host.trim_start_matches('[').trim_end_matches(']'));
-    url.scheme() == "http"
-        && url.port_or_known_default() == Some(target.port)
-        && (host == Some(target.host.as_str())
-            || (target.is_loopback() && host.is_some_and(is_loopback_host)))
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn open_externally(app: &AppHandle, url: &Url) {
@@ -581,8 +636,6 @@ fn prompt_to_restart(app: &AppHandle, version: &str) {
 }
 
 fn create_main_window(app: &AppHandle) -> Result<(), tauri::Error> {
-    let target = Arc::clone(&app.state::<ShellState>().target);
-    let navigation_app = app.clone();
     let new_window_app = app.clone();
     let window =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
@@ -592,14 +645,8 @@ fn create_main_window(app: &AppHandle) -> Result<(), tauri::Error> {
             // Hidden until the first page has painted: no blank white frame.
             .visible(false)
             .on_page_load(|window, payload| {
-                if payload.event() == PageLoadEvent::Finished
-                    && !window.is_visible().unwrap_or(true)
-                {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                on_main_frame_load(&window, payload.url(), payload.event());
             })
-            .on_navigation(move |url| navigation_allowed(&navigation_app, &target, url))
             // window.open / target=_blank: the shell has one window; links open
             // in the system browser.
             .on_new_window(move |url, _features| {
@@ -675,4 +722,52 @@ pub fn run() -> Result<(), tauri::Error> {
         _ => {}
     });
     Ok(())
+}
+
+/// The macOS Dock icon.
+///
+/// AppKit has no safe binding for `-[NSApplication
+/// setApplicationIconImage:]`, so this is the one place the shell uses
+/// `unsafe`; the workspace denies it everywhere else.
+#[cfg(target_os = "macos")]
+mod dock {
+    use objc2::rc::Retained;
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+    use tauri::AppHandle;
+
+    /// Show `png` as the Dock icon, or restore the bundle icon with `None`.
+    pub(super) fn set_icon(app: &AppHandle, png: Option<Vec<u8>>) {
+        let result = app.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let image: Option<Retained<NSImage>> = match png {
+                Some(png) => {
+                    let data = NSData::with_bytes(&png);
+                    match NSImage::initWithData(NSImage::alloc(), &data) {
+                        Some(image) => Some(image),
+                        // Undecodable data: keep whatever the Dock shows.
+                        None => return,
+                    }
+                }
+                None => None,
+            };
+            let application = NSApplication::sharedApplication(mtm);
+            // SAFETY: called on the main thread (proved by `mtm`) with either
+            // a valid, retained NSImage or nil, which restores the bundle
+            // icon; AppKit retains the image it is given.
+            #[expect(
+                unsafe_code,
+                reason = "AppKit exposes no safe binding for setting the Dock icon"
+            )]
+            unsafe {
+                application.setApplicationIconImage(image.as_deref());
+            }
+        });
+        if let Err(error) = result {
+            eprintln!("4C desktop shell: failed to update the Dock icon: {error}");
+        }
+    }
 }

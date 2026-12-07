@@ -425,6 +425,9 @@ name = "cccc-desktop"
 version = "0.4.65"
 dependencies = [
  "cccc-shell-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -437,6 +440,7 @@ dependencies = [
 name = "cccc-shell-core"
 version = "0.4.65"
 dependencies = [
+ "libc",
  "serde_json",
 ]
 

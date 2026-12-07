@@ -132,21 +132,34 @@ bindings are opened on `127.0.0.1`.
   runs at a time; the watcher stops when the window is closed. On macOS,
   clicking the Dock icon after closing the window recreates it.
 - **Navigation policy:** the window shows only the bundled fallback page
-  and the daemon Web UI origin. Other `http(s)`/`mailto` links, and
-  `window.open`/`target=_blank`, open in the system browser.
+  and the daemon Web UI origin as its top-level page. A top-level load of
+  any other `http(s)`/`mailto` URL is stopped, opened in the system
+  browser, and the window returns to the page it was on;
+  `window.open`/`target=_blank` also open in the system browser. The policy
+  is applied from main-frame page-load events, not `on_navigation`: on
+  macOS WKWebView reports iframe navigations there too, and the Web UI's
+  cross-origin frames (Connect remote workbenches, presentation previews)
+  must keep working. The decision itself is the tested
+  `cccc_shell_core::navigation::top_level_policy`.
 - **Version handshake:** the daemon records its `version` in
   `web_runtime.json`. When a bundled-sidecar shell finds an already-running
-  daemon with a different (or no recorded) version, it offers a restart:
-  `cccc daemon stop --keep-agents`, then the normal start. With a daemon
-  from `CCCC_BIN`/PATH (development) the mismatch is only logged, since a
-  restart could start the same old binary.
+  daemon that is *older* (semver) or has no recorded version, it offers a
+  restart: `cccc daemon stop --keep-agents`, then the normal start. A newer
+  daemon is never restarted onto the older bundled one. If the stop fails
+  (daemons predating `--keep-agents` refuse it), the shell says so and
+  leaves the running daemon alone. With a daemon from `CCCC_BIN`/PATH
+  (development) the mismatch is only logged, since a restart could start
+  the same old binary.
 - **Branding:** the window title follows the Web UI product name and the
-  window icon follows the branding PNG (`/apple-touch-icon.png`), re-read
-  every 5s and on focus; the icon is refetched only when branding changes.
-  Window icons show in the Windows taskbar and on Linux. On macOS the Dock
-  keeps the bundle icon: changing it at runtime needs an `unsafe` AppKit
-  call, which the workspace forbids. A custom logo that is not PNG (SVG,
-  JPEG) leaves the default icon, matching the daemon's touch-icon route.
+  icon follows the branding PNG (`/apple-touch-icon.png`), re-read every 5s
+  and on focus; the icon is refetched only when branding changes. Window
+  icons show in the Windows taskbar and on Linux. On macOS the Dock icon
+  follows a custom logo/favicon and returns to the bundle icon when it is
+  cleared; this is the shell's single `unsafe` call
+  (`-[NSApplication setApplicationIconImage:]`, under a local `#[expect]`;
+  the workspace denies `unsafe` and `cccc-shell-core` forbids it). A custom
+  logo that is not PNG (SVG, JPEG) leaves the default icon, matching the
+  daemon's touch-icon route.
 - **Smooth start:** the window stays hidden until the fallback page has
   painted (no blank frame), readiness is polled every 100ms, and release
   builds use LTO with one codegen unit.

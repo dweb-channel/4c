@@ -17,3 +17,6 @@ name = "cccc_shell_core"
 
 [dependencies]
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

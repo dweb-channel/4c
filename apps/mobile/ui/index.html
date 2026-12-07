@@ -165,7 +165,12 @@ function refresh() {
       $("sync").textContent = `Updated ${new Date().toLocaleTimeString()}`;
     } catch (e) {
       $("sync").textContent = "";
-      showError(e);
+      if (String(e) === "pairing_changed") {
+        // Results of the previous pairing: drop them and load the new one.
+        refreshAgain = true;
+      } else {
+        showError(e);
+      }
     } finally {
       refreshing = null;
       if (refreshAgain) { refreshAgain = false; refresh(); }

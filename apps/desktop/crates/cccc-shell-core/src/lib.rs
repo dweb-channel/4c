@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![forbid(unsafe_code)]
 
 //! Pure Rust daemon lifecycle logic for the 4C desktop shell.
 //!
@@ -15,13 +16,14 @@ mod binding;
 pub mod branding;
 mod discovery;
 mod ensure;
+pub mod navigation;
 mod probe;
 
 use std::time::Duration;
 
 pub use binding::{
     LiveRuntime, WebLocator, WebTarget, cccc_home_from_env, parse_live_runtime, read_live_runtime,
-    resolve_cccc_home,
+    read_regular_file, resolve_cccc_home,
 };
 pub use discovery::{
     BinarySource, DiscoveredBinary, DiscoveryInputs, discover_binary, discover_binary_from_env,
@@ -37,11 +39,40 @@ pub use probe::{
     probe_web_ui_with_transport,
 };
 
-/// Whether a daemon reporting `daemon_version` should be restarted to
-/// match a shell at `shell_version`. A record without a version comes
-/// from a daemon older than this check, so it is outdated by definition.
+/// Whether a daemon reporting `daemon_version` is older than a shell at
+/// `shell_version`, so restarting onto the shell's bundled daemon is an
+/// upgrade. A record without a version comes from a daemon older than this
+/// check, so it is outdated by definition. A newer daemon (installed
+/// through the CLI, say) is never outdated: restarting onto the shell's
+/// daemon would downgrade it, and older daemons may not read newer state.
+/// Versions that do not parse are not compared.
 pub fn daemon_is_outdated(daemon_version: Option<&str>, shell_version: &str) -> bool {
-    daemon_version.is_none_or(|version| version.trim() != shell_version.trim())
+    let Some(daemon_version) = daemon_version else {
+        return true;
+    };
+    match (parse_version(daemon_version), parse_version(shell_version)) {
+        (Some(daemon), Some(shell)) => daemon < shell,
+        _ => false,
+    }
+}
+
+/// `MAJOR.MINOR.PATCH[-PRE][+BUILD]` ordered by semver precedence for the
+/// parts 4C uses: a pre-release sorts before its release.
+fn parse_version(text: &str) -> Option<((u64, u64, u64), bool, String)> {
+    let text = text.trim();
+    let text = text.split_once('+').map_or(text, |(core, _)| core);
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    let triple = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    // (triple, is_release, pre): a release (true) sorts after any
+    // pre-release (false) of the same triple.
+    Some((triple, pre.is_none(), pre.unwrap_or_default().to_owned()))
 }
 
 /// Loopback host used by the desktop shell to reach the daemon Web UI.
@@ -144,7 +175,19 @@ mod tests {
     fn daemon_version_mismatch_or_absence_is_outdated() {
         assert!(!daemon_is_outdated(Some("0.4.66"), "0.4.66"));
         assert!(daemon_is_outdated(Some("0.4.65"), "0.4.66"));
+        assert!(daemon_is_outdated(Some("0.3.99"), "0.4.0"));
+        assert!(daemon_is_outdated(Some("0.4.66-rc.1"), "0.4.66"));
         assert!(daemon_is_outdated(None, "0.4.66"));
+    }
+
+    #[test]
+    fn newer_or_unparseable_daemons_are_never_downgraded() {
+        assert!(!daemon_is_outdated(Some("0.4.67"), "0.4.66"));
+        assert!(!daemon_is_outdated(Some("0.10.0"), "0.9.9"));
+        assert!(!daemon_is_outdated(Some("0.4.66"), "0.4.66-rc.1"));
+        assert!(!daemon_is_outdated(Some("0.4.66+build.7"), "0.4.66"));
+        assert!(!daemon_is_outdated(Some("dev"), "0.4.66"));
+        assert!(!daemon_is_outdated(Some("0.4"), "0.4.66"));
     }
 
     #[test]

@@ -24,7 +24,10 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2.14"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`, so the shell can make one audited AppKit call (the
+# macOS Dock icon) under a local `#[expect(unsafe_code)]`. cccc-shell-core
+# still forbids unsafe code at its crate root.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 # Product crate roots deny the process-constructor bypass outside tests. The
