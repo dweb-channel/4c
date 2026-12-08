@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   bindSubscription,
   boundSubscriptionLevel,
-  isBoundSubscription,
+  reconcilePushBinding,
   existingPushSetup,
   findBrowserSubscription,
   preparePush,
@@ -103,7 +103,9 @@ export function NotificationsTab() {
       const config = await readPushConfig();
       const needsReconnect =
         local && !subscriptionKeyMatches(local.subscription, config.vapid_public_key);
-      const matches = !needsReconnect && (await isBoundSubscription(local, config));
+      // A rotated endpoint for this same account heals here too, so
+      // opening settings is not where notifications silently stay off.
+      const matches = !needsReconnect && (await reconcilePushBinding(local, config));
       const nextLevel = matches ? await boundSubscriptionLevel(local, config) : "all";
       const ready = needsReconnect ? null : await existingPushSetup(config, local);
       if (current()) {

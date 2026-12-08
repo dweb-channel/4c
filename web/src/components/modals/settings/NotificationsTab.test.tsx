@@ -13,7 +13,7 @@ vi.mock("../../../features/pushNotifications/subscription", async (importOrigina
   pushSupported: vi.fn(),
   findBrowserSubscription: vi.fn(),
   readPushConfig: vi.fn(),
-  isBoundSubscription: vi.fn(),
+  reconcilePushBinding: vi.fn(),
   boundSubscriptionLevel: vi.fn(),
   existingPushSetup: vi.fn(),
   preparePush: vi.fn(),
@@ -44,8 +44,9 @@ beforeEach(async () => {
     vapid_public_key: "fixture",
     subscriptions: [],
     sender: "here",
+    account: "account-a",
   });
-  vi.mocked(push.isBoundSubscription).mockImplementation(async () => Boolean(bound));
+  vi.mocked(push.reconcilePushBinding).mockImplementation(async () => Boolean(bound));
   vi.mocked(push.boundSubscriptionLevel).mockResolvedValue("all");
   vi.mocked(push.updateSubscriptionLevel).mockImplementation(async (_endpoint, level) => level);
   vi.mocked(push.subscriptionKeyMatches).mockReturnValue(true);
@@ -95,7 +96,7 @@ it("keeps focus on the one button that carries the next step", async () => {
 it("keeps warning about a subscription the browser already had when binding it fails", async () => {
   // subscribe() returns the subscription the browser already has.
   vi.mocked(push.findBrowserSubscription).mockResolvedValue(entry);
-  vi.mocked(push.isBoundSubscription).mockResolvedValue(false);
+  vi.mocked(push.reconcilePushBinding).mockResolvedValue(false);
   vi.mocked(push.existingPushSetup).mockResolvedValue(prepared);
   vi.mocked(push.bindSubscription).mockRejectedValue(new Error("push_unavailable"));
   vi.stubGlobal("Notification", { permission: "granted", requestPermission });
@@ -208,14 +209,20 @@ it("rechecks once more if the window refocuses while a status check is in flight
       vapid_public_key: "fixture",
       subscriptions: ["current"],
       sender: "here",
+      account: "account-a",
     });
-  vi.mocked(push.isBoundSubscription).mockImplementation(async (_, config) =>
+  vi.mocked(push.reconcilePushBinding).mockImplementation(async (_, config) =>
     config.subscriptions.includes("current"),
   );
   await act(async () => window.dispatchEvent(new Event("focus")));
   await act(async () => window.dispatchEvent(new Event("focus")));
   await act(async () =>
-    finishFirst({ vapid_public_key: "fixture", subscriptions: [], sender: "here" }),
+    finishFirst({
+      vapid_public_key: "fixture",
+      subscriptions: [],
+      sender: "here",
+      account: "account-a",
+    }),
   );
   expect(status()).toBe("notifications.status.enabled");
 });
@@ -244,7 +251,7 @@ it("does not start a focus check while subscription removal is in flight", async
 
 it("makes an unbound browser subscription visible and removable after a failed binding", async () => {
   vi.mocked(push.findBrowserSubscription).mockResolvedValue(entry);
-  vi.mocked(push.isBoundSubscription).mockResolvedValue(false);
+  vi.mocked(push.reconcilePushBinding).mockResolvedValue(false);
   await act(async () => {
     root.unmount();
     root = createRoot(host);
@@ -302,7 +309,12 @@ it("checks again on focus without dropping the button or announcing a check", as
   expect(push.removeSubscription).not.toHaveBeenCalled();
 
   await act(async () =>
-    finishCheck({ vapid_public_key: "fixture", subscriptions: [], sender: "here" }),
+    finishCheck({
+      vapid_public_key: "fixture",
+      subscriptions: [],
+      sender: "here",
+      account: "account-a",
+    }),
   );
   expect(button("notifications.disable")).toBe(disable);
   expect(disable.hasAttribute("aria-disabled")).toBe(false);

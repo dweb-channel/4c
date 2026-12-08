@@ -61,6 +61,24 @@ struct LevelBody {
     level: NotificationLevel,
 }
 
+/// A stable, opaque name for the owner, so the browser can remember which
+/// account it bound notifications for and heal a rotated subscription only
+/// for that same account. It reveals nothing about the token itself.
+fn account_id(owner: &Owner) -> String {
+    use sha2::{Digest, Sha256};
+    match owner {
+        Owner::Local => "local".into(),
+        Owner::Token {
+            user_id,
+            token_id,
+            created_at,
+        } => {
+            let digest = Sha256::digest(format!("{user_id}\0{token_id}\0{created_at}"));
+            format!("{digest:x}")[..32].into()
+        }
+    }
+}
+
 fn store(state: &AppState) -> PushStore {
     PushStore::new(state.home.clone())
 }
@@ -115,6 +133,7 @@ async fn config(
             "subscriptions": subscriptions,
             "subscription_levels": subscription_levels,
             "sender": state.push.state().as_str(),
+            "account": account_id(&owner),
         })),
     )
         .into_response())
