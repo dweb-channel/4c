@@ -180,14 +180,14 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.65
+## What's new in 0.4.66
 
-- **Group issue sources.** GitHub and Jira each show a configuration summary and can be edited or cleared independently. Saving one side keeps changes another window made to the other side.
-- **Connect guidance.** When an instance shows "missing remote address", the details say which machine needs hosted access or a self-hosted HTTPS address configured. After setup, the address can be re-checked from the workspace.
-- **Keyboard operation.** Message-search filter boxes support type-ahead. In the composer, arrow keys browse `@`, `#` and `/` candidates, long command lists page further, and Enter or Tab inserts the choice into the draft.
-- **Tasks and settings.** Project-context headers and work summaries are more compact. The GitHub and Jira import panels distinguish "source not configured" from "server endpoint unavailable". Audio-device settings show the current selection even when collapsed.
+- **Install the Web UI as an app.** Settings → This instance → Notifications → Install as an app. The installed app reuses its window, explains how to start CCCC when the server is down, and shows the number of items waiting for you on its icon.
+- **Task claims.** Agents claim and release tasks with `cccc_task`. A claim stays until it is released, the task is finished or reassigned, or the foreman or user force-releases it; removing an agent releases its claims.
+- **Agent editor.** Settings are grouped into titled cards, the name and Group role sit beside the avatar, and clicking the avatar opens a Change avatar dialog.
+- **Safer messaging.** Message tools refuse a blank recipient or a reply without a target before anything is sent.
 
-**Upgrading from 4c v0.4.64.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Details: [0.4.65 release notes](https://dweb-channel.github.io/4c/release/v0.4.65_release_notes).
+**Upgrading from 4c v0.4.65.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Details: [0.4.66 release notes](https://dweb-channel.github.io/4c/release/v0.4.66_release_notes).
 
 ## CLI cheat sheet
 

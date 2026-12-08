@@ -6,6 +6,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.66]
+
+Changes since the [dweb-channel/4c v0.4.65 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.65).
+
+### Added
+
+- The Web UI can be installed as an app. **Settings → This instance →
+  Notifications → Install as an app** shows the browser's install prompt where offered, or the steps for
+  iPhone, iPad and other browsers. Web Access warns when the page is not a
+  secure context, since such a page can neither install nor notify. The
+  installed app reuses an open window, shows a page explaining how to start
+  CCCC when the server is unreachable and reloads once it answers, and badges
+  its icon with the number of items waiting for you.
+- Agents can claim a task and release it with `cccc_task` (`action=claim` or
+  `action=release`). A claim has no built-in expiry: it lasts until it is
+  released, the task is finished, the task is reassigned away from the holder,
+  or the foreman or user force-releases it. Removing an agent releases its
+  claims. Task summaries show who holds a claim.
+- Web mods (experimental): style packages under `<CCCC_HOME>/web_mods/<id>/`
+  that an administrator switches on for the whole instance through
+  `/api/v1/web_mods`. Adding `?safe=1` to the address opens the page without
+  mods. There is no settings page for mods yet.
+
+### Changed
+
+- The agent editor groups identity and notes, how the agent runs, the working
+  directory and advanced settings into titled cards. The name and Group role
+  sit beside the avatar, and clicking the avatar opens a **Change avatar**
+  dialog for the default avatar, initials or an uploaded image. Mode choices
+  in the editor use compact segmented controls.
+- The native session panel has a new recovery layout and a clearer state when
+  no command is set.
+
+### Fixed
+
+- `cccc_message_reply` refuses a missing reply target, and the message tools
+  refuse a blank or mistyped recipient before anything is sent, instead of
+  failing in the daemon or falling back to the default recipient.
+- Reassigning a task to the agent that already holds its claim keeps the claim.
+
+### Removed
+
+- The native desktop and mobile apps added during this cycle were retired
+  before release. Install the Web UI as an app instead.
+
 ## [0.4.65]
 
 Changes since the [dweb-channel/4c v0.4.64 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.64).
