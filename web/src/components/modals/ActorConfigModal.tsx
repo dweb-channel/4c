@@ -88,7 +88,7 @@ const ACTOR_MODAL_CREATE_PANEL_CLASS = ACTOR_MODAL_PANEL_CLASS.replace("sm:h-aut
 import { AcpRuntimeMode } from "./AcpRuntimeMode";
 import { RuntimeSelector } from "./RuntimeSelector";
 import type { RuntimeMode } from "../../types";
-import { modeChoiceProps } from "./modeChoice";
+import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "./modeChoice";
 
 type ConfigMode = "custom" | "profile";
 type AdvancedTabId = "launch" | "capabilities" | "profile";
@@ -828,7 +828,7 @@ function CreateActorConfigModal({
                         <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
                           {t("agentRole", { defaultValue: "Agent role" })}
                         </label>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className={`${MODE_CHOICE_GROUP_CLASS} grid-cols-2`}>
                           <Button
                             type="button"
                             variant="outline"
@@ -2394,51 +2394,52 @@ function EditActorConfigModal({
                   onApplyBadge={(payload) => void handleApplyAvatarBadge(payload)}
                   onDraftBadgeChange={handlePendingBadgeChange}
                   onReset={() => void handleClearAvatar()}
+                  aside={
+                    <div className="min-w-0">
+                      <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
+                        {t("displayName")}
+                      </label>
+                      <Input
+                        value={title}
+                        onChange={(e) => onChangeTitle(e.target.value)}
+                        placeholder={actorId}
+                      />
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                          {t("groupRole", { defaultValue: "Group role" })}
+                        </span>
+                        <span className={groupRoleBadgeClass(normalizedGroupRole)} data-role-badge>
+                          {groupRoleLabel}
+                        </span>
+                        {normalizedGroupRole === "peer" && savedActor && onSetForeman ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-set-foreman
+                            aria-disabled={setForemanBlocked || undefined}
+                            title={setForemanBlockedReason}
+                            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                            onClick={
+                              setForemanBlocked
+                                ? undefined
+                                : () => {
+                                    setSecretsError("");
+                                    void onSetForeman().catch((error: unknown) =>
+                                      setSecretsError(
+                                        error instanceof Error ? error.message : t("saveFailed"),
+                                      ),
+                                    );
+                                  }
+                            }
+                          >
+                            {t("setForeman", { defaultValue: "Make Foreman" })}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  }
                 />
-
-                <div className="min-w-0">
-                  <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
-                    {t("displayName")}
-                  </label>
-                  <Input
-                    value={title}
-                    onChange={(e) => onChangeTitle(e.target.value)}
-                    placeholder={actorId}
-                  />
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-[var(--color-text-muted)]">
-                      {t("groupRole", { defaultValue: "Group role" })}
-                    </span>
-                    <span className={groupRoleBadgeClass(normalizedGroupRole)} data-role-badge>
-                      {groupRoleLabel}
-                    </span>
-                    {normalizedGroupRole === "peer" && savedActor && onSetForeman ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        data-set-foreman
-                        aria-disabled={setForemanBlocked || undefined}
-                        title={setForemanBlockedReason}
-                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                        onClick={
-                          setForemanBlocked
-                            ? undefined
-                            : () => {
-                                setSecretsError("");
-                                void onSetForeman().catch((error: unknown) =>
-                                  setSecretsError(
-                                    error instanceof Error ? error.message : t("saveFailed"),
-                                  ),
-                                );
-                              }
-                        }
-                      >
-                        {t("setForeman", { defaultValue: "Make Foreman" })}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
               </div>
             }
             runtime={

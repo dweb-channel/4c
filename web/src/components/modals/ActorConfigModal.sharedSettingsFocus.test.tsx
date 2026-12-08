@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useState } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { useModalStore } from "../../stores";
@@ -15,7 +15,9 @@ vi.mock("../../services/api", () => ({
 }));
 vi.mock("../CapabilityPicker", () => ({ CapabilityPicker: () => <div /> }));
 vi.mock("../RolePresetPicker", () => ({ RolePresetPicker: () => <div /> }));
-vi.mock("../ActorAvatarField", () => ({ ActorAvatarField: () => <div /> }));
+vi.mock("../ActorAvatarField", () => ({
+  ActorAvatarField: ({ aside }: { aside?: ReactNode }) => <div>{aside}</div>,
+}));
 vi.mock("./RuntimeSelector", () => ({ RuntimeSelector: () => <button>Runtime</button> }));
 vi.mock("../webModel/WebModelActorSetup", () => ({
   WebModelActorSetup: ({ onOpenSharedSettings }: { onOpenSharedSettings?: () => void }) => (

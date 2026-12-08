@@ -181,6 +181,16 @@ it("shows unknown metadata and the server's Claude picker without substituting a
   expect(host.textContent).not.toContain("Native session ended");
   await clickButton("Copy command");
   expect(mocks.clipboard).toHaveBeenCalledExactlyOnceWith(command);
+
+  mocks.load.mockResolvedValue(
+    recoveryResponse({ state: "unknown", cwd: null, command: "  " }, actor),
+  );
+  await render({ actor: { ...actor, generation: "generation-empty-cmd" } });
+  expect(host.querySelector("pre")).toBeNull();
+  expect(
+    [...host.querySelectorAll("button")].some((button) => button.textContent === "Copy command"),
+  ).toBe(false);
+  expect(host.textContent).toContain(enActors.nativeSession.recovery.commandUnavailable);
 });
 
 it("keeps recovery in the original application", async () => {

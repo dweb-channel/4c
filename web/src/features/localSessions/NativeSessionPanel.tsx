@@ -8,11 +8,30 @@ import {
 import { Button } from "../../components/ui/button";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { copyTextToClipboard } from "../../utils/copy";
+import { ChevronDownIcon, RefreshIcon } from "../../components/Icons";
 
-const codexRecoveryHints: Partial<Record<LocalSessionRecovery["recovery"]["state"], string>> = {
+type RecoveryState = LocalSessionRecovery["recovery"]["state"];
+
+const codexRecoveryHints: Partial<Record<RecoveryState, string>> = {
   disconnected: "disconnectedCodex",
   host_exited: "hostExitedCodex",
   session_ended: "sessionEndedCodex",
+};
+
+const stateDotClass: Record<RecoveryState, string> = {
+  connected: "bg-emerald-500",
+  disconnected: "bg-amber-500",
+  unknown: "bg-amber-500",
+  host_exited: "bg-rose-500",
+  session_ended: "bg-[var(--color-text-tertiary)]",
+  integration_disabled: "bg-rose-500",
+};
+
+const reconnectKeyByRuntime: Record<string, string | undefined> = {
+  codex: "nativeSession.recovery.codexReconnect",
+  claude: "nativeSession.recovery.claudeReconnect",
+  pi: "nativeSession.recovery.piReconnect",
+  opencode: "nativeSession.recovery.opencodeReconnect",
 };
 
 export function NativeSessionPanel({
@@ -29,26 +48,38 @@ export function NativeSessionPanel({
   canAccessRecovery: boolean;
 }) {
   const { t } = useTranslation("actors");
+  const showRecovery = Boolean(
+    isVisible && canAccessRecovery && groupId && actor.external_session_id,
+  );
+
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4 text-sm text-[var(--color-text-secondary)]">
-      <p role="status" className="font-medium text-[var(--color-text-primary)]">
-        {statusText}
-      </p>
-      <p>{t(actor.runtime === "codex" ? "nativeSession.codexHint" : "nativeSession.hint")}</p>
-      {isVisible && canAccessRecovery && groupId && actor.external_session_id ? (
-        <RecoveryGuidance
-          // Private data lives only for this visible, authorized binding.
-          key={JSON.stringify([
-            groupId,
-            actor.id,
-            actor.generation,
-            actor.external_session_id,
-            actor.runtime,
-          ])}
-          actor={actor}
-          groupId={groupId}
-        />
-      ) : null}
+    <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 text-sm text-[var(--color-text-secondary)]">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-4">
+        {/* 接入状态摘要卡 */}
+        <div className="rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] p-4 sm:p-5 space-y-2.5">
+          <p role="status" className="text-base font-semibold text-[var(--color-text-primary)]">
+            {statusText}
+          </p>
+          <p className="leading-relaxed">
+            {t(actor.runtime === "codex" ? "nativeSession.codexHint" : "nativeSession.hint")}
+          </p>
+        </div>
+
+        {showRecovery ? (
+          <RecoveryGuidance
+            // Private data lives only for this visible, authorized binding.
+            key={JSON.stringify([
+              groupId,
+              actor.id,
+              actor.generation,
+              actor.external_session_id,
+              actor.runtime,
+            ])}
+            actor={actor}
+            groupId={groupId}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -159,64 +190,117 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
     const success = await copyTextToClipboard(value);
     if (active.current) setCopyResult({ field, value, success });
   };
+
   const shell = recovery ? { posix: "Bash/zsh", powershell: "PowerShell" }[recovery.shell] : "";
   const codexHint =
     recovery && actor.runtime === "codex" ? codexRecoveryHints[recovery.state] : undefined;
   const busy = loading || refreshing;
+  const hasCommand = Boolean(recovery?.command?.trim());
+  const reconnectKey = actor.runtime ? reconnectKeyByRuntime[actor.runtime] : undefined;
+  const accessPaused =
+    actor.enabled === false || groupState === "paused" || groupState === "stopped";
 
   return (
     <section
       aria-label={t("nativeSession.recovery.title")}
       aria-busy={busy}
-      className="min-w-0 space-y-4 border-t border-[var(--glass-border-subtle)] pt-4"
+      className="min-w-0 space-y-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {recovery ? (
-          <p role="status">
-            {t("nativeSession.recovery.stateLabel")}
-            {": "}
-            <span className="font-medium text-[var(--color-text-primary)]">
-              {t(`nativeSession.recovery.states.${recovery.state}`)}
-            </span>
+      {/* 原生接收通道诊断卡片 */}
+      <div className="rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {recovery ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${stateDotClass[recovery.state]}`}
+                />
+                <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+                  {t("nativeSession.recovery.stateLabel")}
+                  {": "}
+                  <span className="font-semibold text-[var(--color-text-primary)]">
+                    {t(`nativeSession.recovery.states.${recovery.state}`)}
+                  </span>
+                </p>
+              </>
+            ) : loading ? (
+              <p role="status" className="text-sm">
+                {t("common:loading")}
+              </p>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void load(actor.runtime === "codex")}
+          >
+            <RefreshIcon className={`mr-1.5 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+            {t("nativeSession.recovery.refresh")}
+          </Button>
+        </div>
+
+        {actor.runtime === "codex" ? (
+          <p className="text-xs text-[var(--color-text-tertiary)]">
+            {t("nativeSession.recovery.refreshHint")}
           </p>
-        ) : loading ? (
-          <p role="status">{t("common:loading")}</p>
         ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => void load(actor.runtime === "codex")}
-        >
-          {t("nativeSession.recovery.refresh")}
-        </Button>
+
+        {readFailed ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400"
+          >
+            {t("nativeSession.recovery.loadFailed")}
+          </p>
+        ) : null}
+
+        {refreshing ? (
+          <p role="status" className="text-xs text-[var(--color-text-secondary)]">
+            {t("nativeSession.recovery.refreshingConnection")}
+          </p>
+        ) : null}
+
+        {refreshOutcome ? (
+          <p
+            role={refreshOutcome === "failed" ? "alert" : "status"}
+            className={
+              refreshOutcome === "failed"
+                ? "rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400"
+                : refreshOutcome === "connected"
+                  ? "rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+                  : "rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+            }
+          >
+            {t(
+              refreshOutcome === "connected"
+                ? "nativeSession.recovery.refreshConnected"
+                : refreshOutcome === "unavailable"
+                  ? actor.runtime === "codex"
+                    ? "nativeSession.recovery.refreshUnavailableCodex"
+                    : "nativeSession.recovery.refreshUnavailable"
+                  : "nativeSession.recovery.refreshFailed",
+            )}
+          </p>
+        ) : null}
+
+        {recovery &&
+        (!refreshOutcome || (actor.runtime === "codex" && refreshOutcome !== "connected")) ? (
+          <p className="leading-relaxed">
+            {t(`nativeSession.recovery.hints.${codexHint ?? recovery.state}`)}
+          </p>
+        ) : null}
+
+        {accessPaused ? (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+            {t("nativeSession.recovery.admissionHint")}
+          </div>
+        ) : null}
       </div>
-      {actor.runtime === "codex" ? (
-        <p className="text-xs">{t("nativeSession.recovery.refreshHint")}</p>
-      ) : null}
-      {readFailed ? <p role="alert">{t("nativeSession.recovery.loadFailed")}</p> : null}
-      {refreshing ? <p role="status">{t("nativeSession.recovery.refreshingConnection")}</p> : null}
-      {refreshOutcome ? (
-        <p role={refreshOutcome === "failed" ? "alert" : "status"}>
-          {t(
-            refreshOutcome === "connected"
-              ? "nativeSession.recovery.refreshConnected"
-              : refreshOutcome === "unavailable"
-                ? actor.runtime === "codex"
-                  ? "nativeSession.recovery.refreshUnavailableCodex"
-                  : "nativeSession.recovery.refreshUnavailable"
-                : "nativeSession.recovery.refreshFailed",
-          )}
-        </p>
-      ) : null}
-      {recovery &&
-      (!refreshOutcome || (actor.runtime === "codex" && refreshOutcome !== "connected")) ? (
-        <p>{t(`nativeSession.recovery.hints.${codexHint ?? recovery.state}`)}</p>
-      ) : null}
-      {actor.enabled === false || groupState === "paused" || groupState === "stopped" ? (
-        <p className="text-xs">{t("nativeSession.recovery.admissionHint")}</p>
-      ) : null}
+
+      {/* 原生会话恢复详情折叠卡 */}
       <details
         open={expanded}
         onToggle={(event) => {
@@ -225,16 +309,22 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
           expansionChosen.current = true;
           setExpanded(open);
         }}
+        className="group rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] overflow-hidden"
       >
-        <summary className="cursor-pointer font-medium text-[var(--color-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          {t("nativeSession.recovery.title")}
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 sm:px-5 font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-2">
+            <ChevronDownIcon className="h-4 w-4 text-[var(--color-text-tertiary)] transition-transform duration-150 group-open:rotate-180" />
+            {t("nativeSession.recovery.title")}
+          </span>
         </summary>
-        <div className="mt-3 min-w-0 space-y-4">
+
+        <div className="border-t border-[var(--glass-border-subtle)] px-4 py-4 sm:px-5 min-w-0 space-y-4">
           {recovery ? (
             <>
-              <div className="space-y-2">
+              {/* 原工作目录 */}
+              <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-medium text-[var(--color-text-primary)]">
+                  <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
                     {t("nativeSession.recovery.cwdLabel")}
                   </h4>
                   {recovery.cwd ? (
@@ -249,11 +339,13 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
                   ) : null}
                 </div>
                 {recovery.cwd ? (
-                  <code className="block whitespace-pre-wrap break-all text-xs">
+                  <code className="block rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3 py-2 whitespace-pre-wrap break-all text-xs text-[var(--color-text-primary)]">
                     {recovery.cwd}
                   </code>
                 ) : (
-                  <p>{t("nativeSession.recovery.cwdUnknown")}</p>
+                  <p className="text-xs text-[var(--color-text-tertiary)]">
+                    {t("nativeSession.recovery.cwdUnknown")}
+                  </p>
                 )}
                 {copyResult?.field === "cwd" && copyResult.value === recovery.cwd ? (
                   <p role={copyResult.success ? "status" : "alert"} className="text-xs">
@@ -261,47 +353,67 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
                   </p>
                 ) : null}
               </div>
-              <div className="space-y-2">
+
+              {/* 手动恢复命令：无命令时展示空态引导，避免空白代码块 */}
+              <div className="space-y-2 border-t border-[var(--glass-border-subtle)] pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="font-medium text-[var(--color-text-primary)]">
+                  <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
                     {t("nativeSession.recovery.commandLabel", { shell })}
                   </h4>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void copy("command", recovery.command)}
-                  >
-                    {t("nativeSession.recovery.copyCommand")}
-                  </Button>
+                  {hasCommand ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void copy("command", recovery.command)}
+                    >
+                      {t("nativeSession.recovery.copyCommand")}
+                    </Button>
+                  ) : null}
                 </div>
-                <p>{t("nativeSession.recovery.runWarning", { shell })}</p>
-                <pre className="min-w-0 whitespace-pre-wrap break-all rounded-md border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] p-3 text-xs leading-relaxed text-[var(--color-text-primary)]">
-                  <code>{recovery.command}</code>
-                </pre>
-                {copyResult?.field === "command" && copyResult.value === recovery.command ? (
-                  <p role={copyResult.success ? "status" : "alert"} className="text-xs">
-                    {t(copyResult.success ? "common:copied" : "nativeSession.recovery.copyFailed")}
+                {hasCommand ? (
+                  <>
+                    <p className="text-xs">{t("nativeSession.recovery.runWarning", { shell })}</p>
+                    <pre className="min-w-0 whitespace-pre-wrap break-all rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] p-3 font-mono text-xs leading-relaxed text-[var(--color-text-primary)]">
+                      <code>{recovery.command}</code>
+                    </pre>
+                    {copyResult?.field === "command" && copyResult.value === recovery.command ? (
+                      <p role={copyResult.success ? "status" : "alert"} className="text-xs">
+                        {t(
+                          copyResult.success
+                            ? "common:copied"
+                            : "nativeSession.recovery.copyFailed",
+                        )}
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-[var(--glass-border-subtle)] px-3 py-2.5 text-xs text-[var(--color-text-tertiary)]">
+                    {t("nativeSession.recovery.commandUnavailable")}
                   </p>
-                ) : null}
+                )}
               </div>
-              {actor.runtime === "codex" ? (
-                <p>{t("nativeSession.recovery.codexReconnect")}</p>
-              ) : actor.runtime === "claude" ? (
-                <p>{t("nativeSession.recovery.claudeReconnect")}</p>
-              ) : actor.runtime === "pi" ? (
-                <p>{t("nativeSession.recovery.piReconnect")}</p>
-              ) : actor.runtime === "opencode" ? (
-                <p>{t("nativeSession.recovery.opencodeReconnect")}</p>
-              ) : null}
-              <p className="text-xs break-all">
-                {t("nativeSession.recovery.sourceLabel")}: {actor.external_session_id}
-              </p>
+
+              {reconnectKey ? <p className="text-xs leading-relaxed">{t(reconnectKey)}</p> : null}
+
+              {/* 来源标识：单行截断保留完整文本，悬停可查全称 */}
+              <div className="flex items-center gap-2 border-t border-[var(--glass-border-subtle)] pt-3 text-xs text-[var(--color-text-tertiary)]">
+                <span className="shrink-0">{t("nativeSession.recovery.sourceLabel")}:</span>
+                <code
+                  title={actor.external_session_id}
+                  className="min-w-0 truncate rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 font-mono text-[11px]"
+                >
+                  {actor.external_session_id}
+                </code>
+              </div>
             </>
           ) : null}
         </div>
       </details>
-      <p className="text-xs">{t("nativeSession.recovery.freshnessHint")}</p>
+
+      <p className="px-1 text-xs text-[var(--color-text-tertiary)]">
+        {t("nativeSession.recovery.freshnessHint")}
+      </p>
     </section>
   );
 }

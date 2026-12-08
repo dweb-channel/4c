@@ -185,15 +185,20 @@ it("requires applying pending initials before saving a native member's title", a
   config = { ...config, title: "Changed" };
   await render();
 
+  // The avatar style choices open in their own dialog from the avatar itself.
+  const openAvatarPicker = () =>
+    act(async () => host.querySelector<HTMLButtonElement>("[data-avatar-trigger]")!.click());
+  await openAvatarPicker();
   await act(async () => button("avatarModeInitials").click());
-  const initials = host.querySelector<HTMLInputElement>("[data-avatar-initials-input]")!;
+  const initials = document.querySelector<HTMLInputElement>("[data-avatar-initials-input]")!;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   setValue.call(initials, badge.text);
   await act(async () => initials.dispatchEvent(new Event("input", { bubbles: true })));
-  const swatch = host.querySelector<HTMLButtonElement>(
+  const swatch = document.querySelector<HTMLButtonElement>(
     '[data-avatar-swatch][data-avatar-badge-color="teal"]',
   )!;
   await act(async () => swatch.click());
+  await act(async () => button("common:done").click());
   await act(async () => button("common:save").click());
 
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("avatarDraftIncomplete");
@@ -201,7 +206,9 @@ it("requires applying pending initials before saving a native member's title", a
   expect(config.onSaveBasics).not.toHaveBeenCalled();
   expect(config.onCancel).not.toHaveBeenCalled();
 
+  await openAvatarPicker();
   await act(async () => button("avatarApply").click());
+  await act(async () => button("common:done").click());
   expect(mocks.setAvatarBadge).toHaveBeenCalledWith("g", actor.id, {
     initials: badge.text,
     color: badge.color,
@@ -349,7 +356,7 @@ it("does not fetch the admin-only session list for a non-admin editor", async ()
   expect(mocks.fetchLocalSessions).not.toHaveBeenCalled();
   expect(mocks.fetchSecrets).not.toHaveBeenCalled();
   expect(button("runtimeSwitch.managed").disabled).toBe(true);
-  expect(host.querySelector('[aria-label="uploadAvatar"]')).not.toBeNull();
+  expect(host.querySelector('[data-avatar-trigger][aria-label="avatarTitle"]')).not.toBeNull();
 });
 
 it("does not apply a delayed avatar response to a different editor visit", async () => {

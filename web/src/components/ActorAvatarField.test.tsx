@@ -142,3 +142,54 @@ it("emits live draft badge updates in create mode and clears them when returning
     host.remove();
   }
 });
+
+it("with content beside the avatar, opens the style choices in a dialog from the avatar", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onSelectFile = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <ActorAvatarField
+          mode="edit"
+          actorId="iron-1"
+          title="Fe"
+          isDark={false}
+          onSelectFile={onSelectFile}
+          onReset={vi.fn()}
+          aside={<span data-aside="">name and role</span>}
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-aside]")).not.toBeNull();
+    expect(document.querySelector("[data-avatar-mode]")).toBeNull();
+
+    const trigger = host.querySelector<HTMLButtonElement>("[data-avatar-trigger]")!;
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    await act(async () => trigger.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][data-avatar-choices]')!;
+    expect(dialog.textContent).toContain("avatarChangeTitle");
+    expect(
+      [...dialog.querySelectorAll("[data-avatar-mode]")].map((b) =>
+        b.getAttribute("data-avatar-mode"),
+      ),
+    ).toEqual(["default", "initials", "image"]);
+
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>('[data-avatar-mode="initials"]')!.click(),
+    );
+    expect(dialog.querySelector("[data-avatar-initials-input]")).not.toBeNull();
+
+    const done = [...dialog.querySelectorAll("button")].find(
+      (b) => b.textContent === "common:done",
+    )!;
+    await act(async () => done.click());
+    expect(document.querySelector('[role="dialog"][data-avatar-choices]')).toBeNull();
+    expect(onSelectFile).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
