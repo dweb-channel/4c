@@ -256,7 +256,11 @@ the page reloads.
     made), `subscriptions` (the caller's endpoint hashes), and
     `subscription_levels` keyed by those hashes. Its `sender` field is
     `here`, `elsewhere` for another Web process, `starting`, or `unavailable`
-    when nothing can send from this process.
+    when nothing can send from this process. Its `account` field is an opaque,
+    stable name for the signed-in account (`local` without a token). The
+    browser remembers it with each confirmed binding, so a status read can
+    silently rebind a subscription the browser rotated for that same account,
+    never for another one; turning notifications off or signing out ends this.
   - `POST /api/v1/push/key` makes the public key on first use.
   - `PUT /api/v1/push/subscription` binds the browser's `PushSubscription`
     JSON plus `application_server_key` and an optional `level`. Repeating

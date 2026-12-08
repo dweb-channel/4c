@@ -193,7 +193,16 @@ pub fn web_app_manifest(raw: &Map<String, Value>) -> Value {
                 "src": "/ui/logo.png",
                 "sizes": "512x512",
                 "type": "image/png",
-                "purpose": "any maskable"
+                "purpose": "any"
+            }),
+            // The transparent dark linework above disappears under a
+            // maskable crop or on a dark home screen; this one is opaque
+            // with the logo inside the safe zone.
+            json!({
+                "src": "/ui/logo-maskable.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "maskable"
             }),
         ]
     };
@@ -333,6 +342,9 @@ mod tests {
         assert_eq!(manifest["name"], "CCCC");
         assert_eq!(manifest["icons"][0]["src"], "/ui/logo.svg");
         assert_eq!(manifest["icons"][1]["src"], "/ui/logo.png");
+        assert_eq!(manifest["icons"][1]["purpose"], "any");
+        assert_eq!(manifest["icons"][2]["src"], "/ui/logo-maskable.png");
+        assert_eq!(manifest["icons"][2]["purpose"], "maskable");
     }
 
     #[test]
@@ -412,5 +424,6 @@ mod tests {
 
         let manifest = super::web_app_manifest_for(&home, &Map::new());
         assert_eq!(manifest["icons"][1]["src"], "/ui/logo.png");
+        assert_eq!(manifest["icons"][2]["src"], "/ui/logo-maskable.png");
     }
 }

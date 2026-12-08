@@ -10,6 +10,8 @@ interface PushConfig {
   subscriptions: string[];
   subscription_levels?: Record<string, PushNotificationLevel>;
   sender: "starting" | "here" | "elsewhere" | "unavailable";
+  /** Opaque, stable name of the signed-in account a binding belongs to. */
+  account: string;
 }
 
 function isPushNotificationLevel(value: unknown): value is PushNotificationLevel {
@@ -77,6 +79,8 @@ export async function readPushConfig(): Promise<PushConfig> {
     (response.result.vapid_public_key !== null &&
       typeof response.result.vapid_public_key !== "string") ||
     !["starting", "here", "elsewhere", "unavailable"].includes(response.result.sender) ||
+    typeof response.result.account !== "string" ||
+    response.result.account === "" ||
     !Array.isArray(response.result.subscriptions) ||
     !response.result.subscriptions.every(
       (hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash),
@@ -159,13 +163,129 @@ export function pushSetupStatus(reading: {
   return reading.hasSubscription ? "unbound" : "disabled";
 }
 
-/** Reads the status without changing anything; throws when it cannot be confirmed. */
+/**
+ * Which account this browser last bound notifications for, with the endpoint
+ * hash it bound. Browsers rotate push endpoints; when that happens the server
+ * no longer lists this browser and notifications stop silently. The marker
+ * lets a later status read tell rotation (same account, new endpoint: heal by
+ * rebinding) from a browser subscription another account left behind (never
+ * inherit it: per-account opt-in is a choice). The endpoint itself is never
+ * stored, only its hash, as the server lists it.
+ */
+const BOUND_MARKER_KEY = "cccc.push.boundAccount";
+
+interface BoundMarker {
+  account: string;
+  endpointHash: string;
+}
+
+function readBoundMarker(): BoundMarker | null {
+  try {
+    const raw = window.localStorage.getItem(BOUND_MARKER_KEY);
+    if (!raw) return null;
+    const marker = JSON.parse(raw) as Partial<BoundMarker>;
+    return typeof marker.account === "string" &&
+      marker.account !== "" &&
+      typeof marker.endpointHash === "string" &&
+      /^[0-9a-f]{64}$/.test(marker.endpointHash)
+      ? { account: marker.account, endpointHash: marker.endpointHash }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBoundMarker(marker: BoundMarker): void {
+  try {
+    window.localStorage.setItem(BOUND_MARKER_KEY, JSON.stringify(marker));
+  } catch {
+    // Without storage there is no self-healing; notifications still work
+    // until the browser rotates the endpoint.
+  }
+}
+
+function clearBoundMarker(): void {
+  try {
+    window.localStorage.removeItem(BOUND_MARKER_KEY);
+  } catch {
+    // Nothing to clear where storage is unavailable.
+  }
+}
+
+/** Remember a binding the server just confirmed for the signed-in account. */
+export async function noteConfirmedBinding(
+  browser: BrowserSubscription,
+  config: PushConfig,
+): Promise<void> {
+  writeBoundMarker({
+    account: config.account,
+    endpointHash: await endpointHash(browser.subscription.endpoint),
+  });
+}
+
+// Status reads can overlap (mount, focus, visibility, other tabs' events);
+// one heal at a time per page keeps them from racing duplicate binds.
+let healing: Promise<boolean> | null = null;
+
+/**
+ * Whether this browser is bound for the signed-in account, healing endpoint
+ * rotation on the way: a subscription this account bound before, under the
+ * current key, that the server no longer lists is rebound silently. Anything
+ * else — another account's marker, a key mismatch, a sender that cannot
+ * send — is left exactly as found for the settings to explain.
+ */
+export async function reconcilePushBinding(
+  browser: BrowserSubscription | null,
+  config: PushConfig,
+): Promise<boolean> {
+  if (!browser || !subscriptionKeyMatches(browser.subscription, config.vapid_public_key)) {
+    return false;
+  }
+  if (await isBoundSubscription(browser, config)) {
+    await noteConfirmedBinding(browser, config);
+    return true;
+  }
+  if (Notification.permission !== "granted") return false;
+  if (config.sender === "starting" || config.sender === "unavailable") return false;
+  const marker = readBoundMarker();
+  if (!marker || marker.account !== config.account) return false;
+  healing ??= (async () => {
+    try {
+      await bindSubscription(browser.subscription);
+      // Disabling or signing out during the heal clears the marker; that
+      // choice wins over a heal already in flight, so undo the binding
+      // instead of resurrecting notifications the user just turned off.
+      const current = readBoundMarker();
+      if (!current || current.account !== marker.account) {
+        await pushRequest<{ removed: boolean }>("/api/v1/push/subscription", {
+          method: "DELETE",
+          body: JSON.stringify({ endpoint: browser.subscription.endpoint }),
+        }).catch(() => undefined);
+        return false;
+      }
+      await noteConfirmedBinding(browser, config);
+      return true;
+    } catch {
+      // The status read reports unbound and the offer/settings can retry;
+      // a failed heal must not break reading the status.
+      return false;
+    } finally {
+      healing = null;
+    }
+  })();
+  return healing;
+}
+
+/**
+ * Reads the status, healing a rotated endpoint for the same account on the
+ * way; throws when the status cannot be confirmed.
+ */
 export async function readPushSetupStatus(): Promise<PushSetupStatus> {
   const local = await findBrowserSubscription();
   const config = await readPushConfig();
   const needsReconnect =
     !!local && !subscriptionKeyMatches(local.subscription, config.vapid_public_key);
-  const bound = !needsReconnect && (await isBoundSubscription(local, config));
+  const bound = !needsReconnect && (await reconcilePushBinding(local, config));
   return pushSetupStatus({
     permission: Notification.permission,
     sender: config.sender,
@@ -293,6 +413,9 @@ export async function updateSubscriptionLevel(
  * notification to it is refused.
  */
 export async function removeSubscription(entry: BrowserSubscription): Promise<void> {
+  // Turning notifications off here ends self-healing too, whatever the
+  // server answers: a later rotation must not silently turn them back on.
+  clearBoundMarker();
   await pushRequest<{ removed: boolean }>("/api/v1/push/subscription", {
     method: "DELETE",
     body: JSON.stringify({ endpoint: entry.subscription.endpoint }),
@@ -314,6 +437,9 @@ export async function removeSubscription(entry: BrowserSubscription): Promise<vo
  * waits a few seconds at most, and goes ahead whatever happens here.
  */
 export async function unbindBeforeSignOut(): Promise<void> {
+  // The next account in this browser must not inherit this one's binding,
+  // and this account returning later re-enables explicitly.
+  clearBoundMarker();
   let late = false;
   const attempt = (async () => {
     if (!pushSupported()) return;

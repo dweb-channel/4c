@@ -11,6 +11,8 @@ import {
   preparePush,
   pushSetupStatus,
   readPushConfig,
+  readPushSetupStatus,
+  reconcilePushBinding,
   removeSubscription,
   subscribeFromGesture,
   subscriptionKeyMatches,
@@ -37,6 +39,7 @@ let registration: ServiceWorkerRegistration;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
   vi.stubGlobal("crypto", webcrypto);
   unsubscribe.mockResolvedValue(true);
   unregister.mockResolvedValue(true);
@@ -95,6 +98,7 @@ describe("notification subscriptions", () => {
         vapid_public_key: publicKey,
         subscriptions: [hash],
         sender: "here",
+        account: "account-a",
       }),
     ).toBe(true);
     expect(
@@ -102,6 +106,7 @@ describe("notification subscriptions", () => {
         vapid_public_key: publicKey,
         subscriptions: ["some-other-owner"],
         sender: "here",
+        account: "account-a",
       }),
     ).toBe(false);
     expect(
@@ -109,6 +114,7 @@ describe("notification subscriptions", () => {
         vapid_public_key: null,
         subscriptions: [hash],
         sender: "here",
+        account: "account-a",
       }),
     ).toBe(false);
     expect(
@@ -116,6 +122,7 @@ describe("notification subscriptions", () => {
         vapid_public_key: "different",
         subscriptions: [hash],
         sender: "here",
+        account: "account-a",
       }),
     ).toBe(false);
   });
@@ -183,14 +190,17 @@ describe("notification subscriptions", () => {
   it("uses existing permission, public key and worker without writing or registering", async () => {
     vi.stubGlobal("Notification", { permission: "granted" });
     const ready = await existingPushSetup(
-      { vapid_public_key: publicKey, subscriptions: [], sender: "here" },
+      { vapid_public_key: publicKey, subscriptions: [], sender: "here", account: "account-a" },
       null,
     );
     expect(ready?.manager).toBe(manager);
     expect(apiJson).not.toHaveBeenCalled();
     expect(navigator.serviceWorker.register).not.toHaveBeenCalled();
     expect(
-      await existingPushSetup({ vapid_public_key: null, subscriptions: [], sender: "here" }, null),
+      await existingPushSetup(
+        { vapid_public_key: null, subscriptions: [], sender: "here", account: "account-a" },
+        null,
+      ),
     ).toBeNull();
   });
 
@@ -262,6 +272,7 @@ describe("notification subscriptions", () => {
         subscriptions: [hash],
         subscription_levels: { [hash]: "requests_only" },
         sender: "here",
+        account: "account-a",
       },
     });
     const config = await readPushConfig();
@@ -272,6 +283,7 @@ describe("notification subscriptions", () => {
         vapid_public_key: publicKey,
         subscriptions: [hash],
         sender: "here",
+        account: "account-a",
       }),
     ).toBe("all");
     expect(await boundSubscriptionLevel(null, config)).toBe("all");
@@ -284,6 +296,7 @@ describe("notification subscriptions", () => {
           subscriptions: [hash],
           subscription_levels: badLevels,
           sender: "here",
+          account: "account-a",
         },
       });
       await expect(readPushConfig()).rejects.toThrow("config_unavailable");
@@ -339,5 +352,126 @@ describe("notification status", () => {
     expect(pushSetupStatus({ ...reading, permission: "default" })).toBe("disabled");
     expect(pushSetupStatus({ ...reading, bound: false })).toBe("unbound");
     expect(pushSetupStatus({ ...reading, bound: false, hasSubscription: false })).toBe("disabled");
+  });
+});
+
+describe("push subscription self-healing", () => {
+  const markerKey = "cccc.push.boundAccount";
+  const hash = createHash("sha256").update(endpoint).digest("hex");
+  const rotatedHash = createHash("sha256").update("https://push.example/old").digest("hex");
+  const config = (over: Record<string, unknown> = {}) => ({
+    vapid_public_key: publicKey,
+    subscriptions: [] as string[],
+    sender: "here" as const,
+    account: "account-a",
+    ...over,
+  });
+  const setMarker = (account: string, endpointHash = rotatedHash) =>
+    window.localStorage.setItem(markerKey, JSON.stringify({ account, endpointHash }));
+  const readMarker = () => JSON.parse(window.localStorage.getItem(markerKey) ?? "null");
+
+  beforeEach(() => {
+    vi.stubGlobal("Notification", { permission: "granted" });
+  });
+
+  it("rebinds a rotated endpoint for the same account and updates the marker", async () => {
+    setMarker("account-a");
+    vi.mocked(apiJson).mockResolvedValue({ ok: true, result: { subscribed: true } });
+    const browser = await findBrowserSubscription();
+    await expect(reconcilePushBinding(browser, config())).resolves.toBe(true);
+    expect(apiJson).toHaveBeenCalledExactlyOnceWith("/api/v1/push/subscription", {
+      method: "PUT",
+      body: JSON.stringify({ endpoint, application_server_key: publicKey }),
+      signal: expect.any(AbortSignal),
+    });
+    expect(readMarker()).toEqual({ account: "account-a", endpointHash: hash });
+  });
+
+  it("reads enabled after healing rotation on the startup status path", async () => {
+    setMarker("account-a");
+    vi.mocked(apiJson)
+      .mockResolvedValueOnce({ ok: true, result: config() })
+      .mockResolvedValueOnce({ ok: true, result: { subscribed: true } });
+    await expect(readPushSetupStatus()).resolves.toBe("enabled");
+    expect(readMarker()).toEqual({ account: "account-a", endpointHash: hash });
+  });
+
+  it("never inherits another account's marker", async () => {
+    setMarker("account-b");
+    const browser = await findBrowserSubscription();
+    await expect(reconcilePushBinding(browser, config())).resolves.toBe(false);
+    expect(apiJson).not.toHaveBeenCalled();
+    expect(readMarker()).toEqual({ account: "account-b", endpointHash: rotatedHash });
+  });
+
+  it("records the marker when a status read confirms the binding", async () => {
+    const browser = await findBrowserSubscription();
+    await expect(reconcilePushBinding(browser, config({ subscriptions: [hash] }))).resolves.toBe(
+      true,
+    );
+    expect(apiJson).not.toHaveBeenCalled();
+    expect(readMarker()).toEqual({ account: "account-a", endpointHash: hash });
+  });
+
+  it("does not heal across a key mismatch, an unavailable sender, or ungranted permission", async () => {
+    setMarker("account-a");
+    const browser = await findBrowserSubscription();
+    await expect(
+      reconcilePushBinding(browser, config({ vapid_public_key: "different" })),
+    ).resolves.toBe(false);
+    await expect(reconcilePushBinding(browser, config({ sender: "unavailable" }))).resolves.toBe(
+      false,
+    );
+    await expect(reconcilePushBinding(browser, config({ sender: "starting" }))).resolves.toBe(
+      false,
+    );
+    vi.stubGlobal("Notification", { permission: "default" });
+    await expect(reconcilePushBinding(browser, config())).resolves.toBe(false);
+    expect(apiJson).not.toHaveBeenCalled();
+  });
+
+  it("reports unbound when the heal itself fails, without throwing", async () => {
+    setMarker("account-a");
+    vi.mocked(apiJson).mockResolvedValue({
+      ok: false,
+      error: { code: "push_unavailable", message: "offline" },
+    });
+    const browser = await findBrowserSubscription();
+    await expect(reconcilePushBinding(browser, config())).resolves.toBe(false);
+    expect(readMarker()).toEqual({ account: "account-a", endpointHash: rotatedHash });
+  });
+
+  it("a disable during the heal wins over the heal", async () => {
+    setMarker("account-a");
+    let finishBind!: (value: { ok: true; result: { subscribed: boolean } }) => void;
+    vi.mocked(apiJson)
+      .mockReturnValueOnce(new Promise((resolve) => (finishBind = resolve)))
+      .mockResolvedValueOnce({ ok: true, result: { removed: true } });
+    const browser = await findBrowserSubscription();
+    const healing = reconcilePushBinding(browser, config());
+    await vi.waitFor(() => expect(apiJson).toHaveBeenCalledOnce());
+    // The user turns notifications off while the rebind is in flight.
+    window.localStorage.removeItem(markerKey);
+    finishBind({ ok: true, result: { subscribed: true } });
+    await expect(healing).resolves.toBe(false);
+    expect(apiJson).toHaveBeenLastCalledWith("/api/v1/push/subscription", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+      signal: expect.any(AbortSignal),
+    });
+    expect(window.localStorage.getItem(markerKey)).toBeNull();
+  });
+
+  it("explicit disable and sign-out clear the marker", async () => {
+    setMarker("account-a", hash);
+    vi.mocked(apiJson).mockResolvedValue({ ok: true, result: { removed: true } });
+    await removeSubscription({ subscription, registration });
+    expect(window.localStorage.getItem(markerKey)).toBeNull();
+
+    setMarker("account-a", hash);
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PushManager", class {});
+    await unbindBeforeSignOut();
+    expect(window.localStorage.getItem(markerKey)).toBeNull();
   });
 });

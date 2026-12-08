@@ -284,9 +284,21 @@ async fn a_browser_binds_and_unbinds_only_for_its_own_principal() {
         "endpoints stay private"
     );
 
+    // The account name is stable for one principal and differs across them,
+    // so a browser can tell whose binding it holds without seeing a token.
+    let admin_account = body["result"]["account"]
+        .as_str()
+        .expect("account")
+        .to_owned();
+    assert!(!admin_account.is_empty() && !admin_account.contains(&f.admin));
+
     // Another principal sees none of it and cannot remove it.
     let (_, body) = f.call("GET", "/api/v1/push/config", &f.member, None).await;
     assert_eq!(body["result"]["subscriptions"], json!([]));
+    assert_ne!(
+        body["result"]["account"].as_str(),
+        Some(admin_account.as_str())
+    );
     let (status, body) = f
         .call(
             "DELETE",

@@ -30,7 +30,9 @@ pub fn apple_touch_icon_url(home: &HomeLayout, raw: &Map<String, Value>) -> Stri
             return format!("/api/v1/branding/assets/{asset_kind}?v={version}");
         }
     }
-    "/ui/logo.png".into()
+    // Opaque with safe-zone padding: iOS fills transparency with black,
+    // which would swallow the default dark linework.
+    "/ui/logo-maskable.png".into()
 }
 
 /// The custom icon a server can rasterize into the PNG install icons: the
@@ -103,6 +105,17 @@ mod tests {
     use crate::HomeLayout;
     use crate::branding::store;
     use serde_json::{Map, Value};
+
+    #[test]
+    fn apple_icon_defaults_to_the_opaque_maskable_icon() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        home.initialize().expect("home");
+        assert_eq!(
+            apple_touch_icon_url(&home, &Map::new()),
+            "/ui/logo-maskable.png"
+        );
+    }
 
     #[test]
     fn apple_icon_prefers_a_png_favicon_when_the_custom_logo_is_not_png() {
