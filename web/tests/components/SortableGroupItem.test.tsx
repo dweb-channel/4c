@@ -22,6 +22,11 @@ import { SortableGroupItem } from "../../src/components/layout/SortableGroupItem
 import { GroupSidebarItem } from "../../src/components/layout/GroupSidebarItem";
 import { GroupMeta } from "../../src/types";
 
+// The status bars load each Group's members; these tests do not cover them.
+vi.mock("../../src/components/layout/GroupActorStatusBars", () => ({
+  GroupActorStatusBars: () => null,
+}));
+
 describe("SortableGroupItem", () => {
   it.each(["sortable", "archived"] as const)(
     "returns focus to the %s group after closing its context menu",

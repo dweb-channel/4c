@@ -100,10 +100,6 @@ async fn optional_acp_voice_readiness_uses_the_selected_cli_for_empty_commands()
                     selected_cli_available,
                     "{name}: availability must use the selected Runtime, not Codex"
                 );
-                assert_eq!(
-                    body["result"]["readiness"]["analyst_runtime_setup_required"],
-                    false
-                );
                 assert!(body["result"]["analyst"].is_null());
                 assert!(body["result"]["call"].is_null());
             }

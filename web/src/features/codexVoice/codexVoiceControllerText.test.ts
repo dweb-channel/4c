@@ -13,20 +13,19 @@ const ready: CodexVoiceReadiness = {
 };
 
 describe("Voice readiness diagnostics", () => {
-  it("gives the exact ACP setup command in every supported language", () => {
-    for (const locale of [en, zh, ja] as const) {
-      const text = codexVoiceReadinessProblem(
-        (key) => locale[key as keyof typeof locale] as string,
-        { ...ready, analyst_runtime_available: false, analyst_runtime_setup_required: true },
-      );
-      expect(text, locale.codexVoiceAnalystRuntimeMissing).toContain(
-        "cccc setup --runtime antigravity --runtime-mode acp --login",
-      );
-      expect(text, locale.codexVoiceAnalystRuntimeMissing).not.toBe(
-        locale.codexVoiceAnalystRuntimeMissing,
-      );
-    }
-  });
+  it.each([en, zh, ja])(
+    "names a missing Antigravity CLI like any other missing runtime in each supported language",
+    (locale) => {
+      const t = (key: string, options?: Record<string, unknown>) =>
+        (locale[key as keyof typeof locale] as string).replace(
+          "{{runtime}}",
+          String(options?.runtime),
+        );
+      const text = codexVoiceReadinessProblem(t, { ...ready, analyst_runtime_available: false });
+      expect(text).toBe(t("codexVoiceAnalystRuntimeMissing", { runtime: "antigravity" }));
+      expect(text).toContain("antigravity");
+    },
+  );
 
   it("names a retired Chet runtime before any detection result", () => {
     const t = (key: string) => key;

@@ -8,6 +8,9 @@ import type { GroupMeta } from "../../types";
 import { AppHeader, type AppHeaderProps } from "./AppHeader";
 import { GroupSidebar, type GroupSidebarProps } from "./GroupSidebar";
 
+// The status bars load each Group's members; these tests do not cover them.
+vi.mock("./GroupActorStatusBars", () => ({ GroupActorStatusBars: () => null }));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));

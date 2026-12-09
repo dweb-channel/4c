@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { GroupMeta } from "../../types";
 import { GroupSidebarSortableList } from "./GroupSidebarSortableList";
 
+// The status bars load each Group's members; these tests do not cover them.
+vi.mock("./GroupActorStatusBars", () => ({ GroupActorStatusBars: () => null }));
+
 const groups = [
   { group_id: "g_alpha", title: "Alpha", running: true },
   { group_id: "g_beta", title: "Beta", running: false },

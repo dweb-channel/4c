@@ -12,8 +12,32 @@ fn fixture() -> (tempfile::TempDir, HomeLayout) {
     let temp = tempfile::tempdir().expect("fixture");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
     home.initialize().expect("initialize");
-    crate::antigravity_acp_setup::install_fixture(&home, include_str!("antigravity_fixture.py"));
+    let program = fixture_program(&home);
+    std::fs::create_dir_all(Path::new(&program).parent().expect("fixture directory"))
+        .expect("create fixture directory");
+    std::fs::write(&program, include_str!("antigravity_fixture.py")).expect("write agy fixture");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))
+            .expect("make fixture executable");
+    }
     (temp, home)
+}
+
+fn fixture_program(home: &HomeLayout) -> String {
+    home.root()
+        .join("fixture-bin/agy")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn fixture_arguments(cwd: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(cwd.join("fixture_args.jsonl"))
+        .expect("fixture launch arguments")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("argument list"))
+        .collect()
 }
 
 async fn analyst(home: &HomeLayout, root: &Path) -> AnalystSession {
@@ -23,7 +47,7 @@ async fn analyst(home: &HomeLayout, root: &Path) -> AnalystSession {
             workdir: root.into(),
             runtime: ActorRuntime::Antigravity,
             runtime_mode: RuntimeMode::Acp,
-            command: vec!["agy".into(), "--model=gemini-fixture".into()],
+            command: vec![fixture_program(home), "--model=gemini-fixture".into()],
             environment: BTreeMap::from([("AGY_FIXTURE_CLI".into(), "/bin/true".into())]),
             resume_thread_id: None,
             grok_resume_workspace_path: None,
@@ -56,6 +80,8 @@ async fn completion(
 async fn antigravity_permissions_and_fifo_use_one_shared_adapter_without_terminal() {
     let (temp, home) = fixture();
     let session = Arc::new(analyst(&home, temp.path()).await);
+    let launches = fixture_arguments(temp.path());
+    assert_eq!(launches, [["acp", "--process-per-session"]]);
     assert!(session.structured_only());
     assert!(!session.tui_ready());
     assert!(session.tui_command().is_empty());
@@ -201,18 +227,39 @@ async fn antigravity_cancel_clears_queued_input_and_pending_permission() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn antigravity_actor_receipts_isolate_sessions_and_reapply_model_on_resume() {
     let (temp, home) = fixture();
-    let group = cccc_core::GroupStore::new(home.clone())
-        .expect("fixture operation")
-        .create("ACP fixture", "")
-        .expect("fixture operation");
+    let store = cccc_core::GroupStore::new(home.clone()).expect("store");
+    let group = store.create("ACP fixture", "").expect("fixture operation");
+    let receipt = store
+        .state_dir(&group.group_id)
+        .expect("group state")
+        .join("runtime_sessions/antigravity-acp/alpha.json");
+    // The fake agy checks what arrives in the provider process without logging values.
+    let mut environment: BTreeMap<String, String> = [
+        "HOME",
+        "USERPROFILE",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "GEMINI_HOME",
+    ]
+    .into_iter()
+    .map(|name| {
+        let directory = temp.path().join(name.to_ascii_lowercase());
+        (name.to_owned(), directory.to_string_lossy().into_owned())
+    })
+    .collect();
+    cccc_core::fs::write_json(&temp.path().join("fixture_environment.json"), &environment)
+        .expect("expected provider environment");
+    environment.insert("AGY_FIXTURE_CLI".into(), "/bin/true".into());
     let launch = |actor: &str| ActorLaunchConfig {
         workdir: temp.path().into(),
         group_id: group.group_id.clone(),
         actor_id: actor.into(),
         runtime: ActorRuntime::Antigravity,
         runtime_mode: RuntimeMode::Acp,
-        command: vec!["agy".into(), "--model=gemini-fixture".into()],
-        environment: BTreeMap::from([("AGY_FIXTURE_CLI".into(), "/bin/true".into())]),
+        command: vec![fixture_program(&home), "--model=gemini-3.1-pro-high".into()],
+        environment: environment.clone(),
     };
     let first = AnalystSession::launch_actor(&home, launch("alpha"))
         .await
@@ -226,6 +273,14 @@ async fn antigravity_actor_receipts_isolate_sessions_and_reapply_model_on_resume
         .stop(first.generation())
         .await
         .expect("fixture operation");
+    // The receipt names agy's default data directory under the launch HOME.
+    let data_dir = Path::new(&environment["HOME"]).join(".gemini");
+    let original: Value = cccc_core::fs::read_json(&receipt).expect("original receipt");
+    assert_eq!(
+        original["identity"]["provider_home"],
+        json!(data_dir.to_string_lossy())
+    );
+    assert_eq!(original["identity"]["version"], "agy-acp");
     let resumed = AnalystSession::launch_actor(&home, launch("alpha"))
         .await
         .expect("fixture operation");
@@ -237,14 +292,14 @@ async fn antigravity_actor_receipts_isolate_sessions_and_reapply_model_on_resume
         .lines()
         .map(|line| serde_json::from_str(line).expect("fixture operation"))
         .collect();
-    assert_eq!(
-        frames
-            .iter()
-            .filter(|r| r["method"] == "session/set_config_option"
-                && r["params"]["configId"] == "model")
-            .count(),
-        3
-    );
+    let configured_models: Vec<_> = frames
+        .iter()
+        .filter(|r| {
+            r["method"] == "session/set_config_option" && r["params"]["configId"] == "model"
+        })
+        .map(|r| r["params"]["value"].as_str().expect("model ID"))
+        .collect();
+    assert_eq!(configured_models, ["gemini-3.1-pro-high"; 3]);
     for actor in ["alpha", "beta"] {
         assert!(frames.iter().any(|r| {
             r["params"]["mcpServers"][0]["env"]
@@ -264,12 +319,49 @@ async fn antigravity_actor_receipts_isolate_sessions_and_reapply_model_on_resume
         .await
         .expect("fixture operation");
 
-    std::fs::write(temp.path().join("fixture_reject_load"), b"").expect("reject fixture");
+    let saved = std::fs::read(&receipt).expect("migrated receipt");
+    std::fs::write(temp.path().join("fixture_reject_model"), b"").expect("model fixture");
+    let refused = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .err()
+        .expect("model rejected after successful load");
     assert!(
-        AnalystSession::launch_actor(&home, launch("alpha"))
-            .await
-            .is_err()
+        refused.to_string().contains("Unavailable model"),
+        "{refused}"
     );
+    assert_eq!(
+        std::fs::read(&receipt).expect("receipt after failure"),
+        saved
+    );
+    std::fs::remove_file(temp.path().join("fixture_reject_model")).expect("remove flag");
+
+    std::fs::write(temp.path().join("fixture_reject_load"), b"").expect("reject fixture");
+    let refused = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .err()
+        .expect("refused resume");
+    // A saved session that does not load is not a missing login.
+    assert!(AcpAuthenticationRequired::from_io(&refused).is_none());
+    assert!(!refused.to_string().contains("--login"), "{refused}");
+    assert_eq!(
+        std::fs::read(&receipt).expect("receipt after failure"),
+        saved
+    );
+    std::fs::remove_file(temp.path().join("fixture_reject_load")).expect("remove flag");
+    std::fs::write(temp.path().join("fixture_require_login"), b"").expect("login fixture");
+    let refused = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .err()
+        .expect("login refusal");
+    assert_eq!(
+        AcpAuthenticationRequired::from_io(&refused),
+        Some(AcpAuthenticationRequired::AntigravitySignIn)
+    );
+    assert_eq!(
+        std::fs::read(&receipt).expect("receipt after failure"),
+        saved
+    );
+    std::fs::remove_file(temp.path().join("fixture_require_login")).expect("remove flag");
     let requests =
         std::fs::read_to_string(temp.path().join("fixture_requests.jsonl")).expect("requests");
     assert_eq!(
@@ -277,14 +369,56 @@ async fn antigravity_actor_receipts_isolate_sessions_and_reapply_model_on_resume
         2,
         "failed resume cannot silently create a new conversation"
     );
-    std::fs::remove_file(temp.path().join("fixture_reject_load")).expect("remove flag");
+    // The refusal keeps the saved session: once signed in, the member resumes it.
+    let signed_in = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .expect("resume after sign-in");
+    assert_eq!(signed_in.thread_id(), id);
+    assert!(signed_in.thread_resumed);
+    signed_in.stop(signed_in.generation()).await.expect("stop");
     crate::ops::runtime_session::antigravity::remove(&home, &group.group_id, "alpha")
         .expect("new session");
+    // Without a saved session the same refusal arrives on session/new.
+    std::fs::write(temp.path().join("fixture_require_login"), b"").expect("login fixture");
+    let refused = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .err()
+        .expect("login refusal on a new session");
+    assert_eq!(
+        AcpAuthenticationRequired::from_io(&refused),
+        Some(AcpAuthenticationRequired::AntigravitySignIn)
+    );
+    std::fs::remove_file(temp.path().join("fixture_require_login")).expect("remove flag");
     let fresh = AnalystSession::launch_actor(&home, launch("alpha"))
         .await
         .expect("fresh session");
     assert_ne!(fresh.thread_id(), id);
+    let fresh_id = fresh.thread_id().to_owned();
     fresh.stop(fresh.generation()).await.expect("stop");
+
+    // A receipt from a build that kept the conversations in CCCC's own agy directory,
+    // including the standalone ACP server releases, starts a new conversation instead of
+    // trying an ID the default store does not have.
+    let mut earlier: Value = cccc_core::fs::read_json(&receipt).expect("current receipt");
+    earlier["identity"]["provider_home"] = json!(
+        home.root()
+            .join("state/antigravity-acp/home/.gemini")
+            .to_string_lossy()
+    );
+    earlier["identity"]["version"] = json!("1.3.0");
+    cccc_core::fs::write_json(&receipt, &earlier).expect("earlier receipt");
+    let renewed = AnalystSession::launch_actor(&home, launch("alpha"))
+        .await
+        .expect("new session after an earlier receipt");
+    assert_ne!(renewed.thread_id(), fresh_id);
+    assert!(!renewed.thread_resumed);
+    let rewritten: Value = cccc_core::fs::read_json(&receipt).expect("rewritten receipt");
+    assert_eq!(
+        rewritten["identity"]["provider_home"],
+        json!(data_dir.to_string_lossy())
+    );
+    assert_eq!(rewritten["provider_session_id"], json!(renewed.thread_id()));
+    renewed.stop(renewed.generation()).await.expect("stop");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

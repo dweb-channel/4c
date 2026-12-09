@@ -29,7 +29,7 @@ const COMPARED: [(&str, &str); 8] = [
     ("identity_fingerprint", "launch_identity"),
     ("launch_fingerprint", "launch_identity"),
     ("provider_home", "launch_identity"),
-    // Antigravity's ACP distribution, not a format of the receipt.
+    // The Antigravity ACP launch source uses this key in v1 receipts.
     ("version", "launch_identity"),
 ];
 

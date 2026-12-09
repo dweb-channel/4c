@@ -125,6 +125,7 @@ it("reads each runtime pause only when its closed confirmation arrives", async (
     { runtime: "claude", runner: "pty", reason: "interactive_confirmation_ended" },
     { runtime: "qoder", runner: "headless", reason: "qoder_login_required" },
     { runtime: "vibe", runner: "headless", reason: "vibe_credentials_required" },
+    { runtime: "antigravity", runner: "headless", reason: "antigravity_login_required" },
   ] as const;
   const actors: Actor[] = reasons.map(({ runtime, runner }) => ({
     id: runtime,

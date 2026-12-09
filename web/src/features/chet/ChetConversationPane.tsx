@@ -83,6 +83,7 @@ export function ChetConversationPane({
         return t("chet.startUntrusted", { workspace: problem.workspace });
       case "hermes_setup_required":
         return t("chet.startHermesSetup");
+      case "antigravity_login_required":
       case "qoder_login_required":
       case "vibe_credentials_required":
       case "runtime_retired":

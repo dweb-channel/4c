@@ -35,7 +35,6 @@ mod launch_native_acp;
 mod launch_opencode;
 mod launch_pi;
 mod launch_secretary;
-pub(crate) use launch_antigravity::login_antigravity;
 pub(crate) mod lifecycle_timing;
 mod native_input;
 mod opencode;
@@ -83,6 +82,7 @@ pub fn hermes_setup_required(error: &io::Error) -> bool {
 /// An observed provider authentication refusal before an ACP session is admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpAuthenticationRequired {
+    AntigravitySignIn,
     QoderSignIn,
     VibeCredentials,
 }
@@ -90,6 +90,7 @@ pub enum AcpAuthenticationRequired {
 impl AcpAuthenticationRequired {
     pub const fn runtime(self) -> ActorRuntime {
         match self {
+            Self::AntigravitySignIn => ActorRuntime::Antigravity,
             Self::QoderSignIn => ActorRuntime::Qoder,
             Self::VibeCredentials => ActorRuntime::Vibe,
         }
@@ -97,6 +98,7 @@ impl AcpAuthenticationRequired {
 
     pub const fn code(self) -> &'static str {
         match self {
+            Self::AntigravitySignIn => "antigravity_login_required",
             Self::QoderSignIn => "qoder_login_required",
             Self::VibeCredentials => "vibe_credentials_required",
         }
@@ -104,6 +106,11 @@ impl AcpAuthenticationRequired {
 
     pub const fn guidance(self) -> &'static str {
         match self {
+            // For this code the Web shows the login command with a copy key
+            // (web/src/utils/commandError.ts).
+            Self::AntigravitySignIn => {
+                "Sign in to Antigravity on the CCCC host with `cccc setup --runtime antigravity --runtime-mode acp --login`, then start it again."
+            }
             Self::QoderSignIn => {
                 "Sign in to Qoder on the CCCC host with `qoder login` (or `qodercli login` when using that command), then start it again."
             }
@@ -114,9 +121,13 @@ impl AcpAuthenticationRequired {
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
-        [Self::QoderSignIn, Self::VibeCredentials]
-            .into_iter()
-            .find(|reason| reason.code() == code)
+        [
+            Self::AntigravitySignIn,
+            Self::QoderSignIn,
+            Self::VibeCredentials,
+        ]
+        .into_iter()
+        .find(|reason| reason.code() == code)
     }
 
     pub fn from_io(error: &io::Error) -> Option<Self> {

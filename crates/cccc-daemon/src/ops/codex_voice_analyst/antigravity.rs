@@ -65,10 +65,6 @@ pub(super) fn options(command: &[String]) -> io::Result<Options> {
     Ok(result)
 }
 
-/// The Web recognises this sentence (web/src/utils/commandError.ts) and offers the login command
-/// with a copy key; reword both together.
-const SESSION_FAILED: &str = "Antigravity ACP session initialization failed. Complete separate ACP login with `cccc setup --runtime antigravity --runtime-mode acp --login`.";
-
 pub(super) async fn initialize(
     protocol: &AcpClient,
     cwd: &Path,
@@ -77,17 +73,19 @@ pub(super) async fn initialize(
     options: &Options,
 ) -> io::Result<(String, bool)> {
     protocol.request("initialize", json!({"protocolVersion":1,"clientInfo":{"name":"cccc","version":env!("CARGO_PKG_VERSION")},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}), HANDSHAKE_TIMEOUT).await?;
-    let mut params = json!({"cwd":cwd.to_string_lossy(),"mcpServers":[mcp]});
+    // Without the eager list the server offers CCCC's tools only through a bridge tool.
+    // The list is not saved with the session, so a load sends it again.
+    let eager = json!({"antigravity":{"eagerMcpServers":[mcp["name"].clone()]}});
+    let mut params = json!({"cwd":cwd.to_string_lossy(),"mcpServers":[mcp],"_meta":eager});
     let method = if let Some(id) = resume {
         params["sessionId"] = json!(id);
         "session/load"
     } else {
         "session/new"
     };
-    let result = protocol
-        .request(method, params, HANDSHAKE_TIMEOUT)
-        .await
-        .map_err(|error| io::Error::new(error.kind(), format!("{SESSION_FAILED} {error}")))?;
+    // A login refusal arrives as AcpAuthenticationRequired and must stay typed, so the
+    // member pauses with its own reason; other failures keep their own words.
+    let result = protocol.request(method, params, HANDSHAKE_TIMEOUT).await?;
     let id = if let Some(id) = resume {
         id.to_owned()
     } else {
@@ -100,21 +98,14 @@ pub(super) async fn initialize(
             })?
             .to_owned()
     };
-    // Official 1.3.0 resets model/mode on load. Reapply configured intent for both paths.
+    // Reapply the configured model to loaded sessions as well. agy resolves
+    // model IDs that include a thought level.
     if let Some(model) = &options.model {
         set_option(protocol, &id, "model", model).await?;
     }
-    set_option(
-        protocol,
-        &id,
-        "mode",
-        if options.unrestricted {
-            "yolo"
-        } else {
-            "default"
-        },
-    )
-    .await?;
+    // Reset the session mode after new or load. Unrestricted permission is
+    // selected by the agy process command line.
+    set_option(protocol, &id, "mode", "default").await?;
     Ok((id, resume.is_some()))
 }
 

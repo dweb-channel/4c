@@ -100,14 +100,13 @@ async fn ready(
         None => json!({"web":"ready"}),
     })
 }
-async fn runtimes(State(state): State<AppState>) -> ApiResult {
-    let result = tokio::task::spawn_blocking(move || {
+async fn runtimes() -> ApiResult {
+    let result = tokio::task::spawn_blocking(|| {
         runtime_catalog_value(
             cccc_runtime::detect_runtimes()
                 .into_iter()
                 .map(|runtime| json!(runtime))
                 .collect(),
-            cccc_daemon::antigravity_acp_setup::installed(&state.home),
         )
     })
     .await
@@ -120,7 +119,7 @@ async fn runtimes(State(state): State<AppState>) -> ApiResult {
     Ok(success(result))
 }
 
-fn runtime_catalog_value(runtimes: Vec<Value>, acp_installed: bool) -> Value {
+fn runtime_catalog_value(runtimes: Vec<Value>) -> Value {
     let available = runtimes
         .iter()
         .filter(|runtime| runtime["available"] == true)
@@ -129,10 +128,9 @@ fn runtime_catalog_value(runtimes: Vec<Value>, acp_installed: bool) -> Value {
     let runtimes = runtimes
         .into_iter()
         .map(|mut value| {
-            if value["name"] == "antigravity" {
-                value["mode_availability"] =
-                    json!({"default":value["available"],"acp":acp_installed});
-            } else if value.get("mode_availability").is_none()
+            // A native ACP mode runs the same program; a runtime with a separate ACP
+            // program (Vibe) reports its own record, which is kept.
+            if value.get("mode_availability").is_none()
                 && serde_json::from_value::<ActorRuntime>(value["name"].clone())
                     .is_ok_and(ActorRuntime::supports_acp_mode)
             {
@@ -263,7 +261,7 @@ mod tests {
                 .iter()
                 .find(|item| item["name"] == "antigravity")
                 .expect("Antigravity");
-            assert_eq!(info["mode_availability"]["acp"], false);
+            assert_eq!(info["mode_availability"]["acp"], info["available"]);
             assert_eq!(info["mode_availability"]["default"], info["available"]);
         }
         assert!(!home.root().join("runtimes/antigravity-acp").exists());

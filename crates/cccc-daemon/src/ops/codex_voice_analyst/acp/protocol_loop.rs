@@ -1138,6 +1138,10 @@ fn rpc_error(
     if matches!(method, "session/new" | "session/load") && code == Some(-32000) {
         use super::super::AcpAuthenticationRequired;
         match (runtime, reported_message) {
+            // `agy acp` 1.5.25 words it this way, also when a session worker serves it.
+            ("antigravity", "Authentication required") => {
+                return AcpAuthenticationRequired::AntigravitySignIn.into_io();
+            }
             ("qoder", "Authentication required: Authentication is required.") => {
                 return AcpAuthenticationRequired::QoderSignIn.into_io();
             }
@@ -1199,6 +1203,53 @@ mod tests {
     use super::{PrivateValues, admit_matching_native_input, rpc_error};
 
     use serde_json::json;
+
+    #[test]
+    fn only_antigravity_session_setup_maps_its_captured_authentication_refusal() {
+        use crate::ops::codex_voice_analyst::AcpAuthenticationRequired;
+
+        let captured = json!({"code": -32000, "message": "Authentication required"});
+        let private = PrivateValues::DiagnosticsOnly(Vec::new());
+        for method in ["session/new", "session/load"] {
+            let error = rpc_error("antigravity", method, &captured, &private);
+            assert_eq!(
+                AcpAuthenticationRequired::from_io(&error),
+                Some(AcpAuthenticationRequired::AntigravitySignIn)
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("cccc setup --runtime antigravity --runtime-mode acp --login")
+            );
+            assert!(!error.to_string().contains("-32000"));
+        }
+        // The same words from another runtime, on a prompt or with another code, and the
+        // missing-session refusal (-32002), are not this one.
+        for (runtime, method, refusal) in [
+            ("qoder", "session/new", captured.clone()),
+            ("antigravity", "session/prompt", captured.clone()),
+            (
+                "antigravity",
+                "session/new",
+                json!({"code": -32603, "message": "Authentication required"}),
+            ),
+            (
+                "antigravity",
+                "session/new",
+                json!({"code": -32000, "message": "Internal error"}),
+            ),
+            (
+                "antigravity",
+                "session/load",
+                json!({"code": -32002, "message": "Session not found in the current GEMINI_HOME"}),
+            ),
+        ] {
+            assert!(
+                AcpAuthenticationRequired::from_io(&rpc_error(runtime, method, &refusal, &private))
+                    .is_none()
+            );
+        }
+    }
 
     #[test]
     fn only_qoder_session_setup_maps_the_captured_authentication_refusal() {

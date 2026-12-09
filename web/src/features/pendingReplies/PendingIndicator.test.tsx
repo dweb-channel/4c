@@ -8,6 +8,11 @@ import { useUIStore } from "../../stores/useUIStore";
 import { PendingSummaryContext } from "./context";
 import type { Summary } from "./usePendingSummary";
 
+// The status bars load each Group's members; these tests do not cover them.
+vi.mock("../../components/layout/GroupActorStatusBars", () => ({
+  GroupActorStatusBars: () => null,
+}));
+
 it("shows the count on the Group's row without adding a separate control", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
