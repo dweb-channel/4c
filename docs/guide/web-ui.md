@@ -1396,7 +1396,13 @@ Sending a normal message keeps the selection; switching Groups restores that Gro
 and unsent draft. Use Clear recipients to return to the Group's default routing.
 Reply recipients are temporary: canceling or sending a reply restores the normal selection.
 A temporary cross-group destination does not replace the local Group's remembered recipients;
-after sending, routing returns to the local Group. Reloading the page clears this in-memory state.
+after sending, routing returns to the local Group. Reloading the page clears this in-memory state,
+except that the private Web keeps each Group's unsent text in that browser tab and brings it back
+after a reload, with its recipients, send mode and mentions. A draft comes back only for the same
+Access Token, or for the computer's own browser when it signs in without one; when a different
+credential signs in on the page, earlier unsent drafts are cleared. Drafts with attachments, a reply
+or a quote, drafts addressed to another Group or that mention a Group on another instance, and failed
+sends are not kept. Pages embedded through Connect do not restore drafts after a reload.
 
 If a selected recipient is no longer available, its chip says so and can be removed. Adding another
 ordinary recipient does not silently remove it; resolve the unavailable target before sending the
@@ -1758,7 +1764,7 @@ with **Only when a reply is requested**.
 
 ### Copy Groups
 
-Use **Copy Groups** when you need to duplicate, migrate, or back up a working group.
+Administrators can use **Copy Groups** in the private Web app to duplicate, migrate, or back up a working group.
 
 - **Export group copy** downloads a zip containing durable CCCC group state: ledger history, agents, memory, attachments, automation, and group settings.
 - The copy package does **not** include the workspace repository/project files. Copy or clone the workspace separately, then choose the workspace root during import. The folder chooser can also create an empty directory if needed.
@@ -1782,6 +1788,10 @@ recurring clocks, so the next run can move. A recurring rule saved in another ti
 shows that zone, and editing it keeps the zone. A schedule the daily, weekly and
 monthly patterns cannot express shows as written; it stays as it is until you pick one
 of those patterns.
+
+An enabled reminder is sent when it is due, whether or not its recipients have anything
+waiting. CCCC already notifies a running agent about waiting Mail and unanswered reply
+requests; see [Built-in Delivery Notices](/reference/features#built-in-delivery-notices).
 
 **Run now** sends a reminder rule's notification once, without waiting for its
 schedule. It runs the saved rule, so save your changes first; it also works on a rule

@@ -2,7 +2,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, State};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use cccc_core::GroupStore;
 use cccc_core::integration_state;
 use serde::Deserialize;
@@ -11,12 +11,13 @@ use std::io;
 
 use crate::AppState;
 use crate::api::{ApiError, ApiResult, success};
+use crate::auth::Principal;
 use crate::browser_surface::{
     conversation_target_matches, is_chatgpt_url, normalized_chatgpt_conversation_url,
 };
+use crate::connect_frames::ResourceFrameQuery;
 
 pub(super) const TARGETS_KEY: &str = cccc_core::actors::WEB_MODEL_BROWSER_TARGETS_KEY;
-const DELIVERY_PREFERENCES_KEY: &str = "web_model_delivery_preferences";
 
 #[derive(Debug, Deserialize)]
 struct SessionQuery {
@@ -43,10 +44,6 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/web-model/browser-session/bind-current",
             post(bind_current),
-        )
-        .route(
-            "/api/v1/web-model/browser-session/delivery-preference",
-            post(update_delivery_preference),
         )
         .route(
             "/api/v1/web-model/browser-session/resume-delivery",
@@ -274,29 +271,11 @@ async fn resume_delivery(State(state): State<AppState>, Json(body): Json<Value>)
     payload(&state, &group_id, &actor_id, false).await
 }
 
-async fn update_delivery_preference(
-    State(state): State<AppState>,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    let group_id = required(&body, "group_id")?;
-    let actor_id = required(&body, "actor_id")?;
-    validate_actor(&state, &group_id, &actor_id)?;
-    let mode = required(&body, "mode")?;
-    let mut request = super::web_model_delivery_completion::args(&group_id, &actor_id);
-    request.insert("mode".into(), json!(mode));
-    request.insert("by".into(), json!("user"));
-    super::web_model_delivery_completion::call(
-        &state,
-        "web_model_delivery_preferences_update",
-        request,
-    )
-    .await?;
-    payload(&state, &group_id, &actor_id, false).await
-}
-
 async fn upgrade(
     State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
     Query(query): Query<SessionQuery>,
+    Query(frame): Query<ResourceFrameQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let group_id = required_identifier(&query.group_id, "group_id")?;
@@ -308,8 +287,6 @@ async fn upgrade(
             "Use global Web Model settings for the shared browser desktop",
         ));
     }
-    let vnc = false;
-    let viewer_mode = "screencast".to_owned();
     if state.web_mode.is_read_only() {
         return Ok(ws.on_upgrade(|socket| async move {
             crate::readonly::reject_socket(
@@ -321,48 +298,26 @@ async fn upgrade(
         }));
     }
     Ok(ws.on_upgrade(move |socket| async move {
-        if vnc {
-            crate::browser_surface::serve_vnc_socket(
-                socket,
-                &state.browser_surfaces,
-                &session_key,
-                state.shutdown.subscribe(),
-            )
-            .await;
-        } else {
+        crate::connect_frames::while_admin_access(
+            &state,
+            &principal,
+            frame.connect_frame.as_deref(),
             crate::browser_surface::serve_socket(
                 socket,
                 &state.browser_surfaces,
                 &session_key,
-                &viewer_mode,
+                "screencast",
                 state.shutdown.subscribe(),
-            )
-            .await;
-        }
+            ),
+        )
+        .await;
     }))
 }
 
 async fn payload(state: &AppState, group_id: &str, actor_id: &str, inspect: bool) -> ApiResult {
     let session_key = key(group_id, actor_id);
     let mut surface = state.browser_surfaces.info(&session_key).await;
-    let store = GroupStore::new(state.home.clone()).map_err(io_error)?;
     let mut target = super::web_model_delivery_state::target(state, group_id, actor_id)?;
-    let preferences = integration_state::group_get(&store, group_id, DELIVERY_PREFERENCES_KEY)
-        .map_err(io_error)?;
-    let stored_preference = preferences
-        .get(actor_id)
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let provider = actor_provider(state, group_id, actor_id)?;
-    let delivery_mode = match stored_preference["mode"].as_str() {
-        Some("image_compat") if provider == "chatgpt_web" => "image_compat",
-        _ => "standard",
-    };
-    let delivery_preference = json!({
-        "mode":delivery_mode,
-        "updated_at":stored_preference["updated_at"].as_str().unwrap_or(""),
-        "updated_by":stored_preference["updated_by"].as_str().unwrap_or("")
-    });
     let active = surface["active"].as_bool().unwrap_or(false);
     let readiness = if active && inspect {
         let readiness = state
@@ -652,8 +607,7 @@ async fn payload(state: &AppState, group_id: &str, actor_id: &str, inspect: bool
             "last_delivery_at":target["last_delivery_at"],
             "last_submission_evidence":submission_evidence,
             "last_send_selector":send_selector,
-            "last_error":if delivery_state == "pending_bind" && last_error == "conversation_url_pending" {""} else {last_error},
-            "mode":delivery_mode
+            "last_error":if delivery_state == "pending_bind" && last_error == "conversation_url_pending" {""} else {last_error}
         },
         "next_action":{"recommended":next_action,"label":next_label,"reason":next_reason}
     });
@@ -706,8 +660,6 @@ async fn payload(state: &AppState, group_id: &str, actor_id: &str, inspect: bool
             "last_turn_id":target["last_delivery_turn_id"],
             "last_event_ids":target["last_delivery_event_ids"],
             "last_error":last_error,
-            "delivery_mode":delivery_mode,
-            "delivery_preference":delivery_preference,
             "health_snapshot":health
             })
             .as_object()
@@ -736,18 +688,6 @@ fn cached_readiness(surface: &Value) -> Value {
         "tab_url":current_url,
         "message":"Browser is open; the conversation input has not been checked yet."
     })
-}
-
-fn actor_provider(state: &AppState, group: &str, actor: &str) -> Result<&'static str, ApiError> {
-    GroupStore::new(state.home.clone())
-        .map_err(io_error)?
-        .load(group)
-        .map_err(io_error)?
-        .actors
-        .iter()
-        .find(|a| a.id == actor)
-        .and_then(|a| a.runtime.web_model_provider())
-        .ok_or_else(|| ApiError::bad("Actor must use a Web Model runtime"))
 }
 
 fn validate_actor(state: &AppState, group_id: &str, actor_id: &str) -> Result<(), ApiError> {

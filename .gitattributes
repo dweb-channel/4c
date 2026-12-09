@@ -11,3 +11,5 @@
 *.ico binary
 *.zip binary
 *.gz binary
+# Vendored crates stay byte-for-byte as published; do not flag their whitespace.
+crates/third-party/** -whitespace

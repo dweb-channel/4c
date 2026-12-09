@@ -1,5 +1,7 @@
 use super::windows::{runs_cmd_in_prefixed_directory, wrap_resolved_command};
-use super::{prepare_pty_command_for, resolve_executable, resolve_in_environment};
+use super::{
+    normalize_pty_launch_path, prepare_pty_command_for, resolve_executable, resolve_in_environment,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -104,65 +106,56 @@ fn launch_lookup_uses_relative_windows_path_and_pathext_from_the_member() {
 }
 
 #[test]
-fn windows_batch_wrapping_escapes_the_program_and_arguments_after_call() {
-    let cases: &[(&str, &[&str], &str, Option<&str>, &[&str])] = &[
-        (
-            "configured command processor",
-            &["claude", "--version"],
-            r"C:\Program Files\npm\claude.cmd",
-            Some(r"C:\Windows\System32\cmd.exe"),
-            &[
-                r"C:\Windows\System32\cmd.exe",
-                "/D",
-                "/S",
-                "/C",
-                "call",
-                r"C:\Program Files\npm\claude.cmd",
-                "--version",
-            ],
-        ),
-        (
-            "argument escaping",
-            &["tool", "two words", "left&right", "%PATH%", ""],
-            r"C:\Program Files\tools\tool.bat",
-            None,
-            &[
-                "cmd.exe",
-                "/D",
-                "/S",
-                "/C",
-                "call",
-                r"C:\Program Files\tools\tool.bat",
-                "two words",
-                "left^&right",
-                "%%PATH%%",
-                "",
-            ],
-        ),
-        (
-            "program escaping",
-            &["tool", "--version"],
-            r"C:\tools&more\actor.cmd",
-            None,
-            &[
-                "cmd.exe",
-                "/D",
-                "/S",
-                "/C",
-                "call",
-                r"C:\tools^&more\actor.cmd",
-                "--version",
-            ],
-        ),
-    ];
-    for &(case, args, path, comspec, expected) in cases {
-        let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+fn pty_path_normalization_keeps_the_effective_windows_override() {
+    let unrelated = BTreeMap::from([("COMSPEC".into(), "member-shell".into())]);
+    for (upper, mixed, effective) in [
+        (None, None, None),
+        (Some("member-bin"), None, Some("member-bin")),
+        (None, Some("member-bin"), Some("member-bin")),
+        (Some("other-bin"), Some("member-bin"), Some("member-bin")),
+        (Some("other-bin"), Some(""), Some("")),
+    ] {
+        let mut env = unrelated.clone();
+        if let Some(path) = upper {
+            env.insert("PATH".into(), path.into());
+        }
+        if let Some(path) = mixed {
+            env.insert("Path".into(), path.into());
+        }
+
+        let original = env.clone();
+        normalize_pty_launch_path(&mut env, false);
+        assert_eq!(env, original, "case-sensitive environment");
+
+        normalize_pty_launch_path(&mut env, true);
         assert_eq!(
-            wrap_resolved_command(&args, Path::new(path), true, comspec),
-            expected,
-            "{case}"
+            env.remove("PATH").as_deref(),
+            effective,
+            "{upper:?} {mixed:?}"
         );
+        assert_eq!(env, unrelated);
     }
+}
+
+#[test]
+fn windows_batch_shims_are_routed_through_command_processor() {
+    assert_eq!(
+        wrap_resolved_command(
+            &["claude".into(), "--version".into()],
+            Path::new(r"C:\Program Files\npm\claude.cmd"),
+            true,
+            Some(r"C:\Windows\System32\cmd.exe")
+        ),
+        [
+            r"C:\Windows\System32\cmd.exe",
+            "/D",
+            "/S",
+            "/C",
+            "call",
+            r"C:\Program Files\npm\claude.cmd",
+            "--version",
+        ]
+    );
 }
 
 #[test]
@@ -205,6 +198,57 @@ fn windows_refuses_cmd_only_in_a_directory_that_keeps_a_prefix() {
             true
         ));
     }
+}
+
+#[test]
+fn windows_batch_arguments_are_escaped_after_call_prefix() {
+    assert_eq!(
+        wrap_resolved_command(
+            &[
+                "tool".into(),
+                "two words".into(),
+                "left&right".into(),
+                "%PATH%".into(),
+                String::new(),
+            ],
+            Path::new(r"C:\Program Files\tools\tool.bat"),
+            true,
+            None,
+        ),
+        [
+            "cmd.exe",
+            "/D",
+            "/S",
+            "/C",
+            "call",
+            r"C:\Program Files\tools\tool.bat",
+            "two words",
+            "left^&right",
+            "%%PATH%%",
+            "",
+        ]
+    );
+}
+
+#[test]
+fn windows_batch_program_path_is_escaped_before_cmd_parses_it() {
+    assert_eq!(
+        wrap_resolved_command(
+            &["tool".into(), "--version".into()],
+            Path::new(r"C:\tools&more\actor.cmd"),
+            true,
+            None,
+        ),
+        [
+            "cmd.exe",
+            "/D",
+            "/S",
+            "/C",
+            "call",
+            r"C:\tools^&more\actor.cmd",
+            "--version",
+        ]
+    );
 }
 
 #[test]

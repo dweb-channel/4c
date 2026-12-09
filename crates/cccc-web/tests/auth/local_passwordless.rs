@@ -50,6 +50,7 @@ async fn configured_tokens_do_not_hide_the_local_admin_session_projection() {
     assert_eq!(projection["user_id"], "local");
     assert_eq!(projection["is_admin"], true);
     assert_eq!(projection["principal_kind"], "local");
+    assert!(projection["token_id"].is_null());
 
     let ready = app
         .oneshot(local_get(

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   setAccess: vi.fn(),
   setAdmin: vi.fn(),
+  setIdentity: vi.fn(),
   entry: vi.fn(() => "/ui/assets/loaded.js"),
 }));
 vi.mock("../services/api", () => ({ fetchPing: mocks.ping, fetchWebAccessSession: mocks.session }));
@@ -22,6 +23,7 @@ vi.mock("../stores", () => ({
       canAccessGlobalSettings: null,
       setCanAccessGlobalSettings: mocks.setAccess,
       setIsWebAdmin: mocks.setAdmin,
+      setWebIdentityKey: mocks.setIdentity,
     }),
   useGroupStore: { getState: () => ({ runtimeDetectionStatus: "loaded" }) },
   useObservabilityStore: { getState: () => ({ setRuntimeVisibilityFromSession: () => {} }) },

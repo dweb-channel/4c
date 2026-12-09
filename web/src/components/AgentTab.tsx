@@ -174,6 +174,9 @@ export function AgentTab({
   const openSettingsTarget = useModalStore((state) => state.openSettingsTarget);
   const settingsOpen = useModalStore((state) => state.modals.settings);
   const canAccessGlobalSettings = useUIStore((state) => state.canAccessGlobalSettings !== false);
+  const canInspectBrowserDelivery = useUIStore(
+    (state) => state.isWebAdmin === true && !state.webReadOnly,
+  );
   const [eventSnapshot, setEventSnapshot] = useState<{
     groupId: string;
     actorId: string;
@@ -199,7 +202,9 @@ export function AgentTab({
     eventSnapshot?.groupId === groupId &&
     eventSnapshot.actorId === actor.id &&
     eventSnapshot.runtime === actor.runtime;
-  const eventState = eventVisit && canAccessGlobalSettings ? eventSnapshot.state : null;
+  // GrokActorPanel does not read Bot state in a read-only exhibit.
+  const canReadEventState = canAccessGlobalSettings && !(isGrok && readOnly);
+  const eventState = eventVisit && canReadEventState ? eventSnapshot.state : null;
   const eventStartKey = isNativeSession || eventState?.connected ? "dotsResume" : "dotsEnable";
   // A retired runtime no longer starts; the owner may still run until the user stops it.
   const retired = actor.runtime_retired === true;
@@ -404,20 +409,20 @@ export function AgentTab({
   const unreadCount = actor.unread_count ?? 0;
 
   const nativeStatusKey = nativeSessionStatusKey(actor, groupState);
+  // Without readable event state, the actor record decides, as for other runtimes.
+  const eventPhase = isEventActor && canReadEventState ? eventState?.phase || "" : undefined;
   const runtimeIndicator = getRuntimeIndicatorState({
     isRunning: isNativeSession
       ? nativeStatusKey === NATIVE_SESSION_AVAILABLE
-      : isEventActor
-        ? ["ready", "pending", "delivering", "delivered", "working"].includes(
-            eventState?.phase || "",
-          )
+      : eventPhase !== undefined
+        ? ["ready", "pending", "delivering", "delivered", "working"].includes(eventPhase)
         : Boolean(isRunning),
     workingState: isNativeSession
       ? "waiting"
-      : isEventActor
-        ? eventState?.phase === "working"
+      : eventPhase !== undefined
+        ? eventPhase === "working"
           ? "working"
-          : eventState?.phase === "failed" || eventState?.phase === "interrupted"
+          : eventPhase === "failed" || eventPhase === "interrupted"
             ? "stuck"
             : "waiting"
         : workingState,
@@ -434,10 +439,9 @@ export function AgentTab({
     if (isNativeSession) return t(nativeStatusKey);
     if (isEventActor)
       return t(
-        !canAccessGlobalSettings
-          ? isDots
-            ? "settings:dotsActor.adminStatus"
-            : "settings:grokActor.adminManaged"
+        !canReadEventState
+          ? // A runtime-neutral short status; the panel shows the full note.
+            "settings:dotsActor.adminStatus"
           : eventState
             ? isDots
               ? `settings:dotsActor.phases.${eventState.phase}`
@@ -1080,9 +1084,9 @@ export function AgentTab({
                   isVisible={isVisible}
                   readOnly={readOnly}
                   compact={compact}
-                  canAccessConnection={canAccessGlobalSettings}
+                  canAccessConnection={canInspectBrowserDelivery}
                   onOpenSharedSettings={
-                    canControl && canAccessGlobalSettings
+                    canControl && canInspectBrowserDelivery
                       ? () =>
                           openSettingsTarget({
                             scope: "global",

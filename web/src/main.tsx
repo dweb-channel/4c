@@ -10,9 +10,13 @@ import { applyUiStylePrefs } from "./utils/uiStyle";
 import { recoverDynamicImportError } from "./utils/vitePreloadRecovery";
 import { cleanupLegacyWorkers } from "./features/pushNotifications/legacyWorkers";
 import { registerOfflineWorker } from "./features/offlinePage/offlineWorker";
+import { receivePushTargets } from "./features/pushNotifications/navigation";
 import { WebRoot } from "./WebRoot";
 import { captureInstallPrompt } from "./features/pwaInstall/install";
 import { reloadForNewBuild } from "./features/connect/reloadPage";
+
+// Before anything renders, so that a notification click reaching a starting page is kept.
+receivePushTargets();
 
 const reloadForNewModules = () => reloadForNewBuild(window.sessionStorage);
 

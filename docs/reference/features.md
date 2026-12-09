@@ -211,7 +211,7 @@ the page reloads.
   suspended Home Screen app can come forward without following it; the
   message is then in its Group's chat (a request also under Waiting for
   you). Where the link replaces an open CCCC page, as in a Home Screen web
-  app, an unsent draft there is lost.
+  app, an unsent draft there can be lost.
 - Other browsers hand the same message to CCCC's service worker. Opening the
   notification then brings an open CCCC page forward and shows the message
   there, or opens a page at it when none is open; other CCCC pages that
@@ -421,6 +421,10 @@ templates. In a Group without a saved rules list, the built-in stand-up example 
 configured to remind the foreman at two-hour intervals to check collaboration and follow up on
 adopted improvements. Enabling it may wake an agent and use model credits.
 
+An enabled reminder is sent when it is due, whether or not its recipients have anything waiting.
+To reach an agent only while Mail or a reply request is waiting, rely on the built-in delivery
+notices below; they reach running agents only.
+
 A rule that references the built-in stand-up snippet uses its current text unless a custom
 override is present; the override takes precedence.
 
@@ -486,8 +490,9 @@ out, possibly to only some recipients.
 
 | Behavior | Config | Default | Description |
 |----------|--------|---------|-------------|
-| Mail notice | `delivery.mail_notice_after_seconds` | 1800s | One content-free Inbox reminder for a concrete pending Mail batch; no repeat or escalation |
+| Mail notice | `delivery.mail_notice_after_seconds` | 1800s | One content-free Inbox reminder for a concrete pending Mail batch; no escalation, and no repeat unless the repeat interval below is set |
 | Early Mail notice for idle agents | `delivery.mail_notice_idle_after_seconds` | 60s | New Mail to an idle managed agent that reports its working state is announced on arrival; Mail that arrived while it was busy is announced once it is idle and has waited this long, at the latest by the Mail notice delay. `0` turns early notices off |
+| Repeated Mail notice | `delivery.mail_notice_repeat_seconds` | 0 (off) | While Mail is still waiting and the previous notice was accepted or its delivery is uncertain, a new notice covering all waiting Mail can follow this many seconds after that notice was issued |
 | Reply notice | `delivery.reply_notice_after_seconds` | 900s | One content-free reminder after an accepted `request_reply` remains unanswered |
 
 Mail and reply notices are bounded delivery semantics, not periodic automation:
@@ -516,7 +521,7 @@ cccc actor secrets <actor_id> --keys
 
 ## Copy Groups
 
-CCCC Web supports Copy Groups export/import for durable group copy, migration, and backup.
+Administrators can use Copy Groups export/import in the private Web app for durable group copy, migration, and backup.
 
 - Export creates a zip package with durable CCCC group state: ledger history, actors, context, blobs, memory, assistants, automation, and settings.
 - Workspace repository/project files are not included. Users provide or remap the workspace root during import.
@@ -606,7 +611,7 @@ Recommended options:
 | opencode | `opencode` | OpenCode |
 | pi | `pi` | Pi (structured RPC session, no terminal) |
 | grok_web_model | Grok Bot conversation | Shared Grok login and connector, per-Actor Bot URL and per-call routing credential; no pairing handshake |
-| web_model | ChatGPT Web conversation | ChatGPT Web conversation with CCCC MCP access; optional experimental GPT Pro delivery attaches a tiny blank PNG but does not select the model or guarantee connector availability |
+| web_model | ChatGPT Web conversation | ChatGPT Web conversation in Instant mode with CCCC MCP access; text-only delivery that does not select the model or guarantee connector availability |
 | chatgpt_dots | ChatGPT Dots | One Dot bound to one Actor/Group; asynchronous MCP Events delivery and task-scoped remote MCP, using the shared ChatGPT connector |
 | custom | Any command | Any command |
 

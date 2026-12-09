@@ -105,7 +105,7 @@ it("does not attach when the surface disappeared before the open response", asyn
   await mount();
   expect(Socket.instances).toHaveLength(0);
 });
-it("keeps conversation settings reachable from the compact toolbar without opening another surface", async () => {
+it("opens conversation settings from the compact toolbar without opening another surface", async () => {
   await act(async () =>
     root.render(
       <WebModelRuntimePanel
@@ -121,18 +121,13 @@ it("keeps conversation settings reachable from the compact toolbar without openi
   const opened = mocks.open.mock.calls.length;
   expect(host.textContent).not.toContain("settings:webModelActor.title");
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="settings:title"]')!.click(),
+    host.querySelector<HTMLButtonElement>('[aria-label="settings:webModelActor.title"]')!.click(),
   );
-  const edit = [...document.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes("settings:webModelActor.title"),
-  );
-  expect(edit).toBeTruthy();
-  await act(async () => edit!.click());
   expect(mocks.edit).toHaveBeenCalledWith(actor, "chatgpt");
   expect(mocks.open).toHaveBeenCalledTimes(opened);
 });
 
-it("does not offer an empty settings menu for read-only panes", async () => {
+it("does not poll private browser status or offer settings for read-only panes", async () => {
   await act(async () =>
     root.render(
       <WebModelRuntimePanel
@@ -146,7 +141,8 @@ it("does not offer an empty settings menu for read-only panes", async () => {
       />,
     ),
   );
-  expect(host.querySelector('[aria-label="settings:title"]')).toBeNull();
+  expect(host.querySelector('[aria-label="settings:webModelActor.title"]')).toBeNull();
+  expect(mocks.load).not.toHaveBeenCalled();
   expect(mocks.open).not.toHaveBeenCalled();
 });
 
