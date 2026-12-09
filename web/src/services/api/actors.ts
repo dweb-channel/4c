@@ -221,6 +221,7 @@ export async function updateActor(
     capabilityAutoload?: string[];
     capabilityHidden?: string[];
     defaultScopeKey?: string;
+    backgroundSession?: boolean;
   },
 ) {
   invalidateGroupActorsReads(groupId);
@@ -237,6 +238,8 @@ export async function updateActor(
   if (Array.isArray(opts?.capabilityAutoload)) body.capability_autoload = opts.capabilityAutoload;
   if (Array.isArray(opts?.capabilityHidden)) body.capability_hidden = opts.capabilityHidden;
   if (opts?.defaultScopeKey !== undefined) body.default_scope_key = opts.defaultScopeKey;
+  if (typeof opts?.backgroundSession === "boolean")
+    body.background_session = opts.backgroundSession;
   try {
     return await apiJson<ActorRuntimeActionResult>(
       `/api/v1/groups/${encodeURIComponent(groupId)}/actors/${encodeURIComponent(actorId)}`,

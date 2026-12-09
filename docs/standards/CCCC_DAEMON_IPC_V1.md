@@ -4999,6 +4999,7 @@ Args:
   profile_id?: string            // optional Actor Profile link (runtime/command/submit/env + secrets)
   default_scope_key?: string
   submit?: "enter" | "newline" | "none"
+  background_session?: boolean // Claude only; see actor_update
   by?: string
 }
 ```
@@ -5057,7 +5058,7 @@ Args:
 
 Patch keys used by CCCC v0.4.x include:
 - Identity/UI: `title`, `model_label` (optional operator-maintained declaration; omission leaves it unchanged, an empty string clears it)
-- Runtime: `runtime`, `runtime_mode`, `command`, `submit`
+- Runtime: `runtime`, `runtime_mode`, `command`, `submit`, `background_session`
 - Scope: `default_scope_key`
 - Enable/disable: `enabled`
 - Environment (use with care): `env`
@@ -5065,6 +5066,16 @@ Patch keys used by CCCC v0.4.x include:
 
 `internal_kind` is immutable for an existing Actor. Echoing its current value
 is accepted.
+
+`background_session` (default `false`, omitted when false) applies only to a
+Claude Actor. When false, CCCC starts Claude on its own PTY like other terminal
+runtimes, passing the CCCC MCP server with `--mcp-config` for that session only;
+the session does not survive a daemon restart, and the next start is a fresh
+conversation. When true, CCCC runs Claude Code's background session (`--bg`,
+resumed with `--bg --resume`), which survives daemon restarts but carries Claude
+Code's fixed background-job rule against pushing to or merging into the default
+branch. A Claude Actor whose derived runner is `headless` always uses the
+background session. Changing it applies at the Actor's next start or restart.
 
 `model_label` is declared metadata only. Absence means undeclared, not a detected
 or default model. It neither configures launch nor verifies the serving model;

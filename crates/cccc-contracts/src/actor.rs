@@ -311,6 +311,11 @@ pub struct Actor {
     /// User-owned native receiver; CCCC must never launch or stop its runtime.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub external_session_id: String,
+    /// Claude only: run as Claude Code's background session (`--bg`), which
+    /// resumes across daemon restarts but carries Claude's rule against pushing
+    /// to or merging into the default branch. Off runs on CCCC's own terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_session: bool,
     #[serde(default)]
     pub internal_kind: Option<String>,
     #[serde(default)]
@@ -370,6 +375,7 @@ impl Actor {
             runtime_mode: RuntimeMode::default(),
             runtime_state_source: RuntimeStateSource::default(),
             external_session_id: String::new(),
+            background_session: false,
             internal_kind: None,
             avatar_asset_path: String::new(),
             avatar_badge: None,

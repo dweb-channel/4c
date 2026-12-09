@@ -414,6 +414,8 @@ export type Actor = {
   internal_kind?: string | null;
   title?: string;
   model_label?: string;
+  /** Claude only: run as Claude Code's background session (--bg) instead of CCCC's terminal. */
+  background_session?: boolean;
   avatar_asset_path?: string;
   avatar_badge?: ActorAvatarBadge | null;
   avatar_url?: string | null;

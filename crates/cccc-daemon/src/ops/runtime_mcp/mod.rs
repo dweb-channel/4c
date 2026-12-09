@@ -203,6 +203,13 @@ fn inject_pty_arguments_with(
             }
             inject_qoder_mcp(command, env, &executable()?);
         }
+        ActorRuntime::Claude
+            if command
+                .first()
+                .is_some_and(|program| is_direct_cli_for(program, "claude", cfg!(windows))) =>
+        {
+            inject_claude_mcp(command, env, &executable()?);
+        }
         ActorRuntime::Vibe => {
             if command
                 .first()
@@ -258,6 +265,16 @@ fn inject_qoder_mcp(command: &mut Vec<String>, env: &BTreeMap<String, String>, e
         ]);
     }
     command.splice(end..end, args);
+}
+
+/// A terminal Claude member gets the CCCC tools for this session only, beside
+/// the user's own MCP servers.
+fn inject_claude_mcp(command: &mut Vec<String>, env: &BTreeMap<String, String>, executable: &Path) {
+    let end = options_end(command);
+    let config = json!({"mcpServers":{"cccc":{
+        "command":executable.to_string_lossy(), "args":["mcp"], "env":context_environment(env)
+    }}});
+    command.splice(end..end, ["--mcp-config".to_owned(), config.to_string()]);
 }
 
 fn inject_vibe_mcp(env: &mut BTreeMap<String, String>, executable: &Path) -> Result<(), OpError> {
@@ -777,6 +794,40 @@ path.write_text(json.dumps({'mcpServers':{'cccc':{'command':'cccc','args':['mcp'
             &command[5..],
             ["--settings", r#"{"general":{"enableAutoUpdate":false}}"#]
         );
+    }
+
+    #[test]
+    fn a_terminal_claude_member_gets_cccc_tools_for_its_session_only() {
+        let mut env = BTreeMap::from([
+            ("CCCC_GROUP_ID".to_owned(), "g_fixture".to_owned()),
+            ("CCCC_ACTOR_ID".to_owned(), "claude-1".to_owned()),
+            ("OTHER".to_owned(), "kept out".to_owned()),
+        ]);
+        let mut command: Vec<String> = ["claude", "--dangerously-skip-permissions", "--", "hi"]
+            .map(String::from)
+            .into();
+        inject_pty_arguments_with(ActorRuntime::Claude, &mut command, &mut env, || {
+            Ok(PathBuf::from("/fixture/cccc"))
+        })
+        .expect("terminal Claude launch");
+        assert_eq!(
+            &command[..3],
+            ["claude", "--dangerously-skip-permissions", "--mcp-config"]
+        );
+        assert_eq!(&command[4..], ["--", "hi"]);
+        let config: Value = serde_json::from_str(&command[3]).expect("MCP config");
+        assert_eq!(
+            config,
+            json!({"mcpServers":{"cccc":{"command":"/fixture/cccc","args":["mcp"],
+                "env":{"CCCC_GROUP_ID":"g_fixture","CCCC_ACTOR_ID":"claude-1"}}}})
+        );
+
+        let mut wrapped: Vec<String> = vec!["my-claude-wrapper".into()];
+        inject_pty_arguments_with(ActorRuntime::Claude, &mut wrapped, &mut env, || {
+            unreachable!("a wrapper command is left as configured")
+        })
+        .expect("wrapped Claude launch");
+        assert_eq!(wrapped, ["my-claude-wrapper"]);
     }
 
     #[test]

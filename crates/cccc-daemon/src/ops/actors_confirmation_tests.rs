@@ -65,6 +65,7 @@ impl Fixture {
         .expect("attach scope");
         let mut actor = Actor::new("claude");
         actor.runtime = ActorRuntime::Claude;
+        actor.background_session = true;
         actor.command = vec![executable.to_string_lossy().into_owned()];
         actor.env = BTreeMap::from([
             (

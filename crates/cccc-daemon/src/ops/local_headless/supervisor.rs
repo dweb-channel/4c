@@ -80,18 +80,23 @@ pub(crate) fn pauses_after_confirmation(runtime: ActorRuntime) -> bool {
     matches!(runtime, ActorRuntime::Claude | ActorRuntime::Hermes)
 }
 
+/// A Claude member runs on CCCC's own PTY unless it asks for Claude's
+/// background session: that mode (`--bg`) adds a fixed rule against pushing to
+/// or merging into the default branch.
 pub(super) fn uses_managed_session(actor: &Actor) -> bool {
     actor.external_session_id.is_empty()
-        && (matches!(
-            actor.runtime,
-            ActorRuntime::Claude
-                | ActorRuntime::Codex
-                | ActorRuntime::Grok
-                | ActorRuntime::Opencode
-                | ActorRuntime::Kilo
-                | ActorRuntime::Pi
-                | ActorRuntime::Hermes
-        ) || actor.runtime.is_headless_acp(actor.runtime_mode))
+        && ((actor.runtime == ActorRuntime::Claude
+            && (actor.background_session || actor.runner == RunnerKind::Headless))
+            || matches!(
+                actor.runtime,
+                ActorRuntime::Codex
+                    | ActorRuntime::Grok
+                    | ActorRuntime::Opencode
+                    | ActorRuntime::Kilo
+                    | ActorRuntime::Pi
+                    | ActorRuntime::Hermes
+            )
+            || actor.runtime.is_headless_acp(actor.runtime_mode))
 }
 
 fn start_managed_agent(

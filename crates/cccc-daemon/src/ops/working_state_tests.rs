@@ -81,6 +81,7 @@ fn claude_state_comes_only_from_its_managed_session() {
     let group_id = "g_claude_projection";
     let mut actor = Actor::new("peer1");
     actor.runtime = ActorRuntime::Claude;
+    actor.background_session = true;
     actor.runtime_state_source = RuntimeStateSource::ManagedSession;
 
     let state = fields(&home, &actor, &group_doc(group_id), true, "pty");
@@ -97,6 +98,7 @@ fn pending_managed_session_and_structured_runtime_have_distinct_states() {
     let home = HomeLayout::from_path(temp.path()).expect("home");
     let mut claude = Actor::new("peer1");
     claude.runtime = ActorRuntime::Claude;
+    claude.background_session = true;
     let state = fields(&home, &claude, &group_doc("g_test"), true, "pty");
     assert_eq!(state["effective_working_state"], "waiting");
     assert_eq!(
@@ -467,6 +469,7 @@ mod terminal_output {
         let group_id = "g_pty_managed_session";
         let mut actor = Actor::new(ACTOR_ID);
         actor.runtime = ActorRuntime::Claude;
+        actor.background_session = true;
         actor.runtime_state_source = RuntimeStateSource::ManagedSession;
         let _stop = start_terminal(group_id, temp.path(), PRINT_THEN_SLEEP);
 

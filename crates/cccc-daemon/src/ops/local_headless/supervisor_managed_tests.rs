@@ -1,6 +1,25 @@
 use cccc_contracts::{Actor, ActorRuntime, RunnerKind};
 
 #[test]
+fn a_claude_member_uses_the_background_session_only_when_it_asks_for_it() {
+    let mut actor = Actor::new("claude-1");
+    actor.runtime = ActorRuntime::Claude;
+    assert!(
+        !super::uses_managed_session(&actor),
+        "a terminal Claude member runs on CCCC's own PTY, without --bg"
+    );
+    actor.background_session = true;
+    assert!(super::uses_managed_session(&actor));
+    let mut codex = Actor::new("codex-1");
+    codex.runtime = ActorRuntime::Codex;
+    codex.background_session = true;
+    assert!(
+        super::uses_managed_session(&codex),
+        "other runtimes are unchanged"
+    );
+}
+
+#[test]
 fn managed_launch_preserves_errors_and_reports_task_failure() {
     let error = super::run_managed_launch(async {
         Err::<(), _>(std::io::Error::new(
