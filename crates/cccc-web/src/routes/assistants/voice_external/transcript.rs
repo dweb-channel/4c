@@ -63,6 +63,19 @@ impl Transcript {
         }
         Ok(events)
     }
+    /// A new provider task re-recognizes the audio behind unfinished sentences;
+    /// drop them so the replayed text does not appear twice.
+    pub fn discard_unfinalized(&mut self) {
+        let dropped: usize = self
+            .segments
+            .values()
+            .filter(|segment| !segment.finalized)
+            .map(|segment| segment.text.len())
+            .sum();
+        self.segments.retain(|_, segment| segment.finalized);
+        self.segment_bytes -= dropped;
+        self.last_partial.clear();
+    }
     pub fn segments(&self) -> impl Iterator<Item = &Segment> {
         self.segments.values()
     }

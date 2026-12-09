@@ -1,13 +1,14 @@
 use super::{
     AsrError, config,
     connection::{self, Codec, Socket, Writer},
+    retry,
     transcript::{Event, Transcript},
 };
 use crate::{
     AppState,
     routes::assistants::{voice_segmented_recording::SegmentedPcmRecording, voice_ws_lifecycle},
 };
-use futures_util::{StreamExt, stream::SplitStream};
+use futures_util::{SinkExt, StreamExt, stream::SplitStream};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -29,7 +30,23 @@ pub(super) struct Active {
     recording: SegmentedPcmRecording,
     pending: Vec<u8>,
     audio_seq: u64,
+    reconnect: Option<retry::Reconnect>,
+    /// Provider tasks opened after the first; tags their segment ids.
+    generation: u32,
+    /// Where the current provider task's audio starts on the session timeline.
+    offset_ms: u64,
+    /// PCM received from the browser, in bytes.
+    received: u64,
+    /// Audio the current task has not finalized, starting at `replay_start` bytes.
+    replay: Vec<u8>,
+    replay_start: u64,
 }
+
+/// 16000 Hz mono PCM16.
+const BYTES_PER_MS: u64 = 32;
+/// Unfinalized audio kept for a replay; older audio is given up rather than held.
+const REPLAY_LIMIT: usize = 60_000 * BYTES_PER_MS as usize;
+const CHUNK: usize = 6400;
 
 impl Active {
     pub async fn start(
@@ -46,8 +63,13 @@ impl Active {
         let provider = super::selected(assistant)?;
         let config = config::load(&state.home, provider)?;
         let language = command["language"].as_str().unwrap_or("auto").to_owned();
-        let opened = connection::connect(provider, config, &language).await?;
+        let reconnect = retry::Reconnect::new(provider, config);
+        let opened = match reconnect.connect(&language).await {
+            Err(error) if retry::transient(&error) => reconnect.open(&language).await?,
+            opened => opened?,
+        };
         let mut active = Self::from_opened(&state.home, command, opened)?;
+        active.reconnect = Some(reconnect);
         active.checkpoint_schedule = super::checkpoint_schedule::CheckpointSchedule::new(assistant);
         Ok(active)
     }
@@ -83,6 +105,12 @@ impl Active {
             recording,
             pending: Vec::new(),
             audio_seq: 0,
+            reconnect: None,
+            generation: 0,
+            offset_ms: 0,
+            received: 0,
+            replay: Vec::new(),
+            replay_start: 0,
         })
     }
 
@@ -107,9 +135,10 @@ impl Active {
         }
         let boundaries = self.recording.append(bytes).await?;
         self.audio_seq += 1;
+        self.remember(bytes);
         self.pending.extend_from_slice(bytes);
-        while self.pending.len() >= 6400 {
-            let chunk: Vec<_> = self.pending.drain(..6400).collect();
+        while self.pending.len() >= CHUNK {
+            let chunk: Vec<_> = self.pending.drain(..CHUNK).collect();
             connection::send(&mut self.writer, self.codec.audio(&chunk)?).await?;
         }
         Ok(boundaries
@@ -148,7 +177,16 @@ impl Active {
     ) -> Result<Vec<Value>, AsrError> {
         let (event, done) = self.codec.parse(message)?;
         let mut events = match event {
-            Event::Update { segments } => self.transcript.apply(segments, &self.model)?,
+            Event::Update { segments } => {
+                let segments: Vec<_> = segments
+                    .into_iter()
+                    .map(|segment| self.on_timeline(segment))
+                    .collect();
+                for segment in segments.iter().filter(|segment| segment.finalized) {
+                    self.confirm(segment.end_ms);
+                }
+                self.transcript.apply(segments, &self.model)?
+            }
             _ => Vec::new(),
         };
         for event in &mut events {
@@ -164,5 +202,103 @@ impl Active {
             self.completed = true;
         }
         Ok(events)
+    }
+
+    #[cfg(test)]
+    pub(super) fn reconnect_at(
+        &mut self,
+        provider: super::Provider,
+        config: config::Config,
+        endpoint: &str,
+    ) {
+        let mut reconnect = retry::Reconnect::new(provider, config);
+        reconnect.endpoint = endpoint.to_owned();
+        self.reconnect = Some(reconnect);
+    }
+
+    /// Continues the recording on a new provider task after a transient failure,
+    /// replaying the audio the failed task had not finalized. Any other failure,
+    /// or one past the session's reconnect budget, is returned unchanged.
+    pub async fn recover(&mut self, error: AsrError) -> Result<(), AsrError> {
+        if self.completed || !retry::transient(&error) {
+            return Err(error);
+        }
+        let Some(reconnect) = self.reconnect.as_mut() else {
+            return Err(error);
+        };
+        if reconnect.used >= retry::SESSION_RECONNECTS {
+            return Err(error);
+        }
+        reconnect.used += 1;
+        tracing::info!(
+            code = error.code,
+            attempt = reconnect.used,
+            "external ASR provider failed mid-recording; opening a new task"
+        );
+        let opened = match reconnect.open(&self.language).await {
+            Ok(opened) => opened,
+            // A busy provider that stays busy reports its own error; a failed
+            // reconnect otherwise reports the failure that started it.
+            Err(next) if retry::transient(&next) && next.code != retry::PROVIDER_BUSY => {
+                return Err(error);
+            }
+            Err(next) => return Err(next),
+        };
+        let (writer, reader) = opened.socket.split();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), self.writer.close()).await;
+        self.writer = writer;
+        self.reader = reader;
+        self.codec = opened.codec;
+        self.generation += 1;
+        self.offset_ms = self.replay_start / BYTES_PER_MS;
+        self.transcript.discard_unfinalized();
+        self.pending.clear();
+        let replay = self.replay.clone();
+        let mut chunks = replay.chunks_exact(CHUNK);
+        for chunk in chunks.by_ref() {
+            connection::send(&mut self.writer, self.codec.audio(chunk)?).await?;
+        }
+        self.pending.extend_from_slice(chunks.remainder());
+        if self.stopping {
+            if !self.pending.is_empty() {
+                let bytes = std::mem::take(&mut self.pending);
+                connection::send(&mut self.writer, self.codec.audio(&bytes)?).await?;
+            }
+            connection::send(&mut self.writer, self.codec.finish()?).await?;
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, bytes: &[u8]) {
+        self.received += bytes.len() as u64;
+        self.replay.extend_from_slice(bytes);
+        if self.replay.len() > REPLAY_LIMIT {
+            let excess = self.replay.len() - REPLAY_LIMIT;
+            self.replay.drain(..excess);
+            self.replay_start += excess as u64;
+        }
+    }
+
+    /// A finalized sentence ending at `end_ms` no longer needs its audio replayed.
+    fn confirm(&mut self, end_ms: u64) {
+        let end = (end_ms * BYTES_PER_MS).min(self.received);
+        if end > self.replay_start {
+            let confirmed = usize::try_from(end - self.replay_start)
+                .unwrap_or(usize::MAX)
+                .min(self.replay.len());
+            self.replay.drain(..confirmed);
+            self.replay_start += confirmed as u64;
+        }
+    }
+
+    /// Places a provider segment on the session timeline. Later tasks restart
+    /// their clocks and ids, so shift their times and tag their ids.
+    fn on_timeline(&self, mut segment: super::transcript::Segment) -> super::transcript::Segment {
+        if self.generation > 0 {
+            segment.start_ms += self.offset_ms;
+            segment.end_ms += self.offset_ms;
+            segment.id = format!("{}~r{}", segment.id, self.generation);
+        }
+        segment
     }
 }

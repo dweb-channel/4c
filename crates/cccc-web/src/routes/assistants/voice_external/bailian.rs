@@ -54,8 +54,22 @@ pub(super) fn parse(bytes: &[u8], task: &str) -> Result<Event, AsrError> {
                         "Bailian authentication failed (error code {shown}); check the API key and region"
                     ),
                 )
-            } else if code.contains("quota")
+            } else if code.contains("instance_pool")
+                || code.contains("exhausted")
                 || code.contains("throttl")
+                || code.contains("internalerror")
+                || code.contains("serviceunavailable")
+                || code.contains("busy")
+            {
+                // Capacity is short on the provider side; the session retries
+                // on a new task, and this message stays if it never recovers.
+                (
+                    super::retry::PROVIDER_BUSY,
+                    format!(
+                        "Bailian had no recognition capacity (error code {shown}) and was still busy after retrying; try again shortly"
+                    ),
+                )
+            } else if code.contains("quota")
                 || code.contains("rate")
                 || code.contains("arrearage")
                 || code.contains("balance")

@@ -8,6 +8,7 @@ mod connection_error;
 mod disconnect;
 mod lease;
 mod persistence;
+mod retry;
 mod routes;
 mod session;
 mod transcript;

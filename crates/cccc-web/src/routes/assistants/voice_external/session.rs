@@ -75,7 +75,7 @@ pub(in crate::routes::assistants) async fn serve(
                 Some(run) => match run.audio(&bytes).await {
                     Ok(events) => voice_ws::send_events(&mut socket, events)
                         .await
-                        .map_err(|_| connection::transport_error()),
+                        .map_err(|_| browser_closed()),
                     Err(error) => Err(error),
                 },
                 None => Err(AsrError::new(
@@ -112,7 +112,7 @@ pub(in crate::routes::assistants) async fn serve(
                         match persistence::checkpoints(&state, &group, run, false).await {
                             Ok(()) => voice_ws::send_events(&mut socket, events)
                                 .await
-                                .map_err(|_| connection::transport_error()),
+                                .map_err(|_| browser_closed()),
                             Err(error) => Err(error),
                         }
                     }
@@ -123,8 +123,24 @@ pub(in crate::routes::assistants) async fn serve(
             _ => Ok(()),
         };
         if let Err(error) = result {
-            failure = Some(error);
-            break;
+            // A provider that is briefly busy or drops its socket gets a new task
+            // with the unfinalized audio replayed; the recording continues.
+            let recovered = match active.as_mut() {
+                Some(run) => run.recover(error).await,
+                None => Err(error),
+            };
+            match recovered {
+                Ok(()) => {
+                    if active.as_ref().is_some_and(|run| run.stopping) {
+                        deadline = Some(tokio::time::Instant::now() + connection::FINISH_TIMEOUT);
+                    }
+                    continue;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
         }
         if active.as_ref().is_some_and(|run| run.completed) {
             let run = active.as_ref().expect("completed active session");
@@ -204,7 +220,7 @@ async fn command_event(
             *active = Some(run);
             voice_ws::send_json(socket, ready)
                 .await
-                .map_err(|_| connection::transport_error())
+                .map_err(|_| browser_closed())
         }
         "stop" => {
             let run = active
@@ -223,4 +239,9 @@ async fn command_event(
             "Unknown recording command",
         )),
     }
+}
+
+/// The browser side of the recording is gone; a new provider task cannot help.
+fn browser_closed() -> AsrError {
+    AsrError::new("recording_socket_closed", "The recording page disconnected")
 }
