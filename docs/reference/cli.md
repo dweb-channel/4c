@@ -165,6 +165,35 @@ Notes:
 - Check `cccc daemon status` and `cccc doctor` before restarting an unresponsive daemon. `cccc daemon stop` stops its managed processes across Groups and reports which agents it stopped; after it completes, `cccc daemon start` starts the daemon again.
 - On Linux and Apple Silicon Macs running the native arm64 build, `cccc daemon stop --keep-agents` stops only the daemon for maintenance such as an update. The agents CCCC started keep running, and the next `cccc daemon start` reattaches them and names them. A daemon that cannot do this (an older version, an Intel macOS build, or a Windows build) refuses the option and stops nothing. See [Keeping agents across a restart](../guide/operations.md#keeping-agents-across-a-restart).
 
+### `cccc service`
+
+Register the daemon and Web UI to start automatically at login, so the
+installed Web UI works from a cold start. Per-user, no admin rights:
+LaunchAgent on macOS, systemd user unit on Linux, per-user `Run` registry
+entry on Windows.
+
+```bash
+cccc service install     # register autostart; starts now if not running
+cccc service status      # installed? daemon running? which binary?
+cccc service uninstall   # remove autostart; a running daemon is not stopped
+```
+
+Notes:
+
+- Install records the current executable, `CCCC_HOME`, and any global
+  `--host`/`--port` given with it; otherwise the saved Web Access setting
+  applies. Output goes to `~/.cccc/daemon/autostart.log`.
+- On macOS and Linux the service restarts after a crash, but a clean
+  `cccc daemon stop` stays stopped. The Windows `Run` entry has no
+  restart-on-failure and cannot carry a custom `CCCC_HOME`; install refuses
+  there with a non-default home instead of registering the wrong one.
+- Re-running `cccc service install` is idempotent and repairs the
+  registration after the binary moves. `cccc service status` exits nonzero
+  when autostart is not installed, and warns about a stale executable path.
+- Uninstall removes only the registration CCCC wrote and never stops a
+  running daemon or its agents. See
+  [Start automatically at login](../guide/operations.md#start-automatically-at-login).
+
 ## Membership and Reach Commands
 
 Membership is optional. Local CCCC remains usable without an account. Reach is
