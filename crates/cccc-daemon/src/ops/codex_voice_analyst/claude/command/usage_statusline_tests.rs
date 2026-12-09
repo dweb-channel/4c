@@ -65,6 +65,7 @@ fn prepare(
         purpose,
         json!({}),
         &host,
+        None,
     )
     .expect("prepare");
     assert!(prepared.settings_path.starts_with(fixture.home.root()));

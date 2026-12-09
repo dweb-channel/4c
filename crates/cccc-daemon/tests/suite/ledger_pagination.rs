@@ -1,6 +1,6 @@
 // Included by the crate-level integration test harness.
 use cccc_contracts::{DaemonRequest, DaemonResponse, Event};
-use cccc_core::HomeLayout;
+use cccc_core::{GroupStore, HomeLayout, ledger};
 use serde_json::{Map, Value, json};
 
 #[test]
@@ -349,7 +349,15 @@ fn append(home: &HomeLayout, group_id: &str, kind: &str, id: &str) {
     event.id = id.into();
     event.by = "user".into();
     event.data.insert("text".into(), json!(id));
-    call(home, "event_append", json!({"event":event}));
+    append_event(home, &event);
+}
+
+fn append_event(home: &HomeLayout, event: &Event) {
+    let path = GroupStore::new(home.clone())
+        .expect("group store")
+        .ledger_path(&event.group_id)
+        .expect("ledger path");
+    ledger::append(&path, event).expect("append fixture event");
 }
 
 fn ids(response: &DaemonResponse) -> Vec<&str> {
@@ -431,7 +439,7 @@ fn ledger_search_filters_exact_task_membership_before_paging() {
         event.id = id.into();
         event.by = case["by"].as_str().unwrap_or("user").into();
         event.data = case["data"].as_object().expect("message data").clone();
-        call(&home, "event_append", json!({"event":event}));
+        append_event(&home, &event);
         if case["matches"].as_bool().expect("whether it matches") {
             expected.push(id);
         }
@@ -541,7 +549,7 @@ fn ledger_search_keywords_match_only_what_a_reader_sees() {
         event.id = id.into();
         event.by = "user".into();
         event.data = data.as_object().expect("data").clone();
-        call(&home, "event_append", json!({"event":event}));
+        append_event(&home, &event);
     }
     let search = |q: &str| -> Vec<String> {
         let response = call(&home, "ledger_search", json!({"group_id":group_id,"q":q}));

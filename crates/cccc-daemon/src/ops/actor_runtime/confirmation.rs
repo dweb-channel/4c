@@ -81,7 +81,7 @@ fn startup_pause_reason(
     let effective = actor_profile_runtime::resolve(home, actor)?;
     if let Some(reason) = authentication
         && effective.runtime == reason.runtime()
-        && effective.runtime.is_headless_acp(effective.runtime_mode)
+        && local_headless::uses_managed_session(&effective)
         && !local_headless::running(group_id, &actor.id)
     {
         return Ok(Some(reason.code()));
@@ -107,12 +107,11 @@ pub(in crate::ops) fn actor_response(
         value["runtime_retired"] = serde_json::Value::Bool(true);
     }
     if actor.external_session_id.is_empty()
-        && crate::session_owner::require_available(home, Some(group_id), Some(&actor.id)).is_err()
+        && let Err(error) =
+            crate::session_owner::require_available(home, Some(group_id), Some(&actor.id))
     {
         if let Some(object) = value.as_object_mut() {
-            object.extend(super::super::working_state::runtime_actor_fields(
-                home, actor, group_id, false,
-            ));
+            object.extend(super::super::working_state::owner_unavailable_fields(error));
         }
         return value;
     }

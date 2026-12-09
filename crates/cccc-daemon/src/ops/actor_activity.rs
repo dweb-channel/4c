@@ -1,5 +1,5 @@
 use cccc_contracts::{Actor, Event};
-use cccc_core::{GroupDoc, GroupStore, HomeLayout, ledger};
+use cccc_core::{GroupDoc, GroupStore, HomeLayout, actors, ledger, web_model_connectors};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -10,6 +10,7 @@ struct Fingerprint {
     runner: String,
     usage: String,
     terminal_report: Option<(String, u64)>,
+    web_model_delivery: Option<String>,
 }
 
 #[derive(Default)]
@@ -57,6 +58,10 @@ impl Publisher {
                         status["revision"].as_u64()?,
                     ))
                 });
+                let web_model_delivery = payload
+                    .get("web_model_delivery_attention")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 snapshot.insert(
                     actor.id.clone(),
                     Fingerprint {
@@ -64,6 +69,7 @@ impl Publisher {
                         runner,
                         usage,
                         terminal_report,
+                        web_model_delivery,
                     },
                 );
                 payloads.push(Value::Object(payload));
@@ -77,11 +83,15 @@ impl Publisher {
         if previous == snapshot {
             return;
         }
+        // Clients apply only the terminal reports from a terminal-only event, so
+        // any other changed field makes this an ordinary activity event.
         let terminal_program_only = previous.len() == snapshot.len()
             && snapshot.iter().all(|(actor_id, current)| {
-                previous
-                    .get(actor_id)
-                    .is_some_and(|old| old.state == current.state && old.runner == current.runner)
+                previous.get(actor_id).is_some_and(|old| {
+                    old.state == current.state
+                        && old.runner == current.runner
+                        && old.web_model_delivery == current.web_model_delivery
+                })
             });
         for (actor_id, fingerprint) in &previous {
             if !snapshot.contains_key(actor_id) {
@@ -133,8 +143,7 @@ pub(super) fn activity_payload(
 ) -> Option<Map<String, Value>> {
     let status = super::actor_runtime_status::resolve(home, group, actor);
     if !status.available {
-        let mut payload =
-            super::working_state::runtime_actor_fields(home, actor, &group.group_id, false);
+        let mut payload = super::working_state::runtime_actor_fields(home, actor, group, false);
         payload.insert("id".into(), json!(actor.id));
         return Some(payload);
     }
@@ -145,15 +154,46 @@ pub(super) fn activity_payload(
     if !running && actor.external_session_id.is_empty() {
         return None;
     }
-    let mut payload =
-        super::working_state::runtime_actor_fields(home, actor, &group.group_id, running);
+    let mut payload = super::working_state::runtime_actor_fields(home, actor, group, running);
     payload.insert("id".into(), json!(actor.id));
     payload.insert("running".into(), Value::Bool(running));
     payload.insert(
         "usage_limits".into(),
         super::usage_limits::actor_field(home, &group.group_id, &actor.id),
     );
+    if actor.runtime.is_browser_web_model() {
+        payload.insert(
+            "web_model_delivery_attention".into(),
+            web_model_delivery_attention(home, group, actor).map_or(Value::Null, Value::from),
+        );
+    }
     Some(payload)
+}
+
+/// What a ChatGPT Web Model member's browser delivery needs from the user:
+/// `ambiguous` (a batch may be unsent in the conversation), `blocked` (an unsent
+/// draft holds the queue) or `failed`. Only a target written for the member's
+/// current conversation binding counts, so a rebound member never shows an
+/// earlier conversation's outcome; without a binding nothing is delivered.
+pub(super) fn web_model_delivery_attention(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    actor: &Actor,
+) -> Option<&'static str> {
+    if !actor.runtime.is_browser_web_model() {
+        return None;
+    }
+    let target = actors::web_model_browser_target(group, &actor.id)?;
+    let state = actors::web_model_browser_delivery_state(
+        target["last_delivery_status"].as_str().unwrap_or(""),
+    );
+    if !matches!(state, "ambiguous" | "blocked" | "failed") {
+        return None;
+    }
+    // The connector store is read only while a target needs the user.
+    let connectors = web_model_connectors::snapshot(home).ok()?;
+    let (_, binding) = web_model_connectors::actor_binding(&connectors, &group.group_id, actor)?;
+    actors::web_model_target_matches_binding(target, &binding).then_some(state)
 }
 
 fn text(payload: &Map<String, Value>, key: &str, default: &str) -> String {
@@ -167,7 +207,9 @@ fn text(payload: &Map<String, Value>, key: &str, default: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
+    use cccc_contracts::{Actor, RunnerKind};
+    use cccc_core::actors;
+    use cccc_runtime::LaunchSpec;
     use std::collections::BTreeMap;
 
     #[test]
@@ -186,6 +228,7 @@ mod tests {
                     runner: "pty".into(),
                     usage: String::new(),
                     terminal_report: None,
+                    web_model_delivery: None,
                 },
             )]),
         );
@@ -215,5 +258,177 @@ mod tests {
         );
         assert_eq!(events[0].data["actors"][0]["id"], "peer");
         assert_eq!(events[0].data["actors"][0]["running"], false);
+    }
+
+    fn web_model_fixture(temp: &std::path::Path) -> (HomeLayout, GroupStore, String) {
+        let home = HomeLayout::from_path(temp.join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let group_id = store.create("web model", "").expect("group").group_id;
+        store
+            .mutate(&group_id, |doc| {
+                doc.running = true;
+                doc.state = cccc_contracts::GroupState::Active;
+                let mut actor = Actor::new("chatgpt");
+                actor.runtime = cccc_contracts::ActorRuntime::WebModel;
+                actor.normalize_runtime_constraints();
+                actors::add(doc, actor)
+            })
+            .expect("actor");
+        let doc = store.load(&group_id).expect("load");
+        let actor = doc
+            .actors
+            .iter()
+            .find(|a| a.id == "chatgpt")
+            .expect("member");
+        let connector = web_model_connectors::create_provider_if_absent(&home, "chatgpt_web")
+            .expect("connector")
+            .expect("new connector");
+        let binding = json!({
+            "group_id":group_id,"actor_id":"chatgpt",
+            "generation":actors::generation_identity(actor),
+            "pairing_id":"pairing-1","revision":"rev-1","session_key":"session-1",
+            "url":"https://chatgpt.com/c/current","state":"bound",
+            "updated_at":"2026-12-06T05:00:00Z"
+        });
+        let key = json!([group_id, "chatgpt"]).to_string();
+        web_model_connectors::update_connector(
+            &home,
+            connector["connector"]["connector_id"].as_str().expect("id"),
+            |c| c["bindings"][&key] = binding,
+        )
+        .expect("bind");
+        (home, store, group_id)
+    }
+
+    fn set_target(store: &GroupStore, group_id: &str, target: Value) {
+        store
+            .mutate(group_id, |doc| {
+                doc.extra.insert(
+                    actors::WEB_MODEL_BROWSER_TARGETS_KEY.into(),
+                    json!({"chatgpt":target}),
+                );
+                Ok(())
+            })
+            .expect("target");
+    }
+
+    #[test]
+    fn web_model_delivery_attention_counts_only_the_current_binding() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (home, store, group_id) = web_model_fixture(temp.path());
+        let attention = || {
+            let doc = store.load(&group_id).expect("load");
+            let actor = doc.actors[0].clone();
+            web_model_delivery_attention(&home, &doc, &actor)
+        };
+        let current = |status: &str| {
+            json!({"last_delivery_status":status,"binding_revision":"rev-1",
+                   "url":"https://chatgpt.com/c/current"})
+        };
+        for (status, expected) in [
+            ("submission_ambiguous", Some("ambiguous")),
+            ("deferred", None),
+            ("draft_blocked", Some("blocked")),
+            ("failed", Some("failed")),
+            ("resolved", None),
+            ("submitted", None),
+        ] {
+            set_target(&store, &group_id, current(status));
+            assert_eq!(attention(), expected, "{status}");
+        }
+        // Written for an earlier binding: both its revision and URL differ.
+        set_target(
+            &store,
+            &group_id,
+            json!({"last_delivery_status":"failed","binding_revision":"rev-0",
+                   "url":"https://chatgpt.com/c/earlier"}),
+        );
+        assert_eq!(attention(), None);
+        // The same conversation under a new binding revision is still this one.
+        set_target(
+            &store,
+            &group_id,
+            json!({"last_delivery_status":"draft_blocked","binding_revision":"rev-0",
+                   "url":"https://chatgpt.com/c/current"}),
+        );
+        assert_eq!(attention(), Some("blocked"));
+    }
+
+    #[test]
+    fn web_model_delivery_attention_publishes_ordinary_activity() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (home, store, group_id) = web_model_fixture(temp.path());
+        let current = |status: &str| {
+            json!({"last_delivery_status":status,"binding_revision":"rev-1",
+                   "url":"https://chatgpt.com/c/current"})
+        };
+        let mut publisher = Publisher::default();
+        set_target(&store, &group_id, current("submitted"));
+        publisher.tick(&home).expect("initial tick");
+        set_target(&store, &group_id, current("submission_ambiguous"));
+        publisher.tick(&home).expect("attention tick");
+        publisher.tick(&home).expect("stable tick");
+        set_target(&store, &group_id, current("resolved"));
+        publisher.tick(&home).expect("cleared tick");
+
+        let events = ledger::read_all(&store.ledger_path(&group_id).expect("ledger"))
+            .expect("events")
+            .into_iter()
+            .filter(|event| event.kind == "actor.activity")
+            .collect::<Vec<_>>();
+        let reported = events
+            .iter()
+            .map(|event| event.data["actors"][0]["web_model_delivery_attention"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(reported, [Value::Null, json!("ambiguous"), Value::Null]);
+        // Clients apply only terminal reports from a terminal-only event.
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.data.contains_key("terminal_program_only"))
+        );
+    }
+
+    #[test]
+    fn publishes_initial_and_stopped_runtime_snapshots_once() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let group = store.create("activity", "").expect("group");
+        store
+            .mutate(&group.group_id, |doc| {
+                let mut actor = Actor::new("peer");
+                actor.runner = RunnerKind::Pty;
+                actors::add(doc, actor)
+            })
+            .expect("actor");
+        cccc_runtime::start(LaunchSpec {
+            group_id: group.group_id.clone(),
+            actor_id: "peer".into(),
+            runner: RunnerKind::Pty,
+            command: vec!["sh".into(), "-c".into(), "sleep 5".into()],
+            cwd: temp.path().into(),
+            env: BTreeMap::new(),
+            cols: 80,
+            rows: 24,
+        })
+        .expect("runtime");
+        let mut publisher = Publisher::default();
+        publisher.tick(&home).expect("initial tick");
+        publisher.tick(&home).expect("stable tick");
+        cccc_runtime::stop(&group.group_id, "peer").expect("stop");
+        publisher.tick(&home).expect("stopped tick");
+
+        let events = ledger::read_all(&store.ledger_path(&group.group_id).expect("ledger path"))
+            .expect("events")
+            .into_iter()
+            .filter(|event| event.kind == "actor.activity")
+            .collect::<Vec<_>>();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].data["actors"][0]["running"], true);
+        assert_eq!(
+            events[1].data["actors"][0]["effective_working_state"],
+            "stopped"
+        );
     }
 }

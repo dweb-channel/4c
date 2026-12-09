@@ -1148,6 +1148,25 @@ fn rpc_error(
             ("vibe", "Missing API key for mistral provider.") => {
                 return AcpAuthenticationRequired::VibeCredentials.into_io();
             }
+            // Copilot CLI and Kimi Code, signed out, refuse both methods this way.
+            ("copilot", "Authentication required") => {
+                return AcpAuthenticationRequired::CopilotSignIn.into_io();
+            }
+            ("kimi", "Authentication required") => {
+                return AcpAuthenticationRequired::KimiSignIn.into_io();
+            }
+            // Kiro and Droid append their own sign-in advice to the same opening.
+            ("kiro", message) if message.starts_with("Authentication required.") => {
+                return AcpAuthenticationRequired::KiroSignIn.into_io();
+            }
+            ("droid", message) if message.starts_with("Authentication required:") => {
+                return AcpAuthenticationRequired::DroidSignIn.into_io();
+            }
+            // Grok Build answers a new session this way when signed out. A load is
+            // left to its own resume handling.
+            ("grok", "Authentication required") if method == "session/new" => {
+                return AcpAuthenticationRequired::GrokSignIn.into_io();
+            }
             _ => {}
         }
     }

@@ -65,7 +65,12 @@ pub use command_output::{
     CapturedOutput, capture_command, capture_command_blocking, capture_command_with_start_evidence,
 };
 pub use command_session::CommandSession;
-pub use executable::{prepare_pty_command, resolve_command_executable, resolve_executable_in_path};
+#[cfg(target_os = "linux")]
+pub use executable::resolve_launch_executable_in_directory;
+pub use executable::{
+    prepare_pty_command, resolve_command_executable, resolve_executable_in_environment,
+    resolve_executable_in_path, resolve_launch_executable,
+};
 pub use history_access::{
     active_history_replay, active_history_since, bracketed_paste_enabled, clear, history,
     history_since, last_output, retained_history, retained_history_tail,

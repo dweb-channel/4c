@@ -1058,6 +1058,15 @@ fn parse_browser_delivery(request: &DaemonRequest) -> Result<Option<Value>, OpEr
             normalized[field] = value.clone();
         }
     }
+    if matches!(state, "ambiguous" | "failed")
+        && let Some(evidence) = raw
+            .get("submission_evidence")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    {
+        normalized["submission_evidence"] = Value::String(evidence.chars().take(128).collect());
+    }
     Ok(Some(normalized))
 }
 
@@ -1091,6 +1100,16 @@ pub(super) fn actor_state(
         .get(actor_id)
         .cloned()
         .unwrap_or(Value::Null))
+}
+
+/// The same record as `actor_state`, read from a Group the caller already loaded.
+pub(super) fn group_actor_state(group: &GroupDoc, actor_id: &str) -> Value {
+    group
+        .extra
+        .get(KEY)
+        .and_then(|states| states.get(actor_id))
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 /// Elapsed time since the matching private execution was claimed. Canonical

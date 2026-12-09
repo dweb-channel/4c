@@ -12,13 +12,20 @@ impl AnalystSession {
         mut environment: BTreeMap<String, String>,
         resume: Option<String>,
         purpose: SessionPurpose,
-        actor: Option<(&str, &str)>,
+        actor: Option<ManagedActorLaunch<'_>>,
     ) -> io::Result<Self> {
         let identity_command = if command.is_empty() {
             vec!["pi".into()]
         } else {
             command
         };
+        let preferred = super::launch_command::preferred_dedicated_executable(
+            actor,
+            ActorRuntime::Pi,
+            &identity_command,
+            &environment,
+        );
+        let actor = actor.map(|actor| actor.ids);
         let mut command = prepare_command(&identity_command)?;
         if purpose == SessionPurpose::VoiceSecretary
             && command.iter().any(|arg| arg == "--exclude-tools")
@@ -33,7 +40,7 @@ impl AnalystSession {
             &identity_command,
             &environment,
         )?;
-        let cccc = super::super::codex_mcp::configure_actor_cli(&mut environment);
+        let cccc = super::super::codex_mcp::configure_actor_cli(home, &mut environment)?;
         #[cfg(test)]
         let cccc = cccc.or_else(|| environment.remove("PI_FIXTURE_CLI").map(PathBuf::from));
         let cccc = cccc.ok_or_else(|| {
@@ -42,6 +49,14 @@ impl AnalystSession {
                 "CCCC executable is unavailable for Pi MCP binding",
             )
         })?;
+        let preferred = preferred.or_else(|| {
+            super::launch_command::fallback_dedicated_executable(
+                ActorRuntime::Pi,
+                &identity_command,
+                &environment,
+                &cccc,
+            )
+        });
         let (group, actor_id, profile) =
             actor.map_or(("", "user", Some("full")), |(g, a)| (g, a, None));
         let mut mcp = acp_mcp_server(
@@ -63,7 +78,11 @@ impl AnalystSession {
         validate_mcp_configuration(&binding.root, &environment, &server)?;
         environment.insert("PI_SKIP_VERSION_CHECK".into(), "1".into());
         environment.insert("PI_TELEMETRY".into(), "0".into());
-        command = cccc_runtime::resolve_command_executable(&command, &environment);
+        if let Some(program) = preferred {
+            command[0] = program.to_string_lossy().into_owned();
+        } else {
+            command = cccc_runtime::resolve_command_executable(&command, &environment);
+        }
         let mut version = cccc_runtime::background_command(&command[0]);
         version
             .arg("--version")

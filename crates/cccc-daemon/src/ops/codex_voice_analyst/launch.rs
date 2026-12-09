@@ -91,8 +91,11 @@ impl AnalystSession {
                 let mut env = config.environment;
                 let prepared = super::launch_command::prepare(&config.command, &env)?;
                 let mut command = prepared.app_server;
-                if !super::super::codex_mcp::configure_global_user_mcp(home, &mut command, &mut env)
-                {
+                if !super::super::codex_mcp::configure_global_user_mcp(
+                    home,
+                    &mut command,
+                    &mut env,
+                )? {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         "CCCC executable is unavailable for Voice Analyst MCP binding",
@@ -175,22 +178,24 @@ impl AnalystSession {
         config: ActorLaunchConfig,
     ) -> io::Result<Self> {
         let diagnostic_values = nonempty_environment_values(&config.environment);
-        Self::launch_actor_with_diagnostics(home, config, &diagnostic_values).await
+        Self::launch_actor_with_diagnostics(home, config, &diagnostic_values, None).await
     }
 
     pub(crate) async fn launch_actor_with_diagnostics(
         home: &HomeLayout,
         config: ActorLaunchConfig,
         diagnostic_values: &[String],
+        preferred_executable: Option<&Path>,
     ) -> io::Result<Self> {
         let binding = bind_workspace(&config.workdir)?;
         config
             .runtime_mode
             .validate(config.runtime)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        let acp_actor = AcpActorLaunch {
+        let actor = ManagedActorLaunch {
             ids: (&config.group_id, &config.actor_id),
             diagnostic_values,
+            preferred_executable,
         };
         if config.runtime == ActorRuntime::Antigravity && config.runtime_mode == RuntimeMode::Acp {
             return Self::launch_antigravity(
@@ -200,7 +205,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some(acp_actor),
+                Some(actor),
             )
             .await;
         }
@@ -217,7 +222,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some(acp_actor),
+                Some(actor),
                 hermes_viewer,
             )
             .await;
@@ -230,7 +235,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some((&config.group_id, &config.actor_id)),
+                Some(actor),
             )
             .await;
         }
@@ -242,7 +247,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some((&config.group_id, &config.actor_id)),
+                Some(actor),
             )
             .await;
         }
@@ -254,7 +259,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some(acp_actor),
+                Some(actor),
             )
             .await;
         }
@@ -270,7 +275,7 @@ impl AnalystSession {
                 config.environment,
                 None,
                 SessionPurpose::Actor,
-                Some((&config.group_id, &config.actor_id)),
+                Some(actor),
             )
             .await;
         }
@@ -284,7 +289,11 @@ impl AnalystSession {
             ));
         }
         let mut env = config.environment;
-        let prepared = super::launch_command::prepare(&config.command, &env)?;
+        let prepared = super::launch_command::prepare_codex(
+            &config.command,
+            &env,
+            actor.preferred_executable,
+        )?;
         let session_command = prepared.app_server.clone();
         let identity_environment = env.clone();
         let resume_attempt = lifecycle_timing::run_sync("codex.resume_lookup", || {
@@ -305,7 +314,7 @@ impl AnalystSession {
             &config.actor_id,
             &mut command,
             &mut env,
-        ) {
+        )? {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "CCCC executable is unavailable for Codex Actor MCP binding",

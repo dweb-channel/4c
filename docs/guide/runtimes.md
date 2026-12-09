@@ -102,27 +102,14 @@ command. This setting does not resolve incompatible versions or expired sign-ins
 
 ## Setup Commands
 
-Most CLI runtimes can be prepared with `cccc setup --runtime <id>`:
+Starting an agent sets up its CCCC MCP connection for each CLI runtime in the table above (its MCP setup column says how), so connecting CCCC needs no separate setup command; DeepSeek Harness still has to be installed once before its first start. Use `cccc setup --runtime <id>` to:
 
-```bash
-cccc setup --runtime claude
-cccc setup --runtime cline
-cccc setup --runtime codex
-cccc setup --runtime deepseek
-cccc setup --runtime copilot
-cccc setup --runtime devin
-cccc setup --runtime kiro
-cccc setup --runtime droid
-cccc setup --runtime amp
-cccc setup --runtime auggie
-cccc setup --runtime grok
-cccc setup --runtime hermes
-cccc setup --runtime kimi
-cccc setup --runtime opencode
-cccc setup --runtime pi
-cccc setup --runtime kilo
-cccc setup --runtime antigravity
-```
+- install DeepSeek Harness once before its first start (see below);
+- sign in to Antigravity ACP with `cccc setup --runtime antigravity --runtime-mode acp --login` (see [Antigravity](#antigravity-tui-or-official-acp));
+- register `cccc` for Codex or Copilot sessions you start yourself;
+- print the MCP configuration for a `custom` command.
+
+`cccc setup` without `--runtime` lists how each runtime gets CCCC's MCP server and writes nothing. See [`cccc setup`](/reference/cli#cccc-setup) for every option.
 
 DeepSeek Harness is an upstream developer preview, so CCCC pins the release it has verified. Run `cccc setup --runtime deepseek` once before starting the first DeepSeek Agent: it installs the official `@deepseek-ai/dsh` launcher at that release under `CCCC_HOME/runtimes/deepseek/<release>`, and Agents then start with the launcher's built-in ACP profile (`dsh --profile acp`). Starting an Agent never installs anything, so a download never holds up the Group; without a complete installation the start reports `setup_required` with that command. The exact launcher version plus an npm release cutoff keep every `@deepseek-ai/dsh*` package on that release and its other dependencies on the verified versions. npm runs no dependency install scripts; in this release they only check prebuilt native modules or print notices. DeepSeek Harness needs Node 24.9 or later. The first installation downloads about 300 MB and uses about 1.3 GB of disk (measured on Linux x64). An installation still running after 15 minutes is stopped and can be retried; npm's output from the latest attempt is kept in `npm-install.log` in that directory. Concurrent setups share one lock, and running setup again repairs an incomplete installation. CCCC caps output at 65,536 tokens so prompt and MCP tool context retain headroom inside the model window. CCCC does not modify `~/.dsh` or a project `package.json`, and setup does nothing when the installation is already complete. Once every DeepSeek Agent has restarted on the current release, the directories of earlier releases under `CCCC_HOME/runtimes/deepseek` can be deleted. Provider credentials such as `DEEPSEEK_API_KEY` remain deployment inputs and are never generated or persisted by setup.
 
@@ -348,6 +335,14 @@ different saved/default selection despite the launch arguments. Rejected
 selections fail startup; CCCC does not silently choose another model. Unspecified
 selections remain owned by Grok and its saved session.
 
+If Grok Build refuses a new session because it is not signed in, the agent
+pauses with the step `grok login` on the CCCC host, and the other agents still
+start. CCCC stops the leader and ACP process it started for that attempt; a
+CCCC test fixture covers that cleanup. Grok Build 2.0.13 refused `session/new`
+this way with no credentials and no network on Linux x86-64. A failed load of
+a matching saved member session still reports **Resume failed**, as described
+below.
+
 New Grok sessions for managed members, Chet, and Voice Secretary on Windows use
 the ordinary drive spelling when it identifies the same directory. Grok uses
 that spelling to find the session when the terminal opens. Managed members and
@@ -396,6 +391,9 @@ because it starts. Its settings use `KILO_*` rather than `OPENCODE_*`, including
 submit one message after changing the native TUI model, or set
 `--model provider/model` in the launch command. Existing terminal-only receipts
 are not adopted; subsequent managed stop/start preserves the new session.
+With no credentials and no network, Kilo 7.8.40 still opened a session, so that
+start produced no sign-in refusal to pause on; what its first task does then
+was not checked. Sign in with `kilo auth login` before starting a Kilo agent.
 
 When a Kilo terminal opens or reopens, CCCC waits for its empty chat input before
 sending the first queued message. If it stays queued, open the member's terminal,
@@ -480,13 +478,37 @@ decision; CCCC waits for the managed session before delivering tasks.
 
 For Codex, Grok, OpenCode and Kilo, a failed attempt to restore a matching saved conversation also shows **Resume failed** and retains the original identity, history and pending messages. Correct the provider configuration and use **Start** or **Restart** to retry; **New session** intentionally starts fresh. Profile summaries distinguish native TUI, ACP and Pi RPC so a saved execution mode is visible before launch.
 
+When starting a managed Claude Code, Codex, OpenCode, Kilo, Grok Build or Pi
+agent, CCCC looks for a bare program on the agent's `PATH` first. Relative
+entries start from the agent's working directory. The directory beside CCCC is
+a fallback. When this selects a different program path than the one recorded
+in a Codex conversation, the agent starts a new conversation and reports that
+its saved conversation was not resumed.
+
+On Linux, the agent's own `PATH` starts with a directory under
+`CCCC_HOME/daemon/path-entry` that holds only `cccc`, so `cccc` in the agent
+runs the CCCC that started it, and `PATH` lookups for other tools follow the
+agent's original entries. CCCC does not add its installation directory: with
+CCCC installed by pip into a virtual environment, by pipx or by uv tool, the
+agent's `python` and `pip` come from its `PATH`, or are not found. A helper
+that exists only beside CCCC is found by name only if the agent's `PATH` lists
+that directory; CCCC itself still looks there for the agent's Runtime and the
+registration commands it runs. The directory must be writable and on a file
+system that supports symbolic links. If CCCC cannot prepare it, the start fails
+with an error that names `CCCC_HOME/daemon/path-entry`. For a start CCCC makes
+on its own, such as after a restart, the reason is in the daemon log
+(`CCCC_HOME/daemon/ccccd.log`), and **Start** shows it again. Agents that are
+already running are not affected. On macOS and Windows, CCCC still places its
+own directory first.
+
 A managed agent can also start a new conversation although one was saved,
 because its runtime, command, model, workspace, launch settings or launch
 environment no longer match what was saved. For managed Claude and Pi agents,
 and for ACP agents other than Antigravity, the launch environment includes a
 `PATH` built from the agent's own `PATH` setting or, without one, from the
-`PATH` the daemon was started with, with CCCC's directory placed first. When both
-launch records include the detailed fingerprint, a change only to `PATH` can
+`PATH` the daemon was started with, with CCCC's entry directory (on macOS and
+Windows, its installation directory) placed first. When both launch records
+include the detailed fingerprint, a change only to `PATH` can
 still resume the same conversation. A change to `PATH` can start a new
 conversation when the saved record lacks that detail. When a replacement starts
 successfully, the agent shows its usual status. CCCC records that the launch
@@ -532,6 +554,8 @@ cccc actor add droid-worker --runtime droid --runtime-mode acp
 
 Install the current official CLI and log in with its native command (for example `copilot login` or `devin auth login`). CCCC does not copy credentials or change global MCP files, apart from removing the Hermes `cccc` entry earlier CCCC versions saved (see below). Each agent gets a separate provider session and explicit CCCC MCP identity. Copilot uses process-local MCP configuration; Devin, Kimi Code, Auggie, Kiro, Hermes and Droid accept session-injected MCP. The adapter disables Copilot and Auggie executable auto-updaters inside managed launches. Read-only installation detection does not certify login or successful tasks.
 
+If Copilot, Kimi Code, Kiro or Droid refuses to open a session because it is not signed in, that agent pauses instead of failing the Group start: the other agents start, and messages for it wait. Its status names the fix on the CCCC host: `copilot login`, `kimi login` or `kiro-cli login` (Kiro also accepts `KIRO_API_KEY` in its environment), or a valid `FACTORY_API_KEY` in Droid's environment. Start the agent again after signing in. When you start or restart one of these agents yourself and it fails this way, the error shows the sign-in command with a copy button; for Droid it shows the step as text. Chet shows the step in its start error. A Voice Secretary task fails before any prompt is sent, and its diagnostic gives the step. These refusals were checked with no credentials and no network on Linux x86-64 with Copilot 1.0.121, Kimi Code 2.9.0, Kiro 3.8.2 and Droid 1.28.0; completing a sign-in was not part of the check. In the same kind of check, Devin 3000.16.16 and Auggie 1.2.3 still opened a session, so that start produced no sign-in refusal to pause on; what their first task does then was not checked.
+
 The same ACP adapters are available in **Chet** and **Voice Secretary** settings. Only ACP Profiles for these Runtimes are eligible; a native TUI Profile is not a Chet adapter. Realtime Voice credentials remain independent. Chet input is serialized and its queue, progress, pending decisions and cancel action remain visible.
 
 Never-attempted empty agent / Chet sessions may be recreated on restart; the adapter does not assume a returned session ID is already durable. Before the first prompt is sent, CCCC persists that it has been attempted. A failed resume of an attempted or uncertain session reports an error; it never silently creates another session or resends an uncertain task. Use **New session** / Chet reset explicitly after reviewing the failure.
@@ -576,7 +600,6 @@ Droid uses its official `droid exec --output-format acp` entry. Native `--auto l
 Install the current package (`npm install -g @earendil-works/pi-coding-agent`) and configure a provider using Pi's normal setup. CCCC requires Pi **1.1.0 or newer**; the deprecated `@mariozechner/pi-coding-agent` package is not admitted. Node requirements remain those of the official package. See [Pi RPC](https://pi.dev/docs/latest/rpc) and [MCP](https://github.com/earendil-works/pi/blob/v1.1.0/packages/coding-agent/docs/mcp.md).
 
 ```bash
-cccc setup --runtime pi
 cccc actor add pi-worker --runtime pi
 ```
 
@@ -599,7 +622,7 @@ cccc setup --runtime antigravity --runtime-mode acp
 cccc actor add helper --runtime antigravity --runtime-mode acp
 ```
 
-Terminal and ACP sessions use the same Antigravity sign-in and conversation store for the same effective home on the CCCC host. CCCC starts `agy acp --process-per-session`, so each active ACP session adds an agy worker process. With agy 1.5.25, the CCCC tools supplied for a session take precedence over a global or project MCP entry named `cccc`, such as the one Antigravity TUI setup adds. agy can also load your personal rules and other configured MCP servers. CCCC gives each agent its own session ID and the appropriate CCCC tool scope. Commands run by the agent use your normal HOME and XDG settings. CCCC puts its own directory first on `PATH` and sets `CCCC_CLI` for its MCP tools.
+Terminal and ACP sessions use the same Antigravity sign-in and conversation store for the same effective home on the CCCC host. CCCC starts `agy acp --process-per-session`, so each active ACP session adds an agy worker process. With agy 1.5.25, the CCCC tools supplied for a session take precedence over a global or project MCP entry named `cccc`, such as the one Antigravity TUI setup adds. agy can also load your personal rules and other configured MCP servers. CCCC gives each agent its own session ID and the appropriate CCCC tool scope. Commands run by the agent use your normal HOME and XDG settings. CCCC looks for `agy` on the effective `PATH` first. It can also start `agy` when it is installed beside CCCC. CCCC adds its executable directory to the session's `PATH` and sets `CCCC_CLI` for its MCP tools.
 
 An ordinary agent start uses your existing agy sign-in. When agy asks you to sign in, the agent pauses and shows this command. Run it in a terminal on the CCCC host with the same effective home as the agent. It runs `agy acp --login` using the terminal's `PATH`, prints a Google sign-in link and asks for the code:
 
@@ -900,7 +923,7 @@ Common checks:
 | Symptom | Check |
 |---------|-------|
 | Runtime is listed but unavailable | Install the CLI and make sure the command is on `PATH`. |
-| MCP tools are missing in the runtime | Run `cccc setup --runtime <id>`; for `custom`, add the configuration it prints. |
+| MCP tools are missing in the runtime | Restart the agent; each start sets up CCCC's MCP connection again. For `custom`, add the configuration that `cccc setup --runtime custom` prints. |
 | Custom agent will not start | Ensure `--command` is set; CCCC cannot infer a command for `custom`. |
 | Existing agent does not pick up setup changes | Restart the agent after setup or profile changes. |
 | ChatGPT Web Model cannot call CCCC | Confirm the public HTTPS MCP URL, ChatGPT connector setup, and bound conversation. |

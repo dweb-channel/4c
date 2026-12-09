@@ -42,6 +42,7 @@ fn windows_npm_kilo_global_and_local_installations_prepare() {
             ],
             &BTreeMap::new(),
             ActorRuntime::Kilo,
+            None,
         )
         .unwrap_or_else(|error| {
             panic!("official npm install (local={local}) must launch: {error}")
@@ -82,6 +83,7 @@ fn npm_launch_uses_node_from_the_effective_path_when_not_bundled() {
         &[shim.to_string_lossy().into_owned()],
         &env,
         ActorRuntime::Kilo,
+        None,
     )
     .expect("prepare with PATH node");
     assert_eq!(
@@ -125,8 +127,32 @@ require('child_process').spawn(process.execPath, ['-e', worker, ...process.argv.
         ),
         ("KILO_FIXTURE_VALUE".into(), "literal %PATH% & 私有".into()),
     ]);
-    let prepared = prepare(&["kilo".into()], &env, ActorRuntime::Kilo)
-        .expect("resolve official npm shim from PATH");
+    env.insert("PATHEXT".into(), ".CMD;.EXE".into());
+    fs::write(shim.with_file_name("kilo.exe"), "unselected executable")
+        .expect("competing EXE fixture");
+    let selected =
+        cccc_runtime::resolve_launch_executable(ActorRuntime::Kilo, "kilo", &env, temp.path())
+            .expect("official npm shim on member PATH");
+    assert_eq!(selected, shim);
+    let (beside, _) = npm_install(&temp.path().join("cccc-bin"), false);
+    fs::remove_file(beside.with_file_name("node.exe")).expect("keep the installed Node on PATH");
+    env.insert(
+        "PATH".into(),
+        std::env::join_paths([
+            beside.parent().expect("CCCC directory"),
+            shim.parent().expect("shim directory"),
+            node.parent().expect("Node directory"),
+        ])
+        .expect("child PATH")
+        .to_string_lossy()
+        .into_owned(),
+    );
+    let prepared = prepare(&["kilo".into()], &env, ActorRuntime::Kilo, Some(&selected))
+        .expect("prepare selected npm shim and Node");
+    assert_eq!(
+        prepared.launch_prefix,
+        [node.to_string_lossy(), script.to_string_lossy()]
+    );
     let arguments = ["acp", "--cwd", "C:\\space & 路径", "%PATH%", "quote\"value"];
     let mut command = prepared.launch_prefix.clone();
     command.extend(arguments.map(str::to_owned));

@@ -379,7 +379,7 @@ async fn launch(
     resume: Option<&str>,
     generation: &str,
 ) -> io::Result<grok::LaunchedGrok> {
-    let prepared = grok::prepare(home, command, environment, generation)?;
+    let prepared = grok::prepare(home, command, environment, generation, None)?;
     grok::launch(
         prepared,
         workspace,

@@ -12,11 +12,13 @@ import type { BrowserSpeechRecognitionEvent } from "./voiceBrowserSpeechTypes";
 const api = vi.hoisted(() => ({
   workspace: vi.fn(),
   status: vi.fn(),
+  acknowledge: vi.fn(),
   append: vi.fn(),
   segment: vi.fn(),
   cancel: vi.fn(),
   lease: vi.fn(),
   microphone: vi.fn(),
+  clipboard: vi.fn(),
   showError: vi.fn(),
   showNotice: vi.fn(),
   t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue || key,
@@ -26,6 +28,7 @@ vi.mock("../../../services/api", async (original) => ({
   ...(await original<typeof import("../../../services/api")>()),
   fetchVoiceAssistantWorkspace: api.workspace,
   fetchVoiceAssistantStatus: api.status,
+  ackVoiceAssistantPromptDraft: api.acknowledge,
   appendVoiceAssistantInput: api.append,
   appendVoiceAssistantTranscriptSegment: api.segment,
   cancelSecretaryTask: api.cancel,
@@ -47,7 +50,7 @@ class Recognition {
   stop() {
     if (Recognition.autoEndOnStop) this.onend?.();
   }
-  abort() {}
+  abort = vi.fn();
 }
 class Socket {
   static CONNECTING = 0;
@@ -142,6 +145,8 @@ describe("Voice Secretary recording startup ownership", () => {
   let rootMounted: boolean;
   let trackStop: ReturnType<typeof vi.fn>;
   let capturedTrack: { stop: ReturnType<typeof vi.fn>; onended?: ((event: Event) => void) | null };
+  const publishNotice = useUIStore.getState().showNotice;
+  const enableNotices = () => useUIStore.setState({ showNotice: publishNotice });
   const render = (group: string) =>
     act(async () =>
       root.render(
@@ -155,7 +160,9 @@ describe("Voice Secretary recording startup ownership", () => {
       ),
     );
   const recordButton = () => host.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-  const setupCase = () => {
+  const discardButton = () =>
+    host.querySelector<HTMLButtonElement>("[data-voice-discard-recording]");
+  beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.useFakeTimers();
     vi.clearAllMocks();
@@ -191,6 +198,7 @@ describe("Voice Secretary recording startup ownership", () => {
     api.microphone.mockResolvedValue({ getTracks: () => [track], getAudioTracks: () => [track] });
     vi.stubGlobal("navigator", {
       language: "en-US",
+      clipboard: { writeText: api.clipboard },
       mediaDevices: {
         getUserMedia: api.microphone,
         enumerateDevices: async () => [],
@@ -204,12 +212,15 @@ describe("Voice Secretary recording startup ownership", () => {
       chatSessions: {},
       showError: api.showError,
       showNotice: api.showNotice,
+      notice: null,
     });
     useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: true });
     useGroupStore.setState({ chatByGroup: {} });
     useComposerStore.setState({ activeGroupId: "A", composerText: "Unsent A draft", drafts: {} });
     useModalStore.setState((store) => ({ modals: { ...store.modals, settings: false } }));
     api.append.mockResolvedValue({ ok: true, result: { request_id: "fixture-request" } });
+    api.acknowledge.mockResolvedValue({ ok: true, result: {} });
+    api.clipboard.mockResolvedValue(undefined);
     api.segment.mockResolvedValue({ ok: true, result: {} });
     api.cancel.mockResolvedValue({ ok: true, result: {} });
     api.lease.mockResolvedValue({ ok: true, result: { leaseId: "fixture-lease" } });
@@ -217,17 +228,16 @@ describe("Voice Secretary recording startup ownership", () => {
     document.body.append(host);
     root = createRoot(host);
     rootMounted = true;
-  };
-  beforeEach(setupCase);
-  const teardownCase = async () => {
+  });
+  afterEach(async () => {
     if (rootMounted) await act(async () => root.unmount());
     expect(usePendingPageWork.getState().owners.size).toBe(0);
+    useUIStore.getState().dismissNotice();
     host.remove();
     vi.clearAllTimers();
     vi.unstubAllGlobals();
     vi.useRealTimers();
-  };
-  afterEach(teardownCase);
+  });
 
   it("warns for absent or all-zero service audio and clears the hint on even quiet input", async () => {
     api.workspace.mockResolvedValue({
@@ -255,97 +265,93 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(usePendingPageWork.getState().owners.size).toBe(0);
   });
 
-  it("keeps A's draft when switching to B during startup", async () => {
-    let firstIter = true;
-    for (const [backend, gate] of [
-      ["browser_asr", "lease"],
-      ["assistant_service_local_asr", "lease"],
-      ["assistant_service_local_asr", "microphone"],
-    ]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
-      api.workspace.mockImplementation(async (group: string) => ({
-        ok: true,
-        result: state(group, backend),
-      }));
-      api.status.mockImplementation(async (group: string) => ({
-        ok: true,
-        result: state(group, backend),
-      }));
-      let finish!: () => void;
-      if (gate === "lease") {
-        api.lease.mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              finish = () => resolve({ ok: true, result: { leaseId: "fixture-lease" } });
-            }),
-        );
-      } else {
-        const stream = await api.microphone();
-        api.microphone.mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              finish = () => resolve(stream);
-            }),
-        );
-      }
-      await render("A");
-      expect(recordButton().disabled).toBe(false);
-      await act(async () => recordButton().click());
-      expect(finish).toBeTypeOf("function");
-      await act(async () => {
-        useComposerStore.getState().switchGroup("A", "B");
-        useComposerStore.getState().setComposerText("Private B draft");
-      });
-      await render("B");
-      await act(async () => finish());
-      expect(recordButton().getAttribute("aria-pressed")).toBe("true");
-      if (backend === "browser_asr") {
-        await act(async () =>
-          Recognition.latest.onresult?.({
-            resultIndex: 0,
-            results: {
-              length: 1,
-              0: { isFinal: true, length: 1, 0: { transcript: "Please check the build" } },
-            },
-          }),
-        );
-        await act(async () => recordButton().click());
-      } else {
-        await act(async () =>
-          Socket.latest.onmessage?.({
-            data: JSON.stringify({ type: "final", text: "Please check the build" }),
-          }),
-        );
-        await act(async () => recordButton().click());
-        await act(async () =>
-          Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }),
-        );
-      }
-      expect(api.append).toHaveBeenCalledExactlyOnceWith(
-        "A",
-        expect.objectContaining({
-          kind: "prompt_refine",
-          composerText: "Unsent A draft",
-          voiceTranscript: "Please check the build",
-        }),
-      );
-      expect(useComposerStore.getState().composerText).toBe("Private B draft");
-      expect(useComposerStore.getState().drafts.A?.composerText).toBe("Unsent A draft");
-    }
+  it("does not claim to inspect browser speech recognition audio", async () => {
+    api.workspace.mockResolvedValue({ ok: true, result: state("A", "browser_asr") });
+    api.status.mockResolvedValue({ ok: true, result: state("A", "browser_asr") });
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () => vi.advanceTimersByTimeAsync(7_000));
+    expect(host.querySelector("[data-voice-input-silence]")).toBeNull();
   });
 
-  it("releases a lease that is acquired after the recording component unmounts", async () => {
-    let firstIter = true;
-    for (const backend of ["browser_asr", "assistant_service_local_asr"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each([
+    ["browser_asr", "lease"],
+    ["assistant_service_local_asr", "lease"],
+    ["assistant_service_local_asr", "microphone"],
+  ])("keeps A's draft when switching to B during %s %s startup", async (backend, gate) => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, backend),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, backend),
+    }));
+    let finish!: () => void;
+    if (gate === "lease") {
+      api.lease.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ ok: true, result: { leaseId: "fixture-lease" } });
+          }),
+      );
+    } else {
+      const stream = await api.microphone();
+      api.microphone.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(stream);
+          }),
+      );
+    }
+    await render("A");
+    expect(recordButton().disabled).toBe(false);
+    await act(async () => recordButton().click());
+    expect(finish).toBeTypeOf("function");
+    await act(async () => {
+      useComposerStore.getState().switchGroup("A", "B");
+      useComposerStore.getState().setComposerText("Private B draft");
+    });
+    await render("B");
+    await act(async () => finish());
+    expect(recordButton().getAttribute("aria-pressed")).toBe("true");
+    if (backend === "browser_asr") {
+      await act(async () =>
+        Recognition.latest.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: "Please check the build" } },
+          },
+        }),
+      );
+      await act(async () => recordButton().click());
+    } else {
+      await act(async () =>
+        Socket.latest.onmessage?.({
+          data: JSON.stringify({ type: "final", text: "Please check the build" }),
+        }),
+      );
+      await act(async () => recordButton().click());
+      await act(async () =>
+        Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }),
+      );
+    }
+    expect(api.append).toHaveBeenCalledExactlyOnceWith(
+      "A",
+      expect.objectContaining({
+        kind: "prompt_refine",
+        composerText: "Unsent A draft",
+        voiceTranscript: "Please check the build",
+      }),
+    );
+    expect(useComposerStore.getState().composerText).toBe("Private B draft");
+    expect(useComposerStore.getState().drafts.A?.composerText).toBe("Unsent A draft");
+  });
+
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "releases a %s lease that is acquired after the recording component unmounts",
+    async (backend) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, backend),
@@ -374,17 +380,43 @@ describe("Voice Secretary recording startup ownership", () => {
       });
       expect(api.microphone).not.toHaveBeenCalled();
       expect(window.localStorage.getItem("cccc.voiceSecretary.activeCapture")).toBeNull();
-    }
-  });
+    },
+  );
 
-  it("clears a advisory lock claimed after the recording component unmounts", async () => {
-    let firstIter = true;
-    for (const backend of ["browser_asr", "assistant_service_local_asr"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "keeps a %s lease when the user stays after the leave warning",
+    async (backend) => {
+      api.workspace.mockImplementation(async (group: string) => ({
+        ok: true,
+        result: state(group, backend),
+      }));
+      api.status.mockImplementation(async (group: string) => ({
+        ok: true,
+        result: state(group, backend),
+      }));
+      await render("A");
+      await act(async () => recordButton().click());
+      expect(recordButton().getAttribute("aria-pressed")).toBe("true");
+      const released = () =>
+        api.lease.mock.calls.filter(([, payload]) => payload?.action === "release").length;
+      // The leave warning shows after every beforeunload listener has run.
+      await act(async () => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+      expect(released()).toBe(0);
+      expect(window.localStorage.getItem("cccc.voiceSecretary.activeCapture")).not.toBeNull();
+      expect(recordButton().getAttribute("aria-pressed")).toBe("true");
+      await act(async () => window.dispatchEvent(new Event("pagehide")));
+      expect(api.lease).toHaveBeenCalledWith("A", {
+        action: "release",
+        ownerId: expect.any(String),
+        leaseId: "fixture-lease",
+      });
+      expect(window.localStorage.getItem("cccc.voiceSecretary.activeCapture")).toBeNull();
+    },
+  );
+
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "clears a %s advisory lock claimed after the recording component unmounts",
+    async (backend) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, backend),
@@ -414,52 +446,42 @@ describe("Voice Secretary recording startup ownership", () => {
       expect(window.localStorage.getItem("cccc.voiceSecretary.activeCapture")).toBeNull();
       expect(api.lease).not.toHaveBeenCalled();
       expect(api.microphone).not.toHaveBeenCalled();
-    }
-  });
+    },
+  );
 
-  it("puts a short service answer in the composer without sending it", async () => {
-    let firstIter = true;
-    for (const [type, text] of [
-      ["final", "嗯"],
-      ["final_asr_text", "I."],
-    ]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
-      api.workspace.mockImplementation(async (group: string) => ({
-        ok: true,
-        result: state(group, "assistant_service_local_asr"),
-      }));
-      api.status.mockImplementation(async (group: string) => ({
-        ok: true,
-        result: state(group, "assistant_service_local_asr"),
-      }));
-      useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: false });
-      const onPromptDraft = vi.fn();
-      await act(async () =>
-        root.render(
-          <VoiceSecretaryComposerControl
-            selectedGroupId="A"
-            isDark={false}
-            busy=""
-            variant="assistantRow"
-            captureMode="prompt"
-            onPromptDraft={onPromptDraft}
-          />,
-        ),
-      );
-      await act(async () => recordButton().click());
-      expect(recordButton().getAttribute("aria-pressed")).toBe("true");
-      await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type, text }) }));
-      await act(async () => recordButton().click());
-      await act(async () =>
-        Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }),
-      );
-      expect(onPromptDraft).toHaveBeenCalledExactlyOnceWith(text, { mode: "append" });
-      expect(api.append).not.toHaveBeenCalled();
-    }
+  it.each([
+    ["final", "嗯"],
+    ["final_asr_text", "I."],
+  ])("puts a short service %s answer in the composer without sending it", async (type, text) => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: false });
+    const onPromptDraft = vi.fn();
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="prompt"
+          onPromptDraft={onPromptDraft}
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    expect(recordButton().getAttribute("aria-pressed")).toBe("true");
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type, text }) }));
+    await act(async () => recordButton().click());
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    expect(onPromptDraft).toHaveBeenCalledExactlyOnceWith(text, { mode: "append" });
+    expect(api.append).not.toHaveBeenCalled();
   });
 
   it("keeps a stopped browser recording in its original Group until its final result arrives", async () => {
@@ -533,14 +555,9 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(api.showError).not.toHaveBeenCalled();
   });
 
-  it("submits a new Ask independently of an earlier pending Ask", async () => {
-    let firstIter = true;
-    for (const backend of ["browser_asr", "assistant_service_local_asr"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "submits a new %s Ask independently of an earlier pending Ask",
+    async (backend) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, backend),
@@ -599,8 +616,8 @@ describe("Voice Secretary recording startup ownership", () => {
       });
       expect(input.requestId).toBeTruthy();
       expect(input.requestId).not.toBe("earlier-ask");
-    }
-  });
+    },
+  );
 
   it("keeps repeated browser words from distinct results without replaying one result", async () => {
     api.workspace.mockImplementation(async (group: string) => ({
@@ -683,14 +700,51 @@ describe("Voice Secretary recording startup ownership", () => {
     );
   });
 
-  it("keeps speech once when its refinement submission is still pending at unmount", async () => {
-    let firstIter = true;
-    for (const backend of ["browser_asr", "assistant_service_local_asr"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "preserves %s recognized text in the original Group when the control unmounts",
+    async (backend) => {
+      api.workspace.mockImplementation(async (group: string) => ({
+        ok: true,
+        result: state(group, backend),
+      }));
+      api.status.mockImplementation(async (group: string) => ({
+        ok: true,
+        result: state(group, backend),
+      }));
+      await render("A");
+      await act(async () => recordButton().click());
+      await act(async () => {
+        if (backend === "browser_asr") {
+          Recognition.latest.onresult?.({
+            resultIndex: 0,
+            results: {
+              length: 2,
+              0: { isFinal: true, length: 1, 0: { transcript: "first" } },
+              1: { isFinal: false, length: 1, 0: { transcript: "second" } },
+            },
+          });
+        } else {
+          Socket.latest.onmessage?.({ data: JSON.stringify({ type: "final", text: "first" }) });
+          Socket.latest.onmessage?.({ data: JSON.stringify({ type: "partial", text: "second" }) });
+        }
+        useComposerStore.getState().switchGroup("A", "B");
+        useComposerStore.getState().setComposerText("Private B draft");
+      });
+      await render("B");
+      await act(async () => root.unmount());
+      rootMounted = false;
+
+      expect(useComposerStore.getState().drafts.A?.composerText).toBe(
+        "Unsent A draft first second",
+      );
+      expect(useComposerStore.getState().composerText).toBe("Private B draft");
+      expect(api.append).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "keeps %s speech once when its refinement submission is still pending at unmount",
+    async (backend) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, backend),
@@ -740,17 +794,166 @@ describe("Voice Secretary recording startup ownership", () => {
         "Unsent A draft spoken request",
       );
       expect(useComposerStore.getState().composerText).toBe("Private B draft");
-    }
+    },
+  );
+
+  it("keeps the original speech when an accepted refinement is still awaiting a result at unmount", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () => {
+      Recognition.latest.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 1,
+          0: { isFinal: true, length: 1, 0: { transcript: "spoken request" } },
+        },
+      });
+    });
+    await act(async () => recordButton().click());
+    expect(api.append).toHaveBeenCalledTimes(1);
+    expect(recordButton().disabled).toBe(false);
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft spoken request");
   });
 
-  it("keeps browser document speech when its segment request is ", async () => {
-    let firstIter = true;
-    for (const outcome of ["failed", "pending"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it("keeps browser Ask speech if submission is unconfirmed when the control unmounts", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.append.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="instruction"
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    await act(async () => {
+      Recognition.latest.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 1,
+          0: { isFinal: true, length: 1, 0: { transcript: "check the configuration" } },
+        },
+      });
+    });
+    await act(async () => recordButton().click());
+    expect(api.append).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft check the configuration");
+  });
+
+  it("preserves two separate recordings even when their words match at unmount", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    await render("A");
+    for (let run = 0; run < 2; run++) {
+      await act(async () => recordButton().click());
+      await act(async () => {
+        Recognition.latest.onresult?.({
+          resultIndex: 0,
+          results: { length: 1, 0: { isFinal: true, length: 1, 0: { transcript: "same words" } } },
+        });
+      });
+      if (run === 0) await act(async () => recordButton().click());
+    }
+    expect(api.append).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft same words same words");
+  });
+
+  it("keeps browser dictation punctuation at unmount as it does on a normal stop", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: false });
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () => {
+      Recognition.latest.onresult?.({
+        resultIndex: 0,
+        results: { length: 1, 0: { isFinal: true, length: 1, 0: { transcript: "." } } },
+      });
+    });
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft.");
+    expect(api.append).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsent browser document speech when the control unmounts", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "browser_asr"),
+    }));
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="document"
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    await act(async () => {
+      Recognition.latest.onresult?.({
+        resultIndex: 0,
+        results: {
+          length: 1,
+          0: { isFinal: true, length: 1, 0: { transcript: "document speech" } },
+        },
+      });
+    });
+    expect(api.append).not.toHaveBeenCalled();
+    expect(api.segment).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft document speech");
+    expect(api.append).not.toHaveBeenCalled();
+  });
+
+  it.each(["failed", "pending"])(
+    "keeps browser document speech when its segment request is %s",
+    async (outcome) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, "browser_asr"),
@@ -800,17 +1003,54 @@ describe("Voice Secretary recording startup ownership", () => {
       }
       expect(useComposerStore.getState().composerText).toBe("Unsent A draft document speech");
       expect(api.append).not.toHaveBeenCalled();
+    },
+  );
+
+  it("appends only new document speech at successive local ASR checkpoints", async () => {
+    const documentState = (group: string) => {
+      const result = state(group, "assistant_service_local_asr");
+      result.assistant!.config = {
+        ...result.assistant!.config,
+        auto_document_max_window_seconds: 10,
+      };
+      return result;
+    };
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: documentState(group),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: documentState(group),
+    }));
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="document"
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    for (const text of ["we will also", "so we can start", "now"]) {
+      await act(async () =>
+        Socket.latest.onmessage?.({ data: JSON.stringify({ type: "final", text }) }),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
     }
+    expect(api.segment.mock.calls.map(([, segment]) => segment.text)).toEqual([
+      "we will also",
+      "so we can start",
+      "now",
+    ]);
   });
 
-  it("serializes document checkpoints and continues without replay after a failure (first succeeds: )", async () => {
-    let firstIter = true;
-    for (const firstSucceeds of [true, false]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each([true, false])(
+    "serializes document checkpoints and continues without replay after a failure (first succeeds: %s)",
+    async (firstSucceeds) => {
       const documentState = (group: string) => {
         const result = state(group, "assistant_service_local_asr");
         result.assistant!.config = {
@@ -873,8 +1113,8 @@ describe("Voice Secretary recording startup ownership", () => {
         ]);
         expect(useComposerStore.getState().composerText).toBe("Unsent A draft first");
       }
-    }
-  });
+    },
+  );
 
   it("preserves an unconfirmed service document checkpoint when leaving the view", async () => {
     const documentState = (group: string) => {
@@ -928,6 +1168,43 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(useComposerStore.getState().drafts.A?.composerText).toBe("Unsent A draft first second");
   });
 
+  it("keeps distinct service segments even when they contain the same words", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: false });
+    const onPromptDraft = vi.fn();
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="prompt"
+          onPromptDraft={onPromptDraft}
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    await act(async () => {
+      for (const segment_id of ["one", "one", "two"]) {
+        Socket.latest.onmessage?.({
+          data: JSON.stringify({ type: "final", segment_id, text: "是" }),
+        });
+      }
+    });
+    await act(async () => recordButton().click());
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    expect(onPromptDraft).toHaveBeenCalledExactlyOnceWith("是是", { mode: "append" });
+    expect(api.append).not.toHaveBeenCalled();
+  });
+
   it("preserves service text after a connection error without sending it to an agent", async () => {
     api.workspace.mockImplementation(async (group: string) => ({
       ok: true,
@@ -947,6 +1224,128 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(useComposerStore.getState().composerText).toBe("Unsent A draft first second");
     expect(api.append).not.toHaveBeenCalled();
     expect(api.showError).toHaveBeenCalled();
+  });
+
+  it.each(["browser_asr", "assistant_service_local_asr"])(
+    "discards %s capture and recovers only the already recognized text by request",
+    async (backend) => {
+      enableNotices();
+      const ready = { ok: true, result: state("A", backend) };
+      api.workspace.mockResolvedValue(ready);
+      api.status.mockResolvedValue(ready);
+      await render("A");
+      expect(discardButton()).toBeNull();
+      await act(async () => recordButton().click());
+      const browser = backend === "browser_asr";
+      const recognition = browser ? Recognition.latest : null;
+      const socket = browser ? null : Socket.latest;
+      const browserResult = recognition?.onresult;
+      const browserEnd = recognition?.onend;
+      const result = (final: string, interim: string): BrowserSpeechRecognitionEvent => ({
+        resultIndex: 0,
+        results: {
+          length: 2,
+          0: { isFinal: true, length: 1, 0: { transcript: final } },
+          1: { isFinal: false, length: 1, 0: { transcript: interim } },
+        },
+      });
+      await act(async () => {
+        browserResult?.(result("first", "second"));
+        socket?.onmessage?.({ data: JSON.stringify({ type: "final", text: "first" }) });
+        socket?.onmessage?.({ data: JSON.stringify({ type: "partial", text: "second" }) });
+      });
+      expect(discardButton()).not.toBeNull();
+      await act(async () => discardButton()!.click());
+      expect(discardButton()).toBeNull();
+      expect(document.activeElement).toBe(recordButton());
+      expect(useComposerStore.getState().composerText).toBe("Unsent A draft");
+      expect(usePendingPageWork.getState().owners.size).toBe(0);
+      expect(trackStop).toHaveBeenCalledTimes(1);
+      expect(api.lease).toHaveBeenCalledWith("A", expect.objectContaining({ action: "release" }));
+      if (recognition) expect(recognition.abort).toHaveBeenCalledTimes(1);
+      if (socket) {
+        expect(socket.readyState).toBe(3);
+        expect(socket.send.mock.calls.map(([data]) => JSON.parse(data as string).type)).toEqual([
+          "start",
+        ]);
+      }
+
+      await act(async () => {
+        browserResult?.(result("late text", ""));
+        browserEnd?.();
+        socket?.onmessage?.({ data: JSON.stringify({ type: "final", text: "late text" }) });
+        socket?.onmessage?.({ data: JSON.stringify({ type: "closed" }) });
+        socket?.onclose?.({ code: 1000, reason: "cleanup" });
+        useComposerStore.getState().setComposerText("A later edit");
+      });
+      expect(useComposerStore.getState().composerText).toBe("A later edit");
+      const notice = useUIStore.getState().notice;
+      expect(notice).toMatchObject({
+        composerGroupId: "A",
+        actionLabel: "voiceSecretaryRecoverDiscardedText",
+        durationMs: 8000,
+      });
+      await act(async () => {
+        notice!.onAction!();
+        notice!.onAction!();
+      });
+      expect(useComposerStore.getState().composerText).toBe("A later edit first second");
+      expect(api.append).not.toHaveBeenCalled();
+      expect(api.segment).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets normal Stop win over a stale Discard button", async () => {
+    enableNotices();
+    const ready = { ok: true, result: state("A", "assistant_service_local_asr") };
+    api.workspace.mockResolvedValue(ready);
+    api.status.mockResolvedValue(ready);
+    await render("A");
+    await act(async () => recordButton().click());
+    const discard = discardButton()!;
+    await act(async () => {
+      Socket.latest.onmessage?.({ data: JSON.stringify({ type: "final", text: "keep this" }) });
+      recordButton().click();
+      discard.click();
+    });
+    expect(discardButton()).toBeNull();
+    expect(useUIStore.getState().notice?.message).not.toBe("voiceSecretaryRecordingDiscarded");
+    expect(Socket.latest.send.mock.calls.map(([data]) => JSON.parse(data as string).type)).toEqual([
+      "start",
+      "stop",
+    ]);
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    expect(api.append).toHaveBeenCalledExactlyOnceWith(
+      "A",
+      expect.objectContaining({ kind: "prompt_refine", voiceTranscript: "keep this" }),
+    );
+  });
+
+  it("keeps an earlier pending refinement when a later recording is discarded", async () => {
+    enableNotices();
+    const ready = { ok: true, result: state("A", "assistant_service_local_asr") };
+    api.workspace.mockResolvedValue(ready);
+    api.status.mockResolvedValue(ready);
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () =>
+      Socket.latest.onmessage?.({
+        data: JSON.stringify({ type: "final", text: "earlier speech" }),
+      }),
+    );
+    await act(async () => recordButton().click());
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    expect(api.append).toHaveBeenCalledTimes(1);
+    await act(async () => recordButton().click());
+    await act(async () => discardButton()!.click());
+    expect(useUIStore.getState().notice).toMatchObject({
+      message: "voiceSecretaryRecordingDiscarded",
+    });
+    expect(useUIStore.getState().notice?.onAction).toBeUndefined();
+    await act(async () => root.unmount());
+    rootMounted = false;
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft earlier speech");
+    expect(api.append).toHaveBeenCalledTimes(1);
   });
 
   it("keeps live text for review when the final service transcription fails", async () => {
@@ -1025,6 +1424,74 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(api.showError).not.toHaveBeenCalled();
     expect(api.showNotice).toHaveBeenCalledWith({ message: "No text was recognized." });
     expect(useComposerStore.getState().composerText).toBe("Unsent A draft");
+  });
+
+  it("keeps a short service transcript for review instead of silently dropping or sending it", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () => {
+      Socket.latest.onmessage?.({ data: JSON.stringify({ type: "final", text: "yes" }) });
+    });
+    await act(async () => recordButton().click());
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    expect(useComposerStore.getState().composerText).toBe("Unsent A draft yes");
+    expect(api.append).not.toHaveBeenCalled();
+  });
+
+  it("stops the microphone immediately and sends buffered audio after a connecting socket opens", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    useUIStore.getState().setChatVoicePreferences("A", { voicePromptAutoRefine: false });
+    Socket.initialReadyState = Socket.CONNECTING;
+    const onPromptDraft = vi.fn();
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="prompt"
+          onPromptDraft={onPromptDraft}
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    const socket = Socket.latest;
+    await act(async () => WorkletNodeFixture.latest.emitSamples(new Float32Array(4096).fill(0.25)));
+    await act(async () => recordButton().click());
+    expect(trackStop).toHaveBeenCalled();
+    expect(socket.send).not.toHaveBeenCalled();
+    expect(recordButton().disabled).toBe(true);
+    await act(async () => {
+      socket.readyState = Socket.OPEN;
+      socket.onopen?.();
+    });
+    const sent = socket.send.mock.calls.map(([data]) => data);
+    expect(JSON.parse(sent[0] as string).type).toBe("start");
+    expect(sent[1]).toBeInstanceOf(Uint8Array);
+    expect((sent[1] as Uint8Array).byteLength).toBeGreaterThan(0);
+    expect(JSON.parse(sent[2] as string).type).toBe("stop");
+    await act(async () => {
+      socket.onmessage?.({ data: JSON.stringify({ type: "final", text: "saved" }) });
+      socket.onmessage?.({ data: JSON.stringify({ type: "closed" }) });
+    });
+    expect(onPromptDraft).toHaveBeenCalledExactlyOnceWith("saved", { mode: "append" });
+    expect(api.showError).not.toHaveBeenCalled();
   });
 
   it("waits for the worklet flush before sending stop when the socket opens in the meantime", async () => {
@@ -1426,6 +1893,109 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(useComposerStore.getState().composerText).toBe("Unsent A draft my idea");
   });
 
+  it.each([false, true])(
+    "offers Undo from the local write before acknowledgement (subsequent edit: %s)",
+    async (edited) => {
+      enableNotices();
+      const ready = state("A", "assistant_service_local_asr");
+      api.workspace.mockResolvedValue({ ok: true, result: ready });
+      api.status.mockImplementation(
+        async (_group: string, opts?: { promptRequestId?: string }) => ({
+          ok: true,
+          result: {
+            ...ready,
+            prompt_draft: opts?.promptRequestId
+              ? {
+                  request_id: opts.promptRequestId,
+                  status: "pending",
+                  draft_text: "polished speech",
+                }
+              : undefined,
+          },
+        }),
+      );
+      let finishAck!: (value: unknown) => void;
+      api.acknowledge.mockImplementationOnce(() => new Promise((resolve) => (finishAck = resolve)));
+      await render("A");
+      await act(async () => recordButton().click());
+      await act(async () =>
+        Socket.latest.onmessage?.({
+          data: JSON.stringify({ type: "final", text: "original speech" }),
+        }),
+      );
+      await act(async () => recordButton().click());
+      await act(async () =>
+        Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      expect(api.acknowledge).toHaveBeenCalledTimes(1);
+      expect(useComposerStore.getState().composerText).toBe("Unsent A draft polished speech");
+      const undo = useUIStore.getState().notice;
+      expect(undo).toMatchObject({
+        composerGroupId: "A",
+        actionLabel: "voiceSecretaryUndoPolish",
+        durationMs: 20_000,
+      });
+      await act(async () => {
+        if (edited) useComposerStore.getState().setComposerText("A newer edit");
+        undo!.onAction!();
+      });
+      expect(useComposerStore.getState().composerText).toBe(
+        edited ? "A newer edit" : "Unsent A draft original speech",
+      );
+      expect(useUIStore.getState().notice?.message).toBe(
+        edited ? "voiceSecretaryPolishOriginalCopied" : "voiceSecretaryPolishUndone",
+      );
+      if (edited) expect(api.clipboard).toHaveBeenCalledExactlyOnceWith("original speech");
+      else expect(api.clipboard).not.toHaveBeenCalled();
+      await act(async () => finishAck({ ok: false, error: { message: "Acknowledgement failed" } }));
+      expect(api.showError).toHaveBeenCalledWith("voiceSecretaryPromptDraftAckFailed");
+      expect(useUIStore.getState().notice?.actionLabel).toBeUndefined();
+    },
+  );
+
+  it("restores typed prompt whitespace exactly and expires the next Undo on a Group switch", async () => {
+    enableNotices();
+    const original = "  typed prompt\n\n";
+    useComposerStore.getState().setComposerText(original);
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string, opts?: { promptRequestId?: string }) => ({
+      ok: true,
+      result: {
+        ...state(group, "assistant_service_local_asr"),
+        prompt_draft: opts?.promptRequestId
+          ? {
+              request_id: opts.promptRequestId,
+              status: "pending",
+              operation: "replace_with_refined_prompt",
+              draft_text: "polished typed prompt",
+            }
+          : undefined,
+      },
+    }));
+    await render("A");
+    const optimize = () => host.querySelector<HTMLButtonElement>("[data-voice-optimize]")!;
+    await act(async () => optimize().click());
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(useComposerStore.getState().composerText).toBe("polished typed prompt");
+    await act(async () => useUIStore.getState().notice!.onAction!());
+    expect(useComposerStore.getState().composerText).toBe(original);
+
+    await act(async () => optimize().click());
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const stale = useUIStore.getState().notice!.onAction!;
+    await act(async () => useComposerStore.getState().switchGroup("A", "B"));
+    await render("B");
+    expect(useUIStore.getState().notice).toBeNull();
+    await act(async () => stale());
+    expect(useComposerStore.getState().drafts.A?.composerText).toBe("polished typed prompt");
+    expect(useComposerStore.getState().composerText).toBe("");
+    expect(api.clipboard).not.toHaveBeenCalled();
+  });
+
   it("keeps the original dictated text when the user cancels a pending refinement", async () => {
     api.workspace.mockImplementation(async (group: string) => ({
       ok: true,
@@ -1620,14 +2190,9 @@ describe("Voice Secretary recording startup ownership", () => {
     expect(api.append).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the user stop waiting for a non-document final with text ", async () => {
-    let firstIter = true;
-    for (const recognized of ["", "recognized words"]) {
-      if (!firstIter) {
-        await teardownCase();
-        await setupCase();
-      }
-      firstIter = false;
+  it.each(["", "recognized words"])(
+    "lets the user stop waiting for a non-document final with text %j",
+    async (recognized) => {
       api.workspace.mockImplementation(async (group: string) => ({
         ok: true,
         result: state(group, "assistant_service_local_asr"),
@@ -1658,7 +2223,68 @@ describe("Voice Secretary recording startup ownership", () => {
       expect(recordButton().disabled).toBe(false);
       await act(async () => socket.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
       expect(api.append).not.toHaveBeenCalled();
-    }
+    },
+  );
+
+  it("does not offer to discard a document recording while waiting for its final result", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    await act(async () =>
+      root.render(
+        <VoiceSecretaryComposerControl
+          selectedGroupId="A"
+          isDark={false}
+          busy=""
+          variant="assistantRow"
+          captureMode="document"
+        />,
+      ),
+    );
+    await act(async () => recordButton().click());
+    expect(discardButton()).toBeNull();
+    await act(async () => recordButton().click());
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(recordButton().disabled).toBe(true);
+    expect(host.querySelector("[data-voice-stop-waiting]")).toBeNull();
+  });
+
+  it("does not write a late failed request into a different page after unmount", async () => {
+    api.workspace.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    api.status.mockImplementation(async (group: string) => ({
+      ok: true,
+      result: state(group, "assistant_service_local_asr"),
+    }));
+    let rejectRequest!: (value: unknown) => void;
+    api.append.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          rejectRequest = resolve;
+        }),
+    );
+    await render("A");
+    await act(async () => recordButton().click());
+    await act(async () =>
+      Socket.latest.onmessage?.({ data: JSON.stringify({ type: "final", text: "private A" }) }),
+    );
+    await act(async () => recordButton().click());
+    await act(async () => Socket.latest.onmessage?.({ data: JSON.stringify({ type: "closed" }) }));
+    await act(async () => root.unmount());
+    rootMounted = false;
+    await act(async () => {
+      useComposerStore.getState().switchGroup("A", "B");
+      useComposerStore.getState().setComposerText("Private B draft");
+    });
+    await act(async () => rejectRequest({ ok: false, error: { message: "network" } }));
+    expect(useComposerStore.getState().composerText).toBe("Private B draft");
   });
 
   it("joins fixed ASR segment boundaries while preserving a newline inside a segment", async () => {

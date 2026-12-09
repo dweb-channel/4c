@@ -16,6 +16,7 @@ import { CHET_PRINCIPAL, isChetAnswer } from "../utils/chetIdentity";
 import { unobservableGroupRuntime } from "../utils/groupStatus";
 import { isRuntimeUnobservable } from "../utils/terminalWorkingState";
 import { preferLaterTerminalReport } from "../utils/terminalProgramStatus";
+import { newerWebModelDeliveryStatus } from "../utils/webModelDeliveryStatus";
 import type {
   Actor,
   ChatMessageData,
@@ -514,6 +515,33 @@ function mergeTerminalReports(
   });
 }
 
+// The daemon publishes a member's delivery state only when it changes. A list read that was
+// in flight when actor.activity changed it may carry the earlier value; keep the newer one.
+function mergeWebModelDeliveryAttention(
+  nextActors: Actor[],
+  previousActors: Actor[],
+  actorsAtReadStart: Actor[],
+): Actor[] {
+  const byId = new Map(previousActors.map((actor) => [actor.id, actor]));
+  const atReadStart = new Map(actorsAtReadStart.map((actor) => [actor.id, actor]));
+  return nextActors.map((actor) => {
+    const previous = byId.get(actor.id);
+    const started = atReadStart.get(actor.id);
+    if (
+      !previous ||
+      !started ||
+      previous.created_at !== actor.created_at ||
+      previous.generation !== actor.generation
+    )
+      return actor;
+    const current = previous.web_model_delivery_attention ?? null;
+    if (current === (started.web_model_delivery_attention ?? null)) return actor;
+    return (actor.web_model_delivery_attention ?? null) === current
+      ? actor
+      : { ...actor, web_model_delivery_attention: current };
+  });
+}
+
 export function reuseEqualActors(
   nextActors: Actor[],
   previousActors: Actor[],
@@ -523,9 +551,12 @@ export function reuseEqualActors(
   const reportsPresent =
     nextActors.some((actor) => actor.terminal_program_status) ||
     (actorsAtReadStart && previousActors.some((actor) => actor.terminal_program_status));
-  const merged = reportsPresent
+  const withReports = reportsPresent
     ? mergeTerminalReports(nextActors, previousActors, actorsAtReadStart)
     : nextActors;
+  const merged = actorsAtReadStart
+    ? mergeWebModelDeliveryAttention(withReports, previousActors, actorsAtReadStart)
+    : withReports;
   if (merged.length !== previousActors.length) return merged;
   for (let index = 0; index < merged.length; index += 1) {
     if (!actorShallowEqual(merged[index], previousActors[index])) return merged;
@@ -1056,8 +1087,10 @@ export function mergeLedgerEventStatuses(
         patch.connect_cancellation,
         event._connect_cancellation,
       ),
-      _web_model_delivery_status:
-        patch.web_model_delivery_status ?? event._web_model_delivery_status,
+      _web_model_delivery_status: newerWebModelDeliveryStatus(
+        patch.web_model_delivery_status,
+        event._web_model_delivery_status,
+      ),
     };
   });
   return changed ? next : events;

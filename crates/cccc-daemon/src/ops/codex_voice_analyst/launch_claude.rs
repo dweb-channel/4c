@@ -12,16 +12,31 @@ impl AnalystSession {
         mut environment: BTreeMap<String, String>,
         requested_session_id: Option<String>,
         purpose: SessionPurpose,
-        actor: Option<(&str, &str)>,
+        actor: Option<ManagedActorLaunch<'_>>,
     ) -> io::Result<Self> {
+        let preferred = super::launch_command::preferred_dedicated_executable(
+            actor,
+            ActorRuntime::Claude,
+            &command,
+            &environment,
+        );
+        let actor = actor.map(|actor| actor.ids);
         let generation = uuid::Uuid::new_v4().simple().to_string();
-        let cccc =
-            super::super::codex_mcp::configure_actor_cli(&mut environment).ok_or_else(|| {
+        let cccc = super::super::codex_mcp::configure_actor_cli(home, &mut environment)?
+            .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
                     "CCCC executable is unavailable for Claude MCP binding",
                 )
             })?;
+        let preferred = preferred.or_else(|| {
+            super::launch_command::fallback_dedicated_executable(
+                ActorRuntime::Claude,
+                &command,
+                &environment,
+                &cccc,
+            )
+        });
         environment.insert(
             "CCCC_HOME".into(),
             home.root().to_string_lossy().into_owned(),
@@ -114,6 +129,7 @@ impl AnalystSession {
                 purpose,
                 mcp_server,
                 &inherited,
+                preferred.as_deref(),
             )
         } else {
             claude::prepare(
@@ -124,6 +140,7 @@ impl AnalystSession {
                 &settings_key,
                 purpose,
                 mcp_server,
+                preferred.as_deref(),
             )
         };
         let result = match prepared {

@@ -32,6 +32,7 @@ pub(in crate::ops::codex_voice_analyst) fn prepare(
     settings_owner: &str,
     purpose: SessionPurpose,
     mcp_server: Value,
+    preferred: Option<&Path>,
 ) -> io::Result<PreparedClaude> {
     prepare_with_host(
         home,
@@ -42,6 +43,7 @@ pub(in crate::ops::codex_voice_analyst) fn prepare(
         purpose,
         mcp_server,
         &cccc_runtime::unicode_environment().collect(),
+        preferred,
     )
 }
 
@@ -55,6 +57,7 @@ pub(in crate::ops::codex_voice_analyst) fn prepare_with_host(
     purpose: SessionPurpose,
     mcp_server: Value,
     inherited: &BTreeMap<String, String>,
+    preferred: Option<&Path>,
 ) -> io::Result<PreparedClaude> {
     let default_command = ["claude".to_owned()];
     let configured = if configured.is_empty() {
@@ -64,8 +67,11 @@ pub(in crate::ops::codex_voice_analyst) fn prepare_with_host(
     };
     let mut command_environment = inherited.clone();
     command_environment.extend(environment.clone());
-    let executable =
-        launch_command::resolve_runtime_executable(&configured[0], &command_environment)?;
+    let executable = launch_command::resolve_runtime_executable(
+        &configured[0],
+        &command_environment,
+        preferred,
+    )?;
     let filename = executable
         .file_name()
         .and_then(|value| value.to_str())
@@ -725,6 +731,7 @@ mod tests {
             "actor:g1:claude-1",
             SessionPurpose::Actor,
             json!({}),
+            None,
         )
         .expect("first settings");
         let second = prepare(
@@ -735,6 +742,7 @@ mod tests {
             "actor:g1:claude-1",
             SessionPurpose::Actor,
             json!({}),
+            None,
         )
         .expect("second settings");
         assert_eq!(first.settings_path, second.settings_path);
@@ -776,6 +784,7 @@ mod tests {
                 "actor:g1:claude-1",
                 SessionPurpose::Actor,
                 json!({}),
+                None,
             )
             .expect("managed settings");
             let written: Value = serde_json::from_str(

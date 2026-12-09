@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { useUIStore } from "../../stores/useUIStore";
 import { AppFeedback } from "./AppFeedback";
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) =>
+      options ? `${key} ${JSON.stringify(options)}` : key,
+  }),
+}));
 
 // formatDaemonError's text for the daemon's `antigravity_login_required` error.
 const ACP =
@@ -50,16 +55,20 @@ describe("an error that names a command to run", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     useUIStore.getState().dismissError();
+    useUIStore.getState().dismissNotice();
   });
 
   it("says what to do, shows the command on its own, and copies exactly that command", async () => {
     await render(ACP);
 
     expect(alert().querySelector("[data-command-error]")?.getAttribute("data-command-error")).toBe(
-      "antigravity_acp_login",
+      "antigravity_login_required",
     );
-    expect(alert().textContent).toContain("commandError.antigravityAcpLogin");
+    expect(alert().textContent).toContain('commandError.runtimeLogin {"runtime":"Antigravity"}');
     expect(alert().querySelector("code")?.textContent).toBe(COMMAND);
+    // Each word is its own inline block, so `--login` never wraps as `-` and `-login`.
+    const words = [...alert().querySelectorAll("code > span.inline-block")];
+    expect(words.map((word) => word.textContent)).toEqual(COMMAND.split(" "));
 
     await act(async () => copyKey().click());
 
@@ -111,5 +120,29 @@ describe("an error that names a command to run", () => {
     useUIStore.getState().showError(ACP);
     vi.advanceTimersByTime(60_000);
     expect(useUIStore.getState().errorMsg).toBe(ACP);
+  });
+
+  it("keeps the confirmation that a notice action publishes", async () => {
+    const { showNotice, dismissNotice } = useUIStore.getState();
+    const confirmation = { message: "Undo complete" };
+    const notice = {
+      message: "Polished",
+      actionLabel: "Undo",
+      onAction: () => showNotice(confirmation),
+    };
+    showNotice(notice);
+    await act(async () =>
+      root.render(
+        <AppFeedback
+          webReadOnly={false}
+          errorMsg=""
+          notice={notice}
+          dismissError={vi.fn()}
+          dismissNotice={dismissNotice}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
+    expect(useUIStore.getState().notice).toBe(confirmation);
   });
 });

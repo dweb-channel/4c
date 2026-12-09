@@ -95,7 +95,13 @@ fn prepare_with_executable(
                     "runtime MCP setup lock is poisoned",
                 )
             })?;
-            ensure_persistent(runtime, cwd, env, executable)
+            ensure_persistent(
+                runtime,
+                launch_command.first().map(String::as_str),
+                cwd,
+                env,
+                executable,
+            )
         }
     }
 }
@@ -120,6 +126,7 @@ fn ensure_antigravity(
             cwd,
             env,
             SETUP_TIMEOUT,
+            executable,
         )
         .map_err(|error| io::Error::other(error.message))
     })
@@ -139,7 +146,7 @@ fn is_direct_cli_for(program: &str, expected: &str, windows: bool) -> bool {
     basename.eq_ignore_ascii_case(expected)
         || basename.rsplit_once('.').is_some_and(|(stem, extension)| {
             stem.eq_ignore_ascii_case(expected)
-                && ["exe", "cmd", "bat"]
+                && ["com", "exe", "cmd", "bat"]
                     .iter()
                     .any(|shim| extension.eq_ignore_ascii_case(shim))
         })
@@ -193,12 +200,6 @@ fn inject_pty_arguments_with(
                 return Err(OpError::invalid(
                     "The Qoder command selects ACP. Choose ACP mode or use a native terminal command.",
                 ));
-            }
-            if command[0] == "qoder"
-                && let Some(path) =
-                    cccc_runtime::qoder_executable(env.get("PATH").map(String::as_str))
-            {
-                command[0] = path.to_string_lossy().into_owned();
             }
             inject_qoder_mcp(command, env, &executable()?);
         }
@@ -316,6 +317,7 @@ fn inject_antigravity_settings(command: &mut Vec<String>) {
 
 fn ensure_persistent(
     runtime: ActorRuntime,
+    launch_program: Option<&str>,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     executable: &Path,
@@ -326,7 +328,7 @@ fn ensure_persistent(
             .map_err(|error| OpError::new("runtime_mcp_setup_failed", error.to_string()));
     }
     let expected = cccc_core::runtime_mcp::expected_command(executable);
-    let report = inspect(runtime, cwd, env, &expected)?;
+    let report = inspect(runtime, launch_program, cwd, env, &expected, executable)?;
     if report.state == State::Ready {
         return Ok(());
     }
@@ -345,8 +347,9 @@ fn ensure_persistent(
         ));
     }
     if report.state == State::Stale
-        && let Some(command) = cccc_core::runtime_mcp::remove_command(runtime)
+        && let Some(mut command) = cccc_core::runtime_mcp::remove_command(runtime)
     {
+        command[0] = setup_program(&command[0], launch_program).to_owned();
         run_checked(
             runtime,
             "remove stale CCCC MCP entry",
@@ -354,17 +357,20 @@ fn ensure_persistent(
             cwd,
             env,
             SETUP_TIMEOUT,
+            executable,
         )?;
     }
-    let command = cccc_core::runtime_mcp::add_command(runtime, executable).ok_or_else(|| {
-        OpError::new(
-            "runtime_mcp_setup_unsupported",
-            format!(
-                "{} does not expose an automatic MCP setup command",
-                cccc_core::runtime_mcp::name(runtime)
-            ),
-        )
-    })?;
+    let mut command =
+        cccc_core::runtime_mcp::add_command(runtime, executable).ok_or_else(|| {
+            OpError::new(
+                "runtime_mcp_setup_unsupported",
+                format!(
+                    "{} does not expose an automatic MCP setup command",
+                    cccc_core::runtime_mcp::name(runtime)
+                ),
+            )
+        })?;
+    command[0] = setup_program(&command[0], launch_program).to_owned();
     run_checked(
         runtime,
         "add CCCC MCP entry",
@@ -372,8 +378,9 @@ fn ensure_persistent(
         cwd,
         env,
         SETUP_TIMEOUT,
+        executable,
     )?;
-    let verified = inspect(runtime, cwd, env, &expected)?;
+    let verified = inspect(runtime, launch_program, cwd, env, &expected, executable)?;
     if verified.state != State::Ready {
         return Err(OpError::new(
             "runtime_mcp_verification_failed",
@@ -387,28 +394,52 @@ fn ensure_persistent(
     Ok(())
 }
 
+// A direct launch and its registration use the same installation. A custom
+// wrapper remains separate from the provider's MCP configuration command.
+fn setup_program<'a>(native: &'a str, launch_program: Option<&'a str>) -> &'a str {
+    launch_program
+        .filter(|program| is_direct_cli_for(program, native, cfg!(windows)))
+        .unwrap_or(native)
+}
+
 fn inspect(
     runtime: ActorRuntime,
+    launch_program: Option<&str>,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     expected: &[String],
+    executable: &Path,
 ) -> Result<Report, OpError> {
     match runtime {
-        ActorRuntime::Devin => inspect_devin(cwd, env, expected),
+        ActorRuntime::Devin => inspect_devin(
+            setup_program("devin", launch_program),
+            cwd,
+            env,
+            expected,
+            executable,
+        ),
         _ => Ok(state::json_state(runtime, cwd, env, expected)),
     }
 }
 
 fn inspect_devin(
+    program: &str,
     cwd: &Path,
     env: &BTreeMap<String, String>,
     expected: &[String],
+    executable: &Path,
 ) -> Result<Report, OpError> {
-    let inspected = inspect_devin_cli(&["devin", "mcp", "get", "cccc"], cwd, env, expected)?;
+    let inspected = inspect_devin_cli(
+        &[program, "mcp", "get", "cccc"],
+        cwd,
+        env,
+        expected,
+        executable,
+    )?;
     if inspected.state == State::Ready {
         return Ok(inspected);
     }
-    let listed = inspect_devin_cli(&["devin", "mcp", "list"], cwd, env, expected)?;
+    let listed = inspect_devin_cli(&[program, "mcp", "list"], cwd, env, expected, executable)?;
     if listed.state == State::Ready {
         Ok(listed)
     } else {
@@ -421,13 +452,14 @@ fn inspect_devin_cli(
     cwd: &Path,
     env: &BTreeMap<String, String>,
     expected: &[String],
+    executable: &Path,
 ) -> Result<Report, OpError> {
     let command = command
         .iter()
         .map(|part| (*part).to_owned())
         .collect::<Vec<_>>();
     let runtime = ActorRuntime::Devin;
-    match process::run(&command, cwd, env, CHECK_TIMEOUT) {
+    match process::run(&command, cwd, env, CHECK_TIMEOUT, executable) {
         Ok(output) if output.code == 0 => Ok(state::devin_cli_state(&output.stdout, expected)),
         Ok(_) => Ok(Report::new(State::Missing)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Err(OpError::new(
@@ -454,8 +486,9 @@ fn run_checked(
     cwd: &Path,
     env: &BTreeMap<String, String>,
     timeout: Duration,
+    executable: &Path,
 ) -> Result<(), OpError> {
-    let output = process::run(command, cwd, env, timeout).map_err(|error| {
+    let output = process::run(command, cwd, env, timeout, executable).map_err(|error| {
         OpError::new(
             "runtime_mcp_setup_failed",
             format!(
@@ -677,6 +710,8 @@ path.write_text(json.dumps({'mcpServers':{'cccc':{'command':'cccc','args':['mcp'
             .expect("wrapper needs no native options");
         assert_eq!(command, saved);
         assert!(is_direct_cli_for(r"C:\bin\COPILOT.CMD", "copilot", true));
+        assert!(is_direct_cli_for(r"C:\bin\COPILOT.COM", "copilot", true));
+        assert!(is_direct_cli_for(r"C:\bin\QODERCLI.COM", "qodercli", true));
     }
 
     #[test]
@@ -721,6 +756,14 @@ path.write_text(json.dumps({'mcpServers':{'cccc':{'command':'cccc','args':['mcp'
             directory.path().to_string_lossy().into_owned(),
         )]);
         let mut command = cccc_runtime::default_command(ActorRuntime::Qoder);
+        let selected = cccc_runtime::resolve_launch_executable(
+            ActorRuntime::Qoder,
+            &command[0],
+            &env,
+            directory.path(),
+        )
+        .expect("resolve alternate Qoder command");
+        command[0] = selected.to_string_lossy().into_owned();
         inject_pty_arguments_with(ActorRuntime::Qoder, &mut command, &mut env, || {
             Ok(PathBuf::from("/fixture/cccc"))
         })
@@ -818,8 +861,14 @@ path.write_text(json.dumps(document))
         )
         .expect("old entry");
 
-        ensure_persistent(ActorRuntime::Auggie, &cwd, &env, Path::new("/opt/cccc"))
-            .expect("old entry replaced");
+        ensure_persistent(
+            ActorRuntime::Auggie,
+            None,
+            &cwd,
+            &env,
+            Path::new("/opt/cccc"),
+        )
+        .expect("old entry replaced");
         let document: serde_json::Value = cccc_core::fs::read_json(&settings).expect("settings");
         assert_eq!(
             document["mcpServers"]["cccc"],
@@ -830,14 +879,26 @@ path.write_text(json.dumps(document))
         assert_eq!(calls.lines().count(), 2, "{calls}");
         assert!(calls.starts_with(r#"["mcp", "remove", "cccc"]"#), "{calls}");
 
-        ensure_persistent(ActorRuntime::Auggie, &cwd, &env, Path::new("/opt/cccc"))
-            .expect("ready entry needs no command");
+        ensure_persistent(
+            ActorRuntime::Auggie,
+            None,
+            &cwd,
+            &env,
+            Path::new("/opt/cccc"),
+        )
+        .expect("ready entry needs no command");
         let project = cwd.join(".augment/settings.json");
         std::fs::create_dir_all(project.parent().expect("parent")).expect("directory");
         let project_document = serde_json::json!({"mcpServers":{"cccc":old}});
         cccc_core::fs::write_json(&project, &project_document).expect("project entry");
-        let error = ensure_persistent(ActorRuntime::Auggie, &cwd, &env, Path::new("/opt/cccc"))
-            .expect_err("a stale project entry would replace the user entry");
+        let error = ensure_persistent(
+            ActorRuntime::Auggie,
+            None,
+            &cwd,
+            &env,
+            Path::new("/opt/cccc"),
+        )
+        .expect_err("a stale project entry would replace the user entry");
         assert_eq!(error.code, "runtime_mcp_scope_conflict");
         let project_after: serde_json::Value =
             cccc_core::fs::read_json(&project).expect("project file");

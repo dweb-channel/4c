@@ -548,6 +548,7 @@ cccc_automation(action=run_now, rule_id=..., expected_version=...)
 - **Messages** and **Terminals** views in the Group header (Terminals shows up to four agents per page with direct keyboard input and explicit single-writer control)
 - **All**, **Pinned**, **Attachments**, and **User-related** message tabs
 - **Chet** global assistant dock below the Group list (with optional Voice and experimental Unattended mode)
+- **CCCC host** readings at the bottom of the sidebar for private Web administrators: available memory, CPU use and available space on the CCCC data directory's file system, with details one click away and rows chosen under **More appearance settings**
 - Mobile responsive layout with touch-friendly menus
 
 ### Main Features
@@ -563,6 +564,7 @@ cccc_automation(action=run_now, rule_id=..., expected_version=...)
 ### Theme System
 
 - Light / Dark / Auto (follows the system setting)
+- Colors per theme: Default, Light gray or Blue gray in light; Default, Dark gray or Blue gray in dark
 - Body font (Sans, Mono, Pixel), message area width, motion, and text size controls
 - Terminal colors adapt automatically
 
@@ -644,9 +646,10 @@ Without `--runtime`, `cccc setup` writes nothing and prints how CCCC-managed mem
 
 `web_model` does not use `cccc setup`; create a `ChatGPT Web Model` Actor from the CCCC Web group, then use Web Settings to sign in to ChatGPT, copy its remote MCP URL, and bind one specific ChatGPT conversation for that Actor. For Grok, select `Grok Bot Web Model`, configure the shared Grok connector and save each Actor’s Bot URL; see [Grok Bot setup](/guide/grok-web-model-runtime).
 
-### Runtime Detection
+### Environment and Runtime Checks
 
 ```bash
 cccc doctor        # Environment check + runtime detection
 cccc runtime list  # List available runtimes (JSON)
+cccc host-status   # Memory, CPU and disk as this process sees them, no daemon needed
 ```

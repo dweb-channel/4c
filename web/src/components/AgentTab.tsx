@@ -54,6 +54,7 @@ import { ScrollFade } from "./ScrollFade";
 import { Button } from "./ui/button";
 import { getRuntimeIndicatorState } from "../utils/statusIndicators";
 import { UNOBSERVABLE_WORKING_STATE } from "../utils/terminalWorkingState";
+import { webModelDeliveryAttention } from "../utils/webModelDeliveryStatus";
 import {
   getTerminalProgramReport,
   terminalProgramStatusLabelKey,
@@ -445,6 +446,8 @@ export function AgentTab({
               ? "settings:dotsActor.unavailable"
               : "common:loading",
       );
+    const deliveryAttention = webModelDeliveryAttention(actor, Boolean(isRunning));
+    if (deliveryAttention) return t(`chat:webModelDelivery.activity.${deliveryAttention}`);
     if (isWebModel) return t(actor.enabled ? "webAccessEnabled" : "webAccessPaused");
     if (workingState === UNOBSERVABLE_WORKING_STATE) return t("statusUnknown");
     if (!isRunning) return t("stopped");

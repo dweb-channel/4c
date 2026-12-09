@@ -1,7 +1,8 @@
 mod windows;
 
+use cccc_contracts::ActorRuntime;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub fn resolve_executable_in_path(command: &str, path_override: Option<&str>) -> Option<PathBuf> {
     resolve_executable(
@@ -9,6 +10,7 @@ pub fn resolve_executable_in_path(command: &str, path_override: Option<&str>) ->
         path_override,
         cfg!(windows),
         std::env::var("PATHEXT").ok().as_deref(),
+        None,
     )
 }
 
@@ -52,6 +54,66 @@ pub fn resolve_command_executable(
     resolve_command_executable_for(command, env, cfg!(windows))
 }
 
+/// Locate a program using the launch environment and the current directory.
+#[must_use]
+pub fn resolve_executable_in_environment(
+    program: &str,
+    env: &BTreeMap<String, String>,
+) -> Option<PathBuf> {
+    resolve_in_environment(program, env, cfg!(windows), None)
+}
+
+/// Locate the provider executable using the launch's PATH and working directory.
+/// A bare Qoder command also accepts the CLI's alternate installed name.
+#[must_use]
+pub fn resolve_launch_executable(
+    runtime: ActorRuntime,
+    program: &str,
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    resolve_program_name(runtime, program, |name| {
+        resolve_in_environment(name, env, cfg!(windows), Some(cwd))
+    })
+}
+
+/// Look for a bare launch command in one installation directory.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn resolve_launch_executable_in_directory(
+    runtime: ActorRuntime,
+    program: &str,
+    directory: &Path,
+) -> Option<PathBuf> {
+    if !directory.is_absolute()
+        || program.contains('/')
+        || !matches!(
+            Path::new(program).components().next(),
+            Some(Component::Normal(_))
+        )
+    {
+        return None;
+    }
+    resolve_program_name(runtime, program, |name| {
+        let path = directory.join(name);
+        is_executable_file_for(&path, false, None).then_some(path)
+    })
+}
+
+fn resolve_program_name(
+    runtime: ActorRuntime,
+    program: &str,
+    mut resolve: impl FnMut(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    resolve(program).or_else(|| {
+        if runtime == ActorRuntime::Qoder && program == "qoder" {
+            resolve("qodercli")
+        } else {
+            None
+        }
+    })
+}
+
 fn resolve_command_executable_for(
     command: &[String],
     env: &BTreeMap<String, String>,
@@ -61,14 +123,23 @@ fn resolve_command_executable_for(
         return Vec::new();
     };
     let mut resolved = command.to_vec();
+    if let Some(path) = resolve_in_environment(program, env, windows, None) {
+        resolved[0] = path.to_string_lossy().into_owned();
+    }
+    resolved
+}
+
+fn resolve_in_environment(
+    program: &str,
+    env: &BTreeMap<String, String>,
+    windows: bool,
+    cwd: Option<&Path>,
+) -> Option<PathBuf> {
     let path = environment_value(env, "PATH", windows);
     let pathext = environment_value(env, "PATHEXT", windows)
         .map(str::to_owned)
         .or_else(|| std::env::var("PATHEXT").ok());
-    if let Some(path) = resolve_executable(program, path, windows, pathext.as_deref()) {
-        resolved[0] = path.to_string_lossy().into_owned();
-    }
-    resolved
+    resolve_executable(program, path, windows, pathext.as_deref(), cwd)
 }
 
 fn environment_value<'a>(
@@ -93,24 +164,42 @@ fn resolve_executable(
     path_override: Option<&str>,
     windows: bool,
     pathext: Option<&str>,
+    cwd: Option<&Path>,
 ) -> Option<PathBuf> {
     if command.is_empty() {
         return None;
     }
-    let candidate = PathBuf::from(command);
-    if candidate.components().count() > 1 {
-        return windows::executable_candidates(&candidate, windows, pathext)
+    let find = |candidate: &Path| {
+        let path = match cwd {
+            Some(cwd) if candidate.is_relative() => cwd.join(candidate).components().collect(),
+            _ => candidate.to_path_buf(),
+        };
+        let found = windows::executable_candidates(&path, windows, pathext)
             .into_iter()
-            .find(|path| is_executable_file_for(path, windows, pathext));
+            .find(|path| is_executable_file_for(path, windows, pathext))?;
+        if cwd.is_some()
+            && candidate.is_relative()
+            && candidate
+                .components()
+                .any(|part| part == Component::ParentDir)
+            && let Some(directory) = found.parent()
+            && let Some(name) = found.file_name()
+            && let Ok(directory) = directory.canonicalize()
+        {
+            // Give a relative search entry the same spelling as its absolute
+            // directory, while preserving the executable's own name.
+            return Some(crate::compatible_path(&directory).join(name));
+        }
+        Some(found)
+    };
+    let candidate = Path::new(command);
+    if candidate.components().count() > 1 {
+        return find(candidate);
     }
     let path_value = path_override
         .map(std::ffi::OsString::from)
         .or_else(|| std::env::var_os("PATH"))?;
-    std::env::split_paths(&path_value).find_map(|directory| {
-        windows::executable_candidates(&directory.join(command), windows, pathext)
-            .into_iter()
-            .find(|path| is_executable_file_for(path, windows, pathext))
-    })
+    std::env::split_paths(&path_value).find_map(|directory| find(&directory.join(candidate)))
 }
 
 fn is_executable_file_for(path: &Path, windows: bool, pathext: Option<&str>) -> bool {

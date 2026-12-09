@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { GroupWorkArea, type RuntimeActorView } from "./GroupWorkArea";
+import type { Actor } from "../../types";
 import { terminalPageLayout } from "./groupWorkLayout";
 import { useUIStore } from "../../stores/useUIStore";
 import { setTerminalPaneLimit } from "../../stores/terminalPaneLimit";
@@ -48,6 +49,7 @@ function Fixture({
   covered = false,
   errorActorId = "",
   webActorId = "",
+  overrides = {} as Record<string, Partial<Actor>>,
 }) {
   const [active, setActive] = useState("chat");
   return (
@@ -60,7 +62,7 @@ function Fixture({
             ? { ...actor, effective_working_state: "error" }
             : actor.id === webActorId
               ? { ...actor, runtime: "web_model", runner: "headless" }
-              : actor,
+              : { ...actor, ...overrides[actor.id] },
         )}
       availableGroupIds={["g1", "g2"]}
       activeActorId={active === "chat" ? undefined : active}
@@ -88,6 +90,7 @@ async function render(
     covered?: boolean;
     errorActorId?: string;
     webActorId?: string;
+    overrides?: Record<string, Partial<Actor>>;
   } = {},
 ) {
   await act(async () => {

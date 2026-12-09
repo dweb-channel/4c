@@ -14,6 +14,7 @@ base64.workspace = true
 cccc-client = { package = "cccc-pair-client", version = "=0.4.66", path = "../cccc-client" }
 cccc-contracts = { package = "cccc-pair-contracts", version = "=0.4.66", path = "../cccc-contracts" }
 cccc-core = { package = "cccc-pair-core", version = "=0.4.66", path = "../cccc-core" }
+cccc-host-stats = { path = "../cccc-host-stats" }
 cccc-runtime = { package = "cccc-pair-runtime", version = "=0.4.66", path = "../cccc-runtime" }
 chrono.workspace = true
 fs2.workspace = true

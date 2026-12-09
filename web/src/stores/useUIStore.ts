@@ -15,10 +15,12 @@ export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 360;
 export const SIDEBAR_MAX_VIEWPORT_PERCENT = 34;
 
-interface UINotice {
+export interface UINotice {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** Show with the composer for this Group. */
+  composerGroupId?: string;
   /** An actionable notice stays until dismissed unless it has its own lifetime, like an undo. */
   durationMs?: number;
 }
@@ -121,11 +123,16 @@ export function getChatSession(
   return sessions[gid] || DEFAULT_CHAT_SESSION;
 }
 
+/** The member a sign-in refusal came from, so that member's next successful start can close it. */
+export type ErrorOrigin = { groupId: string; actorId: string };
+
 interface UIState {
   // State
   activeTab: string;
   busy: string;
   errorMsg: string;
+  /** Set only by showError with an origin; a new object each time, so a later error never matches. */
+  errorOrigin: ErrorOrigin | null;
   notice: UINotice | null;
   isTransitioning: boolean;
   sidebarOpen: boolean;
@@ -154,10 +161,10 @@ interface UIState {
   setBusy: (busy: string) => void;
   changeActorBusy: (groupId: string, actorId: string, delta: 1 | -1) => void;
   setError: (msg: string) => void;
-  showError: (msg: string) => void;
+  showError: (msg: string, origin?: ErrorOrigin) => void;
   dismissError: () => void;
   showNotice: (notice: UINotice) => void;
-  dismissNotice: () => void;
+  dismissNotice: (expected?: UINotice) => void;
   setTransitioning: (v: boolean) => void;
   setSidebarOpen: (v: boolean) => void;
   setSidebarCollapsed: (v: boolean) => void;
@@ -432,12 +439,13 @@ function updateChatSessionState(
   return chatSessions === state.chatSessions ? state : { chatSessions };
 }
 
-export const useUIStore = create<UIState>((set) => ({
+export const useUIStore = create<UIState>((set, get) => ({
   // Initial state
   activeTab: "chat",
   busy: "",
   actorBusy: {},
   errorMsg: "",
+  errorOrigin: null,
   notice: null,
   isTransitioning: false,
   sidebarOpen: loadSidebarOpen(),
@@ -468,17 +476,17 @@ export const useUIStore = create<UIState>((set) => ({
       else delete actorBusy[key];
       return { actorBusy };
     }),
-  setError: (msg) => set({ errorMsg: msg }),
+  setError: (msg) => set({ errorMsg: msg, errorOrigin: null }),
 
-  showError: (msg) => {
+  showError: (msg, origin) => {
     if (errorTimeoutId) window.clearTimeout(errorTimeoutId);
     errorTimeoutId = null;
-    set({ errorMsg: msg });
+    set({ errorMsg: msg, errorOrigin: origin ? { ...origin } : null });
     // An error that names a command to run stays until dismissed: eight seconds is not
     // enough to read it, switch to a terminal and come back for the command.
     if (commandInError(msg)) return;
     errorTimeoutId = window.setTimeout(() => {
-      set({ errorMsg: "" });
+      set({ errorMsg: "", errorOrigin: null });
       errorTimeoutId = null;
     }, 8000);
   },
@@ -488,7 +496,7 @@ export const useUIStore = create<UIState>((set) => ({
       window.clearTimeout(errorTimeoutId);
       errorTimeoutId = null;
     }
-    set({ errorMsg: "" });
+    set({ errorMsg: "", errorOrigin: null });
   },
 
   showNotice: (notice) => {
@@ -506,7 +514,8 @@ export const useUIStore = create<UIState>((set) => ({
       }, notice.durationMs || 3500);
     }
   },
-  dismissNotice: () => {
+  dismissNotice: (expected) => {
+    if (expected && get().notice !== expected) return;
     if (noticeTimeoutId) {
       window.clearTimeout(noticeTimeoutId);
       noticeTimeoutId = null;

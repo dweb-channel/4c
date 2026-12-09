@@ -700,6 +700,11 @@ export const useGroupStore = create<GroupState>((set, get) => ({
           );
           // Older daemons omit the field; only a present value replaces the shown report.
           const hasUsageLimits = Object.prototype.hasOwnProperty.call(u, "usage_limits");
+          // Reported for every running ChatGPT Web Model member; null clears it.
+          const hasWebModelDeliveryAttention = Object.prototype.hasOwnProperty.call(
+            u,
+            "web_model_delivery_attention",
+          );
           const previousReport = a.terminal_program_status;
           const incomingReport = u.terminal_program_status;
           // Only a list can confirm a different PTY or a still-running PTY without reports.
@@ -732,6 +737,9 @@ export const useGroupStore = create<GroupState>((set, get) => ({
               (a.runtime_session_last_resume_error ?? null) !==
                 (u.runtime_session_last_resume_error ?? null)) ||
             (hasUsageLimits && !sameActorUsageLimits(a.usage_limits, u.usage_limits)) ||
+            (hasWebModelDeliveryAttention &&
+              (a.web_model_delivery_attention ?? null) !==
+                (u.web_model_delivery_attention ?? null)) ||
             a.runtime_observation_error !== u.runtime_observation_error
           ) {
             changed = true;
@@ -758,6 +766,9 @@ export const useGroupStore = create<GroupState>((set, get) => ({
                 ? { runtime_session_last_resume_error: u.runtime_session_last_resume_error ?? null }
                 : {}),
               ...(hasUsageLimits ? { usage_limits: readActorUsageLimits(u.usage_limits) } : {}),
+              ...(hasWebModelDeliveryAttention
+                ? { web_model_delivery_attention: u.web_model_delivery_attention ?? null }
+                : {}),
               web_model_queued_count:
                 isBrowserWebModelRuntime(a.runtime) &&
                 String(u.effective_working_state || "")

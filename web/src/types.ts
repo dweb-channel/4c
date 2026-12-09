@@ -350,6 +350,11 @@ export type WebModelDeliveryStatusPayload = {
   delivery_id?: string;
   updated_at?: string;
   detail?: string;
+  /** Machine-readable browser evidence, such as `composer_occupied`, when the record has it. */
+  submission_evidence?: string;
+  /** On an unverified batch that the member's delivery target has since resolved or moved past:
+   *  it stays unverified, with nothing left to check and resume. */
+  recovery_closed?: boolean;
 };
 
 export type RuntimeMode = "default" | "acp";
@@ -465,7 +470,13 @@ export type Actor = {
   web_model_queued_after_event_id?: string;
   web_model_queued_latest_event_id?: string;
   web_model_queued_latest_ts?: string;
+  /** A ChatGPT Web Model member's browser delivery waits for the user: a batch may be unsent
+   *  (`ambiguous`), an unsent draft holds the queue (`blocked`) or delivery failed. `null`
+   *  clears an earlier value; absent when the update does not report it. */
+  web_model_delivery_attention?: WebModelDeliveryAttention | null;
 };
+
+export type WebModelDeliveryAttention = "ambiguous" | "blocked" | "failed";
 
 export type ActorProfile = {
   id: string;

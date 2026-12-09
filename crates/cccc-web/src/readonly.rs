@@ -76,6 +76,7 @@ fn is_read_only_safe(method: &Method, path: &str) -> bool {
             !is_mutating_get(path)
                 && !is_user_obligation_get(path)
                 && !is_private_project_path(path)
+                && path != "/api/v1/host-status"
         }
         Method::OPTIONS => true,
         _ => false,
@@ -166,6 +167,13 @@ mod tests {
         assert_eq!(WebMode::from_values("normal", "0"), WebMode::Normal);
         assert_eq!(WebMode::Normal.as_str(), "normal");
         assert_eq!(WebMode::Exhibit.as_str(), "exhibit");
+    }
+
+    #[test]
+    fn exhibits_refuse_host_status_reads() {
+        for method in [Method::GET, Method::HEAD] {
+            assert!(!is_read_only_safe(&method, "/api/v1/host-status"));
+        }
     }
 
     #[test]

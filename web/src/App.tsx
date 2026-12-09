@@ -49,6 +49,7 @@ import { shouldMountAppModals } from "./utils/appLazyMount";
 import { publishCapabilityChanged } from "./utils/capabilityEvents";
 import { filterVisibleRuntimeActors } from "./utils/runtimeVisibility";
 import { getEffectiveComposerDestGroupId } from "./stores/useComposerStore";
+import { getChatSession } from "./stores/useUIStore";
 import { buildReplyComposerState } from "./utils/chatReply";
 import { chetGeneration } from "./utils/chetIdentity";
 import { useShallow } from "zustand/react/shallow";
@@ -116,6 +117,9 @@ export default function App({
   const busy = useUIStore((s) => s.busy);
   const errorMsg = useUIStore((s) => s.errorMsg);
   const notice = useUIStore((s) => s.notice);
+  const terminalViewShown = useUIStore(
+    (s) => getChatSession(selectedGroupId, s.chatSessions).workView === "terminals",
+  );
   const isTransitioning = useUIStore((s) => s.isTransitioning);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
@@ -497,6 +501,9 @@ export default function App({
   ]);
 
   const codexVoice = useCodexVoiceShell(!webReadOnly && canManageGroups && !connectEmbedded);
+  // Whole-host figures are for a confirmed administrator of this private Web. Settings access
+  // alone is not enough: a remote Web that still awaits its first administrator grants it.
+  const hostStatusAllowed = webModeKnown && !webReadOnly && isWebAdmin === true && !connectEmbedded;
   const releaseUpdate = useReleaseNotice(
     webModeKnown && !webReadOnly && isWebAdmin === true,
     sseStatus,
@@ -508,7 +515,7 @@ export default function App({
 
   const offsetMobileHeader = hasNotice && isSmallScreen;
   React.useLayoutEffect(() => {
-    if (!offsetMobileHeader) {
+    if (!hasNotice) {
       setTopNoticeHeight(0);
       return;
     }
@@ -523,10 +530,13 @@ export default function App({
       observer?.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [offsetMobileHeader]);
+  }, [hasNotice]);
 
+  // The notice row pushes the whole shell down on every screen size; feedback layers that are
+  // fixed to the viewport add this height to stay below the shell's top controls.
   const appViewportStyle = {
     ...APP_VIEWPORT_BOX,
+    ...(hasNotice ? { "--app-top-notice-height": `${topNoticeHeight}px` } : {}),
     ...(offsetMobileHeader
       ? {
           "--app-mobile-header-top": `calc(env(safe-area-inset-top, 0px) + ${topNoticeHeight}px)`,
@@ -667,6 +677,7 @@ export default function App({
           onStartGroup={handleStartGroup}
           onOpenSettings={() => openModal("settings")}
           canAccessAccount={canManageGroups}
+          hostStatusAllowed={hostStatusAllowed}
           accountLabel={connectEmbedded ? embeddedAccountLabel : connect.accountLabel}
           onOpenAccount={() => openSettingsTarget({ scope: "global", tab: "account" })}
           onOpenMobileMenu={() => openModal("mobileMenu")}
@@ -693,7 +704,8 @@ export default function App({
       <AppFeedback
         webReadOnly={webReadOnly}
         errorMsg={errorMsg}
-        notice={notice}
+        notice={notice?.composerGroupId ? null : notice}
+        terminalView={terminalViewShown}
         dismissError={dismissError}
         dismissNotice={dismissNotice}
       />
@@ -719,6 +731,7 @@ export default function App({
               onDeleteGroup={handleDeleteGroup}
               fetchContext={fetchContext}
               canManageGroups={canManageGroups}
+              hostStatusAllowed={hostStatusAllowed}
               accountLabel={connectEmbedded ? embeddedAccountLabel : connect.accountLabel}
             />
           </Suspense>

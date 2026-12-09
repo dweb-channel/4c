@@ -19,7 +19,9 @@ describe("messageBubble model", () => {
         dstTo: ["@foreman", "alice"],
         groupLabelById: { "g-2": "第二组" },
         recipients: ["ignored"],
-        displayNameMap: new Map([["alice", "Alice"]]),
+        displayNameMap: new Map([["alice", "Local Alice"]]),
+        destinationNames: new Map([["alice", "Alice"]]),
+        userLabel: "You",
       }),
     ).toBe("@foreman, Alice");
 

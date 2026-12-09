@@ -3,7 +3,7 @@ use cccc_core::HomeLayout;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -30,6 +30,7 @@ pub(crate) use native_acp::{
 mod launch_claude;
 mod launch_codex;
 mod launch_command;
+pub(super) use launch_command::is_bare_runtime_program;
 mod launch_grok;
 mod launch_native_acp;
 mod launch_opencode;
@@ -85,14 +86,35 @@ pub enum AcpAuthenticationRequired {
     AntigravitySignIn,
     QoderSignIn,
     VibeCredentials,
+    CopilotSignIn,
+    KimiSignIn,
+    KiroSignIn,
+    DroidSignIn,
+    GrokSignIn,
 }
 
 impl AcpAuthenticationRequired {
+    const ALL: [Self; 8] = [
+        Self::AntigravitySignIn,
+        Self::QoderSignIn,
+        Self::VibeCredentials,
+        Self::CopilotSignIn,
+        Self::KimiSignIn,
+        Self::KiroSignIn,
+        Self::DroidSignIn,
+        Self::GrokSignIn,
+    ];
+
     pub const fn runtime(self) -> ActorRuntime {
         match self {
             Self::AntigravitySignIn => ActorRuntime::Antigravity,
             Self::QoderSignIn => ActorRuntime::Qoder,
             Self::VibeCredentials => ActorRuntime::Vibe,
+            Self::CopilotSignIn => ActorRuntime::Copilot,
+            Self::KimiSignIn => ActorRuntime::Kimi,
+            Self::KiroSignIn => ActorRuntime::Kiro,
+            Self::DroidSignIn => ActorRuntime::Droid,
+            Self::GrokSignIn => ActorRuntime::Grok,
         }
     }
 
@@ -101,13 +123,18 @@ impl AcpAuthenticationRequired {
             Self::AntigravitySignIn => "antigravity_login_required",
             Self::QoderSignIn => "qoder_login_required",
             Self::VibeCredentials => "vibe_credentials_required",
+            Self::CopilotSignIn => "copilot_login_required",
+            Self::KimiSignIn => "kimi_login_required",
+            Self::KiroSignIn => "kiro_login_required",
+            Self::DroidSignIn => "droid_login_required",
+            Self::GrokSignIn => "grok_login_required",
         }
     }
 
     pub const fn guidance(self) -> &'static str {
         match self {
-            // For this code the Web shows the login command with a copy key
-            // (web/src/utils/commandError.ts).
+            // For the Antigravity, Copilot, Kimi, Kiro and Grok codes the Web shows the
+            // login command with a copy key (web/src/utils/commandError.ts).
             Self::AntigravitySignIn => {
                 "Sign in to Antigravity on the CCCC host with `cccc setup --runtime antigravity --runtime-mode acp --login`, then start it again."
             }
@@ -117,17 +144,26 @@ impl AcpAuthenticationRequired {
             Self::VibeCredentials => {
                 "On the CCCC host, run `vibe-acp --setup` or set `MISTRAL_API_KEY` in Vibe's environment, then start it again."
             }
+            Self::CopilotSignIn => {
+                "Sign in to GitHub Copilot on the CCCC host with `copilot login`, then start it again."
+            }
+            Self::KimiSignIn => {
+                "Sign in to Kimi Code on the CCCC host with `kimi login`, then start it again."
+            }
+            Self::KiroSignIn => {
+                "Sign in to Kiro on the CCCC host with `kiro-cli login` (or set `KIRO_API_KEY` in Kiro's environment), then start it again."
+            }
+            Self::DroidSignIn => {
+                "Set a valid `FACTORY_API_KEY` in Droid's environment on the CCCC host, then start it again."
+            }
+            Self::GrokSignIn => {
+                "Sign in to Grok on the CCCC host with `grok login`, then start it again."
+            }
         }
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
-        [
-            Self::AntigravitySignIn,
-            Self::QoderSignIn,
-            Self::VibeCredentials,
-        ]
-        .into_iter()
-        .find(|reason| reason.code() == code)
+        Self::ALL.into_iter().find(|reason| reason.code() == code)
     }
 
     pub fn from_io(error: &io::Error) -> Option<Self> {
@@ -200,9 +236,11 @@ pub(crate) struct ActorLaunchConfig {
     pub(crate) environment: BTreeMap<String, String>,
 }
 
-struct AcpActorLaunch<'a> {
+#[derive(Clone, Copy)]
+struct ManagedActorLaunch<'a> {
     ids: (&'a str, &'a str),
     diagnostic_values: &'a [String],
+    preferred_executable: Option<&'a Path>,
 }
 
 fn nonempty_environment_values(environment: &BTreeMap<String, String>) -> Vec<String> {

@@ -650,6 +650,7 @@ version = "0.4.66"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cccc-host-stats",
  "cccc-pair-client",
  "cccc-pair-contracts",
  "cccc-pair-core",
@@ -682,6 +683,17 @@ dependencies = [
  "tokio",
  "unicode-width",
  "uuid",
+]
+
+[[package]]
+name = "cccc-host-stats"
+version = "0.4.66"
+dependencies = [
+ "cccc-pair-contracts",
+ "libc",
+ "nix 0.28.0",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -756,6 +768,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "cccc-host-stats",
  "cccc-linux-memory",
  "cccc-pair-client",
  "cccc-pair-contracts",

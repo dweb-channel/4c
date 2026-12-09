@@ -1,6 +1,6 @@
 import { useUIStore } from "../../stores/useUIStore";
 import { groupConnectionCount } from "../../features/connect/protocol";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { instanceName } from "../../features/connect/instanceName";
 import { useTranslation } from "react-i18next";
 import { GroupMeta } from "../../types";
@@ -60,6 +60,8 @@ export interface GroupSidebarProps {
   isDark: boolean;
   readOnly?: boolean;
   codexVoice?: CodexVoiceShellState;
+  /** Content on the sidebar's bottom edge while it is expanded, such as the host readings. */
+  footer?: ReactNode;
   onSelectGroup: (groupId: string) => void;
   onWarmGroup?: (groupId: string) => void;
   onCreateGroup?: () => void;
@@ -91,6 +93,7 @@ export function GroupSidebar({
   isDark,
   readOnly,
   codexVoice,
+  footer,
   onSelectGroup,
   onWarmGroup,
   onCreateGroup,
@@ -628,6 +631,9 @@ export function GroupSidebar({
         {!readOnly && codexVoice ? (
           <CodexVoiceSidebarDock voice={codexVoice} collapsed={isCollapsed} />
         ) : null}
+
+        {/* System readings sit on the bottom edge, below the controls. */}
+        {!isCollapsed ? footer : null}
 
         {!isCollapsed && (
           <SidebarResizeHandle

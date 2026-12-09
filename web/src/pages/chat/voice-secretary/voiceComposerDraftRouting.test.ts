@@ -31,7 +31,7 @@ describe("voice composer draft routing", () => {
         mode: "replace",
         expectedSnapshotHash,
       }),
-    ).toBe("changed");
+    ).toEqual({ status: "changed" });
     expect(useComposerStore.getState().drafts["new-group"].composerText).toBe(
       "edited original Group",
     );
@@ -71,7 +71,9 @@ describe("voice composer draft routing", () => {
       store.switchGroup("old-group", "new-group");
       expect(useComposerStore.getState().drafts["old-group"].retryCandidate?.id).toBe("send-1");
 
-      expect(routeVoiceTextToComposerGroup({ groupId: "old-group", text, mode })).toBe("draft");
+      expect(routeVoiceTextToComposerGroup({ groupId: "old-group", text, mode })).toEqual({
+        status: "draft",
+      });
       const draft = useComposerStore.getState().drafts["old-group"];
       expect(draft.composerText).toBe(expected);
       expect(draft.destGroupId).toBe("destination");

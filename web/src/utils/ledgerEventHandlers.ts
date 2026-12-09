@@ -92,6 +92,7 @@ export function isActorActivityEvent(ev: unknown): ev is BaseLedgerEvent & {
       effective_working_updated_at?: string | null;
       effective_active_task_id?: string | null;
       usage_limits?: ActorUsageLimits | null;
+      web_model_delivery_attention?: Actor["web_model_delivery_attention"];
     }>;
   };
 } {
