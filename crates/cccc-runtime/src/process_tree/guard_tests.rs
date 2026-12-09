@@ -465,6 +465,60 @@ fn protected_intent_survives_heartbeat_and_unstarted_cleanup() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_heartbeat_blocks_launches_only_until_a_later_publication_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+    const MODE: &str = "CCCC_TEST_GUARD_PUBLICATION";
+    if std::env::var_os(MODE).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "process_tree::guard::tests::a_failed_heartbeat_blocks_launches_only_until_a_later_publication_succeeds",
+                "--nocapture",
+            ])
+            .env(MODE, "1")
+            .output()
+            .expect("isolated helper");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let directory = temp.path().join("daemon");
+    std::fs::create_dir(&directory).expect("ledger directory");
+    let ledger = directory.join("owned.json");
+    enable(&ledger).expect("enable guard");
+    assert!(!recovery_pending());
+    // A full disk, here an unwritable directory, fails one heartbeat.
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
+        .expect("make read-only");
+    let failed = {
+        let mut current = guard();
+        persist(current.as_mut().expect("guard"))
+    };
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+        .expect("make writable");
+    assert!(failed.is_err(), "the heartbeat could not publish");
+    assert!(
+        recovery_pending(),
+        "unpublished evidence blocks new launches"
+    );
+    assert!(!list_active(&ledger).expect("review").diagnostics.is_empty());
+    {
+        let mut current = guard();
+        persist(current.as_mut().expect("guard")).expect("later heartbeat");
+    }
+    assert!(
+        !recovery_pending(),
+        "a complete publication of the same state clears the block"
+    );
+    assert!(list_active(&ledger).expect("review").diagnostics.is_empty());
+}
+
 #[test]
 fn acceptance_is_fenced_to_one_reviewed_version_and_preserves_other_records() {
     const MODE: &str = "CCCC_TEST_GUARD_ACCEPT";

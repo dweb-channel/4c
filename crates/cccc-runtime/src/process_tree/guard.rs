@@ -203,9 +203,13 @@ struct Guard {
     retained: Vec<Record>,
     /// Launches for this owner, persisted before invoking a child process.
     intents: Vec<InFlightIntent>,
-    /// False after any incomplete publication or source-removal failure.
+    /// False after an incomplete startup publication or source-removal failure.
     /// Acceptance remains disabled until a later owner absorbs every source.
     sources_clean: bool,
+    /// False while the latest ledger publication failed. Unlike unabsorbed
+    /// sources, a later complete publication of this owner's state clears it:
+    /// a heartbeat that failed on a full disk must not block new launches forever.
+    published: bool,
     retrying: std::collections::HashSet<uuid::Uuid>,
 }
 
@@ -274,6 +278,11 @@ impl Drop for PreparedIntent {
 }
 
 impl Guard {
+    /// Every source was absorbed and the latest publication reached the disk.
+    fn evidence_clean(&self) -> bool {
+        self.sources_clean && self.published
+    }
+
     fn has_abandoned_intent(&self) -> bool {
         self.intents
             .iter()
@@ -452,7 +461,7 @@ pub(super) fn now() -> u64 {
 
 pub(super) fn recovery_pending() -> bool {
     guard().as_ref().is_some_and(|guard| {
-        !guard.retained.is_empty() || guard.has_abandoned_intent() || !guard.sources_clean
+        !guard.retained.is_empty() || guard.has_abandoned_intent() || !guard.evidence_clean()
     })
 }
 
@@ -692,7 +701,7 @@ pub(super) fn refresh_active(ledger: &Path) -> io::Result<()> {
         .as_ref()
         .filter(|current| current.ledger == ledger)
         .ok_or_else(|| io::Error::other("owned process guard is not active"))?;
-    if current.retained.is_empty() && !current.has_abandoned_intent() && current.sources_clean {
+    if current.retained.is_empty() && !current.has_abandoned_intent() && current.evidence_clean() {
         Ok(())
     } else {
         report_retained(&current.retained);
@@ -786,7 +795,7 @@ pub(crate) fn list_active(ledger: &Path) -> Result<RecoverySnapshot, RecoveryErr
         current.promote_abandoned_intents();
         (
             current.retained.clone(),
-            current.sources_clean,
+            current.evidence_clean(),
             !current.retrying.is_empty(),
         )
     };
@@ -1205,7 +1214,7 @@ pub(crate) fn accept_active(ledger: &Path, id: &str, version: &str) -> Result<()
         .filter(|current| current.ledger == ledger)
         .ok_or(RecoveryError::Unavailable)?;
     current.promote_abandoned_intents();
-    if !current.sources_clean || !current.retrying.is_empty() {
+    if !current.evidence_clean() || !current.retrying.is_empty() {
         return Err(RecoveryError::Unavailable);
     }
     let index = current
@@ -1296,6 +1305,7 @@ pub(super) fn enable(ledger: &Path) -> io::Result<bool> {
                 retained,
                 intents: Vec::new(),
                 sources_clean: false,
+                published: true,
                 retrying: std::collections::HashSet::new(),
             })
         }
@@ -1364,9 +1374,7 @@ fn persist(guard: &mut Guard) -> io::Result<()> {
         write_watch_list_at(&guard.watch_list, &guard.groups, observed_at)
             .and_then(|()| write_ledger_atomically(&guard.ledger, &bytes))
     });
-    if result.is_err() {
-        guard.sources_clean = false;
-    }
+    guard.published = result.is_ok();
     result
 }
 
