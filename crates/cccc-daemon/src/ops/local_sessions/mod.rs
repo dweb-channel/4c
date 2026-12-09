@@ -415,7 +415,7 @@ fn attach(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                     .iter()
                     .filter(|actor| actor.external_session_id == receiver.source_id)
                 {
-                    record_instruction_baseline(home, &group, actor);
+                    record_notice_baselines(home, &group, actor);
                 }
             }
         }
@@ -579,8 +579,16 @@ pub(super) fn session_marker(home: &HomeLayout, source_id: &str) -> Option<Strin
         .map(|session| format!("{}:{}", session.revision, session.context_epoch))
 }
 
+/// The local native registration a notice is recorded for: its source and
+/// registration revision.
+fn native_notice_session(session: &cccc_core::local_sessions::NativeSession) -> String {
+    format!("native:{}:{}", session.source_id, session.revision)
+}
+
 /// Native instructions are associated with the working directory reported by
-/// the runtime, not the Group's next-launch workspace selection.
+/// the runtime, not the Group's next-launch workspace selection. The session is
+/// the registration, the same in every directory, so a notice accepted in one
+/// directory also advances its records in the others.
 pub(super) fn instruction_session(
     home: &HomeLayout,
     actor: &Actor,
@@ -593,18 +601,27 @@ pub(super) fn instruction_session(
     if !root.is_dir() {
         return None;
     }
-    Some((
-        format!(
-            "native:{}:{}:{}",
-            session.source_id,
-            session.revision,
-            root.display()
-        ),
-        root,
-    ))
+    Some((native_notice_session(&session), root))
 }
 
-pub(super) fn record_instruction_baseline(home: &HomeLayout, group: &GroupDoc, actor: &Actor) {
+/// The local native registration a team-rules notice is recorded for. Rules
+/// belong to the Group, not to the working directory, so their record does not
+/// depend on the directory; instruction files are still recorded per directory,
+/// under the same session.
+pub(super) fn rules_session(home: &HomeLayout, actor: &Actor) -> Option<String> {
+    let session = cccc_core::local_sessions::read(home, &actor.external_session_id).ok()?;
+    session
+        .host_alive()
+        .then(|| native_notice_session(&session))
+}
+
+/// Records what a native session starts with, for the notices a later delivery
+/// may carry: the Group's team rules, and the instruction files in its working
+/// directory. The rules are recorded even when the files cannot be read.
+pub(super) fn record_notice_baselines(home: &HomeLayout, group: &GroupDoc, actor: &Actor) {
+    if let Some(session) = rules_session(home, actor) {
+        super::team_rules::record(home, &group.group_id, actor, &session);
+    }
     let Some((session, root)) = instruction_session(home, actor) else {
         return;
     };
@@ -614,13 +631,13 @@ pub(super) fn record_instruction_baseline(home: &HomeLayout, group: &GroupDoc, a
     super::instruction_files::record(home, &group.group_id, actor, &session, snapshot);
 }
 
-fn record_group_instruction_baselines(home: &HomeLayout, group: &GroupDoc) {
+fn record_group_notice_baselines(home: &HomeLayout, group: &GroupDoc) {
     for actor in group
         .actors
         .iter()
         .filter(|actor| !actor.external_session_id.is_empty())
     {
-        record_instruction_baseline(home, group, actor);
+        record_notice_baselines(home, group, actor);
     }
 }
 

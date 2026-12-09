@@ -70,6 +70,9 @@ pub(super) async fn route(
     if !remote[0].enabled {
         return Err("Remote Group access is paused; ask the user to resume this member".into());
     }
+    if args.contains_key("reviewed_body") {
+        return Err("invalid_args: reviewed_body requires a local CCCC workspace".into());
+    }
     let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
     let response =
         cccc_client::session_node::call(&saved, &source.source_id, &source.revision, request)
@@ -178,6 +181,7 @@ fn remote_request_allowed(
     const OUT_OF_SCOPE: &[&str] = &[
         "dst_group_id",
         "dst_instance_id",
+        "reviewed_body",
         "attachments",
         "path",
         "paths",

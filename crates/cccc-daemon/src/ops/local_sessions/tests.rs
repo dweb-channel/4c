@@ -378,6 +378,40 @@ fn instruction_baseline_is_set_on_receiver_attach_for_the_new_native_revision() 
 }
 
 #[test]
+fn a_native_session_is_told_about_a_shared_instruction_change_once_across_directories() {
+    let fixture = Fixture::new();
+    let group = fixture.conversation();
+    let actor = &group.actors[0];
+    let parent = fixture._temp.path().join("workspaces");
+    let (a, b) = (parent.join("a"), parent.join("b"));
+    std::fs::create_dir_all(&a).expect("workspace a");
+    std::fs::create_dir_all(&b).expect("workspace b");
+    let shared = parent.join("AGENTS.md");
+    std::fs::write(&shared, "first").expect("shared instructions");
+    // The runtime reports a new working directory; the registration stays.
+    let move_to = |dir: &std::path::Path| {
+        let mut source = native::read(&fixture.home, &fixture.source.source_id).expect("source");
+        source.cwd = dir.to_string_lossy().into_owned();
+        native::write(&fixture.home, source).expect("moved session");
+        instruction_session(&fixture.home, actor).expect("live native session")
+    };
+    let check = |(session, root): &(String, std::path::PathBuf)| {
+        super::super::instruction_files::check(&fixture.home, &group.group_id, actor, session, root)
+    };
+    let in_a = move_to(&a);
+    assert!(check(&in_a).is_none(), "a is recorded");
+    let in_b = move_to(&b);
+    assert_eq!(in_a.0, in_b.0, "one session in both directories");
+    assert_ne!(in_a.1, in_b.1, "each directory keeps its own record");
+    assert!(check(&in_b).is_none(), "b is recorded");
+    std::fs::write(&shared, "changed").expect("changed instructions");
+    let in_a = move_to(&a);
+    check(&in_a).expect("a reports the change").delivered();
+    let in_b = move_to(&b);
+    assert!(check(&in_b).is_none(), "b was told through a");
+}
+
+#[test]
 fn native_delivery_reoffers_instruction_notice_after_ambiguous_handoff() {
     for runtime in [LocalSessionRuntime::Claude, LocalSessionRuntime::Pi] {
         let fixture = Fixture::with_runtime(runtime);
@@ -451,6 +485,132 @@ fn native_delivery_reoffers_instruction_notice_after_ambiguous_handoff() {
         .expect("accepted handoff");
         fixture.wait_state(&group, &third_id, "accepted");
     }
+}
+
+#[test]
+fn native_delivery_tells_once_about_team_rules_changed_after_the_session_joined() {
+    for runtime in [LocalSessionRuntime::Claude, LocalSessionRuntime::Pi] {
+        let fixture = Fixture::with_runtime(runtime);
+        let group = fixture.conversation();
+        let actor = &group.actors[0];
+        let receiver = fixture.attach();
+        let rules = |constraints: Value| {
+            fixture.call(
+                "context_sync",
+                json!({"group_id":group.group_id,"by":"user","ops":[
+                    {"op":"coordination.brief.update","constraints":constraints}
+                ]}),
+            );
+        };
+        let send = |text| {
+            fixture.call(
+                "message_send",
+                json!({"group_id":group.group_id,"by":"user","to":[actor.id],"message_mode":"send","text":text}),
+            )["event"]["id"]
+                .as_str()
+                .expect("event ID")
+                .to_owned()
+        };
+        let deliver = |text, outcome: transport::Outcome, expected: &str| {
+            let id = send(text);
+            let handoff = offered(&fixture.home, &receiver);
+            transport::acknowledge(&fixture.home, &receiver, &handoff.handoff_id, outcome)
+                .expect("handoff acknowledged");
+            fixture.wait_state(&group, &id, expected);
+            handoff.text
+        };
+        let told =
+            |text: &str| text.contains("Team rules changed") || text.contains("TEAM RULES CHANGED");
+
+        // Recorded when the session joined, so the first delivery reports a
+        // change made after that, not only changes after the first delivery.
+        rules(json!(["Rule A"]));
+        let first = deliver(
+            "first",
+            transport::Outcome::Ambiguous("synthetic".into()),
+            "ambiguous",
+        );
+        assert!(told(&first), "{runtime:?}: {first}");
+        let second = deliver("second", transport::Outcome::Accepted, "accepted");
+        assert!(
+            told(&second),
+            "{runtime:?}: offered again after an unconfirmed handoff: {second}"
+        );
+        let third = deliver("third", transport::Outcome::Accepted, "accepted");
+        assert!(!told(&third), "{runtime:?}: {third}");
+
+        // Saving the same list again is not a change.
+        rules(json!(["Rule A"]));
+        let fourth = deliver("fourth", transport::Outcome::Accepted, "accepted");
+        assert!(!told(&fourth), "{runtime:?}: {fourth}");
+        rules(json!(["Rule A", "Rule B"]));
+        let fifth = deliver("fifth", transport::Outcome::Accepted, "accepted");
+        assert!(told(&fifth), "{runtime:?}: {fifth}");
+        // The notice points to the rules of its own Group; it never quotes them.
+        assert!(!fifth.contains("Rule B"), "{runtime:?}: {fifth}");
+        let call = format!(
+            r#"cccc_coordination({{"action":"get","group_id":"{}"}})"#,
+            group.group_id
+        );
+        assert!(fifth.contains(&call), "{runtime:?}: {fifth}");
+    }
+}
+
+#[test]
+fn team_rules_record_starts_at_join_and_survives_a_directory_change_of_the_same_registration() {
+    let fixture = Fixture::new();
+    let group = fixture.conversation();
+    let mut source = fixture.source.clone();
+    source.source_id = "codex:rules-fixture".into();
+    source.native_session_id = "rules-fixture".into();
+    source.runtime = LocalSessionRuntime::Codex;
+    source.codex_can_receive = true;
+    native::write(&fixture.home, source.clone()).expect("native source");
+    fixture.call(
+        "local_session_join",
+        json!({"group_id":group.group_id,"source_ids":[source.source_id]}),
+    );
+    let group = GroupStore::new(fixture.home.clone())
+        .expect("store")
+        .load(&group.group_id)
+        .expect("joined Group");
+    let actor = group
+        .actors
+        .iter()
+        .find(|actor| actor.external_session_id == source.source_id)
+        .expect("joined actor")
+        .clone();
+    let pending = || {
+        let session = rules_session(&fixture.home, &actor).expect("live native session");
+        super::super::team_rules::check(&fixture.home, &group.group_id, &actor, &session).is_some()
+    };
+    fixture.call(
+        "context_sync",
+        json!({"group_id":group.group_id,"by":"user","ops":[
+            {"op":"coordination.brief.update","constraints":["Rule A"]}
+        ]}),
+    );
+    // Recorded at the join, so the change is pending before any delivery.
+    assert!(pending());
+
+    // The same registration in another directory keeps its record.
+    let directory = fixture._temp.path().join("moved-workspace");
+    std::fs::create_dir(&directory).expect("moved workspace");
+    source.cwd = directory.to_string_lossy().into_owned();
+    native::write(&fixture.home, source.clone()).expect("same registration, new directory");
+    assert!(
+        pending(),
+        "a directory change keeps the pending rules notice"
+    );
+
+    // A new registration starts its own record from the current rules.
+    source.native_session_id = "rules-fixture-next".into();
+    source.revision = "next-registration".into();
+    native::write(&fixture.home, source).expect("new registration");
+    assert!(
+        !pending(),
+        "a new registration is not told about earlier changes"
+    );
 }
 
 #[test]

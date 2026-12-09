@@ -463,12 +463,19 @@ fn poll_global_events(inner: &HubInner, group_id: &str) -> Vec<Event> {
     if let Some(follower) = followers.get_mut(group_id) {
         return follower.poll(&path).unwrap_or_default();
     }
-    // Preserve the first lifecycle events of a newly-created group, but keep
-    // imported groups from flooding every browser with their full history.
+    // Preserve initial lifecycle events for newly discovered groups. Imported
+    // groups enter the live stream at their latest import marker.
     let Ok((follower, _)) = LedgerFollower::at_end(&path) else {
         return Vec::new();
     };
-    let events = cccc_core::ledger::tail(&path, GLOBAL_DISCOVERY_REPLAY_LIMIT).unwrap_or_default();
+    let mut events =
+        cccc_core::ledger::tail(&path, GLOBAL_DISCOVERY_REPLAY_LIMIT).unwrap_or_default();
+    if let Some(marker) = events.iter().rposition(|event| {
+        event.kind == "group.create"
+            && event.data.get("imported").and_then(|value| value.as_bool()) == Some(true)
+    }) {
+        drop(events.drain(..marker));
+    }
     followers.insert(group_id.to_owned(), follower);
     events
 }

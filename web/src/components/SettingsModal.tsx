@@ -108,6 +108,8 @@ interface SettingsModalProps {
   groupId?: string;
   groupDoc?: GroupDoc | null;
   notificationsAllowed?: boolean;
+  /** Shows a local Group in the workspace, as a click in the Group list does. */
+  onSelectGroup?: (groupId: string) => void;
 }
 
 export function SettingsTabFallback() {
@@ -131,6 +133,7 @@ export function SettingsModal({
   groupId,
   groupDoc,
   notificationsAllowed = false,
+  onSelectGroup,
 }: SettingsModalProps) {
   const { t } = useTranslation("settings");
   const [voiceSection, setVoiceSection] = useState<"secretary" | "realtime">("secretary");
@@ -873,6 +876,7 @@ export function SettingsModal({
                     isDark={isDark}
                     groupId={groupId}
                     groupTitle={groupDoc?.title || ""}
+                    onSelectGroup={onSelectGroup}
                   />
                 )}
 

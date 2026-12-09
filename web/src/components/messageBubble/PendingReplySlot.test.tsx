@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   append: vi.fn(),
   update: vi.fn(),
   groups: {} as Record<string, { events: LedgerEvent[] }>,
+  selectedGroupId: "g1",
 }));
 vi.mock("../../services/api/pendingReplies", () => ({ answerPendingReply: mocks.answer }));
 vi.mock("../../services/api/context", () => ({ cancelReplyRequest: mocks.cancel }));
@@ -32,7 +33,14 @@ vi.mock("../../stores", () => ({
   useGroupStore: Object.assign(
     (select: (state: { chatByGroup: typeof mocks.groups }) => unknown) =>
       select({ chatByGroup: mocks.groups }),
-    { getState: () => ({ appendEvent: mocks.append, updateObligationStatus: mocks.update }) },
+    {
+      getState: () => ({
+        appendEvent: mocks.append,
+        updateObligationStatus: mocks.update,
+        selectedGroupId: mocks.selectedGroupId,
+        chatByGroup: mocks.groups,
+      }),
+    },
   ),
 }));
 

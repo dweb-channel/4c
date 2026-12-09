@@ -61,9 +61,8 @@ describe("GroupSidebarSortableList mobile controls", () => {
       "Gamma",
     ]);
     rows.forEach((row) => {
-      expect(row.parentElement?.children).toHaveLength(3);
-      expect(row.closest("[data-sidebar-group-row]")?.classList.contains("md:py-0.5")).toBe(false);
-      const pendingSlot = row.parentElement?.children[1];
+      expect(row.parentElement?.children).toHaveLength(2);
+      const pendingSlot = row.querySelector("[data-group-pending-slot]");
       expect(pendingSlot?.className).toContain("empty:hidden");
       expect(pendingSlot?.className).not.toContain("md:w-10");
     });

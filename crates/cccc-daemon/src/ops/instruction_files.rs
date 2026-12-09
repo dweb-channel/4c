@@ -7,7 +7,10 @@
 //! instructions. A change made before the record is not seen. One record is
 //! kept for each member and workspace it was observed in, in daemon memory, so
 //! a daemon restart clears them and a session is recorded again at its next
-//! delivery. Lines name paths only: no file contents, and no claim about which
+//! delivery. An accepted line also advances the same session's records in its
+//! other workspaces, for the reported paths those workspaces read, so a session
+//! that moves between directories hears about a change to a shared file once.
+//! Lines name paths only: no file contents, and no claim about which
 //! instructions take precedence. Only regular files count: a path that resolves
 //! to a directory or a FIFO has no instruction file, so a file replaced by one
 //! is reported as removed; non-regular targets are skipped before opening.
@@ -71,23 +74,35 @@ impl Snapshot {
         Some(Self { root, files })
     }
 
-    fn changes(&self, now: &Self) -> Vec<String> {
+    /// The changes as shown in a line, and as the state each changed path now
+    /// has: its new digest, or `None` for a removal.
+    fn changes(&self, now: &Self) -> (Vec<String>, Reported) {
         let mut changes = Vec::new();
+        let mut reported = Reported::new();
         for (path, digest) in &now.files {
             match self.files.get(path) {
                 None => changes.push(format!("{} was added", self.show(path))),
                 Some(earlier) if earlier != digest => {
                     changes.push(format!("{} changed", self.show(path)));
                 }
-                Some(_) => {}
+                Some(_) => continue,
             }
+            reported.insert(path.clone(), Some(*digest));
         }
         for path in self.files.keys() {
             if !now.files.contains_key(path) {
                 changes.push(format!("{} was removed", self.show(path)));
+                reported.insert(path.clone(), None);
             }
         }
-        changes
+        (changes, reported)
+    }
+
+    /// Whether a snapshot of this workspace reads `path`.
+    fn reads(&self, path: &Path) -> bool {
+        self.root
+            .ancestors()
+            .any(|dir| FILE_NAMES.iter().any(|name| dir.join(name) == path))
     }
 
     /// Paths inside the workspace are shown relative to it.
@@ -127,6 +142,10 @@ fn absent(error: &std::io::Error) -> bool {
 
 /// Home, Group, member and the workspace's canonical path.
 type Key = (PathBuf, String, String, PathBuf);
+
+/// The paths a line reported, each with the digest it then had, or `None` when
+/// it was removed.
+type Reported = BTreeMap<PathBuf, Option<[u8; 32]>>;
 
 struct Recorded {
     session: String,
@@ -188,13 +207,15 @@ pub(crate) struct Pending {
     session: String,
     now: Snapshot,
     changes: Vec<String>,
+    reported: Reported,
 }
 
 /// The changes in workspace `root` since this session's record there. A session
 /// seen there for the first time is recorded now and reports nothing until a
 /// later change; so is one whose files cannot be read yet. Each workspace keeps
 /// its own record, so a member that moves from one to another and back still
-/// hears about a change made in the first while it was away.
+/// hears about a change made in the first while it was away, unless the same
+/// session was already told about it in another workspace.
 pub(crate) fn check(
     home: &HomeLayout,
     group_id: &str,
@@ -222,12 +243,13 @@ pub(crate) fn check(
     };
     // An unreadable file leaves the record as it is until a later delivery.
     let now = Snapshot::read(&root)?;
-    let changes = recorded.changes(&now);
+    let (changes, reported) = recorded.changes(&now);
     (!changes.is_empty()).then_some(Pending {
         key,
         session,
         now,
         changes,
+        reported,
     })
 }
 
@@ -257,14 +279,35 @@ impl Pending {
 
     /// Call once the delivery carrying a line was accepted; until then the same
     /// changes are offered again. What is kept is the observation this line
-    /// reported, so a change made since is still reported later.
+    /// reported, so a change made since is still reported later. The same
+    /// session's records in other workspaces take the reported state of each
+    /// path they read, without those workspaces being read again; nothing is
+    /// advanced when this workspace's record now belongs to another session.
     pub(crate) fn delivered(self) {
         let mut table = table();
-        if let Some(recorded) = table
-            .get_mut(&self.key)
-            .filter(|recorded| recorded.session == self.session)
-        {
-            recorded.snapshot = self.now;
+        match table.get_mut(&self.key) {
+            Some(recorded) if recorded.session == self.session => recorded.snapshot = self.now,
+            _ => return,
+        }
+        let (home, group_id, actor_id, root) = &self.key;
+        for ((other_home, other_group, other_actor, other_root), other) in table.iter_mut() {
+            if other_home != home
+                || other_group != group_id
+                || other_actor != actor_id
+                || other_root == root
+                || other.session != self.session
+            {
+                continue;
+            }
+            for (path, digest) in &self.reported {
+                if !other.snapshot.reads(path) {
+                    continue;
+                }
+                match digest {
+                    Some(digest) => other.snapshot.files.insert(path.clone(), *digest),
+                    None => other.snapshot.files.remove(path),
+                };
+            }
         }
     }
 }

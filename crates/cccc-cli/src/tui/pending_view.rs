@@ -200,7 +200,7 @@ fn detail(frame: &mut Frame, app: &App, request: &super::pending::Row, theme: Th
                 .question
                 .as_ref()
                 .and_then(|question| question.option(id))
-                .map(|option| format!("{}. {}", id, option.label))
+                .map(|option| format!("{}. {}", id, option.display_label()))
                 .unwrap_or_else(|| id.clone());
             lines.extend(
                 text::wrap_words(&text::one_line(&label), width.saturating_sub(2))
@@ -292,7 +292,7 @@ fn detail(frame: &mut Frame, app: &App, request: &super::pending::Row, theme: Th
                         format!(
                             " Answer recorded: {}. {}",
                             option.id,
-                            text::one_line(&option.label)
+                            text::one_line(option.display_label())
                         )
                     },
                 )
@@ -326,7 +326,7 @@ fn option_label(option: &QuestionOption, selected: bool, recommended: bool) -> S
         if selected { "x" } else { " " },
         option.id,
         if recommended { "(recommended) " } else { "" },
-        text::one_line(&option.label)
+        text::one_line(option.display_label())
     )
 }
 
@@ -348,7 +348,7 @@ fn question_body(question: &Question, width: usize, include_labels: bool) -> Str
             || text::width(&option_label(option, false, recommended)) > width.saturating_sub(4);
         if truncated || !option.consequence.is_empty() {
             let description = if truncated {
-                let mut description = format!("{}. {}", option.id, option.label);
+                let mut description = format!("{}. {}", option.id, option.display_label());
                 if !option.consequence.is_empty() {
                     description.push_str(" — ");
                     description.push_str(&option.consequence);

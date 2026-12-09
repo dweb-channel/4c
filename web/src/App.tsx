@@ -54,6 +54,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useConnectWorkbench } from "./features/connect/useConnectWorkbench";
 import { ConnectRemotePanel } from "./features/connect/ConnectRemotePanel";
 import { PendingReplyProvider } from "./features/pendingReplies/PendingReplyProvider";
+import { usePageSoundController } from "./features/pageSound/controller";
 
 // Body already reserves the top safe area. Keep this flow box inside the
 // visual viewport; fixed overlays still use the complete VISUAL_VIEWPORT_BOX.
@@ -287,9 +288,6 @@ export default function App({
     cleanup: cleanupSSE,
   } = useSSE({ activeTabRef, chatAtBottomRef, actorsRef });
 
-  const { dropOverlayOpen, handleAppendComposerFiles, resetDragDrop, WEB_MAX_FILE_MB } =
-    useDragDrop({ selectedGroupId });
-
   const { handleStartGroup, handleGroupControl, handleDeleteGroup } = useGroupActions();
 
   const computedSendGroupId = getEffectiveComposerDestGroupId(
@@ -339,17 +337,10 @@ export default function App({
     ],
   );
 
-  const { parseUrlDeepLink, openMessageWindow } = useDeepLink({
-    groups,
-    groupsLoaded,
-    setGroups,
-    getGroupsSnapshot,
-    selectedGroupId,
-    setSelectedGroupId,
-    setActiveTab,
-    openChatWindow,
-    showError,
-  });
+  // Message links need the Connect selection, which is created after the
+  // access check below; startup routing reaches them through this forwarder.
+  const parseUrlDeepLinkRef = React.useRef<() => void>(() => {});
+  const parseUrlDeepLink = useCallback(() => parseUrlDeepLinkRef.current(), []);
 
   useWebMods();
 
@@ -384,8 +375,43 @@ export default function App({
     editingActor,
     sseStatus,
   });
+  // The same condition shows the Notifications settings where the page sound is chosen.
+  usePageSoundController(webModeKnown && !webReadOnly && !connectEmbedded);
   const connect = useConnectWorkbench(!connectEmbedded && !webReadOnly, refreshWebAccessSession);
   const remoteSelected = Boolean(connect.selected);
+  // A remote Group replaces the local workspace, so no local Group is shown.
+  const shownGroupId = remoteSelected ? "" : selectedGroupId;
+  // The list of waiting requests also replaces it, but the Group behind the list stays loaded
+  // and connected, so returning keeps its view. Links and dropped files still treat that Group
+  // as not shown: a link leaves the list for its Group, a dropped file is not added unseen.
+  const pendingInboxOpen = useUIStore((state) => state.pendingInboxOpen);
+  const localWorkspaceHidden = remoteSelected || pendingInboxOpen;
+  const navigationGroupId = localWorkspaceHidden ? "" : selectedGroupId;
+  const { selectLocal } = connect;
+  const showLocalGroup = useCallback(
+    (groupId: string) => {
+      selectLocal();
+      useUIStore.getState().setPendingInboxOpen(false);
+      setSelectedGroupId(groupId);
+    },
+    [selectLocal, setSelectedGroupId],
+  );
+  const { dropOverlayOpen, handleAppendComposerFiles, resetDragDrop, WEB_MAX_FILE_MB } =
+    useDragDrop({ selectedGroupId: navigationGroupId });
+
+  const { parseUrlDeepLink: parseMessageLink, openMessageWindow } = useDeepLink({
+    groups,
+    groupsLoaded,
+    setGroups,
+    getGroupsSnapshot,
+    selectedGroupId: navigationGroupId,
+    setSelectedGroupId: showLocalGroup,
+    localWorkspaceHidden,
+    setActiveTab,
+    openChatWindow,
+    showError,
+  });
+  parseUrlDeepLinkRef.current = parseMessageLink;
 
   const { handleTouchStart, handleTouchEnd } = useSwipeNavigation({
     tabs: allTabs,
@@ -415,7 +441,7 @@ export default function App({
   const hasReplyTarget = !!replyTarget;
 
   useAppGroupLifecycle({
-    selectedGroupId: remoteSelected ? "" : selectedGroupId,
+    selectedGroupId: shownGroupId,
     destGroupId,
     sendGroupId,
     hasReplyTarget,
@@ -517,6 +543,7 @@ export default function App({
           }
           canUseVoice={canManageGroups && !connectEmbedded}
           onOpenVoiceSource={openMessageWindow}
+          onOpenMessage={openMessageWindow}
           orderedGroups={orderedGroups}
           archivedGroupIds={archivedGroupIds}
           selectedGroupId={selectedGroupId}
@@ -555,10 +582,7 @@ export default function App({
           chatAtBottomRef={chatAtBottomRef}
           onThemeChange={setTheme}
           onTextScaleChange={setTextScale}
-          onSelectGroup={(groupId) => {
-            connect.selectLocal();
-            setSelectedGroupId(groupId);
-          }}
+          onSelectGroup={showLocalGroup}
           onWarmGroup={(gid) => void warmGroup(gid)}
           onCreateGroup={
             !webReadOnly && canManageGroups
@@ -647,10 +671,7 @@ export default function App({
               composerRef={composerRef}
               onStartReply={startReply}
               onNativeActorCreated={onNativeActorCreated}
-              onSelectGroup={(groupId) => {
-                connect.selectLocal();
-                setSelectedGroupId(groupId);
-              }}
+              onSelectGroup={showLocalGroup}
               onThemeChange={setTheme}
               onTextScaleChange={setTextScale}
               onDeleteGroup={handleDeleteGroup}

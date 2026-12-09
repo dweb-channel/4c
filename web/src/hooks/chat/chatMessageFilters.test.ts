@@ -14,17 +14,13 @@ it("matches Pinned by the Group's pins, combined with the sender set", () => {
 });
 
 it("shows All for a stored filter whose tab is not offered", () => {
-  const all = { waiting: true, pinned: true, attachments: true };
+  const all = { pinned: true, attachments: true };
   expect(shownChatFilter("pinned", all)).toBe("pinned");
-  expect(shownChatFilter("pending_user", all)).toBe("pending_user");
   expect(shownChatFilter("pinned", { ...all, pinned: false })).toBe("all");
-  expect(shownChatFilter("pending_user", { ...all, waiting: false })).toBe("all");
   expect(shownChatFilter("attachments", all)).toBe("attachments");
   // An exhibit shows no filter tabs, so a remembered Attachments view would have no way out.
   expect(shownChatFilter("attachments", { ...all, attachments: false })).toBe("all");
-  expect(shownChatFilter("user", { waiting: false, pinned: false, attachments: false })).toBe(
-    "user",
-  );
+  expect(shownChatFilter("user", { pinned: false, attachments: false })).toBe("user");
 });
 
 it("says a Group has no pinned messages only when it has none", () => {

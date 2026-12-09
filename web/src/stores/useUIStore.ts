@@ -23,7 +23,7 @@ interface UINotice {
   durationMs?: number;
 }
 
-export type ChatFilter = "all" | "user" | "pinned" | "attachments" | "pending_user";
+export type ChatFilter = "all" | "user" | "pinned" | "attachments";
 /** Empty means unrestricted; entries are concrete event.by identities. */
 export type ChatSenderFilter = string[];
 
@@ -133,6 +133,8 @@ interface UIState {
   sidebarWidth: number;
   /** Counts and the filter for requests waiting for the user's answer. */
   showPendingPrompts: boolean;
+  /** The list of requests from every Group is in place of the workspace; never saved. */
+  pendingInboxOpen: boolean;
   isSmallScreen: boolean;
   composerHeight: number | null;
   chatSessions: Record<string, ChatSessionState>;
@@ -161,6 +163,7 @@ interface UIState {
   setSidebarCollapsed: (v: boolean) => void;
   setSidebarWidth: (v: number) => void;
   setShowPendingPrompts: (v: boolean) => void;
+  setPendingInboxOpen: (v: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setShowScrollButton: (groupId: string, v: boolean) => void;
   setChatUnreadCount: (groupId: string, v: number) => void;
@@ -349,8 +352,7 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
       chatFilter:
         session.chatFilter === "user" ||
         session.chatFilter === "pinned" ||
-        session.chatFilter === "attachments" ||
-        session.chatFilter === "pending_user"
+        session.chatFilter === "attachments"
           ? session.chatFilter
           : "all",
       scrollSnapshot: null,
@@ -442,6 +444,7 @@ export const useUIStore = create<UIState>((set) => ({
   sidebarCollapsed: loadSidebarCollapsed(),
   sidebarWidth: loadSidebarWidth(),
   showPendingPrompts: loadPendingPrompts(),
+  pendingInboxOpen: false,
   isSmallScreen: false,
   composerHeight: loadComposerHeight(),
   chatSessions: loadChatSessions(),
@@ -513,6 +516,7 @@ export const useUIStore = create<UIState>((set) => ({
 
   setTransitioning: (v) => set({ isTransitioning: v }),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
+  setPendingInboxOpen: (v) => set({ pendingInboxOpen: v }),
   setSidebarCollapsed: (v) => {
     saveSidebarCollapsed(v);
     set({ sidebarCollapsed: v });

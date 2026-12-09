@@ -162,7 +162,7 @@ export function SortableGroupItem({
           >
             {initial}
           </span>
-          <GroupPendingIndicator groupId={gid} groupName={groupTitle} collapsed />
+          <GroupPendingIndicator groupId={gid} collapsed />
         </button>
         {menu.menu}
       </div>
@@ -238,15 +238,10 @@ export function SortableGroupItem({
             {/* One bar per member, as before the status line replaced them. */}
             <GroupActorStatusBars groupId={gid} className="mt-0.5" />
           </div>
+          <span data-group-pending-slot="" className="ml-2 shrink-0 empty:hidden">
+            <GroupPendingIndicator groupId={gid} />
+          </span>
         </button>
-        {/* Render the pending slot only when a badge is present so rows keep full width for
-            the Group name. The connection count stays in the menu. */}
-        <div
-          data-group-pending-slot=""
-          className="flex shrink-0 items-center justify-end empty:hidden"
-        >
-          <GroupPendingIndicator groupId={gid} groupName={groupTitle} />
-        </div>
         <div className="flex w-8 shrink-0 justify-end pointer-coarse:w-[44px]">
           {menu.available && (
             <GroupItemMenuTrigger

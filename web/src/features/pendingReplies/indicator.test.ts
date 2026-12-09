@@ -1,7 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import {
   aggregatePendingIndicator,
-  pendingFilterIndicator,
   pendingIndicator,
   pendingIndicatorStatusLabel,
   pendingIndicatorSummaryLabel,
@@ -35,7 +34,6 @@ it("says when the running daemon cannot give a count, still without a zero", () 
     daemonUnsupported: true,
   });
   expect(pendingIndicator({ state: "unknown", pending: null })?.daemonUnsupported).toBeUndefined();
-  expect(pendingFilterIndicator(unsupported, true)?.text).toBe("?");
   const summaries = { a: { state: "fresh" as const, pending: 2 }, b: unsupported };
   expect(aggregatePendingIndicator(summaries, ["a", "b"])).toEqual({
     text: "2+?",
@@ -58,7 +56,6 @@ it("distinguishes needs-user, Chet-handling, and unknown unattended states witho
     tone: "chet",
     withChetCount: 2,
   });
-  expect(pendingFilterIndicator(withChetOnly, false)).toMatchObject({ text: "2", tone: "chet" });
 
   const handedBack = {
     state: "fresh" as const,

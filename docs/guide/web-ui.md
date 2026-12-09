@@ -137,7 +137,7 @@ Reordering or archiving Groups does not move an existing selection.
 
 ### Group message and terminal views
 
-Use a Group's **Add Agent → Add existing sessions** to admit user-owned CLI sessions: Codex, Claude Code, Pi and OpenCode V2 on this computer, and the same applications on a paired computer; **Settings → Session access** manages which sessions and computers may join. Their native applications retain runtime ownership; the Web shows Group access, receive availability and recovery guidance instead of a mirrored terminal. See [native session setup and lifecycle](./local-sessions).
+Use a Group's **Add Agent → Native session** to admit user-owned CLI sessions: Codex, Claude Code, Pi and OpenCode V2 on this computer, and the same applications on a paired computer; **Settings → Session access** manages which sessions and computers may join. Their native applications retain runtime ownership; the Web shows Group access, receive availability and recovery guidance instead of a mirrored terminal. See [native session setup and lifecycle](./local-sessions).
 
 On desktop, Group editing, search, context and runtime controls stay directly in the header.
 **Group connections** is available under the current Group’s settings and in each Group’s sidebar **⋮** menu, including remote Groups
@@ -151,11 +151,10 @@ time. A choice applies with one click or tap and keeps the menu open; arrow keys
 choice's selection. Narrow headers use the overflow sheet with the same choices and access
 rules; message area width is offered only on screens 768px and wider.
 Message identities, recipients, references, timestamps and actions follow the text-size preference.
-**‘Waiting for you’ indicators** under Appearance turns off what marks requests waiting for your
-answer: the sidebar's counts, including the archived Groups' total and the one on the phone's sidebar
-button, and the **Waiting for you** filter inside each Group. Those requests then read as ordinary
-messages: one without a question is answered with the message's **Reply**, and one that asks a
-question still shows it so you can answer in place, without the Waiting for you frame.
+**‘Waiting for you’ indicators** under Appearance hides the **Waiting for you** entry and the
+sidebar counts, including the archived Groups' total and the count on the phone's sidebar button.
+Those requests then read as ordinary messages. Use **Reply** on a request without a question.
+A question keeps its choices so you can answer in place, without the Waiting for you frame.
 An answer already being sent keeps its form until it is confirmed, so it can be retried.
 A question's options can take a note: after you choose one, **+ Add a note (optional)** beside
 **Send answer** opens a box, and the requester receives your choice and your words in one reply.
@@ -329,7 +328,10 @@ filter by name, path or sender, followed by **Recently closed**. Several tabs cl
 come back together, from that list or from the **Undo** notice that follows for eight seconds.
 Closing the last tab leaves the desktop panel open with **Recently closed** available inside it.
 If **Files** or **Presentation** is open in the right column, it takes that space again.
-Focus the tab strip and use the left and right arrow keys to select open tabs. Right-click a tab
+Focus the tab strip and use the left and right arrow keys to select open tabs. While an
+attachment tab is shown on desktop, the arrow keys and a sideways drag on a fitted image also move
+to the neighbouring tab without focusing the strip; content that uses the arrow keys itself, such
+as an enlarged image, a video, a PDF or a web page, keeps them. Right-click a tab
 for **Close**, **Close others**, **Close tabs to the right** and **Close all**. **All** also offers
 **Close others** and **Close all**. Delete closes the selected tab.
 
@@ -407,9 +409,11 @@ When a filtered list has earlier pages, **Load older results** above the message
 page, even if only a few messages are visible or a page has no matches. A short **All** list offers
 the same action when older messages remain.
 
-When **Waiting for you** has loaded no requests and a fresh count confirms that none are waiting,
-the view returns to **All**. Requests answered or withdrawn during the current visit remain listed
-until you leave it. A failed load or an unknown or stale count does not trigger the switch.
+Open **Waiting for you** at the top of the Group list to find requests from the Groups you
+can access on this instance. On a phone, the sidebar button shows the total and opens the Group
+drawer. Each Group's count is part of its button. Select the button to open the Group.
+Answer in the list or choose **Show in chat** for context. Requests and their answers
+also appear in the conversation under **All**.
 
 **Pinned** keeps the messages you need to come back to. Choose **Pin message** in a message's menu
 and a small pin follows its time. The **Pinned** tab shows how many the Group has and lists them in
@@ -429,13 +433,16 @@ left. The sender filter applies here too, scrolling down loads older messages, a
 attachments that arrives while the tab is open appears at the top. A read-only exhibit does not
 offer the tab.
 
-**Tasks in messages.** A task ID written in a message, such as `T98`, is highlighted when the
+<a id="tasks-in-messages"></a>**Tasks in messages.** A task ID written in a message, such as `T98`, is highlighted when the
 task exists in this Group; pointing at it shows the task's title and status, and clicking it opens
 the task's details. A finished task's ID is dimmed. IDs inside code, links and file paths, and in
 messages copied in from another Group, stay plain. To mention a task, type `#` in the composer: the
 Group's most recent open tasks are listed below the Groups, and typing `T9` or a keyword from a title
 narrows the list (the search ends at a space). Choosing one inserts its ID as plain text. `#` followed only by digits, as in
 `PR #233`, lists no tasks. Known task IDs use the same highlight tint while you type in the composer.
+To create a task, choose **New task** under **Project Context** → **Tasks**, then mention it with `#`.
+From the CLI, `cccc tracked-send` creates a task and sends one message linked to it in a single
+step; agents do the same with the `cccc_tracked_send` tool.
 
 **A task's conversation.** Choose **View conversation** in a task's details, and the chat shows
 only that task's messages. The filters make way for a bar that names
@@ -467,8 +474,8 @@ return. If you were following the latest messages, the new view follows them too
 or tapped a message that it contains: that message then keeps its height. A list too short to
 scroll always counts as following, so clicking a message there is what carries it over. A view you
 only look at, without scrolling or interacting with its messages, leaves your place unchanged, so
-switching back returns exactly where you were. **Waiting for you** and **Pinned** keep a message
-from your screen only when they list it, and otherwise open at their newest message. Messages that
+switching back returns exactly where you were. **Pinned** keeps a message from your screen only
+when it lists it, and otherwise opens at its newest message. Messages that
 are not loaded, such as older ones a filter has not reached yet, cannot be kept. A place is kept for up to
 30 minutes while the page stays open, not across a reload.
 
@@ -480,15 +487,26 @@ where the column has room for it, or follows the message's time on touch screens
 narrower column. **Back to filtered conversation** restores the filters and returns to the
 place you were reading.
 
-Opening a message from a notification, a link or search shows it in the live conversation when it
-is already loaded and no filter is on; new messages keep arriving as usual. Otherwise **Viewing a
-message** shows it with the messages around it. Either way it opens just below the header and is
-held there briefly as the view settles, unless you scroll first; on a phone the Group list stays
-closed. Scrolling down past the end, or **Load newer messages**, loads the messages that follow,
-and scrolling on from the newest returns to the live conversation when no filter is on. Earlier
-messages cannot be loaded in that view. **Return to latest** at the top leaves it at any time, and
-the floating **Back to latest** button, when shown, also leaves it. With a filter on, the top
-button reads **Back to filtered conversation**, and both return to the filtered conversation.
+Opening a message from a notification, a link, the resource panel or a forwarded message's source
+brings its Group's conversation forward and leaves what you were reading in place until the message
+can be shown; it also closes search. A message already loaded opens in the live conversation: where
+you are when the view shows it, such as **All**, or **User-related** for a message to you, and
+otherwise in **All**, with any sender choice or task conversation left. A message not loaded yet is
+read together with the messages around it, and **Loading nearby messages…** appears if that takes a
+moment. If it arrives meanwhile, it opens in the live conversation; otherwise those messages open in
+**All** with the filter tabs in reach, and a note at the top says when earlier messages are not
+loaded there. Scrolling down past the end, or **Load newer messages**, loads the messages that
+follow, scrolling on from the newest returns to the live conversation, the floating **Back to
+latest** button leaves those messages, also in a read-only view, and choosing a filter opens that view. Either way the message
+opens just below the header and is held there briefly as the view settles, unless you scroll first;
+on a phone the Group list stays closed. If the message cannot be opened, or takes longer than 10
+seconds, the view stays as it was and a notice says so.
+
+**Show in chat** and **View message** open the message with the messages around it under **Viewing
+a message** and keep the view you came from: **Return to latest**, or **Back to filtered
+conversation** when a filter or a task's conversation is on, returns to it. A search result opens the
+same way while search stays open, and leaving search returns to the place you were reading when you
+opened it. If the message cannot be opened, the view stays as it was and a notice says so.
 
 Message search shows the current Group name and sender display names. Enter or **Search** submits the keywords; changing a filter reruns the submitted query. Typing new keywords does not change existing highlights or pagination until you submit again. Initial guidance, loading, no matches and failed requests are separate states. **Open** returns to the message context; reply and copying the event ID remain available.
 
@@ -698,13 +716,14 @@ now and then and moves while Chet has work being sent, queued or carried out; wi
 under Appearance, or the system's reduced-motion setting, it holds still. You can write a message
 without starting a voice call. Chet uses its configured, signed-in
 Runtime; if a Group is selected when you send, it is included as context, not as a permission boundary.
-The adjacent microphone/square control starts or stops live audio. Minimizing Chet does not stop its
+The adjacent microphone/square control (**Start voice** / **Stop voice**) starts or stops live audio. Minimizing Chet does not stop its
 work or an active call. Sending text does not start a call. If a native Runtime combines that text
 with work already underway for a voice conversation or a background notification, the combined
 answer may also be returned through voice.
 
 Text sent through Chet's main input, observed voice transcripts and voice delegations, and their
-available work receipts and results are retained on the machine running CCCC as Chet's history. Drafts that have not
+available work receipts and results are retained on the machine running CCCC as Chet's history; what
+you send still goes to the model and voice providers you configure. Drafts that have not
 been sent stay in this browser and are shared by tabs using the same Web address; editing the draft
 concurrently in two tabs can overwrite a change. A receipt means work was accepted, not that it
 finished; if the outcome cannot be confirmed, Chet says so and does not automatically replay it.
@@ -855,6 +874,7 @@ subscription login (`grok login`) and requires `grok` on CCCC's PATH. Neither pa
 API key. The console distinguishes a missing Grok executable from a missing login and offers a status
 refresh. Status reads do not start a CLI or refresh login; Start uses Grok's native authentication
 manager, including its credential lock, and gives the browser only a short-lived connection secret.
+Reported drift in Grok Voice's pitch and timbre is not confirmed fixed.
 You can close the ChatGPT voice login reminder; this browser remembers your choice, and the login instructions remain available on Chet's call control.
 Grok uses `grok-voice-3.0`, direct browser WebSocket audio and server voice-activity detection. The
 browser resamples its microphone to 24 kHz PCM and plays output through the shared selected speaker.
@@ -1202,11 +1222,13 @@ process. Web Model uses a real system Chrome/Edge session for sites such as Chat
 page is only visible through **Browser** (or through the physical browser window on platforms that
 expose it).
 
-In Web Model settings, **Open ChatGPT** reuses the current page without reloading it. Complete sign-in
-and any website security verification manually in that browser. **Browser connected** describes the
-viewer connection; it does not mean ChatGPT is signed in. Delivery waits for the signed-in conversation
-composer, leaving the sign-in or verification page in place. Use **Reload ChatGPT page** only when you
-intend to restart the dedicated browser; its saved profile and delivery target are retained.
+In Web Model settings, **Open login window** opens the shared ChatGPT sign-in window or brings it to the front,
+preserving any sign-in already in progress. Complete sign-in and any website security verification manually
+in that browser. **Interactive view ready** describes the
+viewer connection; it does not mean ChatGPT is signed in, which the login card shows as **Signed in**.
+Delivery waits for the signed-in conversation composer, leaving the sign-in or verification page in place.
+**Refresh Web Model page** reloads the page without restarting the dedicated browser; its saved profile and
+delivery target are retained.
 
 ## Performance behavior
 
@@ -1310,7 +1332,8 @@ on the host Web UI or CLI.
 On first launch, managed Claude may ask you to trust its workspace or acknowledge
 its bypass-permissions disclaimer. The existing agent terminal stays available,
 and agent details show a persistent **Awaiting your confirmation in the terminal**
-notice. Make the choice yourself in that terminal and keep it open. CCCC does not
+notice; **Open confirmation terminal** takes you there. Make the choice yourself in that terminal
+and keep it open. CCCC does not
 answer the prompt or grant approval for you.
 
 CCCC treats changes to Claude's confirmation files as a reason to retry the managed
@@ -1397,7 +1420,11 @@ Close the preview to return to the original tab and its reading or playback posi
 
 Use the previous and next buttons to browse the previewable attachments in the same message in
 order. On a wide screen the buttons flank the preview. On a narrow screen they sit beneath it.
-The left and right arrow keys also work when focus is on the preview's controls. Within a PDF
+The left and right arrow keys also work when focus is on the preview's controls. Dragging a fitted
+image sideways, with the mouse or a finger, moves to the neighbouring attachment too: the image
+follows, then slides over, and at the first or last one it gives a little and springs back. On a
+touch screen, a sideways swipe elsewhere on the preview also steps. With **Motion** off under
+Appearance, or the system's reduced-motion setting, the step happens without the slide. Within a PDF
 or HTML frame, use the viewer's own controls. On desktop, **Open in a resource tab** opens
 the attachment shown in the preview in a resource tab.
 
@@ -1483,6 +1510,7 @@ Available Actor references include:
 - `@<actor_id>` - Reference a specific agent for targeted work
 
 For concrete delegated work that needs an owner, done criterion, evidence, handoff, or acceptance trail, use task-backed delegation. In chat it appears as a linked task chip; ordinary messages remain the right path for quick questions and discussion.
+[Tasks in messages](#tasks-in-messages) covers creating a task, mentioning it and reading its conversation.
 
 ### Replying
 
@@ -1692,6 +1720,33 @@ notifications, allow them in browser or device settings. A saved subscription
 that is not connected to the current account can be removed or enabled again
 from this page.
 
+### Sound alerts
+
+**Sound alerts**, at the end of **Settings → This instance → Notifications**,
+make an open CCCC page play a short sound when a new message is addressed to
+you. They are set in each browser, separately from system notifications, and
+are off by default. They are available in the private Web UI, not exhibit mode.
+Choose **All messages to me** or **Only when a reply is requested**. A message
+waiting for your reply or decision plays four short beeps; any other message
+plays two. **Test sound** plays both in that order, or only the request sound
+with **Only when a reply is requested**.
+
+- The page can stay in the background, but at least one CCCC page must be open.
+  Pages opened from the same address in one browser profile share the setting,
+  and one of them plays the sounds, so a message normally sounds once. When that
+  page closes, another open page that can already play sound takes over.
+- Your browser may block sound until you interact with the page. After a reload
+  or a browser restart, click the page once, or select **Test sound** when the
+  settings ask for it.
+- No sound plays while pages are closed, the connection to CCCC is lost, the
+  computer is asleep, or the browser or system has paused background pages.
+  Messages that arrive meanwhile do not sound later. Check **Waiting for you**
+  for requests that still need your reply, and the Group's chat for other
+  messages.
+- Importing or copying a Group does not sound its earlier messages.
+- Sound alerts need HTTPS or a local address such as localhost, and a browser
+  that supports Web Locks; otherwise the settings say why they are unavailable.
+
 ### Copy Groups
 
 Use **Copy Groups** when you need to duplicate, migrate, or back up a working group.
@@ -1801,6 +1856,12 @@ CCCC_WEB_HOST=$(tailscale ip -4) cccc
 ```
 
 ### Security
+
+The Web UI is a high-privilege interface: an administrator can start agents, change their
+commands and read every Group. Create an Admin Access Token before any non-local exposure, as
+described below, and serve public access over HTTPS. The daemon's IPC endpoint (a Unix socket or
+loopback TCP) is a trusted local interface without application authentication: do not expose it,
+and do not share `CCCC_HOME` with users you do not trust.
 
 Direct browser access through `localhost`, `127.0.0.1`, or `::1` is passwordless and does not
 create an Access Token. CCCC grants that request an in-memory local administrator principal only
@@ -1926,7 +1987,7 @@ does not sign the browser into this device. The displayed check time is the last
 status observation, not a continuous availability guarantee.
 
 Reach follows the same credential rule. Its status payload exposes only a tokenless public
-address. Clicking **Open Web** or **Copy Admin Link** asks the local authenticated
+address. Clicking **Open Web** or **Copy admin sign-in link** asks the local authenticated
 Rust Web session for a 120-second, one-time exchange code bound to that Reach
 origin. The public endpoint consumes the code once, establishes the HttpOnly
 cookie, and redirects to a clean `/ui/` URL.
@@ -1984,8 +2045,9 @@ cannot preserve the public host, configure its exact browser origin in
 
 A token scoped to selected Groups receives global stream
 metadata only for those Groups, and the global stream never carries message
-content. Full event content remains on the per-Group stream and is subject to
-the same scope check. Administrative capability changes require an Admin token.
+content. Metadata for a message addressed to the user includes whether it asks
+for a reply. Full event content remains on the per-Group stream and is subject
+to the same scope check. Administrative capability changes require an Admin token.
 
 Same-origin browser requests carrying `Sec-Fetch-Site: same-origin` satisfy the
 Cookie CSRF check even when a reverse proxy rewrites Host or terminates HTTPS.

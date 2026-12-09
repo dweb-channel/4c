@@ -1,7 +1,7 @@
 import { requestWorkspaceNavigation } from "../../stores/workspaceNavigation";
 import { canOpenExistingSessions } from "../../features/connect/existingSessionsAccess";
 import { WorkspaceNavigationDialog } from "../workspace/WorkspaceNavigationDialog";
-import { useCallback, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { AppHeader } from "../layout/AppHeader";
 import { GroupConnectionsControl } from "../../features/connect/GroupConnectionsControl";
@@ -14,8 +14,10 @@ import {
 } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { useVoiceViewedMessages } from "../../features/codexVoice/useVoiceViewedMessages";
-import { useGroupStore, useUIStore } from "../../stores";
-import { PendingReplyNavigationContext } from "../../features/pendingReplies/context";
+import { useUIStore } from "../../stores";
+import { PendingInbox } from "../../features/pendingReplies/PendingInbox";
+import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
+import { useChatObscuringView } from "../../hooks/useChatObscuringView";
 import { ActorTab } from "../../pages/ActorTab";
 import { ChatTab } from "../../pages/chat";
 import type {
@@ -40,6 +42,8 @@ type AppShellProps = {
   remoteWorkspace?: React.ReactNode;
   canUseVoice?: boolean;
   onOpenVoiceSource?: (groupId: string, eventId: string) => void;
+  /** Opens a message in its Group's conversation, as a notification does. */
+  onOpenMessage?: (groupId: string, eventId: string) => void;
   orderedGroups: GroupMeta[];
   archivedGroupIds: string[];
   selectedGroupId: string;
@@ -130,6 +134,7 @@ export function AppShell({
   remoteWorkspace,
   canUseVoice = false,
   onOpenVoiceSource,
+  onOpenMessage,
   orderedGroups,
   archivedGroupIds,
   selectedGroupId,
@@ -220,21 +225,28 @@ export function AppShell({
   const [mobileReadingHidden, setMobileReadingHidden] = useState(false);
   const [mobileReadingOverlay, setMobileReadingOverlay] = useState(false);
   const messagesVisible = useUIStore((state) => groupMessagesVisible(selectedGroupId, state));
-  const openPendingReplies = useCallback(
-    (groupId: string) => {
-      requestWorkspaceNavigation(() => {
-        onSelectGroup(groupId);
-        useGroupStore.getState().closeChatWindow(groupId);
-        const ui = useUIStore.getState();
-        ui.setChatSenderFilter(groupId, []);
-        ui.setChatFilter(groupId, "pending_user");
-        ui.setGroupWorkView(groupId, "messages");
-        ui.setChatMobileSurface(groupId, "messages");
-        ui.setActiveTab("chat");
-        onCloseSidebar();
-      });
-    },
-    [onSelectGroup, onCloseSidebar],
+  // The list of every Group's requests takes the workspace's place, like a remote Group, while
+  // the Group behind it stays loaded so that returning to it keeps its view.
+  const pendingInboxOpen = useUIStore((state) => state.pendingInboxOpen);
+  const visiblePending = useVisiblePendingSummary();
+  const inboxShown = pendingInboxOpen && !!visiblePending && !remoteWorkspace && !connectEmbedded;
+  const workspaceReplaced = Boolean(remoteWorkspace) || inboxShown;
+  // Messages arriving behind the list are not seen, so they still count as unread.
+  useChatObscuringView(inboxShown);
+  useEffect(() => {
+    // Ends the visit when the list cannot show: a remote Group, no access, indicators off.
+    if (pendingInboxOpen && !inboxShown) useUIStore.getState().setPendingInboxOpen(false);
+  }, [inboxShown, pendingInboxOpen]);
+  const openPendingInbox = useCallback(() => {
+    requestWorkspaceNavigation(() => {
+      connect?.selectLocal();
+      useUIStore.getState().setPendingInboxOpen(true);
+      onCloseSidebar();
+    });
+  }, [connect, onCloseSidebar]);
+  const openGroupFromInbox = useCallback(
+    (groupId: string) => requestWorkspaceNavigation(() => onSelectGroup(groupId)),
+    [onSelectGroup],
   );
   const openGroupAutomation = useCallback(
     (groupId: string) => {
@@ -243,66 +255,79 @@ export function AppShell({
         openSettingsTarget({ scope: "group", tab: "automation" });
       };
       // Group settings follow the selected Group, so select it first.
-      if (!remoteWorkspace && groupId === selectedGroupId) open();
+      if (!workspaceReplaced && groupId === selectedGroupId) open();
       else
         requestWorkspaceNavigation(() => {
           onSelectGroup(groupId);
           open();
         });
     },
-    [onCloseSidebar, onSelectGroup, openSettingsTarget, remoteWorkspace, selectedGroupId],
+    [onCloseSidebar, onSelectGroup, openSettingsTarget, workspaceReplaced, selectedGroupId],
   );
   useVoiceViewedMessages(
     contentRef,
     selectedGroupId,
-    !webReadOnly && canUseVoice && messagesVisible && !remoteWorkspace,
+    !webReadOnly && canUseVoice && messagesVisible && !workspaceReplaced,
   );
 
   return (
-    <PendingReplyNavigationContext.Provider value={openPendingReplies}>
-      <div
-        className={`relative h-full min-h-0 ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
-        style={shellStyle}
-      >
-        {!connectEmbedded ? (
-          <GroupSidebar
-            connect={connect}
-            orderedGroups={orderedGroups}
-            archivedGroupIds={archivedGroupIds}
-            selectedGroupId={remoteWorkspace ? "" : selectedGroupId}
-            isOpen={sidebarOpen}
-            isCollapsed={sidebarCollapsed}
-            sidebarWidth={sidebarWidth}
-            isDark={isDark}
-            readOnly={webReadOnly}
-            codexVoice={canUseVoice ? codexVoice : undefined}
-            onSelectGroup={(groupId) => {
-              if (!remoteWorkspace && groupId === selectedGroupId) onSelectGroup(groupId);
-              else requestWorkspaceNavigation(() => onSelectGroup(groupId));
-            }}
-            onWarmGroup={onWarmGroup}
-            onCreateGroup={onCreateGroup}
-            onClose={onCloseSidebar}
-            onToggleCollapse={onToggleSidebar}
-            onResizeWidth={onResizeSidebar}
-            onReorderSection={onReorderGroupsInSection}
-            onArchiveGroup={onArchiveGroup}
-            onRestoreGroup={onRestoreGroup}
-            onControlGroup={webReadOnly ? undefined : onControlGroup}
-            onDeleteGroup={webReadOnly || !canAccessAccount ? undefined : onDeleteGroup}
-            onOpenGroupConnections={
-              !webReadOnly && canAccessAccount ? setGroupConnections : undefined
-            }
-            onOpenGroupAutomation={webReadOnly ? undefined : openGroupAutomation}
-          />
-        ) : null}
+    <div
+      className={`relative h-full min-h-0 ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
+      style={shellStyle}
+    >
+      {!connectEmbedded ? (
+        <GroupSidebar
+          connect={connect}
+          orderedGroups={orderedGroups}
+          archivedGroupIds={archivedGroupIds}
+          selectedGroupId={workspaceReplaced ? "" : selectedGroupId}
+          isOpen={sidebarOpen}
+          isCollapsed={sidebarCollapsed}
+          sidebarWidth={sidebarWidth}
+          isDark={isDark}
+          readOnly={webReadOnly}
+          codexVoice={canUseVoice ? codexVoice : undefined}
+          onSelectGroup={(groupId) => {
+            if (!workspaceReplaced && groupId === selectedGroupId) onSelectGroup(groupId);
+            else requestWorkspaceNavigation(() => onSelectGroup(groupId));
+          }}
+          onWarmGroup={onWarmGroup}
+          onCreateGroup={onCreateGroup}
+          onClose={onCloseSidebar}
+          onToggleCollapse={onToggleSidebar}
+          onResizeWidth={onResizeSidebar}
+          onReorderSection={onReorderGroupsInSection}
+          onArchiveGroup={onArchiveGroup}
+          onRestoreGroup={onRestoreGroup}
+          onControlGroup={webReadOnly ? undefined : onControlGroup}
+          onDeleteGroup={webReadOnly || !canAccessAccount ? undefined : onDeleteGroup}
+          onOpenGroupConnections={
+            !webReadOnly && canAccessAccount ? setGroupConnections : undefined
+          }
+          onOpenGroupAutomation={webReadOnly ? undefined : openGroupAutomation}
+          pendingInbox={
+            onOpenMessage ? { active: inboxShown, onOpen: openPendingInbox } : undefined
+          }
+        />
+      ) : null}
 
-        <main
-          data-group-shell
-          inert={(!connectEmbedded && isSmallScreen && sidebarOpen) || undefined}
-          className="absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden md:relative md:inset-auto bg-transparent md:bg-[var(--color-chat-bg)]"
-        >
-          {remoteWorkspace || (
+      <main
+        data-group-shell
+        inert={(!connectEmbedded && isSmallScreen && sidebarOpen) || undefined}
+        className="absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden md:relative md:inset-auto bg-transparent md:bg-[var(--color-chat-bg)]"
+      >
+        {remoteWorkspace ||
+          (inboxShown && onOpenMessage ? (
+            <PendingInbox
+              orderedGroups={orderedGroups}
+              archivedGroupIds={archivedGroupIds}
+              isDark={isDark}
+              groupLabelById={groupLabelById}
+              onOpenSidebar={onOpenSidebar}
+              onOpenGroup={openGroupFromInbox}
+              onOpenMessage={onOpenMessage}
+            />
+          ) : (
             <>
               <AppHeader
                 mobileReadingHidden={isSmallScreen && mobileReadingHidden}
@@ -421,32 +446,31 @@ export function AppShell({
                 </div>
               </div>
             </>
-          )}
-        </main>
+          ))}
+      </main>
 
-        <WorkspaceNavigationDialog />
-        <GroupConnectionsControl
-          enabled={!webReadOnly && canAccessAccount}
-          groupId={selectedGroupId}
-          groups={orderedGroups}
-          onOpenAccount={onOpenAccount}
-          onOpenExistingSessions={(targetGroupId, closeConnections) =>
-            // A pending edit may hold the workbench; on cancel the connections dialog stays open.
-            requestWorkspaceNavigation(() => {
-              if (!canOpenExistingSessions(targetGroupId)) return;
-              closeConnections();
-              onSelectGroup(targetGroupId);
-              useModalStore.getState().openExistingSessions(targetGroupId);
-            })
-          }
-        />
-        <CodexVoiceOverlays
-          voice={codexVoice}
-          isDark={isDark}
-          isSmallScreen={isSmallScreen}
-          onOpenSource={onOpenVoiceSource}
-        />
-      </div>
-    </PendingReplyNavigationContext.Provider>
+      <WorkspaceNavigationDialog />
+      <GroupConnectionsControl
+        enabled={!webReadOnly && canAccessAccount}
+        groupId={selectedGroupId}
+        groups={orderedGroups}
+        onOpenAccount={onOpenAccount}
+        onOpenExistingSessions={(targetGroupId, closeConnections) =>
+          // A pending edit may hold the workbench; on cancel the connections dialog stays open.
+          requestWorkspaceNavigation(() => {
+            if (!canOpenExistingSessions(targetGroupId)) return;
+            closeConnections();
+            onSelectGroup(targetGroupId);
+            useModalStore.getState().openExistingSessions(targetGroupId);
+          })
+        }
+      />
+      <CodexVoiceOverlays
+        voice={codexVoice}
+        isDark={isDark}
+        isSmallScreen={isSmallScreen}
+        onOpenSource={onOpenVoiceSource}
+      />
+    </div>
   );
 }

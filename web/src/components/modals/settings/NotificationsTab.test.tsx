@@ -6,6 +6,8 @@ import { NotificationsTab } from "./NotificationsTab";
 import * as push from "../../../features/pushNotifications/subscription";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// These tests cover system notifications; Sound alerts have their own tests.
+vi.mock("./PageSoundSection", () => ({ PageSoundSection: () => null }));
 vi.mock("../../../features/pushNotifications/subscription", async (importOriginal) => ({
   // The status table itself is pure; the tab is tested through it.
   PUSH_STATUS_EVENT: (await importOriginal<typeof push>()).PUSH_STATUS_EVENT,
@@ -31,11 +33,13 @@ const subscription = { endpoint: "https://push.example/sub" } as PushSubscriptio
 const entry = { subscription } as push.BrowserSubscription;
 const prepared = { manager: {} } as push.PreparedPush;
 let bound: push.BrowserSubscription | null;
+const originalPermissions = Object.getOwnPropertyDescriptor(navigator, "permissions");
 
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.clearAllMocks();
   vi.stubGlobal("Notification", { permission: "default", requestPermission });
+  Object.defineProperty(navigator, "permissions", { configurable: true, value: undefined });
   requestPermission.mockResolvedValue("granted");
   bound = null;
   vi.mocked(push.pushSupported).mockReturnValue(true);
@@ -69,6 +73,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  if (originalPermissions) Object.defineProperty(navigator, "permissions", originalPermissions);
+  else Reflect.deleteProperty(navigator, "permissions");
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

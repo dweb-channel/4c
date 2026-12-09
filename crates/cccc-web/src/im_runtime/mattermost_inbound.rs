@@ -163,20 +163,7 @@ impl MattermostInbound {
         .await
         {
             InboundDecision::Reply(reply) => {
-                // Mattermost intercepts bare slash commands; show the @Bot prefix in help.
-                let mut reply = reply;
-                for command in [
-                    "/subscribe",
-                    "/unsubscribe",
-                    "/send",
-                    "/pause",
-                    "/resume",
-                    "/verbose",
-                    "/status",
-                    "/help",
-                ] {
-                    reply = reply.replace(command, &format!("@{} {command}", self.api.username));
-                }
+                let reply = with_bot_mention(&reply, &self.api.username);
                 // The decision may have changed authorization; remember it before feedback to prevent control-command replay.
                 self.remember(post_id);
                 self.api.post(chat_id, thread_id, &reply, &[]).await?;
@@ -323,6 +310,25 @@ fn eligible_post(post: &Value, bot_id: &str) -> bool {
             .pointer("/props/from_webhook")
             .is_none_or(|v| v != "true" && v != true)
         && post["delete_at"].as_i64().unwrap_or(0) == 0
+}
+
+/// Mattermost intercepts bare slash commands, so a reply names each command after the bot mention.
+fn with_bot_mention(reply: &str, username: &str) -> String {
+    let mut reply = reply.to_owned();
+    for command in [
+        "/subscribe",
+        "/unsubscribe",
+        "/send",
+        "/pause",
+        "/resume",
+        "/verbose",
+        "/relay",
+        "/status",
+        "/help",
+    ] {
+        reply = reply.replace(command, &format!("@{username} {command}"));
+    }
+    reply
 }
 
 fn mention_remainder<'a>(raw: &'a str, username: &str) -> Option<&'a str> {

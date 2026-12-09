@@ -1,5 +1,10 @@
 use cccc_contracts::Event;
+use cccc_contracts::reply_question::{self, Stored};
 use serde_json::Value;
+
+/// A reply in an IM chat reaches CCCC as an ordinary message, never as the
+/// answer to a question, so a question tells the reader where to answer it.
+const ANSWER_IN_WEB: &str = "Answer in CCCC Web under Waiting for you.";
 
 pub(super) fn outbound_text(event: &Event, markdown_bold: bool) -> Option<String> {
     let text = event_text(event)?;
@@ -13,6 +18,15 @@ pub(super) fn outbound_text(event: &Event, markdown_bold: bool) -> Option<String
 
 fn event_text(event: &Event) -> Option<String> {
     if event.kind != "system.notify" {
+        // Only a question eligible for Waiting for you points there.
+        if cccc_core::user_requests::is_request(event)
+            && let Stored::Valid(question) = reply_question::stored(&event.data)
+        {
+            return Some(format!(
+                "{}\n\n{ANSWER_IN_WEB}",
+                question.text_without_reply_instruction()
+            ));
+        }
         return event
             .data
             .get("text")
