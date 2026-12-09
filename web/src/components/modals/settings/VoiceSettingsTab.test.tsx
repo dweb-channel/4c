@@ -421,7 +421,7 @@ describe("global voice configuration", () => {
       },
     });
     await act(async () =>
-      host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1].click(),
+      host.querySelectorAll<HTMLInputElement>('input[name="secretary-backlog"]')[1].click(),
     );
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ runtime: "codex" }),

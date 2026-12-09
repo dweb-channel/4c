@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { useVoiceAudioStore } from "../../stores/useVoiceAudioStore";
 import { SelectCombobox } from "../../components/SelectCombobox";
 import { LcdIcon } from "../../components/Icons";
@@ -55,101 +56,99 @@ export function VoiceAudioSettings({
       aria-labelledby="voice-audio-heading"
       data-voice-audio-settings
     >
-      <SettingsCard
-        title={<span id="voice-audio-heading">{t("voiceAudio.title")}</span>}
-        description={
-          expanded ? (
-            t("voiceAudio.scope")
-          ) : (
-            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>{`${t("voiceAudio.microphone")}: ${inputSummary}`}</span>
-              <span aria-hidden="true">·</span>
-              <span>{`${t("voiceAudio.speaker")}: ${outputSummary}`}</span>
-            </span>
-          )
-        }
-        actions={
-          <button
-            type="button"
-            className={classNames(secondaryButtonClass(), "inline-flex items-center gap-1.5")}
-            aria-expanded={expanded}
-            aria-controls="voice-audio-body"
-            onClick={() => setExpanded((open) => !open)}
-          >
-            <LcdIcon
-              icon={ChevronDown}
-              glyph="chevron-down"
-              size={14}
-              aria-hidden="true"
-              className={classNames("transition-transform", expanded && "rotate-180")}
-            />
-          </button>
-        }
-      >
-        <div id="voice-audio-body" hidden={!expanded}>
-          <SettingsRow label={t("voiceAudio.microphone")}>
-            <SelectCombobox
-              ariaLabel={t("voiceAudio.microphone")}
-              className={inputClass()}
-              value={preferences.inputDeviceId}
-              placeholder={t(
-                devices.loaded || devices.error
-                  ? "voiceAudio.savedUnavailable"
-                  : "voiceAudio.loading",
-              )}
-              onChange={(inputDeviceId) => update({ inputDeviceId })}
-              items={[
-                { value: "", label: t("voiceAudio.systemDefault") },
-                ...devices.inputs.map((device) => ({
-                  value: device.deviceId,
-                  label: devices.label("input", device.deviceId),
-                })),
-              ]}
-            />
-          </SettingsRow>
-          <SettingsRow label={t("voiceAudio.speaker")}>
-            {devices.supportsOutputSelection ? (
+      <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <SettingsCard
+          title={<span id="voice-audio-heading">{t("voiceAudio.title")}</span>}
+          description={
+            expanded ? (
+              t("voiceAudio.scope")
+            ) : (
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>{`${t("voiceAudio.microphone")}: ${inputSummary}`}</span>
+                <span aria-hidden="true">·</span>
+                <span>{`${t("voiceAudio.speaker")}: ${outputSummary}`}</span>
+              </span>
+            )
+          }
+          actions={
+            <CollapsibleTrigger
+              className={classNames(secondaryButtonClass(), "inline-flex items-center gap-1.5")}
+            >
+              <LcdIcon
+                icon={ChevronDown}
+                glyph="chevron-down"
+                size={14}
+                aria-hidden="true"
+                className={classNames("transition-transform", expanded && "rotate-180")}
+              />
+            </CollapsibleTrigger>
+          }
+        >
+          <CollapsiblePanel id="voice-audio-body" keepMounted className="p-0">
+            <SettingsRow label={t("voiceAudio.microphone")}>
               <SelectCombobox
-                ariaLabel={t("voiceAudio.speaker")}
+                ariaLabel={t("voiceAudio.microphone")}
                 className={inputClass()}
-                value={preferences.outputDeviceId}
+                value={preferences.inputDeviceId}
                 placeholder={t(
                   devices.loaded || devices.error
                     ? "voiceAudio.savedUnavailable"
                     : "voiceAudio.loading",
                 )}
-                onChange={(outputDeviceId) => update({ outputDeviceId })}
+                onChange={(inputDeviceId) => update({ inputDeviceId })}
                 items={[
                   { value: "", label: t("voiceAudio.systemDefault") },
-                  ...devices.outputs.map((device) => ({
+                  ...devices.inputs.map((device) => ({
                     value: device.deviceId,
-                    label: devices.label("output", device.deviceId),
+                    label: devices.label("input", device.deviceId),
                   })),
                 ]}
               />
-            ) : (
+            </SettingsRow>
+            <SettingsRow label={t("voiceAudio.speaker")}>
+              {devices.supportsOutputSelection ? (
+                <SelectCombobox
+                  ariaLabel={t("voiceAudio.speaker")}
+                  className={inputClass()}
+                  value={preferences.outputDeviceId}
+                  placeholder={t(
+                    devices.loaded || devices.error
+                      ? "voiceAudio.savedUnavailable"
+                      : "voiceAudio.loading",
+                  )}
+                  onChange={(outputDeviceId) => update({ outputDeviceId })}
+                  items={[
+                    { value: "", label: t("voiceAudio.systemDefault") },
+                    ...devices.outputs.map((device) => ({
+                      value: device.deviceId,
+                      label: devices.label("output", device.deviceId),
+                    })),
+                  ]}
+                />
+              ) : (
+                <p className="text-xs leading-5 text-[var(--color-text-muted)]">
+                  {t("voiceAudio.systemSpeaker")}
+                </p>
+              )}
+            </SettingsRow>
+            <div className="space-y-2 py-3.5">
               <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-                {t("voiceAudio.systemSpeaker")}
+                {t("voiceAudio.applyHint")} {t("voiceAudio.browserAsrHint")}
               </p>
-            )}
-          </SettingsRow>
-          <div className="space-y-2 py-3.5">
-            <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-              {t("voiceAudio.applyHint")} {t("voiceAudio.browserAsrHint")}
-            </p>
-            <p
-              role={error ? "alert" : undefined}
-              className={
-                error
-                  ? "text-xs leading-5 text-rose-600 dark:text-rose-400"
-                  : "text-xs leading-5 text-[var(--color-text-muted)]"
-              }
-            >
-              {error || t("voiceAudio.permissionHint")}
-            </p>
-          </div>
-        </div>
-      </SettingsCard>
+              <p
+                role={error ? "alert" : undefined}
+                className={
+                  error
+                    ? "text-xs leading-5 text-rose-600 dark:text-rose-400"
+                    : "text-xs leading-5 text-[var(--color-text-muted)]"
+                }
+              >
+                {error || t("voiceAudio.permissionHint")}
+              </p>
+            </div>
+          </CollapsiblePanel>
+        </SettingsCard>
+      </Collapsible>
     </section>
   );
 }

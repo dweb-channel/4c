@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import type { ActorProfile } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { SelectCombobox } from "../SelectCombobox";
-import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Surface } from "../ui/surface";
 import {
@@ -12,8 +11,13 @@ import {
   runtimeProfileScopeLabel,
   runtimeProfileRuntimeLabel,
 } from "./runtimeProfileControlsModel";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { classNames } from "../../utils/classNames";
 import { LcdIcon } from "../Icons";
-import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "./modeChoice";
 
 export type RuntimeConfigurationMode = "custom" | "profile";
 
@@ -48,41 +52,51 @@ export function RuntimeConfigurationModePicker({
   value,
   disabled,
   onChange,
+  hideLabel = false,
+  className,
 }: {
   value: RuntimeConfigurationMode;
   disabled?: boolean;
   onChange: (value: RuntimeConfigurationMode) => void;
+  hideLabel?: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation("actors");
   return (
-    <div>
-      <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
-        {t("creationMode")}
-      </div>
-      <div
-        role="group"
+    <div className={className}>
+      {!hideLabel && (
+        <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
+          {t("creationMode")}
+        </div>
+      )}
+      <SegmentedControl
         aria-label={t("creationMode")}
-        className={`${MODE_CHOICE_GROUP_CLASS} grid-cols-2`}
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next === "custom" || next === "profile") onChange(next);
+        }}
+        className="relative isolate grid w-full grid-cols-2 gap-0.5 rounded-xl bg-[var(--glass-tab-bg)] p-[3px]"
       >
-        <Button
-          type="button"
-          variant="outline"
-          {...modeChoiceProps(value === "custom")}
-          onClick={() => onChange("custom")}
-          disabled={disabled}
-        >
-          {t("customAgent")}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          {...modeChoiceProps(value === "profile")}
-          onClick={() => onChange("profile")}
-          disabled={disabled}
-        >
-          {t("fromActorProfile")}
-        </Button>
-      </div>
+        <SegmentedControlIndicator className="pointer-events-none rounded-[9px] bg-[var(--color-bg-primary)] shadow-[0_1px_2px_rgba(24,24,27,0.08),0_0_0_1px_rgba(24,24,27,0.04)] dark:bg-white/14" />
+        {(
+          [
+            { id: "custom", label: t("customAgent") },
+            { id: "profile", label: t("fromActorProfile") },
+          ] as const
+        ).map((item) => (
+          <SegmentedControlItem
+            key={item.id}
+            value={item.id}
+            data-mode-choice=""
+            className={classNames(
+              "relative z-10 min-h-9 min-w-0 whitespace-normal rounded-[9px] border-0 bg-transparent px-3 py-1.5 text-center text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] data-[checked]:font-semibold data-[checked]:text-[var(--color-text-primary)] dark:data-[checked]:text-white pointer-coarse:min-h-11",
+            )}
+          >
+            {item.label}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
     </div>
   );
 }

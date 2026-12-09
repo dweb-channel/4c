@@ -61,13 +61,15 @@ export function StructuredRuntimeSettingsFields({
   const retired = isRetiredRuntime(form.settings.runtime);
   return (
     <SettingsCard title={tActors("sectionRuntime")} description={runtimeHint}>
-      <div className="py-3.5">
+      <SettingsRow label={tActors("creationMode")}>
         <RuntimeConfigurationModePicker
           value={form.mode}
           disabled={form.editingDisabled}
           onChange={form.changeMode}
+          hideLabel
+          className="w-full max-w-sm"
         />
-      </div>
+      </SettingsRow>
       {form.mode === "profile" ? (
         <div className="py-3.5">
           <RuntimeProfilePicker

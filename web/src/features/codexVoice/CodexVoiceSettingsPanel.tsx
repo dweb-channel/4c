@@ -4,7 +4,7 @@ import { CodexVoiceAnalystSettingsFields } from "./CodexVoiceAnalystSettings";
 import { CodexVoiceAudioSettings } from "./CodexVoiceAudioSettings";
 import { CodexVoicePreferenceFields } from "./CodexVoicePreferenceFields";
 import { useVoicePreferences } from "./useVoicePreferences";
-import { UnderlineTabs } from "../../components/ui/underline-tabs";
+import { PillTabs } from "../../components/ui/pill-tabs";
 import type { CodexVoiceSessionController } from "./useCodexVoiceSessionController";
 
 type SettingsSection = "audio" | "notifications" | "analyst";
@@ -17,7 +17,6 @@ type Props = {
   onAnalystSettingsActive: (active: boolean) => void;
   onProfileEditingChange?: (editing: boolean) => void;
 };
-const SETTINGS_SECTIONS: SettingsSection[] = ["audio", "notifications", "analyst"];
 
 // The shared editor uses the existing call controller. Analyst drafts live
 // above the settings surface and survive closing or changing settings tabs.
@@ -52,57 +51,43 @@ export function CodexVoiceSettingsPanel({
   }, [active, section, onAnalystSettingsActive]);
   return (
     <section className="@container/voice-settings min-w-0" data-codex-voice-settings-panel="true">
-      <UnderlineTabs
+      <PillTabs
         ariaLabel={t("codexVoiceSettings")}
         idBase="codex-voice-settings"
-        tabs={SETTINGS_SECTIONS.map((candidate) => ({
-          id: candidate,
-          panelId: `codex-voice-settings-${candidate}-panel`,
-          label: t(
-            candidate === "audio"
-              ? "codexVoiceSettingsVoiceAudio"
-              : candidate === "notifications"
-                ? "voicePreferences.notifications"
-                : "chet.runtime",
-          ),
-        }))}
-        activeId={section}
-        onChange={(id) => setSection(id as SettingsSection)}
+        value={section}
+        onChange={setSection}
+        items={[
+          {
+            id: "audio",
+            label: t("codexVoiceSettingsVoiceAudio"),
+            panelClassName: "space-y-5",
+            content: (
+              <>
+                <CodexVoiceAudioSettings controller={controller} />
+                <CodexVoicePreferenceFields preferences={preferences} section="audio" />
+              </>
+            ),
+          },
+          {
+            id: "notifications",
+            label: t("voicePreferences.notifications"),
+            content: (
+              <CodexVoicePreferenceFields preferences={preferences} section="notifications" />
+            ),
+          },
+          {
+            id: "analyst",
+            label: t("chet.runtime"),
+            content: (
+              <CodexVoiceAnalystSettingsFields
+                form={analystSettings}
+                controller={controller}
+                onProfileEditingChange={onProfileEditingChange}
+              />
+            ),
+          },
+        ]}
       />
-      <div className="min-w-0 pt-5">
-        <div
-          id="codex-voice-settings-audio-panel"
-          role="tabpanel"
-          className="min-w-0 space-y-5"
-          aria-labelledby="codex-voice-settings-tab-audio"
-          hidden={section !== "audio"}
-        >
-          <CodexVoiceAudioSettings controller={controller} />
-          <CodexVoicePreferenceFields preferences={preferences} section="audio" />
-        </div>
-        <div
-          id="codex-voice-settings-notifications-panel"
-          role="tabpanel"
-          className="min-w-0"
-          aria-labelledby="codex-voice-settings-tab-notifications"
-          hidden={section !== "notifications"}
-        >
-          <CodexVoicePreferenceFields preferences={preferences} section="notifications" />
-        </div>
-        <div
-          id="codex-voice-settings-analyst-panel"
-          role="tabpanel"
-          className="min-w-0"
-          aria-labelledby="codex-voice-settings-tab-analyst"
-          hidden={section !== "analyst"}
-        >
-          <CodexVoiceAnalystSettingsFields
-            form={analystSettings}
-            controller={controller}
-            onProfileEditingChange={onProfileEditingChange}
-          />
-        </div>
-      </div>
     </section>
   );
 }

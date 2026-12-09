@@ -137,9 +137,6 @@ export function VoiceSettingsTab({
           hidden={section !== "realtime"}
           aria-labelledby="voice-settings-tab-realtime"
         >
-          <p className="mb-3 text-xs leading-5 text-[var(--color-text-muted)]">
-            {t("voiceSettings.realtimeHint")}
-          </p>
           <CodexVoiceSettingsPanel
             active={isActive && section === "realtime"}
             analystRequest={analystRequest}
