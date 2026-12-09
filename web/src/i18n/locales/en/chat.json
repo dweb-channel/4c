@@ -582,7 +582,6 @@
   "voiceSecretaryDocumentSaved": "Voice Secretary working document saved.",
   "voiceSecretaryDocumentSaveFailed": "Failed to save Voice Secretary working document.",
   "voiceSecretaryDocumentInstructionApplied": "Voice Secretary handled the request.",
-  "voiceSecretaryDocumentInstructionQueued": "Request sent to Voice Secretary.",
   "voiceSecretaryDocumentInstructionFailed": "Failed to send the request to Voice Secretary.",
   "voiceSecretaryDocumentUnsavedBeforeRequest": "Save or discard local document edits before sending a request to Voice Secretary.",
   "voiceSecretaryDocumentRequestStale": "This document is no longer active. Refresh or choose another document before sending a request.",

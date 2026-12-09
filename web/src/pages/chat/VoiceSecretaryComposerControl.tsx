@@ -2933,14 +2933,10 @@ export function VoiceSecretaryComposerControl({
             undefined,
             documentOwner,
           );
-          showNotice({
-            message: t(
-              resp.result.secretary_processing_deferred
-                ? "voiceSecretaryInputSavedForLater"
-                : "voiceSecretaryDocumentInstructionQueued",
-              { defaultValue: "Request sent to Voice Secretary." },
-            ),
-          });
+          // A sent request needs no notice; only a deferred one says why nothing happens yet.
+          if (resp.result.secretary_processing_deferred) {
+            showNotice({ message: t("voiceSecretaryInputSavedForLater") });
+          }
           void refreshAssistant({ quiet: true });
         }
         return true;
@@ -5641,14 +5637,10 @@ export function VoiceSecretaryComposerControl({
             documentDraftRef.current === documentBaseContentRef.current
           )
             setDocumentEditing(false);
-          showNotice({
-            message: t(
-              resp.result.secretary_processing_deferred
-                ? "voiceSecretaryInputSavedForLater"
-                : "voiceSecretaryDocumentInstructionQueued",
-              { defaultValue: "Request sent to Voice Secretary." },
-            ),
-          });
+          // A sent request needs no notice; only a deferred one says why nothing happens yet.
+          if (resp.result.secretary_processing_deferred) {
+            showNotice({ message: t("voiceSecretaryInputSavedForLater") });
+          }
           void refreshAssistant({ quiet: true });
         } catch {
           if (!isCurrentGroup(gid)) return;

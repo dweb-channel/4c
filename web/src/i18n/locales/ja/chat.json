@@ -582,7 +582,6 @@
   "voiceSecretaryDocumentSaved": "音声秘書の作業ドキュメントを保存しました。",
   "voiceSecretaryDocumentSaveFailed": "音声秘書の作業ドキュメントの保存に失敗しました。",
   "voiceSecretaryDocumentInstructionApplied": "Voice Secretary がリクエストを処理しました。",
-  "voiceSecretaryDocumentInstructionQueued": "音声秘書にリクエストを送信しました。",
   "voiceSecretaryDocumentInstructionFailed": "音声秘書へのリクエスト送信に失敗しました。",
   "voiceSecretaryDocumentUnsavedBeforeRequest": "音声秘書に依頼する前に、ローカルの文書編集を保存または破棄してください。",
   "voiceSecretaryDocumentRequestStale": "この文書は active ではありません。更新するか、別の文書を選んでから依頼してください。",

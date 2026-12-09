@@ -582,7 +582,6 @@
   "voiceSecretaryDocumentSaved": "语音秘书工作文档已保存。",
   "voiceSecretaryDocumentSaveFailed": "保存语音秘书工作文档失败。",
   "voiceSecretaryDocumentInstructionApplied": "语音秘书已处理请求。",
-  "voiceSecretaryDocumentInstructionQueued": "请求已发送给语音秘书。",
   "voiceSecretaryDocumentInstructionFailed": "发送语音秘书请求失败。",
   "voiceSecretaryDocumentUnsavedBeforeRequest": "请先保存或放弃本地文档修改，再发送语音秘书请求。",
   "voiceSecretaryDocumentRequestStale": "这份文档已经不是 active 状态。请刷新或选择其它文档后再发送请求。",
