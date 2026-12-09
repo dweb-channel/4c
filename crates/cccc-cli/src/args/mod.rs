@@ -173,6 +173,11 @@ pub enum CommandKind {
         #[command(subcommand)]
         action: DaemonAction,
     },
+    /// Start CCCC automatically at login (per-user, no admin rights).
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// List agent runtimes and prepare optional ones.
     Runtime {
         #[command(subcommand)]
@@ -283,6 +288,17 @@ pub enum DirectAction {
         /// Connection or approval ID.
         id: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum ServiceAction {
+    /// Register login autostart for the daemon and Web UI, and start it now
+    /// if it is not already running. Honors --host/--port if given.
+    Install,
+    /// Remove login autostart. A running daemon is not stopped.
+    Uninstall,
+    /// Show whether login autostart is installed and the daemon is running.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
