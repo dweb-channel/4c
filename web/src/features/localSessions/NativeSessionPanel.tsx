@@ -25,6 +25,7 @@ const stateDotClass: Record<RecoveryState, string> = {
   host_exited: "bg-rose-500",
   session_ended: "bg-[var(--color-text-tertiary)]",
   integration_disabled: "bg-rose-500",
+  device_access_ended: "bg-rose-500",
 };
 
 const reconnectKeyByRuntime: Record<string, string | undefined> = {
@@ -61,7 +62,11 @@ export function NativeSessionPanel({
             {statusText}
           </p>
           <p className="leading-relaxed">
-            {t(actor.runtime === "codex" ? "nativeSession.codexHint" : "nativeSession.hint")}
+            {t(
+              actor.runtime === "codex" && actor.external_session_kind === "local"
+                ? "nativeSession.codexHint"
+                : "nativeSession.hint",
+            )}
           </p>
         </div>
 
@@ -92,7 +97,7 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
   const groupRunning = useGroupStore((state) =>
     state.groupDoc?.group_id === groupId ? state.groupDoc.running : undefined,
   );
-  const [recovery, setRecovery] = useState<LocalSessionRecovery["recovery"] | null>(null);
+  const [projection, setProjection] = useState<LocalSessionRecovery | null>(null);
   const [readFailed, setReadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -147,7 +152,7 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
         ) {
           throw new Error("Recovery binding could not be confirmed");
         }
-        setRecovery(response.result.recovery);
+        setProjection(response.result);
         confirmedRefresh = refresh;
         const connected = response.result.recovery.state === "connected";
         if (!expansionChosen.current) setExpanded(!connected || qualificationUnavailable);
@@ -161,7 +166,7 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
         );
       } catch {
         if (active.current && request === requestSeq.current) {
-          setRecovery(null);
+          setProjection(null);
           setCopyResult(null);
           setRefreshOutcome(refresh ? "failed" : null);
           if (!refresh) setReadFailed(true);
@@ -190,10 +195,18 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
     const success = await copyTextToClipboard(value);
     if (active.current) setCopyResult({ field, value, success });
   };
-
+  const recovery = projection?.recovery;
+  const device = actor.external_session_kind === "device" || projection?.remote === true;
+  const localCodex =
+    actor.runtime === "codex" &&
+    !device &&
+    (actor.external_session_kind === "local" || projection !== null);
   const shell = recovery ? { posix: "Bash/zsh", powershell: "PowerShell" }[recovery.shell] : "";
-  const codexHint =
-    recovery && actor.runtime === "codex" ? codexRecoveryHints[recovery.state] : undefined;
+  const hint = recovery
+    ? device && recovery.state === "disconnected"
+      ? "deviceDisconnected"
+      : (localCodex && codexRecoveryHints[recovery.state]) || recovery.state
+    : undefined;
   const busy = loading || refreshing;
   const hasCommand = Boolean(recovery?.command?.trim());
   const reconnectKey = actor.runtime ? reconnectKeyByRuntime[actor.runtime] : undefined;
@@ -235,14 +248,14 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
             variant="outline"
             size="sm"
             disabled={busy}
-            onClick={() => void load(actor.runtime === "codex")}
+            onClick={() => void load(localCodex)}
           >
             <RefreshIcon className={`mr-1.5 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
             {t("nativeSession.recovery.refresh")}
           </Button>
         </div>
 
-        {actor.runtime === "codex" ? (
+        {localCodex ? (
           <p className="text-xs text-[var(--color-text-tertiary)]">
             {t("nativeSession.recovery.refreshHint")}
           </p>
@@ -278,7 +291,7 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
               refreshOutcome === "connected"
                 ? "nativeSession.recovery.refreshConnected"
                 : refreshOutcome === "unavailable"
-                  ? actor.runtime === "codex"
+                  ? localCodex
                     ? "nativeSession.recovery.refreshUnavailableCodex"
                     : "nativeSession.recovery.refreshUnavailable"
                   : "nativeSession.recovery.refreshFailed",
@@ -286,11 +299,8 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
           </p>
         ) : null}
 
-        {recovery &&
-        (!refreshOutcome || (actor.runtime === "codex" && refreshOutcome !== "connected")) ? (
-          <p className="leading-relaxed">
-            {t(`nativeSession.recovery.hints.${codexHint ?? recovery.state}`)}
-          </p>
+        {hint && (!refreshOutcome || (localCodex && refreshOutcome !== "connected")) ? (
+          <p className="leading-relaxed">{t(`nativeSession.recovery.hints.${hint}`)}</p>
         ) : null}
 
         {accessPaused ? (
@@ -301,115 +311,119 @@ function RecoveryGuidance({ actor, groupId }: { actor: Actor; groupId: string })
       </div>
 
       {/* 原生会话恢复详情折叠卡 */}
-      <details
-        open={expanded}
-        onToggle={(event) => {
-          const open = event.currentTarget.open;
-          if (open === expanded) return;
-          expansionChosen.current = true;
-          setExpanded(open);
-        }}
-        className="group rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] overflow-hidden"
-      >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 sm:px-5 font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
-          <span className="flex items-center gap-2">
-            <ChevronDownIcon className="h-4 w-4 text-[var(--color-text-tertiary)] transition-transform duration-150 group-open:rotate-180" />
-            {t("nativeSession.recovery.title")}
-          </span>
-        </summary>
+      {!device && recovery ? (
+        <details
+          open={expanded}
+          onToggle={(event) => {
+            const open = event.currentTarget.open;
+            if (open === expanded) return;
+            expansionChosen.current = true;
+            setExpanded(open);
+          }}
+          className="group rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] overflow-hidden"
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 sm:px-5 font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-2">
+              <ChevronDownIcon className="h-4 w-4 text-[var(--color-text-tertiary)] transition-transform duration-150 group-open:rotate-180" />
+              {t("nativeSession.recovery.title")}
+            </span>
+          </summary>
 
-        <div className="border-t border-[var(--glass-border-subtle)] px-4 py-4 sm:px-5 min-w-0 space-y-4">
-          {recovery ? (
-            <>
-              {/* 原工作目录 */}
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                    {t("nativeSession.recovery.cwdLabel")}
-                  </h4>
-                  {recovery.cwd ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void copy("cwd", recovery.cwd!)}
-                    >
-                      {t("nativeSession.recovery.copyDirectory")}
-                    </Button>
-                  ) : null}
-                </div>
-                {recovery.cwd ? (
-                  <code className="block rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3 py-2 whitespace-pre-wrap break-all text-xs text-[var(--color-text-primary)]">
-                    {recovery.cwd}
-                  </code>
-                ) : (
-                  <p className="text-xs text-[var(--color-text-tertiary)]">
-                    {t("nativeSession.recovery.cwdUnknown")}
-                  </p>
-                )}
-                {copyResult?.field === "cwd" && copyResult.value === recovery.cwd ? (
-                  <p role={copyResult.success ? "status" : "alert"} className="text-xs">
-                    {t(copyResult.success ? "common:copied" : "nativeSession.recovery.copyFailed")}
-                  </p>
-                ) : null}
-              </div>
-
-              {/* 手动恢复命令：无命令时展示空态引导，避免空白代码块 */}
-              <div className="space-y-2 border-t border-[var(--glass-border-subtle)] pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
-                    {t("nativeSession.recovery.commandLabel", { shell })}
-                  </h4>
-                  {hasCommand ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void copy("command", recovery.command)}
-                    >
-                      {t("nativeSession.recovery.copyCommand")}
-                    </Button>
-                  ) : null}
-                </div>
-                {hasCommand ? (
-                  <>
-                    <p className="text-xs">{t("nativeSession.recovery.runWarning", { shell })}</p>
-                    <pre className="min-w-0 whitespace-pre-wrap break-all rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] p-3 font-mono text-xs leading-relaxed text-[var(--color-text-primary)]">
-                      <code>{recovery.command}</code>
-                    </pre>
-                    {copyResult?.field === "command" && copyResult.value === recovery.command ? (
-                      <p role={copyResult.success ? "status" : "alert"} className="text-xs">
-                        {t(
-                          copyResult.success
-                            ? "common:copied"
-                            : "nativeSession.recovery.copyFailed",
-                        )}
-                      </p>
+          <div className="border-t border-[var(--glass-border-subtle)] px-4 py-4 sm:px-5 min-w-0 space-y-4">
+            {recovery ? (
+              <>
+                {/* 原工作目录 */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                      {t("nativeSession.recovery.cwdLabel")}
+                    </h4>
+                    {recovery.cwd ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void copy("cwd", recovery.cwd!)}
+                      >
+                        {t("nativeSession.recovery.copyDirectory")}
+                      </Button>
                     ) : null}
-                  </>
-                ) : (
-                  <p className="rounded-lg border border-dashed border-[var(--glass-border-subtle)] px-3 py-2.5 text-xs text-[var(--color-text-tertiary)]">
-                    {t("nativeSession.recovery.commandUnavailable")}
-                  </p>
-                )}
-              </div>
+                  </div>
+                  {recovery.cwd ? (
+                    <code className="block rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3 py-2 whitespace-pre-wrap break-all text-xs text-[var(--color-text-primary)]">
+                      {recovery.cwd}
+                    </code>
+                  ) : (
+                    <p className="text-xs text-[var(--color-text-tertiary)]">
+                      {t("nativeSession.recovery.cwdUnknown")}
+                    </p>
+                  )}
+                  {copyResult?.field === "cwd" && copyResult.value === recovery.cwd ? (
+                    <p role={copyResult.success ? "status" : "alert"} className="text-xs">
+                      {t(
+                        copyResult.success ? "common:copied" : "nativeSession.recovery.copyFailed",
+                      )}
+                    </p>
+                  ) : null}
+                </div>
 
-              {reconnectKey ? <p className="text-xs leading-relaxed">{t(reconnectKey)}</p> : null}
+                {/* 手动恢复命令：无命令时展示空态引导，避免空白代码块 */}
+                <div className="space-y-2 border-t border-[var(--glass-border-subtle)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-text-tertiary)]">
+                      {t("nativeSession.recovery.commandLabel", { shell })}
+                    </h4>
+                    {hasCommand ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void copy("command", recovery.command)}
+                      >
+                        {t("nativeSession.recovery.copyCommand")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {hasCommand ? (
+                    <>
+                      <p className="text-xs">{t("nativeSession.recovery.runWarning", { shell })}</p>
+                      <pre className="min-w-0 whitespace-pre-wrap break-all rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] p-3 font-mono text-xs leading-relaxed text-[var(--color-text-primary)]">
+                        <code>{recovery.command}</code>
+                      </pre>
+                      {copyResult?.field === "command" && copyResult.value === recovery.command ? (
+                        <p role={copyResult.success ? "status" : "alert"} className="text-xs">
+                          {t(
+                            copyResult.success
+                              ? "common:copied"
+                              : "nativeSession.recovery.copyFailed",
+                          )}
+                        </p>
+                      ) : null}
+                    </>
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-[var(--glass-border-subtle)] px-3 py-2.5 text-xs text-[var(--color-text-tertiary)]">
+                      {t("nativeSession.recovery.commandUnavailable")}
+                    </p>
+                  )}
+                </div>
 
-              {/* 来源标识：单行截断保留完整文本，悬停可查全称 */}
-              <div className="flex items-center gap-2 border-t border-[var(--glass-border-subtle)] pt-3 text-xs text-[var(--color-text-tertiary)]">
-                <span className="shrink-0">{t("nativeSession.recovery.sourceLabel")}:</span>
-                <code
-                  title={actor.external_session_id}
-                  className="min-w-0 truncate rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 font-mono text-[11px]"
-                >
-                  {actor.external_session_id}
-                </code>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </details>
+                {reconnectKey ? <p className="text-xs leading-relaxed">{t(reconnectKey)}</p> : null}
+
+                {/* 来源标识：单行截断保留完整文本，悬停可查全称 */}
+                <div className="flex items-center gap-2 border-t border-[var(--glass-border-subtle)] pt-3 text-xs text-[var(--color-text-tertiary)]">
+                  <span className="shrink-0">{t("nativeSession.recovery.sourceLabel")}:</span>
+                  <code
+                    title={actor.external_session_id}
+                    className="min-w-0 truncate rounded bg-[var(--color-bg-secondary)] px-1.5 py-0.5 font-mono text-[11px]"
+                  >
+                    {actor.external_session_id}
+                  </code>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
 
       <p className="px-1 text-xs text-[var(--color-text-tertiary)]">
         {t("nativeSession.recovery.freshnessHint")}

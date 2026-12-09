@@ -159,16 +159,17 @@ What a switch does:
   command, environment, its own private environment variables and any Profile
   link. Deleted private values cannot be recovered; choose **Save as Profile
   first** to keep a custom configuration. A linked Profile itself is not
-  changed. The agent's working directory becomes the session's.
+  changed. A local session's directory becomes the agent's CCCC workspace. A
+  paired session shows its directory on the device and keeps the agent's CCCC
+  workspace on the hub.
 - Switching to a CCCC-managed runtime uses the configuration chosen there.
   **Do not start after switching** leaves the agent stopped, for example to add
   private environment variables before **Start**. Leaving a native session, the
   new runtime starts with a running Group; switching between managed runtimes
   starts it at once, as **Save and restart** does. An agent whose CCCC access
   was paused stays paused.
-- The old native session cannot take the agent back: its CCCC tools report
-  that it was replaced, and its reconnection does not restore the agent. Switch
-  back explicitly to use it again.
+- The old native session loses access to that member. Switch back explicitly
+  if you want it to run the member again.
 - If finishing a switch fails, for example while the disk cannot be written,
   the agent stops receiving and shows **Retry completion**. CCCC also retries
   when the daemon starts. Its messages wait until then; editing, starting,
@@ -186,6 +187,8 @@ What a switch does:
 The CLI offers the same switch: `cccc actor switch <agent> --session <source_id>`,
 `--runtime <runtime> [--command ...] [--no-start]` or `--profile <id>` for a
 global Profile, and `--finish` to retry an unfinished switch.
+On the hub, `cccc sessions node sources` lists connected paired sessions and
+their `source_id` values.
 
 ### Contact another native session
 
@@ -361,6 +364,11 @@ Omit `--runtime` when the applications you use are already configured. A CLI tha
 
 A new pairing replaces the saved local reconnect route, grant and membership hints only after the hub accepts it and local saving succeeds. Failure or cancellation preserves the current saved reconnect configuration; concurrent changes are not overwritten. A local save failure does not undo a pairing already accepted by the hub.
 
+If reopening a conversation on a paired device gives it a new source, edit
+the existing agent on the hub, select that device session, then choose **Switch
+runtime**. This keeps the same agent, its role and its tasks. If the device's
+access was revoked, pair it again before choosing its current session.
+
 If the terminal reports **Hub confirmation was interrupted**, the hub may already list the device as authorized. The connector retries with the same device identity. When a Group is still listed in the registry but its configuration file is missing, the hub omits that Group from the device’s memberships during pairing and synchronization.
 
 The original application keeps its account, model, context, cwd, terminal and approvals. The hub owns the Group, agent role, collaboration ledger and message delivery receipts. The connector exports only this Home's registered sessions of the applications both computers support, not other remote sources. It does not copy native provider history or credentials. Each message to a remote session names its `hub_id`. A remote Pi or OpenCode session passes that `hub_id` with the `group_id` in CCCC tool calls; without it, a call acts on this computer's own CCCC.
@@ -387,7 +395,7 @@ The gateway binds its native relay only on loopback and publishes that listener 
 
 The CCCC daemon owns the hub gateway. Issuing a ticket, from the Web or with `cccc sessions node host`, opens it; the command prints the ticket and returns, and restarting the Web does not disconnect direct devices. After a daemon restart the gateway reopens while an enabled device is paired. `cccc sessions node stop`, or **Stop receiving other computers** in **Settings → Session access**, closes it until the next ticket is issued; paired computers stay enrolled.
 
-Direct-only use still needs a reachable hub UDP address. Its first start saves the chosen UDP port, and ordinary gateway restoration reuses that route. For a fixed firewall rule, run `cccc sessions node host --port 42771` on the hub. If the hub runs in WSL2 with its default NAT networking, other computers normally cannot reach the advertised UDP address directly from the LAN, and `netsh interface portproxy` forwards only TCP. On supported Windows versions, use WSL mirrored networking and allow inbound UDP, or enable the public relay. Public fallback also requires the relay switch to be on and the Web runtime and tunnel to be reachable; enabling a configured address is not proof of external network health. Changing the public address requires a fresh routing ticket on each affected connector.
+Direct-only use still needs a reachable hub UDP address. Its first start saves the chosen UDP port, and ordinary gateway restoration reuses that route. For a fixed firewall rule, run `cccc sessions node host --port 42771` on the hub. If the hub runs in WSL2 with its default NAT networking, other computers normally cannot reach the advertised UDP address directly from the LAN, and `netsh interface portproxy` forwards only TCP. On supported Windows versions, use WSL mirrored networking and allow inbound UDP, or enable the public relay. Public fallback also requires the relay switch to be on and the Web runtime and tunnel to be reachable; enabling a configured address is not proof of external network health. Changing the public address requires a fresh routing ticket on each affected connector. The same applies when the hub's LAN address changes: the running gateway keeps advertising its old address, and direct-only devices keep dialing their saved route. Stop receiving other computers, then issue a ticket for each direct-only device; the first ticket reopens the gateway on the current address. Stop the connector on each affected device, leaving its sessions running, then start it with the new ticket using `cccc sessions node connect --ticket-stdin`. The already paired device keeps its grant, sessions and members, and later reconnects use the new route. A saved relay route that stays reachable can reconnect using the existing pairing.
 
 **Current scope:** text messages and replies within the admitted Group, exact message reads, Inbox, bootstrap/help, tasks, agent state and context tools. Cross-group or Connect sends and replies, attachments, hub file paths, backlog, files, command execution, capability installation and code-mode are not proxied to the hub. Use the native application's own tools on the original computer. Inbound attachments also fail explicitly before native handoff; this connector does not transfer them. Claude may first receive an exact-read notification, then use `cccc_message_history` to fetch the full text and instructions as usual.
 

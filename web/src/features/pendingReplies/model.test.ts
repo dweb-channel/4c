@@ -4,6 +4,7 @@ import type { LedgerEvent, LedgerEventStatusPayload } from "../../types";
 import {
   localizedAnswerReceipt,
   matchesSubmittedAnswer,
+  matchesSubmittedFiles,
   optionDisplayLabel,
   parseQuestion,
   pendingReplyView,
@@ -317,4 +318,24 @@ describe("answer receipt prefixes", () => {
     expect(receipt("not an answer", "Selected A: Here")).toBeNull();
     expect(localizedAnswerReceipt(null, "Selected A: Here", labels)).toBeNull();
   });
+});
+
+it("matches the files a reply stored by count and size, in order", () => {
+  const files = [new File(["abc"], "a.txt"), new File(["de"], "b.txt")];
+  const reply = (attachments?: unknown) =>
+    ({
+      id: "reply",
+      kind: "chat.message",
+      data: attachments === undefined ? {} : { attachments },
+    }) as LedgerEvent;
+  expect(matchesSubmittedFiles([], reply())).toBe(true);
+  expect(matchesSubmittedFiles([], reply([]))).toBe(true);
+  expect(matchesSubmittedFiles([], reply([{ bytes: 3 }]))).toBe(false);
+  // The stored title can differ from the picked name, so only the order and sizes decide.
+  expect(
+    matchesSubmittedFiles(files, reply([{ title: "a (1).txt", bytes: 3 }, { bytes: 2 }])),
+  ).toBe(true);
+  expect(matchesSubmittedFiles(files, reply([{ bytes: 2 }, { bytes: 3 }]))).toBe(false);
+  expect(matchesSubmittedFiles(files, reply([{ bytes: 3 }]))).toBe(false);
+  expect(matchesSubmittedFiles(files, reply())).toBe(false);
 });

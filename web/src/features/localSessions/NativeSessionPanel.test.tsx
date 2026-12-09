@@ -33,6 +33,7 @@ const nativeActor: Actor = {
   generation: "generation-original",
   runtime: "codex",
   external_session_id: "codex:native-thread-from-server",
+  external_session_kind: "local",
   enabled: false,
   running: false,
 };

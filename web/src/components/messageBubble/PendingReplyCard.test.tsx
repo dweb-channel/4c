@@ -17,7 +17,11 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-type Props = Omit<ComponentProps<typeof PendingReplyCard>, "draft" | "onDraftChange"> & {
+type Props = Omit<
+  ComponentProps<typeof PendingReplyCard>,
+  "draft" | "onDraftChange" | "groupId"
+> & {
+  groupId?: string;
   show?: boolean;
   onEditingChange?: (editorId: string, focused: boolean) => void;
 };
@@ -30,11 +34,13 @@ const question = {
   recommended: { option_id: "first", reason: "It is ready" },
 };
 
-function Harness({ show = true, onEditingChange, ...props }: Props) {
+function Harness({ show = true, onEditingChange, groupId = "g_test", ...props }: Props) {
   const [draft, setDraft] = useState<ReplyDraft>({ selection: null, text: "" });
   return (
     <PendingReplyEditingContext.Provider value={onEditingChange}>
-      {show ? <PendingReplyCard {...props} draft={draft} onDraftChange={setDraft} /> : null}
+      {show ? (
+        <PendingReplyCard {...props} groupId={groupId} draft={draft} onDraftChange={setDraft} />
+      ) : null}
     </PendingReplyEditingContext.Provider>
   );
 }
@@ -86,7 +92,7 @@ it("sends the Other answer with Ctrl+Enter or ⌘+Enter, not while an input meth
   await press({ ctrlKey: true, keyCode: 229 } as KeyboardEventInit);
   expect(onSubmit).not.toHaveBeenCalled();
   await press({ ctrlKey: true });
-  expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ kind: "other", text: "見送り" });
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ kind: "other", text: "見送り" }, []);
   await press({ metaKey: true });
   expect(onSubmit).toHaveBeenCalledTimes(2);
 });
