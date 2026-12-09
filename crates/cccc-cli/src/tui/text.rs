@@ -87,6 +87,43 @@ pub(super) fn wrap_exact(mut value: &str, max: usize) -> Vec<String> {
     lines
 }
 
+/// Wrap prose at spaces like `wrap`, but split a word longer than a line
+/// instead of cutting it, so nothing is lost except the space at a break.
+pub(super) fn wrap_words(mut value: &str, max: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    if max == 0 {
+        return lines;
+    }
+    while !value.is_empty() {
+        let part = prefix_within(value, max);
+        if part.is_empty() {
+            break;
+        }
+        if part.len() == value.len() {
+            lines.push(part.to_owned());
+            break;
+        }
+        let rest = &value[part.len()..];
+        let (line, next) = if let Some(after) = rest.strip_prefix(' ') {
+            (part, after)
+        } else if let Some(space) = part
+            .rfind(' ')
+            .filter(|&space| !part[..space].trim().is_empty())
+        {
+            (&part[..space], &value[space + 1..])
+        } else {
+            (part, rest)
+        };
+        lines.push(line.to_owned());
+        // Trailing spaces after a break, such as a Markdown line break, add no line.
+        if next.bytes().all(|byte| byte == b' ') {
+            break;
+        }
+        value = next;
+    }
+    lines
+}
+
 /// Keep the end of the text, for input that grows at the end.
 pub(super) fn tail_within(value: &str, max: usize) -> &str {
     let mut start = value.len();
@@ -139,7 +176,7 @@ pub(super) fn ago(elapsed: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit, width};
+    use super::{fit, width, wrap_words};
 
     #[test]
     fn fit_keeps_display_cells_within_the_requested_budget() {
@@ -168,6 +205,40 @@ mod tests {
                     width(&fit(text, columns)) <= columns,
                     "{text:?} cut to {columns}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn prose_wraps_between_words_and_keeps_long_words_whole() {
+        assert_eq!(
+            wrap_words("Before I change the release script I need your call", 20),
+            ["Before I change the", "release script I", "need your call"]
+        );
+        assert_eq!(
+            wrap_words("see /srv/very/long/path/name now", 10),
+            ["see", "/srv/very/", "long/path/", "name now"]
+        );
+        assert_eq!(wrap_words("日本語のパス", 4), ["日本", "語の", "パス"]);
+        assert_eq!(
+            wrap_words(&format!("See {}  ", "x".repeat(58)), 58),
+            ["See".to_owned(), "x".repeat(58)]
+        );
+        assert!(wrap_words("anything", 0).is_empty());
+        assert!(wrap_words("", 10).is_empty());
+        for value in [
+            "First, the script currently pushes tags as part of the build.",
+            "claude:boot:1114701:30037069 and /srv/日本語のパス with spaces",
+            "  indented line with  two spaces",
+            "A Markdown line that ends in two spaces  ",
+        ] {
+            for columns in [6, 14, 30] {
+                let parts = wrap_words(value, columns);
+                assert!(parts.iter().all(|part| width(part) <= columns));
+                assert!(parts.iter().all(|part| !part.trim().is_empty()));
+                let kept: String = parts.concat().chars().filter(|c| *c != ' ').collect();
+                let original: String = value.chars().filter(|c| *c != ' ').collect();
+                assert_eq!(kept, original, "{value:?} at {columns}");
             }
         }
     }

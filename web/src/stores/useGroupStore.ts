@@ -35,7 +35,7 @@ import {
   saveGroupView,
   saveSelectedGroupId,
   beginGroupRequestEpoch,
-  chatWindowRequestEpochByGroup,
+  chatWindowAfterRequestEpochByGroup,
   settingsRequestEpochByGroup,
   updateObligationAtIndex,
   updateReadThroughIndex,
@@ -238,6 +238,8 @@ export const useGroupStore = create<GroupState>((set, get) => ({
   },
   setSelectedGroupId: (id) => {
     const gid = String(id || "").trim();
+    const previousGroupId = get().selectedGroupId;
+    if (previousGroupId && previousGroupId !== gid) get().settleChatWindowPending(previousGroupId);
     syncComposerToSelectedGroup(gid);
     saveSelectedGroupId(gid);
     set((state) => {
@@ -251,7 +253,7 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       // update the old window after switching away and back.
       const previousWindow = state.chatByGroup[statePrevGid]?.chatWindow;
       if (statePrevGid && statePrevGid !== gid && previousWindow?.isLoadingAfter) {
-        beginGroupRequestEpoch(chatWindowRequestEpochByGroup, statePrevGid);
+        beginGroupRequestEpoch(chatWindowAfterRequestEpochByGroup, statePrevGid);
       }
       // Cache the current view before switching groups so returning to it is instant.
       if (statePrevGid && statePrevGid !== gid) {

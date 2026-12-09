@@ -11,13 +11,41 @@ const base = {
   hasLoadedTail: true,
   hasMoreHistory: true,
   isLoadingHistory: false,
-  isChatWindowLoading: false,
 };
 
 describe("resolveChatListHistoryState", () => {
-  it("keeps centered chat windows bounded to their own loading state", () => {
+  it("keeps older history reachable from an empty filtered tail", () => {
     expect(
-      resolveChatListHistoryState({ ...base, inChatWindow: true, isChatWindowLoading: true }),
-    ).toEqual({ isLoadingHistory: true, hasMoreHistory: false, isFilteredEmpty: false });
+      resolveChatListHistoryState({ ...base, chatFilter: "user", hasAnyChatMessages: true }),
+    ).toEqual({ isLoadingHistory: false, hasMoreHistory: true, isFilteredEmpty: true });
+  });
+
+  it("keeps real initial history loading even if live events arrive first", () => {
+    expect(
+      resolveChatListHistoryState({
+        ...base,
+        chatFilter: "user",
+        hasAnyChatMessages: true,
+        hasLoadedTail: false,
+        isLoadingHistory: true,
+      }),
+    ).toEqual({ isLoadingHistory: true, hasMoreHistory: true, isFilteredEmpty: false });
+  });
+
+  it("keeps an open window settled while the live conversation loads history", () => {
+    expect(
+      resolveChatListHistoryState({ ...base, inChatWindow: true, isLoadingHistory: true }),
+    ).toEqual({ isLoadingHistory: false, hasMoreHistory: false, isFilteredEmpty: false });
+  });
+
+  it("settles an exhausted filtered history as a real empty result", () => {
+    expect(
+      resolveChatListHistoryState({
+        ...base,
+        chatFilter: "user",
+        hasAnyChatMessages: true,
+        hasMoreHistory: false,
+      }),
+    ).toEqual({ isLoadingHistory: false, hasMoreHistory: false, isFilteredEmpty: true });
   });
 });

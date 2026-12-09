@@ -86,9 +86,13 @@ Opening settings or reading a saved Weixin login does not start the bridge. Star
 
 If Weixin asks for a pairing code after the QR scan, enter the code shown on the phone in **Settings → IM Bridge**. The page keeps polling through the scanned and verification states, including regional endpoint redirects, until login succeeds or the QR session ends.
 
-On platforms using explicit chat authorization, plain text is not forwarded before approval. Direct chats reply with the readable target group name and ask you to run `/subscribe`; approve the generated key in **Settings → IM Bridge → Pending Requests**. Telegram groups with Group Privacy disabled stay silent for unrelated, unauthorized messages and only return this feedback for commands or an explicit @mention, preventing ambient group traffic from triggering bot replies. After approval, direct chats accept plain text without `/send`; use `/send` only when selecting an explicit recipient. The target name is included deliberately so a stale bot process or reused credential cannot look like a successful subscription to the intended group. Internal group IDs remain limited to the CLI binding command where they are operationally required.
+On platforms using explicit chat authorization, plain text is not forwarded before approval. Direct chats reply with the readable target group name and ask you to subscribe. Use `/subscribe`, or mention the bot by username before the command in Mattermost. Approve the request in **Settings → IM Bridge → Pending Requests**. Telegram groups with Group Privacy disabled stay silent for unrelated, unauthorized messages and only return this feedback for commands or an explicit @mention, preventing ambient group traffic from triggering bot replies. After approval, direct chats accept plain text without `/send`; use `/send` only when selecting an explicit recipient. The target name is included deliberately so a stale bot process or reused credential cannot look like a successful subscription to the intended group. Internal group IDs remain limited to the CLI binding command where they are operationally required.
 
 Telegram topics, Slack threads, Feishu reply threads, and Discord thread channels retain their native target when a subscription is approved. `system.notify` is fail-closed: it never leaves the group unless its producer explicitly sets `im_visibility: "public"`, and actor-targeted notifications remain internal regardless of that flag.
+
+A structured question in an IM chat shows its text and any choices, followed by
+"Answer in CCCC Web under Waiting for you." Use **Waiting for you** in the Web UI
+to answer it. Replies the bridge accepts from the chat reach the Group as ordinary messages.
 
 Progressive output is an optimization, not the durability boundary. If a
 provider cannot start or finalize an editable message, CCCC sends the completed
@@ -128,7 +132,7 @@ WeCom currently uses the same start/stop/status CLI controls, but credentials ar
 
 ## Saved Credentials
 
-A token or secret saved for the bridge stays on the server. **Settings → IM Bridge** leaves its field empty and marks it as configured, and saving with the field still empty keeps the saved value. `cccc im config` and Group details never show it either. Changing the platform, the Mattermost site or the Feishu region requires entering the credential again. Environment variable names stay visible; from the Web, only an instance administrator can set a new one, while a Group access token can keep the existing name.
+A token or secret saved for the bridge stays on the server. **Settings → IM Bridge** leaves its field empty and marks it as configured, and saving with the field still empty keeps the saved value. `cccc im config` and Group details never show it either. Changing the platform, the Mattermost site or the Feishu region requires entering the credential again. Environment variable names stay visible; from the Web, only an instance administrator can set a new one, while a Group access token can keep the existing name. Prefer an environment variable reference, such as `cccc im set telegram --token-env TELEGRAM_BOT_TOKEN`, over a literal value.
 
 ## Quick Start
 
