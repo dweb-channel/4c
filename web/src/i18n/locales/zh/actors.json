@@ -230,6 +230,8 @@
   "command": "命令",
   "customCommandOverride": "自定义命令",
   "runtimeChangesNote": "运行时/命令更改在重启后生效。使用\"保存并重启\"立即应用。",
+  "backgroundSessionLabel": "后台会话（--bg）",
+  "backgroundSessionHint": "关闭（默认）：运行在 CCCC 自带终端中，可正常 push/merge，但守护进程重启后会开启新会话。开启：使用 Claude --bg，重启后可保留并恢复会话，但 Claude 会禁止向 main/master 推送或合并。下次启动或重启后生效。",
   "secretManager": {
     "title": "环境变量",
     "configured": "已配置变量",

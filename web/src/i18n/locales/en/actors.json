@@ -230,6 +230,8 @@
   "command": "Command",
   "customCommandOverride": "Custom command",
   "runtimeChangesNote": "Runtime/command changes take effect after restart. Use \"Save & Restart\" to apply immediately.",
+  "backgroundSessionLabel": "Background session (--bg)",
+  "backgroundSessionHint": "Off (default): runs on CCCC's terminal and can push/merge; a daemon restart starts a fresh session. On: uses Claude --bg so the session survives daemon restarts and resumes, but Claude forbids push/merge to main/master. Takes effect on next start or restart.",
   "secretManager": {
     "title": "Environment variables",
     "configured": "Configured variables",
