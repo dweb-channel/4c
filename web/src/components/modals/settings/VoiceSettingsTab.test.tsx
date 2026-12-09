@@ -193,7 +193,7 @@ describe("global voice configuration", () => {
       input.value = value;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-  it("preserves a Profile draft across refresh and saves its scoped identity", async () => {
+  it("switching to a Profile saves its scoped identity without a Save click", async () => {
     const enumerateDevices = vi.fn().mockResolvedValue([]);
     vi.stubGlobal("navigator", { mediaDevices: { enumerateDevices } });
     let resolve!: (value: unknown) => void;
@@ -206,31 +206,36 @@ describe("global voice configuration", () => {
     await render();
     expect(button("common:save").disabled).toBe(true);
     await act(async () => resolve({ ok: true, result: state }));
-    await act(async () => button("fromActorProfile").click());
-    expect(select("actorProfile").value).toBe(actorProfileIdentityKey(state.profiles[0]));
-    expect(guard()).toBe(false);
-    expect(
-      [...host.querySelectorAll("button")].filter((b) => b.textContent === "voiceSettings.refresh"),
-    ).toHaveLength(1);
-    await act(async () => button("voiceSettings.refresh").click());
-    expect(enumerateDevices).toHaveBeenCalledTimes(2);
-    expect(mocks.fetch).toHaveBeenCalledTimes(2);
-    expect(select("actorProfile").value).toBe(actorProfileIdentityKey(state.profiles[0]));
     mocks.save.mockResolvedValueOnce({
       ok: true,
       result: { ...state, configured: true, settings: { ...state.settings, profile_id: "p" } },
     });
-    await act(async () => button("common:save").click());
-    expect(mocks.save).toHaveBeenCalledWith(
+    await act(async () => button("fromActorProfile").click());
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ profile_id: "p", profile_scope: "global" }),
       {},
     );
+    expect(select("actorProfile").value).toBe(actorProfileIdentityKey(state.profiles[0]));
+    expect(button("common:save").disabled).toBe(true);
     expect(guard()).toBe(true);
+    await act(async () => button("voiceSettings.refresh").click());
+    expect(enumerateDevices).toHaveBeenCalledTimes(2);
+    expect(mocks.save).toHaveBeenCalledTimes(1);
   });
   it("preserves staged secrets and runtime on failure, then clears only after success", async () => {
     await render();
+    mocks.save.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "fixture_failure", message: "runtime not saved" },
+    });
     await change("runtime", "copilot");
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runtime: "copilot" }),
+      expect.anything(),
+    );
+    expect(select("runtime").value).toBe("copilot");
     await act(async () => button("stage-secret").click());
+    expect(mocks.save).toHaveBeenCalledTimes(1);
     mocks.save.mockResolvedValueOnce({
       ok: false,
       error: { code: "fixture_failure", message: "save failed" },
@@ -274,7 +279,6 @@ describe("global voice configuration", () => {
   });
   it("saving Runtime omits preferences and keeps unsaved work rules", async () => {
     await render();
-    await change("runtime", "codex");
     const rules = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="voiceSettings.workRules"]',
     )!;
@@ -296,7 +300,8 @@ describe("global voice configuration", () => {
         },
       },
     });
-    await act(async () => button("common:save").click());
+    await change("runtime", "codex");
+    expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(mocks.save.mock.calls[0][0]).not.toHaveProperty("config");
     expect(rules.value).toBe("unsaved-rules");
     expect(select("voiceSettings.defaultLanguage").value).toBe("ja-JP");
@@ -309,7 +314,16 @@ describe("global voice configuration", () => {
   });
   it("copies only Secretary secrets to a new Profile and retains drafts across partial failure", async () => {
     await render();
+    mocks.save.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        ...state,
+        settings: { ...state.settings, runtime: "copilot", runtime_mode: "acp" },
+      },
+    });
     await change("runtime", "copilot");
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    mocks.save.mockClear();
     await act(async () => button("stage-secret").click());
     const profile = {
       id: "new-profile",
@@ -395,10 +409,7 @@ describe("global voice configuration", () => {
     await render();
     await change("runtime", "codex");
     expect(button("common:save").disabled).toBe(true);
-    await act(async () =>
-      host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1].click(),
-    );
-    expect(button("common:save").disabled).toBe(false);
+    expect(mocks.save).not.toHaveBeenCalled();
     mocks.save.mockResolvedValueOnce({
       ok: true,
       result: {
@@ -409,8 +420,10 @@ describe("global voice configuration", () => {
         held_sources: 3,
       },
     });
-    await act(async () => button("common:save").click());
-    expect(mocks.save).toHaveBeenCalledWith(
+    await act(async () =>
+      host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1].click(),
+    );
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ runtime: "codex" }),
       expect.objectContaining({ backlog_action: "hold" }),
     );

@@ -71,6 +71,9 @@ export function useVoiceSecretarySettings(active: boolean) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [backlogAction, setBacklogAction] = useState<"process" | "hold" | "">("");
+  // A switch (mode, Runtime, Profile, default command, backlog choice) saves itself once
+  // the draft is saveable; typed command and credential edits still use the Save button.
+  const [autoSaveRequested, setAutoSaveRequested] = useState(false);
   const sequence = useRef(0);
   const invalidateLoads = useCallback(() => {
     sequence.current++;
@@ -190,6 +193,7 @@ export function useVoiceSecretarySettings(active: boolean) {
     setError("");
   };
   const changeMode = (value: "custom" | "profile") => {
+    setAutoSaveRequested(true);
     setMode(value);
     setSettings((current) =>
       bindVoiceAnalystProfile(
@@ -206,6 +210,7 @@ export function useVoiceSecretarySettings(active: boolean) {
     const profile = compatibleProfiles.find(
       (candidate) => actorProfileIdentityKey(candidate) === identity,
     );
+    setAutoSaveRequested(true);
     setSettings((current) => bindVoiceAnalystProfile(current, profile));
     changed();
   };
@@ -230,6 +235,7 @@ export function useVoiceSecretarySettings(active: boolean) {
   };
   const setRuntime = (runtime: string) => {
     if (runtime && !secretaryRuntimes.some((available) => available === runtime)) return;
+    setAutoSaveRequested(true);
     setSettings((current) => ({
       ...current,
       runtime,
@@ -244,8 +250,14 @@ export function useVoiceSecretarySettings(active: boolean) {
   };
   const defaultCommand = settings.runtime ? defaultAnalystRuntimeCommand(settings.runtime) : "";
   const useDefaultCommand = !settings.command.trim();
-  const setUseDefaultCommand = (enabled: boolean) =>
+  const setUseDefaultCommand = (enabled: boolean) => {
+    setAutoSaveRequested(true);
     setCommand(enabled ? "" : settings.command.trim() || defaultCommand);
+  };
+  const chooseBacklogAction = (action: "process" | "hold" | "") => {
+    setAutoSaveRequested(true);
+    setBacklogAction(action);
+  };
   const updatePreferences = (values: Partial<api.SecretaryPreferences>) => {
     setPreferences((current) => ({ ...current, ...values }));
     setPreferencesNotice("");
@@ -303,6 +315,7 @@ export function useVoiceSecretarySettings(active: boolean) {
     setPreferencesError(failedPreferenceFields.current.length ? preferenceFailure.current : "");
   };
   const discard = () => {
+    setAutoSaveRequested(false);
     profileSaveRef.current = null;
     setSettings(loadedSettings);
     setMode(loadedSettings.profile_id ? "profile" : "custom");
@@ -348,6 +361,21 @@ export function useVoiceSecretarySettings(active: boolean) {
       setSaving(false);
     }
   };
+  const latestSave = useRef(save);
+  useEffect(() => {
+    latestSave.current = save;
+  });
+  // Waits while a backlog choice or a Profile is still missing, then saves once.
+  useEffect(() => {
+    if (!autoSaveRequested || saving || preferenceWrite.current) return;
+    if (!(runtimeChanged || backlogAction)) {
+      setAutoSaveRequested(false);
+      return;
+    }
+    if (saveDisabled) return;
+    setAutoSaveRequested(false);
+    void latestSave.current();
+  }, [autoSaveRequested, saving, runtimeChanged, backlogAction, saveDisabled]);
   const saveAsProfile = async () => {
     if (mode !== "custom" || editingDisabled || settingsLoadFailed || !settings.runtime) return;
     const name =
@@ -407,7 +435,7 @@ export function useVoiceSecretarySettings(active: boolean) {
     needsBacklogChoice,
     backlogAction,
     saveDisabled,
-    setBacklogAction,
+    setBacklogAction: chooseBacklogAction,
     load,
     refreshEnvironment: load,
     changeMode,

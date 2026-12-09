@@ -2004,7 +2004,7 @@
     "profile": "Secretary Runtime Profile",
     "unconfigured": "Not configured",
     "manageProfiles": "Manage Runtime Profiles",
-    "applyHint": "Save runtime and credential changes for new tasks. Running tasks keep their current configuration.",
+    "applyHint": "Switching the configuration mode, Runtime or Profile saves automatically; click Save after editing the command or credentials. New tasks use the new configuration; running tasks keep their current one.",
     "saved": "Secretary configuration saved.",
     "saving": "Saving…",
     "loadFailed": "Could not load voice settings.",

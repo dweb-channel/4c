@@ -2001,7 +2001,7 @@
     "profile": "语音秘书 Runtime Profile",
     "unconfigured": "尚未配置",
     "manageProfiles": "管理 Runtime Profiles",
-    "applyHint": "保存运行配置与凭据后用于新任务；正在执行的任务保持当前配置。",
+    "applyHint": "切换配置方式、Runtime 或 Profile 会自动保存；修改命令或凭据后请点保存。新配置用于新任务，正在执行的任务保持当前配置。",
     "saved": "语音秘书配置已保存。",
     "saving": "保存中…",
     "loadFailed": "无法读取语音设置。",

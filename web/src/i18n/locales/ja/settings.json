@@ -2004,7 +2004,7 @@
     "profile": "音声秘書の Runtime Profile",
     "unconfigured": "未設定",
     "manageProfiles": "Runtime Profiles を管理",
-    "applyHint": "実行設定と認証情報を保存すると新しいタスクに適用します。実行中のタスクは現在の設定を維持します。",
+    "applyHint": "設定方法、Runtime、Profile の切り替えは自動保存します。コマンドや認証情報を編集した場合は保存してください。新しい設定は新しいタスクに適用され、実行中のタスクは現在の設定を維持します。",
     "saved": "音声秘書の設定を保存しました。",
     "saving": "保存中…",
     "loadFailed": "音声設定を読み込めませんでした。",
