@@ -1413,3 +1413,6 @@ async fn connect_cancellation_deadline_reports_truthful_failure_and_retires_acti
     );
     server.abort();
 }
+
+#[path = "connect_transport_lan_tests.rs"]
+mod lan;

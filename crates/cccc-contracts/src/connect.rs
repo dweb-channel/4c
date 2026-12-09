@@ -148,16 +148,39 @@ pub enum ConnectPeerOperation {
         #[serde(default)]
         after: Option<String>,
     },
+    /// Signed LAN transport hint request; see `ConnectLanHint`.
+    Transport {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connection_id: Option<String>,
+        source_group_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_group_id: Option<String>,
+    },
 }
+
+/// The signed result of a `transport` operation: direct LAN paths to the responder's
+/// QUIC endpoint, whose endpoint key is the responder's instance key.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectLanHint {
+    pub v: u32,
+    pub addresses: Vec<String>,
+    pub expires_at: String,
+}
+
+pub const CONNECT_LAN_HINT_VERSION: u32 = 1;
+pub const CONNECT_LAN_MAX_ADDRESSES: usize = 16;
+pub const CONNECT_LAN_HINT_LIFETIME_SECONDS: i64 = 300;
+pub const CONNECT_LAN_ALPN: &[u8] = b"cccc-connect/1";
 
 impl ConnectPeerOperation {
     pub fn connection_id(&self) -> Option<&str> {
         match self {
             Self::Deliver { message, .. } => message.connection_id.as_deref(),
             Self::Cancel { cancellation } => cancellation.connection_id.as_deref(),
-            Self::Catalog { connection_id, .. } | Self::Receipt { connection_id, .. } => {
-                connection_id.as_deref()
-            }
+            Self::Catalog { connection_id, .. }
+            | Self::Receipt { connection_id, .. }
+            | Self::Transport { connection_id, .. } => connection_id.as_deref(),
         }
     }
     pub fn source_group_id(&self) -> &str {
@@ -169,6 +192,9 @@ impl ConnectPeerOperation {
             }
             | Self::Receipt {
                 source_group_id, ..
+            }
+            | Self::Transport {
+                source_group_id, ..
             } => source_group_id,
         }
     }
@@ -176,6 +202,9 @@ impl ConnectPeerOperation {
     pub fn target_group_id(&self) -> Option<&str> {
         match self {
             Self::Catalog {
+                target_group_id, ..
+            }
+            | Self::Transport {
                 target_group_id, ..
             } => target_group_id.as_deref(),
             Self::Deliver { message, .. } => Some(&message.target.group_id),

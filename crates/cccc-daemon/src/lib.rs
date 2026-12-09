@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 pub mod antigravity_acp_setup;
+pub mod connect_lan;
 mod connect_transport;
 pub mod deepseek_setup;
 mod diagnostic_log;

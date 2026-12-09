@@ -218,6 +218,11 @@ fn receive(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             target_group_id.as_deref(),
             after.as_deref(),
         ),
+        ConnectPeerOperation::Transport {
+            source_group_id,
+            target_group_id,
+            ..
+        } => transport(home, &scope, source_group_id, target_group_id.as_deref()),
     };
     let result = match result {
         Ok(value) => json!({"ok":true,"result":value}),
@@ -226,6 +231,22 @@ fn receive(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let response = connect_peer::sign_response(home, &envelope, result)
         .map_err(|message| OpError::new("connect_peer_denied", message))?;
     object(json!({"response":response}))
+}
+
+fn transport(
+    home: &HomeLayout,
+    scope: &PeerScope,
+    source_group_id: &str,
+    target_group_id: Option<&str>,
+) -> OpResult {
+    if !scope.allows(source_group_id, target_group_id) {
+        return Err(OpError::new(
+            "connect_scope_denied",
+            "peer cannot use this Group scope",
+        ));
+    }
+    // Empty addresses mean this instance offers no LAN transport right now.
+    object(serde_json::to_value(crate::connect_lan::local_hint(home)).map_err(OpError::invalid)?)
 }
 
 fn catalog(

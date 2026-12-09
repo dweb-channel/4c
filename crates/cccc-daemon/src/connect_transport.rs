@@ -1,7 +1,8 @@
 //! Daemon-owned peer discovery. No browser, Web token, or dispatcher permit is involved.
 use base64::Engine;
 use cccc_contracts::connect::{
-    ConnectCatalogPage, ConnectIdentityProof, ConnectPeerOperation, ConnectPeerResponse,
+    ConnectCatalogPage, ConnectIdentityProof, ConnectLanHint, ConnectPeerOperation,
+    ConnectPeerResponse,
 };
 use cccc_core::{
     HomeLayout, connect,
@@ -19,6 +20,8 @@ use tokio::{task::JoinSet, time::Instant};
 pub(crate) struct PeerClient {
     pub(crate) http: Option<PeerHttp>,
     pub(crate) direct: crate::direct_channel::Channels,
+    /// Remote origins whose identity challenge recently passed, keyed by instance and origin.
+    pub(crate) challenged: std::sync::Arc<std::sync::Mutex<HashMap<String, Instant>>>,
 }
 
 #[derive(Clone)]
@@ -59,6 +62,7 @@ impl From<reqwest::Client> for PeerClient {
                 loopback: http,
             }),
             direct: Default::default(),
+            challenged: Default::default(),
         }
     }
 }
@@ -105,9 +109,11 @@ pub(crate) async fn run(home: HomeLayout, locks: crate::dispatch_concurrency::Di
     let client = PeerClient {
         http: client,
         direct: channels.clone(),
+        challenged: Default::default(),
     };
     tokio::join!(
         crate::direct_channel::run(home.clone(), locks.clone(), channels),
+        crate::connect_lan::run(home.clone(), locks.clone()),
         run_catalogs(home.clone(), client.clone()),
         delivery::run(home, client, locks)
     );
@@ -262,6 +268,7 @@ pub(crate) async fn refresh_catalog_scoped(
             {
                 return Err("peer catalog exceeded 4 MiB".into());
             }
+            refresh_lan_hint(home, client, &binding).await;
             return connect_catalog::save(
                 home,
                 &PeerCatalog {
@@ -282,6 +289,46 @@ pub(crate) async fn refresh_catalog_scoped(
     Err("peer catalog exceeded 1024 Groups".into())
 }
 
+/// Ask a reachable peer for its LAN paths while this instance listens. Failure never
+/// affects the catalog; an unsupported peer is left on HTTP for a while.
+async fn refresh_lan_hint(
+    home: &HomeLayout,
+    client: &PeerClient,
+    binding: &connect_peer::PeerBinding,
+) {
+    if !crate::connect_lan::wants_hint(home, binding) {
+        return;
+    }
+    let operation = ConnectPeerOperation::Transport {
+        connection_id: binding.group.as_ref().map(|g| g.id.clone()),
+        source_group_id: binding
+            .group
+            .as_ref()
+            .map(|g| g.local_group_id.clone())
+            .unwrap_or_default(),
+        target_group_id: binding.group.as_ref().map(|g| g.remote_group_id.clone()),
+    };
+    let hint = match exchange(home, client, binding, operation, 8192).await {
+        Ok(response) if response["ok"] == true => {
+            serde_json::from_value::<ConnectLanHint>(response["result"].clone()).ok()
+        }
+        _ => None,
+    };
+    match hint {
+        Some(hint) if cccc_core::connect_lan::validate_hint(&hint).is_ok() => {
+            if hint.addresses.is_empty() {
+                cccc_core::connect_lan::forget_hint(home, binding);
+            } else {
+                let _ = cccc_core::connect_lan::save_hint(
+                    home,
+                    &cccc_core::connect_lan::PeerHint::bind(binding, hint),
+                );
+            }
+        }
+        _ => crate::connect_lan::mark_http_only(home, binding),
+    }
+}
+
 async fn confirm_peer_scoped(
     home: &HomeLayout,
     client: &PeerClient,
@@ -292,11 +339,36 @@ async fn confirm_peer_scoped(
     if connection_id.is_some_and(cccc_contracts::direct::is_direct) {
         return Ok(binding);
     }
+    // A LAN request pins the peer's instance key in the QUIC handshake. If it falls back
+    // to HTTP, `exchange` challenges the origin before sending.
+    if crate::connect_lan::usable(home, &binding) {
+        return Ok(binding);
+    }
+    challenge_origin(client, &binding).await?;
+    Ok(binding)
+}
+
+const CHALLENGE_REUSE: Duration = Duration::from_secs(30);
+
+async fn challenge_origin(
+    client: &PeerClient,
+    binding: &connect_peer::PeerBinding,
+) -> Result<(), String> {
     let origin = binding
         .remote
         .public_origin
         .as_deref()
         .ok_or("peer has no remote route")?;
+    let key = format!("{}\0{}", binding.remote.instance_id, origin);
+    if client
+        .challenged
+        .lock()
+        .ok()
+        .and_then(|challenged| challenged.get(&key).copied())
+        .is_some_and(|at| at.elapsed() < CHALLENGE_REUSE)
+    {
+        return Ok(());
+    }
     // Prove the actual endpoint before disclosing any source operation or content.
     let nonce = uuid::Uuid::new_v4().to_string();
     let proof: ConnectIdentityProof = read_json(
@@ -311,7 +383,11 @@ async fn confirm_peer_scoped(
     )
     .await?;
     connect_peer::verify_identity(&binding.remote, origin, &nonce, &proof)?;
-    Ok(binding)
+    if let Ok(mut challenged) = client.challenged.lock() {
+        challenged.retain(|_, at| at.elapsed() < CHALLENGE_REUSE);
+        challenged.insert(key, Instant::now());
+    }
+    Ok(())
 }
 
 async fn exchange(
@@ -341,6 +417,18 @@ async fn exchange(
         connect_peer::verify_response(home, &envelope, &response)?;
         return Ok(response.result);
     }
+    let envelope = connect_peer::sign_request(home, &binding.remote.instance_id, operation)?;
+    match crate::connect_lan::exchange(home, binding, &envelope, maximum).await {
+        crate::connect_lan::Attempt::Done(result) => {
+            let response = result?;
+            let response: ConnectPeerResponse =
+                serde_json::from_value(response["result"]["response"].clone())
+                    .map_err(|_| "peer rejected the request")?;
+            connect_peer::verify_response(home, &envelope, &response)?;
+            return Ok(response.result);
+        }
+        crate::connect_lan::Attempt::Skipped | crate::connect_lan::Attempt::NotSent => {}
+    }
     let origin = binding
         .remote
         .public_origin
@@ -359,7 +447,7 @@ async fn exchange(
     {
         return Err("peer binding changed after endpoint confirmation".into());
     }
-    let envelope = connect_peer::sign_request(home, &binding.remote.instance_id, operation)?;
+    challenge_origin(client, binding).await?;
     let response: serde_json::Value = read_json(
         client
             .http(origin)?
@@ -381,5 +469,6 @@ async fn exchange(
         serde_json::from_value(response["result"]["response"].clone())
             .map_err(|_| "peer rejected the request")?;
     connect_peer::verify_response(home, &envelope, &response)?;
+    crate::connect_lan::record_route(home, binding, "http");
     Ok(response.result)
 }

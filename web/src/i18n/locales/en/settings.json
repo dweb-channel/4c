@@ -210,7 +210,14 @@
       "saveName": "Save",
       "instanceNameHint": "Used in CCCC Connect and your account device list. Changing it keeps the same address and access permissions.",
       "adminSetupHint": "Local account setup prepares administrator access automatically. You can view and copy access tokens in Web Access settings.",
-      "editingInstance": "Editing this instance: {{name}}"
+      "editingInstance": "Editing this instance: {{name}}",
+      "lan": {
+        "title": "LAN direct connection",
+        "hint": "When another instance is on the same network, background messages go directly over the LAN instead of the public address. The public address remains the fallback. Opens a UDP port on this device's network interfaces.",
+        "listening": "On, UDP port {{port}}. Instances currently using the LAN: {{count}}",
+        "starting": "Starting…",
+        "error": "Could not start: {{error}}"
+      }
     }
   },
   "actorProfiles": {

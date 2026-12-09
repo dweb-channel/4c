@@ -207,7 +207,14 @@
       "saveName": "保存",
       "instanceNameHint": "用于 CCCC Connect 和官网设备列表。改名不改变访问地址和权限。",
       "adminSetupHint": "本机关联账户时会自动准备管理员访问权限。可在“Web 访问”设置中查看和复制访问令牌。",
-      "editingInstance": "正在修改本实例：{{name}}"
+      "editingInstance": "正在修改本实例：{{name}}",
+      "lan": {
+        "title": "局域网直连",
+        "hint": "与其他实例在同一网络时，后台消息直接走局域网，不再绕道公网地址；公网地址仍作为备用。开启后会在本机网卡上监听一个 UDP 端口。",
+        "listening": "已开启，UDP 端口 {{port}}。当前走局域网的实例：{{count}}",
+        "starting": "正在启动…",
+        "error": "启动失败：{{error}}"
+      }
     }
   },
   "actorProfiles": {

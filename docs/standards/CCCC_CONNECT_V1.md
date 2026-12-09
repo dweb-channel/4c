@@ -426,7 +426,8 @@ source instance key of every request proof. A connection is not continuing
 authorization. Only direct IP paths are used; no relay, broadcast discovery, port
 mapping or router configuration is performed.
 
-`transport {}` is a typed peer operation with Read authority, sent over HTTP. An
+`transport {}` is a typed peer operation with Read authority. It is first sent over
+HTTP; while a LAN connection works, the same signed operation may refresh it there. An
 empty source Group is permitted for daemon-level same-account use; a Group-pair
 authority supplies its exact source and target Groups as for catalog. Its signed
 result is `{ v: 1, addresses: string[], expires_at }` with at most 16 unicast or
@@ -465,6 +466,16 @@ unicast interface addresses and the loopback address with that port; the pinned
 QUIC key makes a wrong listener at any address fail the handshake. `connect_status` reports each peer's
 last route (`lan`, `http` or null) and when it was observed, as display metadata,
 not online proof. Direct connections do not use the LAN peer transport.
+
+`connect_lan_status { by?: "user" }` returns `{ enabled, port, port_fixed, available,
+listening, addresses, error, routes }`, where `available` says whether this process
+has a LAN endpoint and `routes` maps an instance ID (or account Group connection ID)
+to `{ route, observed_at }`. `connect_lan_configure { by?: "user", enabled, port? }`
+saves the setting: an integer `port` (1-65535) fixes the UDP port, `null` returns it
+to automatic selection, and an omitted `port` keeps the current choice. Both are
+user-only; `GET`/`POST /api/v1/connect/lan` are their administrator-only Web ports,
+denied to restricted, anonymous and exhibit sessions. The listener converges within
+a few seconds of a saved change.
 
 ## Durable message transport
 

@@ -172,6 +172,7 @@ async fn serve_tcp(
     drop(reach_restore);
     drop(connect_service);
     crate::session_node_host::shutdown(&paths.home).await;
+    crate::connect_lan::shutdown(&paths.home).await;
     automation.finish().await;
     connections.finish().await;
     Ok(())
@@ -246,6 +247,7 @@ async fn serve_platform_default(
     drop(reach_restore);
     drop(connect_service);
     crate::session_node_host::shutdown(&paths.home).await;
+    crate::connect_lan::shutdown(&paths.home).await;
     automation.finish().await;
     connections.finish().await;
     Ok(())

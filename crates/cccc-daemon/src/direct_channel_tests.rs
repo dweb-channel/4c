@@ -76,10 +76,12 @@ async fn two_homes_pair_and_exchange_files_replies_reconnect_and_revoke_without_
     let client_a = PeerClient {
         http: None,
         direct: ca.clone(),
+        challenged: Default::default(),
     };
     let client_b = PeerClient {
         http: None,
         direct: cb.clone(),
+        challenged: Default::default(),
     };
     crate::connect_transport::refresh_catalog_scoped(&a, &client_a, &kb.peer_id, Some(&id))
         .await
@@ -191,6 +193,7 @@ async fn two_homes_pair_and_exchange_files_replies_reconnect_and_revoke_without_
     let recovered = PeerClient {
         http: client_a.http.clone(),
         direct: ca.clone(),
+        challenged: Default::default(),
     };
     crate::connect_transport::delivery::process(&a, &recovered, &la, &kb.peer_id, delivery)
         .await

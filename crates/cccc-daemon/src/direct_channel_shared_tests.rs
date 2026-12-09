@@ -69,6 +69,7 @@ async fn permanent_key_connects_multiple_groups_and_deletion_blocks_channels_and
     let client = PeerClient {
         http: None,
         direct: channels[0].clone(),
+        challenged: Default::default(),
     };
     for index in 1..3 {
         let peer = InstanceIdentity::load(&homes[index])

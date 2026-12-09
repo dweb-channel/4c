@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/connect", get(status))
         .route("/api/v1/groups/{group_id}/connect/catalog", get(catalog))
         .route("/api/v1/connect/name", post(rename))
+        .route("/api/v1/connect/lan", get(lan_status).post(lan_configure))
         .route(
             "/api/v1/connect/direct",
             get(direct_status).post(direct_action),
@@ -74,6 +75,32 @@ async fn catalog(
     args.insert("group_id".into(), json!(group_id));
     args.insert("by".into(), json!("user"));
     call(&state, "connect_catalog", args).await
+}
+
+async fn lan_status(State(state): State<AppState>) -> ApiResult {
+    if state.web_mode.is_read_only() {
+        return Err(ApiError::forbidden(
+            "The LAN transport requires administrator access",
+        ));
+    }
+    call(&state, "connect_lan_status", object(json!({"by":"user"}))).await
+}
+
+/// Body: `{ enabled: bool, port?: number | null }`, forwarded unchanged.
+async fn lan_configure(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult {
+    if state.web_mode.is_read_only() {
+        return Err(ApiError::forbidden(
+            "The LAN transport requires administrator access",
+        ));
+    }
+    let mut args = json!({"by":"user","enabled":body.get("enabled")});
+    if let Some(port) = body.get("port") {
+        args["port"] = port.clone();
+    }
+    call(&state, "connect_lan_configure", object(args)).await
 }
 
 async fn direct_status(

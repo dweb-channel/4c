@@ -82,6 +82,15 @@ impl InstanceIdentity {
         Ok(encode(key.sign(material).as_ref()))
     }
 
+    /// The Ed25519 seed, for transports that authenticate with the instance key itself
+    /// (Direct TLS raw public keys, the Connect LAN QUIC endpoint). Never persist or log it.
+    pub fn secret_seed(&self) -> [u8; 32] {
+        self.private_key
+            .as_slice()
+            .try_into()
+            .expect("instance private keys are 32-byte seeds")
+    }
+
     fn from_private_key(private_key: Vec<u8>) -> io::Result<Self> {
         let key = Ed25519KeyPair::from_seed_unchecked(&private_key)
             .map_err(|error| io::Error::other(error.to_string()))?;

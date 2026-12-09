@@ -34,8 +34,47 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "connect_rename" => Operation::new(RemoteAccess, rename),
         "connect_group_status" => Operation::new(Read, group_status),
         "connect_group_select" => Operation::new(Read, group_select),
+        "connect_lan_status" => Operation::new(Read, lan_status),
+        "connect_lan_configure" => {
+            Operation::new(super::operation::Policy::ResourceOwned, lan_configure)
+        }
         _ => return None,
     })
+}
+
+fn lan_status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    crate::dispatch::object(crate::connect_lan::status(home))
+}
+
+/// `enabled` is required. `port` fixes the UDP port (1-65535); `null` returns it to
+/// automatic selection; omitting it keeps the current choice.
+fn lan_configure(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    let enabled = request
+        .args
+        .get("enabled")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| OpError::new("invalid_args", "enabled must be a boolean"))?;
+    let mut settings = cccc_core::connect_lan::load_settings(home).map_err(OpError::io)?;
+    settings.enabled = enabled;
+    match request.args.get("port") {
+        None => {}
+        Some(serde_json::Value::Null) => {
+            settings.port_fixed = false;
+        }
+        Some(value) => {
+            let port = value
+                .as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+                .filter(|port| *port != 0)
+                .ok_or_else(|| OpError::new("invalid_args", "port must be 1-65535 or null"))?;
+            settings.port = Some(port);
+            settings.port_fixed = true;
+        }
+    }
+    cccc_core::connect_lan::save_settings(home, &settings).map_err(OpError::io)?;
+    crate::dispatch::object(serde_json::json!({"configured":true}))
 }
 
 fn group_status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {

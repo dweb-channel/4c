@@ -31,6 +31,11 @@ pub fn detect_lan_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
+/// Whether an interface address may be advertised to another machine.
+pub fn is_shareable(ip: IpAddr) -> bool {
+    usable(ip)
+}
+
 fn usable(ip: IpAddr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return false;
