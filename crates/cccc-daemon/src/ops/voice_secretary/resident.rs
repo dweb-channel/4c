@@ -105,6 +105,53 @@ impl Manager {
         Ok(())
     }
 
+    /// Starts the shared session with no task, so its terminal can be used. Only the
+    /// serial owner calls this, while nothing is admitted.
+    pub(super) async fn start_idle(&self) {
+        let config = {
+            let _permit = if let Some(locks) = &self.locks {
+                Some(locks.global_read().await)
+            } else {
+                None
+            };
+            resolve_runtime(&self.home)
+        };
+        let config = match config {
+            Ok(config) => config,
+            Err(error) => {
+                *self.start_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                    configuration::configuration_diagnostic(
+                        "resolving saved Runtime or Profile",
+                        &error,
+                    );
+                return;
+            }
+        };
+        self.starting.store(true, Ordering::Release);
+        self.start_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        // Nothing cancels an idle start except shutdown, which stops the resident.
+        let (_cancel, cancellation) = watch::channel(false);
+        let started = self.session_for(&config, cancellation, &token).await;
+        self.starting.store(false, Ordering::Release);
+        if let Err(error) = started {
+            let message = if super::terminal::open_confirmation(self, &error) {
+                String::new()
+            } else {
+                safe_diagnostic(&error, &config, &token)
+            };
+            *self.start_error.lock().unwrap_or_else(|e| e.into_inner()) = message;
+        }
+        self.notify();
+    }
+
     /// Only the serial owner calls this, after the previous turn is settled.
     pub(super) async fn session_for(
         &self,
@@ -301,8 +348,16 @@ pub(super) fn status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .values()
             .find(|e| !*e.cancel.borrow())
             .and_then(|e| owner.store.load(&e.task_id).ok());
-        let mut state = json!({"phase":if owner.closing.load(Ordering::Acquire) {"stopping"} else if starting.is_some() {"starting"} else {"not_started"},
-            "task":starting.as_ref().map(projection),"diagnostic":readiness.readiness_error,
+        let start_error = owner
+            .start_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let idle_start =
+            owner.starting.load(Ordering::Acquire) || owner.start_requested.load(Ordering::Acquire);
+        let mut state = json!({"phase":if owner.closing.load(Ordering::Acquire) {"stopping"} else if starting.is_some() || idle_start {"starting"} else {"not_started"},
+            "task":starting.as_ref().map(projection),
+            "diagnostic":readiness.readiness_error.clone().or_else(|| (!start_error.is_empty()).then_some(start_error)),
             "process_recovery_pending":process_recovery_pending});
         // Claude's own trust or disclaimer prompt, waiting for the user's answer.
         if let Some(id) = super::terminal::confirmation(&owner) {
@@ -345,6 +400,23 @@ pub(super) fn status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         "process_recovery_pending":process_recovery_pending}),
         &readiness,
     ))
+}
+
+/// Asks the owner to start the shared session without a task. It never sends a
+/// prompt; a session that already exists or a task in progress makes it a no-op.
+pub(super) fn start_request(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    configuration::require_user(request)?;
+    let owner = lookup(home)
+        .ok_or_else(|| OpError::new("unavailable", "Secretary owner is unavailable"))?;
+    if owner.closing.load(Ordering::Acquire) {
+        return Err(OpError::new("secretary_stopping", "Secretary is stopping"));
+    }
+    if owner.resident().is_some() {
+        return object(json!({"starting":false}));
+    }
+    owner.start_requested.store(true, Ordering::Release);
+    owner.notify();
+    object(json!({"starting":true}))
 }
 
 pub(super) fn reset(home: &HomeLayout, request: &DaemonRequest) -> OpResult {

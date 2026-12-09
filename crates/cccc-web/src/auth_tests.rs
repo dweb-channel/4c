@@ -119,6 +119,7 @@ fn shared_voice_services_require_admin_but_task_controls_follow_the_group() {
     for path in [
         "/api/v1/voice-secretary/runtime",
         "/api/v1/voice-secretary/runtime/reset",
+        "/api/v1/voice-secretary/runtime/start",
         "/api/v1/voice-secretary/term",
     ] {
         assert!(requires_admin(&Method::GET, path));

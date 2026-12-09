@@ -1881,3 +1881,48 @@ fn a_trust_refusal_opens_claude_prompt_where_the_secretary_terminal_is_shown() {
     .expect("runtime");
     assert!(state.get("confirmation_terminal").is_none());
 }
+
+#[test]
+fn an_idle_start_is_requested_explicitly_and_reports_a_failed_launch() {
+    let fixture = Fixture::new();
+    let runtime = || {
+        request(
+            &fixture.home,
+            "voice_secretary_runtime",
+            json!({"by":"user"}),
+        )
+        .expect("runtime")
+    };
+    assert_eq!(runtime()["phase"], "not_started", "reads start nothing");
+    assert!(
+        request(
+            &fixture.home,
+            "voice_secretary_runtime_start",
+            json!({"by":"peer1"})
+        )
+        .is_err()
+    );
+    let started = request(
+        &fixture.home,
+        "voice_secretary_runtime_start",
+        json!({"by":"user"}),
+    )
+    .expect("start request");
+    assert_eq!(started["starting"], true);
+    assert_eq!(runtime()["phase"], "starting");
+    let manager = lookup(&fixture.home).expect("owner");
+    manager.start_requested.store(false, Ordering::Release);
+    // The fixture's provider command does not exist, so the launch fails visibly.
+    block_on(manager.start_idle());
+    let state = runtime();
+    assert_eq!(state["phase"], "not_started");
+    assert!(manager.resident().is_none());
+    assert!(
+        state["diagnostic"].as_str().is_some_and(|d| !d.is_empty()),
+        "{state:?}"
+    );
+    assert!(
+        manager.store.unfinished().expect("tasks").is_empty(),
+        "an idle start creates no task"
+    );
+}

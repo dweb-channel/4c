@@ -3314,6 +3314,18 @@ idle session and its native viewer, discards shared model context, and starts a
 fresh session only when another task arrives. Durable sources/results are retained.
 Web uses `POST /api/v1/voice-secretary/runtime/reset`.
 
+#### `voice_secretary_runtime_start`
+
+User-only. Args: `{ by?: "user" }`. Asks the owner to start the shared Secretary
+session without a task, so its native terminal can be used before the first task.
+Result: `{ starting: boolean }`; `false` when a session already exists. The owner
+starts it only while nothing is admitted or blocked, and reports `phase="starting"`
+until then. It sends no prompt and creates no task. A launch that fails reports its
+reason in `voice_secretary_runtime.diagnostic`; a Claude trust or disclaimer refusal
+opens the confirmation terminal described above. Web exposes it as
+`POST /api/v1/voice-secretary/runtime/start` to administrators and requests it when
+Execution details opens on an idle, ready Secretary.
+
 #### `voice_secretary_terminal_attach` (streaming upgrade)
 
 Args: `{ generation: string, by?: "user", since?: number,

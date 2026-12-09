@@ -300,6 +300,9 @@ export type SecretaryRuntimeState = SecretaryReadiness & {
 };
 export const fetchSecretaryRuntime = () =>
   apiJson<SecretaryRuntimeState>("/api/v1/voice-secretary/runtime");
+/** Starts the shared session without a task, so its terminal can be used. Sends no prompt. */
+export const startSecretaryRuntime = () =>
+  apiJson<{ starting: boolean }>("/api/v1/voice-secretary/runtime/start", { method: "POST" });
 export const resetSecretaryRuntime = (generation: string) =>
   apiJson<{ resetting: boolean }>("/api/v1/voice-secretary/runtime/reset", {
     method: "POST",

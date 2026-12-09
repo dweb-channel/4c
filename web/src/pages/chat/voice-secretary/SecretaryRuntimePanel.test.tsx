@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   cancel: vi.fn(),
   reset: vi.fn(),
+  start: vi.fn(),
   terminal: vi.fn(),
   review: vi.fn(),
   t: (key: string) => key,
@@ -15,6 +16,7 @@ vi.mock("../../../services/api", () => ({
   fetchSecretaryRuntime: mocks.fetch,
   cancelSecretaryTask: mocks.cancel,
   resetSecretaryRuntime: mocks.reset,
+  startSecretaryRuntime: mocks.start,
   getSecretaryTerminalWebSocketUrl: () => "ws://fixture/term",
 }));
 vi.mock("../../../components/modals/ProcessRecoveryDialog", () => ({
@@ -46,7 +48,9 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   useUIStore.setState({ canAccessGlobalSettings: true });
   vi.useFakeTimers();
-  for (const mock of [mocks.fetch, mocks.cancel, mocks.reset, mocks.terminal]) mock.mockReset();
+  for (const mock of [mocks.fetch, mocks.cancel, mocks.reset, mocks.start, mocks.terminal])
+    mock.mockReset();
+  mocks.start.mockResolvedValue({ ok: true, result: { starting: true } });
   mocks.fetch.mockResolvedValue(response(ready));
   host = document.createElement("div");
   document.body.append(host);
@@ -70,6 +74,24 @@ it("keeps an idle native terminal visible without starting or resetting any work
   await act(async () => button("voiceSettings.resident.newSession").click());
   expect(mocks.reset).toHaveBeenCalledWith("session-1");
   expect(host.querySelector("[data-terminal]")).toBeNull();
+});
+it("starts the shared session once when opened idle, so its terminal can show", async () => {
+  mocks.fetch.mockResolvedValue(response({ phase: "not_started" }));
+  await render();
+  expect(mocks.start).toHaveBeenCalledTimes(1);
+  mocks.fetch.mockResolvedValue(response(ready));
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(host.querySelector('[data-terminal="session-1"]')).not.toBeNull();
+  mocks.fetch.mockResolvedValue(response({ phase: "not_started" }));
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(mocks.start).toHaveBeenCalledTimes(1);
+});
+it("does not start a session that is not ready or reports a problem", async () => {
+  mocks.fetch.mockResolvedValue(
+    response({ phase: "not_started", diagnostic: "Claude was not found" }),
+  );
+  await render();
+  expect(mocks.start).not.toHaveBeenCalled();
 });
 it("shows Claude's confirmation prompt before any session starts, without a reset", async () => {
   mocks.fetch.mockResolvedValue(

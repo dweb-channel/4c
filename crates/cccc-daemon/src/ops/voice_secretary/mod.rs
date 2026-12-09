@@ -97,6 +97,11 @@ struct Manager {
     locks: Option<DispatchLocks>,
     /// Terminal id of Claude's foreground trust or disclaimer prompt, while it runs.
     confirmation: Mutex<Option<String>>,
+    /// A user asked to start the shared session before any task, to use its terminal.
+    start_requested: AtomicBool,
+    starting: AtomicBool,
+    /// Why the last such start failed, shown until the next attempt.
+    start_error: Mutex<String>,
 }
 
 enum Owner {
@@ -230,6 +235,9 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         }
         "voice_secretary_runtime" => Operation::new(Policy::Read, resident::status),
         "voice_secretary_runtime_reset" => Operation::new(Policy::ResourceOwned, resident::reset),
+        "voice_secretary_runtime_start" => {
+            Operation::new(Policy::ResourceOwned, resident::start_request)
+        }
         "voice_secretary_tasks" => Operation::new(Policy::Read, tasks),
         "voice_secretary_task_cancel" => Operation::new(Policy::ResourceOwned, cancel),
         "voice_secretary_task_retry" => Operation::new(Policy::Write, retry),
@@ -432,6 +440,9 @@ fn initialize(home: &HomeLayout, locks: Option<DispatchLocks>) -> io::Result<Arc
         workers: Mutex::new(Vec::new()),
         locks,
         confirmation: Mutex::new(None),
+        start_requested: AtomicBool::new(false),
+        starting: AtomicBool::new(false),
+        start_error: Mutex::new(String::new()),
     });
     manager
         .load_sources()
@@ -771,6 +782,12 @@ impl Manager {
                         });
                     }
                 }
+            } else if !blocked
+                && self.start_requested.swap(false, Ordering::AcqRel)
+                && self.resident().is_none()
+            {
+                self.start_idle().await;
+                continue;
             }
             tokio::select! { _ = notified => {}, _ = tokio::time::sleep(Duration::from_secs(2)) => {} }
         }

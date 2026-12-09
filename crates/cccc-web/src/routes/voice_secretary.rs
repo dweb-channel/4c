@@ -14,6 +14,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/voice-secretary/runtime", get(runtime))
         .route("/api/v1/voice-secretary/runtime/reset", post(reset_runtime))
+        .route("/api/v1/voice-secretary/runtime/start", post(start_runtime))
         .route(
             "/api/v1/voice-secretary/settings",
             get(settings).put(update_settings),
@@ -131,6 +132,14 @@ async fn runtime(State(state): State<AppState>) -> ApiResult {
     call(
         &state,
         "voice_secretary_runtime",
+        object(json!({"by":"user"})),
+    )
+    .await
+}
+async fn start_runtime(State(state): State<AppState>) -> ApiResult {
+    call(
+        &state,
+        "voice_secretary_runtime_start",
         object(json!({"by":"user"})),
     )
     .await

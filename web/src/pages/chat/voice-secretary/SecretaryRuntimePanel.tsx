@@ -31,6 +31,9 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
   const mutation = useRef<number | null>(null);
   const sequence = useRef(0);
   const pendingRead = useRef<number | null>(null);
+  // Opening the panel asks for the session once per visit, so its terminal shows
+  // before any task. It sends no prompt; a failure is reported, not retried.
+  const startAsked = useRef<number | null>(null);
   const load = useCallback(
     async (id: number) => {
       if (id !== visit.current || pendingRead.current === sequence.current) return;
@@ -42,6 +45,26 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
         if (response.ok) {
           setState(response.result);
           setError("");
+          const idle = response.result;
+          if (
+            idle.phase === "not_started" &&
+            idle.ready &&
+            !idle.confirmation_terminal &&
+            !idle.diagnostic &&
+            startAsked.current !== id
+          ) {
+            startAsked.current = id;
+            void api.startSecretaryRuntime().then(
+              (started) => {
+                if (id !== visit.current) return;
+                if (!started.ok) setError(started.error.message);
+                else void load(id);
+              },
+              () => {
+                if (id === visit.current) setError(t("voiceSettings.actionFailed"));
+              },
+            );
+          }
         } else setError(response.error.message);
       } catch {
         if (id === visit.current && read === sequence.current)
