@@ -69,6 +69,95 @@ struct TerminalTarget {
     session: Arc<AnalystSession>,
 }
 
+const CONFIRMATION_PREFIX: &str = "confirm-";
+
+/// The running confirmation prompt's terminal id. A prompt that ended is forgotten.
+pub(super) fn confirmation(manager: &Manager) -> Option<String> {
+    let mut current = manager
+        .confirmation
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let id = current.clone()?;
+    if cccc_runtime::status(TERMINAL_SCOPE, &id).is_ok_and(|status| status.running) {
+        Some(id)
+    } else {
+        let _ = cccc_runtime::stop(TERMINAL_SCOPE, &id);
+        *current = None;
+        None
+    }
+}
+
+/// Opens Claude interactively in the Secretary workspace when a launch was refused for
+/// workspace trust or the bypass disclaimer. Only Claude records the user's answer.
+pub(super) fn open_confirmation(manager: &Manager, error: &io::Error) -> bool {
+    let Some(launch) = super::super::codex_voice_analyst::claude_confirmation_launch(error) else {
+        return false;
+    };
+    if manager.closing.load(Ordering::Acquire) {
+        return false;
+    }
+    if confirmation(manager).is_some() {
+        return true;
+    }
+    let id = format!("{CONFIRMATION_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    let mut command = vec![launch.executable.clone()];
+    command.extend(launch.arguments.clone());
+    // The Secretary runs with bypassed permissions, which Claude confirms separately.
+    command.push("--dangerously-skip-permissions".into());
+    let started = cccc_runtime::start(LaunchSpec {
+        group_id: TERMINAL_SCOPE.into(),
+        actor_id: id.clone(),
+        runner: cccc_contracts::RunnerKind::Pty,
+        command,
+        cwd: manager.store.runtime_workspace(),
+        env: launch.environment.clone(),
+        cols: 120,
+        rows: 32,
+    });
+    match started {
+        Ok(_) => {
+            *manager
+                .confirmation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(id);
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Secretary confirmation prompt could not be opened");
+            false
+        }
+    }
+}
+
+/// Ends a running confirmation prompt, as on shutdown.
+pub(super) fn stop_confirmation(manager: &Manager) {
+    if let Some(id) = manager
+        .confirmation
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    {
+        let _ = stop_generation(&id);
+    }
+}
+
+/// A browser attaching to the confirmation prompt rather than a resident session.
+fn confirmation_target(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+) -> Result<Option<String>, OpError> {
+    let generation = required_arg(request, "generation")?;
+    if !generation.starts_with(CONFIRMATION_PREFIX) {
+        return Ok(None);
+    }
+    configuration::require_user(request)?;
+    let owner = lookup(home).ok_or_else(unavailable)?;
+    match confirmation(&owner) {
+        Some(id) if id == generation => Ok(Some(id)),
+        _ => Err(unavailable()),
+    }
+}
+
 fn execution(manager: &Manager, task_id: &str) -> Option<Arc<Execution>> {
     manager
         .grants
@@ -157,6 +246,9 @@ pub(crate) fn attach(
     request: &DaemonRequest,
 ) -> Result<TerminalAttachment, OpError> {
     let initial_size = size(request)?.unwrap_or((120, 32));
+    if let Some(id) = confirmation_target(home, request)? {
+        return attach_running(request, &id, initial_size);
+    }
     let TerminalTarget {
         owner,
         resident,
@@ -187,6 +279,14 @@ pub(crate) fn attach(
         })?;
     }
     require_live(&resident, &session)?;
+    attach_running(request, session.generation(), initial_size)
+}
+
+fn attach_running(
+    request: &DaemonRequest,
+    generation: &str,
+    initial_size: (u16, u16),
+) -> Result<TerminalAttachment, OpError> {
     let since = request.args.get("since").and_then(Value::as_u64);
     let mode = if string_arg(request, "mode").as_deref() == Some("viewer") {
         TerminalAttachMode::Viewer
@@ -222,6 +322,19 @@ pub(crate) fn attach(
 pub(super) fn resize(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let (cols, rows) =
         size(request)?.ok_or_else(|| OpError::new("invalid_args", "terminal size is required"))?;
+    let attachment_id = || {
+        request
+            .args
+            .get("attachment_id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| OpError::new("invalid_args", "attachment_id is required"))
+    };
+    if let Some(id) = confirmation_target(home, request)? {
+        let resized =
+            cccc_runtime::resize_from_attachment(TERMINAL_SCOPE, &id, attachment_id()?, cols, rows)
+                .map_err(|_| unavailable())?;
+        return object(json!({"resized":resized}));
+    }
     let TerminalTarget {
         owner: _owner,
         resident,

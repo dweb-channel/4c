@@ -288,6 +288,8 @@ export type SecretaryRuntimeState = SecretaryReadiness & {
   generation?: string;
   runtime?: string;
   native_terminal?: boolean;
+  /** Claude's foreground trust or disclaimer prompt is waiting; `generation` names its terminal. */
+  confirmation_terminal?: boolean;
   task?: SecretaryTaskSummary | null;
   group_title?: string | null;
   progress?: string | null;

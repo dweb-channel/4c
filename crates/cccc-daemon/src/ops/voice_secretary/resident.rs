@@ -301,12 +301,15 @@ pub(super) fn status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .values()
             .find(|e| !*e.cancel.borrow())
             .and_then(|e| owner.store.load(&e.task_id).ok());
-        return object(configuration::with_readiness(
-            json!({"phase":if owner.closing.load(Ordering::Acquire) {"stopping"} else if starting.is_some() {"starting"} else {"not_started"},
+        let mut state = json!({"phase":if owner.closing.load(Ordering::Acquire) {"stopping"} else if starting.is_some() {"starting"} else {"not_started"},
             "task":starting.as_ref().map(projection),"diagnostic":readiness.readiness_error,
-            "process_recovery_pending":process_recovery_pending}),
-            &readiness,
-        ));
+            "process_recovery_pending":process_recovery_pending});
+        // Claude's own trust or disclaimer prompt, waiting for the user's answer.
+        if let Some(id) = super::terminal::confirmation(&owner) {
+            state["generation"] = json!(id);
+            state["confirmation_terminal"] = json!(true);
+        }
+        return object(configuration::with_readiness(state, &readiness));
     };
     let execution = resident
         .last

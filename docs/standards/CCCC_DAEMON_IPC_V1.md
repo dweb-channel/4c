@@ -3281,8 +3281,8 @@ business receipt is preserved; further information uses the ordinary retry path.
 
 User-only read of the shared Secretary session. Args: `{ by?: "user" }`.
 Result: `{ configured, ready, readiness_code, readiness_error, phase, generation?, runtime?,
-native_terminal?, manual_turn?, task?, group_title?, progress?, activity?, diagnostic?,
-process_recovery_pending: boolean }`. Phases: `not_started`, `starting`, `working`,
+native_terminal?, confirmation_terminal?, manual_turn?, task?, group_title?, progress?,
+activity?, diagnostic?, process_recovery_pending: boolean }`. Phases: `not_started`, `starting`, `working`,
 `ready`, `stopping`, `disconnected`, `unavailable`. `task` is the current or most
 recent task snapshot; `phase="ready"` means the process remains available, not that
 the last result has been applied. The separate `ready` boolean reports host admission
@@ -3293,6 +3293,14 @@ so the Web endpoint `/api/v1/voice-secretary/runtime` is administrator-only.
 Reads never start a provider, open its terminal, or replay work.
 `process_recovery_pending` reports only the daemon's owned-process guard; it
 does not summarize independent Voice, lease, task or reset cleanup gates.
+When a Claude launch is refused for workspace trust or its bypass-permissions
+disclaimer, the owner opens the configured Claude interactively in the Secretary
+workspace with the same settings and reports `confirmation_terminal: true` with
+`phase="not_started"` and a `generation` naming that terminal. Clients attach to it
+with `voice_secretary_terminal_attach` and resize it with
+`voice_secretary_terminal_resize`. Only Claude records the user's answer. While it
+runs, no queued task is admitted; when it exits the fields disappear, and the refused
+task stays failed until the user retries it.
 Native turn lifecycle is observed for the whole resident lifetime, including when
 the panel is closed. A manual terminal turn reports `working`, `manual_turn=true`
 and no borrowed last-task/Group target. Queued tasks wait for its confirmed end.
@@ -3316,6 +3324,9 @@ including between tasks. Group/task IDs do not select a different session.
 The owner validates the exact live generation and available native TUI. ACP-only,
 disconnected or replaced sessions cannot be attached. This MAY start a native
 viewer for the existing session; it MUST NOT start a provider or model turn.
+A `generation` reported with `confirmation_terminal: true` instead names the running
+Claude confirmation prompt; attaching to it starts nothing, and an ended prompt is
+unavailable.
 Web uses `/api/v1/voice-secretary/term` in interactive mode, with administrator
 checks on connection and throughout the stream.
 

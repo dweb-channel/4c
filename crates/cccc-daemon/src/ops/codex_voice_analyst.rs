@@ -191,6 +191,16 @@ pub(crate) fn claude_workspace_refusal(
     claude::workspace_refusal(detail, workspace)
 }
 
+/// A trust refusal whose confirmation runs `executable`, for prompt lifecycle tests.
+#[cfg(test)]
+pub(crate) fn claude_workspace_refusal_with(
+    detail: &str,
+    workspace: &std::path::Path,
+    executable: &str,
+) -> Option<io::Error> {
+    claude::workspace_refusal_with(detail, workspace, executable)
+}
+
 pub(crate) fn remove_claude_actor_settings(
     home: &HomeLayout,
     group_id: &str,

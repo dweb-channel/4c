@@ -35,11 +35,20 @@ pub(super) use workspace_trust::untrusted_workspace;
 
 #[cfg(test)]
 pub(super) fn workspace_refusal(detail: &str, workspace: &Path) -> Option<io::Error> {
+    workspace_refusal_with(detail, workspace, "claude")
+}
+
+#[cfg(test)]
+pub(super) fn workspace_refusal_with(
+    detail: &str,
+    workspace: &Path,
+    executable: &str,
+) -> Option<io::Error> {
     workspace_trust::WorkspaceUntrusted::from_refusal(
         detail,
         workspace,
         ConfirmationLaunch {
-            executable: "claude".into(),
+            executable: executable.into(),
             config_dir: workspace.to_owned(),
             environment: BTreeMap::new(),
             arguments: Vec::new(),

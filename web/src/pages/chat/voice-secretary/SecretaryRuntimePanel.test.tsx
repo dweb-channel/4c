@@ -71,6 +71,19 @@ it("keeps an idle native terminal visible without starting or resetting any work
   expect(mocks.reset).toHaveBeenCalledWith("session-1");
   expect(host.querySelector("[data-terminal]")).toBeNull();
 });
+it("shows Claude's confirmation prompt before any session starts, without a reset", async () => {
+  mocks.fetch.mockResolvedValue(
+    response({ phase: "not_started", generation: "confirm-1", confirmation_terminal: true }),
+  );
+  await render();
+  expect(host.querySelector('[data-terminal="confirm-1"]')).not.toBeNull();
+  expect(mocks.terminal.mock.lastCall?.[0].readOnly).toBeFalsy();
+  expect(host.querySelector("[data-secretary-confirmation]")).not.toBeNull();
+  expect(button("voiceSettings.resident.newSession")).toBeUndefined();
+  mocks.fetch.mockResolvedValue(response({ phase: "not_started" }));
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(host.querySelector("[data-terminal]")).toBeNull();
+});
 it("identifies the actual Group and cancels that fixed task on the ACP surface", async () => {
   mocks.fetch.mockResolvedValue(
     response({

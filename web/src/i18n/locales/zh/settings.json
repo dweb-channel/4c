@@ -2118,6 +2118,7 @@
       "newSession": "新建会话",
       "backToSecretary": "返回秘书",
       "sharedHint": "所有工作组共用一个对话。结果回到原文档、提问或输入框。",
+      "confirmationHint": "Claude Code 需要你先确认，秘书才能启动。在下方回答它的提示，用 /exit 退出 Claude，然后重试任务。",
       "terminalHint": "可直接操作秘书终端。文档更新和润色草稿仍按原任务目标处理。",
       "manualTurn": "正在处理终端输入，结束后继续排队任务。",
       "notStartedHint": "秘书在首个任务到来时启动，任务之间保持就绪。",

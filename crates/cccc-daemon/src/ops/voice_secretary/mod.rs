@@ -95,6 +95,8 @@ struct Manager {
     source_errors: Mutex<std::collections::BTreeSet<(String, u64, String)>>,
     workers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     locks: Option<DispatchLocks>,
+    /// Terminal id of Claude's foreground trust or disclaimer prompt, while it runs.
+    confirmation: Mutex<Option<String>>,
 }
 
 enum Owner {
@@ -429,6 +431,7 @@ fn initialize(home: &HomeLayout, locks: Option<DispatchLocks>) -> io::Result<Arc
         source_errors: Mutex::new(std::collections::BTreeSet::new()),
         workers: Mutex::new(Vec::new()),
         locks,
+        confirmation: Mutex::new(None),
     });
     manager
         .load_sources()
@@ -481,6 +484,7 @@ pub(crate) fn stop(home: &HomeLayout) -> io::Result<()> {
         return Ok(());
     };
     manager.closing.store(true, Ordering::Release);
+    terminal::stop_confirmation(&manager);
     for execution in manager
         .grants
         .lock()
@@ -725,7 +729,9 @@ impl Manager {
                     .values()
                     .next()
                     .is_some()
-                || cccc_runtime::owned_process_recovery_pending();
+                || cccc_runtime::owned_process_recovery_pending()
+                // A queued task would hit the same refusal and replace the prompt.
+                || terminal::confirmation(&self).is_some();
             let work = if blocked {
                 None
             } else {
@@ -842,6 +848,12 @@ impl Manager {
             )
             .await;
         let cleaned = cleanup.is_ok();
+        // Claude asks for workspace trust or its bypass disclaimer only in a foreground
+        // terminal; open it where the Secretary's terminal is shown.
+        let confirmation_opened = outcome
+            .as_ref()
+            .err()
+            .is_some_and(|error| terminal::open_confirmation(self, error));
         // Settle the terminal phase and release the grant atomically with respect to
         // admission and reset, so neither observes a finished task that still holds it.
         let acceptance = self.acceptance.lock().unwrap_or_else(|e| e.into_inner());
@@ -868,7 +880,9 @@ impl Manager {
                 |receipt| receipt.status,
             );
             if let Err(error) = &outcome {
-                task.diagnostic = if super::codex_voice_analyst::untrusted_claude_workspace(error).is_some() {
+                task.diagnostic = if confirmation_opened {
+                    "Claude Code needs your confirmation before the Secretary can start. Answer Claude's prompt in Execution details, exit Claude, then retry this task. No model prompt was sent.".into()
+                } else if super::codex_voice_analyst::untrusted_claude_workspace(error).is_some() {
                     "Claude Code has not trusted the Voice Secretary task directory. Trust $CCCC_HOME/voice-secretary/workspace once using the configured Claude installation and CLAUDE_CONFIG_DIR, then retry. No model prompt was sent.".into()
                 } else { safe_diagnostic(error, &config, &token) };
             }

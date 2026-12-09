@@ -2129,6 +2129,7 @@
       "newSession": "New session",
       "backToSecretary": "Back to Secretary",
       "sharedHint": "One shared conversation for all Groups. Results return to their original document, question or composer.",
+      "confirmationHint": "Claude Code is asking you to confirm before the Secretary can start. Answer its prompt below, exit Claude with /exit, then retry the task.",
       "terminalHint": "Interact directly with the Secretary. Document updates and prompt drafts use their original task targets.",
       "manualTurn": "Working on terminal input. Queued tasks will follow when it finishes.",
       "notStartedHint": "The Secretary starts with the first task and stays available between tasks.",

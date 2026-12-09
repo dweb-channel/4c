@@ -1832,3 +1832,52 @@ fn task_progress_withholds_secret_prefixes_across_every_stream_split() {
         "the next message must not reconstruct a private value from a completed preview"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_trust_refusal_opens_claude_prompt_where_the_secretary_terminal_is_shown() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let manager = lookup(&fixture.home).expect("owner");
+    let prompt = fixture.home.root().join("fake-claude");
+    std::fs::write(&prompt, "#!/bin/sh\nexec sleep 30\n").expect("prompt fixture");
+    std::fs::set_permissions(&prompt, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let unrelated = io::Error::other("provider failed");
+    assert!(!terminal::open_confirmation(&manager, &unrelated));
+    let refusal = crate::ops::codex_voice_analyst::claude_workspace_refusal_with(
+        "Workspace not trusted",
+        &manager.store.runtime_workspace(),
+        &prompt.to_string_lossy(),
+    )
+    .expect("trust refusal");
+    std::fs::create_dir_all(manager.store.runtime_workspace()).expect("workspace");
+    assert!(terminal::open_confirmation(&manager, &refusal));
+    let id = terminal::confirmation(&manager).expect("prompt running");
+    assert!(
+        terminal::open_confirmation(&manager, &refusal),
+        "a second refusal keeps the open prompt"
+    );
+    assert_eq!(
+        terminal::confirmation(&manager).as_deref(),
+        Some(id.as_str())
+    );
+    let state = request(
+        &fixture.home,
+        "voice_secretary_runtime",
+        json!({"by":"user"}),
+    )
+    .expect("runtime");
+    assert_eq!(state["phase"], "not_started");
+    assert_eq!(state["confirmation_terminal"], true);
+    assert_eq!(state["generation"], id.as_str());
+    // Claude exits once the user answers; the prompt is then forgotten.
+    terminal::stop_generation(&id).expect("prompt exits");
+    assert!(terminal::confirmation(&manager).is_none());
+    let state = request(
+        &fixture.home,
+        "voice_secretary_runtime",
+        json!({"by":"user"}),
+    )
+    .expect("runtime");
+    assert!(state.get("confirmation_terminal").is_none());
+}

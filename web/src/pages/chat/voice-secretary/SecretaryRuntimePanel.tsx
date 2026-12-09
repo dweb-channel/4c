@@ -107,6 +107,7 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
       </p>
     );
   const running = state?.phase === "working" || state?.phase === "starting";
+  const confirming = Boolean(state?.confirmation_terminal && generation);
   const connected = state?.phase === "ready" || running;
   const runtime = state?.runtime;
   const readinessIssue = secretaryReadinessIssue(state);
@@ -149,7 +150,8 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
             {t("voiceSettings.cancelTask")}
           </Button>
         ) : (
-          generation && (
+          generation &&
+          !confirming && (
             <Button
               size="sm"
               variant="ghost"
@@ -191,7 +193,16 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
           {state.activity}
         </p>
       )}
-      {state?.native_terminal && generation && connected ? (
+      {confirming ? (
+        <p
+          data-secretary-confirmation
+          data-status-tone="warning"
+          className="shrink-0 break-words text-sm text-amber-700 dark:text-amber-300"
+        >
+          {t("voiceSettings.resident.confirmationHint")}
+        </p>
+      ) : null}
+      {(state?.native_terminal && generation && connected) || confirming ? (
         <div
           className="min-h-[14rem] flex-1 overflow-hidden rounded-lg border border-[var(--glass-border-subtle)]"
           data-secretary-native-terminal
@@ -203,7 +214,11 @@ export function SecretaryRuntimePanel({ active, isDark }: { active: boolean; isD
               runtime={runtime || ""}
               isVisible={active}
               buildWebSocketUrl={buildWebSocketUrl}
-              lifecycleHint={t("voiceSettings.resident.terminalHint")}
+              lifecycleHint={t(
+                confirming
+                  ? "voiceSettings.resident.confirmationHint"
+                  : "voiceSettings.resident.terminalHint",
+              )}
               rejectedHint={t("voiceSettings.terminalRejected")}
               reconnectHint={t("voiceSettings.terminalReconnectHint")}
             />
