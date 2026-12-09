@@ -318,11 +318,15 @@ enable the common minimum. Previous Worker code can operate with the added table
 
 ## Peer transport and discovery
 
-The daemon uses one direct HTTP peer path. It verifies the actual target with the
-same signed identity challenge as the Workbench before sending a peer operation.
-Redirects are rejected. This does not add a cloud business-message relay or copy
-legacy per-Group pairing/session records. Both peer bindings come from the current
-account directory; each network operation has a 5-second timeout.
+The daemon uses the HTTP peer path to the directory's `public_origin` and MAY
+additionally use the LAN peer transport defined below. Both carry the same typed
+operations, signed authorization and signed responses; neither grants authority
+beyond the current account directory or Group connection. The daemon verifies the
+actual HTTP target with the same signed identity challenge as the Workbench before
+sending a peer operation. Redirects are rejected. This does not add a cloud
+business-message relay or copy legacy per-Group pairing/session records. Both peer
+bindings come from the current account directory; each HTTP network operation has
+a 5-second timeout.
 
 `POST /api/v1/connect/peer` carries the typed `ConnectPeerOperation` as JSON.
 `CCCC-Connect-Proof` contains base64url (without padding) JSON of
@@ -342,7 +346,7 @@ bounded message metadata. Exhibit listeners reject the operation. Web forwards
 operation digest and exact dispatcher Group. Deliver and cancel use target Group Write;
 catalog/receipt use Read. No human Token or arbitrary MCP operation is accepted.
 
-The typed operations are catalog, deliver, receipt and cancel. Receivers sign the result
+The typed operations are catalog, deliver, receipt, cancel and transport. Receivers sign the result
 against the request ID and SHA-256 of its signing material; the sender verifies
 the response signature, request binding and current membership before use.
 Business errors are signed too. HTTP success alone is not delivery confirmation.
@@ -410,6 +414,57 @@ The CLI `cccc connect` is a thin `connect_catalog` port. `cccc send --dst-instan
 default. CLI messaging accepts `--insight` and `--idempotency-key`. Remote terminal
 envelopes identify the source names and qualified IDs, and point replies at the
 local Event ID rather than a source instance's Event ID.
+
+### LAN peer transport
+
+The LAN peer transport applies to every non-Direct peer route: same-account
+instances and account-managed external Group connections. It is QUIC over iroh
+with ALPN `cccc-connect/1`. The endpoint key is the persisted instance Ed25519 key,
+so the endpoint ID equals the directory `public_key`. The dialer pins the target's
+directory key; the receiver requires the authenticated QUIC peer key to equal the
+source instance key of every request proof. A connection is not continuing
+authorization. Only direct IP paths are used; no relay, broadcast discovery, port
+mapping or router configuration is performed.
+
+`transport {}` is a typed peer operation with Read authority, sent over HTTP. An
+empty source Group is permitted for daemon-level same-account use; a Group-pair
+authority supplies its exact source and target Groups as for catalog. Its signed
+result is `{ v: 1, addresses: string[], expires_at }` with at most 16 unicast or
+loopback `ip:port` values (no unspecified, multicast or link-local address) and an expiry at
+most 300 seconds after issue. Addresses are disclosed only in signed responses to
+authenticated peers, never by the anonymous identity endpoint. An empty address
+list means the peer offers no LAN transport. An unknown-operation rejection marks
+the peer HTTP-only for 10 minutes. The hint cache
+`CCCC_HOME/state/connect/transport/<instance_id>.json` is an owner-only atomic file
+bound to issuer/account, local device and remote instance/device; binding changes
+discard it. It refreshes with the catalog cadence and never starts a separate poll.
+
+Each request uses one bidirectional stream. Frames are a four-byte big-endian
+length followed by JSON. The sender writes the `ConnectPeerAuthorization` frame
+(at most 4 KiB), then the typed operation frame (at most 14 MiB, like the HTTP
+body); the receiver answers with one daemon response frame carrying the signed
+response. The receiver authenticates the proof frame, including the QUIC peer key,
+before reading the operation frame, then forwards to `connect_peer_receive` exactly
+as the Web port does. Each peer allows at most 8 concurrent streams, with 3-second
+connect and 10-second request budgets; idle connections close after 45 seconds.
+
+A sender tries the LAN transport first when it holds an unexpired hint and the peer
+is not cooling down. A failure before the request frame is fully written falls back
+to HTTP in the same call. After the frame is written, a lost response is reported
+as unconfirmed to the existing outbox; the sender MUST NOT resend it over HTTP in
+the same call. Failures cool the peer down for 30, 60, 120, then at most 300
+seconds. A LAN connection replaces the HTTP identity challenge for that request,
+because the QUIC handshake proves the pinned instance key.
+
+`connect.lan_transport` is `off` by default. The daemon listens on UDP only while it
+is `on` and the instance has a valid Connect binding or an account-managed Group
+connection, and closes the listener and its connections on unbind, revocation,
+setting change or shutdown. The UDP port is persisted so cached hints survive a
+restart; an administrator may fix it. Advertised addresses are the usable local
+unicast interface addresses and the loopback address with that port; the pinned
+QUIC key makes a wrong listener at any address fail the handshake. `connect_status` reports each peer's
+last route (`lan`, `http` or null) and when it was observed, as display metadata,
+not online proof. Direct connections do not use the LAN peer transport.
 
 ## Durable message transport
 
