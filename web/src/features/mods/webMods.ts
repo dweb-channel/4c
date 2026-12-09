@@ -77,7 +77,8 @@ export function reconcileModStyles(
 
 export async function fetchWebMods(): Promise<WebModsListing | null> {
   const response = await apiJson<WebModsListing>("/api/v1/web_mods");
-  if (response.ok) return response.result;
+  // Anything without a mods list is not a listing this page can apply.
+  if (response.ok) return Array.isArray(response.result?.mods) ? response.result : null;
   if ([401, 403, 404].includes(response.error.httpStatus ?? 0)) {
     // An older server or a closed session has no styles for this page.
     return { api: 1, revision: "", mods: [] };
