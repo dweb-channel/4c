@@ -29,6 +29,40 @@ export function formatAttachmentsTooLargeError(tooLarge: File[]): string {
   return `Attachments exceed ${WEB_MAX_FILE_MB} MiB: ${names}`;
 }
 
+export function formatFolderAttachmentsError(folders: File[]): string {
+  const names = folders
+    .slice(0, 3)
+    .map((f) => f.name)
+    .join(", ");
+  const more = folders.length > 3 ? ` (+${folders.length - 3})` : "";
+  if (i18n.isInitialized && i18n.exists("chat:attachmentsFolderNotSupported")) {
+    return i18n.t("chat:attachmentsFolderNotSupported", { names: names + more });
+  }
+  return `Folders can't be attached: ${names}${more}. Open the folder and choose the files inside.`;
+}
+
+// A folder dragged or pasted from the file manager arrives as a File whose
+// contents the browser cannot read, so the upload would fail only when sent.
+async function isReadableFile(file: File): Promise<boolean> {
+  if (typeof file.slice !== "function") return true;
+  try {
+    await file.slice(0, 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function partitionReadableAttachments(
+  files: File[],
+): Promise<{ readable: File[]; folders: File[] }> {
+  const checks = await Promise.all(files.map(isReadableFile));
+  return {
+    readable: files.filter((_, index) => checks[index]),
+    folders: files.filter((_, index) => !checks[index]),
+  };
+}
+
 export function partitionAttachments(
   files: File[],
   existingBytes = 0,
@@ -67,7 +101,7 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
 
   // Handle adding files to the composer.
   const handleAppendComposerFiles = useCallback(
-    (incoming: File[]) => {
+    async (incoming: File[]) => {
       const files = Array.from(incoming || []);
       if (files.length === 0) return;
 
@@ -75,9 +109,12 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
         (total, file) => total + Math.max(0, file.size),
         0,
       );
-      const { accepted: ok, rejected: tooLarge } = partitionAttachments(files, existingBytes);
+      const { accepted, rejected: tooLarge } = partitionAttachments(files, existingBytes);
+      const { readable: ok, folders } = await partitionReadableAttachments(accepted);
 
-      if (tooLarge.length > 0) {
+      if (folders.length > 0) {
+        showError(formatFolderAttachmentsError(folders));
+      } else if (tooLarge.length > 0) {
         showError(formatAttachmentsTooLargeError(tooLarge));
       }
 
@@ -146,7 +183,7 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
         );
         return;
       }
-      handleAppendComposerFiles(files);
+      void handleAppendComposerFiles(files);
     };
 
     window.addEventListener("dragenter", onDragEnter, true);

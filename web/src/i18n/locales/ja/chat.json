@@ -317,6 +317,7 @@
   "attachmentsTooLarge": "添付ファイルの合計サイズが上限を超えています。サイズを減らして再送してください。",
   "attachmentDefaultName": "ファイル",
   "attachmentsExceedLimit": "添付ファイルが {{maxMb}} MiB の上限を超えています：{{names}}",
+  "attachmentsFolderNotSupported": "フォルダーは添付できません：{{names}}。フォルダーを開いて中のファイルを選んでください。",
   "attachmentsExceedLimitMore": "添付ファイルが {{maxMb}} MiB の上限を超えています：{{names}}（ほか {{more}} 件）",
   "removeAttachment": "添付ファイルを削除 {{name}}",
   "builtInAssistantsArea": "組み込みアシスタント",

@@ -8,7 +8,7 @@ import { useDragDrop } from "./useDragDrop";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
 
-let appendFiles: ((files: File[]) => void) | null = null;
+let appendFiles: ((files: File[]) => Promise<void>) | null = null;
 
 function Harness({ groupId }: { groupId: string }) {
   const { handleAppendComposerFiles } = useDragDrop({ selectedGroupId: groupId });
@@ -60,5 +60,22 @@ describe("useDragDrop returns from terminals view when files are accepted", () =
     });
     expect(useUIStore.getState().chatSessions.g1?.workView).toBe("terminals");
     expect(useComposerStore.getState().composerFiles).toHaveLength(0);
+  });
+
+  it("refuses a folder, keeps the readable files and says which folder it refused", async () => {
+    const folder = new File([], "invoices", { type: "" });
+    Object.defineProperty(folder, "slice", {
+      value: () => ({
+        arrayBuffer: () => Promise.reject(new DOMException("denied", "NotReadableError")),
+      }),
+    });
+    const report = new File(["hello"], "report.pdf", { type: "application/pdf" });
+    await act(async () => {
+      await appendFiles!([folder, report]);
+    });
+    expect(useComposerStore.getState().composerFiles.map((file) => file.name)).toEqual([
+      "report.pdf",
+    ]);
+    expect(useUIStore.getState().errorMsg).toContain("invoices");
   });
 });
