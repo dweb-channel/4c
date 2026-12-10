@@ -1,3 +1,12 @@
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
 import type { TFunction } from "i18next";
 import { VoiceLiveTranscript } from "./VoiceLiveTranscript";
 import type { VoiceTranscriptPreview } from "./voiceStreamModel";
@@ -10,6 +19,7 @@ import {
   GroupArchiveIcon,
   MessageSquareQuoteIcon,
   MoreIcon,
+  TrashIcon,
 } from "../../../components/Icons";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { UnderlineTabs } from "../../../components/ui/underline-tabs";
@@ -345,24 +355,78 @@ export function VoiceSecretaryWorkspacePanel({
             </Popover>
           ) : null}
           {view === "transcript" ? (
-            <button
-              type="button"
-              data-lcd-key
-              onClick={onClearTranscript}
-              disabled={!transcriptCount || recording}
-              className={actionClassName}
-              title={
-                recording
-                  ? t("voiceSecretaryClearTranscriptDisabledRecording", {
-                      defaultValue: "Stop recording before clearing transcript entries.",
-                    })
-                  : t("voiceSecretaryClearTranscriptTitle", {
-                      defaultValue: "Clear visible transcript entries for this document.",
-                    })
-              }
-            >
-              {t("voiceSecretaryClearTranscript", { defaultValue: "Clear" })}
-            </button>
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+              />
+              <AlertDialog
+                onOpenChange={(open, details) => {
+                  if (!open && details.returnValue === "confirm") {
+                    onClearTranscript();
+                  }
+                }}
+              >
+                <AlertDialogTrigger
+                  type="button"
+                  data-lcd-key
+                  data-voice-clear-transcript
+                  disabled={!transcriptCount || recording}
+                  className={classNames(
+                    actionClassName,
+                    "hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300",
+                  )}
+                  title={
+                    recording
+                      ? t("voiceSecretaryClearTranscriptDisabledRecording", {
+                          defaultValue: "Stop recording before clearing transcript entries.",
+                        })
+                      : t("voiceSecretaryClearTranscriptTitle", {
+                          defaultValue: "Clear visible transcript entries for this document.",
+                        })
+                  }
+                >
+                  <TrashIcon size={13} aria-hidden="true" />
+                  {t("voiceSecretaryClearTranscript", { defaultValue: "Clear" })}
+                </AlertDialogTrigger>
+                <AlertDialogBackdrop className="fixed inset-0 bg-black/40 backdrop-blur-[1px] transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0" />
+                <AlertDialogContent
+                  data-voice-clear-confirm-dialog
+                  className="glass-modal fixed left-1/2 top-1/2 w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--glass-panel-border)] bg-[var(--color-bg-primary)] p-5 shadow-xl transition-[opacity,scale] duration-150 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0"
+                >
+                  <AlertDialogTitle className="text-base font-semibold text-[var(--color-text-primary)]">
+                    {t("voiceSecretaryClearTranscriptConfirmTitle", {
+                      defaultValue: "Clear transcript entries?",
+                    })}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="mt-2 text-sm leading-6 text-[var(--color-text-secondary)]">
+                    {t("voiceSecretaryClearTranscriptConfirmDescription", {
+                      count: transcriptCount,
+                      defaultValue:
+                        "This will clear {{count}} visible transcript entries for this document. The document content itself will not be affected, and this cannot be undone.",
+                    })}
+                  </AlertDialogDescription>
+                  <div className="mt-5 flex items-center justify-end gap-2">
+                    <AlertDialogClose
+                      type="button"
+                      className="inline-flex min-h-9 items-center justify-center rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                    >
+                      {t("voiceSecretaryClearTranscriptCancel", { defaultValue: "Cancel" })}
+                    </AlertDialogClose>
+                    <AlertDialogClose
+                      type="button"
+                      value="confirm"
+                      data-voice-clear-confirm-action
+                      className="inline-flex min-h-9 items-center justify-center rounded-lg bg-rose-600 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500 dark:bg-rose-500 dark:hover:bg-rose-600"
+                    >
+                      {t("voiceSecretaryClearTranscriptConfirmAction", {
+                        defaultValue: "Clear entries",
+                      })}
+                    </AlertDialogClose>
+                  </div>
+                </AlertDialogContent>
+              </AlertDialog>
+            </>
           ) : null}
         </div>
       </div>
@@ -448,7 +512,7 @@ export function VoiceSecretaryWorkspacePanel({
           role="tabpanel"
           id={viewPanelId}
           aria-labelledby={viewTabId}
-          className="voice-document-content mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto scrollbar-subtle pr-1 [scrollbar-gutter:stable]"
+          className="voice-document-content mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto scrollbar-subtle pr-1 [scrollbar-gutter:stable]"
         >
           {recording ? (
             <VoiceTranscriptRecordingIndicator

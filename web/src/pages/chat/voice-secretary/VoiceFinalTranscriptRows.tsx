@@ -31,16 +31,18 @@ export function VoiceFinalTranscriptRows({
             key={item.id}
             data-voice-transcript-row
             className={classNames(
-              "rounded-lg border px-2 py-1.5",
-              isDark ? "border-white/10 bg-white/[0.04]" : "border-black/[0.08] bg-white",
+              "rounded-xl border px-3.5 py-3 transition-colors",
+              isDark
+                ? "border-white/[0.08] bg-white/[0.03]"
+                : "border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]",
             )}
           >
             {speakerLabel ? (
               <div
                 data-voice-transcript-speaker
                 className={classNames(
-                  "mb-0.5 text-xs font-semibold",
-                  isDark ? "text-sky-100" : "text-sky-800",
+                  "mb-1 text-xs font-semibold",
+                  isDark ? "text-sky-200" : "text-sky-700",
                 )}
               >
                 {speakerLabel}
@@ -49,16 +51,19 @@ export function VoiceFinalTranscriptRows({
             {itemText ? (
               <div
                 data-voice-transcript-text
-                className={classNames(
-                  "whitespace-pre-wrap break-words text-sm leading-5",
-                  isDark ? "text-slate-100" : "text-gray-900",
-                )}
+                className="whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]"
               >
                 {itemText}
               </div>
             ) : null}
             {sourceLabel || sourceDetail || timeLabel ? (
-              <div data-voice-transcript-meta className="mt-1 flex min-w-0 items-center gap-2">
+              <div
+                data-voice-transcript-meta
+                className={classNames(
+                  "flex min-w-0 items-center gap-2",
+                  itemText ? "mt-2.5 border-t border-[var(--glass-border-subtle)]/70 pt-2" : "mt-1",
+                )}
+              >
                 {sourceDetail ? (
                   <span
                     data-voice-transcript-detail

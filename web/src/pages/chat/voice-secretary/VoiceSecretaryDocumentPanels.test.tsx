@@ -306,6 +306,70 @@ describe("Voice Secretary document panels", () => {
     expect(host.querySelector("[data-voice-document-more]")).toBeNull();
     expect(host.textContent).not.toContain("Waiting for transcript");
   });
+
+  it("requires confirmation before clearing transcript entries", async () => {
+    const onClearTranscript = vi.fn();
+    const transcriptItems = [
+      {
+        id: "t-1",
+        mode: "document" as const,
+        phase: "final" as const,
+        text: "First transcript entry",
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: "t-2",
+        mode: "document" as const,
+        phase: "final" as const,
+        text: "Second transcript entry",
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+    await act(async () => {
+      root.render(workspacePanel({ view: "transcript", transcriptItems, onClearTranscript }));
+    });
+
+    const clearTrigger = host.querySelector<HTMLButtonElement>("[data-voice-clear-transcript]");
+    expect(clearTrigger).toBeTruthy();
+    expect(clearTrigger?.disabled).toBe(false);
+
+    // 首次点击仅打开二次确认对话框，不直接清空
+    await act(async () => clearTrigger!.click());
+    expect(onClearTranscript).not.toHaveBeenCalled();
+    const dialog = document.querySelector("[data-voice-clear-confirm-dialog]");
+    expect(dialog).toBeTruthy();
+    expect(dialog?.textContent).toContain("Clear transcript entries?");
+    expect(dialog?.textContent).toContain("2 visible transcript entries");
+
+    // 取消后不触发清空
+    const cancelButton = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent === "Cancel",
+    );
+    expect(cancelButton).toBeTruthy();
+    await act(async () => cancelButton!.click());
+    expect(onClearTranscript).not.toHaveBeenCalled();
+
+    // 再次打开并点击确认后触发清空
+    await act(async () => clearTrigger!.click());
+    const confirmButton = document.querySelector<HTMLButtonElement>(
+      "[data-voice-clear-confirm-action]",
+    );
+    expect(confirmButton).toBeTruthy();
+    await act(async () => confirmButton!.click());
+    expect(onClearTranscript).toHaveBeenCalledOnce();
+
+    // 录音中禁用清除按钮
+    await act(async () => {
+      root.render(
+        workspacePanel({ view: "transcript", recording: true, transcriptItems, onClearTranscript }),
+      );
+    });
+    expect(host.querySelector<HTMLButtonElement>("[data-voice-clear-transcript]")?.disabled).toBe(
+      true,
+    );
+  });
 });
 
 function workspacePanel(

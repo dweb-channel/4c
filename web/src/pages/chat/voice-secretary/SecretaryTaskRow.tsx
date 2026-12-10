@@ -1,10 +1,28 @@
 import { useTranslation } from "react-i18next";
 import type { SecretaryTaskSummary } from "../../../types";
+import { ChevronDownIcon } from "../../../components/Icons";
 import { Button } from "../../../components/ui/button";
 import { LazyMarkdownRenderer } from "../../../components/LazyMarkdownRenderer";
+import { classNames } from "../../../utils/classNames";
 import type { SecretaryTasksController } from "./useSecretaryTasks";
 import { secretaryTaskSubject, secretaryTaskTime } from "./secretaryTaskPresentation";
 import { secretaryTaskRunning } from "./secretaryTaskLineModel";
+
+function phaseBadgeClass(task: SecretaryTaskSummary): string {
+  if (task.phase === "failed" || task.projection_error) {
+    return "bg-rose-500/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-200";
+  }
+  if (task.phase === "cancelled" || task.phase === "needs_user") {
+    return "bg-amber-500/12 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200";
+  }
+  if (task.phase === "running" || task.phase === "queued") {
+    return "bg-[var(--color-accent-primary)]/12 text-[var(--color-accent-primary)]";
+  }
+  if (task.phase === "done") {
+    return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-200";
+  }
+  return "bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]";
+}
 
 export function SecretaryTaskRow({
   task,
@@ -26,19 +44,29 @@ export function SecretaryTaskRow({
   const running = secretaryTaskRunning(task);
   const terminal = !running && task.cleanup_confirmed && !task.superseded_by;
   const body = (
-    <div className="mt-2 space-y-2 text-xs leading-5">
+    <div className={classNames("space-y-2.5 text-xs leading-5", embedded ? "mt-2" : "mt-2 pl-5")}>
       {task.receipt?.status === "needs_user" && (
-        <p className="whitespace-pre-wrap break-words">{task.receipt.output.reply_text}</p>
+        <p className="whitespace-pre-wrap break-words text-[var(--color-text-primary)]">
+          {task.receipt.output.reply_text}
+        </p>
       )}
       {task.receipt?.output.handoff_text && (
-        <p className="whitespace-pre-wrap break-words">
+        <p className="whitespace-pre-wrap break-words text-[var(--color-text-primary)]">
           {t("voiceSettings.handoffProposal", { target: task.receipt.output.handoff_target })}
           <br />
           {task.receipt.output.handoff_text}
         </p>
       )}
       {task.diagnostic && (
-        <p className="whitespace-pre-wrap break-words text-[var(--color-text-secondary)]">
+        <p
+          data-secretary-diagnostic
+          className={classNames(
+            "max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-2.5 py-2 font-mono text-[11px] leading-relaxed scrollbar-subtle",
+            task.phase === "failed"
+              ? "border-rose-500/15 bg-rose-500/[0.04] text-[var(--color-text-secondary)] dark:border-rose-400/20 dark:bg-rose-500/[0.06]"
+              : "border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/70 text-[var(--color-text-secondary)]",
+          )}
+        >
           {task.diagnostic}
         </p>
       )}
@@ -51,7 +79,9 @@ export function SecretaryTaskRow({
           {task.projection_error}
         </p>
       )}
-      {!task.cleanup_confirmed && !running && <p>{t("voiceSettings.cleanupPending")}</p>}
+      {!task.cleanup_confirmed && !running && (
+        <p className="text-[var(--color-text-muted)]">{t("voiceSettings.cleanupPending")}</p>
+      )}
       {terminal && task.phase === "needs_user" && (
         <textarea
           value={followups[task.task_id] || ""}
@@ -62,11 +92,12 @@ export function SecretaryTaskRow({
           className="glass-input min-h-20 w-full rounded-lg p-3"
         />
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {running && (
           <Button
             size="sm"
             variant="secondary"
+            className="h-7 px-2.5 text-xs"
             disabled={!!busy}
             onClick={() => void act(task, "cancel")}
           >
@@ -77,6 +108,7 @@ export function SecretaryTaskRow({
           <Button
             size="sm"
             variant="secondary"
+            className="h-7 px-2.5 text-xs"
             disabled={!!busy || (task.phase === "needs_user" && !followups[task.task_id]?.trim())}
             onClick={() => void act(task, "retry")}
           >
@@ -96,6 +128,7 @@ export function SecretaryTaskRow({
             <Button
               size="sm"
               variant="secondary"
+              className="h-7 px-2.5 text-xs"
               disabled={!!busy}
               onClick={() => void act(task, "candidate")}
             >
@@ -106,6 +139,7 @@ export function SecretaryTaskRow({
           <Button
             size="sm"
             variant="secondary"
+            className="h-7 px-2.5 text-xs"
             disabled={!!busy || !!task.forwarded_event_id}
             onClick={() => void act(task, "handoff")}
           >
@@ -115,18 +149,30 @@ export function SecretaryTaskRow({
           </Button>
         )}
         {onShowExecution && (
-          <Button size="sm" variant="ghost" onClick={() => onShowExecution(task)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs text-[var(--color-text-secondary)]"
+            onClick={() => onShowExecution(task)}
+          >
             {t("voiceSettings.viewExecution")}
           </Button>
         )}
       </div>
       {candidate?.taskId === task.task_id && (
-        <div className="min-w-0 rounded-lg border border-[var(--glass-border-subtle)] p-3">
-          <p className="mb-2 text-[var(--color-text-muted)]">{t("voiceSettings.candidateHint")}</p>
-          <Button size="sm" variant="secondary" onClick={() => copyCandidate(candidate.content)}>
-            {t("common:copy")}
-          </Button>
-          <div className="mt-3 max-h-80 overflow-y-auto">
+        <div className="min-w-0 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/50 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-[var(--color-text-muted)]">{t("voiceSettings.candidateHint")}</p>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 shrink-0 px-2.5 text-xs"
+              onClick={() => copyCandidate(candidate.content)}
+            >
+              {t("common:copy")}
+            </Button>
+          </div>
+          <div className="max-h-80 overflow-y-auto scrollbar-subtle">
             <LazyMarkdownRenderer content={candidate.content} isDark={isDark} />
           </div>
         </div>
@@ -135,17 +181,30 @@ export function SecretaryTaskRow({
   );
   if (embedded) return body;
   return (
-    <details open={open} className="py-2">
-      <summary className="cursor-pointer text-xs leading-5 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]">
-        <span className="break-words">
+    <details open={open} className="group py-2.5">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md text-xs leading-5 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)] [&::-webkit-details-marker]:hidden">
+        <ChevronDownIcon
+          size={13}
+          aria-hidden="true"
+          className="shrink-0 -rotate-90 text-[var(--color-text-muted)] transition-transform duration-150 group-open:rotate-0"
+        />
+        <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text-primary)]">
           {t(`voiceSettings.kinds.${task.target.kind}`)} · {secretaryTaskSubject(task)}
         </span>
-        <span className="ml-2 text-[var(--color-text-muted)]">
+        <span
+          className={classNames(
+            "shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none",
+            phaseBadgeClass(task),
+          )}
+        >
           {task.cancellation_reason === "shutdown"
             ? t("voiceSettings.interrupted")
             : t(`voiceSettings.phases.${task.phase}`)}
         </span>
-        <time dateTime={task.created_at} className="ml-2 text-[var(--color-text-muted)]">
+        <time
+          dateTime={task.created_at}
+          className="shrink-0 tabular-nums text-[11px] text-[var(--color-text-muted)]"
+        >
           {secretaryTaskTime(task, i18n?.language)}
         </time>
       </summary>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AssistantVoiceDocument, SecretaryTaskSummary } from "../../../types";
 import { ChevronDownIcon } from "../../../components/Icons";
+import { classNames } from "../../../utils/classNames";
 import { secretaryTaskSubject, secretaryTaskTime } from "./secretaryTaskPresentation";
 import { SecretaryRuntimePanel } from "./SecretaryRuntimePanel";
 import { SecretaryTaskStage } from "./SecretaryTaskStage";
@@ -135,9 +136,24 @@ export function SecretaryTasks({
           : summary.kind === "recent"
             ? t("voiceSettings.taskLine.recent", { count: summary.count })
             : "";
+    const hasCoverageNotes = Boolean(
+      coverage.deferred > 0 ||
+      coverage.unprocessed > 0 ||
+      coverage.held > 0 ||
+      coverage.invalid > 0 ||
+      visibleError,
+    );
+    const hasTaskBody = Boolean((focusTask && !historyOpen) || historyOpen);
     return (
       <section
-        className="min-w-0 border-b border-[var(--glass-border-subtle)] px-1 py-2"
+        className={classNames(
+          "mt-3 min-w-0 shrink-0 overflow-hidden rounded-xl border transition-colors",
+          summary.kind === "attention"
+            ? "border-amber-500/25 bg-amber-500/[0.04] dark:border-amber-400/20 dark:bg-amber-400/[0.05]"
+            : summary.kind === "running"
+              ? "border-[var(--glass-panel-border)] bg-[var(--color-bg-secondary)]/70"
+              : "border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/50",
+        )}
         aria-label={t("voiceSettings.tasks")}
         data-secretary-tasks
       >
@@ -146,7 +162,7 @@ export function SecretaryTasks({
             type="button"
             aria-expanded={historyOpen}
             onClick={() => setHistoryOpen((open) => !open)}
-            className="flex min-h-9 w-full items-center gap-2 rounded-lg px-1 text-left text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+            className="flex min-h-9 w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-black/[0.03] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-border-focus)] dark:hover:bg-white/[0.04]"
           >
             <span
               aria-hidden="true"
@@ -170,22 +186,42 @@ export function SecretaryTasks({
             <ChevronDownIcon
               size={14}
               aria-hidden="true"
-              className={historyOpen ? "shrink-0 rotate-180" : "shrink-0"}
+              className={classNames(
+                "shrink-0 text-[var(--color-text-muted)] transition-transform duration-150",
+                historyOpen && "rotate-180",
+              )}
             />
           </button>
         ) : null}
-        {coverageNotes}
-        {focusTask && !historyOpen ? (
-          <SecretaryTaskRow
-            key={focusTask.task_id}
-            task={focusTask}
-            controller={controller}
-            isDark={isDark}
-            open
-            onShowExecution={onShowExecution}
-          />
+        {hasCoverageNotes ? (
+          <div
+            className={classNames(
+              "space-y-1 px-3 pb-2.5 text-xs leading-5 [&>p]:mt-0",
+              summaryText ? "pt-0" : "pt-2.5",
+            )}
+          >
+            {coverageNotes}
+          </div>
         ) : null}
-        <div hidden={!historyOpen} className="divide-y divide-[var(--glass-border-subtle)]">
+        {focusTask && !historyOpen ? (
+          <div className="border-t border-[var(--glass-border-subtle)]/80 bg-[var(--color-bg-primary)]/70 px-3">
+            <SecretaryTaskRow
+              key={focusTask.task_id}
+              task={focusTask}
+              controller={controller}
+              isDark={isDark}
+              open
+              onShowExecution={onShowExecution}
+            />
+          </div>
+        ) : null}
+        <div
+          hidden={!historyOpen}
+          className={classNames(
+            "max-h-64 divide-y divide-[var(--glass-border-subtle)]/80 overflow-y-auto bg-[var(--color-bg-primary)]/70 px-3 scrollbar-subtle",
+            hasTaskBody && "border-t border-[var(--glass-border-subtle)]/80",
+          )}
+        >
           {(historyOpen ? lineTasks : lineTasks.filter((task) => task !== focusTask)).map(
             (task) => (
               <SecretaryTaskRow
