@@ -38,7 +38,9 @@ pub(crate) fn spawn(state: AppState) {
         };
         loop {
             let pause = match sweep(&state, &mut shutdown).await {
-                Ok(()) => SWEEP_INTERVAL,
+                // The shutdown was received during the sweep and is consumed.
+                Ok(Sweep::Stopping) => return,
+                Ok(Sweep::Done) => SWEEP_INTERVAL,
                 Err(error) => {
                     tracing::debug!(%error, "Chet IM inputs wait for the Runtime");
                     RUNTIME_RETRY
@@ -52,7 +54,15 @@ pub(crate) fn spawn(state: AppState) {
     });
 }
 
-async fn sweep(state: &AppState, shutdown: &mut broadcast::Receiver<()>) -> Result<()> {
+/// Whether the owner goes on. A shutdown is delivered to this owner once, so
+/// whichever step receives it must say so all the way up.
+#[derive(Debug, Eq, PartialEq)]
+enum Sweep {
+    Done,
+    Stopping,
+}
+
+async fn sweep(state: &AppState, shutdown: &mut broadcast::Receiver<()>) -> Result<Sweep> {
     let work = call(state, "chet_history_im_work", json!({"by":"user"})).await?;
     let waiting = work
         .get("waiting")
@@ -62,9 +72,11 @@ async fn sweep(state: &AppState, shutdown: &mut broadcast::Receiver<()>) -> Resu
     for item in waiting {
         let id: Uuid = serde_json::from_value(item["id"].clone()).context("IM input ID")?;
         let input: ImInput = serde_json::from_value(item["input"].clone()).context("IM input")?;
-        dispatch(state, id, &input, shutdown).await?;
+        if dispatch(state, id, &input, shutdown).await? == Sweep::Stopping {
+            return Ok(Sweep::Stopping);
+        }
     }
-    Ok(())
+    Ok(Sweep::Done)
 }
 
 async fn dispatch(
@@ -72,7 +84,7 @@ async fn dispatch(
     id: Uuid,
     input: &ImInput,
     shutdown: &mut broadcast::Receiver<()>,
-) -> Result<()> {
+) -> Result<Sweep> {
     crate::routes::process_recovery::ensure_voice_start_allowed(state)
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -82,6 +94,10 @@ async fn dispatch(
         .prepare_chet_for_group_input(&state.home)
         .await
         .map_err(|_| anyhow::anyhow!("Chet Runtime is unavailable"))?;
+    // Never claim once the Web is stopping: a claimed input is not dispatched again.
+    if shutdown.try_recv().is_ok() {
+        return Ok(Sweep::Stopping);
+    }
     let claim = call(
         state,
         "chet_history_claim_im_input",
@@ -89,7 +105,7 @@ async fn dispatch(
     )
     .await?;
     if claim.get("claimed").and_then(Value::as_bool) != Some(true) {
-        return Ok(());
+        return Ok(Sweep::Done);
     }
     let request = TextRequest {
         text: prompt_for(input),
@@ -103,7 +119,7 @@ async fn dispatch(
     {
         Ok(()) => {
             drop(preparation);
-            wait_until_settled(state, id, shutdown).await;
+            return Ok(wait_until_settled(state, id, shutdown).await);
         }
         Err(ChetSubmitError::NotStarted) => {
             drop(preparation);
@@ -124,12 +140,16 @@ async fn dispatch(
             tracing::warn!("Chet IM input delivery was not confirmed");
         }
     }
-    Ok(())
+    Ok(Sweep::Done)
 }
 
 /// Keep at most one IM input in the Runtime, like Group inputs, so the user's
 /// own typed requests stay responsive.
-async fn wait_until_settled(state: &AppState, id: Uuid, shutdown: &mut broadcast::Receiver<()>) {
+async fn wait_until_settled(
+    state: &AppState,
+    id: Uuid,
+    shutdown: &mut broadcast::Receiver<()>,
+) -> Sweep {
     let id_text = id.to_string();
     loop {
         let status = state.codex_voice.chet_status().await;
@@ -144,10 +164,10 @@ async fn wait_until_settled(state: &AppState, id: Uuid, shutdown: &mut broadcast
                 })
         });
         if !present && status.get("owner_busy").and_then(Value::as_bool) != Some(true) {
-            return;
+            return Sweep::Done;
         }
         tokio::select! {
-            _ = shutdown.recv() => return,
+            _ = shutdown.recv() => return Sweep::Stopping,
             _ = tokio::time::sleep(Duration::from_millis(250)) => {},
         }
     }

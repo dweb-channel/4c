@@ -86,14 +86,18 @@ fn spawn_with_interval(state: AppState, every: Duration) {
         let (done_tx, mut done_rx) = mpsc::channel::<(SourceKey, bool)>(128);
         let worker_state = state.clone();
         let mut worker_shutdown = state.shutdown.subscribe();
+        // Dispatch waits on its own receiver, so a shutdown it consumes still
+        // reaches the worker, which then takes no queued input.
+        let mut dispatch_shutdown = state.shutdown.subscribe();
         tokio::spawn(async move {
             loop {
                 let work = tokio::select! {
+                    biased;
                     _ = worker_shutdown.recv() => return,
                     work = work_rx.recv() => match work { Some(work) => work, None => return },
                 };
                 let key = work.key.clone();
-                let attempted = match dispatch(&worker_state, work, &mut worker_shutdown).await {
+                let attempted = match dispatch(&worker_state, work, &mut dispatch_shutdown).await {
                     Ok(attempted) => attempted,
                     Err(error) => {
                         tracing::warn!(%error, "Chet Group input remains pending");

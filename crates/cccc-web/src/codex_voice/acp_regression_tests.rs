@@ -3415,9 +3415,8 @@ async fn chet_im_owner_dispatches_unclaimed_inputs_once_across_restart() {
 
     // Restart: the old Web stops (releasing the owner lock) and a new Web
     // process on the same home and daemon starts its own owner.
-    // Let the owner leave its 250 ms settle poll first: a shutdown received
-    // there is consumed and the owner keeps its lock (reported to claude-1).
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Sent at once, while the old owner may still be in its settle poll: it
+    // must still stop and release the lock.
     let _ = fixture.state.shutdown.send(());
     fixture
         .state
