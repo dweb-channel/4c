@@ -6,6 +6,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.67]
+
+Changes since the [dweb-channel/4c v0.4.66 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.66).
+This release also includes ChesterRa/cccc v0.4.67 through v0.4.70; see their
+release notes for those changes.
+
+### Added
+
+- A per-member **Background session (--bg)** switch in the editor of managed
+  Claude members, and `background_session` on `actor_update`. Off by default;
+  when on, the member runs as a Claude background session that survives daemon
+  restarts but cannot push or merge to `main`/`master`. It takes effect the next
+  time the member starts or restarts.
+- CCCC Connect can reach account and account-managed peers over a direct LAN
+  connection (QUIC) when the peer has advertised LAN addresses, falling back to
+  HTTP only when the request was not sent. **LAN direct connection** in the
+  Account settings turns it on; it is off by default.
+- Opening the Voice Secretary's **Execution details** starts its session when it
+  has none, so the terminal is shown before the first task. A Secretary on Claude
+  whose workspace was never trusted shows Claude's trust prompt there.
+
+### Changed
+
+- Claude members run on CCCC's own terminal (PTY) by default again instead of as
+  Claude background sessions, so they can push and merge. A daemon restart
+  starts them with a new conversation.
+- A member on CCCC's terminal that reports idle through OSC 7501 gets its Mail
+  notice as soon as it is idle.
+- **Voice settings** use tabs, segmented controls and collapsible sections, and
+  Voice Secretary runtime switches save as soon as they change. The **Execution
+  details** panel has a new layout.
+
+### Fixed
+
+- On macOS, Stop and Restart hung on a member that stopped reading its terminal
+  while a message was being written to it. The write is now cancelled on every
+  Unix platform, the program is ended and the message is marked ambiguous.
+- After an update or restart, an agent the daemon started last could be reported
+  as unconfirmed although it was running. CCCC keeps looking while agents are
+  still coming back, for up to 60 seconds.
+- External speech recognition resumes on a new task when the provider was busy.
+- The composer refuses a folder when it is attached instead of failing at send.
+- A member's owned-process record recovers when a later publication succeeds
+  after a failed heartbeat.
+
+### Removed
+
+- The "Request sent to Voice Secretary" notice.
+
 ## [0.4.66]
 
 Changes since the [dweb-channel/4c v0.4.65 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.65).

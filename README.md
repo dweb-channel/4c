@@ -180,14 +180,15 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.66
+## What's new in 0.4.67
 
-- **Install the Web UI as an app.** Settings → This instance → Notifications → Install as an app. The installed app reuses its window, explains how to start CCCC when the server is down, and shows the number of items waiting for you on its icon.
-- **Task claims.** Agents claim and release tasks with `cccc_task`. A claim stays until it is released, the task is finished or reassigned, or the foreman or user force-releases it; removing an agent releases its claims.
-- **Agent editor.** Settings are grouped into titled cards, the name and Group role sit beside the avatar, and clicking the avatar opens a Change avatar dialog.
-- **Safer messaging.** Message tools refuse a blank recipient or a reply without a target before anything is sent.
+- **Claude members on CCCC's terminal again.** Claude members run on CCCC's own terminal by default, so they can push and merge. Turn on **Background session (--bg)** in a member's editor to keep its session across daemon restarts instead.
+- **Stop and Restart no longer hang** on a member that stopped reading its terminal mid-message (macOS).
+- **Voice Secretary.** Redesigned settings and execution details; the Secretary's terminal shows before its first task, including Claude's trust prompt.
+- **LAN direct connection** for CCCC Connect peers on the same network (off by default).
+- **Upstream ChesterRa/cccc v0.4.67–v0.4.70**, including host readings in the sidebar, theme color sets and drafts that survive a reload.
 
-**Upgrading from 4c v0.4.65.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Details: [0.4.66 release notes](https://dweb-channel.github.io/4c/release/v0.4.66_release_notes).
+**Upgrading from 4c v0.4.66.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Claude members start a new conversation after the restart. Details: [0.4.67 release notes](https://dweb-channel.github.io/4c/release/v0.4.67_release_notes).
 
 ## CLI cheat sheet
 
