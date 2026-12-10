@@ -660,6 +660,28 @@ impl CodexVoiceSessions {
         Ok(analyst)
     }
 
+    pub(crate) fn chet_im_stops(&self) -> Arc<crate::chet_im_stop::ChetImStops> {
+        Arc::clone(&self.chet_im_stops)
+    }
+
+    /// Cancel only these Chet text inputs in the running Chet, never other
+    /// queued work or a turn shared with other inputs. No Chet, no work.
+    pub(crate) async fn cancel_chet_inputs(
+        &self,
+        input_ids: &[uuid::Uuid],
+    ) -> Result<cccc_daemon::experimental_codex_voice::InputCancelReport> {
+        self.ensure_open()?;
+        let analyst = self.state.lock().await.analyst.clone();
+        let Some(analyst) = analyst else {
+            return Ok(Default::default());
+        };
+        let ids: Vec<String> = input_ids
+            .iter()
+            .map(|id| format!("chet-input:{id}"))
+            .collect();
+        analyst.analyst.cancel_inputs(&ids).await
+    }
+
     pub(crate) async fn cancel_analyst(&self, analyst_generation: &str) -> Result<bool> {
         self.require_analyst(analyst_generation)
             .await?

@@ -4,6 +4,7 @@ mod auth;
 mod browser_surface;
 mod chet_group_input;
 mod chet_im_input;
+mod chet_im_stop;
 mod codex_voice;
 #[cfg(test)]
 mod connect_browser_fixture;
@@ -343,6 +344,8 @@ fn app_with_shutdown_and_recovery(
     } else {
         codex_voice::CodexVoiceSessions::new()
     });
+    // A private IM chat routed to Chet reaches it for `/stop`.
+    im_workers.set_chet_sessions((*codex_voice).clone());
     let voice_shutdown = spawn_codex_voice_shutdown(Arc::clone(&codex_voice), shutdown.subscribe());
     spawn_group_resource_reaper(
         home.clone(),

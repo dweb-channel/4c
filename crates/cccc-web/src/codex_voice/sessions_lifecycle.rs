@@ -276,6 +276,7 @@ impl Default for CodexVoiceSessions {
             chet_group_input_active: Arc::new(AtomicBool::new(false)),
             chet_admission_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             chet_start_problem: Arc::new(StdMutex::new(None)),
+            chet_im_stops: Arc::default(),
             process_recovery: None,
         }
     }

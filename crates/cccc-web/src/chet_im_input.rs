@@ -98,6 +98,8 @@ async fn dispatch(
     if shutdown.try_recv().is_ok() {
         return Ok(Sweep::Stopping);
     }
+    let stops = state.codex_voice.chet_im_stops();
+    let in_hand = crate::chet_im_stop::InHand::take(&stops, id, &input.group_id, &input.chat_id);
     let claim = call(
         state,
         "chet_history_claim_im_input",
@@ -107,6 +109,13 @@ async fn dispatch(
     if claim.get("claimed").and_then(Value::as_bool) != Some(true) {
         return Ok(Sweep::Done);
     }
+    #[cfg(test)]
+    test_hooks::after_claim(id).await;
+    // A `/stop` from this chat since the input was taken: never submit it.
+    let Some(gate) = in_hand.submit_gate().await else {
+        in_hand.settle_stopped(&state.client, id).await;
+        return Ok(Sweep::Done);
+    };
     let request = TextRequest {
         text: prompt_for(input),
         context: None,
@@ -118,10 +127,13 @@ async fn dispatch(
         .await
     {
         Ok(()) => {
+            in_hand.submitted();
+            drop(gate);
             drop(preparation);
             return Ok(wait_until_settled(state, id, shutdown).await);
         }
         Err(ChetSubmitError::NotStarted) => {
+            drop(gate);
             drop(preparation);
             if call(
                 state,
@@ -136,6 +148,7 @@ async fn dispatch(
             }
         }
         Err(ChetSubmitError::Unconfirmed) => {
+            drop(gate);
             drop(preparation);
             tracing::warn!("Chet IM input delivery was not confirmed");
         }
@@ -233,6 +246,31 @@ async fn take_owner(home: &HomeLayout, shutdown: &mut broadcast::Receiver<()>) -
         tokio::select! {
             _ = shutdown.recv() => return None,
             _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+        }
+    }
+}
+
+/// A pause between the claim and the stop check, for tests of a `/stop`
+/// arriving in that window.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::Mutex;
+    use tokio::sync::oneshot;
+    use uuid::Uuid;
+
+    /// When set, the next dispatch sends its claimed input's ID and waits for
+    /// the release before checking for a stop.
+    pub(crate) static AFTER_CLAIM: Mutex<Option<(oneshot::Sender<Uuid>, oneshot::Receiver<()>)>> =
+        Mutex::new(None);
+
+    pub(crate) async fn after_claim(id: Uuid) {
+        let hook = AFTER_CLAIM
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some((claimed, release)) = hook {
+            let _ = claimed.send(id);
+            let _ = release.await;
         }
     }
 }

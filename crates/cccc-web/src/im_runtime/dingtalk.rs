@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
 pub(super) const PLATFORM: &str = "dingtalk";
+const STOP_FAILED: &str = "暂时无法停止，请稍后再试。";
 
 pub(super) async fn start(
     home: HomeLayout,
@@ -28,6 +29,7 @@ pub(super) async fn start(
     group_id: &str,
     config: &Map<String, Value>,
     ledger_events: crate::ledger_event_hub::LedgerEventHub,
+    chet: Option<crate::codex_voice::CodexVoiceSessions>,
 ) -> Result<Vec<JoinHandle<()>>, String> {
     let app_key = resolve_config_credential(config, "dingtalk_app_key", "dingtalk_app_key_env")?;
     let app_secret =
@@ -53,6 +55,7 @@ pub(super) async fn start(
             robot_code.clone(),
         ),
         reactions: reactions.clone(),
+        chet: chet.clone(),
     };
     let mut stream = DingTalkStreamClient::builder(credential)
         .register_callback_handler(ChatbotMessage::TOPIC, handler)
@@ -72,6 +75,7 @@ pub(super) async fn start(
         daemon.clone(),
         group_id.to_owned(),
         robot_code.clone(),
+        chet.map(|sessions| sessions.chet_im_stops()),
         DingTalkOutboundSender::new(
             home.clone(),
             group_id,
@@ -111,6 +115,7 @@ struct Handler {
     sessions: Arc<Mutex<HashMap<String, SessionWebhook>>>,
     attachments: DingTalkAttachmentDownloader,
     reactions: DingTalkReactions,
+    chet: Option<crate::codex_voice::CodexVoiceSessions>,
 }
 
 #[async_trait]
@@ -163,6 +168,38 @@ impl CallbackHandler for Handler {
                 .lock()
                 .expect("DingTalk session registry poisoned")
                 .insert(chat_id.clone(), session);
+        }
+        if super::chet_route::is_stop_command(&text) {
+            let sender_id = message
+                .sender_staff_id
+                .clone()
+                .or_else(|| message.sender_id.clone())
+                .unwrap_or_default();
+            let (route, owner) =
+                super::chet_route::chat_route(&self.home, &self.group_id, &chat_id);
+            match super::chet_route::inbound_route(&super::chet_route::RouteContext {
+                chat_type: super::chet_route::chat_type_from_dingtalk(
+                    message.conversation_type.as_deref().unwrap_or_default(),
+                ),
+                route,
+                owner_user_id: &owner,
+                sender_id: &sender_id,
+            }) {
+                // A Group-routed chat keeps the command's existing meaning.
+                super::chet_route::InboundRoute::Group => {}
+                super::chet_route::InboundRoute::NotOwner => {
+                    if super::chet_route::should_notify_not_owner(&self.group_id, &sender_id) {
+                        let _ = self
+                            .send_command_reply(&chat_id, super::chet_route::NOT_OWNER_NOTICE)
+                            .await;
+                    }
+                    return (AckMessage::STATUS_OK, "not the Chet channel owner".into());
+                }
+                super::chet_route::InboundRoute::Chet => {
+                    self.stop_chet(chat_id);
+                    return (AckMessage::STATUS_OK, "stop accepted".into());
+                }
+            }
         }
         match inbound_decision(&self.home, &self.group_id, PLATFORM, &chat_id, &text).await {
             InboundDecision::Forward => {}
@@ -260,6 +297,7 @@ fn spawn_chet_replies(
     daemon: DaemonClient,
     group_id: String,
     robot_code: String,
+    stops: Option<Arc<crate::chet_im_stop::ChetImStops>>,
     sender: DingTalkOutboundSender,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -283,6 +321,13 @@ fn spawn_chet_replies(
                 if input.platform != PLATFORM
                     || input.group_id != group_id
                     || input.robot_code != robot_code
+                {
+                    continue;
+                }
+                // A `/stop` in progress reports this chat's outcomes itself.
+                if stops
+                    .as_ref()
+                    .is_some_and(|stops| stops.is_quiet(&input.group_id, &input.chat_id))
                 {
                     continue;
                 }
@@ -395,6 +440,34 @@ impl Handler {
             }
             Err(error) => (AckMessage::STATUS_SYSTEM_EXCEPTION, error.to_string()),
         }
+    }
+
+    /// Stop this Chet-routed chat's work in the background, so DingTalk is
+    /// acknowledged at once, then send the one reply that says what stopped.
+    fn stop_chet(&self, chat_id: String) {
+        let handler = self.clone();
+        tokio::spawn(async move {
+            let reply = match &handler.chet {
+                Some(sessions) => match crate::chet_im_stop::stop_chat(
+                    &handler.daemon,
+                    sessions,
+                    &handler.group_id,
+                    &chat_id,
+                )
+                .await
+                {
+                    Ok(summary) => summary.reply(),
+                    Err(error) => {
+                        tracing::warn!(%error, %chat_id, "Could not stop Chet for a private chat");
+                        STOP_FAILED.to_owned()
+                    }
+                },
+                None => STOP_FAILED.to_owned(),
+            };
+            if let Err(error) = handler.send_command_reply(&chat_id, &reply).await {
+                tracing::warn!(%error, %chat_id, "Could not send the /stop reply");
+            }
+        });
     }
 
     async fn send_command_reply(&self, chat_id: &str, body: &str) -> Result<(), String> {

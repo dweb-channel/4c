@@ -63,6 +63,14 @@ pub(crate) fn chat_type_from_dingtalk(conversation_type: &str) -> ChatType {
     }
 }
 
+/// `/stop`, written as IM commands are: any case, with an optional `@bot`.
+pub(crate) fn is_stop_command(text: &str) -> bool {
+    text.split_whitespace()
+        .next()
+        .and_then(|word| word.split('@').next())
+        .is_some_and(|command| command.eq_ignore_ascii_case("/stop"))
+}
+
 pub(crate) const NOT_OWNER_NOTICE: &str = "此通道仅响应主人的指令，你的消息未发送给 Chet。";
 
 /// At most one notice an hour per sender in each Group's bridge.
@@ -93,7 +101,9 @@ pub(crate) fn reply_text(outcome: &Value) -> String {
             let result = &outcome["outcome"];
             let text = result["text"].as_str().unwrap_or_default().trim();
             let status = result["status"].as_str().unwrap_or_default();
-            if status == "completed" && !text.is_empty() {
+            if status == "cancelled" {
+                "已停止当前回复。".to_owned()
+            } else if status == "completed" && !text.is_empty() {
                 text.to_owned()
             } else if status == "completed" {
                 "Chet 已完成处理，但没有返回文字内容。如需查看过程，请在 CCCC Web 的 Chet 对话中查看。"
@@ -110,7 +120,7 @@ pub(crate) fn reply_text(outcome: &Value) -> String {
             }
         }
         _ => match outcome["reason"].as_str() {
-            Some("cancelled") => "这条请求已在 CCCC Web 中取消。".to_owned(),
+            Some("cancelled") => "已取消，未开始处理。".to_owned(),
             _ => "Chet 暂时无法处理，这条消息没有执行，请稍后重新发送。".to_owned(),
         },
     }

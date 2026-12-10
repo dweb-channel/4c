@@ -137,12 +137,27 @@ fn every_outcome_has_a_reply() {
     assert!(reply_text(&result("completed", "  ", "")).contains("没有返回文字内容"));
     assert!(reply_text(&result("failed", "", "model offline")).contains("处理失败：model offline"));
     assert!(reply_text(&result("interrupted", "", "")).contains("处理失败：interrupted"));
-    assert!(
-        reply_text(&json!({"kind":"not_started","reason":"cancelled"}))
-            .contains("已在 CCCC Web 中取消")
+    // A stop, from the chat or the Web, is reported neutrally, never as a failure.
+    assert_eq!(
+        reply_text(&result("cancelled", "partial", "")),
+        "已停止当前回复。"
+    );
+    assert_eq!(
+        reply_text(&json!({"kind":"not_started","reason":"cancelled"})),
+        "已取消，未开始处理。"
     );
     assert!(
         reply_text(&json!({"kind":"not_started","reason":"assistant_unavailable"}))
             .contains("没有执行")
     );
+}
+
+#[test]
+fn stop_is_recognised_as_other_commands_are() {
+    assert!(is_stop_command("/stop"));
+    assert!(is_stop_command("  /STOP  now"));
+    assert!(is_stop_command("/stop@cccc_bot"));
+    assert!(!is_stop_command("/stopped"));
+    assert!(!is_stop_command("please /stop"));
+    assert!(!is_stop_command(""));
 }

@@ -171,6 +171,8 @@ pub(crate) struct CodexVoiceSessions {
     chet_admission_epoch: Arc<AtomicU64>,
     /// A recognized reason the last Chet start failed, shown until Chet runs.
     chet_start_problem: Arc<StdMutex<Option<serde_json::Value>>>,
+    /// Coordinates `/stop` from a private IM chat with the Chet IM owner.
+    chet_im_stops: Arc<crate::chet_im_stop::ChetImStops>,
     process_recovery: Option<crate::VoiceProcessRecovery>,
 }
 

@@ -82,6 +82,8 @@ pub(crate) struct ImWorkerRegistry {
     discord_deduper: Arc<discord_dedup::DiscordMessageDeduper>,
     weixin_logins: weixin_login::LoginRegistry,
     ledger_events: crate::ledger_event_hub::LedgerEventHub,
+    /// Chet, for `/stop` from a private chat routed to it.
+    chet: std::sync::OnceLock<crate::codex_voice::CodexVoiceSessions>,
 }
 
 impl ImWorkerRegistry {
@@ -97,6 +99,7 @@ impl ImWorkerRegistry {
             discord_deduper: Arc::new(discord_dedup::DiscordMessageDeduper::default()),
             weixin_logins: weixin_login::LoginRegistry::default(),
             ledger_events,
+            chet: std::sync::OnceLock::new(),
         }
     }
 
@@ -145,6 +148,10 @@ impl ImWorkerRegistry {
                 .expect("IM restore task registry poisoned")
                 .push(task);
         }
+    }
+
+    pub(crate) fn set_chet_sessions(&self, sessions: crate::codex_voice::CodexVoiceSessions) {
+        let _ = self.chet.set(sessions);
     }
 
     pub(crate) async fn start_weixin_login(
@@ -315,8 +322,15 @@ impl ImWorkerRegistry {
                 .await;
         }
         if platform == "dingtalk" {
-            let tasks =
-                dingtalk::start(home, client, group_id, config, self.ledger_events.clone()).await?;
+            let tasks = dingtalk::start(
+                home,
+                client,
+                group_id,
+                config,
+                self.ledger_events.clone(),
+                self.chet.get().cloned(),
+            )
+            .await?;
             return self
                 .install(group_id, generation, worker(tasks, no_op_stopper()))
                 .await;
