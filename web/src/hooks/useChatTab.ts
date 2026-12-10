@@ -67,7 +67,6 @@ import {
   type ChatSendScrollRequest,
 } from "../utils/chatSendScrollRequest";
 
-import { shouldFollowChatSendFromViewport } from "./chat/chatSendAutoFollow";
 import {
   buildComposerSendRecipientTokens,
   buildComposerSendRoutingSnapshot,
@@ -630,10 +629,10 @@ export function useChatTab({
   }, [chatFilter, chatMessages, selectedGroupId, senders, taskViewActive]);
 
   const shouldFollowCurrentSend = useCallback(
-    () =>
-      groupMessagesVisible(selectedGroupId, useUIStore.getState()) &&
-      shouldFollowChatSendFromViewport(scrollRef?.current, chatMessages.length),
-    [chatMessages.length, scrollRef, selectedGroupId],
+    // Sending always brings the reader to the conversation's latest message, however far back
+    // they had scrolled.
+    () => groupMessagesVisible(selectedGroupId, useUIStore.getState()),
+    [selectedGroupId],
   );
 
   useEffect(() => {

@@ -161,6 +161,17 @@ it("reads and displays a selected sender union without changing the raw Group ca
   expect(useGroupStore.getState().chatByGroup.a.events.map((event) => event.id)).toEqual(["1"]);
 });
 
+it("follows to the latest message on send even when the reader scrolled far back", async () => {
+  const sent = message("3", "user");
+  vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: { event: sent } });
+  // No rendered row is on screen: the old rule treated this as reading history and stayed put.
+  await act(async () => useComposerStore.getState().setComposerText("hello"));
+  await act(async () => {
+    await chat.sendMessage();
+  });
+  expect(chat.sendScrollRequest).toMatchObject({ groupId: "a" });
+});
+
 it("keeps filters when sending and offers the exact hidden message in full context", async () => {
   const sent = message("3", "user");
   vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: { event: sent } });
