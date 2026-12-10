@@ -78,11 +78,26 @@ fn dingtalk_conversation_type_maps_to_chat_type() {
 
 #[test]
 fn chat_type_and_route_use_the_contract_spellings() {
-    assert_eq!(serde_json::to_value(ChatType::Direct).unwrap(), "direct");
-    assert_eq!(serde_json::to_value(ChatType::Group).unwrap(), "group");
-    assert_eq!(serde_json::to_value(ChatType::Unknown).unwrap(), "");
-    assert_eq!(serde_json::to_value(ChatRoute::Chet).unwrap(), "chet");
-    assert_eq!(serde_json::to_value(ChatRoute::Group).unwrap(), "group");
+    assert_eq!(
+        serde_json::to_value(ChatType::Direct).expect("serialize"),
+        "direct"
+    );
+    assert_eq!(
+        serde_json::to_value(ChatType::Group).expect("serialize"),
+        "group"
+    );
+    assert_eq!(
+        serde_json::to_value(ChatType::Unknown).expect("serialize"),
+        ""
+    );
+    assert_eq!(
+        serde_json::to_value(ChatRoute::Chet).expect("serialize"),
+        "chet"
+    );
+    assert_eq!(
+        serde_json::to_value(ChatRoute::Group).expect("serialize"),
+        "group"
+    );
     // Missing route on a stored record means "group".
     assert_eq!(ChatRoute::default(), ChatRoute::Group);
 }

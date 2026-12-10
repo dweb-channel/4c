@@ -742,6 +742,10 @@ fn io_error(error: io::Error) -> ApiError {
 }
 
 #[cfg(test)]
+#[path = "im_route_tests.rs"]
+mod route_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

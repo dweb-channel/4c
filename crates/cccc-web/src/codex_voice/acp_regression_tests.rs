@@ -3249,3 +3249,262 @@ signal.signal(signal.SIGTERM, slow_stop)
     drop(state);
     original_sessions.state.lock().await.analyst = None;
 }
+
+// T1054 A4 / A6b: the one Web owner that hands private IM messages to Chet.
+fn im_fixture_input(message_id: &str, text: &str) -> cccc_contracts::chet::ImInput {
+    cccc_contracts::chet::ImInput {
+        platform: "dingtalk".into(),
+        robot_code: "robot-1".into(),
+        chat_id: "cid-private".into(),
+        message_id: message_id.into(),
+        sender_id: "staff-owner".into(),
+        sender_name: "Owner".into(),
+        group_id: "g_bridge".into(),
+        text: text.into(),
+        has_attachments: false,
+    }
+}
+
+async fn register_im_input(fixture: &ChetHttpFixture, message_id: &str, text: &str) -> uuid::Uuid {
+    let registered = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_im_input",
+            json!({"by":"user","input":im_fixture_input(message_id, text)}),
+        ))
+        .await
+        .expect("register IM input");
+    assert!(registered.ok, "IM input was not registered");
+    assert_eq!(registered.result["registration"], "inserted");
+    uuid::Uuid::parse_str(registered.result["id"].as_str().expect("id")).expect("UUID")
+}
+
+async fn im_record_kinds(fixture: &ChetHttpFixture, id: uuid::Uuid) -> Vec<String> {
+    let found = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_find",
+            json!({"by":"user","id":id}),
+        ))
+        .await
+        .expect("history");
+    assert!(found.ok, "history lookup failed");
+    found.result["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .map(|record| record["kind"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+async fn wait_im_result(fixture: &ChetHttpFixture, id: uuid::Uuid, within: Duration) {
+    let answered = tokio::time::timeout(within, async {
+        while !im_record_kinds(fixture, id)
+            .await
+            .iter()
+            .any(|kind| kind == "result")
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    if answered.is_err() {
+        let all = fixture
+            .client
+            .call(&chet_daemon_request(
+                "chet_history_list",
+                json!({"by":"user","after":"0","limit":100}),
+            ))
+            .await
+            .expect("history");
+        panic!(
+            "IM input {id} not answered; prompts {:?}; history {}; status {}",
+            im_prompts_seen(&fixture.home),
+            all.result["records"],
+            fixture.state.codex_voice.chet_status().await
+        );
+    }
+}
+
+/// The texts the fake Runtime was prompted with: an IM prompt ends with the
+/// message text.
+fn im_prompts_seen(home: &HomeLayout) -> Vec<String> {
+    let requests = cccc_core::codex_voice_settings::workdir(home)
+        .expect("workdir")
+        .join("fixture_requests.jsonl");
+    std::fs::read_to_string(requests)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|request| request["method"] == "session/prompt")
+        .filter_map(|request| {
+            request["params"]["prompt"][0]["text"]
+                .as_str()
+                .and_then(|text| text.lines().last())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+async fn im_waiting(fixture: &ChetHttpFixture) -> Vec<Value> {
+    let work = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_im_work",
+            json!({"by":"user"}),
+        ))
+        .await
+        .expect("IM work");
+    work.result["waiting"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+// A6b: an input claimed before a restart is never submitted again; inputs
+// registered but not claimed are each submitted once, also after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_owner_dispatches_unclaimed_inputs_once_across_restart() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_owner_dispatches_unclaimed_inputs_once_across_restart",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let first = register_im_input(&fixture, "msg-1", "first private question").await;
+    let claimed = register_im_input(&fixture, "msg-2", "claimed before restart").await;
+    let third = register_im_input(&fixture, "msg-3", "third private question").await;
+    // The previous Web process claimed this one and stopped before submitting.
+    let claim = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_claim_im_input",
+            json!({"by":"user","input_id":claimed}),
+        ))
+        .await
+        .expect("claim");
+    assert_eq!(claim.result["claimed"], true);
+
+    crate::chet_im_input::spawn(fixture.state.clone());
+    wait_im_result(&fixture, first, Duration::from_secs(20)).await;
+    wait_im_result(&fixture, third, Duration::from_secs(20)).await;
+    assert_eq!(
+        im_prompts_seen(&fixture.home),
+        vec![
+            "first private question".to_owned(),
+            "third private question".to_owned()
+        ]
+    );
+    for id in [first, third] {
+        let kinds = im_record_kinds(&fixture, id).await;
+        assert_eq!(
+            kinds.iter().filter(|kind| *kind == "im_dispatch").count(),
+            1,
+            "{kinds:?}"
+        );
+        assert!(!kinds.contains(&"not_started".to_owned()), "{kinds:?}");
+    }
+    let kinds = im_record_kinds(&fixture, claimed).await;
+    assert!(kinds.contains(&"im_dispatch".to_owned()), "{kinds:?}");
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "receipt" | "result")),
+        "a claimed input is not submitted again: {kinds:?}"
+    );
+
+    // Restart: the old Web stops (releasing the owner lock) and a new Web
+    // process on the same home and daemon starts its own owner.
+    // Let the owner leave its 250 ms settle poll first: a shutdown received
+    // there is consumed and the owner keeps its lock (reported to claude-1).
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let _ = fixture.state.shutdown.send(());
+    fixture
+        .state
+        .codex_voice
+        .shutdown()
+        .await
+        .expect("stop the old Web's Runtime");
+    let fourth = register_im_input(&fixture, "msg-4", "after restart").await;
+    let (shutdown, _) = tokio::sync::broadcast::channel(1);
+    let (_, _, _, restarted, _) = crate::app_with_shutdown_and_recovery(
+        fixture.home.clone(),
+        shutdown,
+        crate::WebMode::Normal,
+        None,
+        crate::LiveBinding {
+            host: "127.0.0.1".into(),
+            port: 0,
+        },
+        "fixture-restarted".into(),
+        None,
+    );
+    crate::chet_im_input::spawn(restarted.clone());
+    wait_im_result(&fixture, fourth, Duration::from_secs(30)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        im_prompts_seen(&fixture.home),
+        vec![
+            "first private question".to_owned(),
+            "third private question".to_owned(),
+            "after restart".to_owned()
+        ],
+        "nothing before the restart is submitted twice"
+    );
+    assert!(im_waiting(&fixture).await.is_empty());
+    let kinds = im_record_kinds(&fixture, claimed).await;
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "receipt" | "result")),
+        "{kinds:?}"
+    );
+    let _ = restarted.shutdown.send(());
+    restarted
+        .codex_voice
+        .shutdown()
+        .await
+        .expect("stop the restarted Runtime");
+    fixture.stop().await;
+}
+
+// A4: while Chet's Runtime cannot start, a message stays waiting (no claim,
+// no not_started); once it can, the message is submitted exactly once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_input_waits_for_the_runtime_then_dispatches_once() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_input_waits_for_the_runtime_then_dispatches_once",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let runtime = fixture._temp.path().join("devin");
+    let program = std::fs::read(&runtime).expect("fake Runtime");
+    std::fs::remove_file(&runtime).expect("remove fake Runtime");
+    let id = register_im_input(&fixture, "msg-1", "are you there?").await;
+
+    crate::chet_im_input::spawn(fixture.state.clone());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let waiting = im_waiting(&fixture).await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["id"], json!(id));
+    assert_eq!(im_record_kinds(&fixture, id).await, vec!["im_input"]);
+    assert!(im_prompts_seen(&fixture.home).is_empty());
+
+    std::fs::write(&runtime, program).expect("restore fake Runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    // The owner retries an unavailable Runtime every 15 seconds.
+    wait_im_result(&fixture, id, Duration::from_secs(40)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(im_prompts_seen(&fixture.home), vec!["are you there?"]);
+    let kinds = im_record_kinds(&fixture, id).await;
+    assert_eq!(
+        kinds.iter().filter(|kind| *kind == "im_dispatch").count(),
+        1,
+        "{kinds:?}"
+    );
+    assert!(!kinds.contains(&"not_started".to_owned()), "{kinds:?}");
+    assert!(im_waiting(&fixture).await.is_empty());
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}

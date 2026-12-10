@@ -198,3 +198,107 @@ fn delivery_outcome_is_recorded_once_per_input() {
     );
     assert!(!bad_status.ok);
 }
+
+fn undelivered(home: &HomeLayout) -> Vec<Value> {
+    let work = call(home, "chet_history_im_work", json!({"by":"user"}));
+    assert!(work.ok, "{work:?}");
+    work.result["undelivered"]
+        .as_array()
+        .expect("undelivered")
+        .clone()
+}
+
+fn reopened(temp: &tempfile::TempDir) -> HomeLayout {
+    // A restart reads the same files with no memory of the previous process.
+    HomeLayout::from_path(temp.path()).expect("home layout")
+}
+
+// A6c: once a delivery is recorded, sent or failed, no restart lists the
+// input again; inputs not yet recorded are listed, each once.
+#[test]
+fn recorded_deliveries_are_not_replayed_after_restart() {
+    let (temp, home) = home();
+    let id = |message: &str| {
+        let registered = register(&home, &input("g_a", "cid-private", message));
+        assert!(registered.ok, "{registered:?}");
+        registered.result["id"].clone()
+    };
+    let (first, second, failed, unstarted) = (id("msg-1"), id("msg-2"), id("msg-3"), id("msg-4"));
+    for input_id in [&first, &second, &failed, &unstarted] {
+        let claim = call(
+            &home,
+            "chet_history_claim_im_input",
+            json!({"by":"user","input_id":input_id}),
+        );
+        assert_eq!(claim.result["claimed"], true, "{claim:?}");
+    }
+    let outcome =
+        json!({"generation":"g","turn_id":"t","status":"completed","text":"answer","error":""});
+    // One answer to two messages of the same chat.
+    let shared = Uuid::new_v4();
+    for (result_id, inputs) in [
+        (shared, json!([first, second])),
+        (Uuid::new_v4(), json!([failed])),
+    ] {
+        let answered = call(
+            &home,
+            "chet_history_result",
+            json!({"by":"user","id":result_id,"input_ids":inputs,"outcome":outcome}),
+        );
+        assert!(answered.ok, "{answered:?}");
+    }
+    let not_started = call(
+        &home,
+        "chet_history_not_started",
+        json!({"by":"user","id":Uuid::new_v4(),"input_id":unstarted,"reason":"assistant_unavailable"}),
+    );
+    assert!(not_started.ok, "{not_started:?}");
+
+    let listed = undelivered(&home);
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    let result_of = |input_id: &Value| {
+        listed
+            .iter()
+            .find(|item| &item["id"] == input_id)
+            .map(|item| item["outcome"].clone())
+            .expect("listed")
+    };
+    assert_eq!(result_of(&first)["result_id"], json!(shared));
+    assert_eq!(result_of(&second)["result_id"], json!(shared));
+    assert_eq!(result_of(&unstarted)["kind"], "not_started");
+
+    for (input_id, status) in [(&first, "sent"), (&failed, "failed"), (&unstarted, "sent")] {
+        let recorded = call(
+            &home,
+            "chet_history_im_delivery",
+            json!({"by":"user","input_id":input_id,"status":status,"error":""}),
+        );
+        assert!(recorded.ok, "{recorded:?}");
+    }
+    // Restart in the middle: only the one not yet recorded comes back.
+    drop(home);
+    let home = reopened(&temp);
+    let listed = undelivered(&home);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["id"], second);
+    let recorded = call(
+        &home,
+        "chet_history_im_delivery",
+        json!({"by":"user","input_id":second,"status":"sent","error":""}),
+    );
+    assert!(recorded.ok, "{recorded:?}");
+
+    drop(home);
+    let home = reopened(&temp);
+    assert!(undelivered(&home).is_empty(), "nothing is replayed");
+    let work = call(&home, "chet_history_im_work", json!({"by":"user"}));
+    assert_eq!(work.result["waiting"], json!([]));
+    let history = records(&home);
+    assert_eq!(
+        history
+            .iter()
+            .filter(|record| record["kind"] == "im_delivery")
+            .count(),
+        4
+    );
+}
