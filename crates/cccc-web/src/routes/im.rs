@@ -534,8 +534,9 @@ async fn pause(
 struct RouteBody {
     group_id: String,
     chat_id: String,
+    /// Clients send the thread as a number (0 for none) or a string.
     #[serde(default)]
-    thread_id: String,
+    thread_id: Value,
     route: crate::im_runtime::ChatRoute,
 }
 
@@ -547,13 +548,19 @@ async fn route(
 ) -> ApiResult {
     ensure_access(&principal, &body.group_id)?;
     let home = state.home.clone();
+    let thread_id = match &body.thread_id {
+        Value::Null => String::new(),
+        Value::String(value) => value.clone(),
+        Value::Number(value) => value.to_string(),
+        _ => return Err(ApiError::bad("thread_id must be a string or number")),
+    };
     let changed = update(&state, &body.group_id, |value| {
         Ok(crate::im_runtime::set_route(
             &home,
             &body.group_id,
             object(value),
             &body.chat_id,
-            &body.thread_id,
+            &thread_id,
             body.route,
         ))
     })?;
