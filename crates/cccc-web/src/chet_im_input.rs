@@ -121,6 +121,8 @@ async fn dispatch(
         context: None,
     };
     let preparation = state.codex_voice.track_chet_preparation(id);
+    // Listed before submission: the Runtime may report the turn first.
+    let _handed_over = stops.hand_over(id, input);
     match state
         .codex_voice
         .submit_chet_input(&state.home, id, &request)

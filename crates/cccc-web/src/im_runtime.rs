@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
 mod bridge_log;
+mod chet_card;
 mod chet_route;
 mod commands;
 mod dingtalk;

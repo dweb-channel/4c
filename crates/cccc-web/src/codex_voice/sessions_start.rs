@@ -686,6 +686,32 @@ impl CodexVoiceSessions {
         self.chet_confirmation.terminal(generation)
     }
 
+    /// The running Chet's generation, `Ok(None)` when none runs, or `Err`
+    /// while its owner is busy and the answer is unknown.
+    pub(crate) fn chet_generation_now(&self) -> Result<Option<String>, ()> {
+        let state = self.state.try_lock().map_err(|_| ())?;
+        Ok(state
+            .analyst
+            .as_ref()
+            .map(|analyst| analyst.analyst.generation().to_owned()))
+    }
+
+    /// Follow the running Chet's turns: its generation and lifecycle events.
+    /// A replacement Chet needs a new subscription.
+    pub(crate) fn subscribe_chet_lifecycle(
+        &self,
+    ) -> Option<(
+        String,
+        tokio::sync::broadcast::Receiver<AnalystLifecycleEvent>,
+    )> {
+        let state = self.state.try_lock().ok()?;
+        let analyst = state.analyst.as_ref()?;
+        Some((
+            analyst.analyst.generation().to_owned(),
+            analyst.analyst.subscribe_lifecycle(),
+        ))
+    }
+
     pub(crate) fn chet_im_stops(&self) -> Arc<crate::chet_im_stop::ChetImStops> {
         Arc::clone(&self.chet_im_stops)
     }

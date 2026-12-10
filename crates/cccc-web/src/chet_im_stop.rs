@@ -42,6 +42,9 @@ pub(crate) struct ChetImStops {
     /// Chats whose outcomes are being reported by `/stop`, with how many
     /// holders keep each quiet.
     quiet: StdMutex<HashMap<Chat, usize>>,
+    /// IM inputs handed to Chet and not yet settled, so a reply worker can
+    /// tell which chat a running turn answers.
+    submitted: StdMutex<HashMap<Uuid, cccc_contracts::chet::ImInput>>,
 }
 
 impl ChetImStops {
@@ -52,6 +55,21 @@ impl ChetImStops {
     /// Whether a reply worker must leave this chat's outcomes to `/stop`.
     pub(crate) fn is_quiet(&self, bridge_group_id: &str, chat_id: &str) -> bool {
         lock(&self.quiet).contains_key(&(bridge_group_id.to_owned(), chat_id.to_owned()))
+    }
+
+    /// The IM input with this ID, while Chet is answering it.
+    pub(crate) fn submitted_input(&self, id: Uuid) -> Option<cccc_contracts::chet::ImInput> {
+        lock(&self.submitted).get(&id).cloned()
+    }
+
+    /// Record an input as being in Chet's hands until the guard drops.
+    pub(crate) fn hand_over(
+        &self,
+        id: Uuid,
+        input: &cccc_contracts::chet::ImInput,
+    ) -> HandedOver<'_> {
+        lock(&self.submitted).insert(id, input.clone());
+        HandedOver { stops: self, id }
     }
 
     fn quiet(&self, chat: &Chat) -> Quiet<'_> {
@@ -78,6 +96,18 @@ impl Drop for Quiet<'_> {
                 quiet.remove(&self.chat);
             }
         }
+    }
+}
+
+/// Keeps an input listed as in Chet's hands.
+pub(crate) struct HandedOver<'a> {
+    stops: &'a ChetImStops,
+    id: Uuid,
+}
+
+impl Drop for HandedOver<'_> {
+    fn drop(&mut self) {
+        lock(&self.stops.submitted).remove(&self.id);
     }
 }
 

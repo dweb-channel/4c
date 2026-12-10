@@ -1,3 +1,4 @@
+use super::chet_card::{CardAction, CardDelivery, ChetCards, turn_of};
 use super::dingtalk_inbound::{DingTalkAttachmentDownloader, has_attachments, inbound_text};
 use super::dingtalk_outbound::{DingTalkOutboundSender, DingTalkTarget};
 use super::dingtalk_streaming::DingTalkCardStreamer;
@@ -82,6 +83,7 @@ pub(super) async fn start(
             Arc::clone(&inbound_media),
             robot_code.clone(),
         ),
+        DingTalkCardStreamer::new(Arc::clone(&inbound_media), robot_code.clone()),
     );
     let outbound = spawn_outbound_matching(
         home.clone(),
@@ -293,19 +295,54 @@ impl CallbackHandler for Handler {
 
 /// Return Chet's answers to the private chats this bridge received them from.
 /// Each input's delivery is recorded once; one answer to several messages of
-/// the same chat is sent there once.
+/// the same chat is sent there once. While Chet writes an answer, the chat
+/// sees it in a streaming card; finalizing that card is the delivery.
 fn spawn_chet_replies(
     daemon: DaemonClient,
     group_id: String,
     robot_code: String,
     chet: Option<crate::codex_voice::CodexVoiceSessions>,
     sender: DingTalkOutboundSender,
+    card_streamer: DingTalkCardStreamer,
 ) -> JoinHandle<()> {
     let stops = chet.as_ref().map(|sessions| sessions.chet_im_stops());
     tokio::spawn(async move {
         let mut notices = crate::chet_im_notice::NoticeLimiter::default();
+        let mut cards = ChetCards::default();
+        let mut lifecycle: Option<
+            tokio::sync::broadcast::Receiver<
+                cccc_daemon::experimental_codex_voice::AnalystLifecycleEvent,
+            >,
+        > = None;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.tick().await;
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                next = next_lifecycle_event(&mut lifecycle) => {
+                    match next {
+                        Some(event) => {
+                            let actions = cards.observe(&event, |id| {
+                                stops
+                                    .as_ref()
+                                    .and_then(|stops| stops.submitted_input(id))
+                                    .filter(|input| {
+                                        input.platform == PLATFORM
+                                            && input.group_id == group_id
+                                            && input.robot_code == robot_code
+                                    })
+                            });
+                            run_card_actions(actions, &mut cards, &card_streamer).await;
+                        }
+                        None => lifecycle = None,
+                    }
+                    continue;
+                }
+            }
+            if let Some(sessions) = &chet {
+                follow_chet(sessions, &mut cards, &mut lifecycle, &card_streamer).await;
+            }
             let work =
                 match daemon_call(&daemon, "chet_history_im_work", json!({"by":"user"})).await {
                     Ok(work) => work,
@@ -356,12 +393,28 @@ fn spawn_chet_replies(
                 let delivered = match sent.get(&answer_key) {
                     Some(delivered) => *delivered,
                     None => {
-                        let target = super::dingtalk_outbound::chet_reply_target(&input);
                         let text = super::chet_route::reply_text(outcome);
-                        let delivered = sender
-                            .send_text(std::slice::from_ref(&target), &text)
-                            .await
-                            .contains(&input.chat_id);
+                        let card = item["id"]
+                            .as_str()
+                            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                            .map_or(CardDelivery::Text, |id| cards.delivery(id, &input.chat_id));
+                        let delivered = match card {
+                            CardDelivery::Shown => true,
+                            CardDelivery::Open { stream_id, chat_id }
+                                if card_streamer
+                                    .finish_chet_card(&stream_id, &chat_id, &text)
+                                    .await =>
+                            {
+                                true
+                            }
+                            CardDelivery::Open { .. } | CardDelivery::Text => {
+                                let target = super::dingtalk_outbound::chet_reply_target(&input);
+                                sender
+                                    .send_text(std::slice::from_ref(&target), &text)
+                                    .await
+                                    .contains(&input.chat_id)
+                            }
+                        };
                         sent.insert(answer_key, delivered);
                         delivered
                     }
@@ -384,6 +437,94 @@ fn spawn_chet_replies(
             }
         }
     })
+}
+
+type LifecycleEvent = cccc_daemon::experimental_codex_voice::AnalystLifecycleEvent;
+
+/// The next event of the followed Chet. `None` when its stream ended; a
+/// receiver that fell behind skips what it missed, which only thins a card.
+async fn next_lifecycle_event(
+    lifecycle: &mut Option<tokio::sync::broadcast::Receiver<LifecycleEvent>>,
+) -> Option<LifecycleEvent> {
+    let Some(receiver) = lifecycle.as_mut() else {
+        return std::future::pending().await;
+    };
+    loop {
+        match receiver.recv().await {
+            Ok(event) => return Some(event),
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
+/// Follow whichever Chet runs now. A replaced Chet's unfinished cards are
+/// abandoned; their answers go as text.
+async fn follow_chet(
+    sessions: &crate::codex_voice::CodexVoiceSessions,
+    cards: &mut ChetCards,
+    lifecycle: &mut Option<tokio::sync::broadcast::Receiver<LifecycleEvent>>,
+    card_streamer: &DingTalkCardStreamer,
+) {
+    let Ok(current) = sessions.chet_generation_now() else {
+        return;
+    };
+    if current.as_deref() != cards.generation() {
+        *lifecycle = None;
+        let actions = cards.follow(current.clone());
+        run_card_actions(actions, cards, card_streamer).await;
+    }
+    if lifecycle.is_none()
+        && current.is_some()
+        && let Some((generation, receiver)) = sessions.subscribe_chet_lifecycle()
+        && Some(generation) == current
+    {
+        *lifecycle = Some(receiver);
+    }
+}
+
+async fn run_card_actions(
+    actions: Vec<CardAction>,
+    cards: &mut ChetCards,
+    card_streamer: &DingTalkCardStreamer,
+) {
+    for action in actions {
+        match action {
+            CardAction::Open {
+                stream_id,
+                input,
+                snapshot,
+            } => {
+                let target = super::dingtalk_outbound::chet_reply_target(&input);
+                let accepted = card_streamer
+                    .open_chet_card(&stream_id, &target, &snapshot)
+                    .await;
+                cards.opened(turn_of(&stream_id), accepted);
+            }
+            CardAction::Update {
+                stream_id,
+                chat_id,
+                snapshot,
+            } => {
+                card_streamer
+                    .update_chet_card(&stream_id, &chat_id, &snapshot)
+                    .await;
+            }
+            CardAction::Finish {
+                stream_id,
+                chat_id,
+                text,
+            } => {
+                let shown_all = card_streamer
+                    .finish_chet_card(&stream_id, &chat_id, &text)
+                    .await;
+                cards.finished(turn_of(&stream_id), shown_all);
+            }
+            CardAction::Drop { stream_id, chat_id } => {
+                card_streamer.drop_chet_card(&stream_id, &chat_id);
+            }
+        }
+    }
 }
 
 /// While Chet cannot start, tell each of this bridge's chats with a waiting

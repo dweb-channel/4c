@@ -203,3 +203,80 @@ async fn updates_are_throttled_but_finalize_is_always_sent_and_deduplicated_once
     );
     assert!(streamer.take_completed_targets("stream-1").is_empty());
 }
+
+#[tokio::test]
+async fn a_chet_card_opens_in_the_private_chat_and_finalizes_once_with_the_answer() {
+    let (streamer, mut requests) = test_streamer(ServerMode::Success).await;
+    let chat = target("1", "cid-private", "owner", "robot");
+    assert!(streamer.open_chet_card("chet:t1", &chat, "Hel").await);
+    let create = requests.recv().await.expect("create");
+    assert_eq!(create.body["openSpaceId"], "dtv1.card//IM_ROBOT.owner");
+    assert_eq!(
+        create.body["cardData"]["cardParamMap"]["msgContent"],
+        "Hel…"
+    );
+
+    streamer
+        .update_chet_card("chet:t1", "cid-private", "Hello")
+        .await;
+    let update = requests.recv().await.expect("update");
+    assert_eq!(update.body["content"], "Hello…");
+    assert_eq!(update.body["isFinalize"], false);
+
+    assert!(
+        streamer
+            .finish_chet_card("chet:t1", "cid-private", "Hello, world")
+            .await
+    );
+    let finish = requests.recv().await.expect("finalize");
+    assert_eq!(finish.body["content"], "Hello, world");
+    assert_eq!(finish.body["isFinalize"], true);
+    assert!(
+        !streamer
+            .finish_chet_card("chet:t1", "cid-private", "Hello, world")
+            .await,
+        "a card is finalized once"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), requests.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_refused_chet_card_leaves_the_answer_to_text() {
+    let (streamer, mut requests) = test_streamer(ServerMode::FailCreates).await;
+    let chat = target("1", "cid-private", "owner", "robot");
+    assert!(!streamer.open_chet_card("chet:t1", &chat, "Hel").await);
+    requests.recv().await.expect("refused create");
+    assert!(
+        !streamer
+            .finish_chet_card("chet:t1", "cid-private", "Hello")
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_chet_card_whose_finalize_fails_or_truncates_is_not_the_delivery() {
+    let (streamer, mut requests) = test_streamer(ServerMode::FailFinalize).await;
+    let chat = target("1", "cid-private", "owner", "robot");
+    assert!(streamer.open_chet_card("chet:t1", &chat, "Hel").await);
+    requests.recv().await.expect("create");
+    assert!(
+        !streamer
+            .finish_chet_card("chet:t1", "cid-private", "Hello")
+            .await
+    );
+
+    let (streamer, mut requests) = test_streamer(ServerMode::Success).await;
+    assert!(streamer.open_chet_card("chet:t2", &chat, "x").await);
+    requests.recv().await.expect("create");
+    let long = "line\n".repeat(80);
+    assert!(
+        !streamer
+            .finish_chet_card("chet:t2", "cid-private", &long)
+            .await,
+        "an answer the card cannot hold whole goes as text"
+    );
+}

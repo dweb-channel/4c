@@ -88,11 +88,81 @@ impl DingTalkCardStreamer {
             let key = (stream_id.clone(), target.chat_id.clone());
             match op.as_str() {
                 "start" => self.start_target(key, target, &text).await,
-                "update" => self.update_target(&key, &text).await,
+                "update" => {
+                    self.update_target(&key, &text).await;
+                }
                 "end" => self.end_target(key, &text, complete).await,
                 _ => unreachable!("stream operation was validated"),
             }
         }
+    }
+
+    /// Open a card for a Chet answer. `false` when DingTalk refused it.
+    pub(super) async fn open_chet_card(
+        &self,
+        stream_id: &str,
+        target: &DingTalkTarget,
+        snapshot: &str,
+    ) -> bool {
+        let key = (stream_id.to_owned(), target.chat_id.clone());
+        self.start_target(key.clone(), target, &preview_text(snapshot))
+            .await;
+        self.has_card(&key)
+    }
+
+    /// Show a growing Chet answer. A failed frame retires the card, so the
+    /// answer is then sent as text instead of finalizing a stale card.
+    pub(super) async fn update_chet_card(&self, stream_id: &str, chat_id: &str, snapshot: &str) {
+        let key = (stream_id.to_owned(), chat_id.to_owned());
+        if !self.update_target(&key, &preview_text(snapshot)).await {
+            self.active
+                .lock()
+                .expect("DingTalk active card registry poisoned")
+                .remove(&key);
+        }
+    }
+
+    /// Finalize a Chet card with the complete answer. `true` only when the
+    /// card now shows all of it; otherwise the caller sends it as text.
+    pub(super) async fn finish_chet_card(
+        &self,
+        stream_id: &str,
+        chat_id: &str,
+        text: &str,
+    ) -> bool {
+        let key = (stream_id.to_owned(), chat_id.to_owned());
+        let Some(card) = self
+            .active
+            .lock()
+            .expect("DingTalk active card registry poisoned")
+            .remove(&key)
+        else {
+            return false;
+        };
+        let shown = prepare_stream_text(text);
+        let complete = !text.trim().is_empty() && shown == text.trim();
+        match self.update_card(&card.out_track_id, &shown, true).await {
+            Ok(()) => complete,
+            Err(error) => {
+                tracing::warn!(%error, chat_id, "failed to finalize Chet's DingTalk card; sending text");
+                false
+            }
+        }
+    }
+
+    /// Forget a Chet card that will not be finalized.
+    pub(super) fn drop_chet_card(&self, stream_id: &str, chat_id: &str) {
+        self.active
+            .lock()
+            .expect("DingTalk active card registry poisoned")
+            .remove(&(stream_id.to_owned(), chat_id.to_owned()));
+    }
+
+    fn has_card(&self, key: &StreamKey) -> bool {
+        self.active
+            .lock()
+            .expect("DingTalk active card registry poisoned")
+            .contains_key(key)
     }
 
     pub(super) fn take_completed_targets(&self, stream_id: &str) -> HashSet<String> {
@@ -150,20 +220,22 @@ impl DingTalkCardStreamer {
         }
     }
 
-    async fn update_target(&self, key: &StreamKey, text: &str) {
+    /// `false` only when DingTalk refused the frame; a throttled or absent
+    /// card is not a failure.
+    async fn update_target(&self, key: &StreamKey, text: &str) -> bool {
         let out_track_id = {
             let active = self
                 .active
                 .lock()
                 .expect("DingTalk active card registry poisoned");
             let Some(card) = active.get(key) else {
-                return;
+                return true;
             };
             if card
                 .last_update
                 .is_some_and(|last| last.elapsed() < self.throttle)
             {
-                return;
+                return true;
             }
             card.out_track_id.clone()
         };
@@ -178,6 +250,7 @@ impl DingTalkCardStreamer {
                 {
                     card.last_update = Some(Instant::now());
                 }
+                true
             }
             Err(error) => {
                 tracing::warn!(
@@ -186,6 +259,7 @@ impl DingTalkCardStreamer {
                     chat_id = %key.1,
                     "failed to update DingTalk AI Card frame"
                 );
+                false
             }
         }
     }
@@ -339,6 +413,11 @@ fn card_route(
             "unsupported DingTalk card conversationType: {other}"
         )),
     }
+}
+
+/// A partial Chet answer, marked as still being written.
+fn preview_text(snapshot: &str) -> String {
+    prepare_stream_text(&format!("{}…", snapshot.trim_end()))
 }
 
 fn prepare_stream_text(value: &str) -> String {
