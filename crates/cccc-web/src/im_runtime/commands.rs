@@ -585,6 +585,10 @@ pub(super) fn help_text(platform: &str, allow_chat_management: bool) -> String {
 }
 
 #[cfg(test)]
+#[path = "commands_chet_tests.rs"]
+mod chet_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
