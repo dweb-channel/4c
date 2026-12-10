@@ -124,7 +124,7 @@ export function CodexVoiceAnalystModal({
   const openImChannelSettings = (groupId: string) => {
     if (groupId) useGroupStore.getState().setSelectedGroupId(groupId);
     onClose();
-    openSettingsTarget({ scope: "group", tab: "im" });
+    openSettingsTarget({ scope: "group", tab: "im", imSection: "authorized" });
   };
   const openProblemSettings = () =>
     openSettingsTarget({

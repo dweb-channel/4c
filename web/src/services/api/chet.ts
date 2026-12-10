@@ -62,6 +62,16 @@ export type ChetGroupSource =
     }
   | { status: "unavailable" };
 
+/** One attachment stored by the IM adapter before recording an IM input. */
+export type ChetImAttachment = {
+  kind: string;
+  path: string;
+  title: string;
+  mime_type: string;
+  bytes: number;
+  sha256: string;
+};
+
 /** An IM direct message routed to Chet; its text lives in Chet history rather than a Group ledger. */
 export type ChetImInput = {
   platform: string;
@@ -73,9 +83,13 @@ export type ChetImInput = {
   group_id: string;
   text: string;
   has_attachments: boolean;
+  /** Files downloaded before this input was written; absent means none. */
+  attachments?: ChetImAttachment[];
+  /** Count of attachments whose download failed; absent means 0. */
+  attachments_failed?: number;
 };
 
-export type ChetImDeliveryStatus = "sent" | "failed";
+export type ChetImDeliveryStatus = "sent" | "failed" | "covered";
 
 export type ChetImChannelConnectionState = "connected" | "checking" | "disconnected" | "rejected";
 
@@ -251,6 +265,20 @@ function isTranscript(value: unknown): value is ChetTranscript {
   );
 }
 
+function isImAttachment(value: unknown): value is ChetImAttachment {
+  return (
+    isObject(value) &&
+    isString(value.kind) &&
+    isString(value.path) &&
+    isString(value.title) &&
+    isString(value.mime_type) &&
+    typeof value.bytes === "number" &&
+    Number.isFinite(value.bytes) &&
+    value.bytes >= 0 &&
+    isString(value.sha256)
+  );
+}
+
 function isImInput(value: unknown): value is ChetImInput {
   if (!isObject(value)) return false;
   return (
@@ -262,7 +290,13 @@ function isImInput(value: unknown): value is ChetImInput {
     (value.message_id === undefined || isString(value.message_id)) &&
     (value.sender_id === undefined || isString(value.sender_id)) &&
     (value.sender_name === undefined || isString(value.sender_name)) &&
-    (value.has_attachments === undefined || typeof value.has_attachments === "boolean")
+    (value.has_attachments === undefined || typeof value.has_attachments === "boolean") &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) && value.attachments.every(isImAttachment))) &&
+    (value.attachments_failed === undefined ||
+      (typeof value.attachments_failed === "number" &&
+        Number.isSafeInteger(value.attachments_failed) &&
+        value.attachments_failed >= 0))
   );
 }
 
@@ -325,7 +359,7 @@ export function isChetRecord(value: unknown): value is ChetRecord {
     case "im_delivery":
       return (
         isString(value.input_id) &&
-        (value.status === "sent" || value.status === "failed") &&
+        (value.status === "sent" || value.status === "failed" || value.status === "covered") &&
         (value.error === undefined || isString(value.error))
       );
     case "receipt":

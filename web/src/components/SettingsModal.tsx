@@ -143,6 +143,9 @@ export function SettingsModal({
   const [voiceAudioRequest, setVoiceAudioRequest] = useState(0);
   const [voiceFeatureRequest, setVoiceFeatureRequest] = useState(0);
   const [voiceAnalystRequest, setVoiceAnalystRequest] = useState(0);
+  const [imFocusTarget, setImFocusTarget] = useState<
+    { section: "authorized"; nonce: number } | undefined
+  >(undefined);
   const settingsBeforeLeave = useRef<() => boolean>(() => true);
   const registerBeforeLeave = useCallback((guard: () => boolean) => {
     settingsBeforeLeave.current = guard;
@@ -572,6 +575,11 @@ export function SettingsModal({
         ? { section: settingsTarget.webModelSection, nonce: settingsTarget.nonce }
         : undefined,
     );
+    setImFocusTarget(
+      settingsTarget.imSection
+        ? { section: settingsTarget.imSection, nonce: settingsTarget.nonce }
+        : undefined,
+    );
     clearSettingsTarget();
   }, [clearSettingsTarget, globalSettingsEnabled, isOpen, settingsTarget]);
 
@@ -842,6 +850,7 @@ export function SettingsModal({
                     onRemoveConfig={handleRemoveIMConfig}
                     onStartBridge={handleStartBridge}
                     onStopBridge={handleStopBridge}
+                    focusTarget={imFocusTarget}
                   />
                 )}
 

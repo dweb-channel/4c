@@ -33,3 +33,22 @@ export function formatImPlatformLabel(
     defaultValue: IM_PLATFORM_FALLBACKS[normalized] || platform || "IM",
   });
 }
+
+/** Formats byte counts into compact human-readable sizes for attachment chips. */
+export function formatAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(1)} GB`;
+}
+
+/** Shortens long opaque IM chat IDs while keeping both ends recognizable. */
+export function truncateChatId(chatId: string, head = 6, tail = 5): string {
+  const trimmed = chatId.trim();
+  if (trimmed.length <= head + tail + 3) return trimmed;
+  return `${trimmed.slice(0, head)}…${trimmed.slice(-tail)}`;
+}

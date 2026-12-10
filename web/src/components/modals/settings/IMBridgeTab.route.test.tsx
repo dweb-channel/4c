@@ -185,4 +185,52 @@ describe("IMBridgeTab direct chat routing to Chet", () => {
 
     expect(container.textContent).toContain("Only direct chats can be routed to Chet");
   });
+
+  it("auto-scrolls once to authorized chats when focusTarget targets authorized section", async () => {
+    const section = container.querySelector<HTMLElement>("[data-im-authorized-section]")!;
+    const scrollIntoView = vi.fn();
+    section.scrollIntoView = scrollIntoView;
+
+    await act(async () => {
+      root.render(<IMBridgeTab {...props()} focusTarget={{ section: "authorized", nonce: 42 }} />);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // Re-rendering with the same nonce must not scroll again.
+    await act(async () => {
+      root.render(<IMBridgeTab {...props()} focusTarget={{ section: "authorized", nonce: 42 }} />);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps full chat_id in tooltip and distinguishes paused state on Chet-routed chats", async () => {
+    const longId = "cid8i7kzzIBUt9VT9PW0zttxb3EE/yZllJHbgaRNXspcJQ=";
+    vi.mocked(api.fetchIMAuthorized).mockResolvedValue({
+      ok: true,
+      result: {
+        authorized: [
+          {
+            chat_id: longId,
+            thread_id: 0,
+            platform: "dingtalk",
+            authorized_at: 1710000000,
+            chat_type: "direct",
+            route: "chet",
+            paused: true,
+            owner_user_id: "staff-1",
+            owner_name: "Alice",
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      root.render(<IMBridgeTab {...props()} groupId="group-b" />);
+    });
+    const copyBtn = container.querySelector<HTMLButtonElement>("[data-im-chat-id-copy]")!;
+    expect(copyBtn.textContent).toBe("cid8i7…pcJQ=");
+    expect(copyBtn.title).toContain(longId);
+    const routeInfo = container.querySelector<HTMLElement>("[data-im-chet-route-info]")!;
+    expect(routeInfo.dataset.imChetStatus).toBe("paused");
+    expect(routeInfo.textContent).toContain("Paused");
+  });
 });

@@ -65,6 +65,7 @@ interface ModalState {
     tab?: string;
     webModelProvider?: "chatgpt_web" | "grok_web" | "dots";
     webModelSection?: "login" | "connector";
+    imSection?: "authorized";
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
     voiceAnalyst?: boolean;
@@ -81,6 +82,7 @@ interface ModalState {
     tab?: string;
     webModelProvider?: "chatgpt_web" | "grok_web" | "dots";
     webModelSection?: "login" | "connector";
+    imSection?: "authorized";
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
     voiceAnalyst?: boolean;
@@ -163,6 +165,7 @@ export const useModalStore = create<ModalState>((set) => ({
         tab: typeof target.tab === "string" ? target.tab : undefined,
         webModelProvider: target.webModelProvider,
         webModelSection: target.webModelSection,
+        imSection: target.imSection,
         voiceSection: target.voiceSection,
         voiceAudio: target.voiceAudio,
         voiceAnalyst: target.voiceAnalyst,

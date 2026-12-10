@@ -36,7 +36,7 @@ export type ChetRequestState =
   | "received_unconfirmed"
   | "unconfirmed";
 
-export type ChetImDelivery = { status: "pending" | "sent" | "failed"; error: string };
+export type ChetImDelivery = { status: "pending" | "sent" | "failed" | "covered"; error: string };
 
 export type ChetRequestItem = {
   kind: "request";
@@ -185,7 +185,7 @@ export function buildChetTimeline(
   const sources = new Map<string, { record: RequestRecord; index: number }>();
   const receipts = new Map<string, number>();
   const dispatches = new Map<string, number>();
-  const imDeliveries = new Map<string, { status: "sent" | "failed"; error: string }>();
+  const imDeliveries = new Map<string, { status: "sent" | "failed" | "covered"; error: string }>();
   const results = new Map<
     string,
     { record: Extract<ChetRecord, { kind: "result" }>; index: number }

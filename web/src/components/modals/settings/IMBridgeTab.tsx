@@ -1,5 +1,5 @@
 // IMBridgeTab configures IM bridge settings.
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import QRCode from "qrcode";
 import { IMStatus, IMPlatform, WeixinLoginStatus } from "../../../types";
@@ -22,6 +22,7 @@ import {
   settingsWorkspaceSoftPanelClass,
 } from "./types";
 import { copyTextToClipboard } from "../../../utils/copy";
+import { truncateChatId } from "../../../features/chet/chetText";
 import { canStartIMBridge, type IMSecretSlot, isValidMattermostUrl } from "./imBridgeConfig";
 import { imRevokeKey, revokeIMChatAuthorization } from "./imBridgeRevoke";
 
@@ -74,6 +75,8 @@ interface IMBridgeTabProps {
   onRemoveConfig: () => void;
   onStartBridge: () => void;
   onStopBridge: () => void;
+  /** Scroll target when opened from another surface (e.g. Chet IM channels popover). */
+  focusTarget?: { section: "authorized"; nonce: number };
 }
 
 function WeixinQrCode({
@@ -181,10 +184,49 @@ export function IMBridgeTab({
   onRemoveConfig,
   onStartBridge,
   onStopBridge,
+  focusTarget,
 }: IMBridgeTabProps) {
   const { t } = useTranslation("settings");
   const [weixinQrCopyState, setWeixinQrCopyState] = useState<"idle" | "done" | "failed">("idle");
   const [weixinVerifyCode, setWeixinVerifyCode] = useState("");
+  const [copiedChatId, setCopiedChatId] = useState<string | null>(null);
+  const authorizedSectionRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!focusTarget || focusTarget.section !== "authorized") return;
+    if (!imStatus?.configured) return;
+    if (lastScrolledNonceRef.current === focusTarget.nonce) return;
+    const node = authorizedSectionRef.current;
+    if (!node) return;
+    lastScrolledNonceRef.current = focusTarget.nonce;
+    node.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [focusTarget, imStatus?.configured]);
+
+  useEffect(() => {
+    if (!copiedChatId) return;
+    const timer = window.setTimeout(() => setCopiedChatId(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedChatId]);
+
+  const formatPlatformDisplay = (platform: string) => {
+    const normalized = String(platform || "")
+      .trim()
+      .toLowerCase();
+    const fallbacks: Record<string, string> = {
+      dingtalk: "DingTalk",
+      feishu: "Feishu",
+      telegram: "Telegram",
+      slack: "Slack",
+      discord: "Discord",
+      mattermost: "Mattermost",
+      wecom: "WeCom",
+      weixin: "Weixin",
+    };
+    return t(`imBridge.platforms.${normalized}`, {
+      defaultValue: fallbacks[normalized] || platform,
+    });
+  };
   const sectionTitleClass = "text-sm font-semibold text-[var(--color-text-primary)]";
   const compactSecondaryButtonClass = secondaryButtonClass("sm");
   const compactDangerButtonClass = dangerButtonClass("sm");
@@ -1228,7 +1270,11 @@ export function IMBridgeTab({
 
           {/* Authorized Chats */}
           {imStatus?.configured && (
-            <div className={settingsWorkspacePanelClass(_isDark)}>
+            <div
+              ref={authorizedSectionRef}
+              data-im-authorized-section
+              className={settingsWorkspacePanelClass(_isDark)}
+            >
               <div className="flex items-center justify-between">
                 <h3 className={sectionTitleClass}>
                   {t("imBridge.authorizedChats", "Authorized Chats")}
@@ -1396,7 +1442,14 @@ export function IMBridgeTab({
                     const isChetRoute = route === "chet";
                     const ownerName = String(chat.owner_name || "").trim();
                     const primaryLabel = ownerName || chat.chat_id;
-                    const bridgeConnected = Boolean(imStatus?.running) && !chat.paused;
+                    const platformDisplay = formatPlatformDisplay(chat.platform);
+                    const bridgeRunning = Boolean(imStatus?.running);
+                    const chetStatusKind = chat.paused
+                      ? "paused"
+                      : bridgeRunning
+                        ? "connected"
+                        : "disconnected";
+                    const isChatIdCopied = copiedChatId === key;
                     return (
                       <div
                         key={key}
@@ -1422,7 +1475,10 @@ export function IMBridgeTab({
                                   {t("imBridge.chatTypeGroup", "Group")}
                                 </span>
                               ) : null}
-                              <span className="min-w-0 truncate font-medium text-[var(--color-text-primary)]">
+                              <span
+                                title={chat.chat_id}
+                                className="min-w-0 truncate font-medium text-[var(--color-text-primary)]"
+                              >
                                 {primaryLabel}
                                 {chat.thread_id ? ` (thread: ${chat.thread_id})` : ""}
                               </span>
@@ -1435,11 +1491,38 @@ export function IMBridgeTab({
                                 </span>
                               ) : null}
                             </div>
-                            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                              {chat.platform}
-                              {ownerName ? ` • ${chat.chat_id}` : ""}
-                              {chat.authorized_at &&
-                                ` • ${new Date(chat.authorized_at * 1000).toLocaleDateString()}`}
+                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-text-muted)]">
+                              <span className="shrink-0">{platformDisplay}</span>
+                              {chat.authorized_at ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="shrink-0 tabular-nums">
+                                    {new Date(chat.authorized_at * 1000).toLocaleDateString()}
+                                  </span>
+                                </>
+                              ) : null}
+                              {ownerName ? (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <button
+                                    type="button"
+                                    data-im-chat-id-copy
+                                    title={t("imBridge.copyChatIdHint", {
+                                      chatId: chat.chat_id,
+                                      defaultValue: "{{chatId}} (click to copy)",
+                                    })}
+                                    onClick={async () => {
+                                      const copied = await copyTextToClipboard(chat.chat_id);
+                                      if (copied) setCopiedChatId(key);
+                                    }}
+                                    className="max-w-full truncate rounded-sm font-mono text-[11px] text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                                  >
+                                    {isChatIdCopied
+                                      ? t("imBridge.chatIdCopied", "Copied")
+                                      : truncateChatId(chat.chat_id)}
+                                  </button>
+                                </>
+                              ) : null}
                             </div>
                           </div>
                           <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
@@ -1473,7 +1556,7 @@ export function IMBridgeTab({
                                   }
                                 }}
                                 ariaLabel={t("imBridge.routeLabel", "Route for this direct chat")}
-                                className={cn(inputClass(), "w-36")}
+                                className={cn(inputClass(), "w-28")}
                                 contentClassName="min-w-[16rem]"
                                 wrapOptionLabels
                               />
@@ -1509,7 +1592,7 @@ export function IMBridgeTab({
                                   "imBridge.relayLabel",
                                   "Messages forwarded to this chat",
                                 )}
-                                className={cn(inputClass(), "w-36")}
+                                className={cn(inputClass(), "w-32")}
                                 contentClassName="min-w-[16rem]"
                                 wrapOptionLabels
                               />
@@ -1557,7 +1640,13 @@ export function IMBridgeTab({
                         {isChetRoute ? (
                           <div
                             data-im-chet-route-info
-                            className="space-y-1 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]/60 px-2.5 py-2 text-xs leading-5"
+                            data-im-chet-status={chetStatusKind}
+                            className={cn(
+                              "space-y-1 rounded-r-md border-l-2 bg-[var(--color-bg-secondary)]/45 px-2.5 py-1.5 text-xs leading-5",
+                              chetStatusKind === "connected"
+                                ? "border-l-emerald-500/50"
+                                : "border-l-amber-500/60",
+                            )}
                           >
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[var(--color-text-secondary)]">
                               <span className="inline-flex items-center gap-1.5 font-medium">
@@ -1565,12 +1654,16 @@ export function IMBridgeTab({
                                   aria-hidden="true"
                                   className={cn(
                                     "h-1.5 w-1.5 rounded-full",
-                                    bridgeConnected ? "bg-emerald-500" : "bg-amber-500",
+                                    chetStatusKind === "connected"
+                                      ? "bg-emerald-500"
+                                      : "bg-amber-500",
                                   )}
                                 />
-                                {bridgeConnected
+                                {chetStatusKind === "connected"
                                   ? t("imBridge.chetStateConnected", "Connected")
-                                  : t("imBridge.chetStateDisconnected", "Disconnected")}
+                                  : chetStatusKind === "paused"
+                                    ? t("imBridge.chetStatePaused", "Paused")
+                                    : t("imBridge.chetStateDisconnected", "Disconnected")}
                               </span>
                               <span aria-hidden="true" className="text-[var(--color-text-muted)]">
                                 ·
@@ -1594,7 +1687,7 @@ export function IMBridgeTab({
                                     data-im-chet-not-you
                                     disabled={isRevoking}
                                     onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
-                                    className="rounded-sm text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                                    className="rounded-sm text-[var(--color-text-secondary)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
                                   >
                                     {t("imBridge.chetNotYou", "Not you?")}
                                   </button>

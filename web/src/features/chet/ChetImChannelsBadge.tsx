@@ -138,9 +138,11 @@ export function ChetImChannelsBadge({
           <span className="text-xs font-semibold text-[var(--color-text-primary)]">
             {t("chet.im.channelsHeading", { defaultValue: "IM Channels" })}
           </span>
-          <span className="text-[11px] tabular-nums text-[var(--color-text-muted)]">
-            {channels.length}
-          </span>
+          {channels.length > 1 ? (
+            <span className="text-[11px] tabular-nums text-[var(--color-text-muted)]">
+              {channels.length}
+            </span>
+          ) : null}
         </div>
         <div className="space-y-2">
           {channels.map((channel) => {
@@ -196,11 +198,14 @@ export function ChetImChannelsBadge({
                   <button
                     type="button"
                     data-chet-im-not-you
+                    title={t("chet.im.notYouHint", {
+                      defaultValue: "Open IM Bridge settings to manage authorization",
+                    })}
                     onClick={() => {
                       setOpen(false);
                       onOpenSettings(channel.group_id);
                     }}
-                    className="rounded-sm text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                    className="rounded-sm text-[var(--color-text-secondary)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
                   >
                     {t("chet.im.notYou", { defaultValue: "Not you?" })}
                   </button>

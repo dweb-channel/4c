@@ -1,7 +1,13 @@
 import { ChetGroupMessageText } from "./ChetGroupMessageText";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDownIcon, MessageSquareQuoteIcon, VoiceWaveformIcon } from "../../components/Icons";
+import {
+  ChevronDownIcon,
+  FileIcon,
+  ImageIcon,
+  MessageSquareQuoteIcon,
+  VoiceWaveformIcon,
+} from "../../components/Icons";
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import type { ChetTextRequest } from "../../services/api/chet";
@@ -15,7 +21,7 @@ import type {
   ChetTimelineItem,
   ChetTranscriptItem,
 } from "./chetTimeline";
-import { chetRefusalText, formatImPlatformLabel } from "./chetText";
+import { chetRefusalText, formatAttachmentSize, formatImPlatformLabel } from "./chetText";
 import type { ChetSendProblem } from "./useChetConversation";
 
 /** What a request entry can do; each acts on that request alone. */
@@ -276,6 +282,11 @@ function ImMessageBlock({ item }: { item: ChetRequestItem }) {
   const sender = input.sender_name.trim() || t("chet.you");
   const initial = Array.from(sender)[0]?.toUpperCase() || "?";
   const platformLabel = formatImPlatformLabel(input.platform, t);
+  const attachments = input.attachments ?? [];
+  const attachmentsFailed = input.attachments_failed ?? 0;
+  const hasText = input.text.trim().length > 0;
+  const showLegacyAttachmentNote =
+    attachments.length === 0 && attachmentsFailed === 0 && input.has_attachments;
   return (
     <div
       data-chet-side={TO_CHET["data-chet-side"]}
@@ -284,18 +295,20 @@ function ImMessageBlock({ item }: { item: ChetRequestItem }) {
       className={`${TO_CHET.className} rounded-md border border-[var(--glass-border-subtle)] px-3 py-2`}
     >
       <Meta>
-        <span
-          aria-hidden="true"
-          className="inline-flex h-4 w-4 flex-none items-center justify-center self-center rounded-full bg-[var(--color-bg-tertiary)] text-[10px] font-semibold text-[var(--color-text-primary)]"
-        >
-          {initial}
-        </span>
-        <span className="max-w-full truncate font-semibold text-[var(--color-text-primary)]">
-          {sender}
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-flex h-4 w-4 flex-none items-center justify-center rounded-full bg-[var(--color-bg-tertiary)] text-[10px] font-semibold text-[var(--color-text-primary)] ring-1 ring-[var(--glass-border-subtle)]"
+          >
+            {initial}
+          </span>
+          <span className="min-w-0 truncate font-semibold text-[var(--color-text-primary)]">
+            {sender}
+          </span>
         </span>
         <span
           data-chet-im-origin-badge
-          className="inline-flex max-w-full items-center gap-1 self-center rounded-full bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--color-text-secondary)]"
+          className="inline-flex max-w-full items-center gap-1 self-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--color-text-secondary)]"
         >
           {t("chet.im.directChannelTitle", {
             platform: platformLabel,
@@ -304,10 +317,75 @@ function ImMessageBlock({ item }: { item: ChetRequestItem }) {
         </span>
         <Time value={item.createdAt} />
       </Meta>
-      <div className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]">
-        {input.text}
-      </div>
-      {input.has_attachments ? (
+      {hasText ? (
+        <div className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]">
+          {input.text}
+        </div>
+      ) : null}
+      {attachments.length > 0 ? (
+        <div
+          data-chet-im-attachments
+          className={classNames("flex flex-wrap gap-1.5", hasText ? "mt-2" : "mt-1.5")}
+        >
+          {attachments.map((attachment, idx) => {
+            const isImage =
+              attachment.kind === "image" ||
+              attachment.mime_type.toLowerCase().startsWith("image/");
+            const displayName =
+              attachment.title.trim() || attachment.path.split("/").pop() || attachment.kind;
+            const sizeLabel = formatAttachmentSize(attachment.bytes);
+            return (
+              <span
+                key={`${attachment.sha256 || attachment.path}-${idx}`}
+                data-chet-im-attachment={attachment.kind}
+                title={displayName}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/70 px-2 py-1 text-[11px] leading-4 text-[var(--color-text-secondary)]"
+              >
+                {isImage ? (
+                  <ImageIcon
+                    size={12}
+                    aria-hidden="true"
+                    className="flex-none text-[var(--color-text-muted)]"
+                  />
+                ) : (
+                  <FileIcon
+                    size={12}
+                    aria-hidden="true"
+                    className="flex-none text-[var(--color-text-muted)]"
+                  />
+                )}
+                <span className="max-w-[14rem] truncate text-[var(--color-text-primary)]">
+                  {displayName}
+                </span>
+                {sizeLabel ? (
+                  <span className="flex-none tabular-nums text-[var(--color-text-muted)]">
+                    {sizeLabel}
+                  </span>
+                ) : null}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+      {attachmentsFailed > 0 ? (
+        <p
+          data-chet-im-attachments-failed={attachmentsFailed}
+          data-status-tone="warning"
+          className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300"
+        >
+          {attachments.length > 0
+            ? t("chet.im.attachmentsPartiallyFailed", {
+                count: attachmentsFailed,
+                defaultValue:
+                  "{{count}} more attachment(s) failed to download and did not reach Chet",
+              })
+            : t("chet.im.attachmentsFailed", {
+                count: attachmentsFailed,
+                defaultValue: "{{count}} attachment(s) failed to download and did not reach Chet",
+              })}
+        </p>
+      ) : null}
+      {showLegacyAttachmentNote ? (
         <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
           {t("chet.groupMessageAttachments")}
         </p>
@@ -322,13 +400,25 @@ function ImReplyLine({ item }: { item: ChetRequestItem }) {
   if (!item.im?.delivery) return null;
   const { delivery, input } = item.im;
   const platformLabel = formatImPlatformLabel(input.platform, t);
+  if (delivery.status === "covered") {
+    return (
+      <p data-chet-im-delivery="covered" className="text-xs text-[var(--color-text-muted)]">
+        {t("chet.im.deliveryCovered", { defaultValue: "Covered by the stop reply" })}
+      </p>
+    );
+  }
   if (delivery.status === "sent") {
     return (
       <p data-chet-im-delivery="sent" className="text-xs text-[var(--color-text-muted)]">
-        {t("chet.im.repliedInIm", {
-          platform: platformLabel,
-          defaultValue: "Replied in {{platform}}",
-        })}
+        {item.state === "cancelled"
+          ? t("chet.im.stoppedNotifiedInIm", {
+              platform: platformLabel,
+              defaultValue: "Stopped notice sent to {{platform}}",
+            })
+          : t("chet.im.repliedInIm", {
+              platform: platformLabel,
+              defaultValue: "Replied in {{platform}}",
+            })}
       </p>
     );
   }
@@ -384,7 +474,10 @@ function VoiceDelegationNote({ item }: { item: ChetRequestItem }) {
 function StateLine({ item, actions }: { item: ChetRequestItem; actions: ChetRequestActions }) {
   const { t } = useTranslation("modals");
   const state = item.state;
-  const dot = STATE_DOT[state];
+  const dot: DotState =
+    state === "not_started" && item.notStartedReason === "cancelled"
+      ? "inactive"
+      : STATE_DOT[state];
   const problem = actions.problems.get(item.id);
   const label =
     state === "not_started"
@@ -399,11 +492,16 @@ function StateLine({ item, actions }: { item: ChetRequestItem; actions: ChetRequ
                   ? "chet.state.notStartedSourceUnavailable"
                   : "chet.state.notStarted",
         )
-      : state === "unconfirmed" && item.source === "voice"
-        ? t("chet.state.voicePending")
-        : state === "completed" && item.outcomeShownLater
-          ? t("chet.state.completedLater")
-          : t(`chet.state.${state}`);
+      : state === "working" && item.source === "im" && item.im
+        ? t("chet.im.workingStreaming", {
+            platform: formatImPlatformLabel(item.im.input.platform, t),
+            defaultValue: "Working and streaming to {{platform}}…",
+          })
+        : state === "unconfirmed" && item.source === "voice"
+          ? t("chet.state.voicePending")
+          : state === "completed" && item.outcomeShownLater
+            ? t("chet.state.completedLater")
+            : t(`chet.state.${state}`);
   return (
     <div className="space-y-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-muted)]">

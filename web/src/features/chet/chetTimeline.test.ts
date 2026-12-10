@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ChetRecord, ChetStatus } from "../../services/api/chet";
+import { isChetRecord, type ChetRecord, type ChetStatus } from "../../services/api/chet";
+import { formatAttachmentSize, truncateChatId } from "./chetText";
 import {
   buildChetTimeline,
   missingRequestIds,
@@ -341,5 +342,75 @@ describe("buildChetTimeline", () => {
     ) as ChetRequestItem[];
     expect(sentAndFailed[0].im?.delivery).toEqual({ status: "sent", error: "" });
     expect(sentAndFailed[1].im?.delivery).toEqual({ status: "failed", error: "token expired" });
+  });
+
+  it("accepts v2 IM attachments, attachments_failed, and covered delivery records", () => {
+    const inputRecord: ChetRecord = {
+      id: "im-att",
+      created_at: at(1),
+      kind: "im_input",
+      input: {
+        platform: "dingtalk",
+        robot_code: "bot",
+        chat_id: "cid-1",
+        message_id: "m-att",
+        sender_id: "u1",
+        sender_name: "Alice",
+        group_id: "g1",
+        text: "",
+        has_attachments: true,
+        attachments: [
+          {
+            kind: "image",
+            path: "blobs/a.png",
+            title: "screenshot.png",
+            mime_type: "image/png",
+            bytes: 2048,
+            sha256: "abc123",
+          },
+        ],
+        attachments_failed: 1,
+      },
+    };
+    const coveredRecord: ChetRecord = {
+      id: "del-cov",
+      created_at: at(2),
+      kind: "im_delivery",
+      input_id: "im-att",
+      status: "covered",
+      error: "",
+    };
+
+    expect(isChetRecord(inputRecord)).toBe(true);
+    expect(isChetRecord(coveredRecord)).toBe(true);
+
+    const items = buildChetTimeline(
+      [
+        inputRecord,
+        {
+          id: "ns-1",
+          created_at: at(2),
+          kind: "not_started",
+          input_id: "im-att",
+          reason: "cancelled",
+        },
+        coveredRecord,
+      ],
+      view(),
+    ) as ChetRequestItem[];
+
+    expect(items[0].state).toBe("not_started");
+    expect(items[0].notStartedReason).toBe("cancelled");
+    expect(items[0].im?.input.attachments).toHaveLength(1);
+    expect(items[0].im?.input.attachments_failed).toBe(1);
+    expect(items[0].im?.delivery).toEqual({ status: "covered", error: "" });
+  });
+
+  it("formats attachment sizes and truncates long chat IDs cleanly", () => {
+    expect(formatAttachmentSize(512)).toBe("512 B");
+    expect(formatAttachmentSize(2048)).toBe("2.0 KB");
+    expect(formatAttachmentSize(2 * 1024 * 1024)).toBe("2.0 MB");
+    expect(truncateChatId("short-id")).toBe("short-id");
+    expect(truncateChatId("cid8i7kzzIBUt9VT9PW0zttxb3EE/yZllJHbgaRNXspcJQ=")).toBe("cid8i7…pcJQ=");
   });
 });
