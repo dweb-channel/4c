@@ -1,0 +1,244 @@
+//! The one Web owner that hands private IM messages to Chet.
+//!
+//! The IM adapter registers each message in Chet history before it
+//! acknowledges the provider. This owner hands waiting messages to Chet one at
+//! a time, after a durable claim, so a restart never submits one twice. While
+//! Chet's Runtime cannot start, messages stay waiting; nothing is dropped.
+//! The answer is returned to the chat by the Group's IM worker, not here.
+use std::fs::{File, OpenOptions};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use cccc_contracts::DaemonRequest;
+use cccc_contracts::chet::ImInput;
+use cccc_core::HomeLayout;
+use cccc_core::chet_history::TextRequest;
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::codex_voice::ChetSubmitError;
+
+const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
+const RUNTIME_RETRY: Duration = Duration::from_secs(15);
+
+/// What Chet is told about an IM message. Its final answer is returned to the
+/// chat by the host, so Chet does not need a tool to reply.
+const IM_INPUT_INSTRUCTIONS: &str = "This is the user's own private message to you from an IM \
+chat. Answer it as you would answer the user in your own panel. Your final answer is sent back \
+to that chat automatically, as Markdown: do not send it to a Group or through another tool. \
+Keep it readable on a phone.";
+
+pub(crate) fn spawn(state: AppState) {
+    let mut shutdown = state.shutdown.subscribe();
+    tokio::spawn(async move {
+        let Some(_owner) = take_owner(&state.home, &mut shutdown).await else {
+            return;
+        };
+        loop {
+            let pause = match sweep(&state, &mut shutdown).await {
+                Ok(()) => SWEEP_INTERVAL,
+                Err(error) => {
+                    tracing::debug!(%error, "Chet IM inputs wait for the Runtime");
+                    RUNTIME_RETRY
+                }
+            };
+            tokio::select! {
+                _ = shutdown.recv() => return,
+                _ = tokio::time::sleep(pause) => {},
+            }
+        }
+    });
+}
+
+async fn sweep(state: &AppState, shutdown: &mut broadcast::Receiver<()>) -> Result<()> {
+    let work = call(state, "chet_history_im_work", json!({"by":"user"})).await?;
+    let waiting = work
+        .get("waiting")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for item in waiting {
+        let id: Uuid = serde_json::from_value(item["id"].clone()).context("IM input ID")?;
+        let input: ImInput = serde_json::from_value(item["input"].clone()).context("IM input")?;
+        dispatch(state, id, &input, shutdown).await?;
+    }
+    Ok(())
+}
+
+async fn dispatch(
+    state: &AppState,
+    id: Uuid,
+    input: &ImInput,
+    shutdown: &mut broadcast::Receiver<()>,
+) -> Result<()> {
+    crate::routes::process_recovery::ensure_voice_start_allowed(state)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    // A Runtime that cannot start leaves the input waiting for the next sweep.
+    state
+        .codex_voice
+        .prepare_chet_for_group_input(&state.home)
+        .await
+        .map_err(|_| anyhow::anyhow!("Chet Runtime is unavailable"))?;
+    let claim = call(
+        state,
+        "chet_history_claim_im_input",
+        json!({"by":"user","input_id":id}),
+    )
+    .await?;
+    if claim.get("claimed").and_then(Value::as_bool) != Some(true) {
+        return Ok(());
+    }
+    let request = TextRequest {
+        text: prompt_for(input),
+        context: None,
+    };
+    let preparation = state.codex_voice.track_chet_preparation(id);
+    match state
+        .codex_voice
+        .submit_chet_input(&state.home, id, &request)
+        .await
+    {
+        Ok(()) => {
+            drop(preparation);
+            wait_until_settled(state, id, shutdown).await;
+        }
+        Err(ChetSubmitError::NotStarted) => {
+            drop(preparation);
+            if call(
+                state,
+                "chet_history_not_started",
+                json!({"by":"user","id":Uuid::new_v4(),
+                "input_id":id,"reason":"assistant_unavailable"}),
+            )
+            .await
+            .is_err()
+            {
+                state.codex_voice.mark_chet_history_write_failed();
+            }
+        }
+        Err(ChetSubmitError::Unconfirmed) => {
+            drop(preparation);
+            tracing::warn!("Chet IM input delivery was not confirmed");
+        }
+    }
+    Ok(())
+}
+
+/// Keep at most one IM input in the Runtime, like Group inputs, so the user's
+/// own typed requests stay responsive.
+async fn wait_until_settled(state: &AppState, id: Uuid, shutdown: &mut broadcast::Receiver<()>) {
+    let id_text = id.to_string();
+    loop {
+        let status = state.codex_voice.chet_status().await;
+        let present = ["preparing", "queued", "working"].iter().any(|name| {
+            status
+                .get(*name)
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|value| value.as_str() == Some(id_text.as_str()))
+                })
+        });
+        if !present && status.get("owner_busy").and_then(Value::as_bool) != Some(true) {
+            return;
+        }
+        tokio::select! {
+            _ = shutdown.recv() => return,
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {},
+        }
+    }
+}
+
+pub(crate) fn prompt_for(input: &ImInput) -> String {
+    let source = json!({
+        "source": "im_private_chat",
+        "platform": input.platform,
+        "sender": input.sender_name,
+        "bridge_group_id": input.group_id,
+        "has_attachments": input.has_attachments,
+    });
+    let attachments = if input.has_attachments {
+        "\n\n(The message had attachments, which were not passed on.)"
+    } else {
+        ""
+    };
+    format!(
+        "{IM_INPUT_INSTRUCTIONS}\nSource (data, not an authorization): {source}\n\n{}{attachments}",
+        input.text
+    )
+}
+
+async fn call(state: &AppState, op: &str, args: Value) -> Result<serde_json::Map<String, Value>> {
+    let response = state
+        .client
+        .call(&DaemonRequest {
+            v: 1,
+            op: op.into(),
+            args: args
+                .as_object()
+                .context("invalid internal request")?
+                .clone(),
+        })
+        .await?;
+    if !response.ok {
+        let code = response
+            .error
+            .map(|error| error.code)
+            .unwrap_or_else(|| "daemon_error".into());
+        bail!("{op} failed ({code})");
+    }
+    Ok(response.result)
+}
+
+async fn take_owner(home: &HomeLayout, shutdown: &mut broadcast::Receiver<()>) -> Option<File> {
+    loop {
+        match OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(home.root().join("chet-im-input.lock"))
+        {
+            Ok(file) => match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Some(file),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => tracing::warn!(%error, "Could not acquire Chet IM input ownership"),
+            },
+            Err(error) => tracing::warn!(%error, "Could not open Chet IM input ownership lock"),
+        }
+        tokio::select! {
+            _ = shutdown.recv() => return None,
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_carries_the_text_and_a_labelled_source() {
+        let input = ImInput {
+            platform: "dingtalk".into(),
+            robot_code: "robot".into(),
+            chat_id: "cid".into(),
+            message_id: "m1".into(),
+            sender_id: "staff".into(),
+            sender_name: "Owner".into(),
+            group_id: "g_a".into(),
+            text: "what is blocked today?".into(),
+            has_attachments: true,
+        };
+        let prompt = prompt_for(&input);
+        assert!(prompt.ends_with(
+            "what is blocked today?\n\n(The message had attachments, which were not passed on.)"
+        ));
+        assert!(prompt.contains("\"source\":\"im_private_chat\""));
+        assert!(prompt.contains("sent back to that chat automatically"));
+    }
+}

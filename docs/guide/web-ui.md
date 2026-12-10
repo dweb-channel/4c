@@ -806,6 +806,26 @@ included, and a handoff Chet sends after the call has ended is not read aloud, a
 member's reply to it can still be taken up by Chet when the CCCC Web service and Chet's Runtime
 are available.
 
+#### Private IM chats
+
+A DingTalk private chat with a Group's bot can be given to Chet instead of the Group. After the
+chat is authorized (`/subscribe`, then approval), open **Settings → IM Bridge → Authorized chats**
+and switch its route from the Group to **Chet**. Only private chats offer this, and only after the
+bot has seen a message in the chat, because the person in it becomes the chat's owner. Group chats
+always stay with their Group.
+
+The owner's messages in that chat then go to Chet, and Chet's answer comes back to the same chat as
+Markdown. Messages from anyone else are not given to Chet; they get a short notice at most once an
+hour. `/send @actor <message>` in the chat still sends to the Group. While Chet's Runtime cannot
+start, messages wait and are handled when it can. Every ending is reported in the chat, including a
+failure, a cancellation or an answer without text. Attachments are not passed on to Chet in this
+version.
+
+These messages appear in Chet's conversation with their sender and the IM platform, and with
+whether the answer was delivered. They share Chet's usual session, so Chet can see your other
+conversation with it. When any chat is routed to Chet, Chet's title bar shows the bridge's
+connection state.
+
 #### Unattended mode
 
 The **Unattended** switch in Chet's title bar is for times you are away. It applies to every Group on

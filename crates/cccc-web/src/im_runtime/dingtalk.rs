@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
-const PLATFORM: &str = "dingtalk";
+pub(super) const PLATFORM: &str = "dingtalk";
 
 pub(super) async fn start(
     home: HomeLayout,
@@ -44,7 +44,7 @@ pub(super) async fn start(
     let inbound_media = Arc::new(DingTalkStreamClient::builder(credential.clone()).build());
     let reactions = DingTalkReactions::new(Arc::clone(&inbound_media), robot_code.clone());
     let handler = Handler {
-        daemon,
+        daemon: daemon.clone(),
         home: home.clone(),
         group_id: group_id.to_owned(),
         sessions: Arc::clone(&sessions),
@@ -68,6 +68,17 @@ pub(super) async fn start(
         }
     });
     let reaction_cleanup = reactions.cleanup_task();
+    let chet_replies = spawn_chet_replies(
+        daemon.clone(),
+        group_id.to_owned(),
+        robot_code.clone(),
+        DingTalkOutboundSender::new(
+            home.clone(),
+            group_id,
+            Arc::clone(&inbound_media),
+            robot_code.clone(),
+        ),
+    );
     let outbound = spawn_outbound_matching(
         home.clone(),
         group_id.to_owned(),
@@ -89,7 +100,7 @@ pub(super) async fn start(
             send_outbound(&sender, authorized, event).await;
         },
     );
-    Ok(vec![connection, outbound, reaction_cleanup])
+    Ok(vec![connection, outbound, reaction_cleanup, chet_replies])
 }
 
 #[derive(Clone)]
@@ -136,12 +147,14 @@ impl CallbackHandler for Handler {
                 .clone()
                 .or_else(|| message.sender_id.clone())
                 .unwrap_or_default();
+            let user_name = message.sender_nick.clone().unwrap_or_default();
             let session = SessionWebhook {
                 url,
                 expires_at,
                 robot_code,
                 conversation_type,
                 user_id,
+                user_name,
             };
             if let Err(error) = save_session(&self.home, &self.group_id, &chat_id, &session) {
                 tracing::warn!(%error, %chat_id, "failed to persist DingTalk session webhook");
@@ -161,6 +174,39 @@ impl CallbackHandler for Handler {
                         (AckMessage::STATUS_SYSTEM_EXCEPTION, error)
                     }
                 };
+            }
+        }
+        if !is_group_send_command(&text) {
+            let sender_id = message
+                .sender_staff_id
+                .clone()
+                .or_else(|| message.sender_id.clone())
+                .unwrap_or_default();
+            let (route, owner) =
+                super::chet_route::chat_route(&self.home, &self.group_id, &chat_id);
+            let decision = super::chet_route::inbound_route(&super::chet_route::RouteContext {
+                chat_type: super::chet_route::chat_type_from_dingtalk(
+                    message.conversation_type.as_deref().unwrap_or_default(),
+                ),
+                route,
+                owner_user_id: &owner,
+                sender_id: &sender_id,
+            });
+            match decision {
+                super::chet_route::InboundRoute::Group => {}
+                super::chet_route::InboundRoute::NotOwner => {
+                    if super::chet_route::should_notify_not_owner(&self.group_id, &sender_id) {
+                        let _ = self
+                            .send_command_reply(&chat_id, super::chet_route::NOT_OWNER_NOTICE)
+                            .await;
+                    }
+                    return (AckMessage::STATUS_OK, "not the Chet channel owner".into());
+                }
+                super::chet_route::InboundRoute::Chet => {
+                    return self
+                        .forward_to_chet(&message, &chat_id, &text, &sender_id)
+                        .await;
+                }
             }
         }
         let message_id = message.message_id.clone().unwrap_or_default();
@@ -207,7 +253,150 @@ impl CallbackHandler for Handler {
     }
 }
 
+/// Return Chet's answers to the private chats this bridge received them from.
+/// Each input's delivery is recorded once; one answer to several messages of
+/// the same chat is sent there once.
+fn spawn_chet_replies(
+    daemon: DaemonClient,
+    group_id: String,
+    robot_code: String,
+    sender: DingTalkOutboundSender,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let work =
+                match daemon_call(&daemon, "chet_history_im_work", json!({"by":"user"})).await {
+                    Ok(work) => work,
+                    Err(error) => {
+                        tracing::debug!(%error, "Chet IM work is unavailable");
+                        continue;
+                    }
+                };
+            let mut sent: HashMap<(String, String), bool> = HashMap::new();
+            for item in work["undelivered"].as_array().into_iter().flatten() {
+                let Ok(input) =
+                    serde_json::from_value::<cccc_contracts::chet::ImInput>(item["input"].clone())
+                else {
+                    continue;
+                };
+                if input.platform != PLATFORM
+                    || input.group_id != group_id
+                    || input.robot_code != robot_code
+                {
+                    continue;
+                }
+                let outcome = &item["outcome"];
+                let answer_key = (
+                    outcome["result_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| item["id"].as_str().unwrap_or_default().to_owned()),
+                    input.chat_id.clone(),
+                );
+                let delivered = match sent.get(&answer_key) {
+                    Some(delivered) => *delivered,
+                    None => {
+                        let target = super::dingtalk_outbound::chet_reply_target(&input);
+                        let text = super::chet_route::reply_text(outcome);
+                        let delivered = sender
+                            .send_text(std::slice::from_ref(&target), &text)
+                            .await
+                            .contains(&input.chat_id);
+                        sent.insert(answer_key, delivered);
+                        delivered
+                    }
+                };
+                let status = if delivered { "sent" } else { "failed" };
+                let error = if delivered {
+                    ""
+                } else {
+                    "DingTalk did not accept the message"
+                };
+                if let Err(error) = daemon_call(
+                    &daemon,
+                    "chet_history_im_delivery",
+                    json!({"by":"user","input_id":item["id"],"status":status,"error":error}),
+                )
+                .await
+                {
+                    tracing::warn!(%error, "Could not record a Chet IM delivery");
+                }
+            }
+        }
+    })
+}
+
+async fn daemon_call(daemon: &DaemonClient, op: &str, args: Value) -> Result<Value, String> {
+    let response = daemon
+        .call(&cccc_contracts::DaemonRequest {
+            v: 1,
+            op: op.into(),
+            args: args.as_object().cloned().unwrap_or_default(),
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.ok {
+        return Err(response
+            .error
+            .map(|error| error.code)
+            .unwrap_or_else(|| "daemon_error".into()));
+    }
+    Ok(Value::Object(response.result))
+}
+
+/// `/send` in a Chet-routed private chat still reaches the Group.
+fn is_group_send_command(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    first.eq_ignore_ascii_case("/send") || first.to_ascii_lowercase().starts_with("/send@")
+}
+
 impl Handler {
+    /// Record the message in Chet history before acknowledging DingTalk, so a
+    /// failed write is redelivered rather than lost. The Web's Chet IM owner
+    /// hands it to Chet; this Group's worker returns the answer.
+    async fn forward_to_chet(
+        &self,
+        message: &ChatbotMessage,
+        chat_id: &str,
+        text: &str,
+        sender_id: &str,
+    ) -> (u16, String) {
+        let input = cccc_contracts::chet::ImInput {
+            platform: PLATFORM.into(),
+            robot_code: message.robot_code.clone().unwrap_or_default(),
+            chat_id: chat_id.to_owned(),
+            message_id: message.message_id.clone().unwrap_or_default(),
+            sender_id: sender_id.to_owned(),
+            sender_name: message.sender_nick.clone().unwrap_or_default(),
+            group_id: self.group_id.clone(),
+            text: text.to_owned(),
+            has_attachments: has_attachments(message),
+        };
+        let request = cccc_contracts::DaemonRequest {
+            v: 1,
+            op: "chet_history_im_input".into(),
+            args: serde_json::json!({"by":"user","input":input})
+                .as_object()
+                .expect("fixed object")
+                .clone(),
+        };
+        match self.daemon.call(&request).await {
+            Ok(response) if response.ok => (AckMessage::STATUS_OK, "OK".into()),
+            Ok(response) => {
+                let code = response.error.map(|error| error.code).unwrap_or_default();
+                tracing::warn!(%code, %chat_id, "Chet refused a private DingTalk message");
+                if code == "invalid_args" {
+                    // Retrying cannot help a message Chet history will never accept.
+                    (AckMessage::STATUS_OK, "not accepted by Chet".into())
+                } else {
+                    (AckMessage::STATUS_SYSTEM_EXCEPTION, code)
+                }
+            }
+            Err(error) => (AckMessage::STATUS_SYSTEM_EXCEPTION, error.to_string()),
+        }
+    }
+
     async fn send_command_reply(&self, chat_id: &str, body: &str) -> Result<(), String> {
         let now = chrono::Utc::now().timestamp();
         let url = self
@@ -233,6 +422,7 @@ struct SessionWebhook {
     robot_code: String,
     conversation_type: String,
     user_id: String,
+    user_name: String,
 }
 
 struct OutboundSender {
@@ -399,6 +589,30 @@ fn pending_text_targets(
         .collect()
 }
 
+/// What the last message of each chat told about it: its conversation type,
+/// and for a private chat the one person in it.
+pub(super) struct ChatMeta {
+    pub(super) conversation_type: String,
+    pub(super) user_id: String,
+    pub(super) user_name: String,
+}
+
+pub(super) fn chat_meta(home: &HomeLayout, group_id: &str) -> HashMap<String, ChatMeta> {
+    load_sessions(home, group_id)
+        .into_iter()
+        .map(|(chat_id, session)| {
+            (
+                chat_id,
+                ChatMeta {
+                    conversation_type: session.conversation_type,
+                    user_id: session.user_id,
+                    user_name: session.user_name,
+                },
+            )
+        })
+        .collect()
+}
+
 fn load_sessions(home: &HomeLayout, group_id: &str) -> HashMap<String, SessionWebhook> {
     let path = home
         .groups_dir()
@@ -449,6 +663,11 @@ fn load_sessions(home: &HomeLayout, group_id: &str) -> HashMap<String, SessionWe
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned(),
+                    user_name: entry
+                        .get("user_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
                 },
             ))
         })
@@ -484,6 +703,9 @@ fn save_session(
     }
     if !session.user_id.is_empty() {
         entry["user_id"] = json!(session.user_id);
+    }
+    if !session.user_name.is_empty() {
+        entry["user_name"] = json!(session.user_name);
     }
     value["conversations"][chat_id] = entry;
     cccc_core::fs::write_json(&path, &value).map_err(|error| error.to_string())
@@ -551,6 +773,7 @@ mod tests {
             robot_code: "callback-robot".into(),
             conversation_type: "1".into(),
             user_id: "staff-1".into(),
+            user_name: "Staff One".into(),
         };
         save_session(&home, &group.group_id, "chat-1", &session).expect("save");
         let sessions = load_sessions(&home, &group.group_id);
@@ -558,6 +781,7 @@ mod tests {
         assert_eq!(sessions["chat-1"].robot_code, "callback-robot");
         assert_eq!(sessions["chat-1"].conversation_type, "1");
         assert_eq!(sessions["chat-1"].user_id, "staff-1");
+        assert_eq!(sessions["chat-1"].user_name, "Staff One");
     }
 
     #[test]
@@ -573,6 +797,7 @@ mod tests {
                     robot_code: "allowed-robot".into(),
                     conversation_type: "2".into(),
                     user_id: String::new(),
+                    user_name: String::new(),
                 },
             ),
             (
@@ -583,6 +808,7 @@ mod tests {
                     robot_code: "unauthorized-robot".into(),
                     conversation_type: "2".into(),
                     user_id: String::new(),
+                    user_name: String::new(),
                 },
             ),
             (
@@ -593,6 +819,7 @@ mod tests {
                     robot_code: "expired-robot".into(),
                     conversation_type: "2".into(),
                     user_id: String::new(),
+                    user_name: String::new(),
                 },
             ),
         ]));

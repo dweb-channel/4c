@@ -7,6 +7,8 @@ use axum::{Json, Router};
 use serde_json::json;
 use tokio::sync::mpsc;
 
+#[path = "dingtalk_chet_reply_tests.rs"]
+mod chet_reply;
 #[path = "dingtalk_outbound_webp_tests.rs"]
 mod webp;
 

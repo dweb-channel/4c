@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
 mod bridge_log;
+mod chet_route;
 mod commands;
 mod dingtalk;
 mod dingtalk_inbound;
@@ -54,6 +55,7 @@ mod weixin_login;
 mod weixin_outbound;
 mod worker;
 
+pub(crate) use chet_route::{ChatRoute, RouteChangeError, enrich_authorized, set_route};
 use commands::*;
 use outbound_message::outbound_text;
 pub(crate) use state::set_chat_verbose;

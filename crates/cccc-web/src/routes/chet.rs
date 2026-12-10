@@ -5,7 +5,7 @@ use axum::{
 };
 use cccc_core::chet_history::TextRequest;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
@@ -96,7 +96,13 @@ async fn update_unattended(
 
 async fn status(State(state): State<AppState>) -> ApiResult {
     require_interactive_web(&state)?;
-    Ok(success(state.codex_voice.chet_status().await))
+    let mut status = state.codex_voice.chet_status().await;
+    let worker = state.clone();
+    let channels = tokio::task::spawn_blocking(move || super::im::chet_im_channels(&worker))
+        .await
+        .unwrap_or_default();
+    status["im_channels"] = Value::Array(channels);
+    Ok(success(status))
 }
 
 async fn submit(State(state): State<AppState>, Json(input): Json<SubmitInput>) -> ApiResult {

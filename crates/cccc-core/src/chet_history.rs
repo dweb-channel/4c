@@ -1894,15 +1894,23 @@ mod tests {
     #[test]
     fn im_input_is_registered_once_per_robot_delivery_even_across_groups() {
         let (_temp, store) = fixture();
-        let (id, first) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        let (id, first) = store
+            .register_im_input(im_input("m1", "g_a"))
+            .expect("history fixture");
         assert_eq!(first, Registration::Inserted);
         // A provider redelivery and the same robot bound in another Group.
         assert_eq!(
-            store.register_im_input(im_input("m1", "g_a")).unwrap().0,
+            store
+                .register_im_input(im_input("m1", "g_a"))
+                .expect("history fixture")
+                .0,
             id
         );
         assert_eq!(
-            store.register_im_input(im_input("m1", "g_b")).unwrap().0,
+            store
+                .register_im_input(im_input("m1", "g_b"))
+                .expect("history fixture")
+                .0,
             id
         );
         let mut changed = im_input("m1", "g_a");
@@ -1911,7 +1919,7 @@ mod tests {
             store.register_im_input(changed),
             Err(Error::IdConflict)
         ));
-        let work = store.im_work().unwrap();
+        let work = store.im_work().expect("history fixture");
         assert_eq!(work.waiting.len(), 1);
         assert_eq!(work.waiting[0].1.group_id, "g_a");
     }
@@ -1919,20 +1927,28 @@ mod tests {
     #[test]
     fn im_input_waits_until_claimed_then_awaits_one_delivery() {
         let (_temp, store) = fixture();
-        let (id, _) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        let (id, _) = store
+            .register_im_input(im_input("m1", "g_a"))
+            .expect("history fixture");
         assert!(matches!(
             store.record_im_delivery(id, ImDeliveryStatus::Sent, String::new()),
             Err(Error::Invalid(_))
         ));
-        assert_eq!(store.claim_im_input(id).unwrap(), Registration::Inserted);
-        assert_ne!(store.claim_im_input(id).unwrap(), Registration::Inserted);
-        let work = store.im_work().unwrap();
+        assert_eq!(
+            store.claim_im_input(id).expect("history fixture"),
+            Registration::Inserted
+        );
+        assert_ne!(
+            store.claim_im_input(id).expect("history fixture"),
+            Registration::Inserted
+        );
+        let work = store.im_work().expect("history fixture");
         assert!(work.waiting.is_empty() && work.undelivered.is_empty());
 
         store
             .record_result(Uuid::new_v4(), vec![id], im_outcome("answer"))
-            .unwrap();
-        let work = store.im_work().unwrap();
+            .expect("history fixture");
+        let work = store.im_work().expect("history fixture");
         assert_eq!(work.undelivered.len(), 1);
         assert!(matches!(
             &work.undelivered[0].2,
@@ -1942,17 +1958,20 @@ mod tests {
         assert_eq!(
             store
                 .record_im_delivery(id, ImDeliveryStatus::Sent, String::new())
-                .unwrap(),
+                .expect("history fixture"),
             Registration::Inserted
         );
         assert_ne!(
             store
                 .record_im_delivery(id, ImDeliveryStatus::Failed, "late".into())
-                .unwrap(),
+                .expect("history fixture"),
             Registration::Inserted
         );
-        assert_eq!(store.im_work().unwrap(), ImWork::default());
-        let related = store.find_input(id).unwrap().unwrap();
+        assert_eq!(store.im_work().expect("history fixture"), ImWork::default());
+        let related = store
+            .find_input(id)
+            .expect("history fixture")
+            .expect("history fixture");
         assert!(
             related
                 .iter()
@@ -1963,11 +1982,13 @@ mod tests {
     #[test]
     fn cancelled_im_input_is_delivered_as_not_started() {
         let (_temp, store) = fixture();
-        let (id, _) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        let (id, _) = store
+            .register_im_input(im_input("m1", "g_a"))
+            .expect("history fixture");
         store
             .record_not_started(Uuid::new_v4(), id, StartFailure::Cancelled)
-            .unwrap();
-        let work = store.im_work().unwrap();
+            .expect("history fixture");
+        let work = store.im_work().expect("history fixture");
         assert!(work.waiting.is_empty());
         assert_eq!(
             work.undelivered[0].2,

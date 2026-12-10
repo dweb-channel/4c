@@ -35,6 +35,17 @@ pub(super) struct DingTalkTarget {
     pub(super) user_id: String,
 }
 
+/// A Chet answer goes back to the private chat its question came from, by
+/// the robot that received it, and to no other chat.
+pub(super) fn chet_reply_target(input: &cccc_contracts::chet::ImInput) -> DingTalkTarget {
+    DingTalkTarget {
+        chat_id: input.chat_id.clone(),
+        robot_code: input.robot_code.clone(),
+        conversation_type: "1".into(),
+        user_id: input.sender_id.clone(),
+    }
+}
+
 impl DingTalkOutboundSender {
     pub(super) fn new(
         home: HomeLayout,

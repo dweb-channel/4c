@@ -3,6 +3,7 @@ mod api;
 mod auth;
 mod browser_surface;
 mod chet_group_input;
+mod chet_im_input;
 mod codex_voice;
 #[cfg(test)]
 mod connect_browser_fixture;
@@ -760,6 +761,7 @@ where
     }
     if !web_mode.is_read_only() {
         chet_group_input::spawn(app_state.clone());
+        chet_im_input::spawn(app_state.clone());
     }
     routes::spawn_dots_events(app_state);
     if let Some(checker) = &update_checker {

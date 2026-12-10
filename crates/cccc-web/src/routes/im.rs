@@ -52,6 +52,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/im/revoke", post(revoke))
         .route("/api/im/verbose", post(verbose))
         .route("/api/im/pause", post(pause))
+        .route("/api/im/route", post(route))
         .route("/api/im/chat-management", post(chat_management))
 }
 
@@ -411,6 +412,7 @@ async fn authorized(
         &array_field(&value, "subscribers"),
     );
     super::im_authorization::retain_active(&mut authorized);
+    crate::im_runtime::enrich_authorized(&state.home, &query.group_id, &mut authorized);
     Ok(success(json!({"authorized":authorized})))
 }
 
@@ -528,6 +530,51 @@ async fn pause(
     Ok(success(changed))
 }
 
+#[derive(Debug, Deserialize)]
+struct RouteBody {
+    group_id: String,
+    chat_id: String,
+    #[serde(default)]
+    thread_id: String,
+    route: crate::im_runtime::ChatRoute,
+}
+
+/// Switch one private chat between its Group and Chet.
+async fn route(
+    State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    Json(body): Json<RouteBody>,
+) -> ApiResult {
+    ensure_access(&principal, &body.group_id)?;
+    let home = state.home.clone();
+    let changed = update(&state, &body.group_id, |value| {
+        Ok(crate::im_runtime::set_route(
+            &home,
+            &body.group_id,
+            object(value),
+            &body.chat_id,
+            &body.thread_id,
+            body.route,
+        ))
+    })?;
+    match changed {
+        Ok(result) => Ok(success(result)),
+        Err(crate::im_runtime::RouteChangeError::NotFound) => {
+            Err(ApiError::not_found("authorized chat not found"))
+        }
+        Err(crate::im_runtime::RouteChangeError::RequiresDirectChat) => Err(ApiError::bad_code(
+            "route_requires_direct_chat",
+            "only a private chat can be routed to Chet",
+            json!({}),
+        )),
+        Err(crate::im_runtime::RouteChangeError::UnknownOwner) => Err(ApiError::bad_code(
+            "route_owner_unknown",
+            "send a message in the private chat first, so its owner is known",
+            json!({}),
+        )),
+    }
+}
+
 async fn chat_management(
     State(state): State<AppState>,
     Extension(principal): Extension<Principal>,
@@ -549,6 +596,63 @@ async fn chat_management(
         Ok(())
     })?;
     Ok(success(json!({"allow_chat_management":allowed})))
+}
+
+/// Private chats routed to Chet, across this instance's Groups, with the state
+/// of the bridge that carries each one.
+pub(crate) fn chet_im_channels(state: &AppState) -> Vec<Value> {
+    let Ok(store) = GroupStore::new(state.home.clone()) else {
+        return Vec::new();
+    };
+    let mut channels = Vec::new();
+    for group in store.list().unwrap_or_default() {
+        let Ok(mut value) = im_state::load(&store, &group.group_id) else {
+            continue;
+        };
+        let mut authorized = array_field(&value, "authorized");
+        crate::im_runtime::enrich_authorized(&state.home, &group.group_id, &mut authorized);
+        let routed: Vec<_> = authorized
+            .into_iter()
+            .filter(|item| item["route"] == "chet")
+            .collect();
+        if routed.is_empty() {
+            continue;
+        }
+        let _ = reconcile_runtime_state(state, &group.group_id, &mut value);
+        let connection_state = connection_state(&value);
+        for item in routed {
+            channels.push(json!({
+                "platform":item["platform"],
+                "group_id":group.group_id,
+                "group_title":group.title,
+                "chat_id":item["chat_id"],
+                "owner_name":item["owner_name"],
+                "connection_state":connection_state,
+            }));
+        }
+    }
+    channels
+}
+
+fn connection_state(value: &Value) -> &'static str {
+    let running = value["running"].as_bool().unwrap_or(false);
+    let failed_after_ok = match (
+        value["last_api_error_at"].as_str(),
+        value["last_api_ok_at"].as_str(),
+    ) {
+        (Some(error), Some(ok)) => error > ok,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if running && failed_after_ok {
+        "rejected"
+    } else if running {
+        "connected"
+    } else if value["enabled"].as_bool().unwrap_or(false) {
+        "checking"
+    } else {
+        "disconnected"
+    }
 }
 
 fn load(state: &AppState, group_id: &str) -> Result<Value, ApiError> {

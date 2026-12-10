@@ -3,7 +3,7 @@
 use super::operation::{Operation, Policy::ResourceOwned};
 use crate::dispatch::{OpError, OpResult, object};
 use cccc_contracts::DaemonRequest;
-use cccc_contracts::chet::{GroupInput, GroupInputSender};
+use cccc_contracts::chet::{GroupInput, GroupInputSender, ImDeliveryStatus, ImInput};
 use cccc_core::chet_history::{
     self, Outcome, Receipt, Registration, StartFailure, Store, TextRequest, Transcript,
     VoiceDelegation,
@@ -28,6 +28,10 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "chet_history_result" => Operation::new(ResourceOwned, result),
         "chet_history_not_started" => Operation::new(ResourceOwned, not_started),
         "chet_history_transcript" => Operation::new(ResourceOwned, transcript),
+        "chet_history_im_input" => Operation::new(ResourceOwned, im_input),
+        "chet_history_claim_im_input" => Operation::new(ResourceOwned, claim_im_input),
+        "chet_history_im_delivery" => Operation::new(ResourceOwned, im_delivery),
+        "chet_history_im_work" => Operation::new(ResourceOwned, im_work),
         _ => return None,
     })
 }
@@ -531,6 +535,67 @@ fn claim_group_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     object(json!({"registration":registration(status)}))
 }
 
+/// The IM adapter has already checked the chat's route and its owner; this
+/// records the message so it survives until the Runtime takes it.
+fn im_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    let input: ImInput = value(request, "input")?;
+    let (id, status) = Store::new(home.root())
+        .register_im_input(input)
+        .map_err(map_error)?;
+    object(json!({"id":id,"registration":registration(status)}))
+}
+
+fn claim_im_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    let id: Uuid = value(request, "input_id")?;
+    let status = Store::new(home.root())
+        .claim_im_input(id)
+        .map_err(map_error)?;
+    object(json!({"claimed":status == Registration::Inserted}))
+}
+
+fn im_delivery(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    let id: Uuid = value(request, "input_id")?;
+    let status: ImDeliveryStatus = value(request, "status")?;
+    let error = match request.args.get("error") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(error)) => error.clone(),
+        Some(_) => return Err(OpError::invalid("error must be a string")),
+    };
+    let status = Store::new(home.root())
+        .record_im_delivery(id, status, error)
+        .map_err(map_error)?;
+    object(json!({"registration":registration(status)}))
+}
+
+fn im_work(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    let work = Store::new(home.root()).im_work().map_err(map_error)?;
+    let waiting = work
+        .waiting
+        .into_iter()
+        .map(|(id, input)| json!({"id":id,"input":input}))
+        .collect::<Vec<_>>();
+    let undelivered = work
+        .undelivered
+        .into_iter()
+        .map(|(id, input, outcome)| {
+            let outcome = match outcome {
+                chet_history::ImOutcome::Result(result_id, outcome) => {
+                    json!({"kind":"result","result_id":result_id,"outcome":outcome})
+                }
+                chet_history::ImOutcome::NotStarted(reason) => {
+                    json!({"kind":"not_started","reason":reason})
+                }
+            };
+            json!({"id":id,"input":input,"outcome":outcome})
+        })
+        .collect::<Vec<_>>();
+    object(json!({"waiting":waiting,"undelivered":undelivered}))
+}
+
 fn result(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "id")?;
@@ -917,3 +982,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "chet_history_im_tests.rs"]
+mod im_tests;

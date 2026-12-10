@@ -830,6 +830,34 @@ and rejects exhibit access.
   permits that attempt; an existing claim or terminal fact does not. After an
   uncertain claim, the host may reconcile the claim but MUST NOT infer model
   admission or completion from it.
+- `chet_history_im_input`: `{ by, input: ImInput }` records a private IM chat
+  message for Chet. Only an IM adapter submits it, after confirming that the
+  chat is a private chat its Group switched to Chet (§8.16) and that the
+  sender is the chat's recorded owner. No Group ledger holds the message, so
+  the record keeps its text. `(platform, robot_code, message_id)` identifies
+  one provider delivery: a redelivery, or the same robot bound in several
+  Groups, returns the original input UUID with `registration: "existing"` and
+  keeps the first `group_id`; the same identity with a different chat, sender
+  or text returns `chet_history_id_conflict`. The adapter acknowledges the
+  provider only after a confirmed write, so a failed write is redelivered, not
+  lost. While Chet's Runtime cannot start, the input stays waiting; the host
+  records `not_started` only when submission is known not to have occurred.
+- `chet_history_claim_im_input`: `{ by, input_id }` returns `{ claimed }`.
+  `claimed: true` atomically records an `im_dispatch` and is the only result
+  that permits a submission attempt; an existing claim or terminal fact returns
+  `claimed: false`. As for Group inputs, an uncertain claim MUST NOT be
+  followed by a blind resubmission.
+- `chet_history_im_work`: `{ by }` returns `{ waiting, undelivered }`, in
+  history order. `waiting` lists `{ id, input }` not yet claimed or settled.
+  `undelivered` lists `{ id, input, outcome }` with a result or not-started
+  fact and no `im_delivery`; `outcome` is `{ kind: "result", result_id,
+  outcome: Outcome }` or `{ kind: "not_started", reason }`.
+- `chet_history_im_delivery`: `{ by, input_id, status: "sent" | "failed",
+  error? }` records the host's one attempt to return an IM input's outcome to
+  its chat. It requires a result or not-started fact for the input; a later
+  call for the same input returns `registration: "existing"` and adds nothing.
+  The IM adapter of the Group named by the input sends the outcome, once per
+  result and chat, only to the private chat the input came from.
 - `chet_history_list`: `{ by, before?: string, after?: string, limit?: number, resolve_sources?: boolean }`.
   `before` and `after` are mutually exclusive opaque cursors and `limit` is
   1–100. A backward page returns `{ records, before, after }`, where `after`
@@ -867,7 +895,7 @@ and rejects exhibit access.
   input was submitted. A pre-admission failure MUST NOT coexist with a receipt
   or result for the same input. A receipt is not completion; a missing result
   does not establish whether the Runtime acted. These operations require an
-  already recorded text input, Group input, or Voice delegation and do not
+  already recorded text input, Group input, IM input, or Voice delegation and do not
   dispatch or replay it.
 - `chet_history_transcript` appends an observed voice transcript update with
   its call, turn, in-call sequence, role, text, and explicit final/incomplete status.
@@ -890,6 +918,11 @@ type GroupInput = {
   sender: { kind: "user" } | { kind: "actor"; actor_id: string; actor_generation: string };
   reply_to: string | null
 }
+type ImInput = {
+  platform: string; robot_code: string; chat_id: string; message_id: string;
+  sender_id: string; sender_name: string; group_id: string; text: string;
+  has_attachments: boolean
+}
 type ChetHistoryRecord =
   | { kind: "input"; id: string; created_at: string; request: { text: string; context: GroupContext | null } }
   | { kind: "group_input"; id: string; created_at: string; input: GroupInput }
@@ -899,6 +932,9 @@ type ChetHistoryRecord =
   | { kind: "result"; id: string; created_at: string; input_ids: string[]; outcome: Outcome }
   | { kind: "not_started"; id: string; created_at: string; input_id: string; reason: "assistant_unavailable" | "cancelled" | "source_unavailable"; wait_expired?: true }
   | { kind: "transcript"; id: string; created_at: string; transcript: Transcript }
+  | { kind: "im_input"; id: string; created_at: string; input: ImInput }
+  | { kind: "im_dispatch"; id: string; created_at: string; input_id: string }
+  | { kind: "im_delivery"; id: string; created_at: string; input_id: string; status: "sent" | "failed"; error: string }
 type GroupContext = { group_id: string; group_title: string; scope_key: string | null }
 ```
 
@@ -915,6 +951,11 @@ call, each turn and each sequence number may appear in only one transcript
 record. A second record for the same `(call_id, turn_id)` or `(call_id, seq)`
 returns `chet_history_id_conflict`; an identical retry with the original record
 ID remains idempotent.
+
+The `im_input`, `im_dispatch` and `im_delivery` kinds were added after the
+first release of this history. A build that predates them reads a history
+containing them as `chet_history_corrupt`; downgrading after private IM chats
+have reached Chet requires removing those records.
 
 Each append has its own UUID and can be repeated with identical content. A
 conflicting reuse is rejected. A second different receipt for an input returns
@@ -9100,6 +9141,18 @@ canonical commit. An explicit IM unset MUST clear the canonical target files
 and consume those legacy durable fields so a later native load cannot restore
 configuration or delivery authority. Non-durable runtime diagnostics in
 `im_bridge` MAY remain.
+
+An authorized chat record MAY carry `route: "group" | "chet"` (absent means
+`group`), `chat_type: "direct" | "group"`, `owner_user_id` and `owner_name`.
+Only a direct (one-to-one) chat whose one person is known can be switched to
+`chet`; switching records that person as the chat's owner, and a later
+message cannot change it. In a `chet` chat, the owner's plain messages are
+recorded with `chet_history_im_input` instead of being sent to the Group, and
+`/send` still sends to the Group; other senders reach neither. Group chats,
+chats of unknown type and chats never switched keep the Group route. This is
+the only IM path to Chet: an IM message addressed to `@chet` in a Group is
+still refused with `chet_im_unsupported`, and unattended copies still exclude
+IM.
 
 Per-target `relay` is `all`, `mentions`, or `to_user_only`. The IM `/verbose`
 command and Web verbose control MUST update the same relay state and its
