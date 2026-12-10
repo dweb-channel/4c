@@ -4,6 +4,7 @@ mod auth;
 mod browser_surface;
 mod chet_group_input;
 mod chet_im_input;
+mod chet_im_notice;
 mod chet_im_stop;
 mod codex_voice;
 #[cfg(test)]

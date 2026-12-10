@@ -75,7 +75,7 @@ pub(super) async fn start(
         daemon.clone(),
         group_id.to_owned(),
         robot_code.clone(),
-        chet.map(|sessions| sessions.chet_im_stops()),
+        chet,
         DingTalkOutboundSender::new(
             home.clone(),
             group_id,
@@ -298,10 +298,12 @@ fn spawn_chet_replies(
     daemon: DaemonClient,
     group_id: String,
     robot_code: String,
-    stops: Option<Arc<crate::chet_im_stop::ChetImStops>>,
+    chet: Option<crate::codex_voice::CodexVoiceSessions>,
     sender: DingTalkOutboundSender,
 ) -> JoinHandle<()> {
+    let stops = chet.as_ref().map(|sessions| sessions.chet_im_stops());
     tokio::spawn(async move {
+        let mut notices = crate::chet_im_notice::NoticeLimiter::default();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let work =
@@ -312,6 +314,17 @@ fn spawn_chet_replies(
                         continue;
                     }
                 };
+            if let Some(sessions) = &chet {
+                send_not_ready_notices(
+                    sessions,
+                    &mut notices,
+                    &work,
+                    &group_id,
+                    &robot_code,
+                    &sender,
+                )
+                .await;
+            }
             let mut sent: HashMap<(String, String), bool> = HashMap::new();
             for item in work["undelivered"].as_array().into_iter().flatten() {
                 let Ok(input) =
@@ -371,6 +384,55 @@ fn spawn_chet_replies(
             }
         }
     })
+}
+
+/// While Chet cannot start, tell each of this bridge's chats with a waiting
+/// input why, at most once per chat and problem an hour. The notice is not an
+/// IM delivery: the input keeps waiting and is answered once Chet starts.
+async fn send_not_ready_notices(
+    sessions: &crate::codex_voice::CodexVoiceSessions,
+    notices: &mut crate::chet_im_notice::NoticeLimiter,
+    work: &Value,
+    group_id: &str,
+    robot_code: &str,
+    sender: &DingTalkOutboundSender,
+) {
+    let status = sessions.chet_status().await;
+    let Some(code) = crate::chet_im_notice::start_problem_code(&status) else {
+        if !status.get("generation").is_none_or(Value::is_null) {
+            notices.reset();
+        }
+        return;
+    };
+    let mut chats: Vec<cccc_contracts::chet::ImInput> = Vec::new();
+    for item in work["waiting"].as_array().into_iter().flatten() {
+        let Ok(input) =
+            serde_json::from_value::<cccc_contracts::chet::ImInput>(item["input"].clone())
+        else {
+            continue;
+        };
+        if input.platform == PLATFORM
+            && input.group_id == group_id
+            && input.robot_code == robot_code
+            && !chats.iter().any(|chat| chat.chat_id == input.chat_id)
+        {
+            chats.push(input);
+        }
+    }
+    let text = crate::chet_im_notice::notice_text(&code);
+    for input in chats {
+        if !notices.should_send(group_id, &input.chat_id, &code, std::time::Instant::now()) {
+            continue;
+        }
+        let target = super::dingtalk_outbound::chet_reply_target(&input);
+        if !sender
+            .send_text(std::slice::from_ref(&target), &text)
+            .await
+            .contains(&input.chat_id)
+        {
+            tracing::warn!(chat_id = %input.chat_id, "Could not send the Chet not-ready notice");
+        }
+    }
 }
 
 async fn daemon_call(daemon: &DaemonClient, op: &str, args: Value) -> Result<Value, String> {
