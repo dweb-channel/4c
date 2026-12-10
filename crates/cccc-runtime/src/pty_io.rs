@@ -1,4 +1,6 @@
-//! Linux PTY IO must observe hangup even when the slave stops consuming input.
+//! Unix PTY IO must observe hangup even when the slave stops consuming input.
+//! On macOS filedescriptor::poll is implemented with select(), which avoids
+//! poll's unreliable tty readiness there.
 //! Owned descriptors keep poll identities stable, without unsafe raw-FD ownership.
 use filedescriptor::{FileDescriptor, POLLERR, POLLHUP, POLLIN, POLLOUT, poll, pollfd};
 use portable_pty::MasterPty;
@@ -137,7 +139,10 @@ impl crate::pty_input::PtyInput for PtyIo {
     }
 }
 
-#[cfg(test)]
+// An undrained canonical-mode PTY blocks the writer on Linux; macOS discards
+// input past MAX_INPUT instead, so these writes never stall there. macOS
+// cancellation is covered through the daemon's real stop path.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::pty_input::PtyInput;

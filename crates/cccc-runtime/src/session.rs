@@ -209,7 +209,7 @@ impl Session {
         })?;
         after_spawn();
         let pid = child.process_id();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let (reader, writer) = {
             let (reader, writer) = crate::pty_io::open(pair.master.as_ref())?;
             (
@@ -217,7 +217,7 @@ impl Session {
                 Box::new(writer) as Box<dyn crate::pty_input::PtyInput>,
             )
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         let (reader, writer) = (
             pair.master
                 .try_clone_reader()
@@ -226,7 +226,7 @@ impl Session {
                 .take_writer()
                 .map_err(|error| std::io::Error::other(error.to_string()))?,
         );
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         let writer =
             Box::new(crate::pty_input::NativeInput(writer)) as Box<dyn crate::pty_input::PtyInput>;
         let writer = Arc::new(Mutex::new(writer));

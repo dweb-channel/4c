@@ -26,7 +26,7 @@ mod output_reader;
 mod path_form;
 mod process_tree;
 mod pty_input;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod pty_io;
 mod registry;
 pub mod running_image;

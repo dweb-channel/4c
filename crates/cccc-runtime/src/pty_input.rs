@@ -59,9 +59,9 @@ pub(crate) trait PtyInput: Write + Send {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub(crate) struct NativeInput(pub(crate) Box<dyn Write + Send>);
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 impl Write for NativeInput {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         self.0.write(data)
@@ -70,7 +70,7 @@ impl Write for NativeInput {
         self.0.flush()
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 impl PtyInput for NativeInput {}
 
 pub(crate) type SharedPtyWriter = Arc<Mutex<Box<dyn PtyInput>>>;
