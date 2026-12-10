@@ -64,6 +64,27 @@ impl DingTalkCardStreamer {
         }
     }
 
+    /// A streamer against a fake DingTalk OpenAPI, with a fixed token.
+    #[cfg(test)]
+    pub(super) fn for_test(openapi_base: String, robot_code: String) -> Self {
+        struct FixedToken;
+        #[async_trait]
+        impl DingTalkCardToken for FixedToken {
+            async fn access_token(&self) -> Result<String, String> {
+                Ok("test-card-token".into())
+            }
+        }
+        Self {
+            token: Arc::new(FixedToken),
+            http: reqwest::Client::new(),
+            openapi_base,
+            robot_code,
+            active: Mutex::new(HashMap::new()),
+            completed: Mutex::new(HashSet::new()),
+            throttle: STREAM_THROTTLE,
+        }
+    }
+
     pub(super) async fn send(&self, targets: &[DingTalkTarget], event: &Event) {
         let op = event_string(event, "op");
         let stream_id = event_string(event, "stream_id");

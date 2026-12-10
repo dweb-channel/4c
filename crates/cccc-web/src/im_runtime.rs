@@ -58,6 +58,8 @@ mod worker;
 
 pub(crate) use chet_route::{ChatRoute, RouteChangeError, enrich_authorized, set_route};
 use commands::*;
+#[cfg(test)]
+pub(crate) use dingtalk::spawn_chet_replies_for_test;
 use outbound_message::outbound_text;
 pub(crate) use state::set_chat_verbose;
 use state::*;

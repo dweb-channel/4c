@@ -439,6 +439,44 @@ fn spawn_chet_replies(
     })
 }
 
+/// The Group's Chet reply worker against a fake DingTalk OpenAPI, for end to
+/// end tests of cards and text replies.
+#[cfg(test)]
+pub(crate) fn spawn_chet_replies_for_test(
+    daemon: DaemonClient,
+    group_id: &str,
+    robot_code: &str,
+    chet: crate::codex_voice::CodexVoiceSessions,
+    home: HomeLayout,
+    openapi_base: String,
+) -> JoinHandle<()> {
+    struct FixedToken;
+    #[async_trait]
+    impl super::dingtalk_outbound_media::AttachmentMedia for FixedToken {
+        async fn upload(&self, _: &[u8], _: &str, _: &str, _: &str) -> Result<String, String> {
+            Err("Chet replies carry no files".into())
+        }
+
+        async fn access_token(&self) -> Result<String, String> {
+            Ok("test-token".into())
+        }
+    }
+    spawn_chet_replies(
+        daemon,
+        group_id.into(),
+        robot_code.into(),
+        Some(chet),
+        DingTalkOutboundSender::for_test(
+            home,
+            group_id,
+            Arc::new(FixedToken),
+            openapi_base.clone(),
+            robot_code.into(),
+        ),
+        DingTalkCardStreamer::for_test(openapi_base, robot_code.into()),
+    )
+}
+
 type LifecycleEvent = cccc_daemon::experimental_codex_voice::AnalystLifecycleEvent;
 
 /// The next event of the followed Chet. `None` when its stream ended; a
