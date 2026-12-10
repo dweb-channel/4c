@@ -4,6 +4,8 @@ use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use tokio::task::JoinHandle;
 
+#[cfg(test)]
+mod cancel_inputs_tests;
 mod events;
 mod queue;
 pub use queue::GroupWaitDeadline;
@@ -112,6 +114,19 @@ pub enum VoiceDelegationAdmission {
         delegation_id: String,
         position: usize,
     },
+}
+
+/// What a cancel of specific inputs did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct InputCancelReport {
+    /// The current turn, holding only these inputs, was interrupted.
+    pub cancelled_turn: bool,
+    /// Inputs taken out of the host queue before admission.
+    pub withdrawn: Vec<String>,
+    /// The current turn also holds other inputs and was left running.
+    pub shared_turn: bool,
+    /// Inputs handed to the Runtime that cannot be withdrawn one by one.
+    pub not_withdrawable: Vec<String>,
 }
 
 #[derive(Debug)]

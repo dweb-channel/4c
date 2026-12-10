@@ -435,7 +435,7 @@ impl AnalystLifecycle {
 
     pub(crate) async fn cancel_current(&self) -> Result<bool> {
         let wait_for_settlement = !self.session.supports_steer();
-        let mut lifecycle_events = wait_for_settlement.then(|| self.subscribe());
+        let lifecycle_events = wait_for_settlement.then(|| self.subscribe());
         let (turn_id, pending_id) = {
             let mut state = self.state.lock().await;
             // Cancelling the user's current turn must not discard an
@@ -492,15 +492,116 @@ impl AnalystLifecycle {
                 return Ok(had_queued);
             }
         };
+        self.interrupt_owned(&turn_id, pending_id.as_deref(), lifecycle_events)
+            .await?;
+        Ok(true)
+    }
+
+    /// Cancel only the given inputs. Queued ones are withdrawn without
+    /// touching other queued work; the current turn is interrupted only when
+    /// every input it holds is one of them, so a turn shared with other work,
+    /// or a different turn that became current, keeps running.
+    pub(crate) async fn cancel_inputs(&self, ids: &[String]) -> Result<InputCancelReport> {
+        let ids: std::collections::HashSet<&str> = ids
+            .iter()
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let mut report = InputCancelReport::default();
+        if ids.is_empty() {
+            return Ok(report);
+        }
+        let wait_for_settlement = !self.session.supports_steer();
+        let lifecycle_events = wait_for_settlement.then(|| self.subscribe());
+        let (turn_id, pending_id) = {
+            let mut state = self.state.lock().await;
+            let (withdrawn, retained): (VecDeque<_>, VecDeque<_>) = state
+                .queue
+                .drain(..)
+                .partition(|input| ids.contains(input.delegation_id.as_str()));
+            state.queue = retained;
+            self.queue_len
+                .store(state.queue.len(), std::sync::atomic::Ordering::Release);
+            for input in withdrawn {
+                self.complete_unadmitted_input(
+                    &input.delegation_id,
+                    input.origin,
+                    "cancelled",
+                    "",
+                    AnalystCompletionSource::HostNotStarted,
+                );
+                report.withdrawn.push(input.delegation_id);
+            }
+            if !state.queue.is_empty() {
+                self.queue_notify.notify_one();
+            }
+            report.not_withdrawable = state
+                .native_pending
+                .iter()
+                .filter(|pending| ids.contains(pending.delegation_id.as_str()))
+                .map(|pending| pending.delegation_id.clone())
+                .collect();
+            let structured_pending =
+                self.session.structured_only() && state.settled_pending.is_none();
+            if let Some(active) = state.active.as_mut()
+                && active
+                    .delegation_ids
+                    .iter()
+                    .any(|id| ids.contains(id.as_str()))
+            {
+                if !active
+                    .delegation_ids
+                    .iter()
+                    .all(|id| ids.contains(id.as_str()))
+                {
+                    report.shared_turn = true;
+                    return Ok(report);
+                }
+                if active.cancelling {
+                    return Ok(report);
+                }
+                active.cancelling = true;
+                (active.turn_id.clone(), None)
+            } else if let Some(pending) = state.pending.as_mut()
+                && ids.contains(pending.delegation_id.as_str())
+            {
+                if !structured_pending {
+                    // A native start already in flight cannot be withdrawn.
+                    report.not_withdrawable.push(pending.delegation_id.clone());
+                    return Ok(report);
+                }
+                if pending.cancelling {
+                    return Ok(report);
+                }
+                pending.cancelling = true;
+                (String::new(), Some(pending.delegation_id.clone()))
+            } else {
+                return Ok(report);
+            }
+        };
+        self.interrupt_owned(&turn_id, pending_id.as_deref(), lifecycle_events)
+            .await?;
+        report.cancelled_turn = true;
+        Ok(report)
+    }
+
+    /// Interrupt a turn or pending start already marked `cancelling` under the
+    /// state lock, then wait for a managed Runtime to confirm it.
+    async fn interrupt_owned(
+        &self,
+        turn_id: &str,
+        pending_id: Option<&str>,
+        mut lifecycle_events: Option<broadcast::Receiver<AnalystLifecycleEvent>>,
+    ) -> Result<()> {
         // Correlate cancellation before admission; the protocol serializes it
         // with the exact prompt rather than holding a gate across its receipt.
-        let interrupted = if let Some(id) = &pending_id {
+        let interrupted = if let Some(id) = pending_id {
             self.session
                 .cancel_pending_input(self.session.generation(), id)
                 .await
         } else {
             self.session
-                .interrupt(self.session.generation(), &turn_id)
+                .interrupt(self.session.generation(), turn_id)
                 .await
         }
         .context("interrupt Voice Analyst turn");
@@ -512,7 +613,7 @@ impl AnalystLifecycle {
                 active.cancelling = false;
             }
             if let Some(pending) = state.pending.as_mut()
-                && Some(&pending.delegation_id) == pending_id.as_ref()
+                && Some(pending.delegation_id.as_str()) == pending_id
             {
                 pending.cancelling = false;
             }
@@ -520,10 +621,10 @@ impl AnalystLifecycle {
         }
         if let Some(events) = lifecycle_events.as_mut() {
             let settled = match tokio::time::timeout(MANAGED_CANCEL_SETTLE_TIMEOUT, async {
-                if let Some(id) = &pending_id {
+                if let Some(id) = pending_id {
                     super::turn_wait::for_input_settlement(events, id).await
                 } else {
-                    wait_for_turn_settlement(events, &turn_id).await
+                    wait_for_turn_settlement(events, turn_id).await
                 }
             })
             .await
@@ -543,7 +644,7 @@ impl AnalystLifecycle {
                 return Err(error);
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     #[cfg(test)]

@@ -1,5 +1,7 @@
 use super::*;
-use crate::ops::codex_voice_lifecycle::{AnalystCompletionSource, GroupWaitDeadline};
+use crate::ops::codex_voice_lifecycle::{
+    AnalystCompletionSource, GroupWaitDeadline, InputCancelReport,
+};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
@@ -171,6 +173,11 @@ impl CodexVoiceAnalyst {
 
     pub async fn cancel_current(&self) -> Result<bool> {
         self.lifecycle.cancel_current().await
+    }
+
+    /// Cancel only these inputs; see `AnalystLifecycle::cancel_inputs`.
+    pub async fn cancel_inputs(&self, ids: &[String]) -> Result<InputCancelReport> {
+        self.lifecycle.cancel_inputs(ids).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {

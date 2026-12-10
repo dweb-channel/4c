@@ -874,10 +874,13 @@ and rejects exhibit access.
   the delivery, and a card that was never started or failed falls back to a
   text message. Partial text is never recorded, and an unfinished card is not
   resumed after a restart.
-- `chet_history_im_cancel_waiting`: `{ by, group_id, chat_id }` records
-  `not_started` with reason `cancelled` for every IM input from that chat
-  that has no claim and no terminal fact, and returns `{ cancelled: [id] }`.
-  A claimed input is not affected; a repeated call cancels nothing more.
+- `chet_history_im_cancel_waiting`: `{ by, bridge_group_id, chat_id }`
+  records `not_started` with reason `cancelled` for every IM input from that
+  chat (the input's `group_id` and `chat_id`) that has no claim and no
+  terminal fact, and returns `{ cancelled: [id] }` in history order. The
+  Group is named `bridge_group_id` because history refuses any call carrying
+  `group_id`. A claimed input is not affected; a repeated call cancels
+  nothing more.
 - `chet_history_list`: `{ by, before?: string, after?: string, limit?: number, resolve_sources?: boolean }`.
   `before` and `after` are mutually exclusive opaque cursors and `limit` is
   1–100. A backward page returns `{ records, before, after }`, where `after`

@@ -32,6 +32,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "chet_history_claim_im_input" => Operation::new(ResourceOwned, claim_im_input),
         "chet_history_im_delivery" => Operation::new(ResourceOwned, im_delivery),
         "chet_history_im_work" => Operation::new(ResourceOwned, im_work),
+        "chet_history_im_cancel_waiting" => Operation::new(ResourceOwned, im_cancel_waiting),
         _ => return None,
     })
 }
@@ -570,6 +571,17 @@ fn im_delivery(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     object(json!({"registration":registration(status)}))
 }
 
+fn im_cancel_waiting(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    require_user(request)?;
+    // `group_id` would make this a Group-scoped call, which history refuses.
+    let bridge_group_id: String = value(request, "bridge_group_id")?;
+    let chat_id: String = value(request, "chat_id")?;
+    let cancelled = Store::new(home.root())
+        .cancel_waiting_im_inputs(&bridge_group_id, &chat_id)
+        .map_err(map_error)?;
+    object(json!({"cancelled":cancelled}))
+}
+
 fn im_work(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let work = Store::new(home.root()).im_work().map_err(map_error)?;
@@ -986,3 +998,7 @@ mod tests {
 #[cfg(test)]
 #[path = "chet_history_im_tests.rs"]
 mod im_tests;
+
+#[cfg(test)]
+#[path = "chet_history_im_stop_tests.rs"]
+mod im_stop_tests;

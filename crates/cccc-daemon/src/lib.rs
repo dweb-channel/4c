@@ -67,7 +67,7 @@ pub mod experimental_codex_voice {
     };
     pub use crate::ops::codex_voice_lifecycle::{
         AnalystCompletionSource, AnalystLifecycleEvent, AnalystTurnOrigin, GroupWaitDeadline,
-        VoiceDelegationAdmission,
+        InputCancelReport, VoiceDelegationAdmission,
     };
     pub use crate::ops::{GrokWorkspaceKey, grok_provider_cwd};
 }

@@ -62,6 +62,9 @@ pub struct ImInput {
 pub enum ImDeliveryStatus {
     Sent,
     Failed,
+    /// No message of its own: another reply, such as `/stop`'s, already
+    /// reported this outcome to the chat.
+    Covered,
 }
 
 /// Unattended mode: while it is on, Group messages addressed to the user are

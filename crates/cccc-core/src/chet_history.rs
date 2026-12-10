@@ -794,6 +794,51 @@ impl Store {
         Ok(Registration::Inserted)
     }
 
+    /// Settle as not started, with reason `cancelled`, every IM input from
+    /// one chat that has no claim and no outcome yet, returning their IDs in
+    /// history order. A claimed input is left alone, and a repeated call
+    /// settles nothing more.
+    pub fn cancel_waiting_im_inputs(
+        &self,
+        bridge_group_id: &str,
+        chat_id: &str,
+    ) -> Result<Vec<Uuid>, Error> {
+        if bridge_group_id.trim().is_empty() || chat_id.trim().is_empty() {
+            return Err(Error::Invalid("Group and chat are required"));
+        }
+        let mut lock = self.writer()?;
+        self.initialize(&mut lock)?;
+        let mut waiting: Vec<Uuid> = Vec::new();
+        let mut settled = HashSet::new();
+        self.scan(|record| {
+            match record {
+                Record::ImInput { id, input, .. }
+                    if input.group_id == bridge_group_id && input.chat_id == chat_id =>
+                {
+                    waiting.push(id)
+                }
+                Record::ImDispatch { input_id, .. }
+                | Record::Receipt { input_id, .. }
+                | Record::NotStarted { input_id, .. } => {
+                    settled.insert(input_id);
+                }
+                Record::Result { input_ids, .. } => settled.extend(input_ids),
+                _ => {}
+            }
+            Ok(())
+        })?;
+        waiting.retain(|id| !settled.contains(id));
+        for input_id in &waiting {
+            self.append(&Record::NotStarted {
+                id: Uuid::new_v4(),
+                created_at: cccc_contracts::utc_now(),
+                input_id: *input_id,
+                reason: StartFailure::Cancelled,
+            })?;
+        }
+        Ok(waiting)
+    }
+
     /// IM inputs still waiting for the Runtime, and finished ones whose
     /// outcome has not been delivered back to their chat, in history order.
     pub fn im_work(&self) -> Result<ImWork, Error> {
