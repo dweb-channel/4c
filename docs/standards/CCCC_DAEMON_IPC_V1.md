@@ -846,8 +846,11 @@ and rejects exhibit access.
   before this write, each `{ kind, path, title, mime_type, bytes, sha256 }`
   with `path` relative to the receiving Group's state directory, as Group IM
   attachments are. `attachments_failed` (absent means 0) counts attachments
-  whose download failed; the message is kept. Attachments are part of the
-  delivery identity: a redelivery with different attachments is a conflict.
+  whose download failed; the message is kept. Attachments are not part of
+  the delivery identity: a redelivery whose downloads came out differently
+  returns the original input with `registration: "existing"`, and the adapter
+  acknowledges it. Blob paths are content-addressed, so downloading the same
+  file again stores nothing new.
 - `chet_history_claim_im_input`: `{ by, input_id }` returns `{ claimed }`.
   `claimed: true` atomically records an `im_dispatch` and is the only result
   that permits a submission attempt; an existing claim or terminal fact returns
@@ -858,12 +861,14 @@ and rejects exhibit access.
   `undelivered` lists `{ id, input, outcome }` with a result or not-started
   fact and no `im_delivery`; `outcome` is `{ kind: "result", result_id,
   outcome: Outcome }` or `{ kind: "not_started", reason }`.
-- `chet_history_im_delivery`: `{ by, input_id, status: "sent" | "failed",
-  error? }` records the host's one attempt to return an IM input's outcome to
+- `chet_history_im_delivery`: `{ by, input_id, status: "sent" | "failed" |
+  "covered", error? }` records the host's one attempt to return an IM input's outcome to
   its chat. It requires a result or not-started fact for the input; a later
   call for the same input returns `registration: "existing"` and adds nothing.
   The IM adapter of the Group named by the input sends the outcome, once per
-  result and chat, only to the private chat the input came from. It MAY first
+  result and chat, only to the private chat the input came from. `covered`
+  records that no separate message is sent because another reply already
+  reported the outcome, as `/stop`'s reply does for the inputs it settled. It MAY first
   show the answer as a streaming card built from Chet's volatile progress for
   the turn holding the input; finalizing that card with the result's text is
   the delivery, and a card that was never started or failed falls back to a
@@ -9169,17 +9174,30 @@ the only IM path to Chet: an IM message addressed to `@chet` in a Group is
 still refused with `chet_im_unsupported`, and unattended copies still exclude
 IM.
 
-In a `chet` chat, the owner's `/stop` acts only on that chat. If Chet's
-current turn holds an input from the chat, the host cancels that exact turn:
-a turn-scoped cancel that MUST NOT interrupt a different turn that became
-current meanwhile and MUST NOT drain Chet's queue, so other inputs keep their
-places. The chat's unclaimed inputs are then settled with
-`chet_history_im_cancel_waiting`. With nothing to stop, `/stop` replies so and
-changes nothing. A cancelled result is reported to the chat as stopped, not as
-a failure. While one of the chat's inputs waits because Chet cannot start and
+In a `chet` chat, the owner's `/stop` acts only on that chat, and replies
+once with what it did. It first marks the chat as stopping, so the Web owner
+records `not_started` with reason `cancelled`, instead of submitting, for a
+claim made before the mark. If Chet's current turn holds only inputs from the
+chat, the host cancels that exact turn: a turn-scoped cancel that MUST NOT
+interrupt a different turn that became current meanwhile and MUST NOT drain
+Chet's queue, so other inputs keep their places. If that turn also holds
+other inputs, it is not cancelled and the reply says so. A submitted input of
+the chat still waiting in Chet's host queue is withdrawn by its delegation
+identity and recorded as not started; where the Runtime cannot withdraw one
+input, the reply says it will still run. The chat's unclaimed inputs are
+settled with `chet_history_im_cancel_waiting`. Inputs settled by `/stop` are
+recorded with `im_delivery` status `covered`. With nothing to stop, `/stop`
+replies so and changes nothing; a repeated `/stop` therefore cancels nothing
+more. A cancelled result is reported to the chat as stopped, not as a failure.
+`/stop` from a non-owner gets the not-owner notice, and in a `group` chat it
+keeps its existing meaning. While one of the chat's inputs waits because Chet cannot start and
 Chet's status reports a `start_problem`, the adapter sends the chat one short
-notice naming that problem, at most once per chat and problem code per hour,
-and none once Chet has started; the notice is not an `im_delivery`.
+notice naming that problem, at most once per chat and problem code per hour.
+A successful start resets this, so a later failure notifies again. The limit
+is kept in memory: a Web restart may send one more notice. The notice is not
+an `im_delivery`. A card finalized just before a crash, with no `im_delivery`
+recorded yet, is sent again as text after restart: the same send-then-record
+window as plain text.
 
 Per-target `relay` is `all`, `mentions`, or `to_user_only`. The IM `/verbose`
 command and Web verbose control MUST update the same relay state and its
