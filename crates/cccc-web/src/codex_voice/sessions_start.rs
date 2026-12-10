@@ -479,15 +479,26 @@ impl CodexVoiceSessions {
         ChetSubmitError,
     > {
         let attempted_runtime = Self::saved_analyst_runtime(home);
+        // While Claude's own prompt waits for the user, Chet is not started again and its
+        // start problem stays reported. An answer Claude records closes the prompt.
+        if state.analyst.is_none() && self.chet_confirmation.blocks_start() {
+            return Err(ChetSubmitError::NotStarted);
+        }
         match self.prepare_analyst_locked(home, state).await {
             Ok((state, analyst)) => {
                 *self
                     .chet_start_problem
                     .lock()
                     .unwrap_or_else(|error| error.into_inner()) = None;
+                self.chet_confirmation.close();
                 Ok((state, analyst))
             }
             Err(error) => {
+                if attempted_runtime == Some(cccc_contracts::ActorRuntime::Claude)
+                    && let Ok(workspace) = cccc_core::codex_voice_settings::workdir(home)
+                {
+                    self.chet_confirmation.open_for(&error, &workspace);
+                }
                 self.record_chet_start_problem(home, attempted_runtime, chet_start_problem(&error))
                     .await;
                 Err(ChetSubmitError::NotStarted)
@@ -593,10 +604,13 @@ impl CodexVoiceSessions {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
+        let confirmation = self.chet_confirmation.generation();
         let Ok(state) = self.state.try_lock() else {
             return serde_json::json!({"generation":null,"preparing":preparing,"queued":[],
                                       "working":[],"history_write_failed":host_failure,
-                                      "start_problem":start_problem,"owner_busy":true});
+                                      "start_problem":start_problem,"owner_busy":true,
+                                      "confirmation_terminal":confirmation.is_some(),
+                                      "confirmation_generation":confirmation});
         };
         if state.analyst.is_some() {
             // Chet runs, whichever path started it (text, Voice or a reset).
@@ -612,7 +626,9 @@ impl CodexVoiceSessions {
                 return serde_json::json!({"generation":analyst.analyst.generation(),
                                           "preparing":preparing,"queued":[],"working":[],
                                           "history_write_failed":host_failure,
-                                          "start_problem":null,"owner_busy":true});
+                                          "start_problem":null,"owner_busy":true,
+                                          "confirmation_terminal":false,
+                                          "confirmation_generation":null});
             };
             let voice = analyst
                 .chet_voice
@@ -634,7 +650,9 @@ impl CodexVoiceSessions {
         serde_json::json!({"generation":generation,"preparing":preparing,"queued":queued,
                            "working":working,"history_write_failed":host_failure,
                            "start_problem":if generation.is_some() { serde_json::Value::Null } else { start_problem.unwrap_or(serde_json::Value::Null) },
-                           "owner_busy":false})
+                           "owner_busy":false,
+                           "confirmation_terminal":generation.is_none() && confirmation.is_some(),
+                           "confirmation_generation":if generation.is_some() { None } else { confirmation }})
     }
 
     pub(crate) async fn attach(&self, generation: &str) -> Result<SessionAttachment> {
@@ -658,6 +676,14 @@ impl CodexVoiceSessions {
             bail!("Chet's activity terminal becomes available after its first task begins");
         }
         Ok(analyst)
+    }
+
+    /// The browser terminal of Claude's open prompt for a refused Chet start.
+    pub(crate) fn chet_confirmation_terminal(
+        &self,
+        generation: &str,
+    ) -> Option<super::ChetConfirmationTerminal> {
+        self.chet_confirmation.terminal(generation)
     }
 
     pub(crate) fn chet_im_stops(&self) -> Arc<crate::chet_im_stop::ChetImStops> {

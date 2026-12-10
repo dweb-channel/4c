@@ -70,6 +70,40 @@ pub(crate) fn claude_confirmation_launch(error: &io::Error) -> Option<&claude::C
     claude::confirmation_launch(error)
 }
 
+/// How to open Claude interactively so the user can answer a workspace-trust or
+/// bypass-permissions refusal, with the settings of the refused launch.
+#[derive(Clone, Debug)]
+pub struct ClaudeConfirmationCommand {
+    /// The configured executable and its validated settings arguments.
+    pub command: Vec<String>,
+    /// The launch environment of the refused session.
+    pub environment: BTreeMap<String, String>,
+    /// Where Claude may record the answer; a change to any of them warrants a retry.
+    pub records: Vec<PathBuf>,
+}
+
+/// The interactive command for a Claude trust or disclaimer refusal, if `error` is one.
+/// CCCC never writes the answer itself: only Claude records it.
+pub fn claude_confirmation_command(error: &io::Error) -> Option<ClaudeConfirmationCommand> {
+    let launch = claude::confirmation_launch(error)?;
+    let mut command = vec![launch.executable.clone()];
+    command.extend(launch.arguments.iter().cloned());
+    // Analyst sessions run with bypassed permissions, which Claude confirms separately.
+    command.push("--dangerously-skip-permissions".into());
+    Some(ClaudeConfirmationCommand {
+        command,
+        records: super::local_headless::claude_trust_records(&launch.environment),
+        environment: launch.environment.clone(),
+    })
+}
+
+/// A comparable snapshot of Claude's answer records (modification time and length).
+pub fn claude_confirmation_signature(
+    records: &[PathBuf],
+) -> Vec<Option<(std::time::SystemTime, u64)>> {
+    super::local_headless::claude_trust_signature(records)
+}
+
 /// The workspace Claude Code refused to launch in because its trust prompt was never accepted.
 pub fn untrusted_claude_workspace(error: &io::Error) -> Option<&std::path::Path> {
     claude::untrusted_workspace(error)

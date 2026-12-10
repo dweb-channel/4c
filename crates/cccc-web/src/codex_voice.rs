@@ -21,6 +21,10 @@ mod analyst_runtime;
 mod analyst_settings;
 mod analyst_tasks;
 mod analyst_terminal;
+mod chet_confirmation;
+pub(crate) use chet_confirmation::{
+    ChetConfirmationTerminal, GENERATION_PREFIX as CHET_CONFIRMATION_PREFIX,
+};
 mod chet_events;
 #[cfg(all(test, unix))]
 mod grok_tests;
@@ -173,6 +177,8 @@ pub(crate) struct CodexVoiceSessions {
     chet_start_problem: Arc<StdMutex<Option<serde_json::Value>>>,
     /// Coordinates `/stop` from a private IM chat with the Chet IM owner.
     chet_im_stops: Arc<crate::chet_im_stop::ChetImStops>,
+    /// Claude's own prompt for a refused Chet start, shown in the Chet panel.
+    chet_confirmation: Arc<chet_confirmation::ChetConfirmationSlot>,
     process_recovery: Option<crate::VoiceProcessRecovery>,
 }
 

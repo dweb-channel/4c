@@ -10,10 +10,60 @@ use crate::AppState;
 
 const TERMINAL_OUTPUT_PAGE_BYTES: usize = 64 * 1024;
 
+/// What a browser terminal attaches to: Chet's own session, or Claude's prompt for a
+/// refused Chet start, which has no model turn to protect.
+pub(super) enum Target {
+    Analyst(Arc<crate::codex_voice::AnalystRuntime>),
+    Confirmation(crate::codex_voice::ChetConfirmationTerminal),
+}
+
+impl Target {
+    async fn attach(
+        &self,
+        mode: cccc_runtime::TerminalAttachMode,
+        takeover: bool,
+        since: Option<u64>,
+        prefer_snapshot: bool,
+        initial_size: Option<(u16, u16)>,
+    ) -> anyhow::Result<cccc_runtime::TerminalAttachment> {
+        match self {
+            Self::Analyst(session) => {
+                session
+                    .attach_terminal(mode, takeover, since, prefer_snapshot, initial_size)
+                    .await
+            }
+            Self::Confirmation(prompt) => {
+                prompt.attach(mode, takeover, since, prefer_snapshot, initial_size)
+            }
+        }
+    }
+
+    async fn input_allowed(&self) -> bool {
+        match self {
+            Self::Analyst(session) => session.analyst().terminal_input_allowed().await,
+            Self::Confirmation(_) => true,
+        }
+    }
+
+    fn writable(&self, attachment_id: u64) -> anyhow::Result<bool> {
+        match self {
+            Self::Analyst(session) => session.terminal_writable(attachment_id),
+            Self::Confirmation(prompt) => prompt.writable(attachment_id),
+        }
+    }
+
+    fn resize(&self, attachment_id: u64, cols: u16, rows: u16) -> anyhow::Result<bool> {
+        match self {
+            Self::Analyst(session) => session.resize_terminal(attachment_id, cols, rows),
+            Self::Confirmation(prompt) => prompt.resize(attachment_id, cols, rows),
+        }
+    }
+}
+
 pub(super) async fn serve(
     mut socket: WebSocket,
     state: AppState,
-    session: Arc<crate::codex_voice::AnalystRuntime>,
+    session: Target,
     query: TerminalQuery,
     principal: crate::auth::Principal,
 ) {
@@ -34,7 +84,7 @@ pub(super) async fn serve(
     };
     let prefer_snapshot = query.bootstrap.as_deref() == Some("snapshot_v1");
     let mut attachment = match session
-        .attach_terminal(mode, takeover, query.since, prefer_snapshot, initial_size)
+        .attach(mode, takeover, query.since, prefer_snapshot, initial_size)
         .await
     {
         Ok(attachment) => attachment,
@@ -55,7 +105,7 @@ pub(super) async fn serve(
     }
     let attachment_id = attachment.attachment_id();
     let mut attachment_writable = attachment.terminal_writable();
-    let analyst_input_allowed = session.analyst().terminal_input_allowed().await;
+    let analyst_input_allowed = session.input_allowed().await;
     let mut writable = attachment_writable && analyst_input_allowed;
     let mut attach_result = json!({
         "attachment_id":attachment_id,
@@ -131,8 +181,8 @@ pub(super) async fn serve(
                 }
             }
             _ = writable_poll.tick(), if mode == cccc_runtime::TerminalAttachMode::Control => {
-                let Ok(next_attachment_writable) = session.terminal_writable(attachment_id) else { continue; };
-                let next_analyst_input_allowed = session.analyst().terminal_input_allowed().await;
+                let Ok(next_attachment_writable) = session.writable(attachment_id) else { continue; };
+                let next_analyst_input_allowed = session.input_allowed().await;
                 let next_writable = next_attachment_writable && next_analyst_input_allowed;
                 attachment_writable = next_attachment_writable;
                 if next_writable != writable {
@@ -197,7 +247,7 @@ pub(super) async fn serve(
 
 async fn handle_input(
     socket: &mut WebSocket,
-    session: &crate::codex_voice::AnalystRuntime,
+    session: &Target,
     input: &cccc_runtime::TerminalInput,
     attachment_id: u64,
     attachment_writable: bool,
@@ -212,7 +262,7 @@ async fn handle_input(
     };
     match opcode {
         b'0' if attachment_writable && !payload.is_empty() => {
-            if !session.analyst().terminal_input_allowed().await {
+            if !session.input_allowed().await {
                 *writable = false;
                 let payload = json!({"terminal_writable":false});
                 return socket
@@ -259,9 +309,7 @@ async fn handle_input(
             let Some((cols, rows)) = parsed_terminal_size(&value) else {
                 return true;
             };
-            session
-                .resize_terminal(attachment_id, cols, rows)
-                .unwrap_or(false)
+            session.resize(attachment_id, cols, rows).unwrap_or(false)
         }
         _ => true,
     }

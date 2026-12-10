@@ -186,6 +186,7 @@ impl CodexVoiceSessions {
 
     pub(crate) async fn shutdown(&self) -> Result<()> {
         self.begin_shutdown();
+        self.chet_confirmation.close();
         let _cleanup = self.cleanup_gate.lock().await;
         self.cleanup_owned().await
     }
@@ -277,6 +278,7 @@ impl Default for CodexVoiceSessions {
             chet_admission_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             chet_start_problem: Arc::new(StdMutex::new(None)),
             chet_im_stops: Arc::default(),
+            chet_confirmation: Arc::default(),
             process_recovery: None,
         }
     }

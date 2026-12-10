@@ -227,7 +227,7 @@ fn wait_for_trust(
 
 /// Where Claude may record workspace trust: its global config file, beside a configured
 /// `CLAUDE_CONFIG_DIR` or in the home directory. Every candidate is watched.
-fn trust_records(env: &BTreeMap<String, String>) -> Vec<PathBuf> {
+pub(crate) fn trust_records(env: &BTreeMap<String, String>) -> Vec<PathBuf> {
     trust_records_with(env, |name| std::env::var(name).ok())
 }
 
@@ -264,7 +264,7 @@ fn trust_records_with(
     records
 }
 
-fn signature(records: &[PathBuf]) -> Vec<Option<(SystemTime, u64)>> {
+pub(crate) fn signature(records: &[PathBuf]) -> Vec<Option<(SystemTime, u64)>> {
     records
         .iter()
         .map(|path| {

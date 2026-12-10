@@ -54,7 +54,8 @@ pub fn live_web_binding(home: &cccc_core::HomeLayout) -> Option<(String, u16)> {
 /// identity and may change when the upstream private Voice protocol changes.
 pub mod experimental_codex_voice {
     pub use crate::ops::codex_voice_analyst::{
-        AcpAuthenticationRequired, LaunchConfig, TurnReceipt, hermes_setup_required,
+        AcpAuthenticationRequired, ClaudeConfirmationCommand, LaunchConfig, TurnReceipt,
+        claude_confirmation_command, claude_confirmation_signature, hermes_setup_required,
         untrusted_claude_workspace,
     };
     pub use crate::ops::codex_voice_controller::{

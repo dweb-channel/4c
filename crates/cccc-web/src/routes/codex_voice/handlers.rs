@@ -292,6 +292,23 @@ pub(super) async fn upgrade_terminal(
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     require_interactive_web(&state)?;
+    if generation.starts_with(crate::codex_voice::CHET_CONFIRMATION_PREFIX) {
+        // Claude's prompt for a refused Chet start; it ends once Chet starts or Claude exits.
+        let prompt = state
+            .codex_voice
+            .chet_confirmation_terminal(&generation)
+            .ok_or_else(|| {
+                ApiError::conflict(
+                    "codex_voice_terminal_unavailable",
+                    "Claude's confirmation prompt for Chet is no longer open.",
+                    json!({"generation":generation}),
+                )
+            })?;
+        let target = terminal::Target::Confirmation(prompt);
+        return Ok(
+            ws.on_upgrade(move |socket| terminal::serve(socket, state, target, query, principal))
+        );
+    }
     let session = state
         .codex_voice
         .terminal_session(&generation)
@@ -307,7 +324,8 @@ pub(super) async fn upgrade_terminal(
                 json!({"generation":generation}),
             )
         })?;
-    Ok(ws.on_upgrade(move |socket| terminal::serve(socket, state, session, query, principal)))
+    let target = terminal::Target::Analyst(session);
+    Ok(ws.on_upgrade(move |socket| terminal::serve(socket, state, target, query, principal)))
 }
 
 fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {

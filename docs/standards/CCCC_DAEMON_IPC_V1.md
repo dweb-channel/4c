@@ -9205,12 +9205,20 @@ window as plain text.
 When a Claude-backed Chet launch is refused for workspace trust or its
 bypass-permissions disclaimer, the Web opens the configured Claude
 interactively in Chet's workspace with the same settings, as the Voice
-Secretary does, and Chet's status reports `confirmation_terminal: true` with
-that terminal's generation, so the Chet panel can show it. Only Claude records
-the user's answer: CCCC MUST NOT write the trust decision. While the terminal
-runs no Chet input is submitted; when Claude's confirmation changes or the
-terminal exits, the next waiting input retries the start. The not-ready notice
-for this problem tells the user to answer the prompt in the Chet panel.
+Secretary does. `GET /api/v1/chet/status` then reports
+`confirmation_terminal: true` and `confirmation_generation`, a string starting
+with `chet-confirm-` (otherwise `false` and `null`); both are cleared once Chet
+runs. The browser attaches to that prompt through the existing analyst terminal
+WebSocket, `/api/v1/codex_voice/analysts/{confirmation_generation}/terminal`,
+whose resize frames apply to it; an ended prompt refuses the attach with
+`codex_voice_terminal_unavailable`. Only Claude records the user's answer: CCCC
+MUST NOT write the trust decision. While the prompt runs and Claude's answer
+records (`.claude.json` beside `CLAUDE_CONFIG_DIR` and in the home directory)
+are unchanged, no Chet start is attempted, no second prompt opens, and the
+start problem stays reported. A change to those records, or the prompt ending,
+closes it, and the next waiting input retries the start; a refusal then opens
+a new prompt. The not-ready notice for this problem tells the user to answer
+the prompt in the Chet panel.
 
 Per-target `relay` is `all`, `mentions`, or `to_user_only`. The IM `/verbose`
 command and Web verbose control MUST update the same relay state and its

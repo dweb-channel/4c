@@ -34,6 +34,9 @@ pub(crate) use supervisor::{
 pub(crate) use supervisor::{
     pauses_after_confirmation, registered_generation, registered_running, registered_workspace,
 };
+pub(crate) use workspace_trust::{
+    signature as claude_trust_signature, trust_records as claude_trust_records,
+};
 
 use cccc_contracts::event::DeliveryEvidence;
 use cccc_core::HomeLayout;
