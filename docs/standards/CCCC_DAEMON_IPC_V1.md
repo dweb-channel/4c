@@ -4974,7 +4974,9 @@ absent field leaves it unchanged.
 
 This field is for displaying the program's own report. It includes no program
 text, task IDs, or progress. It MUST NOT change the effective working state,
-Group lifecycle, delivery, Mail notice timing, or the permissions of a caller.
+Group lifecycle, delivery, or the permissions of a caller. Its only effect on
+delivery is that an `idle` report from the current PTY admits early Mail
+notices, as described under Mail notice.
 
 #### `actor_add`
 
@@ -7567,8 +7569,9 @@ from `inbox_peek` / `inbox_read`. Concrete-recipient Mail batches retain the
 earliest eligible deadline. New Mail does not reset it. Broadcast-like Mail
 remains visible in the Inbox but does not start an active runtime notice timer.
 
-An enabled running actor whose managed Runtime or existing Antigravity lifecycle
-binding positively reports idle may receive one content-free
+An enabled running actor whose managed Runtime, existing Antigravity lifecycle
+binding, or current PTY program's root OSC 7501 report positively reports idle
+may receive one content-free
 `system.notify(kind="mail_notice")` after
 `min(mail_notice_idle_after_seconds, mail_notice_after_seconds)`. When Mail is
 written while a concrete recipient reports idle, that notice is issued
@@ -7576,7 +7579,10 @@ at once by the write itself, under the same Group write permit as the unread
 tick, rather than after the idle delay or at the next tick; the write issues
 only Mail notices, and only for that Mail's recipients. Working or
 unknown Runtime states use `mail_notice_after_seconds`; native PTY output is not
-an idle detector. New Antigravity PTY launches skip lifecycle hook installation
+an idle detector. Managed state takes precedence over the PTY's report, and a
+matching Antigravity hook state takes precedence over OSC 7501. An OSC 7501
+report counts only for the PTY that issued it; any other state, a cleared
+report, or no report is not idle. New Antigravity PTY launches skip lifecycle hook installation
 and launch binding and use ordinary Mail timing. A retained Antigravity PTY
 with an existing matching binding can still report
 `effective_working_reason="antigravity_hook"` until the process restarts.

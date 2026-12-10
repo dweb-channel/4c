@@ -416,7 +416,7 @@ fn antigravity_owner_binding_withholds_during_settle_and_survives_preserve_resta
 }
 
 #[test]
-fn terminal_program_report_is_visible_without_releasing_early_mail() {
+fn terminal_program_idle_report_admits_early_mail_without_changing_working_state() {
     use serde_json::json;
 
     let temp = tempfile::tempdir().expect("isolated home");
@@ -547,11 +547,16 @@ os.read(0, 1)
     publisher.tick(&home).expect("same report");
     step();
     observe(json!("blocked"), json!("permission"));
+    assert!(!crate::ops::working_state::ready_for_mail_notice(
+        &home,
+        &group.group_id,
+        &actor.id,
+    ));
     publisher.tick(&home).expect("permission activity");
     step();
     let idle = observe(json!("idle"), json!(null));
     assert_eq!(idle["effective_working_state"], "waiting");
-    assert!(!crate::ops::working_state::ready_for_mail_notice(
+    assert!(crate::ops::working_state::ready_for_mail_notice(
         &home,
         &group.group_id,
         &actor.id,
@@ -565,6 +570,11 @@ os.read(0, 1)
     observe(json!("idle"), json!(null));
     step();
     observe(json!(null), json!(null));
+    assert!(!crate::ops::working_state::ready_for_mail_notice(
+        &home,
+        &group.group_id,
+        &actor.id,
+    ));
     publisher.tick(&home).expect("clear activity");
     super::runtime::stop(&group.group_id, &actor.id).expect("stop");
     publisher.tick(&home).expect("stop activity");

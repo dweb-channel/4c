@@ -490,6 +490,79 @@ mod terminal_output {
         assert!(state["pty_last_output_at"].is_string(), "{state:?}");
     }
 
+    /// Polls `ready_for_mail_notice` until it holds or the deadline passes.
+    fn becomes_ready_for_mail(home: &HomeLayout, group_id: &str) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if super::super::working_state::ready_for_mail_notice(home, group_id, ACTOR_ID) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn pty_program_idle_report_admits_early_mail_notices() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        home.initialize().expect("init home");
+
+        let idle_group = "g_osc7501_idle_mail";
+        let _idle = start_terminal(
+            idle_group,
+            temp.path(),
+            "printf '\\033]7501;state=working\\007'; sleep 0.3; \
+             printf '\\033]7501;state=idle\\007'; exec sleep 30",
+        );
+        assert!(becomes_ready_for_mail(&home, idle_group));
+        // The report admits Mail notices only; the displayed working state is
+        // still not derived from it.
+        let state = fields(&home, &custom_actor(), &group_doc(idle_group), true, "pty");
+        assert_eq!(
+            state["effective_working_reason"],
+            "pty_running_state_unknown"
+        );
+
+        let working_group = "g_osc7501_working_mail";
+        let _working = start_terminal(
+            working_group,
+            temp.path(),
+            "printf '\\033]7501;state=working\\007'; exec sleep 30",
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let reports_working = || {
+            cccc_runtime::status_with_program_report(working_group, ACTOR_ID).is_ok_and(
+                |(_, observation)| {
+                    observation.report.is_some_and(|report| {
+                        report.state == cccc_runtime::TerminalProgramState::Working
+                    })
+                },
+            )
+        };
+        while !reports_working() {
+            assert!(Instant::now() < deadline, "working report never observed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!super::super::working_state::ready_for_mail_notice(
+            &home,
+            working_group,
+            ACTOR_ID
+        ));
+
+        // A PTY that never reports stays conservative.
+        let silent_group = "g_osc7501_silent_mail";
+        let _silent = start_terminal(silent_group, temp.path(), PRINT_THEN_SLEEP);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!super::super::working_state::ready_for_mail_notice(
+            &home,
+            silent_group,
+            ACTOR_ID
+        ));
+    }
+
     #[test]
     fn antigravity_pty_projects_hook_working_and_idle_state_for_mail_notices() {
         let temp = tempfile::tempdir().expect("tempdir");

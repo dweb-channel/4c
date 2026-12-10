@@ -761,7 +761,7 @@ impl Backend {
                         }
                     }
                     if crate::ops::local_headless::held_batch(&events, chrono::Utc::now())
-                        && !crate::ops::working_state::antigravity_hook_idle_for_status(
+                        && !crate::ops::working_state::pty_idle_for_status(
                             home,
                             &group.group_id,
                             &actor.id,

@@ -40,32 +40,75 @@ fn live_antigravity_terminal(
     Some(status)
 }
 
-pub(crate) fn antigravity_hook_idle_for_status(
+/// True when the program in exactly this PTY reports idle through its root
+/// OSC 7501 report. Output volume plays no part: only the program's own report.
+pub(crate) fn terminal_program_idle_for_status(
+    group_id: &str,
+    actor_id: &str,
+    status: &cccc_runtime::SessionStatus,
+) -> bool {
+    let idle = |terminal: &cccc_runtime::SessionStatus,
+                observation: Option<cccc_runtime::TerminalProgramObservation>| {
+        status.running
+            && terminal.running
+            && terminal.pid == status.pid
+            && terminal.started_at == status.started_at
+            && observation
+                .and_then(|observation| observation.report)
+                .is_some_and(|report| report.state == cccc_runtime::TerminalProgramState::Idle)
+    };
+    #[cfg(unix)]
+    match crate::session_owner::snapshot(group_id, actor_id) {
+        Ok(Some(snapshot)) => {
+            return snapshot
+                .terminal
+                .as_ref()
+                .is_some_and(|terminal| idle(terminal, snapshot.terminal_program_status));
+        }
+        Ok(None) => {}
+        Err(_) => return false,
+    }
+    ::cccc_runtime::status_with_program_report(group_id, actor_id)
+        .is_ok_and(|(terminal, observation)| idle(&terminal, Some(observation)))
+}
+
+/// True when this PTY positively reports idle: a matching Antigravity
+/// lifecycle hook when one is recorded, otherwise the program's OSC 7501
+/// report. Rechecked before writing an early Mail notice.
+pub(crate) fn pty_idle_for_status(
     home: &HomeLayout,
     group_id: &str,
     actor_id: &str,
     status: &cccc_runtime::SessionStatus,
 ) -> bool {
-    status.running
-        && cccc_core::antigravity_hook::read_live_state(
-            home,
-            group_id,
-            actor_id,
-            status.pid,
-            &status.started_at,
-        )
-        .is_some_and(|state| state.status == "idle")
+    if !status.running {
+        return false;
+    }
+    if let Some(hook) = cccc_core::antigravity_hook::read_live_state(
+        home,
+        group_id,
+        actor_id,
+        status.pid,
+        &status.started_at,
+    ) {
+        return hook.status == "idle";
+    }
+    terminal_program_idle_for_status(group_id, actor_id, status)
 }
 
-/// True when a running Actor reports idle state through either a managed
-/// session or Antigravity's native lifecycle hooks, admitting early Mail
-/// notices without interrupting active work.
+/// True when a running Actor reports idle state through a managed session,
+/// Antigravity's native lifecycle hooks, or its PTY program's OSC 7501 report,
+/// admitting early Mail notices without interrupting active work. Managed
+/// state takes precedence over the PTY's report.
 pub(crate) fn ready_for_mail_notice(home: &HomeLayout, group_id: &str, actor_id: &str) -> bool {
     if super::local_headless::ready_for_mail_notice(group_id, actor_id) {
         return true;
     }
-    live_antigravity_terminal(group_id, actor_id)
-        .is_some_and(|status| antigravity_hook_idle_for_status(home, group_id, actor_id, &status))
+    if super::local_headless::running(group_id, actor_id) {
+        return false;
+    }
+    cccc_runtime::status(group_id, actor_id)
+        .is_ok_and(|status| pty_idle_for_status(home, group_id, actor_id, &status))
 }
 
 fn live_antigravity_hook_state(
