@@ -1294,9 +1294,7 @@ pub(super) fn enable(ledger: &Path) -> io::Result<bool> {
             current
         }
         None => {
-            std::thread::Builder::new()
-                .name("cccc-owned-groups-heartbeat".into())
-                .spawn(heartbeat)?;
+            start_heartbeat()?;
             guard.insert(Guard {
                 ledger: ledger.to_path_buf(),
                 watch_list,
@@ -1318,6 +1316,37 @@ pub(super) fn enable(ledger: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Release this process's guard for `ledger` once its owner has shut down
+/// cleanly, so later launches in the process stop writing to that home. The
+/// guard stays, and false is returned, for another ledger or while any group,
+/// retained record, launch intent or unconfirmed publication remains: those
+/// keep the abrupt-exit semantics. Called with the process registry lock held.
+pub(super) fn release(ledger: &Path) -> io::Result<bool> {
+    let _offline = offline_lock();
+    let mut slot = guard();
+    let Some(current) = slot.as_mut() else {
+        return Ok(false);
+    };
+    if current.ledger != ledger
+        || !current.groups.is_empty()
+        || !current.retained.is_empty()
+        || !current.intents.is_empty()
+        || !current.retrying.is_empty()
+        || !current.evidence_clean()
+    {
+        return Ok(false);
+    }
+    // The next owner of this home finds an empty ledger.
+    persist(current)?;
+    let Some(released) = slot.take() else {
+        return Ok(false);
+    };
+    // Closing the pipe wakes the watchdog, which finds an empty or missing list.
+    drop(released.watchdog);
+    remove_watch_paths(&[released.watch_list])?;
+    Ok(true)
+}
+
 /// Publish the complete owned set. Called with the process registry lock held,
 /// which forced exit also needs. Local file I/O here can block on the filesystem;
 /// the watchdog reads the result from disk, so publication does not wait on it.
@@ -1328,6 +1357,21 @@ pub(super) fn publish(groups: &[OwnedGroup]) -> io::Result<()> {
     };
     guard.groups = groups.to_vec();
     persist(guard)
+}
+
+/// One heartbeat serves every guard this process enables, including after a
+/// released guard is replaced.
+fn start_heartbeat() -> io::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name("cccc-owned-groups-heartbeat".into())
+        .spawn(heartbeat)
+        .map(drop)
+        .inspect_err(|_| STARTED.store(false, Ordering::Release))
 }
 
 /// Refresh the last confirmed observation for groups that remain owned.

@@ -445,6 +445,20 @@ pub fn protect_owned_process_groups(ledger: &std::path::Path) -> io::Result<()> 
     Ok(())
 }
 
+/// Stop protecting with `ledger` after its owner shut down cleanly, so later
+/// launches in this process no longer record intents in that home. Returns
+/// false, keeping the guard and its abrupt-exit protection, for another ledger
+/// or while any owned process or unresolved ownership record remains.
+#[cfg(unix)]
+pub fn release_owned_process_groups(ledger: &std::path::Path) -> io::Result<bool> {
+    // Keep the established registry -> guard lock order.
+    let registry = registry();
+    if !registry.resources.is_empty() {
+        return Ok(false);
+    }
+    guard::release(ledger)
+}
+
 /// A provider job that can outlive its launcher must remain explicit recovery
 /// evidence. No command, input, environment or provider credential is stored.
 #[cfg(unix)]

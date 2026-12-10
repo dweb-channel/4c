@@ -46,6 +46,22 @@ pub fn protect_daemon_host(home: &HomeLayout) -> Result<()> {
     Ok(())
 }
 
+/// After a clean shutdown with nothing left owned, stop protecting this home so
+/// later launches in the same process (an embedded or in-process daemon) do not
+/// write to it. Anything still owned keeps the guard and its abrupt-exit
+/// recovery. Windows job membership is process-wide and is left unchanged.
+#[cfg(unix)]
+pub fn release_daemon_host(home: &HomeLayout) -> Result<bool> {
+    Ok(cccc_runtime::release_owned_process_groups(
+        &home.daemon_dir().join(OWNED_GROUPS_LEDGER),
+    )?)
+}
+
+#[cfg(windows)]
+pub fn release_daemon_host(_home: &HomeLayout) -> Result<bool> {
+    Ok(false)
+}
+
 #[cfg(unix)]
 const OWNED_GROUPS_LEDGER: &str = "owned-process-groups.json";
 

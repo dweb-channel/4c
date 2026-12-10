@@ -46,6 +46,14 @@ impl DaemonLifecycle {
             Err(_) => Ok(()),
         };
         cleanup_stale(&self.paths);
+        // Release only after every runtime stop was confirmed, and while this
+        // daemon still holds the home lock.
+        if result.is_ok()
+            && matches!(&remote, Ok(report) if report.unconfirmed.is_empty())
+            && let Err(error) = crate::process_tree::release_daemon_host(&self.paths.home)
+        {
+            tracing::warn!(%error, "kept the owned process guard after daemon shutdown");
+        }
         self.lock.take();
         remote?;
         receipt?;

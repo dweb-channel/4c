@@ -5254,7 +5254,13 @@ Recovery MUST accept existing `alive_until` records by subtracting their origina
 20-second allowance before using the observation as ownership evidence. Unresolved
 groups after TERM, unavailable identity snapshots, and failed escalation MUST
 remain recorded for later recovery. An unreadable cleanup ledger MUST fail startup
-before replacing that ledger or the previous watchdog lists.
+before replacing that ledger or the previous watchdog lists. After a graceful
+shutdown that confirmed every runtime stop, a daemon whose host process continues
+(an embedded or in-process daemon) MAY release its process-wide guard while still
+holding the home lock, publishing an empty ledger and removing its watch list. It
+MUST keep the guard while any owned group, retained record, launch intent or
+unconfirmed publication remains; later launches in that process are then no longer
+recorded against the released home.
 
 Kilo uses the same managed-session ownership as OpenCode: a private authenticated
 loopback ACP backend and a writable native TUI attached to the exact session.

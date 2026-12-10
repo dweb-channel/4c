@@ -2067,3 +2067,67 @@ fn a_foreign_platform_is_not_evidence_of_a_previous_boot() {
     assert!(record.valid());
     assert_eq!(reconcile_records(vec![record.clone()]), vec![record]);
 }
+
+#[test]
+fn a_clean_owner_releases_its_guard_but_unresolved_ownership_keeps_it() {
+    const MODE: &str = "CCCC_TEST_GUARD_RELEASE";
+    if std::env::var_os(MODE).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "process_tree::guard::tests::a_clean_owner_releases_its_guard_but_unresolved_ownership_keeps_it",
+                "--nocapture",
+            ])
+            .env(MODE, "1")
+            .output()
+            .expect("isolated helper");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let ledger = temp.path().join("owned.json");
+    let other = temp.path().join("other.json");
+    enable(&ledger).expect("enable guard");
+
+    // Another ledger's owner cannot release this guard.
+    assert!(!crate::release_owned_process_groups(&other).expect("foreign release"));
+    assert!(active_for(&ledger));
+
+    // A launch in progress is unresolved ownership: the guard stays.
+    let intent = begin_intent()
+        .expect("publish intent")
+        .expect("guard active");
+    assert!(!crate::release_owned_process_groups(&ledger).expect("busy release"));
+    assert!(active_for(&ledger));
+    cancel_unstarted_intent(intent.entry.id).expect("confirmed not started");
+
+    // Nothing left: the guard is released, its ledger records nothing and its
+    // watch list is gone, so the next owner has no source to absorb.
+    assert!(crate::release_owned_process_groups(&ledger).expect("clean release"));
+    assert!(!has_active_guard());
+    assert!(read_ledger_records(&ledger).expect("ledger").is_empty());
+    let watches = read_recovery_watch_lists(&ledger).expect("watch lists");
+    assert!(watches.0.is_empty() && watches.1.is_empty(), "{watches:?}");
+
+    // Later launches no longer write into the released home.
+    drop(temp);
+    let (mut child, owner) = crate::OwnedProcessTree::spawn(&mut Command::new("/usr/bin/true"))
+        .expect("spawn after the released home is gone");
+    while owner
+        .try_wait(|| child.try_wait())
+        .expect("poll owned child")
+        .is_none()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    // A new owner can enable again in the same process.
+    let again = tempfile::tempdir().expect("tempdir");
+    let ledger = again.path().join("owned.json");
+    enable(&ledger).expect("enable again");
+    assert!(active_for(&ledger));
+}
