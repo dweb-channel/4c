@@ -316,7 +316,7 @@ fn spawn_chet_replies(
                 };
             if let Some(sessions) = &chet {
                 send_not_ready_notices(
-                    sessions,
+                    &sessions.chet_status().await,
                     &mut notices,
                     &work,
                     &group_id,
@@ -390,15 +390,14 @@ fn spawn_chet_replies(
 /// input why, at most once per chat and problem an hour. The notice is not an
 /// IM delivery: the input keeps waiting and is answered once Chet starts.
 async fn send_not_ready_notices(
-    sessions: &crate::codex_voice::CodexVoiceSessions,
+    status: &Value,
     notices: &mut crate::chet_im_notice::NoticeLimiter,
     work: &Value,
     group_id: &str,
     robot_code: &str,
     sender: &DingTalkOutboundSender,
 ) {
-    let status = sessions.chet_status().await;
-    let Some(code) = crate::chet_im_notice::start_problem_code(&status) else {
+    let Some(code) = crate::chet_im_notice::start_problem_code(status) else {
         if !status.get("generation").is_none_or(Value::is_null) {
             notices.reset();
         }
@@ -869,6 +868,10 @@ fn normalize_epoch_seconds(value: i64) -> i64 {
         value
     }
 }
+
+#[cfg(test)]
+#[path = "dingtalk_notice_tests.rs"]
+mod notice_tests;
 
 #[cfg(test)]
 mod tests {

@@ -47,6 +47,25 @@ pub(super) fn chet_reply_target(input: &cccc_contracts::chet::ImInput) -> DingTa
 }
 
 impl DingTalkOutboundSender {
+    /// A sender against a fake DingTalk, with a fake token source.
+    #[cfg(test)]
+    pub(super) fn for_test(
+        home: HomeLayout,
+        group_id: &str,
+        media: Arc<dyn AttachmentMedia>,
+        openapi_base: String,
+        robot_code: String,
+    ) -> Self {
+        Self {
+            home,
+            group_id: group_id.into(),
+            media,
+            http: reqwest::Client::new(),
+            openapi_base,
+            robot_code,
+        }
+    }
+
     pub(super) fn new(
         home: HomeLayout,
         group_id: &str,
