@@ -9199,6 +9199,16 @@ an `im_delivery`. A card finalized just before a crash, with no `im_delivery`
 recorded yet, is sent again as text after restart: the same send-then-record
 window as plain text.
 
+When a Claude-backed Chet launch is refused for workspace trust or its
+bypass-permissions disclaimer, the Web opens the configured Claude
+interactively in Chet's workspace with the same settings, as the Voice
+Secretary does, and Chet's status reports `confirmation_terminal: true` with
+that terminal's generation, so the Chet panel can show it. Only Claude records
+the user's answer: CCCC MUST NOT write the trust decision. While the terminal
+runs no Chet input is submitted; when Claude's confirmation changes or the
+terminal exits, the next waiting input retries the start. The not-ready notice
+for this problem tells the user to answer the prompt in the Chet panel.
+
 Per-target `relay` is `all`, `mentions`, or `to_user_only`. The IM `/verbose`
 command and Web verbose control MUST update the same relay state and its
 `verbose` projection atomically: on selects `all`; off changes `all` to
