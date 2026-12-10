@@ -5,24 +5,12 @@ import { Button } from "../../../components/ui/button";
 import { LazyMarkdownRenderer } from "../../../components/LazyMarkdownRenderer";
 import { classNames } from "../../../utils/classNames";
 import type { SecretaryTasksController } from "./useSecretaryTasks";
-import { secretaryTaskSubject, secretaryTaskTime } from "./secretaryTaskPresentation";
+import {
+  secretaryTaskPhaseBadgeClass,
+  secretaryTaskSubject,
+  secretaryTaskTime,
+} from "./secretaryTaskPresentation";
 import { secretaryTaskRunning } from "./secretaryTaskLineModel";
-
-function phaseBadgeClass(task: SecretaryTaskSummary): string {
-  if (task.phase === "failed" || task.projection_error) {
-    return "bg-rose-500/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-200";
-  }
-  if (task.phase === "cancelled" || task.phase === "needs_user") {
-    return "bg-amber-500/12 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200";
-  }
-  if (task.phase === "running" || task.phase === "queued") {
-    return "bg-[var(--color-accent-primary)]/12 text-[var(--color-accent-primary)]";
-  }
-  if (task.phase === "done") {
-    return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-200";
-  }
-  return "bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]";
-}
 
 export function SecretaryTaskRow({
   task,
@@ -194,7 +182,7 @@ export function SecretaryTaskRow({
         <span
           className={classNames(
             "shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none",
-            phaseBadgeClass(task),
+            secretaryTaskPhaseBadgeClass(task),
           )}
         >
           {task.cancellation_reason === "shutdown"

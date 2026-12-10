@@ -244,6 +244,12 @@ export function VoiceSecretaryWorkspacePanel({
             showDivider={false}
             className="mr-1"
           />
+          {view === "document" ? (
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+            />
+          ) : null}
           {view === "document" &&
           documentConflict !== "unavailable" &&
           (documentRemoteChanged || documentError) ? (
@@ -435,7 +441,7 @@ export function VoiceSecretaryWorkspacePanel({
       {view === "document" && documentConflict ? (
         <div
           role="alert"
-          className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--glass-border-subtle)] p-2"
+          className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.04] px-3 py-2 dark:border-amber-400/20 dark:bg-amber-400/[0.05]"
         >
           <SettingsNotice tone="warning" className="flex-1 basis-60">
             {t(
@@ -452,7 +458,10 @@ export function VoiceSecretaryWorkspacePanel({
             <button
               type="button"
               data-lcd-key
-              className={actionClassName}
+              className={classNames(
+                actionClassName,
+                "border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]",
+              )}
               disabled={!!actionBusy || documentLoading}
               onClick={onOverwriteDocument}
             >
@@ -470,15 +479,13 @@ export function VoiceSecretaryWorkspacePanel({
           aria-labelledby={viewTabId}
           className="voice-document-content flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center"
         >
-          <FileTextIcon
-            size={28}
-            aria-hidden="true"
-            className="text-[var(--color-text-tertiary)]"
-          />
-          <p className="mt-3 text-sm font-semibold text-[var(--color-text-primary)]">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] text-[var(--color-text-tertiary)]">
+            <FileTextIcon size={22} aria-hidden="true" />
+          </div>
+          <p className="mt-3.5 text-sm font-semibold text-[var(--color-text-primary)]">
             {t("voiceSecretaryDocumentEmptyTitle")}
           </p>
-          <p className="mt-1 max-w-md text-sm leading-6 text-[var(--color-text-muted)]">
+          <p className="mt-1 max-w-md text-xs leading-5 text-[var(--color-text-muted)]">
             {t("voiceSecretaryDocumentEmptyHint")}
           </p>
         </div>

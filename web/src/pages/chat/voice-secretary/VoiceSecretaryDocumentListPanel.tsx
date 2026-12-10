@@ -51,13 +51,10 @@ export function VoiceSecretaryDocumentListPanel(props: VoiceSecretaryDocumentLis
   const rowContext: VoiceDocumentRowContext = props;
   return (
     <aside className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-2 pt-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)]/70 px-3 py-2.5">
         <div
           data-voice-documents-title
-          className={classNames(
-            "min-w-0 truncate text-sm font-semibold",
-            isDark ? "text-slate-100" : "text-gray-900",
-          )}
+          className="min-w-0 truncate text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]"
         >
           {t("voiceSecretaryDocumentsTitle", { defaultValue: "Documents" })}
         </div>
@@ -68,7 +65,7 @@ export function VoiceSecretaryDocumentListPanel(props: VoiceSecretaryDocumentLis
             data-lcd-key
             onClick={onStartCreateDocument}
             disabled={!!actionBusy}
-            className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+            className="inline-flex min-h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
           >
             <PlusIcon size={14} aria-hidden="true" />
             {actionBusy === "new_doc"
@@ -77,15 +74,12 @@ export function VoiceSecretaryDocumentListPanel(props: VoiceSecretaryDocumentLis
           </button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-auto scrollbar-hide px-2 pb-2">
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-auto scrollbar-hide px-2 py-2">
         {navigation}
         {creatingDocument ? (
           <div
             data-voice-document-create
-            className={classNames(
-              "mb-2 space-y-2 rounded-2xl border p-2.5",
-              isDark ? "border-white/10 bg-white/[0.04]" : "border-black/10 bg-white",
-            )}
+            className="mb-2 space-y-2 rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)] p-2.5 shadow-sm"
           >
             <input
               data-lcd-field
@@ -119,10 +113,7 @@ export function VoiceSecretaryDocumentListPanel(props: VoiceSecretaryDocumentLis
                 data-lcd-key
                 onClick={onCancelCreateDocument}
                 disabled={actionBusy === "new_doc"}
-                className={classNames(
-                  "rounded-full px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60",
-                  isDark ? "text-slate-400 hover:bg-white/8" : "text-gray-500 hover:bg-black/5",
-                )}
+                className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:opacity-60"
               >
                 {t("cancel", { defaultValue: "Cancel" })}
               </button>
@@ -131,12 +122,7 @@ export function VoiceSecretaryDocumentListPanel(props: VoiceSecretaryDocumentLis
                 data-lcd-primary
                 onClick={onCreateDocument}
                 disabled={actionBusy === "new_doc"}
-                className={classNames(
-                  "rounded-full px-2 py-1 text-xs font-semibold transition-colors disabled:opacity-60",
-                  isDark
-                    ? "bg-white text-[rgb(20,20,22)] hover:bg-white/90"
-                    : "bg-[rgb(35,36,37)] text-white hover:bg-black",
-                )}
+                className="rounded-lg bg-[var(--primary)] px-2.5 py-1 text-xs font-semibold text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-60"
               >
                 {actionBusy === "new_doc"
                   ? t("voiceSecretaryCreatingDocument", { defaultValue: "Creating..." })

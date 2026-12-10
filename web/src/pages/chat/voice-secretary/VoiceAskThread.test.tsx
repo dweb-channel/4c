@@ -60,7 +60,7 @@ describe("VoiceAskThread", () => {
   const render = (
     items: AssistantVoiceAskFeedback[],
     tasks: SecretaryTasksController,
-    handlers: { onFollowUp?: () => void; onShowExecution?: () => void } = {},
+    handlers: { onFollowUp?: () => void; onShowExecution?: () => void; onClear?: () => void } = {},
   ) =>
     act(async () =>
       root.render(
@@ -78,7 +78,7 @@ describe("VoiceAskThread", () => {
           onFollowUp={handlers.onFollowUp || vi.fn()}
           onCopyReply={vi.fn()}
           onShowExecution={handlers.onShowExecution || vi.fn()}
-          onClear={vi.fn()}
+          onClear={handlers.onClear || vi.fn()}
           clearing={false}
         />,
       ),
@@ -117,5 +117,26 @@ describe("VoiceAskThread", () => {
     expect(details.open).toBe(true);
     expect(details.textContent).toContain("Runtime exited");
     expect(button("voiceSettings.retryTask")).toBeTruthy();
+  });
+
+  it("requires confirmation before clearing ask request history", async () => {
+    const onClear = vi.fn();
+    await render([{ request_id: "req-a", status: "done", request_text: "Check" }], controller([]), {
+      onClear,
+    });
+    const clearTrigger = host.querySelector<HTMLButtonElement>("[data-voice-clear-requests]");
+    expect(clearTrigger).toBeTruthy();
+
+    await act(async () => clearTrigger!.click());
+    expect(onClear).not.toHaveBeenCalled();
+    const dialog = document.querySelector("[data-voice-clear-requests-dialog]");
+    expect(dialog).toBeTruthy();
+
+    const confirmButton = document.querySelector<HTMLButtonElement>(
+      "[data-voice-clear-requests-confirm]",
+    );
+    expect(confirmButton).toBeTruthy();
+    await act(async () => confirmButton!.click());
+    expect(onClear).toHaveBeenCalledOnce();
   });
 });

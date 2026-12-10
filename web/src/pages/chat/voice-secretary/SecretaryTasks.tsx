@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AssistantVoiceDocument, SecretaryTaskSummary } from "../../../types";
-import { ChevronDownIcon } from "../../../components/Icons";
+import { ChevronDownIcon, ChevronLeftIcon } from "../../../components/Icons";
 import { classNames } from "../../../utils/classNames";
-import { secretaryTaskSubject, secretaryTaskTime } from "./secretaryTaskPresentation";
+import {
+  secretaryTaskPhaseBadgeClass,
+  secretaryTaskSubject,
+  secretaryTaskTime,
+} from "./secretaryTaskPresentation";
 import { SecretaryRuntimePanel } from "./SecretaryRuntimePanel";
 import { SecretaryTaskStage } from "./SecretaryTaskStage";
 import { SecretaryTaskRow } from "./SecretaryTaskRow";
@@ -240,28 +244,43 @@ export function SecretaryTasks({
 
   return (
     <section
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5"
       aria-label={stageTask ? t("voiceSettings.executionTitle") : t("voiceSettings.resident.title")}
       data-secretary-tasks
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-[var(--color-text-secondary)]">
-          {stageTask ? t("voiceSettings.executionTitle") : t("voiceSettings.resident.title")}
-        </h3>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] pb-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {stageTask && (
+            <button
+              type="button"
+              onClick={() => setSelectedTask(null)}
+              className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+            >
+              <ChevronLeftIcon size={14} aria-hidden="true" />
+              {t("voiceSettings.resident.backToSecretary")}
+            </button>
+          )}
+          <h3 className="truncate text-sm font-semibold text-[var(--color-text-primary)]">
+            {stageTask ? t("voiceSettings.executionTitle") : t("voiceSettings.resident.title")}
+          </h3>
+        </div>
         {groupTasks.length > 0 && (
           <button
             ref={historyTrigger}
             type="button"
             aria-expanded={historyOpen}
             onClick={() => setHistoryOpen((value) => !value)}
-            className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-xs font-medium pointer-fine:min-h-8 pointer-fine:text-[13px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-2.5 text-xs font-medium pointer-fine:min-h-8 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
           >
             {groupTitle ? `${groupTitle} · ` : ""}
             {t("voiceSettings.recentTasks", { count: groupTasks.length })}
             <ChevronDownIcon
               size={14}
               aria-hidden="true"
-              className={historyOpen ? "rotate-180" : ""}
+              className={classNames(
+                "shrink-0 text-[var(--color-text-muted)] transition-transform duration-150",
+                historyOpen && "rotate-180",
+              )}
             />
           </button>
         )}
@@ -269,7 +288,7 @@ export function SecretaryTasks({
       {historyOpen && (
         <ul
           aria-label={t("voiceSettings.executionChooseTask")}
-          className="max-h-[35dvh] shrink-0 overflow-y-auto rounded-lg border border-[var(--glass-border-subtle)] scrollbar-subtle"
+          className="max-h-[35dvh] shrink-0 divide-y divide-[var(--glass-border-subtle)]/70 overflow-y-auto rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)] shadow-sm scrollbar-subtle"
         >
           {groupTasks.map((task) => (
             <li key={task.task_id}>
@@ -281,24 +300,37 @@ export function SecretaryTasks({
                   setHistoryOpen(false);
                   historyTrigger.current?.focus();
                 }}
-                className="flex w-full flex-col gap-1 px-3 py-2.5 text-left hover:bg-[var(--color-bg-tertiary)] aria-[current=true]:bg-[var(--color-bg-tertiary)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-border-focus)]"
+                className="flex w-full flex-col gap-1.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--color-bg-secondary)] aria-[current=true]:bg-[var(--color-bg-tertiary)]/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-border-focus)]"
               >
-                <span className="line-clamp-2 break-words text-sm">
+                <span className="line-clamp-2 break-words text-sm font-medium text-[var(--color-text-primary)]">
                   {t(`voiceSettings.kinds.${task.target.kind}`)}
                   {secretaryTaskSubject(task, documentTitle(task))
                     ? ` · ${secretaryTaskSubject(task, documentTitle(task))}`
                     : ""}
                 </span>
-                <span className="flex w-full flex-wrap justify-between gap-x-3 text-xs text-[var(--color-text-muted)]">
-                  <span>
-                    {t(
-                      task.cancellation_reason === "shutdown"
-                        ? "voiceSettings.interrupted"
-                        : `voiceSettings.phases.${task.phase}`,
-                    )}
-                    {task.projection_error ? ` · ${t("voiceSettings.outcome.syncFailed")}` : ""}
+                <span className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[var(--color-text-muted)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={classNames(
+                        "rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none",
+                        secretaryTaskPhaseBadgeClass(task),
+                      )}
+                    >
+                      {t(
+                        task.cancellation_reason === "shutdown"
+                          ? "voiceSettings.interrupted"
+                          : `voiceSettings.phases.${task.phase}`,
+                      )}
+                    </span>
+                    {task.projection_error ? (
+                      <span className="text-rose-600 dark:text-rose-300">
+                        {t("voiceSettings.outcome.syncFailed")}
+                      </span>
+                    ) : null}
                   </span>
-                  <time dateTime={task.created_at}>{secretaryTaskTime(task, i18n?.language)}</time>
+                  <time dateTime={task.created_at} className="tabular-nums text-[11px]">
+                    {secretaryTaskTime(task, i18n?.language)}
+                  </time>
                 </span>
               </button>
             </li>
@@ -306,15 +338,6 @@ export function SecretaryTasks({
         </ul>
       )}
       <div className="shrink-0 empty:hidden">{coverageNotes}</div>
-      {stageTask && (
-        <button
-          type="button"
-          onClick={() => setSelectedTask(null)}
-          className="w-fit shrink-0 rounded px-2 py-2 text-sm text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-2"
-        >
-          {t("voiceSettings.resident.backToSecretary")}
-        </button>
-      )}
       {!stageTask ? (
         <SecretaryRuntimePanel active={active} isDark={isDark} />
       ) : (

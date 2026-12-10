@@ -1,3 +1,12 @@
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@ui-sdk/react/alert-dialog";
 import { useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import type {
@@ -5,13 +14,29 @@ import type {
   AssistantVoiceDocument,
   SecretaryTaskSummary,
 } from "../../../types";
-import { MessageSquareQuoteIcon } from "../../../components/Icons";
+import { MessageSquareQuoteIcon, TrashIcon } from "../../../components/Icons";
 import { LazyMarkdownRenderer } from "../../../components/LazyMarkdownRenderer";
 import { classNames } from "../../../utils/classNames";
 import { SecretaryTaskRow } from "./SecretaryTaskRow";
 import { secretaryTaskNeedsAttention, secretaryTaskRunning } from "./secretaryTaskLineModel";
 import { voiceAskStatusTone } from "./voiceAskStatus";
 import type { SecretaryTasksController } from "./useSecretaryTasks";
+
+function askStatusBadgeClass(tone: string): string {
+  if (tone === "error") {
+    return "bg-rose-500/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-200";
+  }
+  if (tone === "warning") {
+    return "bg-amber-500/12 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200";
+  }
+  if (tone === "active") {
+    return "bg-[var(--color-accent-primary)]/12 text-[var(--color-accent-primary)]";
+  }
+  if (tone === "success") {
+    return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-200";
+  }
+  return "bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]";
+}
 
 type AskItemView = { item: AssistantVoiceAskFeedback; sortAt: number; status: string };
 
@@ -58,13 +83,13 @@ export function VoiceAskThread({
     tasks.tasks.find((task) => task.target.request_id === requestId && !task.superseded_by);
   const linkClassName = (enabled: boolean) =>
     classNames(
-      "max-w-full truncate border px-2 py-0.5 text-xs transition-colors disabled:cursor-default disabled:opacity-70",
+      "max-w-full truncate rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:cursor-default disabled:opacity-70",
       enabled
-        ? "border-[var(--lcd-link)] text-[var(--lcd-link)]"
-        : "border-[var(--glass-border-subtle)] text-[var(--color-text-muted)]",
+        ? "border-[var(--lcd-link)]/40 bg-[var(--color-bg-secondary)] text-[var(--lcd-link)] hover:bg-[var(--color-bg-tertiary)]"
+        : "border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/60 text-[var(--color-text-muted)]",
     );
   const smallButton =
-    "min-h-9 rounded-lg px-2.5 text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]";
+    "inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]";
 
   return (
     <section
@@ -75,31 +100,83 @@ export function VoiceAskThread({
       <h3 className="sr-only">{t("voiceSecretaryPanelViewAsk")}</h3>
       <div
         className={classNames(
-          "shrink-0 items-center justify-end gap-2 px-1 pb-2",
-          items.length ? "flex" : "hidden",
+          "shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] pb-2.5",
+          items.length ? "mb-3 flex" : "hidden",
         )}
       >
+        <span className="text-xs text-[var(--color-text-muted)] tabular-nums">
+          {t("voiceSecretaryTranscriptCount", {
+            count: items.length,
+            defaultValue: "{{count}} entries",
+          })}
+        </span>
         {items.length ? (
-          <button
-            type="button"
-            className={smallButton}
-            data-lcd-key
-            onClick={onClear}
-            disabled={clearing}
-            title={t("voiceSecretaryClearRequestsTitle")}
+          <AlertDialog
+            onOpenChange={(open, details) => {
+              if (!open && details.returnValue === "confirm") {
+                onClear();
+              }
+            }}
           >
-            {clearing ? t("voiceSecretaryClearingRequests") : t("voiceSecretaryClearRequests")}
-          </button>
+            <AlertDialogTrigger
+              type="button"
+              data-lcd-key
+              data-voice-clear-requests
+              disabled={clearing}
+              className={classNames(
+                smallButton,
+                "hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300",
+              )}
+              title={t("voiceSecretaryClearRequestsTitle")}
+            >
+              <TrashIcon size={13} aria-hidden="true" />
+              {clearing ? t("voiceSecretaryClearingRequests") : t("voiceSecretaryClearRequests")}
+            </AlertDialogTrigger>
+            <AlertDialogBackdrop className="fixed inset-0 bg-black/40 backdrop-blur-[1px] transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0" />
+            <AlertDialogContent
+              data-voice-clear-requests-dialog
+              className="glass-modal fixed left-1/2 top-1/2 w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--glass-panel-border)] bg-[var(--color-bg-primary)] p-5 shadow-xl transition-[opacity,scale] duration-150 data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0"
+            >
+              <AlertDialogTitle className="text-base font-semibold text-[var(--color-text-primary)]">
+                {t("voiceSecretaryClearRequestsConfirmTitle", {
+                  defaultValue: "Clear request history?",
+                })}
+              </AlertDialogTitle>
+              <AlertDialogDescription className="mt-2 text-sm leading-6 text-[var(--color-text-secondary)]">
+                {t("voiceSecretaryClearRequestsConfirmDescription", {
+                  count: items.length,
+                  defaultValue:
+                    "This will clear {{count}} visible requests and replies from this list. New replies will still appear here.",
+                })}
+              </AlertDialogDescription>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <AlertDialogClose
+                  type="button"
+                  className="inline-flex min-h-9 items-center justify-center rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-tertiary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                >
+                  {t("voiceSecretaryClearTranscriptCancel", { defaultValue: "Cancel" })}
+                </AlertDialogClose>
+                <AlertDialogClose
+                  type="button"
+                  value="confirm"
+                  data-voice-clear-requests-confirm
+                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-rose-600 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500 dark:bg-rose-500 dark:hover:bg-rose-600"
+                >
+                  {t("voiceSecretaryClearRequestsConfirmAction", { defaultValue: "Clear history" })}
+                </AlertDialogClose>
+              </div>
+            </AlertDialogContent>
+          </AlertDialog>
         ) : null}
       </div>
       {tasks.error ? (
-        <p
+        <div
           role="alert"
           data-status-tone="error"
-          className="px-1 pb-2 text-xs text-rose-600 dark:text-rose-300"
+          className="mb-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.05] px-3 py-2 text-xs text-rose-600 dark:border-rose-400/25 dark:text-rose-300"
         >
           {tasks.error}
-        </p>
+        </div>
       ) : null}
       <div
         ref={scrollRef}
@@ -108,12 +185,10 @@ export function VoiceAskThread({
       >
         {!items.length ? (
           <div className="flex h-full min-h-40 flex-col items-center justify-center px-6 text-center">
-            <MessageSquareQuoteIcon
-              size={28}
-              aria-hidden="true"
-              className="text-[var(--color-text-tertiary)]"
-            />
-            <p className="mt-3 max-w-md text-sm leading-6 text-[var(--color-text-muted)]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] text-[var(--color-text-tertiary)]">
+              <MessageSquareQuoteIcon size={22} aria-hidden="true" />
+            </div>
+            <p className="mt-3.5 max-w-md text-sm leading-6 text-[var(--color-text-muted)]">
               {t("voiceSecretaryAskEmpty")}
             </p>
           </div>
@@ -131,21 +206,31 @@ export function VoiceAskThread({
             .filter((path, index, paths) => path && paths.indexOf(path) === index);
           const task = taskFor(item.request_id);
           const timeLabel = formatTime(sortAt);
+          const tone = (status && voiceAskStatusTone(status)) || "neutral";
+          const hasFooterActions = Boolean(
+            reply ||
+            status === "needs_user" ||
+            (task && secretaryTaskRunning(task)) ||
+            (task && !secretaryTaskNeedsAttention(task) && !task.receipt?.output.handoff_text),
+          );
           return (
             <article
               key={item.request_id}
               data-voice-ask-item={item.request_id}
-              className="rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)] px-3 py-2.5"
+              className="rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)] px-4 py-3.5 transition-colors"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span
                   data-voice-ask-status
-                  data-status-tone={(status && voiceAskStatusTone(status)) || "neutral"}
-                  className="px-2 py-0.5 font-semibold"
+                  data-status-tone={tone}
+                  className={classNames(
+                    "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-none",
+                    askStatusBadgeClass(tone),
+                  )}
                 >
                   {status ? statusLabel(status) : t("voiceSecretaryReplyReadyShort")}
                 </span>
-                <span className="flex min-w-0 items-center gap-1.5 text-[var(--color-text-muted)]">
+                <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]">
                   {item.handoff_target ? (
                     <span className="min-w-0 truncate">{item.handoff_target}</span>
                   ) : null}
@@ -161,12 +246,12 @@ export function VoiceAskThread({
                 </span>
               </div>
               {question ? (
-                <p className="mt-2 whitespace-pre-wrap break-words text-sm font-medium leading-6">
+                <p className="mt-2.5 whitespace-pre-wrap break-words text-sm font-medium leading-6 text-[var(--color-text-primary)]">
                   {question}
                 </p>
               ) : null}
               {reply ? (
-                <div className="mt-2 border-l-2 border-[var(--glass-border-subtle)] pl-3 text-sm leading-6">
+                <div className="mt-2.5 rounded-lg border border-[var(--glass-border-subtle)]/70 bg-[var(--color-bg-secondary)]/45 px-3 py-2.5 text-sm leading-6 text-[var(--color-text-primary)]">
                   <LazyMarkdownRenderer
                     content={reply}
                     isDark={isDark}
@@ -176,7 +261,7 @@ export function VoiceAskThread({
                 </div>
               ) : null}
               {artifactPaths.length ? (
-                <div className="mt-2 flex min-w-0 flex-wrap gap-1">
+                <div className="mt-2.5 flex min-w-0 flex-wrap gap-1.5">
                   {artifactPaths.map((path) => {
                     const linked =
                       documents.find(
@@ -202,23 +287,23 @@ export function VoiceAskThread({
                 </div>
               ) : null}
               {sourceSummary || Number.isFinite(checkedAtMs) || sourceUrls.length ? (
-                <div className="mt-2 rounded-lg bg-[var(--color-bg-secondary)] px-2.5 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
+                <div className="mt-2.5 rounded-lg border border-[var(--glass-border-subtle)]/70 bg-[var(--color-bg-secondary)]/60 px-3 py-2 text-xs leading-5 text-[var(--color-text-secondary)]">
                   <div className="font-semibold text-[var(--color-text-muted)]">
                     {t("voiceSecretarySourcesLabel")}
                   </div>
                   {sourceSummary ? (
-                    <div className="whitespace-pre-wrap break-words">{sourceSummary}</div>
+                    <div className="mt-0.5 whitespace-pre-wrap break-words">{sourceSummary}</div>
                   ) : null}
                   {Number.isFinite(checkedAtMs) ? (
                     <div
-                      className="text-[var(--color-text-muted)]"
+                      className="mt-0.5 text-[11px] text-[var(--color-text-muted)]"
                       title={formatFullTime(checkedAtMs)}
                     >
                       {t("voiceSecretaryCheckedAtLabel")}: {formatTime(checkedAtMs)}
                     </div>
                   ) : null}
                   {sourceUrls.length ? (
-                    <div className="mt-1 flex min-w-0 flex-wrap gap-1">
+                    <div className="mt-1.5 flex min-w-0 flex-wrap gap-1.5">
                       {sourceUrls.map((url) => (
                         <a
                           key={url}
@@ -226,7 +311,7 @@ export function VoiceAskThread({
                           href={url}
                           target="_blank"
                           rel="noreferrer"
-                          className="max-w-full truncate rounded-full border border-[var(--glass-border-subtle)] px-1.5 py-0.5 text-cyan-700 hover:bg-[var(--color-bg-tertiary)] dark:text-cyan-200"
+                          className="max-w-full truncate rounded-full border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)] px-2 py-0.5 text-[11px] text-cyan-700 transition-colors hover:bg-[var(--color-bg-tertiary)] dark:text-cyan-200"
                           title={url}
                         >
                           {url.replace(/^https?:\/\//i, "")}
@@ -237,59 +322,63 @@ export function VoiceAskThread({
                 </div>
               ) : null}
               {task && (secretaryTaskNeedsAttention(task) || task.receipt?.output.handoff_text) ? (
-                <SecretaryTaskRow
-                  task={task}
-                  controller={tasks}
-                  isDark={isDark}
-                  open
-                  onShowExecution={onShowExecution}
-                />
+                <div className="mt-2.5 border-t border-[var(--glass-border-subtle)]/70 pt-1">
+                  <SecretaryTaskRow
+                    task={task}
+                    controller={tasks}
+                    isDark={isDark}
+                    open
+                    onShowExecution={onShowExecution}
+                  />
+                </div>
               ) : null}
-              <div className="mt-1 flex flex-wrap items-center gap-1">
-                {reply ? (
-                  <button
-                    type="button"
-                    className={smallButton}
-                    data-lcd-key
-                    onClick={() => onCopyReply(item)}
-                  >
-                    {t("copy")}
-                  </button>
-                ) : null}
-                {reply || status === "needs_user" ? (
-                  <button
-                    type="button"
-                    className={smallButton}
-                    data-lcd-key
-                    onClick={() => onFollowUp(item)}
-                  >
-                    {t("voiceSecretaryFollowUp")}
-                  </button>
-                ) : null}
-                {task && secretaryTaskRunning(task) ? (
-                  <button
-                    type="button"
-                    className={smallButton}
-                    data-lcd-key
-                    disabled={!!tasks.busy}
-                    onClick={() => void tasks.act(task, "cancel")}
-                  >
-                    {t("settings:voiceSettings.cancelTask")}
-                  </button>
-                ) : null}
-                {task &&
-                !secretaryTaskNeedsAttention(task) &&
-                !task.receipt?.output.handoff_text ? (
-                  <button
-                    type="button"
-                    className={smallButton}
-                    data-lcd-key
-                    onClick={() => onShowExecution(task)}
-                  >
-                    {t("settings:voiceSettings.viewExecution")}
-                  </button>
-                ) : null}
-              </div>
+              {hasFooterActions ? (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t border-[var(--glass-border-subtle)]/70 pt-2">
+                  {reply ? (
+                    <button
+                      type="button"
+                      className={smallButton}
+                      data-lcd-key
+                      onClick={() => onCopyReply(item)}
+                    >
+                      {t("copy")}
+                    </button>
+                  ) : null}
+                  {reply || status === "needs_user" ? (
+                    <button
+                      type="button"
+                      className={smallButton}
+                      data-lcd-key
+                      onClick={() => onFollowUp(item)}
+                    >
+                      {t("voiceSecretaryFollowUp")}
+                    </button>
+                  ) : null}
+                  {task && secretaryTaskRunning(task) ? (
+                    <button
+                      type="button"
+                      className={smallButton}
+                      data-lcd-key
+                      disabled={!!tasks.busy}
+                      onClick={() => void tasks.act(task, "cancel")}
+                    >
+                      {t("settings:voiceSettings.cancelTask")}
+                    </button>
+                  ) : null}
+                  {task &&
+                  !secretaryTaskNeedsAttention(task) &&
+                  !task.receipt?.output.handoff_text ? (
+                    <button
+                      type="button"
+                      className={smallButton}
+                      data-lcd-key
+                      onClick={() => onShowExecution(task)}
+                    >
+                      {t("settings:voiceSettings.viewExecution")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </article>
           );
         })}
