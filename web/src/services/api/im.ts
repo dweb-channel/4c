@@ -33,6 +33,9 @@ export async function runIMManagement<T>(
   }
 }
 
+export type IMChatType = "direct" | "group" | "";
+export type IMChatRoute = "group" | "chet";
+
 export interface IMAuthorizedChat {
   chat_id: string;
   thread_id: number | string;
@@ -42,6 +45,10 @@ export interface IMAuthorizedChat {
   verbose?: boolean;
   paused?: boolean;
   authorization_source?: string;
+  chat_type?: IMChatType;
+  route?: IMChatRoute;
+  owner_user_id?: string;
+  owner_name?: string;
 }
 
 export interface IMPendingRequest {
@@ -223,4 +230,16 @@ export async function setIMVerbose(
     `/api/im/verbose?group_id=${encodeURIComponent(groupId)}&chat_id=${encodeURIComponent(chatId)}&verbose=${verbose}&thread_id=${encodeURIComponent(String(threadId))}`,
     { method: "POST" },
   );
+}
+
+export async function setIMRoute(
+  groupId: string,
+  chatId: string,
+  route: IMChatRoute,
+  threadId: number | string = 0,
+) {
+  return apiJson<{ route: IMChatRoute }>("/api/im/route", {
+    method: "POST",
+    body: JSON.stringify({ group_id: groupId, chat_id: chatId, thread_id: threadId, route }),
+  });
 }

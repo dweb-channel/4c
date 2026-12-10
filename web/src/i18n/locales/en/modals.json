@@ -985,6 +985,38 @@
     "repliedInGroup": "Replied in the Group",
     "openReply": "View reply",
     "noGroupReply": "No reply seen in the Group yet.",
+    "im": {
+      "channelCount": "IM · {{count}}",
+      "channelsTitle": "Connected IM direct chats",
+      "channelsHeading": "IM Channels",
+      "directChannelTitle": "{{platform}} Direct",
+      "connectedAs": "Connected as {{owner}}",
+      "notYou": "Not you?",
+      "bridgeGroup": "Bridge: {{group}}",
+      "openSettings": "Settings →",
+      "retrying": "Retrying...",
+      "retryFailed": "Failed to reconnect bridge.",
+      "repliedInIm": "Replied in {{platform}}",
+      "sendingToIm": "Sending reply to {{platform}}…",
+      "deliveryFailed": "Could not send reply to {{platform}}",
+      "deliveryFailedWithReason": "Could not send reply to {{platform}}: {{error}}",
+      "states": {
+        "connected": "Connected",
+        "checking": "Checking",
+        "disconnected": "Disconnected",
+        "rejected": "Rejected"
+      },
+      "platforms": {
+        "dingtalk": "DingTalk",
+        "feishu": "Feishu",
+        "telegram": "Telegram",
+        "slack": "Slack",
+        "discord": "Discord",
+        "mattermost": "Mattermost",
+        "wecom": "WeCom",
+        "weixin": "Weixin"
+      }
+    },
     "sourceMissing": "An earlier request",
     "transcriptIncomplete": "Transcript incomplete.",
     "transcriptUnfinished": "Transcript unfinished.",

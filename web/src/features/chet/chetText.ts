@@ -12,3 +12,24 @@ export function chetRefusalText(
   }
   return t("chet.errors.invalid", { detail: message || code });
 }
+
+const IM_PLATFORM_FALLBACKS: Record<string, string> = {
+  dingtalk: "DingTalk",
+  feishu: "Feishu",
+  telegram: "Telegram",
+  slack: "Slack",
+  discord: "Discord",
+  mattermost: "Mattermost",
+  wecom: "WeCom",
+  weixin: "Weixin",
+};
+
+export function formatImPlatformLabel(
+  platform: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const normalized = platform.trim().toLowerCase();
+  return t(`chet.im.platforms.${normalized}`, {
+    defaultValue: IM_PLATFORM_FALLBACKS[normalized] || platform || "IM",
+  });
+}

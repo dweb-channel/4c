@@ -276,6 +276,7 @@ export function IMBridgeTab({
   const [authInfo, setAuthInfo] = useState("");
   const [revoking, setRevoking] = useState<string | null>(null);
   const [pausing, setPausing] = useState<string | null>(null);
+  const [routing, setRouting] = useState<string | null>(null);
   // The saved answer until the next status read reports it; null follows the status.
   const [chatManagementOverride, setChatManagementOverride] = useState<boolean | null>(null);
   const [chatManagementSaving, setChatManagementSaving] = useState(false);
@@ -494,6 +495,48 @@ export function IMBridgeTab({
       }
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Failed to update verbose mode.");
+    }
+  };
+
+  const handleSetRoute = async (
+    chatId: string,
+    threadId: number | string,
+    route: api.IMChatRoute,
+  ) => {
+    if (!groupId) return;
+    const key = imRevokeKey(chatId, threadId);
+    setRouting(key);
+    setAuthError("");
+    setAuthInfo("");
+    try {
+      const resp = await api.setIMRoute(groupId, chatId, route, threadId);
+      if (resp.ok) {
+        const saved = resp.result.route;
+        setAuthChats((prev) =>
+          prev.map((c) =>
+            c.chat_id === chatId && c.thread_id === threadId ? { ...c, route: saved } : c,
+          ),
+        );
+      } else if (resp.error?.code === "route_requires_direct_chat") {
+        setAuthError(
+          t(
+            "imBridge.routeRequiresDirectChat",
+            "Only direct chats can be routed to Chet. Group chats stay in this Group.",
+          ),
+        );
+      } else {
+        setAuthError(
+          resp.error?.message || t("imBridge.routeUpdateFailed", "Failed to update chat routing."),
+        );
+      }
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : t("imBridge.routeUpdateFailed", "Failed to update chat routing."),
+      );
+    } finally {
+      setRouting(null);
     }
   };
 
@@ -1346,93 +1389,226 @@ export function IMBridgeTab({
                     const key = imRevokeKey(chat.chat_id, chat.thread_id);
                     const isRevoking = revoking === key;
                     const isPausing = pausing === key;
+                    const isRouting = routing === key;
+                    const isDirect = chat.chat_type === "direct";
+                    const isGroupChat = chat.chat_type === "group";
+                    const route: api.IMChatRoute = chat.route === "chet" ? "chet" : "group";
+                    const isChetRoute = route === "chet";
+                    const ownerName = String(chat.owner_name || "").trim();
+                    const primaryLabel = ownerName || chat.chat_id;
+                    const bridgeConnected = Boolean(imStatus?.running) && !chat.paused;
                     return (
                       <div
                         key={key}
-                        className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                        data-im-authorized-chat={chat.chat_id}
+                        data-im-chat-route={route}
+                        className="space-y-2 py-2.5 first:pt-0 last:pb-0"
                       >
-                        <div className={cn("min-w-[10rem] flex-1", chat.paused && "opacity-60")}>
-                          <div className="text-sm truncate text-[var(--color-text-secondary)]">
-                            {chat.chat_id}
-                            {chat.thread_id ? ` (thread: ${chat.thread_id})` : ""}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className={cn("min-w-[10rem] flex-1", chat.paused && "opacity-60")}>
+                            <div className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--color-text-secondary)]">
+                              {isDirect ? (
+                                <span
+                                  data-im-chat-type="direct"
+                                  className="shrink-0 rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--color-text-secondary)]"
+                                >
+                                  {t("imBridge.chatTypeDirect", "Direct")}
+                                </span>
+                              ) : isGroupChat ? (
+                                <span
+                                  data-im-chat-type="group"
+                                  className="shrink-0 rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--color-text-muted)]"
+                                >
+                                  {t("imBridge.chatTypeGroup", "Group")}
+                                </span>
+                              ) : null}
+                              <span className="min-w-0 truncate font-medium text-[var(--color-text-primary)]">
+                                {primaryLabel}
+                                {chat.thread_id ? ` (thread: ${chat.thread_id})` : ""}
+                              </span>
+                              {isChetRoute ? (
+                                <span
+                                  data-im-chat-owner
+                                  className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium leading-none text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-200"
+                                >
+                                  {t("imBridge.ownerBadge", "Owner")}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                              {chat.platform}
+                              {ownerName ? ` • ${chat.chat_id}` : ""}
+                              {chat.authorized_at &&
+                                ` • ${new Date(chat.authorized_at * 1000).toLocaleDateString()}`}
+                            </div>
                           </div>
-                          <div className="text-xs text-[var(--color-text-muted)]">
-                            {chat.platform}
-                            {chat.authorized_at &&
-                              ` • ${new Date(chat.authorized_at * 1000).toLocaleDateString()}`}
-                          </div>
-                        </div>
-                        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-                          <SelectCombobox
-                            items={[
-                              {
-                                value: "all",
-                                label: t("imBridge.verboseAll", "All messages"),
-                                description: t(
-                                  "imBridge.relayAllDescription",
-                                  "Includes messages between agents",
-                                ),
-                              },
-                              {
-                                value: "user",
-                                label: t("imBridge.verboseUserOnly", "User only"),
-                                description: t(
-                                  "imBridge.relayUserOnlyDescription",
-                                  "Messages for you and the whole group",
-                                ),
-                              },
-                            ]}
-                            value={chat.verbose ? "all" : "user"}
-                            onChange={(value) => {
-                              const verbose = value === "all";
-                              if (verbose !== Boolean(chat.verbose)) {
-                                void handleSetVerbose(chat.chat_id, chat.thread_id, verbose);
-                              }
-                            }}
-                            ariaLabel={t("imBridge.relayLabel", "Messages forwarded to this chat")}
-                            className={cn(inputClass(), "w-36")}
-                            contentClassName="min-w-[16rem]"
-                            wrapOptionLabels
-                          />
-                          <button
-                            onClick={() => {
-                              // Not disabled while saving: a disabled button would drop keyboard focus.
-                              if (pausing !== null) return;
-                              void handleSetPaused(chat.chat_id, chat.thread_id, !chat.paused);
-                            }}
-                            aria-disabled={pausing !== null || undefined}
-                            title={
-                              chat.paused
-                                ? t(
-                                    "imBridge.resumeHint",
-                                    "Paused. Resuming keeps the forwarding choice.",
-                                  )
-                                : t(
-                                    "imBridge.pauseHint",
-                                    "Stop forwarding to and from this chat until resumed.",
-                                  )
-                            }
-                            className={cn(
-                              compactSecondaryButtonClass,
-                              "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
-                            )}
-                          >
-                            {isPausing
-                              ? "..."
-                              : chat.paused
-                                ? t("imBridge.resume", "Resume")
-                                : t("imBridge.pause", "Pause")}
-                          </button>
-                          {chat.authorization_source !== "weixin_login" && (
+                          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+                            {isDirect || isChetRoute ? (
+                              <SelectCombobox
+                                items={[
+                                  {
+                                    value: "group",
+                                    label: t("imBridge.routeGroup", "This Group"),
+                                    description: t(
+                                      "imBridge.routeGroupDescription",
+                                      "Forward messages to this Group (default)",
+                                    ),
+                                  },
+                                  {
+                                    value: "chet",
+                                    label: t("imBridge.routeChet", "Chet"),
+                                    description: t(
+                                      "imBridge.routeChetDescription",
+                                      "Talk directly with the global assistant Chet",
+                                    ),
+                                  },
+                                ]}
+                                value={route}
+                                disabled={isRouting}
+                                onChange={(value) => {
+                                  const nextRoute: api.IMChatRoute =
+                                    value === "chet" ? "chet" : "group";
+                                  if (nextRoute !== route) {
+                                    void handleSetRoute(chat.chat_id, chat.thread_id, nextRoute);
+                                  }
+                                }}
+                                ariaLabel={t("imBridge.routeLabel", "Route for this direct chat")}
+                                className={cn(inputClass(), "w-36")}
+                                contentClassName="min-w-[16rem]"
+                                wrapOptionLabels
+                              />
+                            ) : null}
+                            {!isChetRoute ? (
+                              <SelectCombobox
+                                items={[
+                                  {
+                                    value: "all",
+                                    label: t("imBridge.verboseAll", "All messages"),
+                                    description: t(
+                                      "imBridge.relayAllDescription",
+                                      "Includes messages between agents",
+                                    ),
+                                  },
+                                  {
+                                    value: "user",
+                                    label: t("imBridge.verboseUserOnly", "User only"),
+                                    description: t(
+                                      "imBridge.relayUserOnlyDescription",
+                                      "Messages for you and the whole group",
+                                    ),
+                                  },
+                                ]}
+                                value={chat.verbose ? "all" : "user"}
+                                onChange={(value) => {
+                                  const verbose = value === "all";
+                                  if (verbose !== Boolean(chat.verbose)) {
+                                    void handleSetVerbose(chat.chat_id, chat.thread_id, verbose);
+                                  }
+                                }}
+                                ariaLabel={t(
+                                  "imBridge.relayLabel",
+                                  "Messages forwarded to this chat",
+                                )}
+                                className={cn(inputClass(), "w-36")}
+                                contentClassName="min-w-[16rem]"
+                                wrapOptionLabels
+                              />
+                            ) : null}
                             <button
-                              onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
-                              disabled={isRevoking}
-                              className={compactDangerButtonClass}
+                              onClick={() => {
+                                // Not disabled while saving: a disabled button would drop keyboard focus.
+                                if (pausing !== null) return;
+                                void handleSetPaused(chat.chat_id, chat.thread_id, !chat.paused);
+                              }}
+                              aria-disabled={pausing !== null || undefined}
+                              title={
+                                chat.paused
+                                  ? t(
+                                      "imBridge.resumeHint",
+                                      "Paused. Resuming keeps the forwarding choice.",
+                                    )
+                                  : t(
+                                      "imBridge.pauseHint",
+                                      "Stop forwarding to and from this chat until resumed.",
+                                    )
+                              }
+                              className={cn(
+                                compactSecondaryButtonClass,
+                                "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+                              )}
                             >
-                              {isRevoking ? "..." : t("imBridge.revoke", "Revoke")}
+                              {isPausing
+                                ? "..."
+                                : chat.paused
+                                  ? t("imBridge.resume", "Resume")
+                                  : t("imBridge.pause", "Pause")}
                             </button>
-                          )}
+                            {chat.authorization_source !== "weixin_login" && (
+                              <button
+                                onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
+                                disabled={isRevoking}
+                                className={compactDangerButtonClass}
+                              >
+                                {isRevoking ? "..." : t("imBridge.revoke", "Revoke")}
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {isChetRoute ? (
+                          <div
+                            data-im-chet-route-info
+                            className="space-y-1 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]/60 px-2.5 py-2 text-xs leading-5"
+                          >
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[var(--color-text-secondary)]">
+                              <span className="inline-flex items-center gap-1.5 font-medium">
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "h-1.5 w-1.5 rounded-full",
+                                    bridgeConnected ? "bg-emerald-500" : "bg-amber-500",
+                                  )}
+                                />
+                                {bridgeConnected
+                                  ? t("imBridge.chetStateConnected", "Connected")
+                                  : t("imBridge.chetStateDisconnected", "Disconnected")}
+                              </span>
+                              <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+                                ·
+                              </span>
+                              <span>
+                                {t("imBridge.chetConnectedAs", {
+                                  owner: primaryLabel,
+                                  defaultValue: "Connected as {{owner}}",
+                                })}
+                              </span>
+                              {chat.authorization_source !== "weixin_login" ? (
+                                <>
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-[var(--color-text-muted)]"
+                                  >
+                                    ·
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-im-chet-not-you
+                                    disabled={isRevoking}
+                                    onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
+                                    className="rounded-sm text-[var(--color-text-muted)] underline-offset-2 hover:text-[var(--color-text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                                  >
+                                    {t("imBridge.chetNotYou", "Not you?")}
+                                  </button>
+                                </>
+                              ) : null}
+                            </div>
+                            <p className="text-[11px] text-[var(--color-text-muted)]">
+                              {t(
+                                "imBridge.chetRouteHint",
+                                "Talks directly to Chet instead of this Group. Use /send @actor <message> in this chat to reach Group members.",
+                              )}
+                            </p>
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}

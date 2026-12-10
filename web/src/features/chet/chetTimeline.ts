@@ -2,6 +2,7 @@ import type {
   ChetGroupContext,
   ChetGroupInput,
   ChetGroupSource,
+  ChetImInput,
   ChetOutcome,
   ChetRecord,
   ChetSources,
@@ -35,14 +36,16 @@ export type ChetRequestState =
   | "received_unconfirmed"
   | "unconfirmed";
 
+export type ChetImDelivery = { status: "pending" | "sent" | "failed"; error: string };
+
 export type ChetRequestItem = {
   kind: "request";
   id: string;
   /**
    * A text input is the user's words; a voice delegation is the voice model's request; a
-   * Group input is a message someone in a Group sent Chet.
+   * Group input is a message someone in a Group sent Chet; an IM input came from a direct chat.
    */
-  source: "text" | "voice" | "group";
+  source: "text" | "voice" | "group" | "im";
   createdAt: string;
   text: string;
   context: ChetGroupContext | null;
@@ -56,6 +59,8 @@ export type ChetRequestItem = {
   sourceMissing: boolean;
   /** For a Group input: where it is, and the message as its Group shows it now, if read. */
   group: { input: ChetGroupInput; message: ChetGroupSource | null } | null;
+  /** For an IM direct chat input: origin metadata and outbound reply delivery state. */
+  im?: { input: ChetImInput; delivery: ChetImDelivery | null } | null;
 };
 
 export type ChetTranscriptItem = {
@@ -122,11 +127,14 @@ export function liveIds(status: ChetStatus | null): string[] {
 
 export type RequestRecord = Extract<
   ChetRecord,
-  { kind: "input" | "voice_delegation" | "group_input" }
+  { kind: "input" | "voice_delegation" | "group_input" | "im_input" }
 >;
 
 export const isRequestRecord = (record: ChetRecord): record is RequestRecord =>
-  record.kind === "input" || record.kind === "voice_delegation" || record.kind === "group_input";
+  record.kind === "input" ||
+  record.kind === "voice_delegation" ||
+  record.kind === "group_input" ||
+  record.kind === "im_input";
 
 /** Requests that `records` or live status name but `records` does not contain. */
 export function missingRequestIds(
@@ -141,7 +149,9 @@ export function missingRequestIds(
     else if (
       record.kind === "not_started" ||
       record.kind === "receipt" ||
-      record.kind === "group_dispatch"
+      record.kind === "group_dispatch" ||
+      record.kind === "im_dispatch" ||
+      record.kind === "im_delivery"
     ) {
       named.push(record.input_id);
     }
@@ -175,6 +185,7 @@ export function buildChetTimeline(
   const sources = new Map<string, { record: RequestRecord; index: number }>();
   const receipts = new Map<string, number>();
   const dispatches = new Map<string, number>();
+  const imDeliveries = new Map<string, { status: "sent" | "failed"; error: string }>();
   const results = new Map<
     string,
     { record: Extract<ChetRecord, { kind: "result" }>; index: number }
@@ -185,8 +196,11 @@ export function buildChetTimeline(
       if (!sources.has(record.id)) sources.set(record.id, { record, index });
     } else if (record.kind === "receipt") {
       if (!receipts.has(record.input_id)) receipts.set(record.input_id, index);
-    } else if (record.kind === "group_dispatch") {
+    } else if (record.kind === "group_dispatch" || record.kind === "im_dispatch") {
       if (!dispatches.has(record.input_id)) dispatches.set(record.input_id, index);
+    } else if (record.kind === "im_delivery") {
+      // Keep the latest delivery outcome when retries occur.
+      imDeliveries.set(record.input_id, { status: record.status, error: record.error || "" });
     } else if (record.kind === "result") {
       for (const id of record.input_ids) if (!results.has(id)) results.set(id, { record, index });
     } else if (record.kind === "not_started") {
@@ -208,7 +222,19 @@ export function buildChetTimeline(
     const message = groupMessages.get(id) ?? null;
     // Status cannot rule out work it was never given, so it says nothing about a waiting input.
     const waiting =
-      source?.kind === "group_input" && !dispatches.has(id) && !receipts.has(id) && !named.has(id);
+      (source?.kind === "group_input" || source?.kind === "im_input") &&
+      !dispatches.has(id) &&
+      !receipts.has(id) &&
+      !named.has(id);
+    const recordedDelivery = imDeliveries.get(id);
+    const imDelivery: ChetImDelivery | null =
+      source?.kind === "im_input"
+        ? recordedDelivery
+          ? { status: recordedDelivery.status, error: recordedDelivery.error }
+          : result
+            ? { status: "pending", error: "" }
+            : null
+        : null;
     return {
       kind: "request",
       id,
@@ -217,7 +243,9 @@ export function buildChetTimeline(
           ? "voice"
           : source?.kind === "group_input"
             ? "group"
-            : "text",
+            : source?.kind === "im_input"
+              ? "im"
+              : "text",
       createdAt: source?.created_at || "",
       text: !source
         ? ""
@@ -225,9 +253,11 @@ export function buildChetTimeline(
           ? source.request.text
           : source.kind === "voice_delegation"
             ? source.delegation.text
-            : message?.status === "available"
-              ? message.text
-              : "",
+            : source.kind === "im_input"
+              ? source.input.text
+              : message?.status === "available"
+                ? message.text
+                : "",
       context: source?.kind === "input" ? source.request.context : null,
       state: result
         ? TERMINAL[result.outcome.status] || "ended"
@@ -242,6 +272,7 @@ export function buildChetTimeline(
       notStartedReason: reason || "",
       sourceMissing: !source,
       group: source?.kind === "group_input" ? { input: source.input, message } : null,
+      im: source?.kind === "im_input" ? { input: source.input, delivery: imDelivery } : null,
     };
   };
 
@@ -275,7 +306,9 @@ export function buildChetTimeline(
     } else if (
       record.kind === "not_started" ||
       record.kind === "receipt" ||
-      record.kind === "group_dispatch"
+      record.kind === "group_dispatch" ||
+      record.kind === "im_dispatch" ||
+      record.kind === "im_delivery"
     ) {
       place(record.input_id, index);
     } else if (record.kind === "transcript") {

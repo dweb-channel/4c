@@ -62,6 +62,33 @@ export type ChetGroupSource =
     }
   | { status: "unavailable" };
 
+/** An IM direct message routed to Chet; its text lives in Chet history rather than a Group ledger. */
+export type ChetImInput = {
+  platform: string;
+  robot_code: string;
+  chat_id: string;
+  message_id: string;
+  sender_id: string;
+  sender_name: string;
+  group_id: string;
+  text: string;
+  has_attachments: boolean;
+};
+
+export type ChetImDeliveryStatus = "sent" | "failed";
+
+export type ChetImChannelConnectionState = "connected" | "checking" | "disconnected" | "rejected";
+
+/** Summary of an IM direct chat currently routed to Chet. */
+export type ChetImChannel = {
+  platform: string;
+  group_id: string;
+  group_title: string;
+  chat_id: string;
+  owner_name: string;
+  connection_state: ChetImChannelConnectionState;
+};
+
 type Base = { id: string; created_at: string };
 
 /**
@@ -78,6 +105,11 @@ export type ChetRecord =
   | (Base & { kind: "group_input"; input: ChetGroupInput })
   /** The host took a Group message to submit: not proof that a Runtime received it. */
   | (Base & { kind: "group_dispatch"; input_id: string })
+  | (Base & { kind: "im_input"; input: ChetImInput })
+  /** The host took an IM message to submit: not proof that a Runtime received it. */
+  | (Base & { kind: "im_dispatch"; input_id: string })
+  /** Whether Chet's reply was delivered back to the originating IM direct chat. */
+  | (Base & { kind: "im_delivery"; input_id: string; status: ChetImDeliveryStatus; error: string })
   | (Base & { kind: "receipt"; input_id: string; receipt: { generation: string; turn_id: string } })
   | (Base & { kind: "result"; input_ids: string[]; outcome: ChetOutcome })
   | (Base & {
@@ -133,6 +165,8 @@ export type ChetStatus = {
   start_problem: ChetStartProblem | null;
   /** The owner was busy, so only `preparing` is known; nothing else may be inferred. */
   owner_busy: boolean;
+  /** IM direct chats routed to Chet across Groups. */
+  im_channels?: ChetImChannel[];
 };
 
 export type ChetSources = ReadonlyMap<string, ChetGroupSource>;
@@ -217,6 +251,54 @@ function isTranscript(value: unknown): value is ChetTranscript {
   );
 }
 
+function isImInput(value: unknown): value is ChetImInput {
+  if (!isObject(value)) return false;
+  return (
+    isString(value.platform) &&
+    isString(value.chat_id) &&
+    isString(value.group_id) &&
+    isString(value.text) &&
+    (value.robot_code === undefined || isString(value.robot_code)) &&
+    (value.message_id === undefined || isString(value.message_id)) &&
+    (value.sender_id === undefined || isString(value.sender_id)) &&
+    (value.sender_name === undefined || isString(value.sender_name)) &&
+    (value.has_attachments === undefined || typeof value.has_attachments === "boolean")
+  );
+}
+
+const IM_CHANNEL_STATES = new Set<ChetImChannelConnectionState>([
+  "connected",
+  "checking",
+  "disconnected",
+  "rejected",
+]);
+
+function parseImChannels(value: unknown): ChetImChannel[] {
+  if (!Array.isArray(value)) return [];
+  const list: ChetImChannel[] = [];
+  for (const item of value) {
+    if (!isObject(item)) continue;
+    if (
+      !isString(item.platform) ||
+      !isString(item.group_id) ||
+      !isString(item.chat_id) ||
+      !isString(item.connection_state) ||
+      !IM_CHANNEL_STATES.has(item.connection_state as ChetImChannelConnectionState)
+    ) {
+      continue;
+    }
+    list.push({
+      platform: item.platform,
+      group_id: item.group_id,
+      group_title: isString(item.group_title) ? item.group_title : item.group_id,
+      chat_id: item.chat_id,
+      owner_name: isString(item.owner_name) ? item.owner_name : "",
+      connection_state: item.connection_state as ChetImChannelConnectionState,
+    });
+  }
+  return list;
+}
+
 /** Whether a value is a record this build can show. */
 export function isChetRecord(value: unknown): value is ChetRecord {
   if (!isObject(value) || !isString(value.id) || !isString(value.created_at)) return false;
@@ -236,6 +318,16 @@ export function isChetRecord(value: unknown): value is ChetRecord {
       return isGroupInput(value.input);
     case "group_dispatch":
       return isString(value.input_id);
+    case "im_input":
+      return isImInput(value.input);
+    case "im_dispatch":
+      return isString(value.input_id);
+    case "im_delivery":
+      return (
+        isString(value.input_id) &&
+        (value.status === "sent" || value.status === "failed") &&
+        (value.error === undefined || isString(value.error))
+      );
     case "receipt":
       return (
         isString(value.input_id) &&
@@ -356,6 +448,7 @@ export async function fetchChetStatus(signal?: AbortSignal): Promise<ApiResponse
       history_write_failed: value.history_write_failed,
       start_problem: startProblem(value.start_problem) ?? null,
       owner_busy: value.owner_busy === true,
+      im_channels: parseImChannels(value.im_channels),
     },
   };
 }

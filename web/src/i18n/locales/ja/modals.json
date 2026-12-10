@@ -985,6 +985,38 @@
     "repliedInGroup": "グループで返信済み",
     "openReply": "返信を見る",
     "noGroupReply": "グループでの返信はまだ確認できません。",
+    "im": {
+      "channelCount": "IM · {{count}}",
+      "channelsTitle": "接続済みの IM ダイレクトチャット",
+      "channelsHeading": "IM チャンネル",
+      "directChannelTitle": "{{platform}} ダイレクト",
+      "connectedAs": "{{owner}} として接続中",
+      "notYou": "本人ではありませんか？",
+      "bridgeGroup": "ブリッジ所属グループ：{{group}}",
+      "openSettings": "設定へ →",
+      "retrying": "再試行中…",
+      "retryFailed": "ブリッジの再接続に失敗しました。",
+      "repliedInIm": "{{platform}} に返信済み",
+      "sendingToIm": "{{platform}} に送信中…",
+      "deliveryFailed": "{{platform}} への送信に失敗しました",
+      "deliveryFailedWithReason": "{{platform}} への送信に失敗しました：{{error}}",
+      "states": {
+        "connected": "接続済み",
+        "checking": "確認中",
+        "disconnected": "切断済み",
+        "rejected": "拒否"
+      },
+      "platforms": {
+        "dingtalk": "DingTalk",
+        "feishu": "Feishu",
+        "telegram": "Telegram",
+        "slack": "Slack",
+        "discord": "Discord",
+        "mattermost": "Mattermost",
+        "wecom": "WeCom",
+        "weixin": "Weixin"
+      }
+    },
     "sourceMissing": "以前の依頼",
     "transcriptIncomplete": "文字起こしが不完全です。",
     "transcriptUnfinished": "文字起こしが終わっていません。",

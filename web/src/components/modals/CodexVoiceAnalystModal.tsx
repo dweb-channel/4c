@@ -6,7 +6,7 @@ import {
   CodexVoiceAnalystSummaryBar,
 } from "../../features/codexVoice/CodexVoiceConsolePanes";
 import { CodexVoiceSplitLayout } from "../../features/codexVoice/CodexVoiceSplitLayout";
-import { useModalStore } from "../../stores";
+import { useGroupStore, useModalStore } from "../../stores";
 import { CodexVoiceMessageSources } from "../../features/codexVoice/CodexVoiceMessageSources";
 import {
   voicePhaseDotState,
@@ -20,6 +20,7 @@ import {
 } from "../../features/codexVoice/codexVoiceControllerText";
 import type { CodexVoiceSessionController } from "../../features/codexVoice/useCodexVoiceSessionController";
 import { ChetHead } from "../../features/chet/ChetHead";
+import { ChetImChannelsBadge } from "../../features/chet/ChetImChannelsBadge";
 import { ChetReadinessRows } from "../../features/chet/ChetReadinessRows";
 import { ChetConversationPane, ChetStopWorkButton } from "../../features/chet/ChetConversationPane";
 import type { ChetConversation } from "../../features/chet/useChetConversation";
@@ -120,6 +121,11 @@ export function CodexVoiceAnalystModal({
     Boolean(analystProblem) &&
     (!controller.error ||
       (callProblem !== controller.error && analystProblem !== controller.error));
+  const openImChannelSettings = (groupId: string) => {
+    if (groupId) useGroupStore.getState().setSelectedGroupId(groupId);
+    onClose();
+    openSettingsTarget({ scope: "group", tab: "im" });
+  };
   const openProblemSettings = () =>
     openSettingsTarget({
       scope: "global",
@@ -303,6 +309,11 @@ export function CodexVoiceAnalystModal({
           <span className="truncate text-sm text-[var(--color-text-secondary)]">
             {t("chet.subtitle")}
           </span>
+          <ChetImChannelsBadge
+            channels={chet.status?.im_channels || []}
+            onOpenSettings={openImChannelSettings}
+            onRetried={() => void controller.refresh()}
+          />
           <span className="sr-only" aria-live="polite" aria-atomic="true">
             {isOpen ? callAnnouncement : ""}
           </span>

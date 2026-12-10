@@ -252,4 +252,94 @@ describe("buildChetTimeline", () => {
       ["r", "preparing"],
     ]);
   });
+
+  it("models im_input waiting, pending delivery, sent, and failed delivery states", () => {
+    const imInput = (id: string, text: string): ChetRecord => ({
+      id,
+      created_at: at(1),
+      kind: "im_input",
+      input: {
+        platform: "dingtalk",
+        robot_code: "bot-1",
+        chat_id: "cid-dm-1",
+        message_id: `msg-${id}`,
+        sender_id: "staff-1",
+        sender_name: "Alice",
+        group_id: "g-1",
+        text,
+        has_attachments: false,
+      },
+    });
+    const waitingItems = buildChetTimeline(
+      [imInput("im-wait", "hello")],
+      view(),
+    ) as ChetRequestItem[];
+    expect(waitingItems).toHaveLength(1);
+    expect(waitingItems[0].source).toBe("im");
+    expect(waitingItems[0].state).toBe("waiting");
+    expect(waitingItems[0].im?.delivery).toBeNull();
+
+    const pendingItems = buildChetTimeline(
+      [
+        imInput("im-pending", "check"),
+        { id: "d1", created_at: at(2), kind: "im_dispatch", input_id: "im-pending" },
+        {
+          id: "r1",
+          created_at: at(3),
+          kind: "result",
+          input_ids: ["im-pending"],
+          outcome: { generation: "g", turn_id: "t1", status: "completed", text: "Done", error: "" },
+        },
+      ],
+      view(),
+    ) as ChetRequestItem[];
+    expect(pendingItems[0].state).toBe("completed");
+    expect(pendingItems[0].im?.delivery).toEqual({ status: "pending", error: "" });
+
+    const sentAndFailed = buildChetTimeline(
+      [
+        imInput("im-sent", "ok"),
+        {
+          id: "r2",
+          created_at: at(3),
+          kind: "result",
+          input_ids: ["im-sent"],
+          outcome: { generation: "g", turn_id: "t2", status: "completed", text: "Sent", error: "" },
+        },
+        {
+          id: "del-1",
+          created_at: at(4),
+          kind: "im_delivery",
+          input_id: "im-sent",
+          status: "sent",
+          error: "",
+        },
+        imInput("im-fail", "bad"),
+        {
+          id: "r3",
+          created_at: at(5),
+          kind: "result",
+          input_ids: ["im-fail"],
+          outcome: {
+            generation: "g",
+            turn_id: "t3",
+            status: "completed",
+            text: "Reply",
+            error: "",
+          },
+        },
+        {
+          id: "del-2",
+          created_at: at(6),
+          kind: "im_delivery",
+          input_id: "im-fail",
+          status: "failed",
+          error: "token expired",
+        },
+      ],
+      view(),
+    ) as ChetRequestItem[];
+    expect(sentAndFailed[0].im?.delivery).toEqual({ status: "sent", error: "" });
+    expect(sentAndFailed[1].im?.delivery).toEqual({ status: "failed", error: "token expired" });
+  });
 });

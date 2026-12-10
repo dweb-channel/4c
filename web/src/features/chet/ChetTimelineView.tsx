@@ -15,7 +15,7 @@ import type {
   ChetTimelineItem,
   ChetTranscriptItem,
 } from "./chetTimeline";
-import { chetRefusalText } from "./chetText";
+import { chetRefusalText, formatImPlatformLabel } from "./chetText";
 import type { ChetSendProblem } from "./useChetConversation";
 
 /** What a request entry can do; each acts on that request alone. */
@@ -265,6 +265,103 @@ function GroupReplyLine({ item, onOpen }: { item: ChetRequestItem; onOpen?: Open
   ) : null;
 }
 
+/**
+ * A direct message sent to Chet from an external IM bridge (e.g. DingTalk). Keeps the same
+ * right-aligned external-origin card grammar as GroupMessageBlock, with a platform origin tag.
+ */
+function ImMessageBlock({ item }: { item: ChetRequestItem }) {
+  const { t } = useTranslation("modals");
+  if (!item.im) return null;
+  const { input } = item.im;
+  const sender = input.sender_name.trim() || t("chet.you");
+  const initial = Array.from(sender)[0]?.toUpperCase() || "?";
+  const platformLabel = formatImPlatformLabel(input.platform, t);
+  return (
+    <div
+      data-chet-side={TO_CHET["data-chet-side"]}
+      data-chet-im-message
+      data-chet-im-platform={input.platform}
+      className={`${TO_CHET.className} rounded-md border border-[var(--glass-border-subtle)] px-3 py-2`}
+    >
+      <Meta>
+        <span
+          aria-hidden="true"
+          className="inline-flex h-4 w-4 flex-none items-center justify-center self-center rounded-full bg-[var(--color-bg-tertiary)] text-[10px] font-semibold text-[var(--color-text-primary)]"
+        >
+          {initial}
+        </span>
+        <span className="max-w-full truncate font-semibold text-[var(--color-text-primary)]">
+          {sender}
+        </span>
+        <span
+          data-chet-im-origin-badge
+          className="inline-flex max-w-full items-center gap-1 self-center rounded-full bg-[var(--color-bg-secondary)] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[var(--color-text-secondary)]"
+        >
+          {t("chet.im.directChannelTitle", {
+            platform: platformLabel,
+            defaultValue: "{{platform}} Direct",
+          })}
+        </span>
+        <Time value={item.createdAt} />
+      </Meta>
+      <div className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]">
+        {input.text}
+      </div>
+      {input.has_attachments ? (
+        <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+          {t("chet.groupMessageAttachments")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Outbound delivery receipt back to the originating IM direct chat. */
+function ImReplyLine({ item }: { item: ChetRequestItem }) {
+  const { t } = useTranslation("modals");
+  if (!item.im?.delivery) return null;
+  const { delivery, input } = item.im;
+  const platformLabel = formatImPlatformLabel(input.platform, t);
+  if (delivery.status === "sent") {
+    return (
+      <p data-chet-im-delivery="sent" className="text-xs text-[var(--color-text-muted)]">
+        {t("chet.im.repliedInIm", {
+          platform: platformLabel,
+          defaultValue: "Replied in {{platform}}",
+        })}
+      </p>
+    );
+  }
+  if (delivery.status === "pending") {
+    return (
+      <p data-chet-im-delivery="pending" className="text-xs text-[var(--color-text-muted)]">
+        {t("chet.im.sendingToIm", {
+          platform: platformLabel,
+          defaultValue: "Sending reply to {{platform}}…",
+        })}
+      </p>
+    );
+  }
+  return (
+    <p
+      data-chet-im-delivery="failed"
+      data-status-tone="error"
+      className="break-words text-xs text-rose-600 dark:text-rose-300"
+    >
+      {delivery.error.trim()
+        ? t("chet.im.deliveryFailedWithReason", {
+            platform: platformLabel,
+            error: delivery.error.trim(),
+            defaultValue: "Could not send reply to {{platform}}: {{error}}",
+          })
+        : t("chet.im.deliveryFailed", {
+            platform: platformLabel,
+            defaultValue: "Could not send reply to {{platform}}",
+          })}
+    </p>
+  );
+}
+
 /** What Chet noted to hand off during a call: its wording, not the user's. */
 function VoiceDelegationNote({ item }: { item: ChetRequestItem }) {
   const { t } = useTranslation("modals");
@@ -419,6 +516,8 @@ function RequestEntry({
         />
       ) : item.source === "group" ? (
         <GroupMessageBlock item={item} onOpen={onOpenGroupMessage} />
+      ) : item.source === "im" ? (
+        <ImMessageBlock item={item} />
       ) : folded ? null : (
         <VoiceDelegationNote item={item} />
       )}
@@ -471,6 +570,7 @@ function RequestEntry({
       ) : null}
       {showState ? <StateLine item={item} actions={actions} /> : null}
       {item.source === "group" ? <GroupReplyLine item={item} onOpen={onOpenGroupMessage} /> : null}
+      {item.source === "im" ? <ImReplyLine item={item} /> : null}
     </article>
   );
 }

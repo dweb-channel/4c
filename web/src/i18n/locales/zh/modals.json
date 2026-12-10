@@ -985,6 +985,38 @@
     "repliedInGroup": "已在工作组中回复",
     "openReply": "查看回复",
     "noGroupReply": "尚未看到工作组中的回复。",
+    "im": {
+      "channelCount": "IM · {{count}}",
+      "channelsTitle": "已接入的 IM 私聊通道",
+      "channelsHeading": "IM 通道",
+      "directChannelTitle": "{{platform}}私聊",
+      "connectedAs": "以 {{owner}} 身份连接",
+      "notYou": "不是你？",
+      "bridgeGroup": "桥接所属组：{{group}}",
+      "openSettings": "去设置 →",
+      "retrying": "重试中…",
+      "retryFailed": "重新连接桥接失败。",
+      "repliedInIm": "已回复到{{platform}}",
+      "sendingToIm": "正在发送到{{platform}}…",
+      "deliveryFailed": "未能发送到{{platform}}",
+      "deliveryFailedWithReason": "未能发送到{{platform}}：{{error}}",
+      "states": {
+        "connected": "已连接",
+        "checking": "检查中",
+        "disconnected": "已断开",
+        "rejected": "被拒"
+      },
+      "platforms": {
+        "dingtalk": "钉钉",
+        "feishu": "飞书",
+        "telegram": "Telegram",
+        "slack": "Slack",
+        "discord": "Discord",
+        "mattermost": "Mattermost",
+        "wecom": "企业微信",
+        "weixin": "微信"
+      }
+    },
     "sourceMissing": "更早的一条请求",
     "transcriptIncomplete": "转写不完整。",
     "transcriptUnfinished": "转写未结束。",
