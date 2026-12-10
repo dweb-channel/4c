@@ -1,6 +1,6 @@
 //! Durable facts for the global assistant. A registered input is not proof
 //! that a Runtime received or completed it.
-use cccc_contracts::chet::{GroupInput, GroupInputSender};
+use cccc_contracts::chet::{GroupInput, GroupInputSender, ImDeliveryStatus, ImInput};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -136,6 +136,29 @@ pub enum Record {
         created_at: String,
         transcript: Transcript,
     },
+    /// A private IM chat message. The record keeps the text because no Group
+    /// ledger holds it.
+    ImInput {
+        id: Uuid,
+        created_at: String,
+        input: ImInput,
+    },
+    /// The host may have submitted this IM input after this durable claim.
+    /// A restart must not automatically submit it a second time.
+    ImDispatch {
+        id: Uuid,
+        created_at: String,
+        input_id: Uuid,
+    },
+    /// The host's attempt to return the assistant's answer to the IM chat.
+    ImDelivery {
+        id: Uuid,
+        created_at: String,
+        input_id: Uuid,
+        status: ImDeliveryStatus,
+        #[serde(default)]
+        error: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -169,7 +192,10 @@ impl Record {
             | Self::Receipt { id, .. }
             | Self::Result { id, .. }
             | Self::NotStarted { id, .. }
-            | Self::Transcript { id, .. } => *id,
+            | Self::Transcript { id, .. }
+            | Self::ImInput { id, .. }
+            | Self::ImDispatch { id, .. }
+            | Self::ImDelivery { id, .. } => *id,
         }
     }
 }
@@ -189,6 +215,21 @@ pub struct GroupInputFact {
 }
 
 pub type GroupInputKey = (String, String, String);
+
+/// How an IM input ended, for the reply sent back to its chat.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ImOutcome {
+    /// The Result record's ID and outcome. One Result can answer several
+    /// inputs; the host sends its text to each chat once.
+    Result(Uuid, Outcome),
+    NotStarted(StartFailure),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ImWork {
+    pub waiting: Vec<(Uuid, ImInput)>,
+    pub undelivered: Vec<(Uuid, ImInput, ImOutcome)>,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GroupInputStates {
@@ -595,6 +636,221 @@ impl Store {
         Ok(Registration::Inserted)
     }
 
+    /// Register one private IM message once per provider delivery. A
+    /// redelivery, or the same robot bound in another Group, returns the
+    /// existing input; its Group label stays the first one recorded.
+    pub fn register_im_input(&self, input: ImInput) -> Result<(Uuid, Registration), Error> {
+        let valid = |value: &str| !value.is_empty() && value.trim() == value && value.len() <= 4096;
+        if !valid(&input.platform)
+            || !valid(&input.robot_code)
+            || !valid(&input.chat_id)
+            || !valid(&input.message_id)
+            || !valid(&input.sender_id)
+            || !valid(&input.group_id)
+            || input.sender_name.len() > 4096
+            || input.text.len() > 64 * 1024
+            || (input.text.trim().is_empty() && !input.has_attachments)
+        {
+            return Err(Error::Invalid("invalid IM input"));
+        }
+        let mut lock = self.writer()?;
+        self.initialize(&mut lock)?;
+        let id = Uuid::new_v4();
+        let mut collision = false;
+        let mut existing = None;
+        self.scan(|record| {
+            collision |= record.id() == id;
+            if let Record::ImInput {
+                id, input: prior, ..
+            } = record
+                && prior.platform == input.platform
+                && prior.robot_code == input.robot_code
+                && prior.message_id == input.message_id
+            {
+                let same_message = prior.chat_id == input.chat_id
+                    && prior.sender_id == input.sender_id
+                    && prior.text == input.text
+                    && prior.has_attachments == input.has_attachments;
+                if !same_message {
+                    return Err(Error::IdConflict);
+                }
+                if existing.replace(id).is_some() {
+                    return Err(Error::Corrupt);
+                }
+            }
+            Ok(())
+        })?;
+        if let Some(id) = existing {
+            return Ok((id, self.confirm_existing()?));
+        }
+        if collision {
+            return Err(Error::IdConflict);
+        }
+        self.append(&Record::ImInput {
+            id,
+            created_at: cccc_contracts::utc_now(),
+            input,
+        })?;
+        Ok((id, Registration::Inserted))
+    }
+
+    /// Claim one IM input before attempting Runtime admission. An uncertain
+    /// append is reconciled by retrying this claim, never by resubmitting work.
+    pub fn claim_im_input(&self, input_id: Uuid) -> Result<Registration, Error> {
+        if input_id.is_nil() {
+            return Err(Error::Invalid("input ID is required"));
+        }
+        let mut lock = self.writer()?;
+        self.initialize(&mut lock)?;
+        let id = Uuid::new_v4();
+        let mut found = false;
+        let mut claimed = false;
+        self.scan(|record| {
+            if record.id() == id {
+                return Err(Error::IdConflict);
+            }
+            match record {
+                Record::ImInput { id, .. } if id == input_id => found = true,
+                Record::ImDispatch {
+                    input_id: prior, ..
+                }
+                | Record::Receipt {
+                    input_id: prior, ..
+                }
+                | Record::NotStarted {
+                    input_id: prior, ..
+                } if prior == input_id => claimed = true,
+                Record::Result { input_ids, .. } if input_ids.contains(&input_id) => claimed = true,
+                _ => {}
+            }
+            Ok(())
+        })?;
+        if !found {
+            return Err(Error::UnknownInput);
+        }
+        if claimed {
+            return self.confirm_existing();
+        }
+        self.append(&Record::ImDispatch {
+            id,
+            created_at: cccc_contracts::utc_now(),
+            input_id,
+        })?;
+        Ok(Registration::Inserted)
+    }
+
+    /// Record the one delivery attempt for an IM input's answer. A later call
+    /// for the same input confirms the first record instead of adding another.
+    pub fn record_im_delivery(
+        &self,
+        input_id: Uuid,
+        status: ImDeliveryStatus,
+        error: String,
+    ) -> Result<Registration, Error> {
+        if input_id.is_nil() || error.len() > 4 * 1024 {
+            return Err(Error::Invalid("invalid IM delivery"));
+        }
+        let mut lock = self.writer()?;
+        self.initialize(&mut lock)?;
+        let id = Uuid::new_v4();
+        let mut found = false;
+        let mut answered = false;
+        let mut delivered = false;
+        self.scan(|record| {
+            if record.id() == id {
+                return Err(Error::IdConflict);
+            }
+            match record {
+                Record::ImInput { id, .. } if id == input_id => found = true,
+                Record::Result { input_ids, .. } if input_ids.contains(&input_id) => {
+                    answered = true
+                }
+                Record::NotStarted {
+                    input_id: prior, ..
+                } if prior == input_id => answered = true,
+                Record::ImDelivery {
+                    input_id: prior, ..
+                } if prior == input_id => delivered = true,
+                _ => {}
+            }
+            Ok(())
+        })?;
+        if !found {
+            return Err(Error::UnknownInput);
+        }
+        if !answered {
+            return Err(Error::Invalid("the IM input has no outcome to deliver"));
+        }
+        if delivered {
+            return self.confirm_existing();
+        }
+        self.append(&Record::ImDelivery {
+            id,
+            created_at: cccc_contracts::utc_now(),
+            input_id,
+            status,
+            error,
+        })?;
+        Ok(Registration::Inserted)
+    }
+
+    /// IM inputs still waiting for the Runtime, and finished ones whose
+    /// outcome has not been delivered back to their chat, in history order.
+    pub fn im_work(&self) -> Result<ImWork, Error> {
+        let mut inputs: Vec<(Uuid, ImInput)> = Vec::new();
+        let mut claimed = HashSet::new();
+        let mut delivered = HashSet::new();
+        let mut outcomes: HashMap<Uuid, ImOutcome> = HashMap::new();
+        let Some((_lock, mut file)) = self.reader()? else {
+            return Ok(ImWork::default());
+        };
+        let end = complete_end(&mut file)?;
+        file.seek(SeekFrom::Start(HEADER.len() as u64))
+            .map_err(Error::Rejected)?;
+        let mut reader = BufReader::new(file.take(end - HEADER.len() as u64));
+        while let Some(line) = read_line(&mut reader)? {
+            let record: Record = serde_json::from_slice(&line).map_err(|_| Error::Corrupt)?;
+            match record {
+                Record::ImInput { id, input, .. } => inputs.push((id, input)),
+                Record::ImDispatch { input_id, .. } | Record::Receipt { input_id, .. } => {
+                    claimed.insert(input_id);
+                }
+                Record::NotStarted {
+                    input_id, reason, ..
+                } => {
+                    claimed.insert(input_id);
+                    outcomes.insert(input_id, ImOutcome::NotStarted(reason));
+                }
+                Record::Result {
+                    id,
+                    input_ids,
+                    outcome,
+                    ..
+                } => {
+                    for input_id in input_ids {
+                        claimed.insert(input_id);
+                        outcomes.insert(input_id, ImOutcome::Result(id, outcome.clone()));
+                    }
+                }
+                Record::ImDelivery { input_id, .. } => {
+                    delivered.insert(input_id);
+                }
+                _ => {}
+            }
+        }
+        let mut work = ImWork::default();
+        for (id, input) in inputs {
+            if !claimed.contains(&id) {
+                work.waiting.push((id, input));
+            } else if !delivered.contains(&id)
+                && let Some(outcome) = outcomes.remove(&id)
+            {
+                work.undelivered.push((id, input, outcome));
+            }
+        }
+        Ok(work)
+    }
+
     fn register_group_input_with(
         &self,
         input: GroupInput,
@@ -703,7 +959,9 @@ impl Store {
                 Record::VoiceDelegation { id, .. } if inputs.contains(&id) => {
                     found.insert(id);
                 }
-                Record::GroupInput { id, .. } if inputs.contains(&id) => {
+                Record::GroupInput { id, .. } | Record::ImInput { id, .. }
+                    if inputs.contains(&id) =>
+                {
                     found.insert(id);
                 }
                 Record::Result { input_ids, .. }
@@ -769,7 +1027,9 @@ impl Store {
                 other if other.id() == id => return Err(Error::IdConflict),
                 Record::Input { id, .. } if id == input_id => found = true,
                 Record::VoiceDelegation { id, .. } if id == input_id => found = true,
-                Record::GroupInput { id, .. } if id == input_id => found = true,
+                Record::GroupInput { id, .. } | Record::ImInput { id, .. } if id == input_id => {
+                    found = true
+                }
                 Record::Receipt {
                     input_id: prior, ..
                 } if prior == input_id => {
@@ -834,6 +1094,7 @@ impl Store {
                     found = true;
                     group_input = true;
                 }
+                Record::ImInput { id, .. } if id == input_id => found = true,
                 Record::GroupDispatch {
                     input_id: prior, ..
                 } if prior == input_id && reason == StartFailure::SourceUnavailable => {
@@ -1107,7 +1368,16 @@ impl Store {
                     found = true;
                     true
                 }
-                Record::GroupDispatch { input_id, .. } => *input_id == id,
+                Record::ImInput { id: input, .. } if *input == id => {
+                    if found {
+                        return Err(Error::Corrupt);
+                    }
+                    found = true;
+                    true
+                }
+                Record::GroupDispatch { input_id, .. }
+                | Record::ImDispatch { input_id, .. }
+                | Record::ImDelivery { input_id, .. } => *input_id == id,
                 Record::Receipt { input_id, .. } => *input_id == id,
                 Record::NotStarted { input_id, .. } => *input_id == id,
                 Record::Result { input_ids, .. } => input_ids.contains(&id),
@@ -1449,11 +1719,14 @@ fn scan_group_input_states(file: &mut File, end: u64) -> Result<GroupInputStates
     while let Some(line) = read_line(&mut reader)? {
         let record: Record = serde_json::from_slice(&line).map_err(|_| Error::Corrupt)?;
         match record {
-            Record::Input { id, .. } | Record::VoiceDelegation { id, .. } => {
+            Record::Input { id, .. }
+            | Record::VoiceDelegation { id, .. }
+            | Record::ImInput { id, .. } => {
                 if !known_inputs.insert(id) {
                     return Err(Error::Corrupt);
                 }
             }
+            Record::ImDispatch { .. } | Record::ImDelivery { .. } => {}
             Record::GroupInput { id, input, .. } => {
                 if !known_inputs.insert(id) {
                     return Err(Error::Corrupt);
@@ -1592,6 +1865,127 @@ mod tests {
         let temp = tempfile::tempdir().expect("temporary home");
         let store = Store::new(temp.path());
         (temp, store)
+    }
+
+    fn im_input(message_id: &str, group_id: &str) -> ImInput {
+        ImInput {
+            platform: "dingtalk".into(),
+            robot_code: "robot".into(),
+            chat_id: "cid_direct".into(),
+            message_id: message_id.into(),
+            sender_id: "staff_owner".into(),
+            sender_name: "Owner".into(),
+            group_id: group_id.into(),
+            text: "hello".into(),
+            has_attachments: false,
+        }
+    }
+
+    fn im_outcome(text: &str) -> Outcome {
+        Outcome {
+            generation: "gen".into(),
+            turn_id: "turn".into(),
+            status: "completed".into(),
+            text: text.into(),
+            error: String::new(),
+        }
+    }
+
+    #[test]
+    fn im_input_is_registered_once_per_robot_delivery_even_across_groups() {
+        let (_temp, store) = fixture();
+        let (id, first) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        assert_eq!(first, Registration::Inserted);
+        // A provider redelivery and the same robot bound in another Group.
+        assert_eq!(
+            store.register_im_input(im_input("m1", "g_a")).unwrap().0,
+            id
+        );
+        assert_eq!(
+            store.register_im_input(im_input("m1", "g_b")).unwrap().0,
+            id
+        );
+        let mut changed = im_input("m1", "g_a");
+        changed.text = "different".into();
+        assert!(matches!(
+            store.register_im_input(changed),
+            Err(Error::IdConflict)
+        ));
+        let work = store.im_work().unwrap();
+        assert_eq!(work.waiting.len(), 1);
+        assert_eq!(work.waiting[0].1.group_id, "g_a");
+    }
+
+    #[test]
+    fn im_input_waits_until_claimed_then_awaits_one_delivery() {
+        let (_temp, store) = fixture();
+        let (id, _) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        assert!(matches!(
+            store.record_im_delivery(id, ImDeliveryStatus::Sent, String::new()),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(store.claim_im_input(id).unwrap(), Registration::Inserted);
+        assert_ne!(store.claim_im_input(id).unwrap(), Registration::Inserted);
+        let work = store.im_work().unwrap();
+        assert!(work.waiting.is_empty() && work.undelivered.is_empty());
+
+        store
+            .record_result(Uuid::new_v4(), vec![id], im_outcome("answer"))
+            .unwrap();
+        let work = store.im_work().unwrap();
+        assert_eq!(work.undelivered.len(), 1);
+        assert!(matches!(
+            &work.undelivered[0].2,
+            ImOutcome::Result(_, outcome) if outcome.text == "answer"
+        ));
+
+        assert_eq!(
+            store
+                .record_im_delivery(id, ImDeliveryStatus::Sent, String::new())
+                .unwrap(),
+            Registration::Inserted
+        );
+        assert_ne!(
+            store
+                .record_im_delivery(id, ImDeliveryStatus::Failed, "late".into())
+                .unwrap(),
+            Registration::Inserted
+        );
+        assert_eq!(store.im_work().unwrap(), ImWork::default());
+        let related = store.find_input(id).unwrap().unwrap();
+        assert!(
+            related
+                .iter()
+                .any(|r| matches!(r, Record::ImDelivery { .. }))
+        );
+    }
+
+    #[test]
+    fn cancelled_im_input_is_delivered_as_not_started() {
+        let (_temp, store) = fixture();
+        let (id, _) = store.register_im_input(im_input("m1", "g_a")).unwrap();
+        store
+            .record_not_started(Uuid::new_v4(), id, StartFailure::Cancelled)
+            .unwrap();
+        let work = store.im_work().unwrap();
+        assert!(work.waiting.is_empty());
+        assert_eq!(
+            work.undelivered[0].2,
+            ImOutcome::NotStarted(StartFailure::Cancelled)
+        );
+    }
+
+    #[test]
+    fn im_input_requires_text_or_attachments() {
+        let (_temp, store) = fixture();
+        let mut empty = im_input("m1", "g_a");
+        empty.text = "  ".into();
+        assert!(matches!(
+            store.register_im_input(empty.clone()),
+            Err(Error::Invalid(_))
+        ));
+        empty.has_attachments = true;
+        assert!(store.register_im_input(empty).is_ok());
     }
 
     fn request(text: &str) -> TextRequest {

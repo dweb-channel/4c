@@ -33,6 +33,37 @@ pub enum GroupInputSender {
     },
 }
 
+/// A private IM chat message given to the assistant.
+///
+/// Unlike a Group input, no Group ledger holds this text, so the record keeps
+/// it. `(platform, robot_code, message_id)` identifies one delivery from the
+/// IM provider: a redelivery, or the same robot bound in several Groups,
+/// registers the same input once. `group_id` names the Group whose IM bridge
+/// carried the message; it is a label, not a reply destination.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImInput {
+    pub platform: String,
+    pub robot_code: String,
+    pub chat_id: String,
+    pub message_id: String,
+    pub sender_id: String,
+    #[serde(default)]
+    pub sender_name: String,
+    pub group_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub has_attachments: bool,
+}
+
+/// Whether the assistant's answer to an IM input reached the chat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImDeliveryStatus {
+    Sent,
+    Failed,
+}
+
 /// Unattended mode: while it is on, Group messages addressed to the user are
 /// also given to Chet, which acts for the user. It belongs to this instance's
 /// user, not to any Group. The host sets `since` when the mode turns on and
