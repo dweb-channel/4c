@@ -44,9 +44,12 @@ const INSTALLER_PHASE_API: &str = "# CCCC_INSTALL_PHASE_API=1";
 const SELF_CHECK_MAX_BYTES: usize = 64 * 1024;
 const PHASE_OUTPUT_MAX_BYTES: usize = 256 * 1024;
 const PROGRAM: &str = if cfg!(windows) { "cccc.exe" } else { "cccc" };
-/// How long a host that came back looks for the agents its update stopped or
-/// kept before it records what it found.
+/// How long a host that came back keeps looking for the agents its update
+/// stopped or kept while none of them is newly found. The daemon starts
+/// stopped agents again one by one, so each agent found starts this wait anew.
 const AGENTS_OBSERVE_BUDGET: Duration = Duration::from_secs(10);
+/// The longest a host looks in all, however steadily agents keep coming back.
+const AGENTS_OBSERVE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Set while this host looks for the agents of the result it just recorded.
 /// The same host serves that result, so one still marked as observing while
@@ -2058,7 +2061,8 @@ fn expected(stopped: &ShutdownReport) -> &[AgentIdentity] {
 /// is back: one kept running should be found with the same launch, one
 /// stopped with a launch of its own. What one look proves stays proven.
 async fn observe_agents(home: &HomeLayout, stopped: &ShutdownReport) -> UpdateAgents {
-    let deadline = Instant::now() + AGENTS_OBSERVE_BUDGET;
+    let limit = Instant::now() + AGENTS_OBSERVE_LIMIT;
+    let mut deadline = Instant::now() + AGENTS_OBSERVE_BUDGET;
     let mut titles = Titles::new(home);
     let retired: Vec<_> = stopped
         .confirmed_stopped
@@ -2096,12 +2100,22 @@ async fn observe_agents(home: &HomeLayout, stopped: &ShutdownReport) -> UpdateAg
         let observed = cccc_daemon::session_owner::observations(home, budget)
             .await
             .ok();
+        let proven_before = found.proven();
         found = reconcile(stopped, observed.as_ref(), &found, &retired);
+        if found.proven() > proven_before {
+            deadline = observe_deadline(Instant::now(), limit);
+        }
         if found.settled || Instant::now() >= deadline {
             return named(home, found);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// When a look that just found another agent ends: a full wait from now,
+/// never past the overall limit.
+fn observe_deadline(now: Instant, limit: Instant) -> Instant {
+    (now + AGENTS_OBSERVE_BUDGET).min(limit)
 }
 
 /// The agents a stop receipt names, as one observation found them.
@@ -2113,6 +2127,14 @@ struct Reconciled {
     unconfirmed: Vec<AgentIdentity>,
     /// Every agent the update kept or stopped was found running.
     settled: bool,
+}
+
+impl Reconciled {
+    /// How many agents some look has found back. What one look proves stays
+    /// proven, so this never falls between looks.
+    fn proven(&self) -> usize {
+        self.reattached.len() + self.restarted.len()
+    }
 }
 
 /// Each agent the receipt names, as this observation found it. One that an

@@ -538,6 +538,47 @@ fn stopped_agents_count_as_restarted_only_with_a_new_launch() {
 }
 
 #[test]
+fn each_agent_found_back_extends_the_look_up_to_the_limit() {
+    let stopped = receipt(
+        ShutdownMode::Stop,
+        vec![
+            agent("early", Some("g1"), None),
+            agent("late", Some("g2"), None),
+        ],
+        Vec::new(),
+    );
+    let first = reconcile(
+        &stopped,
+        Some(&observed(vec![agent("early", Some("g7"), Some("o2"))], &[])),
+        &Reconciled::default(),
+        &[],
+    );
+    assert_eq!(first.proven(), 1);
+    // A look that finds nobody new leaves the count, so the wait is not renewed.
+    let idle = reconcile(&stopped, Some(&observed(Vec::new(), &[])), &first, &[]);
+    assert_eq!(idle.proven(), 1);
+    assert!(!idle.settled);
+    // The last agent the daemon starts again is still found after the first wait.
+    let all = reconcile(
+        &stopped,
+        Some(&observed(vec![agent("late", Some("g8"), Some("o2"))], &[])),
+        &idle,
+        &[],
+    );
+    assert_eq!(all.proven(), 2);
+    assert!(all.settled);
+
+    let start = Instant::now();
+    let limit = start + AGENTS_OBSERVE_LIMIT;
+    assert_eq!(
+        observe_deadline(start, limit),
+        start + AGENTS_OBSERVE_BUDGET
+    );
+    let near_limit = limit - Duration::from_secs(1);
+    assert_eq!(observe_deadline(near_limit, limit), limit);
+}
+
+#[test]
 fn update_reports_a_stopped_retired_member_only_after_confirming_absence() {
     let retired = agent("old", Some("g1"), Some("o1"));
     let stopped = receipt(ShutdownMode::Stop, vec![retired.clone()], Vec::new());
