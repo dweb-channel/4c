@@ -3509,3 +3509,443 @@ async fn chet_im_input_waits_for_the_runtime_then_dispatches_once() {
     let _ = fixture.state.shutdown.send(());
     fixture.stop().await;
 }
+
+// T1056 B5–B8c: `/stop` from a Chet-routed private chat, through the real
+// owner, history and fake Runtime. `stop_chat` is what the DingTalk handler
+// runs for the owner's `/stop`.
+async fn register_im_input_in(
+    fixture: &ChetHttpFixture,
+    chat_id: &str,
+    message_id: &str,
+    text: &str,
+) -> uuid::Uuid {
+    let mut input = im_fixture_input(message_id, text);
+    input.chat_id = chat_id.into();
+    let registered = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_im_input",
+            json!({"by":"user","input":input}),
+        ))
+        .await
+        .expect("register IM input");
+    assert!(registered.ok, "IM input was not registered");
+    uuid::Uuid::parse_str(registered.result["id"].as_str().expect("id")).expect("UUID")
+}
+
+async fn im_records(fixture: &ChetHttpFixture, id: uuid::Uuid) -> Vec<Value> {
+    let found = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_find",
+            json!({"by":"user","id":id}),
+        ))
+        .await
+        .expect("history");
+    found.result["records"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+async fn wait_im_kind(fixture: &ChetHttpFixture, id: uuid::Uuid, kind: &str) -> Vec<Value> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let records = im_records(fixture, id).await;
+            if records.iter().any(|record| record["kind"] == kind) {
+                break records;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("IM input {id} never recorded {kind}"))
+}
+
+async fn wait_chet_status(fixture: &ChetHttpFixture, list: &str, id: uuid::Uuid) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.state.codex_voice.chet_status().await[list]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&json!(id)))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{id} never {list}"));
+}
+
+async fn stop(fixture: &ChetHttpFixture, chat_id: &str) -> crate::chet_im_stop::StopSummary {
+    crate::chet_im_stop::stop_chat(
+        &fixture.client,
+        &fixture.state.codex_voice,
+        "g_bridge",
+        chat_id,
+    )
+    .await
+    .expect("/stop")
+}
+
+fn delivery_status(records: &[Value]) -> Vec<String> {
+    records
+        .iter()
+        .filter(|record| record["kind"] == "im_delivery")
+        .map(|record| record["status"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+async fn post_web_input(fixture: &ChetHttpFixture, text: &str) -> uuid::Uuid {
+    let id = uuid::Uuid::new_v4();
+    let (status, _) = fixture
+        .request(
+            "POST",
+            "/api/v1/chet/inputs",
+            json!({"id":id,"request":{"text":text,"context":null}}),
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    id
+}
+
+// B5 + B6 + B7: `/stop` cancels the chat's own current turn and nothing else;
+// the user's Web input queued behind it then runs. A second `/stop`, while
+// that Web input is current and the owner still holds the finished IM input,
+// cancels nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_stop_cancels_only_the_chats_turn_and_is_idempotent() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_stop_cancels_only_the_chats_turn_and_is_idempotent",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let im = register_im_input(&fixture, "msg-1", "HOLD private question").await;
+    crate::chet_im_input::spawn(fixture.state.clone());
+    wait_im_kind(&fixture, im, "receipt").await;
+    let web = post_web_input(&fixture, "HOLD the user's own Web task").await;
+    fixture.wait_queued(web).await;
+
+    let first = stop(&fixture, "cid-private").await;
+    assert_eq!(
+        first,
+        crate::chet_im_stop::StopSummary {
+            stopped_turn: true,
+            ..Default::default()
+        }
+    );
+    assert_eq!(first.reply(), "已停止当前回复。");
+    let records = wait_im_kind(&fixture, im, "result").await;
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "result" && record["outcome"]["status"] == "cancelled"),
+        "{records:?}"
+    );
+    assert_eq!(delivery_status(&records), vec!["covered"], "one reply only");
+
+    // The Web input keeps its place and runs; nothing settled it.
+    wait_chet_status(&fixture, "working", web).await;
+    let web_facts = fixture.wait_for(web, "receipt").await;
+    assert!(
+        !web_facts
+            .iter()
+            .any(|record| matches!(record["kind"].as_str(), Some("result" | "not_started"))),
+        "{web_facts:?}"
+    );
+
+    // B6/B7: the owner still holds the cancelled IM input while the Web turn
+    // keeps Chet busy; `/stop` must not cancel that different turn.
+    let second = stop(&fixture, "cid-private").await;
+    assert_eq!(second, crate::chet_im_stop::StopSummary::default());
+    assert_eq!(second.reply(), "当前没有正在处理的回复。");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let status = fixture.state.codex_voice.chet_status().await;
+    assert!(
+        status["working"]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&json!(web))),
+        "the Web turn is still running: {status}"
+    );
+    let web_facts = fixture.wait_for(web, "receipt").await;
+    assert!(
+        !web_facts.iter().any(|record| record["kind"] == "result"),
+        "{web_facts:?}"
+    );
+    assert_eq!(
+        delivery_status(&im_records(&fixture, im).await),
+        vec!["covered"],
+        "a repeated /stop adds no delivery"
+    );
+    assert_eq!(
+        im_prompts_seen(&fixture.home),
+        vec![
+            "HOLD private question".to_owned(),
+            "HOLD the user's own Web task".to_owned()
+        ]
+    );
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}
+
+// B8: while Chet cannot start, `/stop` settles only this chat's waiting
+// inputs, as covered by its one reply; another chat's input still runs once
+// Chet can start, and a repeated `/stop` settles nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_stop_settles_only_the_chats_waiting_inputs() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_stop_settles_only_the_chats_waiting_inputs",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let runtime = fixture._temp.path().join("devin");
+    let program = std::fs::read(&runtime).expect("fake Runtime");
+    std::fs::remove_file(&runtime).expect("remove fake Runtime");
+    let mine = [
+        register_im_input_in(&fixture, "cid-private", "msg-1", "mine one").await,
+        register_im_input_in(&fixture, "cid-private", "msg-2", "mine two").await,
+    ];
+    let other = register_im_input_in(&fixture, "cid-other", "msg-3", "another chat").await;
+    crate::chet_im_input::spawn(fixture.state.clone());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let first = stop(&fixture, "cid-private").await;
+    assert_eq!(
+        first,
+        crate::chet_im_stop::StopSummary {
+            cancelled_waiting: 2,
+            ..Default::default()
+        }
+    );
+    assert_eq!(first.reply(), "已取消排队中的消息。");
+    for id in mine {
+        let records = im_records(&fixture, id).await;
+        assert!(
+            records
+                .iter()
+                .any(|record| record["kind"] == "not_started" && record["reason"] == "cancelled"),
+            "{records:?}"
+        );
+        assert_eq!(delivery_status(&records), vec!["covered"]);
+    }
+    let waiting = im_waiting(&fixture).await;
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0]["id"], json!(other));
+
+    let again = stop(&fixture, "cid-private").await;
+    assert_eq!(again, crate::chet_im_stop::StopSummary::default());
+
+    std::fs::write(&runtime, program).expect("restore fake Runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    wait_im_result(&fixture, other, Duration::from_secs(40)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(im_prompts_seen(&fixture.home), vec!["another chat"]);
+    for id in mine {
+        let kinds = im_record_kinds(&fixture, id).await;
+        assert!(
+            !kinds
+                .iter()
+                .any(|kind| matches!(kind.as_str(), "im_dispatch" | "receipt" | "result")),
+            "{kinds:?}"
+        );
+    }
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}
+
+// B8c-1: a `/stop` between the claim and the submission: the input is never
+// submitted and is settled as covered. The chat's next message is not caught
+// by that old `/stop`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_stop_between_claim_and_submission_prevents_it() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_stop_between_claim_and_submission_prevents_it",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let (claimed_tx, claimed_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *crate::chet_im_input::test_hooks::AFTER_CLAIM
+        .lock()
+        .expect("hook") = Some((claimed_tx, release_rx));
+    let id = register_im_input(&fixture, "msg-1", "stopped before submission").await;
+    crate::chet_im_input::spawn(fixture.state.clone());
+    let claimed = tokio::time::timeout(Duration::from_secs(20), claimed_rx)
+        .await
+        .expect("claim reached")
+        .expect("claimed id");
+    assert_eq!(claimed, id);
+
+    let summary = stop(&fixture, "cid-private").await;
+    assert_eq!(
+        summary,
+        crate::chet_im_stop::StopSummary {
+            cancelled_waiting: 1,
+            ..Default::default()
+        }
+    );
+    release_tx.send(()).expect("release the owner");
+    let records = wait_im_kind(&fixture, id, "not_started").await;
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "not_started" && record["reason"] == "cancelled"),
+        "{records:?}"
+    );
+    let records = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let records = im_records(&fixture, id).await;
+            if !delivery_status(&records).is_empty() {
+                break records;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("covered");
+    assert_eq!(delivery_status(&records), vec!["covered"]);
+    assert!(
+        !records
+            .iter()
+            .any(|record| matches!(record["kind"].as_str(), Some("receipt" | "result"))),
+        "{records:?}"
+    );
+
+    let next = register_im_input(&fixture, "msg-2", "the next message").await;
+    wait_im_result(&fixture, next, Duration::from_secs(20)).await;
+    assert_eq!(im_prompts_seen(&fixture.home), vec!["the next message"]);
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}
+
+// B8c-2: the chat's input was submitted but waits in Chet's queue behind the
+// user's own Web input: `/stop` withdraws just that input, which never runs,
+// and the Web turn is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_stop_withdraws_a_queued_input_without_touching_the_current_turn() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_stop_withdraws_a_queued_input_without_touching_the_current_turn",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let web = post_web_input(&fixture, "HOLD the user's own Web task").await;
+    fixture.wait_for(web, "receipt").await;
+    let im = register_im_input(&fixture, "msg-1", "queued private question").await;
+    crate::chet_im_input::spawn(fixture.state.clone());
+    wait_chet_status(&fixture, "queued", im).await;
+
+    let summary = stop(&fixture, "cid-private").await;
+    assert_eq!(
+        summary,
+        crate::chet_im_stop::StopSummary {
+            cancelled_waiting: 1,
+            ..Default::default()
+        },
+        "withdrawn from the queue, not left to run"
+    );
+    let records = wait_im_kind(&fixture, im, "not_started").await;
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "not_started" && record["reason"] == "cancelled"),
+        "{records:?}"
+    );
+    assert_eq!(delivery_status(&records), vec!["covered"]);
+    let status = fixture.state.codex_voice.chet_status().await;
+    assert!(
+        status["working"]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&json!(web))),
+        "the Web turn is still running: {status}"
+    );
+    assert!(
+        !status["queued"]
+            .as_array()
+            .is_some_and(|ids| ids.contains(&json!(im))),
+        "{status}"
+    );
+    assert_eq!(
+        im_prompts_seen(&fixture.home),
+        vec!["HOLD the user's own Web task".to_owned()]
+    );
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}
+
+fn full_prompts_seen(home: &HomeLayout) -> Vec<String> {
+    let requests = cccc_core::codex_voice_settings::workdir(home)
+        .expect("workdir")
+        .join("fixture_requests.jsonl");
+    std::fs::read_to_string(requests)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|request| request["method"] == "session/prompt")
+        .filter_map(|request| {
+            request["params"]["prompt"][0]["text"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+// B9 end to end: a stored attachment reaches Chet's prompt as a readable local
+// path in the receiving Group's blobs, and a failed one is named as missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_im_attachments_reach_the_runtime_prompt() {
+    if isolated_child(
+        "codex_voice::acp_regression_tests::chet_im_attachments_reach_the_runtime_prompt",
+    ) {
+        return;
+    }
+    let fixture = ChetHttpFixture::new().await;
+    let bridge = cccc_core::GroupStore::new(fixture.home.clone())
+        .expect("groups")
+        .create("bridge", "")
+        .expect("group")
+        .group_id;
+    let blob = cccc_core::blobs::store(&fixture.home, &bridge, b"fake png bytes").expect("blob");
+    let mut input = im_fixture_input("msg-1", "what is in this picture?");
+    input.group_id = bridge.clone();
+    input.has_attachments = true;
+    input.attachments = vec![cccc_contracts::chet::ImAttachment {
+        kind: "image".into(),
+        path: blob.path.clone(),
+        title: "screen.png".into(),
+        mime_type: "image/png".into(),
+        bytes: blob.bytes as u64,
+        sha256: blob.sha256.clone(),
+    }];
+    input.attachments_failed = 1;
+    let registered = fixture
+        .client
+        .call(&chet_daemon_request(
+            "chet_history_im_input",
+            json!({"by":"user","input":input}),
+        ))
+        .await
+        .expect("register");
+    assert!(registered.ok, "{:?}", registered.error);
+    let id = uuid::Uuid::parse_str(registered.result["id"].as_str().expect("id")).expect("UUID");
+
+    crate::chet_im_input::spawn(fixture.state.clone());
+    wait_im_result(&fixture, id, Duration::from_secs(20)).await;
+    let prompts = full_prompts_seen(&fixture.home);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let prompt = &prompts[0];
+    let local = cccc_core::blobs::resolve(&fixture.home, &bridge, &blob.path).expect("local");
+    assert!(local.is_absolute());
+    assert_eq!(std::fs::read(&local).expect("readable"), b"fake png bytes");
+    assert!(prompt.contains(&*local.to_string_lossy()), "{prompt}");
+    assert!(prompt.contains("\"title\":\"screen.png\""), "{prompt}");
+    assert!(prompt.contains("\"mime_type\":\"image/png\""), "{prompt}");
+    assert!(prompt.contains("what is in this picture?"), "{prompt}");
+    assert!(
+        prompt.contains("1 attachment(s) could not be downloaded"),
+        "{prompt}"
+    );
+    let _ = fixture.state.shutdown.send(());
+    fixture.stop().await;
+}
