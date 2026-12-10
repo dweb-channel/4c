@@ -21,6 +21,23 @@ vi.mock("react-i18next", () => ({
 vi.mock("../../components/LazyMarkdownRenderer", () => ({
   LazyMarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div>,
 }));
+vi.mock("../voice/NativeSessionTerminal", () => ({
+  NativeSessionTerminal: ({
+    generation,
+    buildWebSocketUrl,
+    disconnectedTitle,
+  }: {
+    generation: string;
+    buildWebSocketUrl: (query: string) => string;
+    disconnectedTitle?: string;
+  }) => (
+    <div
+      data-mock-native-terminal={generation}
+      data-ws-url={buildWebSocketUrl("")}
+      data-disconnected-title={disconnectedTitle || ""}
+    />
+  ),
+}));
 
 const GROUP_A: ChetGroupContext = { group_id: "g-a", group_title: "Design", scope_key: null };
 
@@ -158,6 +175,86 @@ it("says which folder Claude must trust before Chet can start", () => {
     ),
   );
   expect(host.textContent).toContain('chet.startUntrusted:{"workspace":"/home/u/.cccc/chet"}');
+});
+
+it("embeds the confirmation terminal while confirmation_terminal is active and clears it once Chet starts", () => {
+  const makeChet = (open: boolean) =>
+    ({
+      items: [],
+      status: {
+        generation: open ? null : "gen-running",
+        preparing: [],
+        queued: [],
+        working: [],
+        history_write_failed: false,
+        start_problem: open
+          ? { code: "claude_workspace_untrusted", workspace: "/home/u/.cccc/chet" }
+          : null,
+        owner_busy: false,
+        confirmation_terminal: open,
+        confirmation_generation: open ? "chet-confirm-42" : null,
+      },
+      historyError: null,
+      loaded: true,
+      hasOlder: false,
+      loadingOlder: false,
+      loadOlder: vi.fn(),
+      skipped: 0,
+      problems: new Map(),
+      storageAvailable: true,
+      resentIds: new Set(),
+      sendAgain: vi.fn(),
+      retry: vi.fn(),
+      putBack: vi.fn(),
+      dismiss: vi.fn(),
+      draft: "",
+      composerProblem: null,
+      duplicateRisk: false,
+      setText: vi.fn(),
+      send: vi.fn(),
+      clearComposerProblem: vi.fn(),
+    }) as unknown as ChetConversation;
+  const controller = {
+    conversation: [],
+    call: null,
+    analystWorking: false,
+  } as unknown as CodexVoiceSessionController;
+
+  act(() =>
+    root.render(
+      <ChetConversationPane
+        controller={controller}
+        chet={makeChet(true)}
+        isDark={false}
+        visible
+        analystExpanded={false}
+        onToggleAnalyst={vi.fn()}
+        onReviewRecovery={vi.fn()}
+      />,
+    ),
+  );
+  const card = host.querySelector<HTMLElement>(
+    '[data-chet-confirmation-terminal="chet-confirm-42"]',
+  );
+  expect(card).toBeTruthy();
+  const term = card?.querySelector<HTMLElement>('[data-mock-native-terminal="chet-confirm-42"]');
+  expect(term?.dataset.wsUrl).toContain("/api/v1/codex_voice/analysts/chet-confirm-42/terminal");
+  expect(term?.dataset.disconnectedTitle).toContain("chet.confirmationTerminalClosed");
+
+  act(() =>
+    root.render(
+      <ChetConversationPane
+        controller={controller}
+        chet={makeChet(false)}
+        isDark={false}
+        visible
+        analystExpanded={false}
+        onToggleAnalyst={vi.fn()}
+        onReviewRecovery={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.querySelector("[data-chet-confirmation-terminal]")).toBeNull();
 });
 
 function timeline(

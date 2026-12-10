@@ -181,6 +181,10 @@ export type ChetStatus = {
   owner_busy: boolean;
   /** IM direct chats routed to Chet across Groups. */
   im_channels?: ChetImChannel[];
+  /** True while a one-shot Claude trust/disclaimer confirmation terminal is open for Chet. */
+  confirmation_terminal?: boolean;
+  /** Terminal generation ("chet-confirm-...") to attach via the analyst terminal WebSocket. */
+  confirmation_generation?: string | null;
 };
 
 export type ChetSources = ReadonlyMap<string, ChetGroupSource>;
@@ -483,6 +487,11 @@ export async function fetchChetStatus(signal?: AbortSignal): Promise<ApiResponse
       start_problem: startProblem(value.start_problem) ?? null,
       owner_busy: value.owner_busy === true,
       im_channels: parseImChannels(value.im_channels),
+      confirmation_terminal: value.confirmation_terminal === true,
+      confirmation_generation:
+        isString(value.confirmation_generation) && value.confirmation_generation.trim()
+          ? value.confirmation_generation
+          : null,
     },
   };
 }

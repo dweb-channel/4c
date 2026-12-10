@@ -22,6 +22,7 @@ type Props = {
   lifecycleHint: string;
   rejectedHint: string;
   reconnectHint: string;
+  disconnectedTitle?: string;
 };
 
 export function NativeSessionTerminal({
@@ -35,6 +36,7 @@ export function NativeSessionTerminal({
   lifecycleHint,
   rejectedHint,
   reconnectHint,
+  disconnectedTitle,
 }: Props) {
   const { t } = useTranslation("modals");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -188,7 +190,7 @@ export function NativeSessionTerminal({
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--glass-panel-bg)] p-8 text-center text-[var(--color-text-tertiary)]">
             <TerminalIcon size={42} />
             <div className="mt-4 text-base font-medium text-[var(--color-text-primary)]">
-              {t("codexVoiceTerminalDisconnected")}
+              {disconnectedTitle || t("codexVoiceTerminalDisconnected")}
             </div>
             <p className="mt-2 max-w-md text-sm leading-6">
               {connectionFailed ? rejectedHint : reconnectHint}

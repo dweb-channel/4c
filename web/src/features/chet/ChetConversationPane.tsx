@@ -11,6 +11,7 @@ import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { isAcpAuthenticationCode } from "../../utils/runtimeConfirmationKeys";
 import { ChetComposer } from "./ChetComposer";
+import { ChetConfirmationTerminal } from "./ChetConfirmationTerminal";
 import { ChetTimeline } from "./ChetTimelineView";
 import { unsavedLiveTurns } from "./chetTimeline";
 import type { ChetConversation } from "./useChetConversation";
@@ -98,6 +99,14 @@ export function ChetConversationPane({
     chet.status?.history_write_failed ? t("chet.writeFailed") : "",
     chet.historyError ? t("chet.historyUnavailable", { error: chet.historyError }) : "",
   ].filter(Boolean);
+  const confirmationGeneration =
+    chet.status?.confirmation_terminal && chet.status.confirmation_generation?.trim()
+      ? chet.status.confirmation_generation.trim()
+      : null;
+  const untrustedWorkspace =
+    chet.status?.start_problem?.code === "claude_workspace_untrusted"
+      ? chet.status.start_problem.workspace
+      : undefined;
   return (
     <section
       className={`${visible ? "flex" : "hidden"} min-h-0 min-w-0 flex-col lg:flex`}
@@ -135,6 +144,13 @@ export function ChetConversationPane({
             </div>
           </SettingsNotice>
         </div>
+      ) : null}
+      {!decisionsOpen && confirmationGeneration ? (
+        <ChetConfirmationTerminal
+          generation={confirmationGeneration}
+          isVisible={visible}
+          workspace={untrustedWorkspace}
+        />
       ) : null}
       {decisionsOpen ? (
         <ChetDecisionQueue
