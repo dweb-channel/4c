@@ -54,6 +54,33 @@ pub struct ImInput {
     pub text: String,
     #[serde(default)]
     pub has_attachments: bool,
+    /// Files stored before the input was recorded. They are not part of the
+    /// delivery identity: a redelivery whose downloads came out differently is
+    /// the same input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ImAttachment>,
+    /// Attachments whose download failed; the message is kept without them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attachments_failed: u32,
+}
+
+/// One file of an IM input, stored in the receiving Group's blob store.
+/// `path` is relative to that Group's state directory, as for Group IM
+/// attachments, and content-addressed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImAttachment {
+    pub kind: String,
+    pub path: String,
+    pub title: String,
+    #[serde(default)]
+    pub mime_type: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Whether the assistant's answer to an IM input reached the chat.

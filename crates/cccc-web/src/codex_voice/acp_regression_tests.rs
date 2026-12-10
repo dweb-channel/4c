@@ -3262,6 +3262,8 @@ fn im_fixture_input(message_id: &str, text: &str) -> cccc_contracts::chet::ImInp
         group_id: "g_bridge".into(),
         text: text.into(),
         has_attachments: false,
+        attachments: Vec::new(),
+        attachments_failed: 0,
     }
 }
 

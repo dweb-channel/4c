@@ -250,7 +250,8 @@ impl CallbackHandler for Handler {
         let attachments = self
             .attachments
             .materialize(&self.home, &self.group_id, &message)
-            .await;
+            .await
+            .stored;
         if text.is_empty() && attachments.is_empty() {
             return (AckMessage::STATUS_OK, "attachment download failed".into());
         }
@@ -407,6 +408,15 @@ impl Handler {
         text: &str,
         sender_id: &str,
     ) -> (u16, String) {
+        // Download before recording, so the input lists what Chet can read; a
+        // redelivery keeps the first record whatever its own downloads gave.
+        let downloads = if has_attachments(message) {
+            self.attachments
+                .materialize(&self.home, &self.group_id, message)
+                .await
+        } else {
+            super::dingtalk_inbound::Materialized::default()
+        };
         let input = cccc_contracts::chet::ImInput {
             platform: PLATFORM.into(),
             robot_code: message.robot_code.clone().unwrap_or_default(),
@@ -417,6 +427,12 @@ impl Handler {
             group_id: self.group_id.clone(),
             text: text.to_owned(),
             has_attachments: has_attachments(message),
+            attachments: downloads
+                .stored
+                .iter()
+                .filter_map(super::chet_route::im_attachment)
+                .collect(),
+            attachments_failed: u32::try_from(downloads.failed).unwrap_or(u32::MAX),
         };
         let request = cccc_contracts::DaemonRequest {
             v: 1,

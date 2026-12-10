@@ -116,6 +116,8 @@ fn idempotency_key_ignores_chat_and_group() {
         group_id: group_id.into(),
         text: "hello".into(),
         has_attachments: false,
+        attachments: Vec::new(),
+        attachments_failed: 0,
     };
     let key = im_idempotency_key(&input("g_a", "cid-1"));
     assert_eq!(key, "im:dingtalk:robot-1:msg-1");

@@ -264,3 +264,25 @@ pub(crate) fn chat_route(
 #[cfg(test)]
 #[path = "chet_route_tests.rs"]
 mod tests;
+
+/// One stored Group IM attachment as an IM input lists it. A value missing a
+/// stored path or digest was not stored and is left out.
+pub(crate) fn im_attachment(value: &Value) -> Option<cccc_contracts::chet::ImAttachment> {
+    let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
+    let path = text("path");
+    let sha256 = text("sha256");
+    if path.is_empty() || sha256.is_empty() {
+        return None;
+    }
+    Some(cccc_contracts::chet::ImAttachment {
+        kind: text("kind").to_owned(),
+        path: path.to_owned(),
+        title: text("title").to_owned(),
+        mime_type: text("mime_type").to_owned(),
+        bytes: value
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        sha256: sha256.to_owned(),
+    })
+}

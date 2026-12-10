@@ -1,6 +1,9 @@
 //! Durable facts for the global assistant. A registered input is not proof
 //! that a Runtime received or completed it.
 use cccc_contracts::chet::{GroupInput, GroupInputSender, ImDeliveryStatus, ImInput};
+
+/// Attachments one IM message may list, stored or failed.
+const MAX_IM_ATTACHMENTS: usize = 64;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -638,7 +641,9 @@ impl Store {
 
     /// Register one private IM message once per provider delivery. A
     /// redelivery, or the same robot bound in another Group, returns the
-    /// existing input; its Group label stays the first one recorded.
+    /// existing input; its Group label stays the first one recorded, and so do
+    /// its attachments: downloads that came out differently on a redelivery
+    /// are not a different message.
     pub fn register_im_input(&self, input: ImInput) -> Result<(Uuid, Registration), Error> {
         let valid = |value: &str| !value.is_empty() && value.trim() == value && value.len() <= 4096;
         if !valid(&input.platform)
@@ -650,6 +655,16 @@ impl Store {
             || input.sender_name.len() > 4096
             || input.text.len() > 64 * 1024
             || (input.text.trim().is_empty() && !input.has_attachments)
+            || (!input.attachments.is_empty() && !input.has_attachments)
+            || input.attachments.len() > MAX_IM_ATTACHMENTS
+            || input.attachments_failed as usize > MAX_IM_ATTACHMENTS
+            || input.attachments.iter().any(|file| {
+                !valid(&file.kind)
+                    || !valid(&file.path)
+                    || !valid(&file.sha256)
+                    || file.title.len() > 4096
+                    || file.mime_type.len() > 4096
+            })
         {
             return Err(Error::Invalid("invalid IM input"));
         }
@@ -1923,6 +1938,8 @@ mod tests {
             group_id: group_id.into(),
             text: "hello".into(),
             has_attachments: false,
+            attachments: Vec::new(),
+            attachments_failed: 0,
         }
     }
 
@@ -2039,6 +2056,55 @@ mod tests {
             work.undelivered[0].2,
             ImOutcome::NotStarted(StartFailure::Cancelled)
         );
+    }
+
+    #[test]
+    fn a_redelivery_with_different_downloads_keeps_the_first_record() {
+        let (_temp, store) = fixture();
+        let mut first = im_input("m1", "g_a");
+        first.has_attachments = true;
+        first.attachments_failed = 1;
+        first.attachments = vec![attachment("aa")];
+        let (id, _) = store
+            .register_im_input(first.clone())
+            .expect("history fixture");
+        let mut again = first.clone();
+        again.attachments_failed = 0;
+        again.attachments.push(attachment("bb"));
+        let (again_id, registration) = store.register_im_input(again).expect("history fixture");
+        assert_eq!((again_id, registration), (id, Registration::Existing));
+        let work = store.im_work().expect("history fixture");
+        assert_eq!(work.waiting[0].1, first, "the first record is kept");
+    }
+
+    #[test]
+    fn im_attachments_require_the_attachment_flag_and_a_stored_path() {
+        let (_temp, store) = fixture();
+        let mut input = im_input("m1", "g_a");
+        input.attachments = vec![attachment("aa")];
+        assert!(matches!(
+            store.register_im_input(input.clone()),
+            Err(Error::Invalid(_))
+        ));
+        input.has_attachments = true;
+        input.attachments[0].path = String::new();
+        assert!(matches!(
+            store.register_im_input(input.clone()),
+            Err(Error::Invalid(_))
+        ));
+        input.attachments[0].path = "state/blobs/aa".into();
+        assert!(store.register_im_input(input).is_ok());
+    }
+
+    fn attachment(sha: &str) -> cccc_contracts::chet::ImAttachment {
+        cccc_contracts::chet::ImAttachment {
+            kind: "image".into(),
+            path: format!("state/blobs/{sha}"),
+            title: "image.png".into(),
+            mime_type: "image/png".into(),
+            bytes: 3,
+            sha256: sha.into(),
+        }
     }
 
     #[test]

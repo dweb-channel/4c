@@ -119,6 +119,10 @@ impl Fixture {
     }
 
     async fn download(&self, message: &ChatbotMessage) -> Vec<Value> {
+        self.download_counted(message).await.stored
+    }
+
+    async fn download_counted(&self, message: &ChatbotMessage) -> Materialized {
         self.downloader
             .materialize(&self.home, &self.group_id, message)
             .await
@@ -175,10 +179,11 @@ fn sha256(bytes: &[u8]) -> String {
 async fn a_failed_attachment_keeps_the_others() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["picture", "broken"]);
-    let stored = fixture.download(&message).await;
+    let result = fixture.download_counted(&message).await;
+    let stored = result.stored;
 
     assert_eq!(stored.len(), 1, "{stored:?}");
-    assert_eq!(remote_attachments(&message).len() - stored.len(), 1);
+    assert_eq!(result.failed, 1);
     let picture = &stored[0];
     assert_eq!(picture["kind"], "image");
     assert_eq!(picture["sha256"], sha256(PICTURE));
@@ -213,10 +218,11 @@ async fn a_failed_attachment_keeps_the_others() {
 async fn every_download_failure_is_contained() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["no-url", "refused", "broken", "report"]);
-    let stored = fixture.download(&message).await;
+    let result = fixture.download_counted(&message).await;
+    let stored = result.stored;
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0]["sha256"], sha256(REPORT));
-    assert_eq!(remote_attachments(&message).len() - stored.len(), 3);
+    assert_eq!(result.failed, 3);
     assert_eq!(fixture.blob_files(), vec![sha256(REPORT)]);
 }
 
@@ -250,10 +256,11 @@ async fn a_redelivered_message_stores_nothing_new() {
 async fn an_oversized_attachment_is_refused_and_not_stored() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["huge", "picture"]);
-    let stored = fixture.download(&message).await;
+    let result = fixture.download_counted(&message).await;
+    let stored = result.stored;
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0]["sha256"], sha256(PICTURE));
-    assert_eq!(remote_attachments(&message).len() - stored.len(), 1);
+    assert_eq!(result.failed, 1);
     assert_eq!(
         fixture.blob_files(),
         vec![sha256(PICTURE)],

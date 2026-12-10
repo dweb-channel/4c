@@ -33,6 +33,8 @@ fn register(home: &HomeLayout, group_id: &str, chat_id: &str, message_id: &str) 
         group_id: group_id.into(),
         text: "private question".into(),
         has_attachments: false,
+        attachments: Vec::new(),
+        attachments_failed: 0,
     };
     let registered = call(
         home,

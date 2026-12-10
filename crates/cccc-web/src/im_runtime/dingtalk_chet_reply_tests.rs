@@ -14,6 +14,8 @@ fn private_input() -> ImInput {
         group_id: "g_bridge".into(),
         text: "question".into(),
         has_attachments: false,
+        attachments: Vec::new(),
+        attachments_failed: 0,
     }
 }
 

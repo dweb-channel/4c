@@ -5,6 +5,14 @@ use dingtalk_stream::{ChatbotMessage, DingTalkStreamClient};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// What one message's attachments became: the stored files, and how many
+/// could not be downloaded.
+#[derive(Debug, Default)]
+pub(super) struct Materialized {
+    pub(super) stored: Vec<Value>,
+    pub(super) failed: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct DingTalkAttachmentDownloader {
     /// Only its access token is used; a trait object so tests can fake it.
@@ -30,12 +38,15 @@ impl DingTalkAttachmentDownloader {
         home: &HomeLayout,
         group_id: &str,
         message: &ChatbotMessage,
-    ) -> Vec<Value> {
-        let mut result = Vec::new();
+    ) -> Materialized {
+        let mut result = Materialized::default();
         for attachment in remote_attachments(message) {
             match self.materialize_one(home, group_id, attachment).await {
-                Ok(value) => result.push(value),
-                Err(error) => tracing::warn!(%error, "failed to download DingTalk attachment"),
+                Ok(value) => result.stored.push(value),
+                Err(error) => {
+                    result.failed += 1;
+                    tracing::warn!(%error, "failed to download DingTalk attachment");
+                }
             }
         }
         result
