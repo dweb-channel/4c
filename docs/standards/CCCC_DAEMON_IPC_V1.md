@@ -842,6 +842,12 @@ and rejects exhibit access.
   provider only after a confirmed write, so a failed write is redelivered, not
   lost. While Chet's Runtime cannot start, the input stays waiting; the host
   records `not_started` only when submission is known not to have occurred.
+  `ImInput.attachments` (absent means none) lists files the adapter stored
+  before this write, each `{ kind, path, title, mime_type, bytes, sha256 }`
+  with `path` relative to the receiving Group's state directory, as Group IM
+  attachments are. `attachments_failed` (absent means 0) counts attachments
+  whose download failed; the message is kept. Attachments are part of the
+  delivery identity: a redelivery with different attachments is a conflict.
 - `chet_history_claim_im_input`: `{ by, input_id }` returns `{ claimed }`.
   `claimed: true` atomically records an `im_dispatch` and is the only result
   that permits a submission attempt; an existing claim or terminal fact returns
@@ -857,7 +863,16 @@ and rejects exhibit access.
   its chat. It requires a result or not-started fact for the input; a later
   call for the same input returns `registration: "existing"` and adds nothing.
   The IM adapter of the Group named by the input sends the outcome, once per
-  result and chat, only to the private chat the input came from.
+  result and chat, only to the private chat the input came from. It MAY first
+  show the answer as a streaming card built from Chet's volatile progress for
+  the turn holding the input; finalizing that card with the result's text is
+  the delivery, and a card that was never started or failed falls back to a
+  text message. Partial text is never recorded, and an unfinished card is not
+  resumed after a restart.
+- `chet_history_im_cancel_waiting`: `{ by, group_id, chat_id }` records
+  `not_started` with reason `cancelled` for every IM input from that chat
+  that has no claim and no terminal fact, and returns `{ cancelled: [id] }`.
+  A claimed input is not affected; a repeated call cancels nothing more.
 - `chet_history_list`: `{ by, before?: string, after?: string, limit?: number, resolve_sources?: boolean }`.
   `before` and `after` are mutually exclusive opaque cursors and `limit` is
   1–100. A backward page returns `{ records, before, after }`, where `after`
@@ -9153,6 +9168,18 @@ chats of unknown type and chats never switched keep the Group route. This is
 the only IM path to Chet: an IM message addressed to `@chet` in a Group is
 still refused with `chet_im_unsupported`, and unattended copies still exclude
 IM.
+
+In a `chet` chat, the owner's `/stop` acts only on that chat. If Chet's
+current turn holds an input from the chat, the host cancels that exact turn:
+a turn-scoped cancel that MUST NOT interrupt a different turn that became
+current meanwhile and MUST NOT drain Chet's queue, so other inputs keep their
+places. The chat's unclaimed inputs are then settled with
+`chet_history_im_cancel_waiting`. With nothing to stop, `/stop` replies so and
+changes nothing. A cancelled result is reported to the chat as stopped, not as
+a failure. While one of the chat's inputs waits because Chet cannot start and
+Chet's status reports a `start_problem`, the adapter sends the chat one short
+notice naming that problem, at most once per chat and problem code per hour,
+and none once Chet has started; the notice is not an `im_delivery`.
 
 Per-target `relay` is `all`, `mentions`, or `to_user_only`. The IM `/verbose`
 command and Web verbose control MUST update the same relay state and its

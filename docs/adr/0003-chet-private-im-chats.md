@@ -15,3 +15,14 @@ The message text is stored in Chet history as an `im_input` record, since no Gro
 Older builds read a history containing the new record kinds as corrupt. That is accepted for this fork; a downgrade requires removing those records.
 
 Out of scope for this first version: streaming AI cards, a stop control, passing attachments to Chet, other IM platforms, and approvals from IM.
+
+## Version 2 (December 10, 2026)
+
+The second version adds four things to a switched DingTalk chat. The durable facts stay the same: `im_input`, `im_dispatch`, the result or not-started fact, and one `im_delivery`. Everything added here is either a projection of those facts or volatile.
+
+- **Streaming card.** While Chet answers an IM input, the Group's DingTalk worker shows the answer in an AI card, reusing the Group path's card streamer. The Web reads Chet's lifecycle deltas for the turn holding that input, turns them into growing snapshots, and hands them to the worker. Partial text is never stored. When the result arrives, the worker finalizes the card with the result's text and records the `im_delivery`. If no card was started, or the card fails, the final text is sent as an ordinary message, as in the first version. A Web restart mid-answer leaves that card unfinished; the delivery then goes out as text, and nothing is replayed.
+- **Stop.** The owner's `/stop` stops Chet's current turn only when that turn holds an input from the same chat. It cancels that exact turn and does not drain Chet's queue, so the user's own Web input and Group inputs keep their places. This needs a new turn-scoped cancel, because the Web's existing cancel acts on whatever is current and drains the queue. The chat's inputs that are still waiting, not yet claimed, are settled as not started with reason `cancelled`. `/stop` with nothing to stop answers that nothing is running and changes nothing. A stopped answer says so in the chat instead of reporting a failure.
+- **Attachments.** The owner's images and files are downloaded before the `im_input` write, with the Group path's downloader and limits, into the receiving Group's blob store. The input lists them, and Chet's prompt gives each file's local path, name and type as data. A failed download keeps the message and tells Chet which attachments are missing. Chet reads the files with its own tools; no new upload channel to the Runtime is added.
+- **Not-ready notice.** When an IM input is waiting because Chet cannot start and Chet's status reports a start problem, the chat receives one short text naming the reason and what to do. It is sent at most once per chat and problem code per hour, and not again after Chet has started. The input itself still waits, as before.
+
+Still out of scope: other IM platforms, approvals from IM, a stop button inside the card, and Chet sending files back to IM.
