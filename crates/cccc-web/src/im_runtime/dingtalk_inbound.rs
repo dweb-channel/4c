@@ -1,3 +1,4 @@
+use super::dingtalk_outbound_media::AttachmentMedia;
 use super::inbound_attachments::{AttachmentSpec, download_response};
 use cccc_core::HomeLayout;
 use dingtalk_stream::{ChatbotMessage, DingTalkStreamClient};
@@ -6,7 +7,8 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct DingTalkAttachmentDownloader {
-    token_client: Arc<DingTalkStreamClient>,
+    /// Only its access token is used; a trait object so tests can fake it.
+    token_client: Arc<dyn AttachmentMedia>,
     http: reqwest::Client,
     robot_code: String,
     openapi_endpoint: String,
@@ -45,11 +47,7 @@ impl DingTalkAttachmentDownloader {
         group_id: &str,
         attachment: RemoteAttachment,
     ) -> Result<Value, String> {
-        let token = self
-            .token_client
-            .get_access_token()
-            .await
-            .map_err(|error| error.to_string())?;
+        let token = self.token_client.access_token().await?;
         let response = self
             .http
             .post(format!(
@@ -139,6 +137,10 @@ fn remote_attachments(message: &ChatbotMessage) -> Vec<RemoteAttachment> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "dingtalk_inbound_chet_tests.rs"]
+mod chet_tests;
 
 #[cfg(test)]
 mod tests {
