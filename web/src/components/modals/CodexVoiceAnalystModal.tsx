@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { UnderlineTabs } from "../ui/underline-tabs";
 import { useTranslation } from "react-i18next";
+import { isAutoRecoveringAnalystDisconnect } from "../../features/codexVoice/codexVoiceAttention";
 import {
   CodexVoiceAnalystPane,
   CodexVoiceAnalystSummaryBar,
@@ -108,7 +109,10 @@ export function CodexVoiceAnalystModal({
   const phaseLabel = t(callStatus.labelKey);
   const identity = codexVoiceDisplayIdentity(controller);
   const providerLabel = t(`codexVoiceProviders.${identity.provider}`);
-  const analystPhase = analyst ? t(`codexVoiceAnalystPhase.${analyst.phase}`) : "";
+  const autoRecoveringDisconnect = isAutoRecoveringAnalystDisconnect(analyst);
+  const analystPhase = analyst
+    ? t(`codexVoiceAnalystPhase.${autoRecoveringDisconnect ? "disconnected" : analyst.phase}`)
+    : "";
   const analystVisible = isOpen && (splitLayout ? analystExpanded : mobilePane === "analyst");
   const terminalVisible = analystVisible && Boolean(analyst?.structured || analyst?.tui_ready);
   const callProblem = codexVoiceCallReadinessProblem(t, controller.readiness);
@@ -135,7 +139,9 @@ export function CodexVoiceAnalystModal({
     });
   const attentionCount = analyst?.permissions?.length || 0;
   const analystErrorText =
-    analyst?.phase === "needs_attention" ? analyst.last_error || controller.analystWarning : "";
+    analyst?.phase === "needs_attention" && !autoRecoveringDisconnect
+      ? analyst.last_error || controller.analystWarning
+      : "";
   const resultSignature = analystResultSignature(analyst);
   const [seenResultSignature, setSeenResultSignature] = useState(resultSignature);
   if (analystVisible && seenResultSignature !== resultSignature) {

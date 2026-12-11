@@ -682,6 +682,7 @@
     "waiting": "Ready for the first task.",
     "ready": "Ready · context retained between calls",
     "working": "Working on a task.",
+    "disconnected": "Session disconnected · will reconnect on your next message",
     "needs_attention": "Needs attention before it can continue."
   },
   "codexVoiceNewAnalyst": "New session",
@@ -831,7 +832,7 @@
     "analyst_configuration_started_new_session": "Chet's runtime identity changed, so CCCC started a new session.",
     "analyst_configuration_rollback": "The requested runtime settings failed; CCCC restored the previous settings and Chet session.",
     "unexpected_approval": "Chet, running in YOLO mode, requested an unexpected approval. The task was stopped.",
-    "analyst_disconnected": "Chet disconnected. Its retained session will be resumed on the next start.",
+    "analyst_disconnected": "The previous session disconnected and will reconnect automatically on your next message.",
     "analyst_event_gap": "Chet's event stream lost state. Start Voice again to recover safely.",
     "actor_result_return_failed": "A linked agent result could not be returned to this Chet session."
   },

@@ -178,6 +178,48 @@ describe("Voice ACP console in the complete modal", () => {
     expect(host.textContent).toContain("Analyst disconnected");
     expect(host.textContent).toContain("Synthetic provider failure");
   });
+
+  it("treats plain analyst_disconnected as calm auto-recovery in both collapsed bar and expanded pane", async () => {
+    controller.analyst = {
+      ...controller.analyst!,
+      phase: "needs_attention",
+      warning: "analyst_disconnected",
+      last_error: "",
+      permissions: [],
+    };
+    controller.analystWarning = "Analyst disconnected";
+    backend.analyst = controller.analyst;
+    await render(true, false);
+    const bar = host.querySelector("[data-codex-voice-analyst-bar]")!;
+    expect(bar.textContent).toContain("codexVoiceAnalystPhase.disconnected");
+    expect(bar.textContent).not.toContain("codexVoiceAnalystPhase.needs_attention");
+    expect(bar.querySelector('[data-status-tone="error"]')).toBeNull();
+    expect(bar.querySelector("[data-codex-voice-analyst-error-detail]")).toBeNull();
+
+    // 展开后同样保持平和中性状态，不显示顶部 warning 警告条
+    await render(true, true);
+    const pane = host.querySelector("#codex-voice-analyst-pane")!;
+    expect(pane.textContent).toContain("codexVoiceAnalystPhase.disconnected");
+    expect(pane.textContent).not.toContain("Analyst disconnected");
+  });
+
+  it("shows actionable error detail in a dedicated sub-row when user intervention is needed", async () => {
+    controller.analyst = {
+      ...controller.analyst!,
+      phase: "needs_attention",
+      warning: "analyst_turn_failed",
+      last_error: "Authentication expired",
+      permissions: [],
+    };
+    controller.analystWarning = "Task failed";
+    backend.analyst = controller.analyst;
+    await render(true, false);
+    const bar = host.querySelector("[data-codex-voice-analyst-bar]")!;
+    const detail = bar.querySelector("[data-codex-voice-analyst-error-detail]")!;
+    expect(detail).not.toBeNull();
+    expect(detail.textContent).toContain("Authentication expired");
+    expect(bar.querySelector('[data-status-tone="error"]')).not.toBeNull();
+  });
   async function fill(value: string) {
     // Chet's composer is also a textarea; this is the Analyst console's own input.
     const field = host.querySelector<HTMLTextAreaElement>(

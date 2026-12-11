@@ -4,11 +4,15 @@ import { StopIcon, TerminalIcon } from "../../components/Icons";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
 import { RUNTIME_INFO } from "../../types";
+import { isAutoRecoveringAnalystDisconnect } from "./codexVoiceAttention";
 import type { CodexVoiceSessionController } from "./useCodexVoiceSessionController";
 import { VoiceAcpConsole } from "./VoiceAcpConsole";
 import { VoiceAnalystTerminal } from "./VoiceAnalystTerminal";
 
-/** One line for a collapsed Analyst: what it is, whether it is ready, and what needs the user. */
+/**
+ * 收起态「工作过程」摘要行：固定左右两栏主轴，右侧操作区不掉行；
+ * 仅在真正需要用户处理的异常且有具体说明时，在下方独立展开错误副行。
+ */
 export function CodexVoiceAnalystSummaryBar({
   controller,
   analystPhase,
@@ -32,63 +36,122 @@ export function CodexVoiceAnalystSummaryBar({
   const { t } = useTranslation("modals");
   const runtime = controller.readiness?.analyst_runtime;
   const runtimeLabel = runtime ? RUNTIME_INFO[runtime]?.label || runtime : "";
+  const notReadyLabel = t("codexVoiceAnalystNotReady");
+  const showErrorDetail = Boolean(errorText && !notReady);
   return (
     <div
       data-codex-voice-analyst-bar
-      className="hidden min-h-[52px] flex-none flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--glass-border-subtle)] px-5 py-2 text-xs lg:flex"
+      className="hidden min-h-[44px] flex-none flex-col justify-center gap-1.5 border-t border-[var(--glass-border-subtle)] px-5 py-2 text-xs lg:flex"
     >
-      <TerminalIcon
-        size={15}
-        aria-hidden="true"
-        className="flex-none text-[var(--color-accent-primary)]"
-      />
-      <span className="font-semibold text-[var(--color-text-primary)]">{t("chet.activity")}</span>
-      {runtimeLabel ? (
-        <span className="text-[var(--color-text-muted)]">· {runtimeLabel}</span>
-      ) : null}
-      {notReady ? (
-        <span className="text-amber-700 dark:text-amber-300" data-status-tone="warning">
-          · {t("codexVoiceAnalystNotReady")}
-        </span>
-      ) : analystPhase ? (
-        <span className="min-w-0 truncate text-[var(--color-text-muted)]">· {analystPhase}</span>
-      ) : null}
-      {attentionCount ? (
-        <span
-          className="rounded-full bg-amber-400/15 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-200"
-          data-pending-state
-        >
-          {t("codexVoiceAnalystNeedsInput", { count: attentionCount })}
-        </span>
-      ) : null}
-      {errorText ? (
-        <span
-          className="min-w-0 max-w-full truncate text-rose-600 dark:text-rose-300"
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <TerminalIcon
+            size={15}
+            aria-hidden="true"
+            className="flex-none text-[var(--color-accent-primary)]"
+          />
+          <span className="flex-none font-semibold text-[var(--color-text-primary)]">
+            {t("chet.activity")}
+          </span>
+          {runtimeLabel ? (
+            <span className="flex-none whitespace-nowrap text-[var(--color-text-muted)]">
+              · {runtimeLabel}
+            </span>
+          ) : null}
+          {notReady ? (
+            <>
+              <span aria-hidden="true" className="flex-none text-[var(--color-text-muted)]">
+                ·
+              </span>
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 flex-none rounded-full bg-amber-500 dark:bg-amber-400"
+              />
+              <span
+                className="min-w-0 truncate text-amber-700 dark:text-amber-300"
+                data-status-tone="warning"
+                title={notReadyLabel}
+              >
+                {notReadyLabel}
+              </span>
+            </>
+          ) : attentionCount ? (
+            <span
+              className="flex-none rounded-full bg-amber-400/15 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-200"
+              data-pending-state
+            >
+              {t("codexVoiceAnalystNeedsInput", { count: attentionCount })}
+            </span>
+          ) : showErrorDetail ? (
+            <>
+              <span aria-hidden="true" className="flex-none text-[var(--color-text-muted)]">
+                ·
+              </span>
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 flex-none rounded-full bg-rose-500 dark:bg-rose-400"
+              />
+              <span
+                className="min-w-0 truncate text-rose-600 dark:text-rose-300"
+                data-status-tone="error"
+                title={analystPhase || errorText}
+              >
+                {analystPhase || errorText}
+              </span>
+            </>
+          ) : analystPhase ? (
+            <>
+              <span aria-hidden="true" className="flex-none text-[var(--color-text-muted)]">
+                ·
+              </span>
+              {controller.analystWorking ? (
+                <span
+                  aria-hidden="true"
+                  data-status-dot="active"
+                  data-status-motion="working"
+                  className="h-1.5 w-1.5 flex-none rounded-full bg-emerald-400"
+                />
+              ) : null}
+              <span
+                className="min-w-0 truncate text-[var(--color-text-muted)]"
+                title={analystPhase}
+              >
+                {analystPhase}
+              </span>
+            </>
+          ) : null}
+        </div>
+        <div className="flex flex-none shrink-0 items-center gap-1.5 whitespace-nowrap">
+          {hasNewResult ? (
+            <span className="inline-flex flex-none items-center gap-1.5 rounded-full bg-[var(--glass-tab-bg-active)] px-2 py-0.5 font-semibold text-[var(--color-accent-primary)]">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+              {t("codexVoiceAnalystNewResult")}
+            </span>
+          ) : null}
+          {actions}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="whitespace-nowrap"
+            onClick={onExpand}
+            aria-expanded={false}
+            aria-controls="codex-voice-analyst-pane"
+            data-lcd-key
+          >
+            {t("codexVoiceShowAnalyst")}
+          </Button>
+        </div>
+      </div>
+      {showErrorDetail ? (
+        <div
+          className="ml-5 break-words rounded-md border border-rose-500/20 bg-rose-500/10 px-2.5 py-1.5 text-xs leading-relaxed text-rose-700 dark:text-rose-200"
+          data-codex-voice-analyst-error-detail
           data-status-tone="error"
-          title={errorText}
         >
           {errorText}
-        </span>
+        </div>
       ) : null}
-      {hasNewResult ? (
-        <span className="rounded-full bg-[var(--glass-tab-bg-active)] px-2 py-0.5 font-semibold text-[var(--color-accent-primary)]">
-          {t("codexVoiceAnalystNewResult")}
-        </span>
-      ) : null}
-      <span className="ml-auto flex flex-wrap items-center gap-1">
-        {actions}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onExpand}
-          aria-expanded={false}
-          aria-controls="codex-voice-analyst-pane"
-          data-lcd-key
-        >
-          {t("codexVoiceShowAnalyst")}
-        </Button>
-      </span>
     </div>
   );
 }
@@ -185,6 +248,7 @@ export function CodexVoiceAnalystPane({
       </PaneHeader>
 
       {controller.analystWarning &&
+      !isAutoRecoveringAnalystDisconnect(analyst) &&
       !(analyst?.structured && analyst.warning === "analyst_turn_failed" && analyst.last_error) ? (
         <div
           className="flex-none border-b border-[var(--glass-border-subtle)] px-5 py-2.5"

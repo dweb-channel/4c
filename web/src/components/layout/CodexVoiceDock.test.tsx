@@ -271,6 +271,39 @@ describe("CodexVoiceDock", () => {
     );
     expect(withPermission).toContain("layout:codexVoiceAttention");
 
+    const withAutoRecoverDisconnect = renderToStaticMarkup(
+      <CodexVoiceMobileDock
+        voice={voiceFor({
+          analyst: {
+            generation: "a1",
+            tui_ready: false,
+            phase: "needs_attention",
+            last_result: "",
+            warning: "analyst_disconnected",
+            structured: true,
+          },
+        })}
+      />,
+    );
+    expect(withAutoRecoverDisconnect).not.toContain("layout:codexVoiceAttention");
+
+    const withDisconnectAndError = renderToStaticMarkup(
+      <CodexVoiceMobileDock
+        voice={voiceFor({
+          analyst: {
+            generation: "a1",
+            tui_ready: false,
+            phase: "needs_attention",
+            last_result: "",
+            last_error: "Turn failed before disconnect",
+            warning: "analyst_disconnected",
+            structured: true,
+          },
+        })}
+      />,
+    );
+    expect(withDisconnectAndError).toContain("layout:codexVoiceAttention");
+
     unattended.enabled = true;
     try {
       const withUnavailableRuntime = renderToStaticMarkup(

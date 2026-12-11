@@ -682,6 +682,7 @@
     "waiting": "最初のタスクを待っています。",
     "ready": "準備完了 · 通話間でコンテキストを保持",
     "working": "タスクを処理中です。",
+    "disconnected": "前回のセッションが切断されました · 次回の質問時に自動再接続します",
     "needs_attention": "続行する前に対応が必要です。"
   },
   "codexVoiceNewAnalyst": "新しいセッション",
@@ -831,7 +832,7 @@
     "analyst_configuration_started_new_session": "Chet のランタイムの識別情報が変わったため、新しいセッションを開始しました。",
     "analyst_configuration_rollback": "新しいランタイム設定で起動できなかったため、以前の設定と Chet セッションを復元しました。",
     "unexpected_approval": "YOLO モードの Chet が予期しない承認を要求したため、タスクを停止しました。",
-    "analyst_disconnected": "Chet が切断されました。次回の起動時に、保持されたセッションの再開を試みます。",
+    "analyst_disconnected": "前回のセッションが切断されました。次回の質問時に自動で再接続し、再開を試みます。",
     "analyst_event_gap": "Chet のイベント状態が失われました。Voice を再開して安全に復旧してください。",
     "actor_result_return_failed": "関連するエージェントの結果を現在の Chet セッションに返せませんでした。"
   },
