@@ -661,9 +661,9 @@
   },
   "usageCardLabel": "Usage",
   "usageNoData": "No usage data for this runtime yet",
-  "usageUpdated": "updated {{time}}",
+  "usageUpdated": "Last reported · {{time}}",
   "usageResets": "resets {{time}} · in {{duration}}",
-  "usageWindowEnded": "period ended; waiting for a new report",
+  "usageWindowEnded": "Reset · waiting for data",
   "usageLimitReached": "Limit reached",
   "usageWindow": {
     "five_hour": "5-hour",

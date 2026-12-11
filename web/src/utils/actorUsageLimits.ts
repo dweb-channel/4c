@@ -33,6 +33,14 @@ export function usageBarPercent(window: ActorUsageWindow): number {
   return Math.min(100, Math.max(0, window.used_percent));
 }
 
+/** True when the daemon marked this window stale, or its reset time has already passed. */
+export function isUsageWindowStale(window: ActorUsageWindow, now: number): boolean {
+  if (window.stale) return true;
+  if (!window.resets_at) return false;
+  const resetAt = Date.parse(window.resets_at);
+  return Number.isFinite(resetAt) && resetAt <= now;
+}
+
 /** "2h 05m", "3d 4h", "12m"; null once the moment has passed or is unknown. */
 export function formatDurationUntil(iso: string | null | undefined, now: number): string | null {
   if (!iso) return null;

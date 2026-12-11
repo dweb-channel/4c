@@ -661,9 +661,9 @@
   },
   "usageCardLabel": "用量",
   "usageNoData": "该运行时暂无用量数据",
-  "usageUpdated": "{{time}}更新",
+  "usageUpdated": "上次上报 · {{time}}",
   "usageResets": "{{time}} 重置 · 还有 {{duration}}",
-  "usageWindowEnded": "该周期已结束，等待新的报告",
+  "usageWindowEnded": "已重置 · 等待新数据",
   "usageLimitReached": "已达上限",
   "usageWindow": {
     "five_hour": "5 小时",
