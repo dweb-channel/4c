@@ -1,4 +1,4 @@
-use crate::terminal_program_status::TerminalProgramReport;
+use crate::terminal_program_status::{TerminalProgramReport, TerminalProgramState};
 use crate::terminal_query_responder::{TerminalQueryReply, TerminalQueryResponder};
 use crate::terminal_sequence_tracker::TerminalSequenceTracker;
 use retach::screen::{AnsiRenderer, Screen};
@@ -143,7 +143,46 @@ impl TerminalStateMirror {
     }
 
     pub(crate) fn program_report(&self) -> Option<TerminalProgramReport> {
-        self.queries.program_report()
+        let report = self.queries.program_report();
+        if matches!(
+            report.map(|item| item.state),
+            None | Some(TerminalProgramState::Idle | TerminalProgramState::Done)
+        ) && self.claude_background_agent_active()
+        {
+            return Some(TerminalProgramReport {
+                state: TerminalProgramState::Working,
+                waiting_for: None,
+            });
+        }
+        report
+    }
+
+    /// Claude Code can report OSC 7501 `done`/`idle` (or omit child task status)
+    /// when its foreground turn pauses while background subagents are still
+    /// running. Detect its live footer/agent-list indicators on the visible
+    /// screen without matching arbitrary transcript prose.
+    fn claude_background_agent_active(&self) -> bool {
+        if !self.emulator_enabled {
+            return false;
+        }
+        let rows: Vec<String> = self.screen.visible_rows().map(|row| row.text()).collect();
+        let bottom_start = rows.len().saturating_sub(20);
+        for (index, raw) in rows.iter().enumerate() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if is_claude_running_local_agent_row(trimmed) {
+                return true;
+            }
+            if index >= bottom_start
+                && (is_claude_active_footer_row(trimmed)
+                    || is_claude_waiting_background_agents_row(trimmed))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Kilo's native session composer has a padded edit row and shows the
@@ -255,6 +294,50 @@ fn supported_size(cols: u16, rows: u16) -> bool {
         && rows <= MAX_MIRROR_ROWS
         && usize::from(cols).saturating_mul(usize::from(rows) + SNAPSHOT_SCROLLBACK_LINES)
             <= MAX_MIRROR_CELLS
+}
+
+fn is_claude_active_footer_row(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if !lower.contains("· esc to interrupt") && !lower.contains("esc to interrupt ·") {
+        return false;
+    }
+    lower.contains("background task")
+        || lower.contains("agent")
+        || lower.contains("bypass permissions")
+        || lower.contains("shift+tab")
+        || lower.contains("to manage")
+        || lower.contains("accept edits")
+        || lower.contains("plan mode")
+}
+
+fn is_claude_running_local_agent_row(line: &str) -> bool {
+    let starts_with_bullet = line.starts_with('○')
+        || line.starts_with('●')
+        || line.starts_with('⚙')
+        || line.starts_with("local_agent (");
+    if !starts_with_bullet {
+        return false;
+    }
+    line.contains("local_agent (") && (line.contains("· running ·") || line.ends_with("· running"))
+}
+
+fn is_claude_waiting_background_agents_row(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix(|ch: char| !ch.is_ascii_alphanumeric()) else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let Some(after_waiting) = rest.strip_prefix("Waiting for ") else {
+        return false;
+    };
+    let digits = after_waiting
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 {
+        return false;
+    }
+    let tail = &after_waiting[digits..];
+    tail == " background agent to finish" || tail == " background agents to finish"
 }
 
 #[cfg(test)]

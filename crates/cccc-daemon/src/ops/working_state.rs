@@ -350,18 +350,33 @@ pub(super) fn fields(
             unknown_headless_turn()
         }
     } else if let Some(local_state) = local_state {
-        (
-            local_state.status,
-            local_state.reason.unwrap_or_else(|| {
-                if runner_effective == "pty" {
-                    "managed_agent_session".to_owned()
-                } else {
-                    "provider_headless_session".to_owned()
-                }
-            }),
-            Some(local_state.updated_at),
-            local_state.task_id,
-        )
+        let claude_terminal_working = actor.runtime == ActorRuntime::Claude
+            && local_state.status == "idle"
+            && local_state.task_id.is_none()
+            && terminal_program_observation(group_id, actor).is_some_and(|observation| {
+                observation.get("state").and_then(Value::as_str) == Some("working")
+            });
+        if claude_terminal_working {
+            (
+                "working".to_owned(),
+                "claude_background_work".to_owned(),
+                Some(local_state.updated_at),
+                None,
+            )
+        } else {
+            (
+                local_state.status,
+                local_state.reason.unwrap_or_else(|| {
+                    if runner_effective == "pty" {
+                        "managed_agent_session".to_owned()
+                    } else {
+                        "provider_headless_session".to_owned()
+                    }
+                }),
+                Some(local_state.updated_at),
+                local_state.task_id,
+            )
+        }
     } else if live_managed {
         (
             "waiting".to_owned(),
