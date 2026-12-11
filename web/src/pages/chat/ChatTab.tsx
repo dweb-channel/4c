@@ -1357,13 +1357,15 @@ export function ChatTab({
   };
   const [scrollLatestHost, setScrollLatestHost] = useState<HTMLDivElement | null>(null);
   const [memberDock, setMemberDock] = useState<HTMLDivElement | null>(null);
-  const floatingMemberDock =
-    workView === "messages" && !chatWindowProps && runtimeActors.length > 0;
+  const showMemberDock = workView === "messages" && !chatWindowProps && runtimeActors.length > 0;
+  // On phones, keep the member dock in normal flow below the message list so it never
+  // covers message text while reading.
+  const floatingMemberDock = showMemberDock && !isSmallScreen;
   const memberDockHeight = useRuntimeDockHeight(
     floatingMemberDock ? memberDock : null,
     selectedGroupId,
   );
-  const hideMemberDock = hideDockForKeyboard || reading.hidden;
+  const hideMemberDock = hideDockForKeyboard || (floatingMemberDock && reading.hidden);
   useKeepInlineReplyVisible(
     scrollRef,
     (isSmallScreen || shortTouchViewport) && inlineReplyEditor !== null,
@@ -1850,17 +1852,24 @@ export function ChatTab({
                     <div
                       className={classNames(
                         "shrink-0 px-3 sm:px-4",
-                        floatingMemberDock && chatCovered && "hidden",
+                        showMemberDock && chatCovered && "hidden",
+                        !floatingMemberDock &&
+                          showMemberDock &&
+                          !hideMemberDock &&
+                          "border-t border-[var(--glass-border-subtle)]",
                       )}
                       data-chat-bottom-row
                       data-floating={floatingMemberDock || undefined}
                     >
                       <div
-                        className="chat-reading-width flex min-w-0 items-end"
+                        className={classNames(
+                          "chat-reading-width flex min-w-0",
+                          floatingMemberDock ? "items-end" : "items-center gap-2",
+                        )}
                         data-chat-bottom-controls
                         data-read-only={readOnly || undefined}
                       >
-                        {floatingMemberDock && (
+                        {showMemberDock && (
                           <div
                             ref={setMemberDock}
                             className={classNames(

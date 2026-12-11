@@ -9,6 +9,7 @@ import { useModalStore } from "../../stores/useModalStore";
 import { GroupSidebar } from "../layout/GroupSidebar";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
 import type { GroupControl } from "../../utils/groupControls";
+import { isCodexVoiceMobileDockVisible } from "../../features/codexVoice/codexVoiceAttention";
 import {
   CodexVoiceMobileDock,
   CodexVoiceOverlays,
@@ -16,6 +17,7 @@ import {
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { useVoiceViewedMessages } from "../../features/codexVoice/useVoiceViewedMessages";
 import { useUIStore } from "../../stores";
+import { useUnattendedStore } from "../../stores/useUnattendedStore";
 import { PendingInbox } from "../../features/pendingReplies/PendingInbox";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { useChatObscuringView } from "../../hooks/useChatObscuringView";
@@ -228,6 +230,7 @@ export function AppShell({
   const [sidePanelControlsHost, setSidePanelControlsHost] = useState<HTMLDivElement | null>(null);
   const [mobileReadingHidden, setMobileReadingHidden] = useState(false);
   const [mobileReadingOverlay, setMobileReadingOverlay] = useState(false);
+  const mobileUnattended = useUnattendedStore((state) => state.unattended?.enabled === true);
   const messagesVisible = useUIStore((state) => groupMessagesVisible(selectedGroupId, state));
   // The list of every Group's requests takes the workspace's place, like a remote Group, while
   // the Group behind it stays loaded so that returning to it keeps its view.
@@ -388,7 +391,16 @@ export function AppShell({
                       isSmallScreen={isSmallScreen}
                       readOnly={webReadOnly}
                       canCreateGroup={!!onCreateGroup}
-                      mobileAppHeaderReserved={!webReadOnly && codexVoice.controller.isEngaged}
+                      mobileAppHeaderReserved={
+                        !webReadOnly &&
+                        canUseVoice &&
+                        isCodexVoiceMobileDockVisible({
+                          controller: codexVoice.controller,
+                          chetWorking: Boolean(codexVoice.chet?.working),
+                          chetAttention: Boolean(codexVoice.chet?.status?.start_problem),
+                          unattended: mobileUnattended,
+                        })
+                      }
                       selectedGroupId={selectedGroupId}
                       selectedGroupRunning={selectedGroupRunning}
                       selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}

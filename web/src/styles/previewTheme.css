@@ -396,8 +396,9 @@
 }
 
 :root[data-ui-style="preview"] [data-pending-reply] .lcd-ask-action {
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
 }
 
 :root[data-ui-style="preview"] [data-pending-reply] .lcd-ask-answer {
@@ -422,6 +423,8 @@
 }
 
 :root[data-ui-style="preview"] [data-pending-reply] :is(.lcd-ask-action, .lcd-ask-answer) > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   min-height: 2.25rem;
   padding: 0 0.875rem;
   gap: 0.375rem;
@@ -430,7 +433,10 @@
   box-shadow: none;
 }
 
-:root[data-ui-style="preview"] [data-pending-reply] :is(.lcd-ask-action, .lcd-ask-answer) > button {
+:root[data-ui-style="preview"]
+  [data-pending-reply]
+  :is(.lcd-ask-action, .lcd-ask-answer)
+  > button:not([data-ask-add-note]) {
   background: var(--preview-quiet-key-bg);
   border: 1px solid var(--preview-quiet-key-border);
   color: var(--color-text-primary);
@@ -439,8 +445,15 @@
 :root[data-ui-style="preview"]
   [data-pending-reply]
   :is(.lcd-ask-action, .lcd-ask-answer)
-  > button:not(:disabled):hover {
+  > button:not([data-ask-add-note]):not(:disabled):hover {
   background: var(--preview-quiet-key-hover);
+}
+
+:root[data-ui-style="preview"] [data-pending-reply] [data-ask-add-note] {
+  padding-inline: 0.25rem;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-secondary);
 }
 
 :root[data-ui-style="preview"] [data-ask-send-mark] {

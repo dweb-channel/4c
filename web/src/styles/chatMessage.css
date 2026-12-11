@@ -98,6 +98,9 @@
 [data-chat-member-dock] {
   position: relative;
   isolation: isolate;
+}
+
+[data-chat-bottom-row][data-floating] [data-chat-member-dock] {
   margin-inline: var(--chat-latest-gutter);
 }
 
@@ -117,7 +120,7 @@
   margin-inline: auto;
 }
 
-[data-chat-member-dock] [data-dock-plate]::before {
+[data-chat-bottom-row][data-floating] [data-chat-member-dock] [data-dock-plate]::before {
   content: "";
   position: absolute;
   inset: -0.5rem -1.25rem -0.25rem;
@@ -136,7 +139,7 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  [data-chat-member-dock] [data-dock-plate]::before {
+  [data-chat-bottom-row][data-floating] [data-chat-member-dock] [data-dock-plate]::before {
     background-color: var(--lcd-bg);
     backdrop-filter: none;
     mask-image: none;

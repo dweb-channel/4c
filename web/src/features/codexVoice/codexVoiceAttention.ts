@@ -43,3 +43,22 @@ export function codexVoiceNeedsAttention({
         controller.readiness?.runtime_retired === true)),
   );
 }
+
+/** True when the phone Chet bar renders beneath the header and reserves its top space. */
+export function isCodexVoiceMobileDockVisible({
+  controller,
+  chetWorking,
+  chetAttention,
+  unattended,
+}: {
+  controller: CodexVoiceSessionController;
+  chetWorking: boolean;
+  chetAttention: boolean;
+  unattended: boolean;
+}): boolean {
+  return Boolean(
+    controller.isEngaged ||
+    chetWorking ||
+    codexVoiceNeedsAttention({ controller, chetAttention, unattended }),
+  );
+}

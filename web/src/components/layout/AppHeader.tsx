@@ -156,7 +156,7 @@ export function AppHeader({
   );
   return (
     <header
-      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top)] z-20 flex h-[var(--app-mobile-header-height)] shrink-0 items-center px-[12px] pt-[var(--app-mobile-header-inset)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-11 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
+      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top,0px)] z-20 flex h-[var(--app-mobile-header-height,48px)] shrink-0 items-center px-[12px] pt-[var(--app-mobile-header-inset,0px)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-11 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
       inert={mobileReadingHidden || undefined}
       aria-hidden={mobileReadingHidden || undefined}
       data-app-header

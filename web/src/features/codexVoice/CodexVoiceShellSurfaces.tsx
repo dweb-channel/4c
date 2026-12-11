@@ -2,7 +2,7 @@ import { CodexVoiceDock } from "../../components/layout/CodexVoiceDock";
 import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
 import { useModalStore } from "../../stores";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
-import { codexVoiceNeedsAttention } from "./codexVoiceAttention";
+import { isCodexVoiceMobileDockVisible } from "./codexVoiceAttention";
 import type { CodexVoiceShellState } from "./useCodexVoiceShell";
 
 type SharedProps = { voice: CodexVoiceShellState };
@@ -26,13 +26,16 @@ export function CodexVoiceMobileDock(props: SharedProps) {
   const { voice } = props;
   const unattended = useUnattendedStore((state) => state.unattended?.enabled === true);
   const chetAttention = Boolean(voice.chet.status?.start_problem);
-  const attention = codexVoiceNeedsAttention({
-    controller: voice.controller,
-    chetAttention,
-    unattended,
-  });
   // The phone bar shows while a call, Chet's work, or any attention state is active.
-  if (!voice.controller.isEngaged && !voice.chet.working && !attention) return null;
+  if (
+    !isCodexVoiceMobileDockVisible({
+      controller: voice.controller,
+      chetWorking: voice.chet.working,
+      chetAttention,
+      unattended,
+    })
+  )
+    return null;
   return (
     <div className="mt-[48px] flex-none md:hidden">
       <CodexVoiceDock

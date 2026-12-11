@@ -219,7 +219,7 @@ export function GroupEditModal({
                   <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--color-text-muted)]">
                     {row.label}
                   </div>
-                  <div className="min-w-0 font-mono text-[13px] leading-6 text-[var(--color-text-primary)] sm:truncate">
+                  <div className="min-w-0 break-all font-mono text-[13px] leading-6 text-[var(--color-text-primary)] sm:break-normal sm:truncate">
                     {row.value}
                   </div>
                   <Button
