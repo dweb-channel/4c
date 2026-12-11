@@ -196,7 +196,7 @@ describe("Voice ACP console in the complete modal", () => {
     expect(bar.querySelector('[data-status-tone="error"]')).toBeNull();
     expect(bar.querySelector("[data-codex-voice-analyst-error-detail]")).toBeNull();
 
-    // 展开后同样保持平和中性状态，不显示顶部 warning 警告条
+    // Expanded pane stays calm as well and hides the top warning banner.
     await render(true, true);
     const pane = host.querySelector("#codex-voice-analyst-pane")!;
     expect(pane.textContent).toContain("codexVoiceAnalystPhase.disconnected");

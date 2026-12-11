@@ -10,8 +10,8 @@ import { VoiceAcpConsole } from "./VoiceAcpConsole";
 import { VoiceAnalystTerminal } from "./VoiceAnalystTerminal";
 
 /**
- * 收起态「工作过程」摘要行：固定左右两栏主轴，右侧操作区不掉行；
- * 仅在真正需要用户处理的异常且有具体说明时，在下方独立展开错误副行。
+ * Collapsed activity summary bar: a fixed two-column main row that keeps actions pinned
+ * on the right, plus a dedicated sub-row only when an actionable error has details to show.
  */
 export function CodexVoiceAnalystSummaryBar({
   controller,

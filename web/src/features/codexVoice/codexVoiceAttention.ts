@@ -2,8 +2,9 @@ import type { CodexVoiceAnalystInfo } from "../../services/api/codexVoice";
 import type { CodexVoiceSessionController } from "./useCodexVoiceSessionController";
 
 /**
- * 后台会话已断开但下次提问或启动时会自动重新连接，不需要用户动手处理。
- * 仅在没有任务失败详情（last_error）且没有待确认权限时视为单纯的自动恢复断开。
+ * True when the background session disconnected and will reconnect automatically on the
+ * next prompt or start, requiring no user action. Only plain disconnects without a task
+ * failure (last_error) or pending permissions qualify.
  */
 export function isAutoRecoveringAnalystDisconnect(
   analyst: CodexVoiceAnalystInfo | null | undefined,
