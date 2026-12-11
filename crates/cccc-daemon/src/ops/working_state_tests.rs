@@ -552,6 +552,16 @@ mod terminal_output {
             ACTOR_ID
         ));
 
+        // `done` (a finished turn waiting for input) admits them too.
+        let done_group = "g_osc7501_done_mail";
+        let _done = start_terminal(
+            done_group,
+            temp.path(),
+            "printf '\\033]7501;state=working\\007'; sleep 0.3; \
+             printf '\\033]7501;state=done\\007'; exec sleep 30",
+        );
+        assert!(becomes_ready_for_mail(&home, done_group));
+
         // A PTY that never reports stays conservative.
         let silent_group = "g_osc7501_silent_mail";
         let _silent = start_terminal(silent_group, temp.path(), PRINT_THEN_SLEEP);

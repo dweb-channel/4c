@@ -40,8 +40,8 @@ fn live_antigravity_terminal(
     Some(status)
 }
 
-/// True when the program in exactly this PTY reports idle through its root
-/// OSC 7501 report. Output volume plays no part: only the program's own report.
+/// True when the program in exactly this PTY reports idle or done through its
+/// root OSC 7501 report. Output volume plays no part: only the program's own report.
 pub(crate) fn terminal_program_idle_for_status(
     group_id: &str,
     actor_id: &str,
@@ -55,7 +55,15 @@ pub(crate) fn terminal_program_idle_for_status(
             && terminal.started_at == status.started_at
             && observation
                 .and_then(|observation| observation.report)
-                .is_some_and(|report| report.state == cccc_runtime::TerminalProgramState::Idle)
+                .is_some_and(|report| {
+                    // Claude Code reports `done` after each turn while it waits
+                    // for the next input: as free to read Mail as `idle`.
+                    matches!(
+                        report.state,
+                        cccc_runtime::TerminalProgramState::Idle
+                            | cccc_runtime::TerminalProgramState::Done
+                    )
+                })
     };
     #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {

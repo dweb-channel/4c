@@ -5077,8 +5077,8 @@ absent field leaves it unchanged.
 This field is for displaying the program's own report. It includes no program
 text, task IDs, or progress. It MUST NOT change the effective working state,
 Group lifecycle, delivery, or the permissions of a caller. Its only effect on
-delivery is that an `idle` report from the current PTY admits early Mail
-notices, as described under Mail notice.
+delivery is that an `idle` or `done` report from the current PTY admits early
+Mail notices, as described under Mail notice.
 
 #### `actor_add`
 
@@ -7689,7 +7689,8 @@ only Mail notices, and only for that Mail's recipients. Working or
 unknown Runtime states use `mail_notice_after_seconds`; native PTY output is not
 an idle detector. Managed state takes precedence over the PTY's report, and a
 matching Antigravity hook state takes precedence over OSC 7501. An OSC 7501
-report counts only for the PTY that issued it; any other state, a cleared
+report counts only for the PTY that issued it. `state=done`, a finished turn
+waiting for the next input, counts as idle here; any other state, a cleared
 report, or no report is not idle. New Antigravity PTY launches skip lifecycle hook installation
 and launch binding and use ordinary Mail timing. A retained Antigravity PTY
 with an existing matching binding can still report
