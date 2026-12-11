@@ -93,7 +93,15 @@ export function SecretaryTasks({
       )}
       {coverage.unprocessed > 0 && (
         <p className="mt-2 text-xs leading-5 text-[var(--color-text-secondary)]">
-          {t("voiceSettings.sourcesUnprocessed", { count: coverage.unprocessed })}
+          {t("voiceSettings.sourcesUnprocessed", { count: coverage.unprocessed })}{" "}
+          <button
+            type="button"
+            disabled={controller.busy !== ""}
+            onClick={() => void controller.discardUnprocessed(coverage.unprocessed)}
+            className="font-medium text-rose-600 underline-offset-2 hover:underline disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)] dark:text-rose-300"
+          >
+            {t("voiceSettings.discardUnprocessed")}
+          </button>
         </p>
       )}
       {coverage.held > 0 && (

@@ -15,7 +15,7 @@ export function secretaryTaskRunning(task: SecretaryTaskSummary): boolean {
 }
 
 export function secretaryTaskNeedsAttention(task: SecretaryTaskSummary): boolean {
-  if (task.superseded_by) return false;
+  if (task.superseded_by || task.discarded_at) return false;
   if (task.phase === "cancelled") return false;
   return ATTENTION_PHASES.has(task.phase) || !!task.projection_error;
 }

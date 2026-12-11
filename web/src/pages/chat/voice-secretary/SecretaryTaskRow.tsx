@@ -30,7 +30,7 @@ export function SecretaryTaskRow({
   const { t, i18n } = useTranslation("settings");
   const { busy, followups, setFollowup, candidate, copyCandidate, act } = controller;
   const running = secretaryTaskRunning(task);
-  const terminal = !running && task.cleanup_confirmed && !task.superseded_by;
+  const terminal = !running && task.cleanup_confirmed && !task.superseded_by && !task.discarded_at;
   const body = (
     <div className={classNames("space-y-2.5 text-xs leading-5", embedded ? "mt-2" : "mt-2 pl-5")}>
       {task.receipt?.status === "needs_user" && (
@@ -66,6 +66,9 @@ export function SecretaryTaskRow({
         >
           {task.projection_error}
         </p>
+      )}
+      {task.discarded_at && (
+        <p className="text-[var(--color-text-muted)]">{t("voiceSettings.sourcesDiscarded")}</p>
       )}
       {!task.cleanup_confirmed && !running && (
         <p className="text-[var(--color-text-muted)]">{t("voiceSettings.cleanupPending")}</p>

@@ -93,6 +93,12 @@ pub(super) fn candidate(home: &HomeLayout, request: &DaemonRequest) -> OpResult 
 /// receipt and candidate remain immutable; uncertain work is never auto-retried.
 pub(super) fn retry(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let (store, old) = owned_task(home, request)?;
+    if !old.discarded_at.is_empty() {
+        return Err(OpError::new(
+            "secretary_task_discarded",
+            "This task's sources were discarded; submit a new request instead",
+        ));
+    }
     if !old.cleanup_confirmed || old.phase.executing() || old.phase == SecretaryTaskPhase::Queued {
         return Err(OpError::new(
             "secretary_task_busy",
@@ -197,4 +203,56 @@ pub(super) fn retry(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         .map_err(OpError::io)?;
     manager.notify();
     object(json!({"task":projection(&next)}))
+}
+
+/// Whether an explicit discard may settle this task: a document task that finished
+/// without a committed result, whose cleanup is confirmed and that no continuation took over.
+fn discardable(task: &SecretaryTask) -> bool {
+    task.target.kind == SecretaryTaskKind::Document
+        && task.cleanup_confirmed
+        && !task.phase.executing()
+        && task.phase != SecretaryTaskPhase::Queued
+        && task.phase != SecretaryTaskPhase::Done
+        && task.superseded_by.is_empty()
+        && task.discarded_at.is_empty()
+}
+
+/// Explicit user decision to drop every unwritten document source of one Group.
+/// Sources are never committed or replayed afterwards; receipts and candidates stay.
+pub(super) fn discard(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    configuration::require_user(request)?;
+    let group_id = required_arg(request, "group_id")?;
+    cccc_core::GroupStore::new(home.clone())
+        .map_err(OpError::io)?
+        .load(&group_id)
+        .map_err(OpError::not_found)?;
+    let store = task_store(home);
+    let manager = lookup(home);
+    // Hold admission so automatic recovery cannot continue a task being discarded.
+    let _acceptance = manager
+        .as_ref()
+        .map(|m| m.acceptance.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut task_ids = Vec::new();
+    let mut sources = 0;
+    for task in store
+        .list()
+        .map_err(OpError::io)?
+        .into_iter()
+        .filter(|t| t.target.group_id == group_id && discardable(t))
+    {
+        let discarded = store
+            .update(&task.task_id, |t| {
+                if !discardable(t) {
+                    return Ok(None);
+                }
+                t.discarded_at = cccc_contracts::utc_now();
+                Ok(Some(t.inputs.len()))
+            })
+            .map_err(OpError::io)?;
+        if let Some(count) = discarded {
+            sources += count;
+            task_ids.push(task.task_id);
+        }
+    }
+    object(json!({"group_id":group_id,"discarded_task_ids":task_ids,"discarded_sources":sources}))
 }

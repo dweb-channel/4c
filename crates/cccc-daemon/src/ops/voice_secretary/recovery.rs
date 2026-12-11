@@ -63,6 +63,7 @@ fn recoverable(task: &SecretaryTask) -> bool {
         && task.target.request_id.is_empty()
         && task.cleanup_confirmed
         && task.superseded_by.is_empty()
+        && task.discarded_at.is_empty()
         && task.recovery_attempts < 1
         && task.prepared_version.is_empty()
         && task.cancellation_reason != "user"

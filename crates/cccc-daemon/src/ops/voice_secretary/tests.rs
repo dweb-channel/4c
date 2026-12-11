@@ -1209,6 +1209,66 @@ fn document_recovery_is_bounded_and_never_replays_user_cancellation_or_prepared_
 }
 
 #[test]
+fn explicit_discard_settles_unwritten_document_sources_without_replay() {
+    let fixture = Fixture::new();
+    request(
+        &fixture.home,
+        "assistant_voice_document_save",
+        json!({"group_id":fixture.group,"document_path":"notes.md","content":"# Original\n"}),
+    )
+    .expect("doc");
+    let result=request(&fixture.home,"assistant_voice_transcript_append",json!({"group_id":fixture.group,"session_id":"asr","segment_id":"one","document_path":"notes.md","text":"Budget 42","is_final":true,"flush":true})).expect("source");
+    let id = result["secretary_task_id"].as_str().expect("id").to_owned();
+    let manager = lookup(&fixture.home).expect("owner");
+    let queued = request(
+        &fixture.home,
+        "voice_secretary_tasks_discard",
+        json!({"group_id":fixture.group}),
+    )
+    .expect("discard");
+    assert_eq!(queued["discarded_sources"], 0, "queued work is untouched");
+    manager
+        .store
+        .update(&id, |t| {
+            t.phase = SecretaryTaskPhase::Failed;
+            t.isolated_document_writes = true;
+            Ok(())
+        })
+        .expect("failed");
+    let health = group_projection(&fixture.home, &fixture.group).expect("before");
+    assert_eq!(health["unprocessed_document_sources"], 1);
+    let discarded = request(
+        &fixture.home,
+        "voice_secretary_tasks_discard",
+        json!({"group_id":fixture.group}),
+    )
+    .expect("discard");
+    assert_eq!(discarded["discarded_sources"], 1);
+    assert_eq!(discarded["discarded_task_ids"], json!([id]));
+    let health = group_projection(&fixture.home, &fixture.group).expect("after");
+    assert_eq!(health["unprocessed_document_sources"], 0);
+    assert_eq!(health["pending"], false);
+    let old = manager.store.load(&id).expect("task");
+    assert!(!old.discarded_at.is_empty());
+    block_on(manager.recover_document(&old)).expect("recovery skips");
+    assert!(manager.store.successor(&id).expect("successor").is_none());
+    assert!(manager.store.unfinished().expect("unfinished").is_empty());
+    let retry = request(
+        &fixture.home,
+        "voice_secretary_task_retry",
+        json!({"group_id":fixture.group,"task_id":id}),
+    );
+    assert_eq!(retry.expect_err("retry").code, "secretary_task_discarded");
+    let again = request(
+        &fixture.home,
+        "voice_secretary_tasks_discard",
+        json!({"group_id":fixture.group}),
+    )
+    .expect("idempotent");
+    assert_eq!(again["discarded_sources"], 0);
+}
+
+#[test]
 fn scoped_reads_follow_acceptance_scope_and_reject_private_and_outside_paths() {
     let fixture = Fixture::new();
     let a = fixture._temp.path().join("workspace-a");

@@ -3331,7 +3331,8 @@ Reads MUST NOT open a native terminal or change task/provider lifetime. Terminal
 console output and progress are observations, never a business completion receipt.
 Optional `cancellation_reason` distinguishes `user`, `shutdown` and `group_deleted`;
 `recovery_attempts` records bounded automatic document recovery. Cancelled document
-sources remain visible as unprocessed, never silently considered committed.
+sources remain visible as unprocessed, never silently considered committed, until the
+user explicitly discards them; optional `discarded_at` records that decision.
 Phases: `queued`, `starting`, `running`, `done`, `needs_user`, `conflict`,
 `failed`, `cancelled`, `unconfirmed`.
 Blocking Runtime permission requests and user interactions, including normalized
@@ -3447,6 +3448,19 @@ returns that successor; changed information is rejected instead of being silentl
 ignored. A `done` task
 with a projection error only reprojects its saved receipt; it does not run a model.
 A removed/archived target or replaced composer/request must not be resurrected.
+
+#### `voice_secretary_tasks_discard`
+
+Args: `{ group_id: string, by?: "user" }`. Explicit user action, fixed Group.
+Settles every document task of the Group that ended without a committed result
+(`failed`, `cancelled`, `conflict`, `unconfirmed`, `needs_user`) after confirmed
+cleanup and without a continuation, by recording `discarded_at`. Their sources are
+never committed or replayed afterwards and no longer count in
+`unprocessed_document_sources`; receipts, diagnostics and retained candidates are
+kept. Automatic recovery and `voice_secretary_task_retry` reject a discarded task.
+Queued and executing tasks are unaffected; cancel them first. Result:
+`{ group_id: string, discarded_task_ids: string[], discarded_sources: number }`.
+Repeating the call discards nothing further.
 
 #### `voice_secretary_task_candidate`
 

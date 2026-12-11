@@ -74,6 +74,10 @@ pub struct SecretaryTask {
     pub recovery_attempts: u32,
     #[serde(default)]
     pub artifacts_retired: bool,
+    /// Set when the user explicitly discarded this task's unwritten sources.
+    /// They are neither committed nor replayed, and no longer count as unprocessed.
+    #[serde(default)]
+    pub discarded_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +92,7 @@ impl SecretaryTask {
     pub fn unresolved(&self) -> bool {
         !self.cleanup_confirmed
             || self.superseded_by.is_empty()
+                && self.discarded_at.is_empty()
                 && (self.projected_at.is_empty()
                     || self.phase != SecretaryTaskPhase::Done
                         && (self.phase != SecretaryTaskPhase::Cancelled
@@ -145,6 +150,7 @@ impl SecretaryTask {
             cancellation_reason: String::new(),
             recovery_attempts: 0,
             artifacts_retired: false,
+            discarded_at: String::new(),
         }
     }
 
@@ -467,7 +473,9 @@ impl SecretaryTaskStore {
             .into_iter()
             .filter(|t| {
                 !t.cleanup_confirmed
-                    || t.phase != SecretaryTaskPhase::Done && t.superseded_by.is_empty()
+                    || t.phase != SecretaryTaskPhase::Done
+                        && t.superseded_by.is_empty()
+                        && t.discarded_at.is_empty()
             })
             .collect())
     }

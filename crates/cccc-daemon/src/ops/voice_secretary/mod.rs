@@ -241,6 +241,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "voice_secretary_tasks" => Operation::new(Policy::Read, tasks),
         "voice_secretary_task_cancel" => Operation::new(Policy::ResourceOwned, cancel),
         "voice_secretary_task_retry" => Operation::new(Policy::Write, retry),
+        "voice_secretary_tasks_discard" => Operation::new(Policy::Write, task_controls::discard),
         "voice_secretary_task_candidate" => Operation::new(Policy::Read, candidate),
         "voice_secretary_task_handoff" => Operation::new(Policy::Write, task_controls::handoff),
         "voice_secretary_task" => Operation::new(Policy::ResourceOwned, task_actions::call),
@@ -1154,7 +1155,7 @@ fn projection(task: &SecretaryTask) -> Value {
         "previous_task_id":task.previous_task_id,"superseded_by":task.superseded_by,
         "candidate_available":task.target.kind==SecretaryTaskKind::Document && !task.base_version.is_empty() && !task.artifacts_retired,
         "cancellation_reason":task.cancellation_reason,"recovery_attempts":task.recovery_attempts,
-        "forwarded_event_id":task.forwarded_event_id})
+        "forwarded_event_id":task.forwarded_event_id,"discarded_at":task.discarded_at})
 }
 
 fn observed_projection(home: &HomeLayout, task: &SecretaryTask, state: &Value) -> Value {

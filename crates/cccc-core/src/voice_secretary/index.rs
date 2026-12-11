@@ -32,6 +32,7 @@ impl GroupIndex {
         }
         if task.target.kind == cccc_contracts::voice_secretary::SecretaryTaskKind::Document
             && task.superseded_by.is_empty()
+            && task.discarded_at.is_empty()
             && task.phase != SecretaryTaskPhase::Done
         {
             if insert {
@@ -73,7 +74,9 @@ impl TaskIndex {
             self.queued.insert(queued_order(&task));
         }
         if !task.cleanup_confirmed
-            || task.phase != SecretaryTaskPhase::Done && task.superseded_by.is_empty()
+            || task.phase != SecretaryTaskPhase::Done
+                && task.superseded_by.is_empty()
+                && task.discarded_at.is_empty()
         {
             self.unfinished.insert(order.clone());
         } else {

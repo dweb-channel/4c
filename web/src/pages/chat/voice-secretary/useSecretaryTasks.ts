@@ -169,6 +169,27 @@ export function useSecretaryTasks(
       }
     }
   };
+  const discardUnprocessed = async (count: number) => {
+    if (!window.confirm(t("voiceSettings.discardUnprocessedConfirm", { count }))) return;
+    const visit = actionVisit.current;
+    mutationVisit.current = visit;
+    sequence.current++;
+    setBusy("discard");
+    setError("");
+    try {
+      const result = await api.discardSecretaryTasks(groupId);
+      if (actionVisit.current !== visit) return;
+      if (!result.ok) setError(result.error.message);
+      else await load(true);
+    } catch {
+      if (actionVisit.current === visit) setError(t("voiceSettings.actionFailed"));
+    } finally {
+      if (actionVisit.current === visit) {
+        mutationVisit.current = null;
+        setBusy("");
+      }
+    }
+  };
   const setFollowup = (taskId: string, value: string) =>
     setFollowups((previous) => ({ ...previous, [taskId]: value }));
   const copyCandidate = (content: string) => {
@@ -188,6 +209,7 @@ export function useSecretaryTasks(
     candidate,
     copyCandidate,
     act,
+    discardUnprocessed,
   };
 }
 

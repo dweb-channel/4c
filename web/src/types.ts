@@ -1167,6 +1167,7 @@ export type SecretaryTaskSummary = {
   forwarded_event_id?: string;
   cancellation_reason?: string;
   recovery_attempts?: number;
+  discarded_at?: string;
   execution?: {
     generation: string;
     runtime: string;
