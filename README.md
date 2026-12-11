@@ -180,15 +180,14 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.67
+## What's new in 0.4.68
 
-- **Claude members on CCCC's terminal again.** Claude members run on CCCC's own terminal by default, so they can push and merge. Turn on **Background session (--bg)** in a member's editor to keep its session across daemon restarts instead.
-- **Stop and Restart no longer hang** on a member that stopped reading its terminal mid-message (macOS).
-- **Voice Secretary.** Redesigned settings and execution details; the Secretary's terminal shows before its first task, including Claude's trust prompt.
-- **LAN direct connection** for CCCC Connect peers on the same network (off by default).
-- **Upstream ChesterRa/cccc v0.4.67–v0.4.70**, including host readings in the sidebar, theme color sets and drafts that survive a reload.
+- **Chet in DingTalk private chats.** Route a one-to-one DingTalk chat to Chet: answers stream into an AI card, `/stop` stops the work, and images and files reach Chet.
+- **Claude usage limits are back** for members on CCCC's terminal, without reading keys or calling usage endpoints. Reset windows no longer show old percentages.
+- **Mail arrives as soon as a member finishes a turn**, and Claude members stay "working" while background subagents run.
+- **Chet panel and Voice Secretary.** A calmer Chet panel that opens Claude's trust prompt when needed; Secretary tasks Claude refused stay queued, with Discard and Resubmit for the rest.
 
-**Upgrading from 4c v0.4.66.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Claude members start a new conversation after the restart. Details: [0.4.67 release notes](https://dweb-channel.github.io/4c/release/v0.4.67_release_notes).
+**Upgrading from 4c v0.4.67.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Details: [0.4.68 release notes](https://dweb-channel.github.io/4c/release/v0.4.68_release_notes).
 
 ## CLI cheat sheet
 

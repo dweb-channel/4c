@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "cccc"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-host-stats"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "cccc-pair-contracts",
  "libc",
@@ -698,11 +698,11 @@ dependencies = [
 
 [[package]]
 name = "cccc-linux-memory"
-version = "0.4.67"
+version = "0.4.68"
 
 [[package]]
 name = "cccc-pair-client"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "cccc-pair-contracts",
  "cccc-pair-core",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-contracts"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "chrono",
  "serde",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-core"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -763,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-daemon"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "anyhow",
  "axum",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-mcp"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "anyhow",
  "axum",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-runtime"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "cccc-pair-contracts",
  "cccc-windows-process",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-session-node"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "anyhow",
  "axum",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-pair-web"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "aes",
  "anyhow",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "cccc-system-proxy"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "core-foundation 0.10.1",
  "windows-sys 0.61.2",
@@ -984,14 +984,14 @@ dependencies = [
 
 [[package]]
 name = "cccc-windows-console"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cccc-windows-process"
-version = "0.4.67"
+version = "0.4.68"
 dependencies = [
  "windows-sys 0.61.2",
 ]

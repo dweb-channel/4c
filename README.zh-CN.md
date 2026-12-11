@@ -180,15 +180,14 @@ cccc im start
 
 报告安全漏洞的方式见 [SECURITY.md](SECURITY.md)。
 
-## 0.4.67 更新内容
+## 0.4.68 更新内容
 
-- **Claude 成员回到 CCCC 自己的终端。** Claude 成员默认运行在 CCCC 的终端上，可以 push 和 merge。如需在 daemon 重启后保留会话，可在成员编辑器中打开 **后台会话（--bg）**。
-- **停止和重启不再卡住**：成员在消息写入途中不再读取终端时（macOS）。
-- **语音秘书。** 设置与执行详情重新设计；首个任务前就能看到秘书的终端，包括 Claude 的信任提示。
-- **局域网直连**：同一网络中的 CCCC Connect 对端可直接连接（默认关闭）。
-- **合入上游 ChesterRa/cccc v0.4.67–v0.4.70**，包括侧边栏主机读数、主题配色和刷新后保留草稿。
+- **钉钉私聊直连 Chet。** 把一对一钉钉私聊切到 Chet：回答以 AI 卡片流式显示，发 `/stop` 可停止，图片和文件会交给 Chet。
+- **Claude 用量额度恢复**：CCCC 终端上的 Claude 成员重新上报用量，不读取任何密钥、不调用用量接口；已重置的窗口不再显示旧百分比。
+- **成员一轮结束就能收到邮件**；Claude 后台子代理运行期间成员保持"工作中"。
+- **Chet 面板与语音秘书。** Chet 面板更简洁，需要时直接弹出 Claude 的信任确认；被 Claude 拒绝的秘书任务留在队列中，其余可"丢弃"或"重新提交"。
 
-**从 4c v0.4.66 升级。** 使用 `cccc update` 或安装脚本，继续使用原有的 `CCCC_HOME`，然后一起重启 daemon 和 Web。重启后 Claude 成员会开始新的对话。详见 [0.4.67 发布说明](https://dweb-channel.github.io/4c/release/v0.4.67_release_notes)。
+**从 4c v0.4.67 升级。** 使用 `cccc update` 或安装脚本，继续使用原有的 `CCCC_HOME`，然后一起重启 daemon 和 Web。详见 [0.4.68 发布说明](https://dweb-channel.github.io/4c/release/v0.4.68_release_notes)。
 
 ## CLI 速查
 

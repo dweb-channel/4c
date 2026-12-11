@@ -6,6 +6,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.68]
+
+Changes since the [dweb-channel/4c v0.4.67 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.67).
+
+### Added
+
+- A DingTalk private chat can talk to Chet instead of the Group. The IM
+  settings switch an authorized one-to-one chat's route; the chat's one person
+  becomes its owner. Chet's answer streams into a DingTalk AI card, the owner
+  can stop the work with `/stop`, and images and files sent in the chat reach
+  Chet. While Chet cannot start, the chat gets one short notice naming the
+  problem, at most once an hour per problem. Group chats keep the Group route.
+- When Claude refuses Chet's workspace because it was never trusted, the Chet
+  panel opens Claude's own confirmation terminal.
+- Voice Secretary: **Discard** settles unwritten document inputs of failed or
+  cancelled tasks, and **Resubmit** continues every failed, cancelled or
+  conflicting document task in order (`voice_secretary_tasks_discard`,
+  `voice_secretary_tasks_resubmit`).
+
+### Changed
+
+- Chet panel: the inner decision bar and queue are gone (the sidebar's
+  waiting-for-you list covers them), the work-steps row is redesigned, and a
+  disconnect Chet is recovering from on its own is shown calmly instead of as
+  an error.
+- Voice Secretary: a task Claude refuses before any prompt is sent (trust or
+  disclaimer) returns to the queue instead of failing every later batch. The
+  transcript panel is redesigned and asks before clearing.
+- Usage limits: a window past its reset time shows "reset, waiting for new
+  data" instead of its old percentage, and the time of the last report is
+  easier to see.
+
+### Fixed
+
+- Claude members on CCCC's terminal report usage limits again. CCCC adds its
+  status-line recorder to the member's launch-only settings and keeps the
+  user's own settings and status line; nothing is written to the user's
+  Claude files. A late, older report no longer replaces a newer one.
+- A member on CCCC's terminal that reports `done` through OSC 7501 after a
+  turn gets its Mail notice as soon as it is idle.
+- A Claude member stays "working" while its background subagents run.
+- The chat scrolls to the latest message after sending.
+- An in-process daemon releases its owned-process guard after a clean
+  shutdown.
+
 ## [0.4.67]
 
 Changes since the [dweb-channel/4c v0.4.66 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.66).
