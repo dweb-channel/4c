@@ -97,7 +97,16 @@ export function SecretaryTasks({
           <button
             type="button"
             disabled={controller.busy !== ""}
-            onClick={() => void controller.discardUnprocessed(coverage.unprocessed)}
+            onClick={() => void controller.settleUnprocessed("resubmit", coverage.unprocessed)}
+            className="font-medium text-[var(--color-accent-primary)] underline-offset-2 hover:underline disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+          >
+            {t("voiceSettings.resubmitUnprocessed")}
+          </button>
+          {" · "}
+          <button
+            type="button"
+            disabled={controller.busy !== ""}
+            onClick={() => void controller.settleUnprocessed("discard", coverage.unprocessed)}
             className="font-medium text-rose-600 underline-offset-2 hover:underline disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)] dark:text-rose-300"
           >
             {t("voiceSettings.discardUnprocessed")}

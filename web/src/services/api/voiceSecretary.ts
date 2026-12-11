@@ -88,6 +88,13 @@ export const discardSecretaryTasks = (groupId: string) =>
     `${taskPath(groupId)}/discard`,
     { method: "POST", body: "{}" },
   );
+export const resubmitSecretaryTasks = (groupId: string) =>
+  apiJson<{
+    group_id: string;
+    resubmitted_task_ids: string[];
+    resubmitted_sources: number;
+    remaining_sources: number;
+  }>(`${taskPath(groupId)}/resubmit`, { method: "POST", body: "{}" });
 export const cancelSecretaryTask = (groupId: string, taskId: string) =>
   apiJson<{ cancel_requested?: boolean }>(`${taskPath(groupId, taskId)}/cancel`, {
     method: "POST",

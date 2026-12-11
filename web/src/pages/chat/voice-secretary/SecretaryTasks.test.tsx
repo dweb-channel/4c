@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   cancel: vi.fn(),
   retry: vi.fn(),
+  resubmit: vi.fn(),
+  discard: vi.fn(),
   candidate: vi.fn(),
   forward: vi.fn(),
   terminal: vi.fn(),
@@ -20,6 +22,8 @@ vi.mock("../../../services/api", () => ({
   fetchSecretaryRuntime: mocks.runtime,
   cancelSecretaryTask: mocks.cancel,
   retrySecretaryTask: mocks.retry,
+  resubmitSecretaryTasks: mocks.resubmit,
+  discardSecretaryTasks: mocks.discard,
   fetchSecretaryCandidate: mocks.candidate,
   forwardSecretaryProposal: mocks.forward,
   getSecretaryTerminalWebSocketUrl: () => "ws://fixture/terminal",
@@ -368,6 +372,34 @@ describe("Group-owned secretary task controls", () => {
     expect(host.textContent).toContain("voiceSettings.interrupted");
     expect(host.textContent).toContain("Source 14");
     expect(host.querySelectorAll("details")).toHaveLength(15);
+  });
+  it("resubmits or, after confirmation, discards unwritten document inputs", async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      result: {
+        configured: true,
+        ready: true,
+        readiness_code: null,
+        readiness_error: null,
+        unprocessed_document_sources: 3,
+        tasks: [{ ...task, phase: "failed", target: { ...task.target, kind: "document" } }],
+      },
+    });
+    mocks.resubmit.mockResolvedValue({ ok: true, result: {} });
+    mocks.discard.mockResolvedValue({ ok: true, result: {} });
+    await render();
+    const button = (label: string) =>
+      Array.from(host.querySelectorAll("button")).find((b) => b.textContent === label)!;
+    await act(async () => button("voiceSettings.resubmitUnprocessed").click());
+    expect(mocks.resubmit).toHaveBeenCalledWith("A");
+    const confirm = vi.fn().mockReturnValueOnce(false);
+    vi.stubGlobal("confirm", confirm);
+    await act(async () => button("voiceSettings.discardUnprocessed").click());
+    expect(mocks.discard).not.toHaveBeenCalled();
+    confirm.mockReturnValueOnce(true);
+    await act(async () => button("voiceSettings.discardUnprocessed").click());
+    expect(mocks.discard).toHaveBeenCalledWith("A");
+    vi.unstubAllGlobals();
   });
 });
 

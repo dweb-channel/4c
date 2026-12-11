@@ -3364,8 +3364,15 @@ workspace with the same settings and reports `confirmation_terminal: true` with
 `phase="not_started"` and a `generation` naming that terminal. Clients attach to it
 with `voice_secretary_terminal_attach` and resize it with
 `voice_secretary_terminal_resize`. Only Claude records the user's answer. While it
-runs, no queued task is admitted; when it exits the fields disappear, and the refused
-task stays failed until the user retries it.
+runs, no queued task is admitted; when it exits the fields disappear.
+Such a refusal happens before any prompt is sent, so the refused task returns to
+`queued` with a diagnostic instead of failing, and admission stays paused rather
+than failing every queued task with the same refusal. The pause lifts when the
+prompt has ended and Claude's answer records changed since the refusal, or when
+the user explicitly starts the Secretary, retries or resubmits a task; a change to
+those records is not treated as consent, only as a reason for one more launch.
+When no confirmation terminal can be opened, `diagnostic` explains how to trust the
+workspace. A task whose prompt may have been sent is never requeued this way.
 Native turn lifecycle is observed for the whole resident lifetime, including when
 the panel is closed. A manual terminal turn reports `working`, `manual_turn=true`
 and no borrowed last-task/Group target. Queued tasks wait for its confirmed end.
@@ -3449,6 +3456,20 @@ ignored. A `done` task
 with a projection error only reprojects its saved receipt; it does not run a model.
 A removed/archived target or replaced composer/request must not be resurrected.
 
+#### `voice_secretary_tasks_resubmit`
+
+Args: `{ group_id: string, by?: "user" }`. Explicit user action, fixed Group.
+Continues, in creation order, every document task of the Group that ended `failed`,
+`cancelled` or `conflict` after confirmed cleanup, without a continuation or
+discard, exactly as `voice_secretary_task_retry` would for each: one distinct
+successor with the same fixed target and sources, a fresh document snapshot, and
+the original receipt/candidate preserved. `needs_user` and `unconfirmed` tasks
+are left for their own retry, which requires an answer or acknowledgement.
+Removed targets are not resurrected; the queue limit applies. Result:
+`{ group_id: string, resubmitted_task_ids: string[], resubmitted_sources: number,
+remaining_sources: number }`, where `remaining_sources` counts sources of eligible
+tasks that could not be continued now. Repeating the call continues nothing further.
+
 #### `voice_secretary_tasks_discard`
 
 Args: `{ group_id: string, by?: "user" }`. Explicit user action, fixed Group.
@@ -3491,7 +3512,10 @@ file after cleanup (or failed launch); it is not a resumable Secretary receipt.
 `cccc_voice_secretary_task` is the only CCCC tool exposed to this process. Other MCP
 profiles cannot acquire this tool by supplying arguments or capability activation.
 
-Actions: `context` reads the fixed packet and working-copy digest;
+Actions: `context` reads the fixed packet and working-copy digest; for document
+tasks it also reports `unwritten_document_sources`, the number of earlier sources
+for the same document held by tasks that ended without a committed result (they are
+not part of this task);
 `read(resource, path?, query?)` provides bounded current `messages`, the fixed
 reference `document`, or scope-relative `files`, `file` and literal `search`.
 The host fixes Group/scope from the grant, revalidates attachment/registration,

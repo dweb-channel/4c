@@ -63,8 +63,28 @@ pub(super) fn call(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             "role":cccc_core::actors::effective_role(&group,&a.id)})
             })
             .collect::<Vec<_>>();
+        // Earlier inputs for this document that no task wrote. They are not part of this
+        // task; reporting them keeps an answer about the document from calling it empty.
+        let unwritten = if task.target.kind == SecretaryTaskKind::Document {
+            manager
+                .store
+                .list()
+                .map_err(OpError::io)?
+                .iter()
+                .filter(|t| {
+                    t.task_id != task.task_id
+                        && t.target.group_id == task.target.group_id
+                        && t.target.document_path == task.target.document_path
+                        && super::task_controls::discardable(t)
+                })
+                .map(|t| t.inputs.len())
+                .sum()
+        } else {
+            0
+        };
         return object(
             json!({"task_id":task.task_id,"target":task.target,"inputs":task.inputs,
+            "unwritten_document_sources":unwritten,
             "guidance":task.guidance,"followup":task.followup,"base_version":task.base_version,
             "working_document":(task.target.kind == SecretaryTaskKind::Document).then(|| format!("{}/document.md", task.task_id)),
             "receipt":task.receipt,"handoff_targets":peers}),

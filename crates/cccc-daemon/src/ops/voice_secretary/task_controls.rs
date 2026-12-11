@@ -201,13 +201,85 @@ pub(super) fn retry(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             Ok(())
         })
         .map_err(OpError::io)?;
+    manager.release_refusal_hold();
     manager.notify();
     object(json!({"task":projection(&next)}))
 }
 
+/// A document task that ended without a committed result and can be continued without
+/// further information or acknowledgement from the user.
+fn resubmittable(task: &SecretaryTask) -> bool {
+    discardable(task)
+        && matches!(
+            task.phase,
+            SecretaryTaskPhase::Failed
+                | SecretaryTaskPhase::Cancelled
+                | SecretaryTaskPhase::Conflict
+        )
+}
+
+/// Explicit user action: continue every unwritten document task of one Group in its
+/// original order, as a retry of each would. Tasks that need an answer or an
+/// acknowledgement first are left for their own retry.
+pub(super) fn resubmit(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    configuration::require_user(request)?;
+    let group_id = required_arg(request, "group_id")?;
+    cccc_core::GroupStore::new(home.clone())
+        .map_err(OpError::io)?
+        .load(&group_id)
+        .map_err(OpError::not_found)?;
+    let manager = lookup(home)
+        .ok_or_else(|| OpError::new("secretary_unavailable", "Secretary owner is unavailable"))?;
+    if manager.closing.load(Ordering::Acquire) {
+        return Err(OpError::new("secretary_stopping", "Secretary is stopping"));
+    }
+    let store = task_store(home);
+    let _acceptance = manager.acceptance.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queued = store.queued().map_err(OpError::io)?.len();
+    let (mut task_ids, mut sources, mut remaining) = (Vec::new(), 0, 0);
+    for old in store
+        .list()
+        .map_err(OpError::io)?
+        .into_iter()
+        .filter(|t| t.target.group_id == group_id && resubmittable(t))
+    {
+        if queued >= MAX_QUEUED_TASKS
+            || store
+                .successor(&old.task_id)
+                .map_err(OpError::io)?
+                .is_some()
+            || assistants::secretary_validate_request(home, &old).is_err()
+        {
+            remaining += old.inputs.len();
+            continue;
+        }
+        let mut next = SecretaryTask::new(old.target.clone(), old.inputs.clone());
+        next.previous_task_id = old.task_id.clone();
+        next.followup = old.followup.clone();
+        next.guidance =
+            assistants::secretary_guidance(home, &old.target.group_id).map_err(OpError::io)?;
+        store.create(&next).map_err(OpError::io)?;
+        store
+            .update(&old.task_id, |t| {
+                t.superseded_by = next.task_id.clone();
+                Ok(())
+            })
+            .map_err(OpError::io)?;
+        queued += 1;
+        sources += old.inputs.len();
+        task_ids.push(next.task_id);
+    }
+    if !task_ids.is_empty() {
+        manager.release_refusal_hold();
+        manager.notify();
+    }
+    object(json!({"group_id":group_id,"resubmitted_task_ids":task_ids,
+        "resubmitted_sources":sources,"remaining_sources":remaining}))
+}
+
 /// Whether an explicit discard may settle this task: a document task that finished
 /// without a committed result, whose cleanup is confirmed and that no continuation took over.
-fn discardable(task: &SecretaryTask) -> bool {
+pub(super) fn discardable(task: &SecretaryTask) -> bool {
     task.target.kind == SecretaryTaskKind::Document
         && task.cleanup_confirmed
         && !task.phase.executing()

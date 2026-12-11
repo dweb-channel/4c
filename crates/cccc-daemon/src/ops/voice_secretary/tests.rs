@@ -1269,6 +1269,73 @@ fn explicit_discard_settles_unwritten_document_sources_without_replay() {
 }
 
 #[test]
+fn resubmit_continues_unwritten_document_tasks_in_order_and_leaves_questions_alone() {
+    let fixture = Fixture::new();
+    request(
+        &fixture.home,
+        "assistant_voice_document_save",
+        json!({"group_id":fixture.group,"document_path":"notes.md","content":"# Original\n"}),
+    )
+    .expect("doc");
+    let manager = lookup(&fixture.home).expect("owner");
+    let mut ids = Vec::new();
+    for (segment, phase) in [
+        ("one", SecretaryTaskPhase::Failed),
+        ("two", SecretaryTaskPhase::Cancelled),
+        ("three", SecretaryTaskPhase::NeedsUser),
+    ] {
+        let result = request(&fixture.home,"assistant_voice_transcript_append",json!({"group_id":fixture.group,"session_id":"asr","segment_id":segment,"document_path":"notes.md","text":segment,"is_final":true,"flush":true})).expect("source");
+        let id = result["secretary_task_id"].as_str().expect("id").to_owned();
+        manager
+            .store
+            .update(&id, |t| {
+                t.phase = phase;
+                Ok(())
+            })
+            .expect("outcome");
+        ids.push(id);
+    }
+    let result = request(
+        &fixture.home,
+        "voice_secretary_tasks_resubmit",
+        json!({"group_id":fixture.group}),
+    )
+    .expect("resubmit");
+    assert_eq!(result["resubmitted_sources"], 2);
+    let next = result["resubmitted_task_ids"].as_array().expect("ids");
+    assert_eq!(next.len(), 2);
+    let queued = manager.store.queued().expect("queued");
+    assert_eq!(
+        queued
+            .iter()
+            .map(|t| t.previous_task_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![ids[0].as_str(), ids[1].as_str()],
+        "continuations keep the original order"
+    );
+    for (old, new) in ids.iter().zip(next) {
+        let old = manager.store.load(old).expect("old");
+        assert_eq!(old.superseded_by, new.as_str().expect("id"));
+        assert_eq!(
+            manager.store.load(&old.superseded_by).expect("new").inputs,
+            old.inputs
+        );
+    }
+    assert_eq!(
+        manager.store.load(&ids[2]).expect("question").phase,
+        SecretaryTaskPhase::NeedsUser,
+        "a task waiting for the user's answer keeps its own retry"
+    );
+    let again = request(
+        &fixture.home,
+        "voice_secretary_tasks_resubmit",
+        json!({"group_id":fixture.group}),
+    )
+    .expect("idempotent");
+    assert_eq!(again["resubmitted_sources"], 0);
+}
+
+#[test]
 fn scoped_reads_follow_acceptance_scope_and_reject_private_and_outside_paths() {
     let fixture = Fixture::new();
     let a = fixture._temp.path().join("workspace-a");
@@ -1940,6 +2007,54 @@ fn a_trust_refusal_opens_claude_prompt_where_the_secretary_terminal_is_shown() {
     )
     .expect("runtime");
     assert!(state.get("confirmation_terminal").is_none());
+}
+
+#[test]
+fn a_claude_refusal_holds_admission_until_its_records_change_or_an_explicit_start() {
+    let fixture = Fixture::new();
+    let manager = lookup(&fixture.home).expect("owner");
+    let unrelated = io::Error::other("provider failed");
+    assert!(!refused_before_prompt(&unrelated, false));
+    let refusal = crate::ops::codex_voice_analyst::claude_workspace_refusal_with(
+        "Workspace not trusted",
+        &manager.store.runtime_workspace(),
+        "claude",
+    )
+    .expect("trust refusal");
+    assert!(refused_before_prompt(&refusal, false));
+    assert!(
+        !refused_before_prompt(&refusal, true),
+        "a task whose prompt may have been sent is never requeued"
+    );
+    assert!(!manager.refusal_hold());
+    let record = fixture._temp.path().join("claude.json");
+    std::fs::write(&record, "{}").expect("record");
+    let hold = |records: Vec<PathBuf>| {
+        let signature = crate::ops::codex_voice_analyst::claude_confirmation_signature(&records);
+        *manager.launch_refused.lock().expect("hold") = Some(RefusalHold { records, signature });
+    };
+    hold(vec![record.clone()]);
+    assert!(
+        manager.refusal_hold(),
+        "an unchanged answer keeps admission paused"
+    );
+    assert!(manager.refusal_hold());
+    std::fs::write(&record, "{\"projects\":{}}").expect("answered");
+    assert!(
+        !manager.refusal_hold(),
+        "a recorded answer warrants one more attempt"
+    );
+    hold(Vec::new());
+    *manager.start_error.lock().expect("error") = UNTRUSTED_WORKSPACE.into();
+    assert!(manager.refusal_hold());
+    request(
+        &fixture.home,
+        "voice_secretary_runtime_start",
+        json!({"by":"user"}),
+    )
+    .expect("explicit start");
+    assert!(!manager.refusal_hold(), "an explicit start lifts the hold");
+    assert!(manager.start_error.lock().expect("error").is_empty());
 }
 
 #[test]

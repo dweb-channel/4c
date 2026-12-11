@@ -28,6 +28,10 @@ pub fn routes() -> Router<AppState> {
             post(discard),
         )
         .route(
+            "/api/v1/groups/{group_id}/assistants/voice_secretary/tasks/resubmit",
+            post(resubmit),
+        )
+        .route(
             "/api/v1/groups/{group_id}/assistants/voice_secretary/tasks/{task_id}/cancel",
             post(cancel),
         )
@@ -83,6 +87,14 @@ async fn discard(State(state): State<AppState>, Path(group_id): Path<String>) ->
     call(
         &state,
         "voice_secretary_tasks_discard",
+        object(json!({"group_id":group_id,"by":"user"})),
+    )
+    .await
+}
+async fn resubmit(State(state): State<AppState>, Path(group_id): Path<String>) -> ApiResult {
+    call(
+        &state,
+        "voice_secretary_tasks_resubmit",
         object(json!({"group_id":group_id,"by":"user"})),
     )
     .await

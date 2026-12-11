@@ -102,6 +102,11 @@ struct Manager {
     starting: AtomicBool,
     /// Why the last such start failed, shown until the next attempt.
     start_error: Mutex<String>,
+    /// Claude refused a launch for trust or its disclaimer: its answer records and their
+    /// signature then. Admission waits instead of failing every queued task with the same
+    /// refusal, until the records change after the prompt ends or the user starts the
+    /// Secretary explicitly.
+    launch_refused: Mutex<Option<RefusalHold>>,
 }
 
 enum Owner {
@@ -242,6 +247,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "voice_secretary_task_cancel" => Operation::new(Policy::ResourceOwned, cancel),
         "voice_secretary_task_retry" => Operation::new(Policy::Write, retry),
         "voice_secretary_tasks_discard" => Operation::new(Policy::Write, task_controls::discard),
+        "voice_secretary_tasks_resubmit" => Operation::new(Policy::Write, task_controls::resubmit),
         "voice_secretary_task_candidate" => Operation::new(Policy::Read, candidate),
         "voice_secretary_task_handoff" => Operation::new(Policy::Write, task_controls::handoff),
         "voice_secretary_task" => Operation::new(Policy::ResourceOwned, task_actions::call),
@@ -444,6 +450,7 @@ fn initialize(home: &HomeLayout, locks: Option<DispatchLocks>) -> io::Result<Arc
         start_requested: AtomicBool::new(false),
         starting: AtomicBool::new(false),
         start_error: Mutex::new(String::new()),
+        launch_refused: Mutex::new(None),
     });
     manager
         .load_sources()
@@ -702,9 +709,69 @@ fn resolve_runtime(home: &HomeLayout) -> io::Result<ResolvedAgentRuntime> {
     )
 }
 
+/// Claude refused to launch for workspace trust or its disclaimer before any prompt
+/// was sent, so the task certainly did not run.
+fn refused_before_prompt(error: &io::Error, attempted: bool) -> bool {
+    !attempted && super::codex_voice_analyst::claude_confirmation_launch(error).is_some()
+}
+
+struct RefusalHold {
+    records: Vec<PathBuf>,
+    signature: Vec<Option<(std::time::SystemTime, u64)>>,
+}
+
 impl Manager {
     fn notify(&self) {
         self.wake.notify_one();
+    }
+
+    /// Whether a Claude refusal still holds admission. A change to Claude's answer
+    /// records is not consent; it only warrants one more launch attempt.
+    fn refusal_hold(&self) -> bool {
+        let mut hold = self
+            .launch_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(refusal) = hold.as_ref() else {
+            return false;
+        };
+        if terminal::confirmation(self).is_some() {
+            return true;
+        }
+        if super::codex_voice_analyst::claude_confirmation_signature(&refusal.records)
+            != refusal.signature
+        {
+            *hold = None;
+            return false;
+        }
+        true
+    }
+
+    fn hold_for_refusal(&self, error: &io::Error) {
+        let records = super::codex_voice_analyst::claude_confirmation_command(error)
+            .map(|command| command.records)
+            .unwrap_or_default();
+        let signature = super::codex_voice_analyst::claude_confirmation_signature(&records);
+        *self
+            .launch_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(RefusalHold { records, signature });
+    }
+
+    /// The user's explicit start lifts a refusal hold for one more attempt.
+    fn release_refusal_hold(&self) {
+        if self
+            .launch_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some()
+        {
+            self.start_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
     }
 
     async fn run(self: Arc<Self>) {
@@ -743,7 +810,8 @@ impl Manager {
                     .is_some()
                 || cccc_runtime::owned_process_recovery_pending()
                 // A queued task would hit the same refusal and replace the prompt.
-                || terminal::confirmation(&self).is_some();
+                || terminal::confirmation(&self).is_some()
+                || self.refusal_hold();
             let work = if blocked {
                 None
             } else {
@@ -872,6 +940,22 @@ impl Manager {
             .as_ref()
             .err()
             .is_some_and(|error| terminal::open_confirmation(self, error));
+        // Claude refused before any prompt was sent. The task is certain not to have run,
+        // so it waits in the queue for the user's answer instead of failing.
+        let refused_before_prompt = cleaned
+            && !self.closing.load(Ordering::Acquire)
+            && outcome.as_ref().err().is_some_and(|error| {
+                refused_before_prompt(error, execution.attempted.load(Ordering::Acquire))
+            });
+        if refused_before_prompt {
+            if !confirmation_opened {
+                *self.start_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                    UNTRUSTED_WORKSPACE.into();
+            }
+            if let Err(error) = &outcome {
+                self.hold_for_refusal(error);
+            }
+        }
         // Settle the terminal phase and release the grant atomically with respect to
         // admission and reset, so neither observes a finished task that still holds it.
         let acceptance = self.acceptance.lock().unwrap_or_else(|e| e.into_inner());
@@ -880,6 +964,7 @@ impl Manager {
             task.phase = task.receipt.as_ref().map_or_else(
                 || match &outcome {
                     Ok(status) => *status,
+                    Err(_) if refused_before_prompt => SecretaryTaskPhase::Queued,
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {
                         if task.cancellation_reason.is_empty() {
                             task.cancellation_reason = if self.closing.load(Ordering::Acquire) {
@@ -899,9 +984,9 @@ impl Manager {
             );
             if let Err(error) = &outcome {
                 task.diagnostic = if confirmation_opened {
-                    "Claude Code needs your confirmation before the Secretary can start. Answer Claude's prompt in Execution details, exit Claude, then retry this task. No model prompt was sent.".into()
-                } else if super::codex_voice_analyst::untrusted_claude_workspace(error).is_some() {
-                    "Claude Code has not trusted the Voice Secretary task directory. Trust $CCCC_HOME/voice-secretary/workspace once using the configured Claude installation and CLAUDE_CONFIG_DIR, then retry. No model prompt was sent.".into()
+                    "Claude Code needs your confirmation before the Secretary can start. Answer Claude's prompt in Execution details and exit Claude; this task and the queued ones then continue automatically. No model prompt was sent.".into()
+                } else if refused_before_prompt {
+                    UNTRUSTED_WORKSPACE.into()
                 } else { safe_diagnostic(error, &config, &token) };
             }
             if let Err(error) = &cleanup {
@@ -1138,6 +1223,8 @@ impl Manager {
         }
     }
 }
+
+const UNTRUSTED_WORKSPACE: &str = "Claude Code has not trusted the Voice Secretary task directory. Trust $CCCC_HOME/voice-secretary/workspace once using the configured Claude installation and CLAUDE_CONFIG_DIR, then open Execution details or start the Secretary; queued tasks then continue automatically. No model prompt was sent.";
 
 fn safe_diagnostic(error: &io::Error, config: &ResolvedAgentRuntime, token: &str) -> String {
     let mut message = error.to_string().replace(token, "[redacted]");

@@ -411,7 +411,10 @@ pub(super) fn start_request(home: &HomeLayout, request: &DaemonRequest) -> OpRes
     if owner.closing.load(Ordering::Acquire) {
         return Err(OpError::new("secretary_stopping", "Secretary is stopping"));
     }
+    // An explicit start is the user's signal that a refused launch may be tried again.
+    owner.release_refusal_hold();
     if owner.resident().is_some() {
+        owner.notify();
         return object(json!({"starting":false}));
     }
     owner.start_requested.store(true, Ordering::Release);
