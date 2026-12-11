@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 mod command;
+pub(crate) use command::{config_dir as claude_config_dir, load_settings as load_claude_settings};
 mod confirmation;
 mod control;
 mod resume_failure;

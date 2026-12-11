@@ -5031,11 +5031,18 @@ usage_limits: {
 } | null
 ```
 
-Sources: a managed Claude member's launch-only `--settings` file sets a status
-line command (`cccc runtime usage-statusline`) that records the
-`rate_limits` Claude passes to status lines; a status line the user configured
+Sources: a Claude member's launch-only settings set a status line command
+(`cccc runtime usage-statusline`) that records the `rate_limits` Claude passes
+to status lines. A managed member gets them in the `--settings` file CCCC
+writes; a terminal member launched by the Claude CLI itself gets them as a
+`--settings` value, merged into a `--settings` its command already names. Launch
+settings that cannot be read leave the command unchanged, without reports, and
+a wrapper command is never changed. A status line the user configured
 is run by that command on the same input, and the user's Claude settings files
-are read, never written. A managed Codex member's app-server notification
+are read, never written. A window older than the stored one, by a reset time
+more than 60 seconds earlier or by lower usage within 60 seconds of the same
+reset time, keeps the stored window: usage within a period never decreases, and
+several status lines or a late redraw may report for one Actor. A managed Codex member's app-server notification
 `account/rateLimits/updated` is merged into the previous report; a report for a
 model-specific bucket (`limitId` other than `codex`) is ignored. Other runtimes
 have no provider and keep `null`; terminal output is never parsed for limits.

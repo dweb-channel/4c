@@ -439,7 +439,7 @@ fn required_next<'a>(arguments: &'a [String], index: usize, flag: &str) -> io::R
         })
 }
 
-fn load_settings(value: &str, cwd: &Path) -> io::Result<Map<String, Value>> {
+pub(crate) fn load_settings(value: &str, cwd: &Path) -> io::Result<Map<String, Value>> {
     let source = if value.trim_start().starts_with('{') {
         value.to_owned()
     } else {
@@ -591,7 +591,7 @@ mod inherited_environment_tests {
     }
 }
 
-fn config_dir(environment: &BTreeMap<String, String>) -> io::Result<PathBuf> {
+pub(crate) fn config_dir(environment: &BTreeMap<String, String>) -> io::Result<PathBuf> {
     let configured = environment.get("CLAUDE_CONFIG_DIR").cloned().or_else(|| {
         environment
             .get("HOME")

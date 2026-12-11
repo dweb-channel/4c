@@ -122,3 +122,94 @@ fn a_new_usage_report_publishes_actor_activity_without_a_state_change() {
     assert_eq!(usage["source"], "claude_statusline");
     assert_eq!(usage["windows"][0]["reached"], true);
 }
+
+mod terminal_claude {
+    use super::super::claude_statusline::inject_terminal_settings;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn environment(config_dir: &std::path::Path) -> BTreeMap<String, String> {
+        [
+            ("CCCC_CLI", "/fixture/cccc"),
+            ("CCCC_HOME", "/fixture/home"),
+            ("CCCC_GROUP_ID", "g_fixture"),
+            ("CCCC_ACTOR_ID", "claude-1"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .chain([(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            config_dir.to_string_lossy().into_owned(),
+        )])
+        .collect()
+    }
+
+    fn status_command(settings: &str) -> String {
+        let settings: Value = serde_json::from_str(settings).expect("settings JSON");
+        assert_eq!(settings["statusLine"]["type"], "command");
+        settings["statusLine"]["command"]
+            .as_str()
+            .expect("command")
+            .to_owned()
+    }
+
+    #[test]
+    fn a_terminal_claude_member_records_usage_through_launch_only_settings() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let env = environment(temp.path());
+        let mut command: Vec<String> = ["claude", "--mcp-config", "{}", "--", "hi"]
+            .map(String::from)
+            .into();
+        inject_terminal_settings(&mut command, &env, temp.path());
+        assert_eq!(&command[..3], ["claude", "--mcp-config", "{}"]);
+        assert_eq!(command[3], "--settings");
+        assert_eq!(&command[5..], ["--", "hi"]);
+        let line = status_command(&command[4]);
+        assert!(line.contains("'runtime' 'usage-statusline'"));
+        assert!(line.contains("'--actor' 'claude-1'"));
+        assert!(!line.contains("--forward"));
+    }
+
+    #[test]
+    fn the_users_settings_and_status_line_are_kept() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            temp.path().join("settings.json"),
+            r#"{"statusLine":{"type":"command","command":"my-line","padding":1}}"#,
+        )
+        .expect("user settings");
+        let env = environment(temp.path());
+        let mut inline: Vec<String> = ["claude", "--settings", r#"{"model":"opus"}"#]
+            .map(String::from)
+            .into();
+        inject_terminal_settings(&mut inline, &env, temp.path());
+        assert_eq!(
+            inline.len(),
+            3,
+            "the given --settings is merged, not repeated"
+        );
+        let merged: Value = serde_json::from_str(&inline[2]).expect("merged");
+        assert_eq!(merged["model"], "opus");
+        assert_eq!(merged["statusLine"]["padding"], 1);
+        assert!(status_command(&inline[2]).contains("'--forward' 'my-line'"));
+
+        std::fs::write(temp.path().join("launch.json"), r#"{"model":"sonnet"}"#)
+            .expect("settings file");
+        let mut file: Vec<String> = ["claude", "--settings=launch.json"]
+            .map(String::from)
+            .into();
+        inject_terminal_settings(&mut file, &env, temp.path());
+        let merged = file[1].strip_prefix("--settings=").expect("same form");
+        assert_eq!(
+            serde_json::from_str::<Value>(merged).expect("merged")["model"],
+            "sonnet"
+        );
+
+        // Settings that cannot be read leave the launch exactly as configured.
+        let mut missing: Vec<String> = ["claude", "--settings", "missing.json"]
+            .map(String::from)
+            .into();
+        inject_terminal_settings(&mut missing, &env, temp.path());
+        assert_eq!(missing, ["claude", "--settings", "missing.json"]);
+    }
+}

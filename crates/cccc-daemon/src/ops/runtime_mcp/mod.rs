@@ -203,11 +203,7 @@ fn inject_pty_arguments_with(
             }
             inject_qoder_mcp(command, env, &executable()?);
         }
-        ActorRuntime::Claude
-            if command
-                .first()
-                .is_some_and(|program| is_direct_cli_for(program, "claude", cfg!(windows))) =>
-        {
+        ActorRuntime::Claude if is_direct_claude_command(runtime, command) => {
             inject_claude_mcp(command, env, &executable()?);
         }
         ActorRuntime::Vibe => {
@@ -265,6 +261,15 @@ fn inject_qoder_mcp(command: &mut Vec<String>, env: &BTreeMap<String, String>, e
         ]);
     }
     command.splice(end..end, args);
+}
+
+/// A Claude member launched by the Claude CLI itself, not by a wrapper command
+/// CCCC cannot add options to.
+pub(super) fn is_direct_claude_command(runtime: ActorRuntime, command: &[String]) -> bool {
+    runtime == ActorRuntime::Claude
+        && command
+            .first()
+            .is_some_and(|program| is_direct_cli_for(program, "claude", cfg!(windows)))
 }
 
 /// A terminal Claude member gets the CCCC tools for this session only, beside

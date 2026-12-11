@@ -62,7 +62,14 @@ pub fn record(
     {
         return Err(io::Error::new(io::ErrorKind::NotFound, "group not found"));
     }
-    if let Some(previous) = read(home, group_id, actor_id)
+    let previous = read(home, group_id, actor_id);
+    let mut report = report;
+    if let Some(previous) = previous.as_ref()
+        && previous.source == report.source
+    {
+        keep_newer_windows(&mut report.windows, &previous.windows);
+    }
+    if let Some(previous) = previous
         && previous.source == report.source
         && previous.windows == report.windows
         && previous.plan == report.plan
@@ -82,6 +89,32 @@ pub fn record(
     };
     crate::fs::write_json(&path, &record)?;
     Ok(true)
+}
+
+/// Two reset times this close describe the same period.
+const SAME_PERIOD_SECONDS: i64 = 60;
+
+/// Several status lines can report for one Actor, and a redraw can carry
+/// limits from an earlier response. A window that is older than the stored
+/// one, by an earlier reset time or by lower usage in the same period, keeps
+/// the stored values instead: usage within a period never goes down.
+fn keep_newer_windows(windows: &mut [super::UsageWindow], previous: &[super::UsageWindow]) {
+    for window in windows {
+        let Some(stored) = previous.iter().find(|stored| stored.id == window.id) else {
+            continue;
+        };
+        let reset = |window: &super::UsageWindow| window.resets_at.as_deref().and_then(parse_time);
+        let (Some(new_reset), Some(stored_reset)) = (reset(window), reset(stored)) else {
+            continue;
+        };
+        let gap = (new_reset - stored_reset).num_seconds();
+        let older_period = gap < -SAME_PERIOD_SECONDS;
+        let lower_in_same_period =
+            gap.abs() <= SAME_PERIOD_SECONDS && window.used_percent < stored.used_percent;
+        if older_period || lower_in_same_period {
+            *window = stored.clone();
+        }
+    }
 }
 
 /// [`record`] at the current time.

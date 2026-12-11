@@ -57,6 +57,58 @@ pub(crate) fn install(
     settings.insert("statusLine".into(), Value::Object(line));
 }
 
+/// Give a terminal Claude member the recording status line, in launch-only
+/// settings as for a managed member. A `--settings` the command already names
+/// is merged into one value, so the user's own launch settings still apply. A
+/// launch whose settings cannot be read is left exactly as configured, without
+/// usage reports, rather than failing to start.
+pub(crate) fn inject_terminal_settings(
+    command: &mut Vec<String>,
+    environment: &BTreeMap<String, String>,
+    cwd: &Path,
+) {
+    let Ok(config_dir) = crate::ops::codex_voice_analyst::claude_config_dir(environment) else {
+        return;
+    };
+    let end = command
+        .iter()
+        .skip(1)
+        .position(|arg| arg == "--")
+        .map_or(command.len(), |offset| offset + 1);
+    let existing = (1..end).find_map(|index| {
+        let arg = &command[index];
+        if arg == "--settings" {
+            (index + 1 < end).then(|| (index + 1, command[index + 1].clone()))
+        } else {
+            arg.strip_prefix("--settings=")
+                .map(|value| (index, value.to_owned()))
+        }
+    });
+    let mut settings = match &existing {
+        Some((_, value)) => {
+            match crate::ops::codex_voice_analyst::load_claude_settings(value, cwd) {
+                Ok(settings) => settings,
+                Err(_) => return,
+            }
+        }
+        None => Map::new(),
+    };
+    install(&mut settings, environment, cwd, &config_dir);
+    if !settings.contains_key("statusLine") {
+        return;
+    }
+    let merged = Value::Object(settings).to_string();
+    match existing {
+        Some((index, _)) if command[index].starts_with("--settings=") => {
+            command[index] = format!("--settings={merged}");
+        }
+        Some((index, _)) => command[index] = merged,
+        None => {
+            command.splice(end..end, ["--settings".to_owned(), merged]);
+        }
+    }
+}
+
 /// The user's status line, by Claude's precedence: local project, project,
 /// then user settings.
 fn configured_status_line(cwd: &Path, config_dir: &Path) -> Option<Value> {

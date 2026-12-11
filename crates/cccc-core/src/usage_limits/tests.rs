@@ -238,3 +238,51 @@ fn records_are_throttled_per_actor_and_refused_for_unknown_groups() {
     assert!(!home.groups_dir().join("g_missing").exists());
     assert!(record(&home, "../g_x", "peer", report(), start).is_err());
 }
+
+#[test]
+fn an_older_report_never_replaces_a_newer_window() {
+    let (_temp, home, group_id) = group_home();
+    let report = |percent: f64, resets_at: i64| {
+        claude_statusline::parse(&json!({"rate_limits":{
+            "five_hour":{"used_percentage":percent,"resets_at":resets_at},
+            "seven_day":{"used_percentage":11,"resets_at":1_800_500_000}
+        }}))
+        .expect("report")
+    };
+    let five_hour = |home: &HomeLayout| {
+        let stored = read(home, &group_id, "peer").expect("stored");
+        let window = stored.windows.into_iter().next().expect("five hour");
+        (window.used_percent, window.resets_at)
+    };
+    let start = at(1_800_000_000);
+    let period = 1_800_010_000;
+    record(&home, &group_id, "peer", report(40.0, period), start).expect("first");
+
+    // Lower usage for the same period arrives late: the stored usage stays.
+    record(&home, &group_id, "peer", report(30.0, period + 30), start).expect("late");
+    assert_eq!(five_hour(&home).0, 40.0);
+
+    // A report for an earlier period arrives late: it is ignored too.
+    record(
+        &home,
+        &group_id,
+        "peer",
+        report(90.0, period - 18_000),
+        start,
+    )
+    .expect("old");
+    assert_eq!(five_hour(&home).0, 40.0);
+
+    // Higher usage in the same period, and any usage in a later period, is newer.
+    record(&home, &group_id, "peer", report(55.0, period), start).expect("higher");
+    assert_eq!(five_hour(&home).0, 55.0);
+    record(
+        &home,
+        &group_id,
+        "peer",
+        report(2.0, period + 18_000),
+        start,
+    )
+    .expect("next");
+    assert_eq!(five_hour(&home).0, 2.0);
+}

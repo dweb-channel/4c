@@ -12,6 +12,7 @@ pub(crate) use acp::{sanitize_diagnostic, sanitize_multiline as sanitize_multili
 mod antigravity;
 mod claude;
 pub(crate) use claude::capture_host_environment as claude_host_environment;
+pub(crate) use claude::{claude_config_dir, load_claude_settings};
 mod control;
 mod grok;
 mod grok_voice_auth;

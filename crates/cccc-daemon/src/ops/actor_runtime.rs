@@ -372,6 +372,9 @@ fn start(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> Result<SessionSt
     }
     super::runtime_mcp::prepare(home, actor.runtime, &command, &cwd, &mut env)?;
     super::runtime_mcp::inject_pty_arguments(actor.runtime, &mut command, &mut env)?;
+    if super::runtime_mcp::is_direct_claude_command(actor.runtime, &command) {
+        super::usage_limits::claude_statusline::inject_terminal_settings(&mut command, &env, &cwd);
+    }
     // Only the PTY registry reads these host-owned attribution fields. Managed
     // providers capture their workspace directly; changing their environment
     // would invalidate otherwise compatible persisted conversation receipts.
