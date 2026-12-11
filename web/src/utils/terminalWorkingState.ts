@@ -51,9 +51,40 @@ function getRecentNonEmptyLines(text: string, maxLines: number = 4): string[] {
 export function isTerminalPromptVisible(buffer: string): boolean {
   const lines = getRecentNonEmptyLines(buffer);
   for (const line of lines) {
+    if (isClaudeActiveWorkingLine(line)) return false;
+    if (/^>>\s+/.test(line)) continue;
     if (/^(?:>|›)\s?.*/.test(line)) return true;
     if (/^(?:\$|%|#|❯|➜|›)\s+.*$/.test(line)) return true;
     if (/^[\w.@:/~-]+\s*(?:\$|%|#)\s*$/.test(line)) return true;
+  }
+  return false;
+}
+
+function isClaudeActiveWorkingLine(line: string): boolean {
+  const trimmed = String(line || "").trim();
+  if (!trimmed) return false;
+  if (
+    /(?:·\s*esc to interrupt|esc to interrupt\s*·)/i.test(trimmed) &&
+    /(?:background task|agent|bypass permissions|shift\+tab|to manage|accept edits|plan mode)/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  if (/local_agent\s*\([^)\n]+\).*·\s*running(?:\s*·|$)/i.test(trimmed)) {
+    return true;
+  }
+  if (/^[^\w\s]\s*Waiting for \d+ background agents? to finish$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function tailWindowHasClaudeWorkingSignal(text: string): boolean {
+  const lines = String(text || "").split("\n");
+  const start = Math.max(0, lines.length - 20);
+  for (let index = start; index < lines.length; index += 1) {
+    if (isClaudeActiveWorkingLine(lines[index] || "")) return true;
   }
   return false;
 }
@@ -198,6 +229,9 @@ export function getTerminalSignalFromChunk(
       return { nextBuffer, signalKind: "working_output" };
     }
     return { nextBuffer, signalKind: null };
+  }
+  if (runtimeId === "claude" && tailWindowHasClaudeWorkingSignal(nextBuffer)) {
+    return { nextBuffer, signalKind: "working_output" };
   }
   if (isTerminalPromptVisible(nextBuffer)) {
     return { nextBuffer, signalKind: "idle_prompt" };

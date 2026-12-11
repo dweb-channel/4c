@@ -1153,6 +1153,7 @@ async fn run_client(
     let mut terminal_error = None;
     let mut expected_close = false;
     let mut liveness_failure: Option<(tokio::time::Instant, String)> = None;
+    let mut background_work_active = false;
 
     'client: loop {
         tokio::select! {
@@ -1270,6 +1271,9 @@ async fn run_client(
                                 }
                             }
                         }
+                        if state.active_turn_id().is_some() {
+                            background_work_active = false;
+                        }
                     }
                     Err(error) => {
                         terminal_error = Some(error.to_string());
@@ -1305,6 +1309,42 @@ async fn run_client(
                                 terminal_error = Some("Claude accepted a controlled prompt but neither started work nor published its transcript correlation".into());
                                 break 'client;
                             }
+                        } else if state.active_turn_id().is_none() {
+                            if active && !background_work_active {
+                                background_work_active = true;
+                                let _ = events.send(AnalystEvent {
+                                    generation: generation.clone(),
+                                    message: json!({
+                                        "method": "thread/status/changed",
+                                        "params": {
+                                            "threadId": session_id,
+                                            "status": {
+                                                "type": "active",
+                                                "activeFlags": ["backgroundWork"]
+                                            }
+                                        }
+                                    }),
+                                    requested_delegation_id: None,
+                                });
+                            } else if !active && background_work_active {
+                                background_work_active = false;
+                                let _ = events.send(AnalystEvent {
+                                    generation: generation.clone(),
+                                    message: json!({
+                                        "method": "thread/status/changed",
+                                        "params": {
+                                            "threadId": session_id,
+                                            "status": {
+                                                "type": "idle",
+                                                "activeFlags": []
+                                            }
+                                        }
+                                    }),
+                                    requested_delegation_id: None,
+                                });
+                            }
+                        } else {
+                            background_work_active = false;
                         }
                     }
                     Err(error) if retryable_liveness_error(&error) => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filterTerminalWorkingBannerChunk,
   getActorDisplayWorkingState,
+  getTerminalSignalFromChunk,
   stripInactiveTerminalWorkingBanners,
 } from "./terminalWorkingState";
 
@@ -108,5 +109,16 @@ describe("terminal working state", () => {
     );
     expect(second.visible).toBe("> /");
     expect(second.nextTail).toBe("");
+  });
+
+  it("treats Claude Code background subagent screen as working instead of idle_prompt", () => {
+    const chunk = [
+      "* Waiting for 2 background agents to finish",
+      ">",
+      ">> bypass permissions on · ← 11 agents · 21 background tasks · esc to interrupt · ↓ to manage",
+      "○ ⚙️ local_agent (opus 5.5) - worker · running · 13m40s",
+    ].join("\n");
+    const result = getTerminalSignalFromChunk("", chunk, "claude");
+    expect(result.signalKind).toBe("working_output");
   });
 });

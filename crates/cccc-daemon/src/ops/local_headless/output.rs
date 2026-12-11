@@ -235,13 +235,16 @@ fn handle_announced_message(session: &Session, message: Value) {
                 Some("waitingOnApproval" | "waitingOnUserInput")
             )
         });
+        let background_work = flags
+            .iter()
+            .any(|flag| flag.as_str() == Some("backgroundWork"));
+        let status_type = message
+            .pointer("/params/status/type")
+            .and_then(Value::as_str);
         let task = active_context(session);
         if waiting {
             session.set_status("waiting", task);
-        } else if message
-            .pointer("/params/status/type")
-            .and_then(Value::as_str)
-            == Some("active")
+        } else if status_type == Some("active")
             && task.is_some()
             && session
                 .status
@@ -249,6 +252,23 @@ fn handle_announced_message(session: &Session, message: Value) {
                 .is_ok_and(|state| state.status == "waiting")
         {
             session.set_status("working", task);
+        } else if task.is_none()
+            && background_work
+            && status_type == Some("active")
+            && session
+                .status
+                .lock()
+                .is_ok_and(|state| state.status == "idle")
+        {
+            session.set_status("working", None);
+        } else if task.is_none()
+            && status_type == Some("idle")
+            && session
+                .status
+                .lock()
+                .is_ok_and(|state| state.status == "working" && state.task_id.is_none())
+        {
+            session.set_status("idle", None);
         }
     }
 }

@@ -48,8 +48,13 @@ impl TerminalProgramObservation {
 
 pub(crate) enum Update {
     Query,
-    Clear,
-    Report(TerminalProgramReport),
+    Clear {
+        id: Option<String>,
+    },
+    Report {
+        id: Option<String>,
+        report: TerminalProgramReport,
+    },
 }
 
 // Reserve nine bytes of the 4096-byte frame budget for framing and the OSC number.
@@ -61,6 +66,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<Update> {
     if body == "?" {
         return Some(Update::Query);
     }
+    let mut id: Option<String> = None;
     let mut state = None;
     let mut waiting_for = None;
     for field in body.split(':') {
@@ -69,8 +75,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<Update> {
         };
         let value = value.trim_ascii();
         match key.trim_ascii() {
-            // A named record describes a child task.
-            "id" => return None,
+            "id" if !value.is_empty() => id = Some(value.to_owned()),
             "state" => state = Some(value),
             "kind" => {
                 waiting_for = match value {
@@ -84,7 +89,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<Update> {
         }
     }
     let state = match state? {
-        "clear" => return Some(Update::Clear),
+        "clear" => return Some(Update::Clear { id }),
         "idle" => TerminalProgramState::Idle,
         "working" => TerminalProgramState::Working,
         "done" => TerminalProgramState::Done,
@@ -92,8 +97,11 @@ pub(crate) fn parse(body: &[u8]) -> Option<Update> {
         "error" => TerminalProgramState::Error,
         _ => return None,
     };
-    Some(Update::Report(TerminalProgramReport {
-        state,
-        waiting_for: waiting_for.filter(|_| state == TerminalProgramState::Blocked),
-    }))
+    Some(Update::Report {
+        id,
+        report: TerminalProgramReport {
+            state,
+            waiting_for: waiting_for.filter(|_| state == TerminalProgramState::Blocked),
+        },
+    })
 }

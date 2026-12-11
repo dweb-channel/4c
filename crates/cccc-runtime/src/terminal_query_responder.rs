@@ -1,8 +1,10 @@
 use crate::terminal_program_status::{self, TerminalProgramReport, TerminalProgramState, Update};
+use std::collections::BTreeMap;
 
 const MAX_OSC_QUERY_BYTES: usize = 4 * 1024;
 const MAX_CSI_QUERY_BYTES: usize = 64;
 const MAX_RESPONSES_PER_READ: usize = 64;
+const MAX_ACTIVE_CHILD_REPORTS: usize = 64;
 const TERMINAL_FOREGROUND: &[u8] = b"\x1b]10;rgb:e2e2/e8e8/f0f0\x1b\\";
 const TERMINAL_BACKGROUND: &[u8] = b"\x1b]11;rgb:0f0f/1717/2a2a\x1b\\";
 
@@ -24,6 +26,7 @@ pub(crate) struct TerminalQueryResponder {
     osc_payload: Vec<u8>,
     csi_payload: Vec<u8>,
     program_report: Option<TerminalProgramReport>,
+    child_reports: BTreeMap<String, TerminalProgramReport>,
 }
 
 pub(crate) struct TerminalQueryResponse {
@@ -43,6 +46,7 @@ impl Default for TerminalQueryResponder {
             osc_payload: Vec::new(),
             csi_payload: Vec::new(),
             program_report: None,
+            child_reports: BTreeMap::new(),
         }
     }
 }
@@ -57,6 +61,32 @@ impl TerminalQueryResponder {
     }
 
     pub(crate) fn program_report(&self) -> Option<TerminalProgramReport> {
+        if let Some(root) = self.program_report
+            && matches!(
+                root.state,
+                TerminalProgramState::Working
+                    | TerminalProgramState::Blocked
+                    | TerminalProgramState::Error
+            )
+        {
+            return Some(root);
+        }
+        if let Some(blocked) = self
+            .child_reports
+            .values()
+            .copied()
+            .find(|report| report.state == TerminalProgramState::Blocked)
+        {
+            return Some(blocked);
+        }
+        if let Some(working) = self
+            .child_reports
+            .values()
+            .copied()
+            .find(|report| report.state == TerminalProgramState::Working)
+        {
+            return Some(working);
+        }
         self.program_report
     }
 
@@ -88,6 +118,7 @@ impl TerminalQueryResponder {
                 0x9d => self.begin_osc(),
                 b'c' => {
                     self.program_report = None;
+                    self.child_reports.clear();
                     self.state = QueryState::Ground;
                 }
                 _ => self.state = QueryState::Ground,
@@ -189,8 +220,31 @@ impl TerminalQueryResponder {
                         ),
                     });
                 }
-                Some(Update::Clear) => self.program_report = None,
-                Some(Update::Report(report)) => self.program_report = Some(report),
+                Some(Update::Clear { id: None }) => {
+                    self.program_report = None;
+                    self.child_reports.clear();
+                }
+                Some(Update::Clear { id: Some(id) }) => {
+                    self.child_reports.remove(&id);
+                }
+                Some(Update::Report { id: None, report }) => self.program_report = Some(report),
+                Some(Update::Report {
+                    id: Some(id),
+                    report,
+                }) => match report.state {
+                    TerminalProgramState::Working | TerminalProgramState::Blocked => {
+                        if self.child_reports.contains_key(&id)
+                            || self.child_reports.len() < MAX_ACTIVE_CHILD_REPORTS
+                        {
+                            self.child_reports.insert(id, report);
+                        }
+                    }
+                    TerminalProgramState::Idle
+                    | TerminalProgramState::Done
+                    | TerminalProgramState::Error => {
+                        self.child_reports.remove(&id);
+                    }
+                },
                 _ => {}
             }
         } else if self.osc_payload == b"133;A" || self.osc_payload.starts_with(b"133;A;") {
@@ -202,6 +256,7 @@ impl TerminalQueryResponder {
             }) {
                 self.program_report = None;
             }
+            self.child_reports.clear();
         } else {
             append_color_query_responses(&self.osc_payload, end_offset, responses);
         }
@@ -266,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn only_root_reports_change_status_and_shell_prompt_clears_it() {
+    fn root_and_child_reports_drive_status_and_shell_prompt_clears_active_state() {
         let mut responder = TerminalQueryResponder::default();
         responder.process(b"\x1b]7501;state=idle:msg=UmVhZHk\x07");
         responder.process(b"\x1b]7501;state=working:id=child\x07");
@@ -274,9 +329,16 @@ mod tests {
         responder.process(oversized.as_bytes());
         assert_eq!(
             responder.program_report().map(|report| report.state),
+            Some(TerminalProgramState::Working),
+        );
+        responder.process(b"\x1b]7501;state=done:id=child\x07");
+        assert_eq!(
+            responder.program_report().map(|report| report.state),
             Some(TerminalProgramState::Idle),
         );
         responder.process(b"\x1b]7501;state=working\x07\x1b]133;A\x07");
+        assert_eq!(responder.program_report(), None);
+        responder.process(b"\x1b]7501;state=working:id=child\x07\x1b]133;A\x07");
         assert_eq!(responder.program_report(), None);
         responder.process(b"\x1b]7501;state=done\x07\x1b]133;A\x07");
         assert_eq!(
