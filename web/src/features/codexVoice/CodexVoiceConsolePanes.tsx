@@ -225,7 +225,8 @@ export function CodexVoiceAnalystPane({
                 ? "chet.lifecycle.stoppedHint"
                 : "chet.lifecycle.notStartedHint",
             )}
-            action={<ChetLifecycleKey chet={idle} />}
+            // The console's own actions already hold the primary Launch.
+            action={<ChetLifecycleKey chet={idle} variant="outline" />}
           />
         ) : analyst?.structured && analyst.tui_ready ? (
           <StructuredAnalystTerminal

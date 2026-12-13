@@ -16,11 +16,14 @@ export function ChetLifecycleKey({
   chet,
   children,
   size = "sm",
+  variant = "default",
   className,
 }: {
   chet: ChetLifecycleView;
   children?: ReactNode;
   size?: "sm" | "default";
+  /** Outline where another Launch on screen is already the primary key. */
+  variant?: "default" | "outline";
   className?: string;
 }) {
   const { t } = useTranslation(["actors", "modals"]);
@@ -35,9 +38,9 @@ export function ChetLifecycleKey({
     return (
       <Button
         type="button"
-        variant="default"
+        variant={variant}
         size={size}
-        data-lcd-primary
+        data-lcd-primary={variant === "default" || undefined}
         data-chet-start
         className={className}
         disabled={!usable}

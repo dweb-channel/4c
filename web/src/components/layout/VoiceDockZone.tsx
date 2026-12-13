@@ -10,7 +10,8 @@ import { StopIcon } from "../Icons";
 import { toolRowNarrow } from "./toolRowWidth";
 
 const CARD_BORDER: Record<VoiceCallState, string> = {
-  idle: "border-[var(--color-border-secondary)]",
+  // At rest the key is as frameless as Chet's beside it; a frame appears with a call state.
+  idle: "border-transparent",
   failed: "border-amber-600 dark:border-amber-400",
   connecting: "border-dashed border-[var(--color-border-secondary)]",
   listening: "border-emerald-700 dark:border-emerald-400",

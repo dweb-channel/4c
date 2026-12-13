@@ -74,8 +74,10 @@ function useSessionActions({ controller, chet }: Props) {
   };
 }
 
-// The narrow panel keeps Launch, Actions and Retry stop in the same place.
-const actionSize = "w-[82px] shrink-0 gap-1 !px-1 max-sm:min-h-11 sm:ml-2 sm:w-[94px]";
+// The narrow panel keeps Launch, Actions and Retry stop in the same place; a longer label,
+// such as Japanese "Retry stop", widens the key leftward instead of being cut off.
+const actionSize =
+  "min-w-[82px] max-w-[9.5rem] shrink-0 gap-1 !px-2 max-sm:min-h-11 sm:ml-2 sm:min-w-[94px]";
 const menuTrigger = cn(buttonVariants({ variant: "outline", size: "sm" }), actionSize);
 const itemClass = `${actorMenuItemClass} max-sm:min-h-11`;
 
@@ -148,7 +150,7 @@ export function ChetActionBar({
   return (
     <footer
       data-chet-actions
-      className="@container/chet terminal-actions glass-header flex-none select-none border-t"
+      className="@container/chet terminal-actions glass-header flex-none select-none border-t border-t-[var(--glass-border-subtle)]"
     >
       <div className="flex items-center gap-2 px-5 py-[9px] @max-[620px]/chet:gap-1.5 @max-[620px]/chet:px-3 @max-[360px]/chet:gap-1 @max-[360px]/chet:px-1 overflow-x-auto">
         <ChetLifecycleKey chet={chet} className={keyClass} size="default">

@@ -1291,7 +1291,11 @@ export function AgentTab({
       {/* Action Buttons - Scrollable on mobile with fade edges */}
       {canControl && !compact ? (
         <ScrollFade
-          className={classNames("border-t select-none", "glass-header", "terminal-actions")}
+          className={classNames(
+            "border-t border-t-[var(--glass-border-subtle)] select-none",
+            "glass-header",
+            "terminal-actions",
+          )}
           innerClassName="flex items-center gap-2 px-4 py-3 sm:px-5"
           fadeWidth={20}
         >

@@ -183,13 +183,15 @@ export function CodexVoiceAnalystModal({
     if (savedNotice) clearLifecycleFeedback();
   }, [savedNotice, clearLifecycleFeedback]);
   useChatObscuringView(isOpen);
-  const anchor = useToolRowAnchor(isOpen && !isSmallScreen, modalRef);
   const [splitLayout, setSplitLayout] = useState(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return !isSmallScreen;
     }
     return window.matchMedia(VOICE_CONSOLE_SPLIT_MEDIA_QUERY).matches;
   });
+  // Only the split layout sits above the sidebar's tool row. Below it, a single pane
+  // anchored there would float over the chat without a backdrop, so Chet opens centred.
+  const anchor = useToolRowAnchor(isOpen && !isSmallScreen && splitLayout, modalRef);
   const analyst = controller.analyst;
   const autoRecoveringDisconnect = isAutoRecoveringAnalystDisconnect(analyst);
   const analystPhase = analyst

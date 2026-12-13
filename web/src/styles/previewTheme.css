@@ -13,6 +13,52 @@
   display: none !important;
 }
 
+/* The header run control is the one place the Group state shows, so it keeps a
+   quiet dot and its word. Phones keep only the dot beside the chevron. */
+:root[data-ui-style="preview"] button[data-group-run-controls] .lcd-group-symbol {
+  display: inline-block !important;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  font-size: 0;
+  background: var(--color-text-tertiary);
+}
+
+:root[data-ui-style="preview"] button[data-group-run-controls] .lcd-group-symbol > * {
+  display: none;
+}
+
+:root[data-ui-style="preview"]
+  button[data-group-run-controls]
+  .lcd-group-symbol[data-lcd-shape="run"] {
+  background: #10b981;
+}
+
+:root[data-ui-style="preview"]
+  button[data-group-run-controls]
+  .lcd-group-symbol[data-lcd-shape="paused"] {
+  background: #f59e0b;
+}
+
+:root[data-ui-style="preview"] button[data-group-run-controls] > span > span:last-child {
+  display: inline !important;
+}
+
+/* Room for the absolutely placed chevron beside the word. */
+:root[data-ui-style="preview"]
+  button[data-group-run-controls][data-group-run-control][aria-haspopup]
+  > span {
+  padding-right: 1.5rem !important;
+}
+
+@media (max-width: 639px) {
+  :root[data-ui-style="preview"] button[data-group-run-controls] > span > span:last-child {
+    display: none !important;
+  }
+}
+
 :root[data-ui-style="preview"]
   button[data-group-run-controls]
   > span[data-connection-state="connected"],

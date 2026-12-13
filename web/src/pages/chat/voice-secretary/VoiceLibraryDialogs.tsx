@@ -207,7 +207,7 @@ export function VoiceArchiveDialog({
               ref={previewRef}
               tabIndex={-1}
               aria-label={viewed.title}
-              className="mt-3 min-w-0 border-t pt-3"
+              className="mt-3 min-w-0 border-t border-[var(--glass-border-subtle)] pt-3"
             >
               <h3 className="mb-2 font-semibold break-words">{viewed.title}</h3>
               <MarkdownDocumentSurface content={viewed.content || ""} isDark={isDark} />
