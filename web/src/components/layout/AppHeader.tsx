@@ -1,9 +1,10 @@
 import { useUIStore } from "../../stores/useUIStore";
-import { type Ref } from "react";
+import { useModalStore } from "../../stores/useModalStore";
+import { type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { GROUP_STATUS_LABEL_KEYS, getSelectedGroupStatus } from "../../utils/groupStatus";
 import { GroupDoc, GroupRuntimeStatus, TextScale, Theme } from "../../types";
-import { ChevronDownIcon, ClipboardIcon, EditIcon, SearchIcon, MoreIcon, MenuIcon } from "../Icons";
+import { ChevronDownIcon, ClipboardIcon, EditIcon, SearchIcon, MoreIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
 import { useSseErrorDetailText } from "../../hooks/useSseErrorDetailText";
@@ -12,11 +13,8 @@ import { useGroupMenu } from "./useGroupMenu";
 import type { GroupControl } from "../../utils/groupControls";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
-import {
-  aggregatePendingIndicator,
-  pendingIndicatorSummaryLabel,
-} from "../../features/pendingReplies/indicator";
-import { PendingIndicatorText } from "../../features/pendingReplies/PendingIndicator";
+import { aggregatePendingIndicator } from "../../features/pendingReplies/indicator";
+import { MobileSidebarKey } from "./MobileSidebarKey";
 
 export interface AppHeaderProps {
   theme: Theme;
@@ -48,6 +46,9 @@ export interface AppHeaderProps {
   sidePanelControlsRef?: Ref<HTMLDivElement>;
   mobileReadingHidden?: boolean;
   mobileReadingOverlay?: boolean;
+  /** The realtime voice's key on phones, in the same place on every page. */
+  voiceKey?: ReactNode;
+  chetAttention?: boolean;
 }
 
 export function AppHeader({
@@ -77,8 +78,15 @@ export function AppHeader({
   sidePanelControlsRef,
   mobileReadingHidden = false,
   mobileReadingOverlay = false,
+  voiceKey,
+  chetAttention,
 }: AppHeaderProps) {
   const { t } = useTranslation("layout");
+  const presentationAttention = useModalStore((state) =>
+    selectedGroupId
+      ? Object.keys(state.presentationAttention[selectedGroupId] || {}).length > 0
+      : false,
+  );
   const pending = useVisiblePendingSummary();
   const totalPending = pending
     ? aggregatePendingIndicator(pending.summaries, Object.keys(pending.summaries))
@@ -172,36 +180,19 @@ export function AppHeader({
       }
     >
       <div
-        className="@container/group-work-header flex min-w-0 flex-1 items-center gap-1 pr-1 md:gap-2 md:pr-3"
+        className="@container/group-work-header flex min-w-0 flex-1 items-center gap-1 md:gap-2 md:pr-3"
         data-group-header-work
       >
         <div
           className="flex min-w-0 flex-1 basis-0 items-center gap-1 md:gap-2"
           data-group-header-identity
         >
-          <IconButton
-            type="button"
-            variant="ghost"
-            className="relative -ml-1 h-[44px] w-[44px] text-[var(--color-text-secondary)] md:hidden"
-            onClick={(event) => {
-              // A tapped button does not always get focus before the drawer opens.
-              event.currentTarget.focus({ preventScroll: true });
-              onOpenSidebar();
-            }}
-            data-sidebar-toggle="true"
-            label={
-              totalPending
-                ? `${t("openSidebar")} · ${pendingIndicatorSummaryLabel(t, totalPending)}`
-                : t("openSidebar")
-            }
-          >
-            <MenuIcon size={18} />
-            {totalPending && (
-              <span className="absolute -right-1 -top-1">
-                <PendingIndicatorText indicator={totalPending} />
-              </span>
-            )}
-          </IconButton>
+          <MobileSidebarKey
+            onOpenSidebar={onOpenSidebar}
+            pending={totalPending}
+            chetAttention={chetAttention}
+          />
+          {!webReadOnly && voiceKey}
           <div className="min-w-0">
             <h1
               className="min-w-0 truncate text-base font-semibold leading-tight text-[var(--color-text-primary)]"
@@ -278,9 +269,10 @@ export function AppHeader({
         />
         {!isSmallScreen ? (
           // The tools take the right half, as wide as the identity on the left, so the
-          // view switch between them stays centred.
+          // view switch between them stays centred. A narrow header shows one toggle
+          // instead of the switch: nothing to centre, so the Group name gets the room.
           <div
-            className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2"
+            className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2 @max-[600px]/group-work-header:flex-none"
             data-lcd-header-end
           >
             {workShortcuts}
@@ -318,12 +310,20 @@ export function AppHeader({
             <IconButton
               type="button"
               variant="ghost"
-              className="shrink-0 max-md:h-[44px] max-md:w-[44px] text-[var(--color-text-secondary)] @min-[760px]/group-header:hidden"
+              className="relative shrink-0 max-md:h-[44px] max-md:w-[44px] text-[var(--color-text-secondary)] @min-[760px]/group-header:hidden"
               onClick={onOpenMobileMenu}
               label={t("menu")}
               data-group-header-menu
             >
               <MoreIcon size={18} />
+              {/* Below 360 px the Presentation key lives in this menu, so its mark does too. */}
+              {presentationAttention && voiceKey ? (
+                <span
+                  data-status-dot="active"
+                  className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-cyan-500 min-[360px]:hidden dark:bg-cyan-200"
+                  aria-hidden="true"
+                />
+              ) : null}
             </IconButton>
           </>
         )}

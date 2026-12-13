@@ -16,6 +16,7 @@ pub(crate) use claude::{claude_config_dir, load_claude_settings};
 mod control;
 mod grok;
 mod grok_voice_auth;
+mod hermes_gateway;
 pub(crate) use grok_voice_auth::{grok_voice_bearer, grok_voice_credentials_available};
 mod kilo_input;
 mod launch;
@@ -246,6 +247,7 @@ pub(crate) fn remove_claude_actor_settings(
 
 use acp::AcpClient;
 use claude::ClaudeClient;
+pub(super) use hermes_gateway::CancelledBeforeStart as HermesCancelledBeforeStart;
 use pi_rpc::PiRpcClient;
 use process::ChildOwner;
 use protocol::ProtocolClient;
@@ -430,6 +432,7 @@ impl std::error::Error for StartupCleanupFailure {}
 enum ManagedProtocol {
     Codex(ProtocolClient),
     Acp(AcpClient),
+    Hermes(hermes_gateway::HermesGateway),
     OpenCode(opencode::v2::OpenCodeClient),
     Claude(ClaudeClient),
     Pi(PiRpcClient),
@@ -467,10 +470,11 @@ fn acp_mcp_server(
     })
 }
 
-fn add_voice_mcp_origin(
+fn add_mcp_session_identity(
     server: &mut Value,
     environment: &BTreeMap<String, String>,
     purpose: SessionPurpose,
+    generation: &str,
 ) {
     if purpose == SessionPurpose::VoiceSecretary
         && let Some(path) = environment.get("CCCC_SECRETARY_TASK_TOKEN_FILE")
@@ -479,12 +483,24 @@ fn add_voice_mcp_origin(
         env.push(serde_json::json!({"name":"CCCC_SECRETARY_TASK_TOKEN_FILE","value":path}));
     }
     if purpose == SessionPurpose::VoiceAnalyst
-        && let Some(origin) = environment.get(cccc_core::voice_notifications::ORIGIN_ENV)
         && let Some(env) = server["env"].as_array_mut()
     {
-        env.push(
-            serde_json::json!({"name":cccc_core::voice_notifications::ORIGIN_ENV,"value":origin}),
-        );
+        for name in [
+            cccc_core::voice_notifications::ORIGIN_ENV,
+            cccc_contracts::group_terminal::CHET_INSTANCE_ENV,
+        ] {
+            if let Some(value) = environment.get(name) {
+                env.push(serde_json::json!({"name":name,"value":value}));
+            }
+        }
+    }
+    if purpose == SessionPurpose::Actor
+        && let Some(env) = server["env"].as_array_mut()
+    {
+        env.push(serde_json::json!({
+            "name":cccc_contracts::group_terminal::MEMBER_INSTANCE_ENV,
+            "value":generation
+        }));
     }
 }
 
@@ -493,6 +509,7 @@ impl ManagedProtocol {
         match self {
             Self::Codex(protocol) => protocol.subscribe(),
             Self::Acp(protocol) => protocol.subscribe(),
+            Self::Hermes(protocol) => protocol.subscribe(),
             Self::OpenCode(protocol) => protocol.subscribe(),
             Self::Claude(protocol) => protocol.subscribe(),
             Self::Pi(protocol) => protocol.subscribe(),
@@ -503,10 +520,12 @@ impl ManagedProtocol {
         match self {
             Self::Codex(protocol) => protocol.respond(id, result).await,
             Self::Acp(protocol) => protocol.respond(id, result).await,
-            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "This managed Runtime does not expose generic JSON-RPC responses",
-            )),
+            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "This managed Runtime does not expose generic JSON-RPC responses",
+                ))
+            }
         }
     }
 
@@ -514,10 +533,12 @@ impl ManagedProtocol {
         match self {
             Self::Codex(protocol) => protocol.respond_error(id, error).await,
             Self::Acp(protocol) => protocol.respond_error(id, error).await,
-            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "This managed Runtime does not expose generic JSON-RPC responses",
-            )),
+            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "This managed Runtime does not expose generic JSON-RPC responses",
+                ))
+            }
         }
     }
 
@@ -531,6 +552,10 @@ impl ManagedProtocol {
                 if !protocol.close().await {
                     tracing::warn!("managed ACP client did not close in time and was aborted");
                 }
+                Ok(())
+            }
+            Self::Hermes(protocol) => {
+                protocol.close().await;
                 Ok(())
             }
             Self::Claude(protocol) => protocol.close().await,
@@ -549,7 +574,9 @@ impl ManagedProtocol {
     /// Process-backed providers are children and die with this process.
     async fn kill_request(&self) -> io::Result<()> {
         match self {
-            Self::Codex(_) | Self::Acp(_) | Self::Pi(_) | Self::OpenCode(_) => Ok(()),
+            Self::Codex(_) | Self::Acp(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
+                Ok(())
+            }
             Self::Claude(protocol) => protocol.kill_request().await,
         }
     }
@@ -567,6 +594,10 @@ impl ManagedProtocol {
                 io::ErrorKind::Unsupported,
                 "Pi RPC has no native terminal attachment",
             )),
+            Self::Hermes(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Hermes host prompts use the Gateway",
+            )),
         }
     }
 
@@ -576,7 +607,7 @@ impl ManagedProtocol {
             Self::Acp(protocol) => protocol.forget_native_input(delegation_id).await,
             Self::OpenCode(protocol) => protocol.forget_native_input(delegation_id).await,
             Self::Claude(protocol) => protocol.forget_native_input(delegation_id).await,
-            Self::Pi(_) => Ok(()),
+            Self::Pi(_) | Self::Hermes(_) => Ok(()),
         }
     }
 
@@ -584,6 +615,7 @@ impl ManagedProtocol {
         match self {
             Self::Claude(protocol) => protocol.running(),
             Self::Pi(protocol) => protocol.running(),
+            Self::Hermes(protocol) => protocol.running(),
             Self::OpenCode(protocol) => protocol.running(),
             Self::Codex(_) | Self::Acp(_) => true,
         }
@@ -602,6 +634,7 @@ impl ManagedProtocol {
                 let _ = protocol.events.send(event);
             }
             Self::Pi(protocol) => protocol.publish_for_test(event),
+            Self::Hermes(protocol) => protocol.publish_for_test(event),
             Self::OpenCode(protocol) => protocol.publish_for_test(event),
         }
     }

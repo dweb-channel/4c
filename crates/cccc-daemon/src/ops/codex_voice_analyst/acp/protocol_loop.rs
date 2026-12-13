@@ -681,6 +681,9 @@ pub(super) async fn run(
                                         }
                                         settled => settled,
                                     },
+                                    Err(error) if reports_unknown_execution(runtime, &message) => {
+                                        ("unconfirmed", Some(error.to_string()))
+                                    }
                                     Err(error) => ("failed", Some(error.to_string())),
                                 };
                                 if prompt_completion != PromptCompletion::BoundedPostResponseDrain {
@@ -1124,6 +1127,16 @@ fn prompt_admission_kind(message: &str) -> io::ErrorKind {
     }
 }
 
+fn reports_unknown_execution(runtime: &str, response: &Value) -> bool {
+    // Hermes identifies a lost turn on the prompt's error reply. Match its
+    // marker before diagnostic formatting or redaction.
+    runtime == "hermes"
+        && response["error"]["message"]
+            .as_str()
+            .and_then(|message| message.split(':').next())
+            == Some("unknown_execution")
+}
+
 fn rpc_error(
     runtime: &str,
     method: &str,
@@ -1145,7 +1158,12 @@ fn rpc_error(
             ("qoder", "Authentication required: Authentication is required.") => {
                 return AcpAuthenticationRequired::QoderSignIn.into_io();
             }
-            ("vibe", "Missing API key for mistral provider.") => {
+            // Vibe 3.2.3 signs in to Mistral by default and refuses with the first
+            // sentence; with that sign-in turned off it names the missing API key.
+            (
+                "vibe",
+                "Sign in to Mistral to continue." | "Missing API key for mistral provider.",
+            ) => {
                 return AcpAuthenticationRequired::VibeCredentials.into_io();
             }
             // Copilot CLI and Kimi Code, signed out, refuse both methods this way.
@@ -1219,9 +1237,19 @@ fn rpc_error(
 
 #[cfg(test)]
 mod tests {
-    use super::{PrivateValues, admit_matching_native_input, rpc_error};
-
+    use super::{PrivateValues, admit_matching_native_input, reports_unknown_execution, rpc_error};
     use serde_json::json;
+
+    #[test]
+    fn hermes_unknown_execution_keeps_its_distinct_rpc_outcome() {
+        let unknown =
+            json!({"error":{"code":-32603,"message":"unknown_execution: gateway lost the turn"}});
+        assert!(reports_unknown_execution("hermes", &unknown));
+        assert!(!reports_unknown_execution("devin", &unknown));
+        let ordinary =
+            json!({"error":{"code":-32603,"message":"Failed to start unknown_execution"}});
+        assert!(!reports_unknown_execution("hermes", &ordinary));
+    }
 
     #[test]
     fn only_antigravity_session_setup_maps_its_captured_authentication_refusal() {
@@ -1324,10 +1352,14 @@ mod tests {
         use std::io::ErrorKind;
 
         let no_key = json!({"code":-32000,"message":"Missing API key for mistral provider."});
+        let signed_out = json!({"code":-32000,"message":"Sign in to Mistral to continue."});
         let busy = json!({"code":-32603,"message":"A turn is already running"});
         let private = PrivateValues::DiagnosticsAndAdmission(vec!["running".into()]);
-        for method in ["session/new", "session/load"] {
-            let error = rpc_error("vibe", method, &no_key, &private);
+        for (method, refusal) in ["session/new", "session/load"]
+            .into_iter()
+            .flat_map(|method| [(method, &signed_out), (method, &no_key)])
+        {
+            let error = rpc_error("vibe", method, refusal, &private);
             assert_eq!(
                 AcpAuthenticationRequired::from_io(&error),
                 Some(AcpAuthenticationRequired::VibeCredentials)
@@ -1335,7 +1367,7 @@ mod tests {
             assert!(error.to_string().contains("vibe-acp --setup"));
             assert!(!error.to_string().contains("Qoder"));
             assert!(
-                AcpAuthenticationRequired::from_io(&rpc_error("qoder", method, &no_key, &private))
+                AcpAuthenticationRequired::from_io(&rpc_error("qoder", method, refusal, &private))
                     .is_none()
             );
             let no_qoder_login = json!({"code":-32000,"message":"Authentication required: Authentication is required."});
@@ -1349,8 +1381,10 @@ mod tests {
                 .is_none()
             );
         }
-        let error = rpc_error("vibe", "session/prompt", &no_key, &private);
-        assert!(AcpAuthenticationRequired::from_io(&error).is_none());
+        for refusal in [&signed_out, &no_key] {
+            let error = rpc_error("vibe", "session/prompt", refusal, &private);
+            assert!(AcpAuthenticationRequired::from_io(&error).is_none());
+        }
         assert_eq!(
             rpc_error("vibe", "session/prompt", &busy, &private).kind(),
             ErrorKind::WouldBlock

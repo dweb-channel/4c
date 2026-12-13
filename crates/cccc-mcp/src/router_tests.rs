@@ -1,6 +1,51 @@
-use super::{apply_actor_context, remove_untrusted_authority, with_post_message_context};
+use super::{
+    apply_actor_context, apply_request_context, remove_untrusted_authority,
+    with_post_message_context,
+};
 use crate::RequestContext;
 use serde_json::{Map, Value, json};
+
+#[test]
+fn group_terminal_uses_the_bound_session_instead_of_tool_arguments() {
+    use cccc_contracts::{
+        group_terminal::{CHET_INSTANCE_ARG, MEMBER_GENERATION_ARG, MEMBER_INSTANCE_ARG},
+        local_session::LocalSessionBinding,
+    };
+    let binding = LocalSessionBinding {
+        group_id: "g_fixture".into(),
+        actor_id: "member".into(),
+        actor_generation: "member-generation".into(),
+        source_id: "pi:fixture".into(),
+        session_revision: "native-launch".into(),
+    };
+    let context = RequestContext {
+        group_id: &binding.group_id,
+        actor_id: &binding.actor_id,
+        binding: None,
+        native_binding: Some(&binding),
+    };
+    let mut args = Map::from_iter([("group_id".into(), json!("g_fixture"))]);
+    for key in [
+        "by",
+        "actor_id",
+        "_cccc_native_source_binding",
+        cccc_core::voice_notifications::ORIGIN_ARG,
+        CHET_INSTANCE_ARG,
+        MEMBER_GENERATION_ARG,
+        MEMBER_INSTANCE_ARG,
+    ] {
+        args.insert(key.into(), json!("model value"));
+    }
+    super::bind_group_terminal_caller(&mut args, Some(context)).expect("valid local target");
+    assert_eq!(
+        args,
+        Map::from_iter([("group_id".into(), json!("g_fixture"))])
+    );
+    apply_request_context("cccc_group_terminal", &mut args, context);
+    assert_eq!(args["by"], "member");
+    args.insert("group_id".into(), json!("g_other"));
+    assert!(super::bind_group_terminal_caller(&mut args, Some(context)).is_err());
+}
 
 #[tokio::test]
 async fn message_tools_reject_model_supplied_im_provenance() {

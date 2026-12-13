@@ -1,8 +1,26 @@
-use super::grok::{prepare_managed, record_managed};
+use super::grok::{prepare_managed, record_managed, terminal_resume};
 use super::{read, workspace_path, write};
 use cccc_core::HomeLayout;
 use serde_json::json;
 use std::collections::BTreeMap;
+
+#[test]
+fn native_grok_session_options_are_recognized_before_the_prompt_separator() {
+    for (args, expected) in [
+        (vec!["--resume", "session"], true),
+        (vec!["--session-id=session"], true),
+        (vec!["-rsession"], true),
+        (vec!["-c"], true),
+        (vec!["--fork-session"], true),
+        (vec!["--model", "test", "--", "--resume"], false),
+    ] {
+        let command = std::iter::once("grok")
+            .chain(args)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(super::grok::terminal_selects_session(&command), expected);
+    }
+}
 
 fn fixture() -> (tempfile::TempDir, HomeLayout, String, std::path::PathBuf) {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -81,6 +99,18 @@ fn grok_receipt_keeps_the_working_directory_used_at_creation() {
             .expect("resume existing session");
         assert_eq!(resumed.attempt.session_id, session_id);
         assert_eq!(resumed.provider_cwd.as_os_str(), provider_cwd.as_os_str());
+        let native = terminal_resume(&home, &group_id, actor_id, &cwd, &command, &environment);
+        if provider_cwd == compatible_cwd {
+            assert_eq!(
+                native.expect("resume from a native terminal"),
+                Some(session_id.into())
+            );
+        } else {
+            assert!(
+                native.is_err(),
+                "native launch cannot transmit the older path spelling"
+            );
+        }
     }
 
     let mut invalid = read(&home, &group_id, "current").expect("read receipt");

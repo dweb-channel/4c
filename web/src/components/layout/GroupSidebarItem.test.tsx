@@ -3,10 +3,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { GroupMeta } from "../../types";
 
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
+import { GroupSidebarItem } from "./GroupSidebarItem";
 
 import { BRAND_CARD_CLOSE_DELAY_MS, SidebarBrandName } from "./SidebarBrandName";
+
+vi.mock("./GroupActorStatusBars", () => ({ GroupActorStatusBars: () => null }));
 
 describe("GroupSidebarItem mobile actions", () => {
   let host: HTMLDivElement;
@@ -22,6 +26,46 @@ describe("GroupSidebarItem mobile actions", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  it("marks the Group a realtime call talks to, beside its name and on its collapsed key", async () => {
+    const { useVoiceTargetStore } = await import("../../stores/useVoiceTargetStore");
+    const render = (isCollapsed: boolean) =>
+      act(async () =>
+        root.render(
+          <GroupSidebarItem
+            group={{ group_id: "g_alpha", title: "Alpha" } as GroupMeta}
+            isActive={false}
+            isCollapsed={isCollapsed}
+            onSelect={vi.fn()}
+          />,
+        ),
+      );
+    try {
+      await act(async () =>
+        useVoiceTargetStore
+          .getState()
+          .setLive({ kind: "member", group_id: "g_alpha", actor_id: "dev" }),
+      );
+      await render(false);
+      expect(host.querySelector("[data-voice-call-target]")).not.toBeNull();
+      expect(host.querySelector('[role="button"]')?.getAttribute("title")).toContain(
+        "chat:voiceCall.inCall",
+      );
+      await render(true);
+      const key = host.querySelector<HTMLButtonElement>("[data-sidebar-group-row=collapsed]")!;
+      expect(key.querySelector("[data-voice-call-target]")?.className).toContain("right-0.5");
+      expect(key.getAttribute("aria-label")).toContain("chat:voiceCall.inCall");
+      // Another Group's member, or no call, marks nothing here.
+      await act(async () =>
+        useVoiceTargetStore
+          .getState()
+          .setLive({ kind: "member", group_id: "g_beta", actor_id: "dev" }),
+      );
+      expect(host.querySelector("[data-voice-call-target]")).toBeNull();
+    } finally {
+      await act(async () => useVoiceTargetStore.getState().setLive(null));
+    }
   });
 
   it("names the Group list for screen readers only and draws no empty row", async () => {

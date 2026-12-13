@@ -197,6 +197,7 @@ import {
 import { resolveVoiceServiceReadiness } from "./voice-secretary/voiceServiceReadiness";
 import {
   voiceRecordingLeaseConflictFromDetails,
+  voiceRecordingLeaseConflictMessage,
   voiceRecordingLeaseIsDefinitelyLost,
   type VoiceRecordingLeaseConflict,
 } from "./voice-secretary/voiceRecordingLease";
@@ -3897,13 +3898,7 @@ export function VoiceSecretaryComposerControl({
         if (activeLease) {
           failStart();
           releaseVoiceRecordingGuards(gid);
-          showError(
-            t("voiceSecretaryAnotherRecording", {
-              groupId: activeLease.groupTitle || activeLease.groupId,
-              defaultValue:
-                "Voice Secretary is already recording in group {{groupId}}. Stop that recording before starting another one.",
-            }),
-          );
+          showError(voiceRecordingLeaseConflictMessage(t, activeLease));
           return;
         }
       } catch (error) {
@@ -4437,13 +4432,7 @@ export function VoiceSecretaryComposerControl({
         if (activeLease) {
           failStart();
           releaseVoiceRecordingGuards(gid);
-          showError(
-            t("voiceSecretaryAnotherRecording", {
-              groupId: activeLease.groupTitle || activeLease.groupId,
-              defaultValue:
-                "Voice Secretary is already recording in group {{groupId}}. Stop that recording before starting another one.",
-            }),
-          );
+          showError(voiceRecordingLeaseConflictMessage(t, activeLease));
           return;
         }
       } catch (error) {

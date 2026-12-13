@@ -78,6 +78,7 @@ import {
   recordedQuestionText,
 } from "../features/pendingReplies/model";
 import { LivePendingStatusContext } from "../features/pendingReplies/liveStatusContext";
+import { useBringToGroupTerminal } from "../features/groupTerminal/groupTerminalAccess";
 
 function buildSenderAvatarUrl(groupId: string, senderAvatarPath?: string): string {
   return getGroupBlobUrl(groupId, senderAvatarPath || "");
@@ -653,6 +654,8 @@ export const MessageBubble = memo(
       msgData?.src_instance_id,
     ]);
     const remoteBadgeLabel = isRemoteSource ? t("remoteBadge", { defaultValue: "Remote" }) : "";
+    // Only the host writes this: ordinary sends that carry it are refused.
+    const voiceRelayOrigin = isUserMessage && msgData?.origin === "voice_relay";
 
     const readPreviewEntries = visibleReadStatusEntries.slice(0, 3);
     const readPreviewOverflow = Math.max(
@@ -687,6 +690,11 @@ export const MessageBubble = memo(
       };
     }, [actors, ev, groupGeneration, groupId, isStreaming, msgData, senderActor, srcGroupId]);
     const showNotice = useUIStore((state) => state.showNotice);
+    const bringToTerminal = useBringToGroupTerminal(groupId);
+    // Commands come from this Group's members and Chet. A copy relayed from elsewhere, or a
+    // message from another instance, may carry a member's name without being theirs.
+    const bringFromSender =
+      (senderActor !== null || ev.by === CHET_PRINCIPAL) && !inboundCopy && !isRemoteSource;
     const replyEntries = useQuickReplyTemplateStore((state) => state.replies);
     const replyTemplatesLoaded = useQuickReplyTemplateStore((state) => state.loaded);
     const replyTemplatesError = useQuickReplyTemplateStore((state) => state.loadError);
@@ -801,6 +809,7 @@ export const MessageBubble = memo(
               paths={messagePaths}
               onOpenTask={onOpenTaskRef ? handleOpenInlineTask : undefined}
               getTaskTooltip={getTaskTooltip}
+              onBringToTerminal={bringFromSender && !readOnly ? bringToTerminal : undefined}
             />
           }
           isUserMessage={isUserMessage}
@@ -922,6 +931,11 @@ export const MessageBubble = memo(
             </span>
           )}
           {remoteBadgeLabel ? <span className="lcd-tag">{remoteBadgeLabel}</span> : null}
+          {voiceRelayOrigin ? (
+            <span className="lcd-tag" title={t("voiceRelay.originTitle")} data-voice-relay-origin>
+              {t("voiceRelay.origin")}
+            </span>
+          ) : null}
           <span className="lcd-row-route">
             {routingMetadata}
             {/* The reply card below already shows the request and its state. */}

@@ -81,6 +81,7 @@ it("checks from a notice once and waits for confirmation of the fresh version", 
   expect(api.checkForUpdate).toHaveBeenCalledTimes(1);
   expect(consumed).toHaveBeenCalledTimes(1);
   expect(text()).toContain('update.confirmText {"version":"0.4.61"}');
+  expect(text()).toContain("update.terminalsEnd");
   expect(api.startUpdate).not.toHaveBeenCalled();
   await click("common:cancel");
   expect(api.startUpdate).not.toHaveBeenCalled();
@@ -183,9 +184,50 @@ it("offers keeping agents through a release update when the host can, checked on
   expect(button("update.updateAndRestart")).toBeUndefined();
   await click("update.updateNow");
   expect(text()).toContain('update.confirmKeep {"version":"0.4.59"}');
+  // Keeping agents alone still ends the shells.
+  expect(text()).toContain("update.terminalsEnd");
   expect(button("update.updateNow")).toBeUndefined();
+  expect(button("update.keepAgentsAndTerminals")).toBeUndefined();
   await click("update.keepAgents");
   expect(api.startUpdate).toHaveBeenCalledWith({ source: "release", version: "0.4.59" }, "keep");
+});
+
+it("names the Group terminals on the keep choice when the host keeps them too", async () => {
+  vi.mocked(api.checkForUpdate).mockResolvedValue({
+    ok: true,
+    result: {
+      check: newer,
+      in_place: true,
+      local_restart: false,
+      release_keep: true,
+      keeps_group_terminals: true,
+    },
+  });
+  await render();
+  await click("update.check");
+  await click("update.updateNow");
+  expect(button("update.keepAgents")).toBeUndefined();
+  expect(button("update.keepAgentsAndTerminals")).toBeDefined();
+  expect(text()).toContain('update.terminalsEndOnRestart {"restart":"update.restartAgents"}');
+
+  // The restart into a rebuilt program asks the same host.
+  vi.mocked(api.checkForUpdate).mockResolvedValue({
+    ok: true,
+    result: {
+      check: { ...rebuilt({ allowed: true, refusals: [] }), installation: "standalone" },
+      in_place: true,
+      local_restart: true,
+      keeps_group_terminals: true,
+    },
+  });
+  vi.mocked(api.fetchUpdateStatus).mockResolvedValue(status({}, true));
+  root.unmount();
+  root = createRoot(host);
+  await render();
+  await click("update.restart");
+  expect(button("update.keepAgents")).toBeUndefined();
+  expect(button("update.keepAgentsAndTerminals")?.disabled).toBe(false);
+  expect(text()).toContain('update.terminalsEndOnRestart {"restart":"update.restartAgents"}');
 });
 
 it("says when agents meant to keep running were not checked after the update stopped CCCC", async () => {
@@ -217,6 +259,38 @@ it("says when agents meant to keep running were not checked after the update sto
   root = createRoot(host);
   await render();
   expect(text()).not.toContain("update.agents.notObserved");
+});
+
+it("names the Group terminals an update kept, by their Group", async () => {
+  const terminal = (group_id: string, title: string | null) => ({
+    group_id,
+    generation: "s1",
+    owner_id: "o1",
+    title,
+  });
+  vi.mocked(api.fetchUpdateStatus).mockResolvedValue(
+    status({
+      last: installed({
+        mode: "keep",
+        agents: {
+          state: "unconfirmed",
+          reattached: [],
+          restarted: [],
+          not_back: [],
+          unconfirmed: [],
+          group_terminals: {
+            retained: [terminal("g_same", "Night shift")],
+            not_back: [],
+            unconfirmed: [terminal("g_unsure", null)],
+          },
+        },
+      }),
+    }),
+  );
+  await render();
+  expect(text()).toContain('update.agents.terminalsRetained {"names":"Night shift"}');
+  expect(text()).toContain('update.agents.terminalsUnconfirmed {"names":"g_unsure"}');
+  expect(text()).not.toContain("update.agents.terminalsNotBack");
 });
 
 it("a lost answer waits for a result recorded after the start, never an earlier one", async () => {
@@ -407,6 +481,15 @@ it("shows why agents cannot keep running and opens the named member on request",
             display_name: null,
             message: "fixture sentence the page does not show",
           },
+          // A Group terminal, named by its Group, with no member to open.
+          {
+            code: "group_terminal_unconfirmed",
+            group_id: "g_1",
+            actor_id: null,
+            owner_id: "o1",
+            display_name: "Night shift",
+            message: "fixture terminal sentence the page does not show",
+          },
         ],
       }),
       in_place: false,
@@ -435,6 +518,10 @@ it("shows why agents cannot keep running and opens the named member on request",
   );
   expect(text()).not.toContain('"reason":"update.keepReason.owner_unreachable"');
   expect(text()).not.toContain("fixture sentence the page does not show");
+  expect(text()).toContain(
+    'update.keepReasonFor {"name":"Night shift","reason":"update.keepReason.group_terminal_unconfirmed"}',
+  );
+  expect(text()).not.toContain("fixture terminal sentence the page does not show");
   const memberButtons = [...host.querySelectorAll("button")].filter(
     (element) => element.textContent === "update.viewMember",
   );

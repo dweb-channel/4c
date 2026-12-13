@@ -68,7 +68,6 @@ interface ModalState {
     imSection?: "authorized";
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
-    voiceAnalyst?: boolean;
     checkRelease?: boolean;
     nonce: number;
   } | null;
@@ -85,11 +84,9 @@ interface ModalState {
     imSection?: "authorized";
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
-    voiceAnalyst?: boolean;
     checkRelease?: boolean;
   }) => void;
   clearSettingsTarget: () => void;
-  openCodexVoiceSettings: () => void;
   setRecipientsModal: (eventId: string | null) => void;
   setRelayModal: (eventId: string | null, groupId?: string, event?: LedgerEvent | null) => void;
   openContextTask: (taskId: string) => void;
@@ -168,26 +165,11 @@ export const useModalStore = create<ModalState>((set) => ({
         imSection: target.imSection,
         voiceSection: target.voiceSection,
         voiceAudio: target.voiceAudio,
-        voiceAnalyst: target.voiceAnalyst,
         checkRelease: target.checkRelease,
         nonce: Date.now(),
       },
     })),
   clearSettingsTarget: () => set({ settingsTarget: null }),
-  // Chet's gear opens Chet's own Runtime tab. The call tabs only apply during voice calls,
-  // and someone who only types to Chet should land on what runs it; a call problem still
-  // opens the call preferences through openSettingsTarget.
-  openCodexVoiceSettings: () =>
-    set((state) => ({
-      modals: { ...state.modals, settings: true },
-      settingsTarget: {
-        scope: "global",
-        tab: "voice",
-        voiceSection: "realtime",
-        voiceAnalyst: true,
-        nonce: Date.now(),
-      },
-    })),
   setGroupConnections: (groupId) => set({ groupConnectionsId: groupId }),
   setCapabilityCenter: (groupId) =>
     set({ capabilityCenterGroupId: groupId === null ? null : String(groupId || "").trim() }),

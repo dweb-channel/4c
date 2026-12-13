@@ -232,6 +232,8 @@ export type UserReplyRequestStatus = {
 
 export type ChatMessageData = {
   connect_message?: ConnectMessageRouting;
+  /** Host-written; "voice_relay" marks a user message the Group voice relay composed. */
+  origin?: string;
   text?: string;
   insight?: string;
   to?: string[];
@@ -503,7 +505,8 @@ export type ActorProfile = {
 };
 
 export type ActorProfileUsage = {
-  consumer?: "voice_secretary";
+  /** Set for a global user of the Profile; its Group and actor fields are then empty. */
+  consumer?: "voice_secretary" | "chet";
   group_id: string;
   group_title?: string;
   actor_id: string;
@@ -1198,19 +1201,6 @@ export type AssistantVoiceRecordingLeaseResult = {
   lease?: AssistantVoiceRecordingLease;
 };
 
-export type AssistantVoiceTrigger = {
-  schema?: number;
-  trigger_kind?: string;
-  mode?: string;
-  capture_mode?: string;
-  recognition_backend?: string;
-  client_session_id?: string;
-  input_device_label?: string;
-  document_path?: string;
-  language?: string;
-  intent_hint?: string;
-};
-
 export type AssistantVoiceDocument = {
   document_id: string;
   document_path?: string;
@@ -1711,7 +1701,7 @@ export const RUNTIME_INFO: Record<string, { label: string; desc: string }> = {
     desc: "Configures CCCC MCP before opening Antigravity's native terminal",
   },
   droid: { label: "Droid", desc: "" },
-  grok: { label: "Grok Build", desc: "Managed delivery in the same native Grok TUI" },
+  grok: { label: "Grok Build", desc: "Uses Grok's native terminal with CCCC MCP" },
   hermes: { label: "Hermes Agent", desc: "Uses your Hermes profile with CCCC MCP" },
   kimi: { label: "Kimi Code", desc: "" },
   opencode: { label: "OpenCode", desc: "Managed delivery in the same native OpenCode TUI" },
@@ -1762,6 +1752,7 @@ export function supportsAcpMode(runtime?: string | null): boolean {
     "copilot",
     "devin",
     "cursor",
+    "grok",
     "kimi",
     "auggie",
     "kiro",
@@ -1806,6 +1797,8 @@ export interface LocalSessionRecovery {
   remote?: true;
   /** Explicit qualification result; recovery data is revalidated independently. */
   refresh_status?: "checked" | "unavailable" | "not_checked";
+  /** Set only by a completed refresh that found the shared Codex backend without this thread. */
+  receive_state?: "thread_not_loaded";
   recovery: {
     state:
       | "connected"

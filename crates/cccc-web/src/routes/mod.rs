@@ -19,6 +19,7 @@ mod grok_webhook;
 mod group_copy;
 mod group_prompt_notify;
 mod group_prompts;
+mod group_terminal;
 mod group_workspace;
 mod groups;
 mod headless;
@@ -57,6 +58,7 @@ mod system_branding_manifest;
 mod system_scope;
 mod terminal;
 mod terminal_ws;
+mod terminal_ws_admin;
 mod terminal_ws_bootstrap;
 mod terminal_ws_flow;
 mod terminal_ws_protocol;
@@ -110,6 +112,7 @@ pub fn router() -> Router<AppState> {
         .merge(actors::routes())
         .merge(assistants::routes())
         .merge(voice_secretary::routes())
+        .merge(group_terminal::routes())
         .merge(group_workspace::routes())
         .merge(headless::routes())
         .merge(im::routes())

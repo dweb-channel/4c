@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::codex_voice::ChetSubmitError;
-use cccc_daemon::experimental_codex_voice::GroupWaitDeadline;
+use cccc_daemon::experimental_codex_voice::{CodexVoiceAnalyst, GroupWaitDeadline};
 
 type SourceKey = (String, String, String);
 
@@ -38,6 +38,7 @@ struct KnownInput {
     /// Its wait expired before this process started. The Group may still lack
     /// that fact if the process stopped in between, so it is recorded again.
     expiry_unsettled: bool,
+    wait: Option<Arc<GroupWaitDeadline>>,
 }
 
 struct Work {
@@ -48,6 +49,10 @@ struct Work {
     /// Chet notes on it whether its message's wait ran out while a private
     /// input held the inbox, even before this worker reaches it.
     wait: Arc<GroupWaitDeadline>,
+    /// The sweep that queued it. Once an input of its Group is left
+    /// undispatched, later inputs of that Group from the same sweep wait for
+    /// the next one, which queues them all again in ledger order.
+    pass: u64,
 }
 
 /// How often the worker reads what each Group committed since the last sweep.
@@ -62,7 +67,7 @@ pub(crate) fn spawn(state: AppState) {
     spawn_with_interval(state, SWEEP_INTERVAL);
 }
 
-fn spawn_with_interval(state: AppState, every: Duration) {
+pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
     let mut shutdown = state.shutdown.subscribe();
     tokio::spawn(async move {
         let Some(_owner) = take_owner(&state.home, &mut shutdown).await else {
@@ -90,6 +95,9 @@ fn spawn_with_interval(state: AppState, every: Duration) {
         // reaches the worker, which then takes no queued input.
         let mut dispatch_shutdown = state.shutdown.subscribe();
         tokio::spawn(async move {
+            // Per Group, the latest sweep whose input was left undispatched. A later
+            // message of that Group must not reach Chet before an earlier one.
+            let mut held = HashMap::<String, u64>::new();
             loop {
                 let work = tokio::select! {
                     biased;
@@ -97,19 +105,31 @@ fn spawn_with_interval(state: AppState, every: Duration) {
                     work = work_rx.recv() => match work { Some(work) => work, None => return },
                 };
                 let key = work.key.clone();
-                let attempted = match dispatch(&worker_state, work, &mut dispatch_shutdown).await {
-                    Ok(attempted) => attempted,
-                    Err(error) => {
-                        tracing::warn!(%error, "Chet Group input remains pending");
-                        false
+                let group_id = work.input.group_id.clone();
+                let pass = work.pass;
+                let attempted = if held.get(&group_id).is_some_and(|held| pass <= *held) {
+                    false
+                } else {
+                    held.remove(&group_id);
+                    match dispatch(&worker_state, work, &mut dispatch_shutdown).await {
+                        Ok(attempted) => attempted,
+                        Err(error) => {
+                            tracing::warn!(%error, "Chet Group input remains pending");
+                            false
+                        }
                     }
                 };
+                if !attempted {
+                    held.insert(group_id, pass);
+                }
                 if done_tx.send((key, attempted)).await.is_err() {
                     return;
                 }
             }
         });
         let mut rescan = true;
+        // Numbers the sweeps; work found between two sweeps belongs to the earlier.
+        let mut pass = 0u64;
         // Each Group's position in its ledger, so a sweep reads only what was
         // committed since the last one. The feed only shortens the wait: a
         // Group it has not discovered is still read here.
@@ -123,6 +143,7 @@ fn spawn_with_interval(state: AppState, every: Duration) {
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if rescan {
+                pass += 1;
                 // A registered source can disappear while Web is offline or
                 // its Runtime is unavailable. It then cannot appear in the
                 // current Group sweep, so reconcile pending history first.
@@ -151,7 +172,7 @@ fn spawn_with_interval(state: AppState, every: Duration) {
                             }
                             let group_id = event.group_id.clone();
                             if let Err(error) =
-                                register_event(&state, &mut known, event, &work_tx).await
+                                register_event(&state, &mut known, event, &work_tx, pass).await
                             {
                                 tracing::warn!(%error, "Chet Group input remains pending");
                                 reread.insert(group_id);
@@ -174,6 +195,9 @@ fn spawn_with_interval(state: AppState, every: Duration) {
                     Some((key, attempted)) => if let Some(entry) = known.get_mut(&key) {
                         entry.queued = false;
                         entry.attempted |= attempted;
+                        if entry.attempted {
+                            entry.wait = None;
+                        }
                     },
                     None => { tracing::error!("Chet Group dispatcher stopped"); return; }
                 },
@@ -182,7 +206,7 @@ fn spawn_with_interval(state: AppState, every: Duration) {
                         // No reread here: the next sweep reads this message if
                         // its cursor has not yet, and otherwise the sweep already
                         // tried it and scheduled any retry.
-                        if let Err(error) = register_event(&state, &mut known, event, &work_tx).await {
+                        if let Err(error) = register_event(&state, &mut known, event, &work_tx, pass).await {
                             tracing::warn!(%error, "Chet Group input remains pending");
                         }
                     }
@@ -305,6 +329,7 @@ async fn load_known(state: &AppState) -> Result<HashMap<SourceKey, KnownInput>> 
                     attempted: attempted.contains(&id),
                     queued: false,
                     expiry_unsettled: expired.contains(&id),
+                    wait: None,
                 },
             )
         })
@@ -324,9 +349,10 @@ async fn reconcile_pending(
             if shutdown.try_recv().is_ok() {
                 return true;
             }
-            entry.expiry_unsettled = record_wait_expiry(state, entry.id, &entry.input)
-                .await
-                .is_err();
+            entry.expiry_unsettled =
+                record_wait_expiry(&state.client, entry.id, &entry.input.group_id)
+                    .await
+                    .is_err();
         }
         if entry.attempted || entry.queued {
             continue;
@@ -382,6 +408,7 @@ async fn reconcile_pending(
             // A concurrent claim or terminal fact means this owner cannot
             // safely submit the input, even if its earlier snapshot was old.
             entry.attempted = true;
+            entry.wait = None;
         } else {
             // The append may have succeeded despite a lost acknowledgement.
             // Retrying the same deterministic fact ID reconciles that case.
@@ -403,7 +430,7 @@ fn source_unavailable_id(input_id: Uuid) -> Uuid {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Expiry {
+pub(crate) enum Expiry {
     Recorded,
     /// Chet history already holds another outcome for this input, so the
     /// expiry is not recorded and the Group is told nothing.
@@ -413,13 +440,16 @@ enum Expiry {
 /// Records, once, that this Group input was never sent because its wait
 /// expired: privately in Chet history and as a failed delivery on its message.
 /// An error leaves it to be tried again.
-async fn record_wait_expiry(state: &AppState, id: Uuid, input: &GroupInput) -> Result<Expiry> {
-    let response = state
-        .client
+pub(crate) async fn record_wait_expiry(
+    client: &cccc_client::DaemonClient,
+    id: Uuid,
+    group_id: &str,
+) -> Result<Expiry> {
+    let response = client
         .call(&DaemonRequest {
             v: 1,
             op: "chet_group_wait_expired".into(),
-            args: json!({"by":"user","group_id":input.group_id,"input_id":id})
+            args: json!({"by":"user","group_id":group_id,"input_id":id})
                 .as_object()
                 .expect("fixed object")
                 .clone(),
@@ -439,32 +469,28 @@ async fn record_wait_expiry(state: &AppState, id: Uuid, input: &GroupInput) -> R
 
 /// Records an expiry, then lets the Runtime release the input it holds unsent.
 /// A write that fails is tried again; the input is never sent meanwhile.
-async fn settle_wait_expiry(state: &AppState, id: Uuid, input: &GroupInput) {
+async fn settle_wait_expiry(
+    state: &AppState,
+    owner: &CodexVoiceAnalyst,
+    correlation: &str,
+    id: Uuid,
+    input: &GroupInput,
+) {
     let mut shutdown = state.shutdown.subscribe();
-    let mut expiry = None;
     loop {
-        if expiry.is_none() {
-            expiry = record_wait_expiry(state, id, input).await.ok();
-            if expiry != Some(Expiry::Recorded) {
-                // A failed write, or a history that contradicts the expiry:
-                // either way the user should see it.
-                state.codex_voice.mark_chet_history_write_failed();
+        match record_wait_expiry(&state.client, id, &input.group_id).await {
+            Ok(Expiry::Recorded) => {
+                owner.confirm_group_wait_expiry(correlation).await;
+                return;
             }
-        }
-        let released = match expiry {
-            Some(Expiry::Recorded) => state.codex_voice.confirm_chet_group_wait_expiry(id).await,
             // Not an expiry: the earlier outcome stays, and the Runtime lets
             // the input go as unconfirmed.
-            Some(Expiry::OtherOutcome) => {
-                state
-                    .codex_voice
-                    .release_chet_group_wait_unconfirmed(id)
-                    .await
+            Ok(Expiry::OtherOutcome) => {
+                state.codex_voice.mark_chet_history_write_failed();
+                owner.release_group_wait_unconfirmed(correlation).await;
+                return;
             }
-            None => false,
-        };
-        if released {
-            return;
+            Err(_) => state.codex_voice.mark_chet_history_write_failed(),
         }
         tokio::select! {
             _ = shutdown.recv() => return,
@@ -669,6 +695,7 @@ async fn register_event(
     known: &mut HashMap<SourceKey, KnownInput>,
     event: Event,
     work: &mpsc::Sender<Work>,
+    pass: u64,
 ) -> Result<()> {
     if !may_be_input(&event) {
         return Ok(());
@@ -713,19 +740,34 @@ async fn register_event(
         attempted: false,
         queued: false,
         expiry_unsettled: false,
+        wait: None,
     });
-    let wait = Arc::new(GroupWaitDeadline::new(wait_deadline(
-        &event.ts,
-        chrono::Utc::now(),
-        tokio::time::Instant::now(),
-    )));
-    state.codex_voice.observe_chet_group_wait(&wait).await;
+    let wait = if let Some(wait) = &entry.wait {
+        Arc::clone(wait)
+    } else {
+        let now = tokio::time::Instant::now();
+        let wait = Arc::new(GroupWaitDeadline::new(wait_deadline(
+            &event.ts,
+            chrono::Utc::now(),
+            now,
+        )));
+        // Work discovered after its deadline has no observed private blocker
+        // at that deadline. A newly started inbox cannot expire it retroactively.
+        wait.observe_idle(now);
+        state
+            .codex_voice
+            .observe_chet_group_wait(id, &input.group_id, &wait)
+            .await;
+        entry.wait = Some(Arc::clone(&wait));
+        wait
+    };
     match work.try_send(Work {
         key,
         id,
         input,
         event,
         wait,
+        pass,
     }) {
         Ok(()) => entry.queued = true,
         Err(mpsc::error::TrySendError::Full(_)) => {} // The next ledger sweep retries it.
@@ -746,6 +788,13 @@ async fn dispatch(
         wait,
         ..
     } = work;
+    if wait.expired() {
+        record_wait_expiry(&state.client, id, &input.group_id).await?;
+        return Ok(true);
+    }
+    if crate::codex_voice::chet_lifecycle::manually_stopped(&state.home)? {
+        return Ok(false);
+    }
     // Revalidation on an existing reference detects a removed/recreated source
     // before a pending input is passed to the Runtime.
     call(
@@ -758,12 +807,16 @@ async fn dispatch(
     crate::routes::process_recovery::ensure_voice_start_allowed(state)
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    state
+    let Some(prepared) = state
         .codex_voice
         .prepare_chet_for_group_input(&state.home)
         .await
-        .map_err(|_| anyhow::anyhow!("Chet Runtime is unavailable"))?;
-    // Recheck after the potentially slow Runtime launch.
+        .map_err(|_| anyhow::anyhow!("Chet Runtime is unavailable"))?
+    else {
+        return Ok(false);
+    };
+    // Recheck after the potentially slow Runtime launch, then hold this same
+    // owner through the irreversible claim and the actual admission attempt.
     call(
         state,
         "chet_history_group_input",
@@ -784,33 +837,24 @@ async fn dispatch(
     let preparation = state.codex_voice.track_chet_preparation(id);
     match state
         .codex_voice
-        .submit_chet_group_input(&state.home, id, &input, &prompt, &wait)
+        .submit_chet_group_input(prepared, &state.home, id, &prompt, (&input, &wait))
         .await
     {
-        Ok(()) => {
+        Ok(owner) => {
             drop(preparation);
-            let id_text = id.to_string();
+            let correlation = format!("chet-group:{id}");
             // Keep at most one live Group input in the Runtime. Other messages
             // stay durable, leaving the existing user input path responsive.
             loop {
                 // An expired input is never sent; the Runtime holds it until
                 // the expiry is recorded, and the next one starts after that.
-                if state.codex_voice.chet_group_wait_expired(id).await {
-                    settle_wait_expiry(state, id, &input).await;
+                if owner.group_wait_expired(&correlation).await {
+                    settle_wait_expiry(state, &owner, &correlation, id, &input).await;
                     break;
                 }
-                let status = state.codex_voice.chet_status().await;
-                let present = ["preparing", "queued", "working"].iter().any(|name| {
-                    status
-                        .get(*name)
-                        .and_then(Value::as_array)
-                        .is_some_and(|items| {
-                            items
-                                .iter()
-                                .any(|value| value.as_str() == Some(id_text.as_str()))
-                        })
-                });
-                if !present && status.get("owner_busy").and_then(Value::as_bool) != Some(true) {
+                if owner.try_in_flight().is_some_and(|(queued, working)| {
+                    !queued.contains(&correlation) && !working.contains(&correlation)
+                }) {
                     break;
                 }
                 tokio::select! {
@@ -969,7 +1013,6 @@ fn bounded_reference_history(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cccc_contracts::DaemonResponse;
 
     #[test]
     fn a_group_wait_counts_from_its_message_and_never_exceeds_the_period() {
@@ -1075,7 +1118,7 @@ mod tests {
 
         let (work_tx, mut work_rx) = mpsc::channel(1);
         assert!(
-            register_event(&state, &mut known, event.clone(), &work_tx)
+            register_event(&state, &mut known, event.clone(), &work_tx, 1)
                 .await
                 .is_err(),
             "an input not yet known to be attempted must still validate its sender"
@@ -1087,7 +1130,7 @@ mod tests {
                 .expect("known input")
                 .attempted
         );
-        register_event(&state, &mut known, event.clone(), &work_tx)
+        register_event(&state, &mut known, event.clone(), &work_tx, 1)
             .await
             .expect("completed input is not revalidated after its sender was removed");
         assert!(matches!(
@@ -1098,7 +1141,7 @@ mod tests {
         // the old generation's known input must not make it disappear.
         group.generation = Uuid::new_v4().simple().to_string();
         groups.save(&group).expect("new Group generation");
-        let changed = register_event(&state, &mut known, event, &work_tx)
+        let changed = register_event(&state, &mut known, event, &work_tx, 1)
             .await
             .expect_err("new Group generation must be inspected");
         assert!(

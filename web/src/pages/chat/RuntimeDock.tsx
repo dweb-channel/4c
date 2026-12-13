@@ -8,13 +8,15 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Hourglass, Mail } from "lucide-react";
 
 import { MemberUsagePopover } from "../../components/usage/MemberUsagePopover";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
-import { LcdIcon, PlusIcon } from "../../components/Icons";
+import { LcdIcon, PlusIcon, TerminalIcon } from "../../components/Icons";
+import { GROUP_TERMINAL_TAB } from "../../features/groupTerminal/groupTerminalAccess";
 import { useActorDisplayState } from "../../hooks/useActorDisplayState";
 import { useGroupStore } from "../../stores";
 import type { Actor, HeadlessStreamEvent } from "../../types";
@@ -31,6 +33,8 @@ import { webModelDeliveryAttention } from "../../utils/webModelDeliveryStatus";
 import type { LiveWorkCard } from "./liveWorkCards";
 import { RuntimeDockTicker } from "./RuntimeDockTicker";
 import { RuntimeDockAvatar } from "./RuntimeDockAvatar";
+import { useVoiceCallMarks } from "../../features/codexVoice/useVoiceCallTargetMarks";
+import { VoiceCallTargetBadge } from "../../features/codexVoice/voiceCallMark";
 import { buildRuntimeDockTickerEntries } from "./runtimeDockTickerEntries";
 import { buildRuntimeDockItems, type RuntimeDockItem } from "./runtimeDockItems";
 import { getRuntimeRingTone, type RuntimeRingTone } from "../../utils/runtimeRingTone";
@@ -196,7 +200,6 @@ function RuntimeDockActorButtonView({
   item,
   isDark,
   isSmallScreen,
-  isInspectorOpen,
   actorStatusProvisional,
   onOpenInspector,
   variant = "ring",
@@ -210,7 +213,6 @@ function RuntimeDockActorButtonView({
   item: RuntimeDockItem;
   isDark: boolean;
   isSmallScreen: boolean;
-  isInspectorOpen: boolean;
   actorStatusProvisional: boolean;
   onOpenInspector: (actorId: string) => void;
   /** "chip" is the LCD member row: a tile whose line and dimming show the state. */
@@ -235,6 +237,16 @@ function RuntimeDockActorButtonView({
     state.groupDoc?.group_id === groupId ? state.groupDoc.state : undefined,
   );
   const startupWaiting = useStartupInputWaiting(groupId, item.actor);
+  // The realtime voice is talking to this member: the same mark as its Group's row.
+  const inVoiceCall = useVoiceCallMarks(groupId, item.actorId);
+  const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
+  const voiceCallBadge = inVoiceCall ? (
+    <VoiceCallTargetBadge
+      small
+      label={inVoiceCallLabel}
+      className="pointer-events-none absolute bottom-0 left-0 z-20"
+    />
+  ) : null;
   const ringTone = getRuntimeRingTone(item, isRunning, workingState, startupWaiting);
   // The existing active tone also covers queued tasks. A moving ring must
   // describe work actually in progress, not merely a pending item.
@@ -343,7 +355,6 @@ function RuntimeDockActorButtonView({
       item={item}
       isDark={isDark}
       isSmallScreen={isSmallScreen}
-      isInspectorOpen={isInspectorOpen}
       isChip={variant === "chip"}
       lcdRing={lcdRing}
     />
@@ -352,10 +363,24 @@ function RuntimeDockActorButtonView({
   if (variant === "chip") {
     // The tile itself shows the state (dimmed when stopped, its line for busy, idle
     // or needing attention); words live in the tooltip and names.
-    const tooltip = [item.actorLabel, statusLabel, queuedLabel, mailLabel, observationError]
+    const tooltip = [
+      item.actorLabel,
+      statusLabel,
+      inVoiceCallLabel,
+      queuedLabel,
+      mailLabel,
+      observationError,
+    ]
       .filter(Boolean)
       .join(" \u00B7 ");
-    const description = [item.actorLabel, item.runtime, statusLabel, queuedLabel, mailLabel]
+    const description = [
+      item.actorLabel,
+      item.runtime,
+      statusLabel,
+      inVoiceCallLabel,
+      queuedLabel,
+      mailLabel,
+    ]
       .filter(Boolean)
       .join(" \u00B7 ");
     return (
@@ -372,7 +397,6 @@ function RuntimeDockActorButtonView({
               ref={setReference}
               type="button"
               className="lcd-member pointer-events-auto"
-              data-active={isInspectorOpen || undefined}
               data-tone={ringTone}
               data-listed={showName || undefined}
               data-attention-flash={attentionFlash || undefined}
@@ -394,6 +418,7 @@ function RuntimeDockActorButtonView({
             >
               <span className="lcd-member-tile">
                 {avatar}
+                {voiceCallBadge}
                 {mailCount > 0 ? (
                   <span className="lcd-member-mark" data-mark="mail" aria-hidden="true">
                     {mailCount > 99 ? "99+" : mailCount}
@@ -426,7 +451,14 @@ function RuntimeDockActorButtonView({
         {item.actorLabel}
       </span>
       <MemberUsagePopover
-        label={[item.actorLabel, statusLabel, queuedLabel, mailLabel, observationError]
+        label={[
+          item.actorLabel,
+          statusLabel,
+          inVoiceCallLabel,
+          queuedLabel,
+          mailLabel,
+          observationError,
+        ]
           .filter(Boolean)
           .join(" \u00B7 ")}
         usage={item.actor.usage_limits}
@@ -439,13 +471,10 @@ function RuntimeDockActorButtonView({
             className={classNames(
               "group pointer-events-auto relative flex h-[50px] shrink-0 items-center justify-center rounded-full shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/40 focus-visible:ring-offset-0",
               "w-[50px] bg-transparent",
-              isInspectorOpen
-                ? classNames("scale-[1.04] shadow-[0_18px_40px_-28px_rgba(62,80,103,0.32)]")
-                : "hover:scale-[1.05] active:scale-[0.95]",
+              "hover:scale-[1.05] active:scale-[0.95]",
             )}
             data-lcd-dock-button
             data-tone={ringTone}
-            data-active={isInspectorOpen || undefined}
             data-attention-flash={attentionFlash || undefined}
             data-flourish={flourish || undefined}
             aria-label={
@@ -460,11 +489,21 @@ function RuntimeDockActorButtonView({
                   })
             }
             aria-describedby={`runtime-dock-status-${item.actorId}`}
-            title={[item.actorLabel, statusLabel, mailLabel, queuedLabel, observationError]
+            title={[
+              item.actorLabel,
+              statusLabel,
+              inVoiceCallLabel,
+              mailLabel,
+              queuedLabel,
+              observationError,
+            ]
               .filter(Boolean)
               .join("\n")}
           >
-            <span className="lcd-member-tile">{avatar}</span>
+            <span className="lcd-member-tile">
+              {avatar}
+              {voiceCallBadge}
+            </span>
             {queuedCount > 0 ? (
               <span
                 className="pointer-events-none absolute -right-0.5 -bottom-0.5 z-20 flex h-[17px] min-w-[17px] items-center justify-center px-1 text-[9px] font-semibold leading-none"
@@ -525,7 +564,6 @@ const RuntimeDockActorButton = memo(
     previous.item.unreadCount === next.item.unreadCount &&
     previous.isDark === next.isDark &&
     previous.isSmallScreen === next.isSmallScreen &&
-    previous.isInspectorOpen === next.isInspectorOpen &&
     previous.actorStatusProvisional === next.actorStatusProvisional &&
     previous.onOpenInspector === next.onOpenInspector &&
     previous.variant === next.variant &&
@@ -541,13 +579,14 @@ export interface RuntimeDockProps {
   runtimeActors: Actor[];
   liveWorkCards: LiveWorkCard[];
   runtimeEvents?: Record<string, HeadlessStreamEvent[]>;
-  activeRuntimeActorId?: string;
   isDark: boolean;
   isSmallScreen: boolean;
   readOnly?: boolean;
   actorStatusProvisional: boolean;
   onAddAgent?: () => void;
   onOpenRuntimeActor: (actorId: string) => void;
+  /** The Group terminal's key, beside the members, for the instance administrator. */
+  terminal?: { running: boolean } | null;
   /** "row": the LCD member strip above the composer (desktop). */
   placement?: "dock" | "row";
   /** False while the caller has hidden the entire dock. */
@@ -559,13 +598,13 @@ export function RuntimeDock({
   runtimeActors,
   liveWorkCards,
   runtimeEvents,
-  activeRuntimeActorId,
   isDark,
   isSmallScreen,
   readOnly,
   actorStatusProvisional,
   onAddAgent,
   onOpenRuntimeActor,
+  terminal,
   placement = "dock",
   motionVisible = true,
 }: RuntimeDockProps) {
@@ -586,22 +625,41 @@ export function RuntimeDock({
   // The sidebar's bars colour members by the same live reply phases these rings use.
   usePublishLiveWorkPhases(groupId, items);
 
-  if (items.length <= 0) return null;
+  // A Group without members still has its terminal.
+  if (items.length <= 0 && !terminal) return null;
+  const terminalKey = terminal ? (
+    <RuntimeDockTerminalButton
+      variant={placement === "row" ? "chip" : "dock"}
+      running={terminal.running}
+      onOpen={() => onOpenRuntimeActor(GROUP_TERMINAL_TAB)}
+    />
+  ) : null;
+  const trailingKeys = terminalKey;
 
   if (placement === "row") {
-    return (
+    const row = (
       <RuntimeDockMemberRow
         key={groupId}
         groupId={groupId}
         items={items}
-        activeRuntimeActorId={activeRuntimeActorId}
         isDark={isDark}
         readOnly={readOnly}
         motionVisible={motionVisible}
         actorStatusProvisional={actorStatusProvisional}
         onAddAgent={onAddAgent}
         onOpenRuntimeActor={onOpenRuntimeActor}
+        terminalKey={trailingKeys}
       />
+    );
+    // Phones use the same row, so members that do not fit go behind "+N" there too, and
+    // keep the live ticker above it.
+    return isSmallScreen ? (
+      <div className="pointer-events-none flex w-full min-w-0 flex-col items-center">
+        <RuntimeDockTicker key={groupId} groupId={groupId} entries={tickerEntries} />
+        {row}
+      </div>
+    ) : (
+      row
     );
   }
 
@@ -643,12 +701,7 @@ export function RuntimeDock({
             isSmallScreen ? "w-full min-w-0 flex-col items-center" : "",
           )}
         >
-          <RuntimeDockTicker
-            key={groupId}
-            groupId={groupId}
-            entries={tickerEntries}
-            suppressed={Boolean(activeRuntimeActorId)}
-          />
+          <RuntimeDockTicker key={groupId} groupId={groupId} entries={tickerEntries} />
           <div className="flex min-w-0 max-w-full items-end gap-2" data-dock-plate>
             <div
               className={classNames(
@@ -665,21 +718,69 @@ export function RuntimeDock({
                     item={item}
                     isDark={isDark}
                     isSmallScreen={isSmallScreen}
-                    isInspectorOpen={activeRuntimeActorId === item.actorId}
                     actorStatusProvisional={actorStatusProvisional}
                     motionVisible={motionVisible}
                     onOpenInspector={onOpenRuntimeActor}
                   />
                 ))}
               </div>
+              {!isSmallScreen ? trailingKeys : null}
               {!isSmallScreen ? addButton : null}
             </div>
-            {/* On phones only the members scroll; Add stays reachable. */}
+            {/* On phones only the members scroll; the terminal, voice and Add stay reachable. */}
+            {isSmallScreen ? trailingKeys : null}
             {isSmallScreen ? addButton : null}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+/** The Group terminal's key: a tile with its own icon, dimmed while no terminal runs. */
+function RuntimeDockTerminalButton({
+  variant,
+  running,
+  onOpen,
+}: {
+  variant: "chip" | "dock";
+  running: boolean;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation("chat");
+  const label = t(running ? "groupTerminal.dockRunning" : "groupTerminal.dockClosed");
+  const state = {
+    "data-tone": running ? undefined : "stopped",
+    "aria-label": label,
+    title: label,
+    "data-group-terminal-key": running ? "running" : "closed",
+  } as const;
+  if (variant === "chip") {
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        className="lcd-member pointer-events-auto flex-none"
+        {...state}
+      >
+        <span aria-hidden="true" className="lcd-tile flex h-8 w-8 items-center justify-center">
+          <TerminalIcon size={16} />
+        </span>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="pointer-events-auto relative flex h-[50px] w-[50px] shrink-0 items-center justify-center bg-transparent"
+      data-lcd-dock-button
+      {...state}
+    >
+      <span aria-hidden="true" className="lcd-tile flex h-8 w-8 items-center justify-center">
+        <TerminalIcon size={16} />
+      </span>
+    </button>
   );
 }
 
@@ -691,23 +792,23 @@ export function RuntimeDock({
 function RuntimeDockMemberRow({
   groupId,
   items,
-  activeRuntimeActorId,
   isDark,
   readOnly,
   actorStatusProvisional,
   motionVisible,
   onAddAgent,
   onOpenRuntimeActor,
+  terminalKey,
 }: {
   groupId: string;
   items: RuntimeDockItem[];
-  activeRuntimeActorId?: string;
   isDark: boolean;
   readOnly?: boolean;
   actorStatusProvisional: boolean;
   motionVisible: boolean;
   onAddAgent?: () => void;
   onOpenRuntimeActor: (actorId: string) => void;
+  terminalKey?: ReactNode;
 }) {
   const { t } = useTranslation("chat");
   const rowRef = useRef<HTMLDivElement | null>(null);
@@ -893,7 +994,6 @@ function RuntimeDockMemberRow({
             item={item}
             isDark={isDark}
             isSmallScreen={false}
-            isInspectorOpen={activeRuntimeActorId === item.actorId}
             actorStatusProvisional={actorStatusProvisional}
             motionVisible={motionVisible}
             onOpenInspector={onOpenRuntimeActor}
@@ -909,6 +1009,7 @@ function RuntimeDockMemberRow({
               ref={moreRef}
               type="button"
               className="lcd-member lcd-member-more pointer-events-auto"
+              data-more-marks={hiddenWithMail > 0 || hiddenWithQueued > 0 || undefined}
               data-tone={hiddenWithAttention > 0 ? "attention" : undefined}
               data-attention-flash={moreAttentionFlash || undefined}
               aria-label={moreLabel}
@@ -957,7 +1058,6 @@ function RuntimeDockMemberRow({
                   item={item}
                   isDark={isDark}
                   isSmallScreen={false}
-                  isInspectorOpen={activeRuntimeActorId === item.actorId}
                   actorStatusProvisional={actorStatusProvisional}
                   motionVisible={motionVisible}
                   onOpenInspector={(actorId) => {
@@ -970,6 +1070,7 @@ function RuntimeDockMemberRow({
           </PopoverContent>
         </Popover>
       ) : null}
+      {terminalKey}
       {!readOnly && onAddAgent ? (
         <button
           type="button"

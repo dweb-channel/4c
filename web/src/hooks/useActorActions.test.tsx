@@ -51,27 +51,27 @@ describe("useActorActions confirmation", () => {
     vi.useRealTimers();
   });
 
-  it("offers the terminal when the user moved to another tab, and withdraws it once answered", async () => {
+  it("offers the terminal after the user opens another pane, and withdraws it once answered", async () => {
     vi.mocked(api.fetchActors).mockResolvedValue({
       ok: true,
       result: { actors: [{ ...actor, running: true, runtime_confirmation_required: true }] },
     });
     vi.mocked(api.startActor).mockImplementation(async () => {
-      useUIStore.getState().setActiveTab("settings");
+      useUIStore.getState().revealTerminal("g", "another-actor");
       return { ok: true, result: { runtime_confirmation_required: true } };
     });
     await act(async () => actions.toggleActorEnabled(actor));
-    expect(useUIStore.getState().activeTab).toBe("settings");
+    expect(useUIStore.getState().terminalReveal?.actorId).toBe("another-actor");
     const notice = useUIStore.getState().notice!;
     expect(notice.message).toBe("Claude is waiting for your confirmation in its terminal.");
     expect(notice.actionLabel).toBe("Open confirmation terminal");
     // As the pop-up does: run the action, then close.
     await act(async () => notice.onAction!());
     useUIStore.getState().dismissNotice();
-    expect(useUIStore.getState().activeTab).toBe(actor.id);
+    expect(useUIStore.getState().terminalReveal?.actorId).toBe(actor.id);
 
     // Answered in the terminal, the Actor no longer waits and the offer goes with it.
-    useUIStore.getState().setActiveTab("chat");
+    useUIStore.getState().setGroupWorkView("g", "messages");
     await act(async () => actions.toggleActorEnabled(actor));
     const again = useUIStore.getState().notice!;
     expect(again).not.toBe(notice);
@@ -112,7 +112,7 @@ describe("useActorActions confirmation", () => {
         action === "start" ? actions.toggleActorEnabled(actor) : actions.relaunchActor(actor),
       );
       expect(useUIStore.getState().errorMsg).toBe("rollback_failed: Fixture persistence failure");
-      expect(useUIStore.getState().activeTab).toBe(actor.id);
+      expect(useUIStore.getState().terminalReveal?.actorId).toBe(actor.id);
       expect(useGroupStore.getState().actors[0].runtime_confirmation_required).toBe(true);
       expect(useUIStore.getState().actorBusy).toEqual({});
     },
@@ -321,7 +321,8 @@ describe("useActorActions concurrent", () => {
         refreshGroups: vi.fn().mockResolvedValue(undefined),
         clearStreamingEventsForActor: vi.fn(),
       });
-      useUIStore.setState({ activeTab: "a", actorBusy: {} });
+      useUIStore.setState({ actorBusy: {} });
+      useUIStore.getState().revealTerminal("g1", "a");
       vi.stubGlobal(
         "confirm",
         vi.fn(() => true),
@@ -345,18 +346,21 @@ describe("useActorActions concurrent", () => {
       try {
         await act(async () => root.render(<Probe />));
         await act(async () => {
-          pending = actions.removeActor({ id: "a" } as Actor, "a");
+          pending = actions.removeActor({ id: "a" } as Actor);
         });
-        if (nextView === "same-actor-other-group")
+        if (nextView === "same-actor-other-group") {
           useGroupStore.setState({ selectedGroupId: "g2" });
-        if (nextView === "other-actor-same-group") useUIStore.setState({ activeTab: "b" });
+          useUIStore.getState().revealTerminal("g2", "a");
+        }
+        if (nextView === "other-actor-same-group") useUIStore.getState().revealTerminal("g1", "b");
         await act(async () => {
           finish();
           await pending;
         });
-        expect(useUIStore.getState().activeTab).toBe(
-          nextView === "unchanged" ? "chat" : nextView === "other-actor-same-group" ? "b" : "a",
-        );
+        expect(useUIStore.getState().terminalReveal).toMatchObject({
+          groupId: nextView === "same-actor-other-group" ? "g2" : "g1",
+          actorId: nextView === "other-actor-same-group" ? "b" : "a",
+        });
         if (nextView === "same-actor-other-group") expect(loadGroup).not.toHaveBeenCalled();
         else expect(loadGroup).toHaveBeenCalledWith("g1");
         expect(refreshActors).toHaveBeenCalledWith("g1");
@@ -484,13 +488,13 @@ describe("useActorActions concurrent", () => {
       };
       try {
         await act(async () => root.render(<Probe />));
-        await act(async () => actions.removeActor(actor, actor.id));
+        await act(async () => actions.removeActor(actor));
         expect(confirm).toHaveBeenLastCalledWith(message);
         expect(remove).not.toHaveBeenCalled();
         expect(refreshActors).not.toHaveBeenCalled();
         expect(useUIStore.getState().activeTab).toBe("native");
         confirm.mockReturnValue(true);
-        await act(async () => actions.removeActor(actor, actor.id));
+        await act(async () => actions.removeActor(actor));
         expect(remove).toHaveBeenCalledExactlyOnceWith("g_native", "native");
         expect(clearStreamingEventsForActor).toHaveBeenCalledExactlyOnceWith("native", "g_native");
         expect(refreshActors).toHaveBeenCalledExactlyOnceWith("g_native");

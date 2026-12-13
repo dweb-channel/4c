@@ -75,6 +75,7 @@ export function VoiceSecretarySettings({
               <>
                 <StructuredRuntimeSettingsFields
                   form={form}
+                  role="secretary"
                   allowUnconfigured
                   availableRuntimes={secretaryRuntimes}
                   runtimeHint={t("voiceSettings.runtimeHint")}

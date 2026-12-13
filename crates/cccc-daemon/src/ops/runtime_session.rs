@@ -24,7 +24,8 @@ pub use claude::{
 };
 pub use grok::{
     GrokWorkspaceKey, grok_provider_cwd, prepare_managed as prepare_grok_managed_session,
-    record_managed as record_grok_managed_session,
+    record_managed as record_grok_managed_session, terminal_resume as grok_terminal_resume,
+    terminal_selects_session as grok_terminal_selects_session,
 };
 pub use opencode::{
     prepare_managed as prepare_opencode_managed_session,
@@ -281,10 +282,11 @@ fn selected_acp(
     };
     let effective = super::actor_profile_runtime::resolve(home, actor)
         .map_err(|error| std::io::Error::other(error.message))?;
-    Ok(effective
-        .runtime
-        .is_headless_acp(effective.runtime_mode)
-        .then_some(effective.runtime))
+    // Hermes's default terminal and ACP both use its ACP receipt.
+    // Grok stores both modes at the shared path.
+    Ok((effective.runtime != cccc_contracts::ActorRuntime::Grok
+        && super::actor_runtime::uses_acp_launch(&effective))
+    .then_some(effective.runtime))
 }
 
 fn selected_path(home: &HomeLayout, group: &str, actor: &str) -> std::io::Result<PathBuf> {
@@ -448,5 +450,66 @@ fn nullable_string(document: &Map<String, Value>, key: &str) -> Value {
         Value::Null
     } else {
         Value::String(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, HomeLayout, String, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let group = GroupStore::new(home.clone())
+            .expect("store")
+            .create("runtime session", "")
+            .expect("group");
+        let cwd = temp.path().join("repo");
+        std::fs::create_dir(&cwd).expect("cwd");
+        (temp, home, group.group_id, cwd)
+    }
+
+    #[test]
+    fn both_hermes_modes_reset_only_their_acp_receipt() {
+        use cccc_contracts::{Actor, ActorRuntime, RuntimeMode};
+        let (_temp, home, group_id, _) = fixture();
+        let store = GroupStore::new(home.clone()).expect("store");
+        let mut group = store.load(&group_id).expect("group");
+        let mut actor = Actor::new("worker");
+        actor.runtime = ActorRuntime::Hermes;
+        cccc_core::actors::add(&mut group, actor).expect("add Hermes");
+        let shared = path(&home, &group_id, "worker").expect("shared path");
+        let hermes = native_acp::receipt_path(&home, &group_id, "worker", ActorRuntime::Hermes)
+            .expect("Hermes receipt");
+        let other = json!({"provider_session_id":"other"});
+        let saved = json!({"provider_session_id":"previous","attempted":true});
+        cccc_core::fs::write_json(&shared, &other).expect("seed other runtime");
+        cccc_core::fs::write_json(&hermes, &saved).expect("seed Hermes");
+        for mode in [RuntimeMode::Default, RuntimeMode::Acp] {
+            let actor = group
+                .actors
+                .iter_mut()
+                .find(|a| a.id == "worker")
+                .expect("worker");
+            actor.runtime_mode = mode;
+            actor.runner = actor.runtime.runner_for(mode);
+            store.save(&group).expect("save mode");
+            let fields = actor_fields(&home, &group_id, "worker");
+            assert_eq!(fields["runtime_session_resume_eligible"], true);
+            let before = snapshot(&home, &group_id, "worker").expect("snapshot");
+            assert_eq!(before.as_ref(), saved.as_object());
+            remove(&home, &group_id, "worker").expect("new session");
+            assert!(!hermes.exists());
+            assert_eq!(
+                read(&home, &group_id, "worker").expect("other runtime")["provider_session_id"],
+                "other"
+            );
+            restore_snapshot(&home, &group_id, "worker", before.as_ref())
+                .expect("roll back failed launch");
+            assert_eq!(
+                cccc_core::fs::read_json::<Value>(&hermes).expect("restored"),
+                saved
+            );
+        }
     }
 }

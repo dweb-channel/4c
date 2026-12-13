@@ -21,6 +21,7 @@ const EVENT_CAPACITY: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalystTurnOrigin {
     Voice,
+    RealtimeVoice,
     Terminal,
     /// Plain text from the private Chet Chat, on the bound OpenCode backend.
     ChetText,
@@ -32,8 +33,12 @@ pub enum AnalystTurnOrigin {
 }
 
 impl AnalystTurnOrigin {
+    fn is_voice(self) -> bool {
+        matches!(self, Self::Voice | Self::RealtimeVoice)
+    }
+
     pub fn speakable(self) -> bool {
-        matches!(self, Self::Voice | Self::ActorResult { speakable: true })
+        self.is_voice() || matches!(self, Self::ActorResult { speakable: true })
     }
 
     pub fn is_actor_result(self) -> bool {
@@ -42,6 +47,7 @@ impl AnalystTurnOrigin {
 
     fn merged(self, other: Self) -> Self {
         match (self, other) {
+            (Self::RealtimeVoice, _) | (_, Self::RealtimeVoice) => Self::RealtimeVoice,
             (Self::Voice, _) | (_, Self::Voice) => Self::Voice,
             (Self::ActorResult { speakable: a }, Self::ActorResult { speakable: b }) => {
                 Self::ActorResult { speakable: a || b }
@@ -85,6 +91,8 @@ pub enum AnalystLifecycleEvent {
         code: &'static str,
     },
     Disconnected,
+    /// All events observed for an explicitly stopped owner have been published.
+    Retired,
     Queued {
         delegation_id: String,
         position: usize,
@@ -158,6 +166,7 @@ struct LifecycleState {
     source_waits: Vec<Weak<queue::ObservedDeadline>>,
     delegations: HashMap<String, TurnReceipt>,
     invalidated: bool,
+    retiring: bool,
     queue: VecDeque<queue::QueuedInput>,
     host_context_sent: bool,
     acp_inputs: HashMap<String, ([u8; 32], AnalystTurnOrigin)>,
@@ -168,6 +177,7 @@ pub(crate) struct AnalystLifecycle {
     state: AsyncMutex<LifecycleState>,
     events: broadcast::Sender<AnalystLifecycleEvent>,
     monitor: Mutex<Option<JoinHandle<()>>>,
+    finish_monitor: Arc<tokio::sync::Notify>,
     queue_task: Mutex<Option<JoinHandle<()>>>,
     queue_notify: Arc<tokio::sync::Notify>,
     queue_len: std::sync::atomic::AtomicUsize,
@@ -178,6 +188,7 @@ impl AnalystLifecycle {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let mut source = session.subscribe();
         let resumed_inbox_pending = session.has_resumed_inbox();
+        let finish_monitor = Arc::new(tokio::sync::Notify::new());
         let lifecycle = Arc::new(Self {
             session,
             state: AsyncMutex::new(LifecycleState {
@@ -186,6 +197,7 @@ impl AnalystLifecycle {
             }),
             events,
             monitor: Mutex::new(None),
+            finish_monitor: Arc::clone(&finish_monitor),
             queue_task: Mutex::new(None),
             queue_notify: Arc::new(tokio::sync::Notify::new()),
             queue_len: std::sync::atomic::AtomicUsize::new(0),
@@ -193,16 +205,26 @@ impl AnalystLifecycle {
         let weak = Arc::downgrade(&lifecycle);
         let task = tokio::spawn(async move {
             loop {
-                match source.recv().await {
+                // A provider may close without publishing a disconnect. Once its
+                // producer has stopped, finish after draining everything it sent.
+                let received = tokio::select! {
+                    biased;
+                    event = source.recv() => event,
+                    _ = finish_monitor.notified() => break,
+                };
+                match received {
                     Ok(event) => {
                         let disconnected = event.message["method"]
                             == super::codex_voice_analyst::MANAGED_AGENT_DISCONNECTED_METHOD;
-                        if disconnected && event.message["params"]["expected"] == true {
-                            break;
-                        }
                         let Some(lifecycle) = Weak::upgrade(&weak) else {
                             break;
                         };
+                        if disconnected
+                            && (event.message["params"]["expected"] == true
+                                || lifecycle.state.lock().await.retiring)
+                        {
+                            break;
+                        }
                         lifecycle.handle(event).await;
                         lifecycle.queue_notify.notify_one();
                         if disconnected {
@@ -274,6 +296,9 @@ impl AnalystLifecycle {
     }
 
     fn invalidate_locked(&self, state: &mut LifecycleState) {
+        if state.invalidated {
+            return;
+        }
         queue::update_group_waits(state, tokio::time::Instant::now());
         state.source_waits.clear();
         state.active = None;
@@ -298,6 +323,45 @@ impl AnalystLifecycle {
             .store(state.queue.len(), std::sync::atomic::Ordering::Release);
         state.invalidated = true;
         let _ = self.events.send(AnalystLifecycleEvent::Disconnected);
+    }
+
+    pub(crate) async fn begin_retirement<E>(
+        &self,
+        save_intent: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut state = self.state.lock().await;
+        save_intent()?;
+        queue::update_group_waits(&mut state, tokio::time::Instant::now());
+        state.retiring = true;
+        self.queue_notify.notify_one();
+        Ok(())
+    }
+
+    pub(crate) async fn finish_retirement(&self) -> anyhow::Result<()> {
+        self.finish_monitor.notify_one();
+        let monitor = self
+            .monitor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let queue = self
+            .queue_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let monitor_result = match monitor {
+            Some(task) => task.await,
+            None => Ok(()),
+        };
+        let queue_result = match queue {
+            Some(task) => task.await,
+            None => Ok(()),
+        };
+        self.invalidate().await;
+        let _ = self.events.send(AnalystLifecycleEvent::Retired);
+        monitor_result?;
+        queue_result?;
+        Ok(())
     }
 }
 

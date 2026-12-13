@@ -9,15 +9,10 @@ import { useModalStore } from "../../stores/useModalStore";
 import { GroupSidebar } from "../layout/GroupSidebar";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
 import type { GroupControl } from "../../utils/groupControls";
-import { isCodexVoiceMobileDockVisible } from "../../features/codexVoice/codexVoiceAttention";
-import {
-  CodexVoiceMobileDock,
-  CodexVoiceOverlays,
-} from "../../features/codexVoice/CodexVoiceShellSurfaces";
+import { CodexVoiceOverlays } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { useVoiceViewedMessages } from "../../features/codexVoice/useVoiceViewedMessages";
 import { useUIStore } from "../../stores";
-import { useUnattendedStore } from "../../stores/useUnattendedStore";
 import { PendingInbox } from "../../features/pendingReplies/PendingInbox";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { useChatObscuringView } from "../../hooks/useChatObscuringView";
@@ -44,7 +39,10 @@ type AppShellProps = {
   connect?: ConnectWorkbench;
   remoteWorkspace?: React.ReactNode;
   canUseVoice?: boolean;
-  onOpenVoiceSource?: (groupId: string, eventId: string) => void;
+  chetAttention?: boolean;
+  voiceMenuKey?: React.ReactNode;
+  voiceStatusBar?: React.ReactNode;
+  onOpenGroupTerminal?: (groupId: string, command: string, beforeLeave?: () => void) => void;
   /** Opens a message in its Group's conversation, as a notification does. */
   onOpenMessage?: (groupId: string, eventId: string) => void;
   orderedGroups: GroupMeta[];
@@ -57,7 +55,6 @@ type AppShellProps = {
   recipientActors: Actor[];
   recipientActorsBusy: boolean;
   destGroupScopeLabel: string;
-  activeTab: string;
   busy: string;
   isTransitioning: boolean;
   sidebarOpen: boolean;
@@ -113,7 +110,6 @@ type AppShellProps = {
   accountLabel?: string | null;
   onOpenAccount: () => void;
   onOpenMobileMenu: () => void;
-  onTabChange: (tab: string) => void;
   appendComposerFiles: (files: File[]) => void;
   setMentionFilter: React.Dispatch<React.SetStateAction<string>>;
   setMentionKind: React.Dispatch<React.SetStateAction<ComposerMentionKind>>;
@@ -125,7 +121,7 @@ type AppShellProps = {
   onRelaunchActor: (actor: Actor) => void;
   onNewActorSession: (actor: Actor) => void;
   onEditActor: (actor: Actor) => void;
-  onRemoveActor: (actor: Actor, activeTab: string) => void;
+  onRemoveActor: (actor: Actor) => void;
   onOpenActorInbox: (actor: Actor) => void;
   onRefreshActors: () => void;
   onTouchStart: (event: React.TouchEvent) => void;
@@ -138,7 +134,10 @@ export function AppShell({
   connect,
   remoteWorkspace,
   canUseVoice = false,
-  onOpenVoiceSource,
+  chetAttention,
+  voiceMenuKey,
+  voiceStatusBar,
+  onOpenGroupTerminal,
   onOpenMessage,
   orderedGroups,
   archivedGroupIds,
@@ -150,7 +149,6 @@ export function AppShell({
   recipientActors,
   recipientActorsBusy,
   destGroupScopeLabel,
-  activeTab,
   busy,
   isTransitioning,
   sidebarOpen,
@@ -201,7 +199,6 @@ export function AppShell({
   accountLabel,
   onOpenAccount,
   onOpenMobileMenu,
-  onTabChange,
   appendComposerFiles,
   setMentionFilter,
   setMentionKind,
@@ -230,7 +227,6 @@ export function AppShell({
   const [sidePanelControlsHost, setSidePanelControlsHost] = useState<HTMLDivElement | null>(null);
   const [mobileReadingHidden, setMobileReadingHidden] = useState(false);
   const [mobileReadingOverlay, setMobileReadingOverlay] = useState(false);
-  const mobileUnattended = useUnattendedStore((state) => state.unattended?.enabled === true);
   const messagesVisible = useUIStore((state) => groupMessagesVisible(selectedGroupId, state));
   // The list of every Group's requests takes the workspace's place, like a remote Group, while
   // the Group behind it stays loaded so that returning to it keeps its view.
@@ -336,6 +332,9 @@ export function AppShell({
               isDark={isDark}
               groupLabelById={groupLabelById}
               onOpenSidebar={onOpenSidebar}
+              chetAttention={chetAttention}
+              voiceMenuKey={voiceMenuKey}
+              voiceStatusBar={voiceStatusBar}
               onOpenGroup={openGroupFromInbox}
               onOpenMessage={onOpenMessage}
             />
@@ -368,9 +367,10 @@ export function AppShell({
                 onOpenAccount={onOpenAccount}
                 onOpenMobileMenu={onOpenMobileMenu}
                 hostStatusAllowed={hostStatusAllowed}
+                voiceKey={voiceMenuKey}
+                chetAttention={chetAttention}
               />
-
-              {!webReadOnly && canUseVoice ? <CodexVoiceMobileDock voice={codexVoice} /> : null}
+              {voiceStatusBar && <div className="mt-12 shrink-0 md:hidden">{voiceStatusBar}</div>}
 
               <div
                 ref={contentRef}
@@ -391,16 +391,8 @@ export function AppShell({
                       isSmallScreen={isSmallScreen}
                       readOnly={webReadOnly}
                       canCreateGroup={!!onCreateGroup}
-                      mobileAppHeaderReserved={
-                        !webReadOnly &&
-                        canUseVoice &&
-                        isCodexVoiceMobileDockVisible({
-                          controller: codexVoice.controller,
-                          chetWorking: Boolean(codexVoice.chet?.working),
-                          chetAttention: Boolean(codexVoice.chet?.status?.start_problem),
-                          unattended: mobileUnattended,
-                        })
-                      }
+                      mobileAppHeaderReserved={!!voiceStatusBar}
+                      voiceHeaderKey={!webReadOnly && canUseVoice}
                       selectedGroupId={selectedGroupId}
                       selectedGroupRunning={selectedGroupRunning}
                       selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
@@ -425,8 +417,10 @@ export function AppShell({
                             isDark={isDark}
                             isSmallScreen={isSmallScreen}
                             isVisible={view.isVisible}
-                            compact={view.compact}
-                            onExpand={view.onExpand}
+                            density={view.density}
+                            onMaximize={view.onMaximize}
+                            onRestoreLayout={view.onRestoreLayout}
+                            restoreLayout={view.restoreLayout}
                             navigation={view.navigation}
                             onPage={view.onPage}
                             readOnly={webReadOnly}
@@ -437,13 +431,12 @@ export function AppShell({
                             onRelaunch={() => actor && onRelaunchActor(actor)}
                             onNewSession={() => actor && onNewActorSession(actor)}
                             onEdit={() => actor && onEditActor(actor)}
-                            onRemove={() => actor && onRemoveActor(actor, activeTab)}
+                            onRemove={() => actor && onRemoveActor(actor)}
                             onInbox={() => actor && onOpenActorInbox(actor)}
                             onStatusChange={onRefreshActors}
                           />
                         );
                       }}
-                      activeRuntimeActorId={activeTab !== "chat" ? activeTab : undefined}
                       recipientActors={recipientActors}
                       recipientActorsBusy={recipientActorsBusy}
                       destGroupScopeLabel={destGroupScopeLabel}
@@ -456,7 +449,6 @@ export function AppShell({
                       chatAtBottomRef={chatAtBottomRef}
                       appendComposerFiles={appendComposerFiles}
                       onStartGroup={onStartGroup}
-                      onOpenRuntimeActor={onTabChange}
                       showMentionMenu={showMentionMenu}
                       setShowMentionMenu={setShowMentionMenu}
                       setMentionFilter={setMentionFilter}
@@ -491,7 +483,7 @@ export function AppShell({
         voice={codexVoice}
         isDark={isDark}
         isSmallScreen={isSmallScreen}
-        onOpenSource={onOpenVoiceSource}
+        onOpenGroupTerminal={onOpenGroupTerminal}
       />
     </div>
   );

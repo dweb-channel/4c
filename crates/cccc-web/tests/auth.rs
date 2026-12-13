@@ -2,7 +2,6 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use cccc_core::HomeLayout;
 use cccc_core::access_tokens::AccessTokenStore;
-use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -432,6 +431,26 @@ async fn scoped_token_cannot_access_global_management_routes() {
             .expect("response");
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
     }
+}
+
+#[tokio::test]
+async fn terminal_write_checks_the_group_from_the_route() {
+    let (_temp, home) = home();
+    let token = AccessTokenStore::new(home.clone())
+        .expect("store")
+        .create("member", vec!["g_allowed".into()], false, None)
+        .expect("token");
+    let response = cccc_web::app(home)
+        .oneshot(
+            Request::post("/api/v1/groups/unregistered/terminal/write")
+                .header(header::AUTHORIZATION, format!("Bearer {}", token.token))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"actor_id":"peer1","data":"input"}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 use super::*;
+use cccc_daemon::experimental_codex_voice::AnalystCompletionSource;
 
 impl AnalystRuntime {
     pub(super) fn start_monitor(
@@ -20,7 +21,7 @@ impl AnalystRuntime {
         let history_generation = self.analyst.generation().to_owned();
         let writer_failure = Arc::clone(&history_failure);
         let writer_runtime = Arc::downgrade(self);
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             let mut voice = std::collections::HashMap::new();
             while let Some(command) = history_rx.recv().await {
                 let completion = match &command {
@@ -76,6 +77,10 @@ impl AnalystRuntime {
                 }
             }
         });
+        *self
+            .chet_history_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writer);
         let task = tokio::spawn(async move {
             loop {
                 let event = match events.recv().await {
@@ -84,6 +89,7 @@ impl AnalystRuntime {
                         tracing::warn!(skipped, "Voice Analyst runtime projection lost events");
                         if let Some(runtime) = weak.upgrade() {
                             history_failure.store(true, Ordering::Release);
+                            runtime.analyst.revoke_group_terminal();
                             chet_events::clear_live(&runtime);
                             runtime.project_manual_event(&AnalystLifecycleEvent::NeedsAttention {
                                 code: "analyst_event_gap",
@@ -94,6 +100,7 @@ impl AnalystRuntime {
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         if let Some(runtime) = weak.upgrade() {
+                            runtime.analyst.revoke_group_terminal();
                             chet_events::clear_live(&runtime);
                         }
                         break;
@@ -127,6 +134,7 @@ impl AnalystRuntime {
                     }
                     AnalystLifecycleEvent::Associated { .. } => runtime.mark_working(),
                     AnalystLifecycleEvent::Completed {
+                        source,
                         turn_id,
                         delegation_ids,
                         status,
@@ -135,30 +143,27 @@ impl AnalystRuntime {
                         ..
                     } => {
                         runtime.mark_completed(&status, &result, &error);
-                        let result = if status == "completed" {
-                            result
-                        } else {
-                            format!(
-                                "The work on this update did not complete ({status}). Check the source messages; do not report it as completed."
+                        if source != AnalystCompletionSource::HostUnconfirmed
+                            && let Err(error) = cccc_core::voice_notifications::processed(
+                                &home,
+                                &delegation_ids,
+                                runtime.analyst.generation(),
+                                &turn_id,
+                                &notification_result_text(&status, &result),
                             )
-                        };
-                        if let Err(error) = cccc_core::voice_notifications::processed(
-                            &home,
-                            &delegation_ids,
-                            runtime.analyst.generation(),
-                            &turn_id,
-                            &result,
-                        ) {
+                        {
                             tracing::warn!(%error, "failed to persist Voice notification result");
                             runtime.mark_failed("actor_result_return_failed");
                         }
                     }
                     AnalystLifecycleEvent::NeedsAttention { code } => runtime.mark_failed(code),
                     AnalystLifecycleEvent::Disconnected => {
-                        runtime.mark_failed("analyst_disconnected")
+                        runtime.analyst.revoke_group_terminal();
+                        runtime.mark_failed("analyst_disconnected");
                     }
                     AnalystLifecycleEvent::Progress { text, .. } => runtime.add_progress(&text),
                     AnalystLifecycleEvent::Queued { .. } => {}
+                    AnalystLifecycleEvent::Retired => break,
                 }
             }
         });
@@ -166,5 +171,42 @@ impl AnalystRuntime {
             .monitor
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(task);
+    }
+
+    /// The lifecycle publishes retirement after its last event. Wait for the
+    /// monitor to hand off those events before confirming the history writes.
+    pub(super) async fn finish_chet_projection(&self) -> anyhow::Result<()> {
+        let monitor = self
+            .monitor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let monitor_result = match monitor {
+            Some(task) => task.await,
+            None => Ok(()),
+        };
+        self.chet_writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let writer = self
+            .chet_history_task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(mut writer) = writer {
+            match tokio::time::timeout(restart::CLEANUP_TIMEOUT, &mut writer).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    *self
+                        .chet_history_task
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writer);
+                    anyhow::bail!("Chet history did not finish saving before the stop deadline");
+                }
+            }
+        }
+        monitor_result?;
+        Ok(())
     }
 }

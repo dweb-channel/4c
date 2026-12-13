@@ -4,6 +4,22 @@ use cccc_core::voice_notifications as store;
 use cccc_daemon::experimental_codex_voice::VoiceDelegationAdmission;
 use std::time::Duration;
 
+pub(crate) fn notification_result_text(status: &str, result: &str) -> String {
+    if status == "completed" && !result.trim().is_empty() {
+        return result.to_owned();
+    }
+    // Source-bearing updates need a readable answer even when a formal
+    // request joined the turn and Chet's history records a true completion.
+    let status = if status == "completed" {
+        "failed"
+    } else {
+        status
+    };
+    format!(
+        "The work on this update did not complete ({status}). Check the source messages; do not report it as completed."
+    )
+}
+
 impl ActiveSession {
     pub(crate) fn start_notifications(
         self: &Arc<Self>,
@@ -11,7 +27,7 @@ impl ActiveSession {
         events: LedgerEventHub,
         principal: crate::auth::Principal,
     ) {
-        if self.analyst.is_none() {
+        if self.analyst().is_none() {
             return;
         }
         let weak = Arc::downgrade(self);
@@ -49,7 +65,7 @@ impl ActiveSession {
         home: &HomeLayout,
         principal: &crate::auth::Principal,
     ) -> Result<()> {
-        let Some(analyst) = self.analyst.as_ref() else {
+        let Some(analyst) = self.analyst() else {
             return Ok(());
         };
         if !principal.current_admin(home)? {
@@ -62,6 +78,7 @@ impl ActiveSession {
             if !self.info().connected
                 || *self.notification_paused.borrow()
                 || !principal.current_admin(home)?
+                || analyst.restart_required()
             {
                 break;
             }
@@ -102,5 +119,20 @@ impl ActiveSession {
             store::accepted(home, &item.source, generation)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn source_bearing_update_needs_text_even_when_a_formal_request_completed() {
+        assert_eq!(
+            super::notification_result_text("completed", " "),
+            super::notification_result_text("failed", ""),
+        );
+        assert_eq!(
+            super::notification_result_text("completed", "Answer"),
+            "Answer"
+        );
     }
 }

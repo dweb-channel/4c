@@ -38,6 +38,14 @@ impl Target {
         }
     }
 
+    /// A Chet waiting to restart onto an updated Runtime Profile; Claude's prompt never is.
+    fn restart_required(&self) -> bool {
+        match self {
+            Self::Analyst(session) => session.restart_required(),
+            Self::Confirmation(_) => false,
+        }
+    }
+
     async fn input_allowed(&self) -> bool {
         match self {
             Self::Analyst(session) => session.analyst().terminal_input_allowed().await,
@@ -262,6 +270,14 @@ async fn handle_input(
     };
     match opcode {
         b'0' if attachment_writable && !payload.is_empty() => {
+            if payload != b"\x03" && session.restart_required() {
+                return send_input_error(
+                    socket,
+                    "chet_restart_required",
+                    "Restart Chet to apply its updated Runtime Profile.",
+                )
+                .await;
+            }
             if !session.input_allowed().await {
                 *writable = false;
                 let payload = json!({"terminal_writable":false});
@@ -274,7 +290,20 @@ async fn handle_input(
             }
             let input = input.clone();
             let payload = payload.to_vec();
-            match tokio::task::spawn_blocking(move || input.write(&payload)).await {
+            // Claude's confirmation prompt has no model turn to protect.
+            let analyst = match session {
+                Target::Analyst(analyst) => Some(Arc::clone(analyst)),
+                Target::Confirmation(_) => None,
+            };
+            match tokio::task::spawn_blocking(move || {
+                input.write_guarded(&payload, || {
+                    analyst
+                        .as_ref()
+                        .is_none_or(|analyst| analyst.terminal_accepting_input())
+                })
+            })
+            .await
+            {
                 Ok(Ok(true)) => true,
                 Ok(Ok(false)) => {
                     send_input_error(

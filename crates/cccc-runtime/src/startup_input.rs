@@ -19,6 +19,7 @@ pub fn required(runtime: ActorRuntime) -> bool {
             | ActorRuntime::Droid
             | ActorRuntime::Copilot
             | ActorRuntime::Cline
+            | ActorRuntime::Grok
             | ActorRuntime::Kimi
             | ActorRuntime::Qoder
             | ActorRuntime::Vibe
@@ -256,6 +257,7 @@ pub(crate) fn ready(runtime: ActorRuntime, rows: &[String]) -> bool {
                 || bordered_input(&lines, "❯ Plan something..."))
                 && !has("Press Enter to open, any other key to close")
         }
+        ActorRuntime::Grok => grok_input_ready(&lines),
         ActorRuntime::Kimi => {
             lines.windows(3).any(|frame| {
                 frame[0].starts_with('╭')
@@ -272,14 +274,8 @@ pub(crate) fn ready(runtime: ActorRuntime, rows: &[String]) -> bool {
             // The entry box is already drawn during initialization. The
             // surrounding prompt, status footer and completed render are
             // required before automatic input can be sent.
-            lines.windows(6).any(|frame| {
-                frame[0].starts_with('─')
-                    && frame[1] == ">"
-                    && frame[2].is_empty()
-                    && frame[3].is_empty()
-                    && horizontal_rule(frame[4])
-                    && frame[5].contains("ctx ")
-            }) && !has("Initializing")
+            vibe_input(&lines)
+                && !has("Initializing")
                 && !has("Trust this folder")
                 && !has("Trust this project")
                 && !has("Trust this workspace")
@@ -290,6 +286,57 @@ pub(crate) fn ready(runtime: ActorRuntime, rows: &[String]) -> bool {
 
 /// A rounded box with only empty rows between its borders. Amp draws its input
 /// box with one or more such rows, depending on the terminal.
+fn grok_input_ready(lines: &[&str]) -> bool {
+    // An empty composer and its adjacent controls distinguish the Grok 2.0.15
+    // input area from startup screens and the modal over a failed resume.
+    lines.windows(3).enumerate().rev().any(|(row, frame)| {
+        let [top, input, bottom] = frame else {
+            return false;
+        };
+        let frame_complete = top
+            .strip_prefix('╭')
+            .and_then(|line| line.strip_suffix('╮'))
+            .is_some_and(horizontal_rule)
+            && input
+                .strip_prefix("│ ❯")
+                .and_then(|content| content.strip_suffix('│'))
+                .is_some_and(|content| content.trim().is_empty())
+            && bottom.starts_with('╰')
+            && bottom.ends_with('╯');
+        if !frame_complete {
+            return false;
+        }
+        let Some(footer) = lines[row + 3..]
+            .iter()
+            .take(2)
+            .find(|line| !line.is_empty())
+        else {
+            return false;
+        };
+        let shortcuts = footer.starts_with("Shift+Tab:mode") && footer.contains("Ctrl+x:shortcuts");
+        let welcome = footer.starts_with("Signed in ")
+            && lines[..row].iter().any(|line| line.contains("Grok Build"))
+            && lines[..row]
+                .iter()
+                .any(|line| line.contains("Resume session") && line.contains("ctrl+r"));
+        if !shortcuts && !welcome {
+            return false;
+        }
+        // Grok draws a status just above the composer while it loads. Older
+        // transcript lines can contain the same words as normal conversation.
+        !lines[row.saturating_sub(3)..row].iter().any(|line| {
+            let status = line.trim_start_matches(|c: char| {
+                c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c)
+            });
+            status.starts_with("Starting session…")
+                || status.starts_with("Resuming session…")
+                || status.starts_with("This session is open in another Grok window (pid ")
+                || status.starts_with("No session found with ID:")
+                || status == "Do you trust the contents of this directory?"
+        })
+    })
+}
+
 fn empty_rounded_box(lines: &[&str]) -> bool {
     lines.iter().enumerate().any(|(top, line)| {
         if !(line.starts_with('╭') && line.ends_with('╮')) {
@@ -320,6 +367,26 @@ fn horizontal_rule(line: &str) -> bool {
     line.chars().take(8).count() == 8 && line.chars().all(|ch| matches!(ch, '─' | '━'))
 }
 
+/// Vibe's empty input: a rule carrying the model and approval policy, a lone `>`,
+/// a closing rule and the footer with the context meter. Vibe 3.1.5 leaves two
+/// empty rows under the prompt and 3.2.3 none; the closing rule can carry a key
+/// hint such as "Ctrl+X navigate".
+fn vibe_input(lines: &[&str]) -> bool {
+    (0..lines.len()).any(|top| {
+        if !lines[top].starts_with('─') || lines.get(top + 1) != Some(&">") {
+            return false;
+        }
+        let closing = (top + 2..lines.len().min(top + 5)).find(|&row| !lines[row].is_empty());
+        closing.is_some_and(|row| {
+            lines[row].starts_with('─')
+                && lines[row].ends_with('─')
+                && lines
+                    .get(row + 1)
+                    .is_some_and(|footer| footer.contains("ctx "))
+        })
+    })
+}
+
 /// An empty input drawn as a shaded block: a half-block top edge, a lone "┃" bar and
 /// a half-block bottom edge of the same width, so a partly redrawn frame is not input.
 fn block_input(lines: &[&str]) -> bool {
@@ -348,6 +415,39 @@ mod tests {
     }
 
     #[test]
+    fn grok_uses_an_empty_composer_after_bootstrap_and_during_normal_resume() {
+        let composer = "╭─────────────╮\n│ ❯           │\n╰── grok-4.7 ─╯";
+        let welcome = format!(
+            "Grok Build 2.0.15\nResume session   ctrl+r\n{composer}\n\nSigned in with API key"
+        );
+        let session = format!("{composer}\n\nShift+Tab:mode │ Ctrl+x:shortcuts");
+        assert!(screen(ActorRuntime::Grok, &welcome));
+        assert!(screen(ActorRuntime::Grok, &session));
+        for blocked in [
+            "⠧ Starting session… 1.0s",
+            "Resuming session…",
+            "No session found with ID:",
+            "This session is open in another Grok window (pid 2).",
+            "Do you trust the contents of this directory?",
+        ] {
+            assert!(
+                !screen(ActorRuntime::Grok, &format!("{blocked}\n{session}")),
+                "{blocked}"
+            );
+        }
+        let history =
+            "Connecting with a list of filters. Sign in to view them. Authentication required.";
+        assert!(screen(ActorRuntime::Grok, &format!("{history}\n{session}")));
+        let modal = "╭─────────────╮\n│ ❯   │ Resume session │\n╰── grok-4.7 ─╯\nShift+Tab:mode │ Ctrl+x:shortcuts";
+        assert!(!screen(ActorRuntime::Grok, modal));
+        assert!(!screen(
+            ActorRuntime::Grok,
+            &format!("{composer}\nSign in to Grok Build")
+        ));
+    }
+
+    #[test]
+    #[allow(clippy::type_complexity)]
     fn native_startup_screens_classify_ready_input_and_blocking_prompts() {
         use ActorRuntime::*;
         let scenarios: &[(&str, &[(ActorRuntime, bool, &str)])] = &[

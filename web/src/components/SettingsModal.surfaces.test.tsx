@@ -62,10 +62,7 @@ vi.mock("./modals/settings/VoiceSettingsTab", () => ({
     return (
       <CodexVoiceSettingsPanel
         active={props.isActive && props.section === "realtime"}
-        analystRequest={props.analystRequest}
         controller={{} as never}
-        analystSettings={{} as never}
-        onAnalystSettingsActive={() => {}}
       />
     );
   },
@@ -349,36 +346,6 @@ describe("SettingsModal drafts and save continuity", () => {
       await pending;
     });
     expect(host.querySelector('[role="status"], [role="alert"]')).toBeNull();
-  });
-});
-
-describe("SettingsModal voice routing", () => {
-  beforeEach(() => {
-    mocks.observabilityOk = true;
-    writeSettingsLastLocation({ scope: "global", globalTab: "voice", groupTab: "guidance" });
-  });
-
-  it("opens Chet's Runtime tab from its gear, and the call preferences for a call problem", async () => {
-    const visiblePanel = () => host.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
-    await act(async () => useModalStore.getState().openCodexVoiceSettings());
-    await renderSettings({ groupId: "g1" });
-    expect(mocks.voiceProps?.section).toBe("realtime");
-    expect(mocks.voiceProps?.analystRequest).toBeGreaterThan(0);
-    await vi.waitFor(() => expect(visiblePanel().id).toContain("analyst"));
-    await renderSettings({ groupId: "g1", isOpen: false });
-    await act(async () =>
-      useModalStore
-        .getState()
-        .openSettingsTarget({
-          scope: "global",
-          tab: "voice",
-          voiceSection: "realtime",
-          voiceAnalyst: false,
-        }),
-    );
-    await renderSettings({ groupId: "g1" });
-    expect(mocks.voiceProps?.analystRequest).toBe(0);
-    expect(visiblePanel().id).toContain("audio");
   });
 });
 

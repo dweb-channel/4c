@@ -51,8 +51,9 @@ mod group_creation;
 mod group_reset;
 mod group_runtime;
 mod group_scopes;
+pub(crate) mod group_terminal;
 mod groups;
-mod hermes_runtime;
+pub(crate) mod hermes_runtime;
 mod im;
 pub(crate) mod instruction_files;
 #[cfg(test)]
@@ -119,6 +120,7 @@ pub(crate) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         hermes_runtime::resolve_operation,
         group_copy::resolve_operation,
         group_scopes::resolve_operation,
+        group_terminal::resolve_operation,
         actors::resolve_operation,
         actor_switch::resolve_operation,
         local_sessions::resolve_operation,

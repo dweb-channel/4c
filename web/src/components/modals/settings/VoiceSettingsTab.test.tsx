@@ -23,8 +23,8 @@ vi.mock("../../../services/api", () => ({
   updateProfilePrivateEnv: mocks.updateProfileEnv,
 }));
 vi.mock("../../../features/codexVoice/CodexVoiceSettingsPanel", () => ({
-  CodexVoiceSettingsPanel: ({ analystRequest }: { analystRequest?: number }) => (
-    <div data-analyst-settings data-analyst-request={analystRequest} />
+  CodexVoiceSettingsPanel: ({ active }: { active: boolean }) => (
+    <div data-realtime-settings data-active={String(active)} />
   ),
 }));
 vi.mock("./LocalAsrModels", () => ({ LocalAsrModels: () => null }));
@@ -193,7 +193,79 @@ describe("global voice configuration", () => {
       input.value = value;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-  it("switching to a Profile saves its scoped identity without a Save click", async () => {
+  it("offers Realtime calls first, then the Secretary, keeping the Secretary's draft across them", async () => {
+    await render();
+    // The first tab list is Voice's own; the Secretary keeps its sections in a nested one.
+    const voiceTabs = host.querySelector('[role="tablist"]')!.querySelectorAll('[role="tab"]');
+    expect([...voiceTabs].map((tab) => tab.textContent)).toEqual([
+      "voiceSettings.realtime",
+      "voiceSettings.secretary",
+    ]);
+    expect(select("runtime").value).toBe("");
+    await change("runtime", "claude");
+    await render("realtime");
+    await render();
+    expect(select("runtime").value).toBe("claude");
+    expect(guard()).toBe(false);
+  });
+  it.each([
+    ["pi", "default", "Pi (RPC)"],
+    ["kimi", "acp", "Kimi Code (ACP)"],
+    ["auggie", "acp", "Auggie (Augment) (ACP)"],
+    ["kiro", "acp", "Kiro CLI (ACP)"],
+    ["hermes", "acp", "Hermes Agent (ACP)"],
+    ["droid", "acp", "Droid (ACP)"],
+  ] as const)(
+    "selects and saves the supported %s Secretary surface",
+    async (runtime, runtimeMode, label) => {
+      await render();
+      const option = [...select("runtime").options].find((item) => item.value === runtime);
+      expect(option?.textContent).toBe(label);
+      await change("runtime", runtime);
+      mocks.save.mockResolvedValueOnce({
+        ok: true,
+        result: {
+          ...state,
+          configured: true,
+          settings: { ...state.settings, runtime, runtime_mode: runtimeMode },
+        },
+      });
+      await act(async () => button("common:save").click());
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ runtime, runtime_mode: runtimeMode }),
+        { environment: { set: {}, unset: [], clear: false } },
+      );
+    },
+  );
+  it("shows Realtime calls with no Chet runtime in it", async () => {
+    await render("realtime");
+    expect(host.querySelector("[data-realtime-settings]")?.getAttribute("data-active")).toBe(
+      "true",
+    );
+    // Chet's runtime has its own settings page; leaving Voice never waits on it.
+    expect(guard()).toBe(true);
+  });
+  it.each([
+    ["owner_unavailable", "ownerUnavailable"],
+    ["invalid_configuration", "invalidConfiguration"],
+  ] as const)("shows %s separately from saved configuration", async (code, title) => {
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        ...state,
+        settings: { ...state.settings, runtime: "codex" },
+        configured: true,
+        ready: false,
+        readiness_code: code,
+        readiness_error: "Safe fixture diagnostic",
+      },
+    });
+    await render();
+    expect(host.textContent).toContain(`voiceSettings.readiness.${title}`);
+    expect(host.textContent).toContain("Safe fixture diagnostic");
+    expect(host.textContent).not.toContain("Global Voice Secretary is not configured");
+  });
+  it("preserves a Profile draft across refresh and saves its scoped identity", async () => {
     const enumerateDevices = vi.fn().mockResolvedValue([]);
     vi.stubGlobal("navigator", { mediaDevices: { enumerateDevices } });
     let resolve!: (value: unknown) => void;

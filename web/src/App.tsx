@@ -9,6 +9,9 @@ import { ReleaseUpdateNotice, WebUpdateNotice } from "./components/app/WebUpdate
 import { AppFeedback } from "./components/app/AppFeedback";
 import { DaemonVersionNotice } from "./components/app/DaemonVersionNotice";
 import { useCodexVoiceShell } from "./features/codexVoice/useCodexVoiceShell";
+import { useChetAttention } from "./features/chet/useChetAttention";
+import { VoiceMenuKey } from "./features/codexVoice/VoiceMenuKey";
+import { VoiceStatusBar } from "./features/codexVoice/VoiceStatusBar";
 import { AppShell } from "./components/app/AppShell";
 import { useTextScale } from "./hooks/useTextScale";
 import { useTheme } from "./hooks/useTheme";
@@ -58,6 +61,7 @@ import { ConnectRemotePanel } from "./features/connect/ConnectRemotePanel";
 import { PendingReplyProvider } from "./features/pendingReplies/PendingReplyProvider";
 import { usePageSoundController } from "./features/pageSound/controller";
 import { useComposerDraftKeep } from "./hooks/useComposerDraftKeep";
+import { usePendingGroupTerminal } from "./features/groupTerminal/usePendingGroupTerminal";
 
 // Body already reserves the top safe area. Keep this flow box inside the
 // visual viewport; fixed overlays still use the complete VISUAL_VIEWPORT_BOX.
@@ -267,12 +271,6 @@ export default function App({
   });
 
   useEffect(() => {
-    if (activeTab === "chat") return;
-    if (visibleRuntimeActors.some((actor) => String(actor.id || "") === activeTab)) return;
-    setActiveTab("chat");
-  }, [activeTab, setActiveTab, visibleRuntimeActors]);
-
-  useEffect(() => {
     const gid = String(selectedGroupId || "").trim();
     if (!gid) {
       return undefined;
@@ -479,8 +477,8 @@ export default function App({
     cleanupSSE,
   });
 
-  // The Group change resets the active tab. Wait for that Group's member list
-  // before opening a member, since IDs can repeat in different Groups.
+  // Wait for that Group's member list before locating a member, since IDs can
+  // repeat in different Groups.
   useEffect(() => {
     if (!pendingMember) return;
     const inTargetGroup = navigationGroupId === pendingMember.groupId;
@@ -491,9 +489,7 @@ export default function App({
       !selectedGroupActorStatusProvisional &&
       visibleRuntimeActors.some((actor) => actor.id === pendingMember.actorId)
     ) {
-      const ui = useUIStore.getState();
-      ui.setChatMobileSurface(pendingMember.groupId, "messages");
-      ui.setActiveTab(pendingMember.actorId);
+      useUIStore.getState().revealTerminal(pendingMember.groupId, pendingMember.actorId);
     }
   }, [
     navigationGroupId,
@@ -502,8 +498,28 @@ export default function App({
     selectedGroupActorsHydrating,
     visibleRuntimeActors,
   ]);
+  // A command brought from Chet's panel opens its Group's terminal once that Group is visible.
+  const openGroupTerminal = usePendingGroupTerminal(navigationGroupId, showLocalGroup);
 
-  const codexVoice = useCodexVoiceShell(!webReadOnly && canManageGroups && !connectEmbedded);
+  const voiceAllowed = !webReadOnly && canManageGroups && !connectEmbedded;
+  const codexVoice = useCodexVoiceShell(voiceAllowed, { openMessage: openMessageWindow });
+  // Chet takes no work after a failed start or while saved settings wait for a restart.
+  const chetAttention = useChetAttention(
+    codexVoice.controller,
+    Boolean(codexVoice.chet.status?.start_problem || codexVoice.chet.status?.restart_required),
+  );
+  const showChetAttention = voiceAllowed && chetAttention;
+  const voiceMenuKey = voiceAllowed ? (
+    <div className="shrink-0 border-r border-[var(--glass-border-subtle)] md:hidden">
+      <VoiceMenuKey controller={codexVoice.controller} onOpenPanel={codexVoice.openCallPanel} />
+    </div>
+  ) : null;
+  const voiceStatusBar =
+    voiceAllowed && codexVoice.controller.isEngaged ? (
+      <div className="shrink-0 md:hidden">
+        <VoiceStatusBar controller={codexVoice.controller} />
+      </div>
+    ) : null;
   // Whole-host figures are for a confirmed administrator of this private Web. Settings access
   // alone is not enough: a remote Web that still awaits its first administrator grants it.
   const hostStatusAllowed = webModeKnown && !webReadOnly && isWebAdmin === true && !connectEmbedded;
@@ -592,11 +608,20 @@ export default function App({
           connect={connectEmbedded ? undefined : connect}
           remoteWorkspace={
             remoteSelected ? (
-              <ConnectRemotePanel workbench={connect} onOpenSidebar={() => setSidebarOpen(true)} />
+              <ConnectRemotePanel
+                workbench={connect}
+                onOpenSidebar={() => setSidebarOpen(true)}
+                chetAttention={showChetAttention}
+                voiceMenuKey={voiceMenuKey}
+                voiceStatusBar={voiceStatusBar}
+              />
             ) : undefined
           }
-          canUseVoice={canManageGroups && !connectEmbedded}
-          onOpenVoiceSource={openMessageWindow}
+          canUseVoice={voiceAllowed}
+          chetAttention={showChetAttention}
+          voiceMenuKey={voiceMenuKey}
+          voiceStatusBar={voiceStatusBar}
+          onOpenGroupTerminal={openGroupTerminal}
           onOpenMessage={openMessageWindow}
           orderedGroups={orderedGroups}
           archivedGroupIds={archivedGroupIds}
@@ -608,7 +633,6 @@ export default function App({
           recipientActors={recipientActors}
           recipientActorsBusy={recipientActorsBusy}
           destGroupScopeLabel={destGroupScopeLabel}
-          activeTab={activeTab}
           busy={busy}
           isTransitioning={isTransitioning}
           sidebarOpen={sidebarOpen}
@@ -684,7 +708,6 @@ export default function App({
           accountLabel={connectEmbedded ? embeddedAccountLabel : connect.accountLabel}
           onOpenAccount={() => openSettingsTarget({ scope: "global", tab: "account" })}
           onOpenMobileMenu={() => openModal("mobileMenu")}
-          onTabChange={handleTabChange}
           appendComposerFiles={handleAppendComposerFiles}
           setMentionFilter={setMentionFilter}
           setMentionKind={setMentionKind}
@@ -718,6 +741,7 @@ export default function App({
           <Suspense fallback={null}>
             <AppModals
               codexVoice={codexVoice}
+              voiceHeaderKey={voiceAllowed}
               isDark={isDark}
               theme={theme}
               textScale={textScale}

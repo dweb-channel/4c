@@ -19,6 +19,8 @@ import { useGroupMenu, type GroupMenuActionItem } from "./useGroupMenu";
 import { GroupItemMenuTrigger } from "./GroupItemMenuTrigger";
 import { GroupPendingIndicator } from "../../features/pendingReplies/PendingIndicator";
 import { usePendingGroupLabel } from "../../features/pendingReplies/usePendingGroupLabel";
+import { useVoiceCallMarks } from "../../features/codexVoice/useVoiceCallTargetMarks";
+import { VoiceCallTargetBadge } from "../../features/codexVoice/voiceCallMark";
 
 interface SortableGroupItemProps {
   group: GroupMeta;
@@ -101,7 +103,14 @@ export function SortableGroupItem({
   const { t } = useTranslation("layout");
   const status = getGroupStatusFromSource(group);
   const groupTitle = group.title || gid;
-  const rowTitle = formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key]));
+  const inVoiceCall = useVoiceCallMarks(gid);
+  const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
+  const rowTitle = [
+    formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
+    inVoiceCallLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const setItemActivatorRef = useCallback(
     (node: HTMLElement | null) => {
       setActivatorNodeRef(node);
@@ -149,7 +158,7 @@ export function SortableGroupItem({
           onMouseEnter={onWarm}
           onFocus={onWarm}
           title={rowTitle}
-          aria-label={collapsedLabel}
+          aria-label={[collapsedLabel, inVoiceCallLabel].filter(Boolean).join(" · ")}
         >
           <span
             data-sidebar-group-name=""
@@ -162,6 +171,13 @@ export function SortableGroupItem({
           >
             {initial}
           </span>
+          {inVoiceCall && (
+            <VoiceCallTargetBadge
+              small
+              label={inVoiceCallLabel}
+              className="absolute bottom-0.5 right-0.5"
+            />
+          )}
           <GroupPendingIndicator groupId={gid} collapsed />
         </button>
         {menu.menu}
@@ -220,20 +236,23 @@ export function SortableGroupItem({
           onFocus={onWarm}
         >
           <div className="flex min-w-0 flex-1 flex-col items-start justify-center">
-            <span
-              data-sidebar-group-name=""
-              className={classNames(
-                // One weight for every row: a name that turned bold when chosen changed width,
-                // so the row's text shifted on every switch. The chosen row is told apart by
-                // its colour and its background.
-                groupSidebarNameClass,
-                isActive
-                  ? "text-[rgb(35,36,37)] dark:text-white"
-                  : "text-[var(--color-text-secondary)] group-hover/item:text-[var(--color-text-primary)]",
-              )}
-              title={rowTitle}
-            >
-              {groupTitle}
+            <span className="flex max-w-full min-w-0 items-center gap-1.5">
+              <span
+                data-sidebar-group-name=""
+                className={classNames(
+                  // One weight for every row: a name that turned bold when chosen changed width,
+                  // so the row's text shifted on every switch. The chosen row is told apart by
+                  // its colour and its background.
+                  groupSidebarNameClass,
+                  isActive
+                    ? "text-[rgb(35,36,37)] dark:text-white"
+                    : "text-[var(--color-text-secondary)] group-hover/item:text-[var(--color-text-primary)]",
+                )}
+                title={rowTitle}
+              >
+                {groupTitle}
+              </span>
+              {inVoiceCall && <VoiceCallTargetBadge label={inVoiceCallLabel} />}
             </span>
             {/* One bar per member, as before the status line replaced them. */}
             <GroupActorStatusBars groupId={gid} className="mt-0.5" />

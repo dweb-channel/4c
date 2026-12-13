@@ -25,7 +25,10 @@ pub(crate) fn prepare_local_exited(
         return BTreeMap::new();
     }
     let mut grouped = BTreeMap::<String, Vec<_>>::new();
-    for status in exited {
+    for status in exited
+        .into_iter()
+        .filter(|status| status.group_id != cccc_runtime::group_terminal::SCOPE)
+    {
         grouped
             .entry(status.group_id.clone())
             .or_default()
@@ -114,6 +117,9 @@ pub(crate) fn apply_maintenance(
         return;
     }
     let current = group == prepared.group && observed.is_current();
+    if current {
+        observed.with_scope(|| super::group_terminal::refresh_invitation(home, &group));
+    }
     actor_delivery::apply_drain(home, &group, observed, prepared.drain, current);
     run_tick(
         home,

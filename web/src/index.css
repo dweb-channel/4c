@@ -619,6 +619,23 @@ select {
     min-height: 36px;
     min-width: 36px;
   }
+
+  /* Framed chrome keys keep their 32px frame; an invisible pad keeps the touch area at
+     44px (framedTouchIconKey and framedTouchTextKey in components/ui/toolbarKey.ts). */
+  .touch-frame-key {
+    min-height: 32px;
+    min-width: 32px;
+  }
+
+  .touch-frame-text-key {
+    min-height: 32px;
+  }
+
+  /* The call card's name area gives way before its microphone and end keys do, so in the
+     narrowest sidebar the keys keep their full touch areas inside the card. */
+  .touch-shrink-key {
+    min-width: 0;
+  }
 }
 
 /* ============================================
