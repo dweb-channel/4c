@@ -74,13 +74,15 @@ export function buildReplyComposerState(
   }
   const authorIsActor =
     by && by !== "user" && actors.some((actor) => String(actor.id || "") === by);
-  // Keep a departed sender as an explicit, unavailable recipient. Falling
-  // back to the original audience could send a reply to someone else.
+  // A sender that is not a current member (an external tool, or an Actor that
+  // left) cannot receive the reply. Address the message's own audience instead:
+  // a notice sent to @foreman is answered to @foreman.
   const authorIsUnavailableActor =
     by && by !== "user" && by !== "system" && !by.startsWith("svc:") && !authorIsActor;
   const originalTo = Array.isArray(data?.to)
     ? data.to.map((token: string) => String(token || "").trim()).filter(Boolean)
     : [];
+  const originalAgents = originalTo.filter((token) => token !== "user");
   const remoteDstGroupId =
     typeof data?.dst_group_id === "string" ? String(data.dst_group_id || "").trim() : "";
   const remoteDstTo = remoteDstGroupId ? projectCrossGroupRecipients(data) : [];
@@ -95,13 +97,19 @@ export function buildReplyComposerState(
       ? originalTo
       : by === CHET_PRINCIPAL
         ? []
-        : authorIsActor || authorIsUnavailableActor
+        : authorIsActor
           ? [by]
-          : originalTo.length > 0
-            ? originalTo
-            : policy === "foreman"
-              ? ["@foreman"]
-              : [];
+          : authorIsUnavailableActor
+            ? originalAgents.length > 0
+              ? originalAgents
+              : policy === "foreman"
+                ? ["@foreman"]
+                : []
+            : originalTo.length > 0
+              ? originalTo
+              : policy === "foreman"
+                ? ["@foreman"]
+                : [];
   // Named Chet only where the message row names it; otherwise the bare principal shows.
   const replyBy = currentChet
     ? CHET_NAME
