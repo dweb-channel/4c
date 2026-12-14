@@ -1756,9 +1756,9 @@ async fn chet_pending_group_sources_reconcile_after_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chet_group_prompt_resolves_only_a_visible_reply_source() {
+async fn chet_group_prompt_resolves_a_reply_source_from_the_groups_history() {
     if isolated_child(
-        "codex_voice::acp_regression_tests::chet_group_prompt_resolves_only_a_visible_reply_source",
+        "codex_voice::acp_regression_tests::chet_group_prompt_resolves_a_reply_source_from_the_groups_history",
     ) {
         return;
     }
@@ -1892,11 +1892,12 @@ async fn chet_group_prompt_resolves_only_a_visible_reply_source() {
         .iter()
         .find(|body| body["event_id"] == hidden_reply.result["event"]["id"])
         .expect("hidden reply prompt");
-    assert_eq!(hidden["replied_message"]["status"], "unavailable");
-    assert!(
-        !hidden
-            .to_string()
-            .contains("A private message to someone else")
+    // Every member reads the Group's whole history, so a message the user sent
+    // only to another member is still the reply's source.
+    assert_eq!(hidden["replied_message"]["status"], "available");
+    assert_eq!(
+        hidden["replied_message"]["event"]["data"]["text"],
+        "A private message to someone else"
     );
     let _ = fixture.state.shutdown.send(());
     fixture.stop().await;

@@ -125,10 +125,9 @@ pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             generations.get(&actor_id).copied().unwrap_or(0)
         };
         let events = &events[generation..];
-        let visible = |event: &Event| {
-            event.kind == "chat.message"
-                && (event.by == actor_id || inbox::is_for_actor(&group, event, &actor_id))
-        };
+        // Every Group member reads the Group's whole chat history; Mail state
+        // and delivery stay per recipient.
+        let visible = |event: &Event| event.kind == "chat.message";
         // The anchor is the oldest visible message with that ID, as before. The
         // page walks back from it, or from the newest event, and stops one match
         // past the limit instead of first collecting every visible message.
@@ -197,7 +196,9 @@ fn history_event(
         } else {
             generations.get(actor_id).copied().unwrap_or(0)
         };
-        let readable = |event: &Event| super::event_prefix::readable_by(group, event, actor_id);
+        let readable = |event: &Event| {
+            event.kind == "chat.message" || super::event_prefix::readable_by(group, event, actor_id)
+        };
         match positions.get(event_id) {
             Some(index) => Ok(events
                 .get(*index)
@@ -462,7 +463,15 @@ mod tests {
             user["obligation_status"]["structured"]["delivery_reason_code"],
             "agent_not_running"
         );
-        assert!(read("outside", "outside", true).is_err());
+        // Every member reads the Group's history, but sees no other
+        // recipient's delivery status.
+        let outside = read("outside", "outside", true).expect("group history");
+        assert!(
+            outside["obligation_status"]
+                .as_object()
+                .expect("recipient map")
+                .is_empty()
+        );
         assert!(read("terminal", "structured", true).is_err());
         assert!(
             !read("terminal", "terminal", false)
@@ -498,8 +507,9 @@ mod tests {
         };
         let before_join = chat("user", "reader", "send", "update before joining");
         append("actor.add", "user", json!({"actor":{"id":"reader"}}));
+        // Every message after joining is visible, including ones the reader
+        // neither sent nor received.
         let mut visible = Vec::new();
-        let mut hidden = Vec::new();
         for index in 0..12 {
             let mode = ["send", "mail", "request_reply"][index % 3];
             visible.push(if index % 4 == 0 {
@@ -507,7 +517,7 @@ mod tests {
             } else {
                 chat("user", "reader", mode, &format!("update {index}"))
             });
-            hidden.push(chat("user", "other", mode, &format!("update {index}")));
+            visible.push(chat("user", "other", mode, &format!("update {index}")));
             append("runtime.delivery", "system", json!({}));
         }
         let read = |args: Value| {
@@ -580,15 +590,14 @@ mod tests {
             }
         }
 
-        // An anchor the reader cannot see, one from before it joined, a notice,
-        // or a short ID (which only the exact read resolves) is not found.
+        // An anchor from before the reader joined, a notice, or a short ID
+        // (which only the exact read resolves) is not found.
         let notice = append(
             "system.notify",
             "system",
             json!({"kind":"info","target_actor_id":"reader","text":"notice"}),
         );
         for anchor in [
-            hidden[3].id.as_str(),
             before_join.id.as_str(),
             notice.id.as_str(),
             &visible[2].id[..8],
@@ -600,19 +609,10 @@ mod tests {
 
         // A repeated ID anchors at its oldest copy the reader can see.
         ledger::append(&path, &visible[5]).expect("repeat a visible ID");
-        let mut shown = hidden[7].clone();
-        shown.data.insert("to".into(), json!(["reader"]));
-        ledger::append(&path, &shown).expect("repeat a hidden ID for the reader");
         let all_before = |anchor: &str| page(json!({"before_event_id":anchor,"limit":100})).0;
         assert_eq!(
             all_before(&visible[5].id),
             expected(&visible[..5], &|_: &Event| true, 100).0
-        );
-        let mut seen = visible.clone();
-        seen.push(visible[5].clone());
-        assert_eq!(
-            all_before(&hidden[7].id),
-            expected(&seen, &|_: &Event| true, 100).0
         );
     }
 

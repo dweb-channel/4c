@@ -384,7 +384,7 @@ MCP Tools (protocol + execution interface)
 ├── cccc_help: On-demand CCCC protocol reference
 ├── cccc_capability_use: Invoke hidden tools without mounting every pack
 ├── cccc_inbox_read: Consume the next Mail batch
-├── cccc_message_history: Inspect actor-visible chat history without consuming Mail
+├── cccc_message_history: Inspect the Group's chat history without consuming Mail
 └── cccc_message_send / cccc_message_reply: Send/reply
 
 Ledger (complete memory)

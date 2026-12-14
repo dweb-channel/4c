@@ -624,14 +624,22 @@ fn exact_message_history_is_visible_generation_scoped_and_non_consuming() {
             .expect("notice text")
             .contains("Complete system guidance")
     );
-    for event_id in [private.result["event"]["id"].clone(), json!("missing")] {
-        let denied = call_raw(
-            &home,
-            "message_history",
-            json!({"group_id":group_id,"actor_id":"peer1","by":"peer1","event_id":event_id}),
-        );
-        assert_eq!(denied.error.expect("not visible").code, "event_not_found");
-    }
+    // A Group member reads every message in the Group's history.
+    let other = call(
+        &home,
+        "message_history",
+        json!({"group_id":group_id,"actor_id":"peer1","by":"peer1","event_id":private.result["event"]["id"]}),
+    );
+    assert_eq!(
+        other.result["messages"][0]["data"]["text"],
+        "other Actor only"
+    );
+    let denied = call_raw(
+        &home,
+        "message_history",
+        json!({"group_id":group_id,"actor_id":"peer1","by":"peer1","event_id":"missing"}),
+    );
+    assert_eq!(denied.error.expect("not visible").code, "event_not_found");
     let conflict = call_raw(
         &home,
         "message_history",
@@ -704,21 +712,19 @@ fn short_event_ids_resolve_only_among_events_the_caller_can_read() {
 
     let unique = read(&first[..9]);
     assert_eq!(unique.result["messages"][0]["id"], first.as_str());
-    // An event the caller cannot read neither matches nor makes a prefix ambiguous.
+    // History reads every Group message, so another Actor's message matches too.
     assert_eq!(
-        read("fedcba98").result["messages"][0]["id"],
-        visible.as_str()
+        read("abcdef02").result["messages"][0]["id"],
+        hidden.as_str()
     );
+    let shared = read("fedcba98").error.expect("two Group matches");
+    assert_eq!(shared.code, "event_id_ambiguous");
+    assert!(shared.message.contains(&shadowed) && shared.message.contains(&visible));
     let ambiguous = read("abcdef01").error.expect("two readable matches");
     assert_eq!(ambiguous.code, "event_id_ambiguous");
     assert!(ambiguous.message.contains(&first) && ambiguous.message.contains(&second));
     assert!(!ambiguous.message.contains(&hidden));
-    for denied in [
-        "abcdef02",
-        "abcdef0",
-        "ABCDEF01A",
-        format!("{first}0").as_str(),
-    ] {
+    for denied in ["abcdef0", "ABCDEF01A", format!("{first}0").as_str()] {
         assert_eq!(
             read(denied).error.expect("not resolvable").code,
             "event_not_found",

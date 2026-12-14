@@ -8370,7 +8370,7 @@ the former all-message read model cannot suppress Mail.
 
 #### `message_history`
 
-Return an actor-visible, non-consuming history of `chat.message` events. This is
+Return a non-consuming history of the Group's `chat.message` events. This is
 the explicit path for inspecting past Send or Send + Reply traffic; it does not
 change the Mail cursor.
 
@@ -8401,14 +8401,14 @@ Result:
 }
 ```
 
-Results are newest-first, limited to the actor's current generation, and MUST
-contain only messages sent by or addressed to that actor. An agent caller MUST
-name itself in `actor_id`: the Foreman's access to a member's Mail does not extend
-to history, so this operation does not show one agent what another sent only to
-the user. It is a boundary of this operation, not of the machine: agents running
-as one OS user can reach the ledger file, and a terminal transcript may show what
-a runtime rendered. The operation is read-only and MUST NOT append `mail.read` or
-mutate any delivery state.
+Results are newest-first and limited to the actor's current generation. They
+contain every `chat.message` in the Group from that generation, whoever sent or
+received it: each member can read the Group's whole chat history. An agent
+caller MUST name itself in `actor_id`; the Foreman's access to a member's Mail
+does not extend to reading on its behalf. Reading history grants nothing else:
+Mail read state, delivery, prompting and the recipient-only fields of
+`obligation_status` stay per recipient. The operation is read-only and MUST NOT
+append `mail.read` or mutate any delivery state.
 
 With `event_id`, return exactly that visible `chat.message` or targeted
 `system.notify` from the Actor's current generation, with complete rendered
@@ -8420,8 +8420,9 @@ marker. Lists, searches and unsuccessful reads do not satisfy it. This in-memory
 frequency record changes no delivery evidence, claim, acknowledgement or Mail
 cursor. A lost response can consume this recovery opportunity; existing periodic
 and compaction recovery still apply.
-Use the same visibility rules as delivery; unknown, invisible and prior-generation
-IDs all return `event_not_found`. An `event_id` of 8 to 31 lowercase hexadecimal
+Any `chat.message` in the Actor's current generation is visible, as in a list;
+a `system.notify` is visible only to its target. Unknown, invisible and
+prior-generation IDs all return `event_not_found`. An `event_id` of 8 to 31 lowercase hexadecimal
 characters that matches no event exactly is a short ID, such as the
 `(reply:<id>)` hint: it resolves to the one event the Actor can read in its
 current generation whose ID starts with it. When several such events match, the
@@ -8433,7 +8434,8 @@ do not acknowledge execution, create a delivery or replay a handoff.
 An exact visible chat read with `with_obligation_status: true` includes
 `obligation_status` as defined by `ledger_statuses`. For an Agent reading a
 message it received, only that Agent's entry is exposed. For its own outgoing
-message, it can see its recipients' entries. Agent results omit
+message, it can see its recipients' entries. For any other message, the map is
+empty. Agent results omit
 `delivery_reason` and `delivery_reason_code`. A visibility failure returns the
 same `event_not_found` as an exact history read without status.
 
