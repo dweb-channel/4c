@@ -5,6 +5,8 @@ mod command_output;
 mod command_session;
 mod diagnostic;
 pub use diagnostic::{DiagnosticLog, diagnostic, log_diagnostics_to};
+mod antigravity_models;
+mod codex_models;
 #[cfg(target_os = "macos")]
 pub mod darwin_process;
 pub mod deepseek_acp;
@@ -16,6 +18,8 @@ mod manager;
 mod native_codex;
 pub mod process_children;
 pub mod process_recovery;
+pub use antigravity_models::list_antigravity_models;
+pub use codex_models::{CodexModel, CodexModelListing, CodexReasoningEffort, list_codex_models};
 pub use native_codex::{
     NativeCodexReadiness, NativeCodexSessionInfo, NativeCodexSteerOutcome, native_codex_readiness,
     native_codex_receive_state, native_codex_session_info, native_codex_try_steer,

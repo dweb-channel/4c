@@ -1,4 +1,6 @@
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import { RuntimeModelPicker } from "./RuntimeModelPicker";
+import { isModelRuntime } from "./runtimeModelCommand";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { RuntimeCategoryPicker } from "../../features/runtimeSwitch/RuntimeCategoryPicker";
@@ -935,6 +937,18 @@ function CreateActorConfigModal({
                               ariaLabel={t("runtime")}
                             />
                             <OpenCodeManagedModelHint runtime={runtime} />
+                            {isModelRuntime(runtime) &&
+                            (runtime === "antigravity" || runtimeMode !== "acp") ? (
+                              <RuntimeModelPicker
+                                runtime={runtime}
+                                command={useDefaultCommand ? defaultCommand : command}
+                                disabled={busy === "actor-add"}
+                                onCommandChange={(next) => {
+                                  onChangeUseDefaultCommand(false);
+                                  onChangeCommand(next);
+                                }}
+                              />
+                            ) : null}
                             {supportsAcpMode(runtime) && !isRetiredRuntime(runtime) && (
                               <AcpRuntimeMode
                                 runtime={runtime}
@@ -2593,6 +2607,15 @@ function EditActorConfigModal({
                               ariaLabel={t("runtime")}
                             />
                             <OpenCodeManagedModelHint runtime={runtime} />
+                            {isModelRuntime(runtime) &&
+                            (runtime === "antigravity" || runtimeMode !== "acp") ? (
+                              <RuntimeModelPicker
+                                runtime={runtime}
+                                command={command}
+                                disabled={busy === "actor-update"}
+                                onCommandChange={onChangeCommand}
+                              />
+                            ) : null}
                             {supportsAcpMode(runtime) && !isRetiredRuntime(runtime) && (
                               <AcpRuntimeMode
                                 runtime={runtime}

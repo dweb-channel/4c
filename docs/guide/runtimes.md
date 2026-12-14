@@ -269,6 +269,27 @@ creates a new one. Chet uses this same Codex host/remote-TUI substrate,
 with a global user MCP identity and its own warm lifecycle instead of agent
 identity and Group lifecycle.
 
+The agent editor offers **Model** and **Reasoning effort** for a Codex or
+Claude Code agent, and **Model** for an Antigravity agent. The same picker opens
+from the model key after **Edit** in the agent's toolbar; there, saving restarts
+a running agent so it uses the new model. An agent linked to a Runtime Profile
+takes its model from the Profile, so its toolbar has no model key.
+
+- **Codex:** when either menu first opens, the Web asks the installed Codex CLI
+  for its models through a short-lived `codex app-server` (`model/list`). The
+  choice is written as `-m <model>` and `-c model_reasoning_effort=<effort>`.
+- **Antigravity:** the Web runs `agy models`. Each model ID already includes its
+  reasoning level, so only `--model <model>` is written, in TUI and ACP mode.
+- **Claude Code:** the picker offers the `fable`, `opus`, `sonnet` and `haiku`
+  aliases, which always point to the newest model of each family, and the
+  `low` to `max` efforts. It writes `--model <alias>` and `--effort <effort>`.
+
+A newly released Codex or Antigravity model appears without a CCCC update. A
+complete listing is kept for 15 minutes; **Refresh** reads it again. Choosing
+the default removes the argument. A model already in the command stays
+selectable even when the CLI no longer lists it. Only administrators can read
+the listings.
+
 A new Codex thread is made durable through native metadata operations before
 the TUI attaches; an ID or planned rollout path alone is not a resumable history.
 Starting or restarting an idle agent does not submit a bootstrap prompt or run

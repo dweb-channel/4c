@@ -53,6 +53,8 @@ import {
   PlusIcon,
 } from "./Icons";
 import { ActorPaneSizeButton, ActorQuickControls } from "./agentTerminal/ActorQuickControls";
+import { ActorModelSwitch } from "./agentTerminal/ActorModelSwitch";
+import { canSwitchActorModel } from "./modals/runtimeModelCommand";
 import { SessionReplacedMark } from "./agentTerminal/SessionReplacedMark";
 import { ScrollFade } from "./ScrollFade";
 import { Button } from "./ui/button";
@@ -1413,6 +1415,17 @@ export function AgentTab({
               </Button>
             </>
           )}
+          {!accessOnly && !retired && canSwitchActorModel(actor) ? (
+            <ActorModelSwitch
+              actor={actor}
+              groupId={groupId}
+              running={lifecycleActive}
+              disabled={isBusy}
+              compactLabel={isSmallScreen}
+              onRestart={onRelaunch}
+              onSaved={onStatusChange}
+            />
+          ) : null}
           <button
             onClick={onInbox}
             data-lcd-key
