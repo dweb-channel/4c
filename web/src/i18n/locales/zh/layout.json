@@ -184,6 +184,8 @@
     "checkingAddress": "正在检查地址…",
     "addressAutoOpen": "地址出现在目录后，此页面会自动连接。",
     "addressStillMissing": "目录中仍没有地址，此页面会继续检查。",
+    "removeDeviceHint": "不再使用这个实例？可以在账户官网的设备列表中移除它。",
+    "openAccountDevices": "前往账户官网设备列表",
     "adminView": "管理员视图",
     "signIn": "登录后查看工作组",
     "thisInstance": "当前实例",

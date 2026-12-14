@@ -381,6 +381,7 @@ export function ConnectRemotePanel({
             <ConnectAddressNotice
               key={instanceId}
               name={label}
+              accountOrigin={workbench.accountOrigin}
               failed={workbench.failed}
               onCheck={workbench.refreshDirectory}
             />

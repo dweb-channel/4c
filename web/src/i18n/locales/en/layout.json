@@ -184,6 +184,8 @@
     "checkingAddress": "Checking for an address…",
     "addressAutoOpen": "This page will connect automatically when the address appears.",
     "addressStillMissing": "No address yet. This page will keep checking.",
+    "removeDeviceHint": "No longer using this instance? Remove it from the device list on the account website.",
+    "openAccountDevices": "Open account devices",
     "adminView": "Administrator view",
     "signIn": "Sign in to view groups",
     "thisInstance": "This instance",

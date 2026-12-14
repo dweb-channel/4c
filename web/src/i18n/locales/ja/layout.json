@@ -184,6 +184,8 @@
     "checkingAddress": "アドレスを確認中…",
     "addressAutoOpen": "アドレスが一覧に反映されると、このページが自動的に接続します。",
     "addressStillMissing": "アドレスはまだ一覧にありません。引き続き自動で確認します。",
+    "removeDeviceHint": "このインスタンスを使わなくなった場合は、アカウントサイトのデバイス一覧から削除できます。",
+    "openAccountDevices": "アカウントサイトのデバイス一覧を開く",
     "adminView": "管理者ビュー",
     "signIn": "ログインしてグループを表示",
     "thisInstance": "このインスタンス",

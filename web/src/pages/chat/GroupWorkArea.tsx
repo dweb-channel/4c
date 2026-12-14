@@ -562,17 +562,24 @@ export function GroupWorkArea({
         ? createPortal(
             <>
               <div
-                className="hidden shrink-0 items-center rounded-lg bg-[var(--glass-tab-bg)] p-0.5 @min-[600px]/group-work-header:inline-flex"
+                className="relative hidden shrink-0 grid-cols-[1fr_1fr] items-center rounded-lg bg-[var(--glass-tab-bg)] p-0.5 @min-[600px]/group-work-header:inline-grid"
                 role="group"
                 aria-label={t("workView.label")}
                 data-group-view-switch
               >
+                {/* One lit key slides between the views instead of jumping. */}
+                <span
+                  aria-hidden="true"
+                  data-group-view-indicator={shownView}
+                  className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--glass-tab-bg-active)] ring-1 ring-inset ring-[var(--glass-tab-border-active)] transition-transform duration-200 ease-out motion-reduce:transition-none"
+                  style={{ transform: shownView === "terminals" ? "translateX(100%)" : undefined }}
+                />
                 {(["messages", "terminals"] as const).map((view) => (
                   <button
                     key={view}
                     type="button"
                     aria-pressed={shownView === view}
-                    className={`${buttonClass} text-sm ${shownView === view ? "bg-[var(--glass-tab-bg-active)] ring-1 ring-inset ring-[var(--glass-tab-border-active)] font-semibold text-[var(--color-text-primary)]" : "text-[var(--color-text-tertiary)]"}`}
+                    className={`${buttonClass} relative text-sm transition-colors duration-200 hover:bg-transparent ${shownView === view ? "font-semibold text-[var(--color-text-primary)]" : "text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]"}`}
                     // The lit view stays as it is.
                     onClick={() => {
                       if (view !== shownView) setView(groupId, view);
@@ -607,7 +614,11 @@ export function GroupWorkArea({
       {sidePanelControlsHost ? createPortal(sidePanelControls, sidePanelControlsHost) : null}
       <div
         key={groupId}
-        className={tiled ? "hidden" : "relative flex min-h-0 flex-1 flex-col"}
+        className={
+          tiled
+            ? "hidden"
+            : "relative flex min-h-0 flex-1 flex-col animate-[fade-in_180ms_ease-out]"
+        }
         inert={tiled ? true : undefined}
         aria-hidden={tiled ? true : undefined}
         data-group-message-view
@@ -615,7 +626,9 @@ export function GroupWorkArea({
         {children}
       </div>
       <div
-        className={tiled ? "grid min-h-0 min-w-0 flex-1" : "contents"}
+        className={
+          tiled ? "grid min-h-0 min-w-0 flex-1 animate-[fade-in_180ms_ease-out]" : "contents"
+        }
         style={
           tiled
             ? {
