@@ -11376,7 +11376,7 @@ Takes `{by, node_id: string}` and returns `{revoked: true}`. Fence the grant dur
 
 #### `session_node_relay_set`
 
-Takes `{by, enabled: boolean}` and returns `{relay}`. Save a separate switch, off by default. Enabling requires an eligible Remote Access origin and cannot start Remote Access or a stopped gateway. Disabling stops relay advertisement and forwarding, closes relay paths, and invalidates outstanding relay bootstrap permissions. Direct paths and the application enrollment authority of unexpired tickets are preserved.
+Takes `{by, enabled: boolean}` and returns `{relay}`. Save a separate switch, on by default: a Home that never chose keeps the relay on, so it becomes effective whenever a live gateway and an eligible Remote Access origin exist, and iroh then prefers a direct path whenever one works. Only an explicit choice is saved; the earlier `relay_enabled` state field is not read, because it recorded `false` for Homes that never touched the switch. Enabling explicitly requires an eligible Remote Access origin and cannot start Remote Access or a stopped gateway. Disabling stops relay advertisement and forwarding, closes relay paths, and invalidates outstanding relay bootstrap permissions. Direct paths and the application enrollment authority of unexpired tickets are preserved.
 
 #### `session_node_source_list`
 
