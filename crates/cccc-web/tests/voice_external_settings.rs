@@ -162,3 +162,52 @@ async fn provider_settings_reject_arbitrary_endpoints_and_invalid_secrets() {
         "invalid configuration must not be persisted"
     );
 }
+
+#[tokio::test]
+async fn bailian_offers_the_dated_fun_asr_snapshot_and_only_fun_asr_in_singapore() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+    home.initialize().expect("initialize");
+    let app = auth_support::authenticated_app(home.clone());
+    let path = "/api/v1/voice/asr/providers/bailian";
+    let (status, _) = request(
+        &app,
+        "PUT",
+        path,
+        json!({"api_key":"secret-test-bailian","model":"fun-asr-realtime-2026-02-28"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // Singapore serves only fun-asr-realtime, so the snapshot and Paraformer are refused there.
+    for model in ["fun-asr-realtime-2026-02-28", "paraformer-realtime-v2"] {
+        let (status, response) = request(
+            &app,
+            "PUT",
+            path,
+            json!({"region":"singapore","model":model}),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model}: {response}");
+    }
+    let (status, _) = request(
+        &app,
+        "PUT",
+        path,
+        json!({"region":"singapore","model":"fun-asr-realtime"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // A telephone model takes 8 kHz audio, which recordings never are.
+    let (status, _) = request(
+        &app,
+        "PUT",
+        path,
+        json!({"region":"beijing","model":"paraformer-realtime-8k-v2"}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

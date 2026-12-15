@@ -68,7 +68,7 @@ document-processing sections. In Chet's own panel, select Chet's name to edit it
 or the switch in the header to change Unattended mode. Chet and the Secretary
 have the same direct/Profile choices. Their credentials, contexts and results
 stay separate.
-The shared **Audio devices** section above the two tabs owns microphone and speaker
+The shared **Audio devices** tab, beside **Realtime** and **Secretary**, owns microphone and speaker
 choices for both workflows and all Groups in the current browser. The Secretary's
 **Adjust devices** shortcut and either workspace's settings open that same editor. Device
 changes apply to the next recording or call, leaving active audio unchanged.
@@ -410,9 +410,11 @@ be managed by administrators. Existing recordings retain the provider/model
 selected at start; changes apply to subsequent recordings.
 
 - **Alibaba Cloud Bailian**: API Key, Beijing or Singapore region, optional
-  Workspace ID, and either `fun-asr-realtime` (default) or
-  `paraformer-realtime-v2`. A Workspace ID selects the region's dedicated
-  `maas.aliyuncs.com` endpoint; leaving it empty uses the supported DashScope
+  Workspace ID, and a model: `fun-asr-realtime` (default), the dated snapshot
+  `fun-asr-realtime-2026-02-28`, or `paraformer-realtime-v2`. Singapore offers
+  only `fun-asr-realtime`, so choosing it switches the model to that one; the
+  8 kHz telephone models are not offered, as recordings are 16 kHz. A Workspace
+  ID selects the region's dedicated `maas.aliyuncs.com` endpoint; leaving it empty uses the supported DashScope
   endpoint for that region. API keys must match the selected region/workspace.
 - **Volcengine Doubao**: the optimized bidirectional `bigmodel_async` endpoint.
   New-console accounts use **API Key**; legacy accounts use **App ID + Access
