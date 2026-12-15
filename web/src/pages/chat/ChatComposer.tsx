@@ -1266,7 +1266,11 @@ export function ChatComposer({
                     border: "none",
                     outline: "none",
                     boxShadow: "none",
-                    ...(compact ? { padding: "6px" } : {}),
+                    // A textarea draws its text from the top: the compact row centres its one
+                    // line in the 44px beside the keys, whatever the text size.
+                    ...(compact
+                      ? { padding: `${Math.max(0, (44 - composerLineHeight) / 2)}px 6px` }
+                      : {}),
                   }}
                   placeholder={composerPlaceholder}
                   rows={1}
