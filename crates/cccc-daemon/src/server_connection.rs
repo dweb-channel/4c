@@ -67,6 +67,23 @@ where
                 continue;
             }
         };
+        if *shutdown.borrow()
+            && !matches!(
+                request.op.as_str(),
+                "chet_history_voice_delegation"
+                    | "chet_history_receipt"
+                    | "chet_history_result"
+                    | "chet_history_not_started"
+                    | "chet_group_wait_expired"
+            )
+        {
+            write_response(
+                stream.get_mut(),
+                &DaemonResponse::failure("daemon_stopping", "daemon shutdown is in progress"),
+            )
+            .await?;
+            break;
+        }
         if request.op == "events_stream" {
             return crate::server_events_stream::handle(
                 stream,

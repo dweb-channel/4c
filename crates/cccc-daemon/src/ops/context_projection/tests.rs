@@ -14,7 +14,7 @@ fn resolved_dependencies_use_the_full_document_before_paging() {
     };
     let before = doc.clone();
     for detail in ["summary", "full"] {
-        let result = project(doc.clone(), "v1".into(), detail);
+        let result = project(doc.clone(), "v1".into(), detail, &Map::new());
         let task = &result["coordination"]["tasks"][1];
         assert_eq!(task["blocked_by"], json!(["T001"]));
         assert_eq!(task["open_blocked_by"], json!([]));

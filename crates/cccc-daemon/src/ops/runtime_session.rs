@@ -23,8 +23,7 @@ pub use claude::{
     retry_failed_resume as retry_failed_claude_resume,
 };
 pub use grok::{
-    GrokWorkspaceKey, grok_provider_cwd, prepare_managed as prepare_grok_managed_session,
-    record_managed as record_grok_managed_session, terminal_resume as grok_terminal_resume,
+    GrokLaunch, GrokWorkspaceKey, grok_provider_cwd, record_managed as record_grok_managed_session,
     terminal_selects_session as grok_terminal_selects_session,
 };
 pub use opencode::{
@@ -225,6 +224,25 @@ pub(crate) fn replaced_since(
 
 pub fn actor_fields(home: &HomeLayout, group_id: &str, actor_id: &str) -> Map<String, Value> {
     let acp = selected_acp(home, group_id, actor_id).ok().flatten();
+    receipt_fields(home, group_id, actor_id, acp)
+}
+
+/// The listing already loaded the group. Resolve the profile and receipt for that row.
+pub(super) fn listed_actor_fields(
+    home: &HomeLayout,
+    group_id: &str,
+    actor: &cccc_contracts::Actor,
+) -> Map<String, Value> {
+    let acp = acp_for_actor(home, actor).ok().flatten();
+    receipt_fields(home, group_id, &actor.id, acp)
+}
+
+fn receipt_fields(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    acp: Option<cccc_contracts::ActorRuntime>,
+) -> Map<String, Value> {
     let path = surface_path(home, group_id, actor_id, acp);
     let receipt = path
         .as_ref()
@@ -280,6 +298,13 @@ fn selected_acp(
     let Some(actor) = group.actors.iter().find(|item| item.id == actor) else {
         return Ok(None);
     };
+    acp_for_actor(home, actor)
+}
+
+fn acp_for_actor(
+    home: &HomeLayout,
+    actor: &cccc_contracts::Actor,
+) -> std::io::Result<Option<cccc_contracts::ActorRuntime>> {
     let effective = super::actor_profile_runtime::resolve(home, actor)
         .map_err(|error| std::io::Error::other(error.message))?;
     // Hermes's default terminal and ACP both use its ACP receipt.
@@ -429,10 +454,21 @@ fn workspace_path(path: &Path) -> String {
 }
 
 fn resume_enabled() -> bool {
-    std::env::var("CCCC_RUNTIME_RESUME")
-        .ok()
-        .map(|value| !NO_RESUME_VALUES.contains(&value.trim().to_ascii_lowercase().as_str()))
-        .unwrap_or(true)
+    resume_setting(std::env::var("CCCC_RUNTIME_RESUME").ok().as_deref())
+}
+
+fn resume_setting(value: Option<&str>) -> bool {
+    value
+        .is_none_or(|value| !NO_RESUME_VALUES.contains(&value.trim().to_ascii_lowercase().as_str()))
+}
+
+/// A retained owner starts with a clean environment. The controller's launch
+/// snapshot, not the provider profile, owns the global resume setting.
+pub(super) fn actor_resume_enabled(group: &str, actor: &str) -> bool {
+    match crate::session_owner::launch_environment(group, actor) {
+        Some(host) => resume_setting(host.get("CCCC_RUNTIME_RESUME").map(String::as_str)),
+        None => resume_enabled(),
+    }
 }
 
 fn string(document: &Map<String, Value>, key: &str) -> String {

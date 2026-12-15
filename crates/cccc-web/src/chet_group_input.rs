@@ -49,10 +49,55 @@ struct Work {
     /// Chet notes on it whether its message's wait ran out while a private
     /// input held the inbox, even before this worker reaches it.
     wait: Arc<GroupWaitDeadline>,
-    /// The sweep that queued it. Once an input of its Group is left
-    /// undispatched, later inputs of that Group from the same sweep wait for
-    /// the next one, which queues them all again in ledger order.
+    /// A Group keeps its pass while any of its work is still in the dispatcher.
     pass: u64,
+}
+
+#[derive(Default)]
+struct DispatchOrder {
+    sweep: u64,
+    /// An absent Group can start in this sweep. None pauses admission until
+    /// its old work drains and the ledger supplies its pending inputs again.
+    groups: HashMap<String, Option<u64>>,
+}
+
+impl DispatchOrder {
+    fn begin_sweep(&mut self, known: &HashMap<SourceKey, KnownInput>, events: &[Event]) {
+        self.sweep += 1;
+        let mut busy = HashSet::new();
+        let mut pending = HashSet::new();
+        for ((group, _, id), input) in known {
+            if input.queued {
+                busy.insert(group);
+            } else if !input.attempted {
+                pending.insert((group, id));
+            }
+        }
+        // A successful sweep can still have skipped an unreadable Group.
+        // A partial retry must not let a later feed event pass the gap.
+        self.groups.retain(|group, _| busy.contains(group));
+        if !pending.is_empty() {
+            for event in events {
+                if !busy.contains(&event.group_id) {
+                    pending.remove(&(&event.group_id, &event.id));
+                }
+            }
+        }
+        for (group, _) in pending {
+            self.pause(group);
+        }
+    }
+
+    fn pause(&mut self, group: &str) {
+        self.groups.insert(group.to_owned(), None);
+    }
+
+    fn pass(&mut self, group: &str) -> Option<u64> {
+        *self
+            .groups
+            .entry(group.to_owned())
+            .or_insert(Some(self.sweep))
+    }
 }
 
 /// How often the worker reads what each Group committed since the last sweep.
@@ -95,8 +140,7 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
         // reaches the worker, which then takes no queued input.
         let mut dispatch_shutdown = state.shutdown.subscribe();
         tokio::spawn(async move {
-            // Per Group, the latest sweep whose input was left undispatched. A later
-            // message of that Group must not reach Chet before an earlier one.
+            // A failed dispatch also holds back work already queued behind it.
             let mut held = HashMap::<String, u64>::new();
             loop {
                 let work = tokio::select! {
@@ -128,8 +172,7 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
             }
         });
         let mut rescan = true;
-        // Numbers the sweeps; work found between two sweeps belongs to the earlier.
-        let mut pass = 0u64;
+        let mut order = DispatchOrder::default();
         // Each Group's position in its ledger, so a sweep reads only what was
         // committed since the last one. The feed only shortens the wait: a
         // Group it has not discovered is still read here.
@@ -143,7 +186,6 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if rescan {
-                pass += 1;
                 // A registered source can disappear while Web is offline or
                 // its Runtime is unavailable. It then cannot appear in the
                 // current Group sweep, so reconcile pending history first.
@@ -162,29 +204,45 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
                     (taken, period, events)
                 })
                 .await;
-                match swept {
+                let events = match swept {
                     Ok((kept, period, Ok(events))) => {
                         cursors = kept;
                         copy_period = period;
-                        for event in events {
-                            if shutdown.try_recv().is_ok() {
-                                return;
-                            }
-                            let group_id = event.group_id.clone();
-                            if let Err(error) =
-                                register_event(&state, &mut known, event, &work_tx, pass).await
-                            {
-                                tracing::warn!(%error, "Chet Group input remains pending");
-                                reread.insert(group_id);
-                            }
-                        }
+                        events
                     }
                     Ok((kept, _, Err(_))) => {
                         cursors = kept;
                         tracing::warn!("Chet Group source sweep failed; will retry");
+                        Vec::new()
                     }
                     // The cursors went with the task, so the next sweep reads every Group whole.
-                    Err(_) => tracing::warn!("Chet Group source sweep failed; will retry"),
+                    Err(_) => {
+                        tracing::warn!("Chet Group source sweep failed; will retry");
+                        Vec::new()
+                    }
+                };
+                // Even a failed first sweep must hold feed messages behind
+                // inputs recovered from Chet history.
+                order.begin_sweep(&known, &events);
+                for event in events {
+                    if shutdown.try_recv().is_ok() {
+                        return;
+                    }
+                    let group_id = event.group_id.clone();
+                    let event_id = event.id.clone();
+                    if let Err(error) =
+                        register_event(&state, &mut known, event, &work_tx, &mut order).await
+                    {
+                        tracing::warn!(%error, "Chet Group input remains pending");
+                        // A failed revalidation leaves a gap. A historical
+                        // message that never qualified must not block the Group.
+                        if known.iter().any(|((group, _, id), input)| {
+                            group == &group_id && id == &event_id && !input.attempted
+                        }) {
+                            order.pause(&group_id);
+                        }
+                        reread.insert(group_id);
+                    }
                 }
                 rescan = false;
             }
@@ -197,6 +255,8 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
                         entry.attempted |= attempted;
                         if entry.attempted {
                             entry.wait = None;
+                        } else {
+                            order.pause(&key.0);
                         }
                     },
                     None => { tracing::error!("Chet Group dispatcher stopped"); return; }
@@ -206,7 +266,7 @@ pub(crate) fn spawn_with_interval(state: AppState, every: Duration) {
                         // No reread here: the next sweep reads this message if
                         // its cursor has not yet, and otherwise the sweep already
                         // tried it and scheduled any retry.
-                        if let Err(error) = register_event(&state, &mut known, event, &work_tx, pass).await {
+                        if let Err(error) = register_event(&state, &mut known, event, &work_tx, &mut order).await {
                             tracing::warn!(%error, "Chet Group input remains pending");
                         }
                     }
@@ -695,7 +755,7 @@ async fn register_event(
     known: &mut HashMap<SourceKey, KnownInput>,
     event: Event,
     work: &mpsc::Sender<Work>,
-    pass: u64,
+    order: &mut DispatchOrder,
 ) -> Result<()> {
     if !may_be_input(&event) {
         return Ok(());
@@ -761,6 +821,10 @@ async fn register_event(
         entry.wait = Some(Arc::clone(&wait));
         wait
     };
+    // Always register and observe the original deadline, even while paused.
+    let Some(pass) = order.pass(&input.group_id) else {
+        return Ok(());
+    };
     match work.try_send(Work {
         key,
         id,
@@ -770,7 +834,7 @@ async fn register_event(
         pass,
     }) {
         Ok(()) => entry.queued = true,
-        Err(mpsc::error::TrySendError::Full(_)) => {} // The next ledger sweep retries it.
+        Err(mpsc::error::TrySendError::Full(_)) => order.pause(&entry.input.group_id),
         Err(mpsc::error::TrySendError::Closed(_)) => bail!("Chet Group dispatcher is unavailable"),
     }
     Ok(())
@@ -848,13 +912,11 @@ async fn dispatch(
             loop {
                 // An expired input is never sent; the Runtime holds it until
                 // the expiry is recorded, and the next one starts after that.
-                if owner.group_wait_expired(&correlation).await {
+                if !owner.is_managed() && owner.group_wait_expired(&correlation).await {
                     settle_wait_expiry(state, &owner, &correlation, id, &input).await;
                     break;
                 }
-                if owner.try_in_flight().is_some_and(|(queued, working)| {
-                    !queued.contains(&correlation) && !working.contains(&correlation)
-                }) {
+                if !owner.in_flight(&correlation).await {
                     break;
                 }
                 tokio::select! {
@@ -1117,8 +1179,9 @@ mod tests {
         ledger::append(&path, &removed).expect("commit removal");
 
         let (work_tx, mut work_rx) = mpsc::channel(1);
+        let mut order = DispatchOrder::default();
         assert!(
-            register_event(&state, &mut known, event.clone(), &work_tx, 1)
+            register_event(&state, &mut known, event.clone(), &work_tx, &mut order)
                 .await
                 .is_err(),
             "an input not yet known to be attempted must still validate its sender"
@@ -1130,7 +1193,7 @@ mod tests {
                 .expect("known input")
                 .attempted
         );
-        register_event(&state, &mut known, event.clone(), &work_tx, 1)
+        register_event(&state, &mut known, event.clone(), &work_tx, &mut order)
             .await
             .expect("completed input is not revalidated after its sender was removed");
         assert!(matches!(
@@ -1141,7 +1204,7 @@ mod tests {
         // the old generation's known input must not make it disappear.
         group.generation = Uuid::new_v4().simple().to_string();
         groups.save(&group).expect("new Group generation");
-        let changed = register_event(&state, &mut known, event, &work_tx, 1)
+        let changed = register_event(&state, &mut known, event, &work_tx, &mut order)
             .await
             .expect_err("new Group generation must be inspected");
         assert!(

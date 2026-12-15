@@ -2340,7 +2340,7 @@
   },
   {
     "name": "cccc_task",
-    "description": "Shared task board the user and teammates see; it survives restarts and context resets: action=list|create|update|move|restore|delete|claim|release. Use it for user requests and commitments that need multiple steps, coordination or follow-up; keep one task per coherent piece of work, with routine steps in its checklist. Link a task to the backlog entry it works on with source; the entry stays in the file. Lifecycle transitions are canonical via move; update with status auto-applies the matching lifecycle move. Before starting a planned or active task another teammate might also pick up, action=claim takes the execution claim: while you hold it another actor\u2019s claim fails naming you. A claim has no built-in expiry; it lasts until you action=release it, the task moves to done or archived, it is reassigned away from you, you leave the group, or the foreman/user force-releases it. Summary rows show claimed_by and claimed_at. list returns planned and active tasks as one summary row each, with counts per status; pass task_id to read one task in full, with its subtasks as summary rows that you read by their own task_id. On update, notes and checklist each replace the whole field: start from the complete value you read or last successfully wrote, send the edited whole with that rev as if_task_rev, and read again after task_conflict.",
+    "description": "Shared task board the user and teammates see; it survives restarts and context resets: action=list|create|update|move|restore|delete|claim|release. Use it for user requests and commitments that need multiple steps, coordination or follow-up; keep one task per coherent piece of work, with routine steps in its checklist. Link a task to the backlog entry it works on with source; the entry stays in the file. Lifecycle transitions are canonical via move; update with status auto-applies the matching lifecycle move. Before starting a planned or active task another teammate might also pick up, action=claim takes the execution claim: while you hold it another actor\u2019s claim fails naming you. A claim has no built-in expiry; it lasts until you action=release it, the task moves to done or archived, it is reassigned away from you, you leave the group, or the foreman/user force-releases it. Summary rows show claimed_by and claimed_at. list returns planned and active tasks as one summary row each, with counts per status; pass task_id to read one task in full, with its subtasks as summary rows that you read by their own task_id. On update, notes and checklist each replace the whole field: start from the complete value you read or last successfully wrote, send the edited whole with that rev as if_task_rev, and read again after task_conflict.\n\ninclude_parent\nWith task_id, read the current parent in the same snapshot. No sibling tasks are included.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2377,12 +2377,16 @@
         "force": {
           "type": "boolean",
           "default": false,
-          "description": "Release only: clear another actor's claim. Foreman or user only."
+          "description": "Release: clear another actor's claim (foreman or user)."
+        },
+        "include_parent": {
+          "type": "boolean",
+          "default": false
         },
         "include_archived": {
           "type": "boolean",
           "default": false,
-          "description": "With action=list, also lists archived tasks; needed to read an archived task by task_id."
+          "description": "List: include archived tasks; also needed to read one by task_id."
         },
         "query": {
           "type": "string",
@@ -2479,7 +2483,7 @@
         },
         "handoff_to": {
           "type": "string",
-          "description": "Actor the task is handed to: a current member actor_id or \"user\". Besides the foreman and the user, only the assignee or this target may update, move, restore or delete the task."
+          "description": "Member actor_id or \"user\" the task goes to. Besides foreman and user, only the assignee or this target may update, move, restore or delete it."
         },
         "notes": {
           "type": "string",
@@ -2792,7 +2796,7 @@
         },
         "actor_id": {
           "type": "string",
-          "description": "With action=get, the member whose state to read; leave it out to read your own. update and clear always act on your own state."
+          "description": "For get, use the exact member ID or omit it for yourself. Update and clear always act on your own state."
         },
         "action": {
           "type": "string",

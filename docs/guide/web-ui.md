@@ -110,6 +110,10 @@ insight follows both. Messages have no background, and pointing at one changes o
 Sender, recipients, Mail mode and time share a compact header; delivery failures and reply/read
 status stay visible. On a phone, the sender, time and actions sit above the route, the message
 uses the available width, and the sender's insight is set apart below it.
+For a message you sent to a local agent, select its status below the text
+when shown, or choose **Show recipient status** in **More**. A successful delivery means
+the agent's Runtime accepted the message. The agent may still be working
+on an earlier request.
 A reply shows up to two lines of the message it answers; clicking or tapping that
 quote, or pressing Enter on it, opens the original message. With a mouse or trackpad
 and enough room in the message column, **Reply**, **Forward** and a copy icon appear
@@ -227,7 +231,9 @@ at the right end of the member bar opens it with the cursor in the text box, and
 away again; a mark on **Message** shows that a draft or attachment is waiting. Adding an
 attachment, a reply or a quote opens it, and it stays open while it records or sends. Opening
 it shrinks the panes on the current page without changing the page. Reading terminals or
-opening the composer leaves unread messages unread.
+opening the composer leaves unread messages unread. Sending from earlier in
+the conversation keeps the unread count until the view reaches the latest
+messages. If sending scrolls you there, the count clears as usual.
 Each Group remembers its usual view and terminal page in this browser, including after a
 page reload. Switching views keeps the draft, recipients, attachments and message reading position.
 
@@ -489,6 +495,13 @@ drawer. Each Group's count is part of its button. Select the button to open the 
 Answer in the list or choose **Show in chat** for context. Requests and their answers
 also appear in the conversation under **All**.
 
+If **Search Messages** fails to load while you are answering, it closes and
+you can finish your answer in the conversation.
+An unfinished answer, including choices, notes and attachments, blocks an automatic
+reload for an update. The answer stays in memory in this tab. Finish or copy your
+work before you refresh or close the tab. If the page asks you to retry the same
+answer after a lost confirmation, use that action to check the original submission.
+
 **Pinned** keeps the messages you need to come back to. Choose **Pin message** in a message's menu
 and a small pin follows its time. The **Pinned** tab shows how many the Group has and lists them in
 full, in conversation order, each with **Show in chat**. A message unpinned there stays listed, so
@@ -517,6 +530,10 @@ narrows the list (the search ends at a space). Choosing one inserts its ID as pl
 To create a task, choose **New task** under **Project Context** → **Tasks**, then mention it with `#`.
 From the CLI, `cccc tracked-send` creates a task and sends one message linked to it in a single
 step; agents do the same with the `cccc_tracked_send` tool.
+In the full message delivered to an agent, task references show the ID alongside the title when
+both are available. For a message copied from another Group, the ID belongs to the source Group.
+The message lists the first four visible references. If any later visible task references
+have an ID, the message also lists the last of those.
 
 **A task's conversation.** Choose **View conversation** in a task's details, and the chat shows
 only that task's messages. The filters make way for a bar that names
@@ -826,9 +843,14 @@ Chet starts on its own when it is first given work. Until then its head in the s
 voice's list is dimmed, with **Not started** in its tip, and **Launch**, or the one in its empty
 **Activity**, starts it at once. To keep it from running, stop it as you stop a member: **Stop
 Chet** stops Chet's session, and **Launch**, which takes its place while Chet is stopped, starts it
-again. Stopping does not delete the session; **Launch** resumes it as Chet's other starts do. While
-Chet is stopped, its head is dimmed in the same places, with **Stopped** in its tip, and a line in
+again. Stopping does not delete the saved conversation. **Launch** tries to resume it. While Chet
+is stopped, its head is dimmed in the same places, with **Stopped** in its tip, and a line in
 Chet's console says it takes no new requests.
+
+Starting with 0.4.71, the daemon manages Chet. Restarting only the Web service leaves Chet
+running. For a full CCCC restart, see [what a daemon restart keeps](operations.md#what-a-daemon-restart-keeps).
+If you are upgrading from 0.4.70, let Chet finish first. That version stops Chet when the
+Web service exits, even if you keep agents running.
 
 In a window at least 1,024 pixels wide, Chet's session keys sit in a bar along the bottom of its
 panel, where an enlarged member pane keeps them. While Chet runs, the bar holds **Stop Chet**,
@@ -980,9 +1002,9 @@ longer answer the card. Replies and answers already written stay in their thread
 
 Copies use Chet's usual session, Runtime and account, so they use its quota, queue behind one
 another, and can see your own conversation with Chet; Chet is instructed not to carry that into a
-Group, which is an instruction to the model, not isolation. Chet runs in the CCCC Web service, which
-must be running for copies to be handled; the browser can be closed. Chet can misjudge, and members
-may act on its answers before you correct them.
+Group, which is an instruction to the model, not isolation. The CCCC Web service must be running
+to hand copies to Chet. You can close the browser. Chet can misjudge, and members may act on
+its answers before you correct them.
 
 In a realtime call, a request for Chet reaches it as the transcript of your sentence, after a short
 note that it is your speech relayed by the realtime voice; the voice does not rewrite it. In a call
@@ -1093,13 +1115,19 @@ which works on it as your assistant. Answer a member's question card in Web: an 
 call does not close the card, and it goes as a new message to the agent the call talks to, which may
 not be the one that asked. CCCC checks which sentence each request came from: a sentence
 spoken across the moment of a switch, or one whose full transcript CCCC cannot confirm, is not sent,
-and the call log asks you to say it again. If you go on speaking before a request is sent and CCCC
-cannot confirm that the rest belongs to it, nothing is sent and the call log asks you to say the
-whole request again. Test calls showed that the voice can still mistake a question about
+and the call log asks you to say it again. Each request the voice hands off sends the final
+transcript of that one sentence as soon as it is available. CCCC does not hold it back because you
+went on speaking, and does not join it with what you said before or after. If you pause in the
+middle of a request, your speech may be split, and only the part the voice handed off is sent. An
+addition, correction or withdrawal goes out only when the voice hands it off as another request, so
+it can arrive after the agent has started. If in doubt, check the call log, which quotes what was
+sent. Test calls showed that the voice can still mistake a question about
 earlier results, or a request withdrawn mid-sentence, for a request. In a real call, a mistaken
 handoff can reach the selected agent if CCCC verifies the completed turn. The panel lists what the
 call handed to whom, who replied about what, and switches; a line with a message opens it in that
-message's own Group, and a request that was not sent says why. **Call transcript** folds out beneath
+message's own Group, and a request that was not sent says why. A failed or unconfirmed handoff
+quotes the request when available. If the outcome is unknown, check the conversation before
+repeating the request. **Call transcript** folds out beneath
 them, so you can compare what you said with what was sent. When a request the call gave Chet fails,
 is cancelled, is confirmed not to have started, or completes with nothing to read out, its line
 says so and opens Chet; whether the voice mentions it still follows **Call announcements**. A
@@ -1453,19 +1481,23 @@ not completion. Exact-turn interruption is unavailable in V2's public API; use
 the native terminal to interrupt, or stop the owning session. A completed Voice
 turn with no result is reported as failed instead of silently returning an empty answer.
 
-The session manager keeps at most one voice call and one warm Chet Runtime per interactive
-Web host. The normal launcher permits one such Web process per `CCCC_HOME`, while the call also uses
-the existing daemon-owned global recording lease shared with Voice Secretary. Hiding the details
-panel, switching Groups, or leaving the tab in the background does not stop or retarget the call.
+Each `CCCC_HOME` has at most one running Chet session. The interactive Web service handles
+one voice call at a time. The call shares the daemon's recording lease with Voice Secretary.
+Hiding the details panel, switching Groups, or leaving the tab in the background keeps the call
+connected to the same target.
 Application-level heartbeats keep the otherwise idle event WebSocket alive through ordinary proxies.
 Explicit cross-Group CCCC queries do not retarget the neutral Chet workspace. Use **End call**
 to disconnect explicitly.
 Closing or reloading the owning page or losing its browser transport ends only the live call and
-releases the recording lease. Stopping Web also stops the warm Chet process and embedded TUI while
-retaining only the exact materialized neutral-workspace thread receipt in global runtime state. The
-next call attempts to resume that thread; a legacy repository-bound receipt is deliberately replaced
-with a fresh neutral-workspace thread and a visible migration warning. A resume failure likewise
-starts fresh with a visible warning rather than silently changing scope.
+releases the recording lease. Restarting only the Web service also ends the call.
+Starting with 0.4.71, Web reconnects to the running Chet session and any attached terminal
+when it returns.
+
+If Chet itself stops, its next launch tries to resume the saved conversation. A legacy thread
+bound to a repository is replaced with a fresh thread in the neutral workspace, with a warning.
+If the Runtime cannot resume the conversation, CCCC reports the failure or warns you when it
+starts a fresh one.
+
 This Experimental surface does not automatically reconnect a browser audio call. Current live
 evidence covers Linux x86_64/WSL2 and isolated Chrome desktop plus 390px responsive journeys; macOS,
 native Windows, mobile browsers, and physical-device audio quality remain unclaimed.
@@ -1786,6 +1818,22 @@ For concrete delegated work that needs an owner, done criterion, evidence, hando
 ### Replying
 
 Choose **Reply** on a message to quote it and reply in the composer.
+If two agents share a name, look for their IDs in the recipient list and
+sender filter. A member whose name looks like a selector such as `@all`
+also shows an ID. Choosing that member addresses just that agent.
+
+For messages between Groups on this instance, **Reply** shows the destination
+Group and keeps the recipients from the thread. This also works from your sent
+copy. Each Group's quote opens the original message in that Group. If a named
+recipient leaves, a new cross-Group reply cannot reach a member who later takes
+the same ID. To address someone else, choose **Cancel reply**. Your text and
+attachments stay in the composer so you can check the destination and send a
+new message.
+
+When an agent leaves this Group, their old messages no longer offer
+**Quick reply**. To continue with a different agent, use **Reply** and
+choose that agent explicitly. Starting with 0.4.71, a reply to the missing
+ID is refused even if a current agent uses that ID as a display name.
 
 **Quick reply**, in the **More** menu of a message from one of the Group's agents, sends a ready
 reply at once without the composer, under the caption **Quick reply · sends immediately**. It
@@ -1976,6 +2024,15 @@ not replayed; a sender restart or handover can also leave a gap. During a
 temporary push-service failure, up to 10 unanswered
 requests per browser are retried while the service runs; older requests may
 be dropped. The push service and device may also delay or discard notifications.
+If a notification reaches an open CCCC page while you are in Settings,
+editing a Group or adding or editing an agent, the page keeps your work in
+the current Group. Finish and close the dialogs within about a minute of
+the click to continue to the last message you clicked. Select **Cancel jump**
+to stay where you are. With an editor open on a connected instance, CCCC
+asks before leaving the instance or switching Groups from the host sidebar.
+
+If CCCC cannot load the Group list for a notification, choose **Try again**.
+Clicking another notification while the lookup runs gives the newer click priority.
 Check **Waiting for you** if a notification does not open its request. On
 Safari 18.5 or later for Mac, and in iPhone or iPad Home Screen apps on iOS 18.4
 or later, opening a notification tries to load CCCC at its message; in a Home
@@ -2163,14 +2220,12 @@ In **Settings > This instance > Web Access**, `127.0.0.1` means local-only and `
 
 `Save` stores the target binding. If Web was started by `cccc` or `cccc web`, use `Apply now` in **Settings > This instance > Web Access** to perform the short supervised restart. If Web is managed by Docker, systemd, or another external supervisor, restart that service instead.
 
-Before an address change restarts the supervised Web service, CCCC attempts to
-stop its active Voice work and Chet. If their cleanup cannot be confirmed,
-the current Web remains available and the saved address has not yet taken
-effect. Check the Voice state and retry **Apply now** after cleanup. A Voice
-start can likewise be delayed while resources from a previous Web process are
-being recovered; retry after cleanup, and if the condition persists, review the
-process records as described below. If Chet reset fails after cleanup
-began, refresh the Voice state before deciding whether to try again.
+**Apply now** restarts the Web service. Starting with 0.4.71, Chet keeps running.
+CCCC first ends any active call and releases its recording lease. If CCCC
+cannot confirm cleanup, the Web service stays at the old address. Check
+the Voice state and retry **Apply now** after cleanup. If resources from a
+previous Web process still prevent a Voice start, review the process records
+as described below.
 
 On Unix, CCCC records the processes it starts so that it can clean them up
 after a crash. When it cannot confirm that processes from an earlier Web or

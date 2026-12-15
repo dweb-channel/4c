@@ -380,15 +380,34 @@ Conflicting project entries or invalid TOML
 produce an actionable setup error without overwriting the file. Setup also checks
 the effective arguments and environment reported by `grok mcp list --json`,
 including version overrides. Native policy blocks and conflicting overrides
-stop startup with an error. ACP stop/start validates and loads the version-2
-managed receipt. With the same launch command, workspace and Grok home, the
-native TUI can open the saved ACP conversation by ID. The TUI leaves the
-receipt intact. Grok can reopen conversations started in the terminal using
-`grok --resume <id>` once the previous terminal exits. **New session**
-deliberately starts a fresh conversation.
+stop startup with an error. ACP keeps a saved session ID that both modes
+can reopen with the same launch command, workspace, model and Grok home.
+
+When CCCC starts a member in the native terminal with a standard Grok command
+and no session record, it assigns the conversation a private ID. At the next
+start in either mode, CCCC checks the first turn with
+`grok usage <id> 1` before asking Grok to resume that ID.
+
+- If Grok confirms the turn or reports that the session has no recorded usage,
+  CCCC can reopen that session in either mode.
+- If Grok reports that the session does not exist, CCCC starts fresh.
+- If the check is inconclusive, CCCC keeps the ID and reports an error.
+  Retry the start or choose **New session** to start over.
+
+After a change to the command, model, workspace or Grok home, the terminal
+keeps the old record without using it. Choose **New session** to start
+tracking a fresh conversation with the new settings.
+
+**New session** drops the previous ID. CCCC does not track a different
+conversation you select inside Grok. For an older terminal conversation that
+CCCC did not name, use `grok --resume <id>` after the previous terminal exits.
+Commands that select their own session keep control of that choice.
+`CCCC_RUNTIME_RESUME=0` disables CCCC's automatic resume.
+
 Set the member's working directory in CCCC so Grok starts in the same directory
 where CCCC verifies its MCP registration.
-In ACP mode, Grok subcommands, wrappers, prompt tails and conflicting
+In ACP mode, CCCC passes `--always-approve` to the leader and the ACP client,
+even for a custom command that omits the flag. Grok subcommands, wrappers, prompt tails and conflicting
 leader or session options fail explicitly. Explicit
 `--model` and `--reasoning-effort` selections are applied through ACP after both
 session creation and resume, before any prompt. Grok can otherwise retain a
@@ -616,6 +635,12 @@ The same ACP adapters are available in **Chet** and **Voice Secretary** settings
 
 Never-attempted empty agent / Chet sessions may be recreated on restart; the adapter does not assume a returned session ID is already durable. Before the first prompt is sent, CCCC persists that it has been attempted. A failed resume of an attempted or uncertain session reports an error; it never silently creates another session or resends an uncertain task. Use **New session** / Chet reset explicitly after reviewing the failure.
 
+If you answer an ACP approval in another client, the Runtime may report
+that the request has ended. When CCCC can match that update to one pending
+approval, it stops accepting answers to that request. The card disappears
+when the view receives the updated state. Other approvals in the same turn
+stay available.
+
 Default commands keep the Runtime's normal autonomy policy: `copilot --allow-all` and `devin --permission-mode dangerous`. An explicit command without those flags retains interactive tool approval. Common model/permission options are accepted; transport, working directory, prompt, resume and CCCC MCP are host-owned, so shell wrappers and those conflicting flags are rejected. Explicit model choices are applied when sessions start/resume; do not assume the model last picked in a TUI is inherited. Devin accepts an exact model ID or advertised name from `devin models`; its terminal fuzzy aliases (such as `opus`) are not ACP configuration values. CCCC maps names using the server catalog and does not guess or silently select a default. With no explicit model, provider configuration/session defaults apply. No duplicated model-selection panel is introduced.
 
 The adapter targets current official ACP interfaces: [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) and [Devin](https://docs.devin.ai/cli/acp/zed). Offline fixtures validate host lifecycle, identity, uncertain delivery and user interactions. Earlier isolated CCCC adapter tasks passed agent MCP identity, the assistant Runtime lifecycle/MCP, independent sessions, empty restart and populated resume on Devin 3000.11.3; those tests did not cover Chet's new text and history interface. Copilot 1.0.91 completed two turns, but probe setup errors prevented successful MCP routing acceptance; this remains a validation gap, not evidence of a provider defect. Model-setting protocol checks do not submit tasks. Additional live permission/cancellation cases, native Windows/macOS and real Realtime calls are not fully validated.
@@ -623,6 +648,12 @@ The adapter targets current official ACP interfaces: [Copilot](https://docs.gith
 ### Kimi Code and Auggie details
 
 The adapter uses the current TypeScript [Kimi Code](https://github.com/MoonshotAI/kimi-code). Its default command is `kimi --auto`, which uses ACP mode `auto` (Never Ask). An explicit `kimi --yolo` command uses ACP mode `yolo` (Ask When Needed). `--plan` keeps planning mode. Kimi applies the requested policy and owns any remaining interaction. The mappings were checked on Kimi Code 2.8.1 with a loopback model. Explicit models are selected through the advertised model configuration after both new and loaded sessions. [Kimi command options](https://github.com/MoonshotAI/kimi-code/blob/62402f1/docs/en/reference/kimi-command.md)
+
+When an interactive ACP session asks a question with several one-time choices,
+select the answer on the **Answer required** card. For example, Kimi Code can
+offer several answers and **Skip**. CCCC sends just the option you choose.
+If an older page only offers **Allow once** and **Deny**, reopen the controls.
+A session process that predates this change needs a restart to supply the choices.
 
 If you use several CCCC data directories, Kimi Code 2.6.3 also loads its
 user-level MCP configuration when starting an ACP session. A `cccc` entry

@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type MutableRefObject,
   type RefObject,
 } from "react";
@@ -24,6 +25,7 @@ import {
   isBrowserWebModelRuntime,
 } from "../../types";
 import { VirtualMessageList } from "../../components/VirtualMessageList";
+import type { MessageSearchProps } from "../../components/MessageSearch";
 import { AttachmentLightbox } from "../../components/messageBubble/AttachmentLightbox";
 import { getReadingTopAnchorOffset } from "../../components/virtualMessageListAnchorRestore";
 import { PendingReplyEditingContext } from "../../components/messageBubble/PendingReplyEditingContext";
@@ -32,6 +34,8 @@ import { MessagePathContext } from "../../components/messageBubble/messagePathCo
 import { pendingIndicator } from "../../features/pendingReplies/indicator";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { useLivePendingStatuses } from "../../features/pendingReplies/useLivePendingStatuses";
+import { reloadForNewBuild } from "../../features/connect/reloadPage";
+import { isDynamicImportError } from "../../utils/vitePreloadRecovery";
 import { NotificationPrompt } from "../../features/pushNotifications/NotificationPrompt";
 import { useNotificationPromptOffer } from "../../features/pushNotifications/useNotificationPromptOffer";
 import { classNames } from "../../utils/classNames";
@@ -118,9 +122,26 @@ const WorkspaceFilesPanel = lazy(() =>
     default: module.WorkspaceFilesPanel,
   })),
 );
-const MessageSearch = lazy(() =>
-  import("../../components/MessageSearch").then((module) => ({ default: module.MessageSearch })),
-);
+function SearchLoadFailure({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation("chat");
+  useEffect(() => {
+    // lazy caches the failed load. A later visit may have no draft left to protect.
+    if (!useModalStore.getState().modals.search || reloadForNewBuild()) return;
+    onClose();
+    useUIStore.getState().showError(t("searchLoadFailed"));
+  }, [onClose, t]);
+  return null;
+}
+
+const MessageSearch = lazy<ComponentType<MessageSearchProps>>(async () => {
+  try {
+    const module = await import("../../components/MessageSearch");
+    return { default: module.MessageSearch };
+  } catch (error) {
+    if (!isDynamicImportError(error)) throw error;
+    return { default: SearchLoadFailure };
+  }
+});
 const WorkspaceViewer = lazy(() =>
   import("../../components/workspace/WorkspaceViewer").then((module) => ({
     default: module.WorkspaceViewer,
@@ -395,6 +416,7 @@ export function ChatTab({
     returnToLatest,
     restoreChatPlace,
     handleScrollButtonClick,
+    returnToLatestByButton,
     handleScrollChange,
     onContextReady,
     onReachedContextEnd,
@@ -1941,7 +1963,7 @@ export function ChatTab({
                               onOpenTaskRef={openTaskRef}
                               // Keep the pending reply editor's actions in reach on short screens.
                               showScrollButton={showScrollButton && inlineReplyEditor === null}
-                              onScrollButtonClick={handleScrollButtonClick}
+                              onScrollButtonClick={returnToLatestByButton}
                               chatUnreadCount={chatUnreadCount}
                               sendScrollRequest={sendScrollRequest}
                               onSendScrollRequestConsumed={consumeSendScrollRequest}
@@ -2007,7 +2029,6 @@ export function ChatTab({
                             data-runtime-dock-keyboard-hidden={hideDockForKeyboard || undefined}
                           >
                             <RuntimeDock
-                              placement="row"
                               motionVisible={!hideMemberDock}
                               groupId={selectedGroupId}
                               runtimeActors={runtimeActors}
@@ -2062,7 +2083,7 @@ export function ChatTab({
               (runtimeActors.length > 0 || groupTerminalAvailable) ? (
                 <div
                   className={classNames(
-                    "shrink-0 px-3 sm:px-4",
+                    "shrink-0 px-2",
                     // Like the messages bar: no jumps into terminals a panel is covering.
                     (hideDockForKeyboard || chatCovered) && "hidden",
                   )}
@@ -2072,7 +2093,6 @@ export function ChatTab({
                   <div className="chat-reading-width flex min-w-0 items-end">
                     <div className="min-w-0 flex-1 py-1">
                       <RuntimeDock
-                        placement="row"
                         motionVisible={!hideDockForKeyboard}
                         groupId={selectedGroupId}
                         runtimeActors={runtimeActors}

@@ -120,6 +120,29 @@ interface UseChatTabOptions {
   scrollRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
 
+// A waking tab can reload as it becomes visible. A row in its background
+// list is not a landing yet. Let the page keep its message link through that
+// transition, without delaying jumps on a page already in the foreground.
+function useMessageLandingReady(active: boolean) {
+  const [waiting, setWaiting] = useState(false);
+  useLayoutEffect(() => {
+    if (!active) return;
+    let frame = 0;
+    const changed = () => {
+      cancelAnimationFrame(frame);
+      if (document.hidden) setWaiting(true);
+      else frame = requestAnimationFrame(() => setWaiting(document.hidden));
+    };
+    setWaiting(document.hidden);
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      document.removeEventListener("visibilitychange", changed);
+      cancelAnimationFrame(frame);
+    };
+  }, [active]);
+  return !active || (!waiting && !document.hidden);
+}
+
 export function useChatTab({
   selectedGroupId,
   selectedGroupRunning,
@@ -407,13 +430,21 @@ export function useChatTab({
 
   // Parse toText into validated tokens
   const toTokens = useMemo(() => {
+    if (replyTarget?.crossGroup) return [];
     return buildComposerSendRecipientTokens({
       toText,
       isCrossGroup: !!sendGroupId && !!selectedGroupId && sendGroupId !== selectedGroupId,
       validRecipientSet,
       crossGroupValidRecipientSet,
     });
-  }, [crossGroupValidRecipientSet, sendGroupId, selectedGroupId, toText, validRecipientSet]);
+  }, [
+    crossGroupValidRecipientSet,
+    replyTarget,
+    sendGroupId,
+    selectedGroupId,
+    toText,
+    validRecipientSet,
+  ]);
 
   const unavailableRecipients = useMemo(
     () =>
@@ -504,7 +535,6 @@ export function useChatTab({
   const dispatchSlashSkillMessage = useSlashSkillDispatch({
     selectedGroupId,
     toTokens,
-    setChatUnreadCount,
     setChatFilter,
     setChatMobileSurface,
     enqueueOutbox,
@@ -835,13 +865,16 @@ export function useChatTab({
   const contextCenterInLive =
     !!chatWindow &&
     unfilteredLiveChatMessages.some((event) => event.id === chatWindow.centerEventId);
+  const opening = chatWindowPending ?? chatWindow;
+  const landingReady = useMessageLandingReady(opening?.mode === "go" && !opening.restore);
   // A message asked for from outside the conversation (a notification, link, panel or source
   // key) lands in the live list as soon as it is there, whether it was already loaded or arrives
   // while its context is read: in place when the view shows it, otherwise in All. Pinned,
   // Waiting for you and Attachments are server projections and always give way to All.
   useLayoutEffect(() => {
     const pending = chatWindowPending;
-    if (!selectedGroupId || !pending || pending.mode !== "go" || pending.restore) return;
+    if (!landingReady || !selectedGroupId || !pending || pending.mode !== "go" || pending.restore)
+      return;
     const state = useGroupStore.getState();
     const bucket = selectChatBucketState(state, selectedGroupId);
     if (
@@ -893,7 +926,15 @@ export function useChatTab({
       requestId: ++nextLiveJumpIdRef.current,
       filter: inPlace ? shown : "all",
     });
-  }, [chatWindowPending, closeChatWindow, events, pinnedTabOffered, selectedGroupId, webReadOnly]);
+  }, [
+    chatWindowPending,
+    closeChatWindow,
+    events,
+    landingReady,
+    pinnedTabOffered,
+    selectedGroupId,
+    webReadOnly,
+  ]);
 
   const handleContextReady = useCallback(() => {
     if (!chatWindow || !selectedGroupId || !contextCenterInLive) return;
@@ -959,6 +1000,7 @@ export function useChatTab({
   ]);
   // A message still on its way owns the next landing; the window on screen stays as it is.
   const onContextReady =
+    landingReady &&
     inChatWindow &&
     !chatWindowPending &&
     hasLoadedTail &&
@@ -1048,6 +1090,22 @@ export function useChatTab({
     if (inChatWindow) return void returnToLatest();
     handleScrollButtonClick();
   }, [handleScrollButtonClick, inChatWindow, returnToLatest]);
+  // Pressing Return to latest is the reader's newer choice: a message on its way from outside
+  // stops here, so its late read cannot take the view back. Reaching the bottom by scrolling
+  // does not end it, and a newer request the button never saw stays.
+  const returnToLatestByButton = useCallback(() => {
+    const pending = chatWindowPending;
+    const state = useGroupStore.getState();
+    if (
+      !inChatWindow &&
+      pending?.mode === "go" &&
+      !pending.restore &&
+      state.selectedGroupId === selectedGroupId &&
+      groupMessagesVisible(selectedGroupId, useUIStore.getState())
+    )
+      state.settleChatWindowPending(selectedGroupId, pending.requestId);
+    handleScrollButtonForView();
+  }, [chatWindowPending, handleScrollButtonForView, inChatWindow, selectedGroupId]);
 
   const handleReachedContextEnd = useCallback(
     (initial: boolean, atBottom: boolean) => {
@@ -1132,6 +1190,7 @@ export function useChatTab({
     ],
   );
   const onReachedContextEnd =
+    landingReady &&
     inChatWindow &&
     chatWindow &&
     (chatWindow.hasMoreAfter
@@ -1171,9 +1230,13 @@ export function useChatTab({
       (!draftTextSnapshot || composerStateSnapshot.taskPrefillId)
     )
       return;
-    const dstGroup = routingSnapshot.destGroupId;
-    const isCrossGroup = routingSnapshot.isCrossGroup;
-    const toTextSnapshot = composerStateSnapshot.toText;
+    const replyTargetSnapshot = composerStateSnapshot.replyTarget;
+    const thread = replyTargetSnapshot?.crossGroup;
+    const dstGroup = thread?.groupId ?? routingSnapshot.destGroupId;
+    const isCrossGroup = !!thread || routingSnapshot.isCrossGroup;
+    // A fixed reply has no editable recipients. Live member lists must
+    // not change the retry key or turn it into a local optimistic send.
+    const toTextSnapshot = thread ? "" : composerStateSnapshot.toText;
     const localToTokensSnapshot = buildComposerSendRecipientTokens({
       toText: toTextSnapshot,
       isCrossGroup: false,
@@ -1237,27 +1300,25 @@ export function useChatTab({
     ) {
       return;
     }
-    const replyTargetSnapshot = composerStateSnapshot.replyTarget;
-    const remoteReplyDstGroupId = String(replyTargetSnapshot?.remoteDstGroupId || "").trim();
-    const remoteReplyDstTo = Array.isArray(replyTargetSnapshot?.remoteDstTo)
-      ? replyTargetSnapshot.remoteDstTo.map((token) => String(token || "").trim()).filter(Boolean)
-      : [];
     const quotedPresentationRefSnapshot = composerStateSnapshot.quotedPresentationRef;
     const quotedVoiceDocumentRefSnapshot = composerStateSnapshot.quotedVoiceDocumentRef;
-    const composedRefs: MessageRef[] = [
-      ...(quotedPresentationRefSnapshot ? [quotedPresentationRefSnapshot] : []),
-      ...(quotedVoiceDocumentRefSnapshot ? [quotedVoiceDocumentRefSnapshot] : []),
-      ...buildComposerConnectGroupRefs(
-        composerStateSnapshot.composerText,
-        composerGroupMentionTokens,
-      ),
-      ...buildComposerLocalGroupRouteRefs({
-        text: composerStateSnapshot.composerText,
-        selectedGroupId,
-        tokens: composerGroupMentionTokens,
-        groups: composerRouteGroups,
-      }),
-    ];
+    // Local delegation hints are not instructions for another Group.
+    const composedRefs: MessageRef[] = thread
+      ? []
+      : [
+          ...(quotedPresentationRefSnapshot ? [quotedPresentationRefSnapshot] : []),
+          ...(quotedVoiceDocumentRefSnapshot ? [quotedVoiceDocumentRefSnapshot] : []),
+          ...buildComposerConnectGroupRefs(
+            composerStateSnapshot.composerText,
+            composerGroupMentionTokens,
+          ),
+          ...buildComposerLocalGroupRouteRefs({
+            text: composerStateSnapshot.composerText,
+            selectedGroupId,
+            tokens: composerGroupMentionTokens,
+            groups: composerRouteGroups,
+          }),
+        ];
     const messageModeSnapshot = messageModeForRecipients(
       replyTargetSnapshot
         ? normalizeReplyMessageMode(composerStateSnapshot.messageMode)
@@ -1281,8 +1342,6 @@ export function useChatTab({
       crossTo: crossToTokensSnapshot,
       messageMode: messageModeSnapshot,
       replyTarget: replyTargetSnapshot,
-      remoteReplyGroupId: remoteReplyDstGroupId,
-      remoteReplyTo: remoteReplyDstTo,
       refs: composedRefs,
       sendPlanTargets,
     });
@@ -1337,7 +1396,7 @@ export function useChatTab({
       return afterClear;
     };
 
-    if (replyTargetSnapshot && sendsCrossGroup && !remoteReplyDstGroupId) {
+    if (replyTargetSnapshot && sendsCrossGroup && !thread) {
       showError("Cross-group send does not support replies.");
       setDestGroupId(selectedGroupId);
       return;
@@ -1412,8 +1471,6 @@ export function useChatTab({
         localId,
         refs: composedRefs,
         replyTarget: replyTargetSnapshot,
-        remoteReplyGroupId: remoteReplyDstGroupId,
-        remoteReplyTo: remoteReplyDstTo,
         sendPlanTargets,
         sendsCrossGroup,
         uploadSignal: uploadController?.signal,
@@ -1427,12 +1484,12 @@ export function useChatTab({
         const shouldRestoreComposer = shouldRestoreComposerAfterFailedSend(successfulSendCount);
         if (shouldRestoreComposer) restoreFailedSendComposerState(failedSnapshot, afterClear);
         const sendError = resp.error || { code: "send_failed", message: "send failed" };
-        showError(
-          describeSendFailure(
-            originGroupId,
-            formatSendMessageError({ code: sendError.code, message: sendError.message, t }),
-          ),
-        );
+        const detail =
+          thread &&
+          (sendError.code === "invalid_recipient" || sendError.code === "reply_target_unavailable")
+            ? t("crossGroupReplyUnavailable")
+            : formatSendMessageError({ code: sendError.code, message: sendError.message, t });
+        showError(describeSendFailure(originGroupId, detail));
         return;
       }
       const result = resp.result as {
@@ -1473,11 +1530,8 @@ export function useChatTab({
         closeChatWindow(selectedGroupId);
         clearOpenedMessageFromUrl();
       }
-      if (selectedGroupId) {
-        if (groupMessagesVisible(selectedGroupId, useUIStore.getState()))
-          setChatUnreadCount(selectedGroupId, 0);
-        setChatMobileSurface(selectedGroupId, "messages");
-      }
+      // Acceptance is not reading: unread messages clear when the reader reaches the live bottom.
+      if (selectedGroupId) setChatMobileSurface(selectedGroupId, "messages");
       const ui = useUIStore.getState();
       const currentSession = getChatSession(selectedGroupId, ui.chatSessions);
       const currentFilter = shownChatFilter(currentSession.chatFilter, {
@@ -1545,7 +1599,6 @@ export function useChatTab({
     openSourceMessage,
     setChatMobileSurface,
     setShowScrollButton,
-    setChatUnreadCount,
     onMessageSent,
     refillAfterSend,
     promoteStreamingEventsByPrefix,
@@ -1681,6 +1734,7 @@ export function useChatTab({
     returnToLatest,
     restoreChatPlace,
     handleScrollButtonClick: handleScrollButtonForView,
+    returnToLatestByButton,
     handleScrollChange,
     onContextReady,
     onReachedContextEnd,

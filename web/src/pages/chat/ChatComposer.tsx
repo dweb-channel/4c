@@ -49,6 +49,8 @@ import {
 } from "./mentionMenuPosition";
 import { ChatMentionMenu } from "./ChatMentionMenu";
 import { useComposerMentionInput } from "./useComposerMentionInput";
+import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
+import { memberLabel } from "../../utils/memberDisplayNames";
 import { useGroupTaskIndex } from "../../hooks/chat/useGroupTaskIndex";
 import {
   extractMessageTaskCandidateIds,
@@ -515,13 +517,21 @@ export function ChatComposer({
     void refreshSettings(selectedGroupId);
   }, [groupSettings, refreshSettings, selectedGroupId]);
 
-  // Get display name for reply target
+  const memberNames = useActorDisplayNameMap(actors);
+  const thread = replyTarget?.crossGroup;
+  // A remote reply can carry a display name rather than a local member ID.
   const replyByDisplayName = useMemo(() => {
+    if (thread) {
+      // A genuine incoming message can be answered without listing its Group.
+      const name = groups.find((g) => g.group_id === thread.groupId)?.title?.trim();
+      const unique =
+        name && !groups.some((g) => g.group_id !== thread.groupId && g.title?.trim() === name);
+      return `${unique ? name : thread.groupId}::${thread.to.join(", ")}`;
+    }
     if (!replyTarget?.by) return "";
-    if (replyTarget.by === "user") return "user";
-    const actor = actors.find((a) => a.id === replyTarget.by);
-    return actor?.title || replyTarget.by;
-  }, [replyTarget, actors]);
+    if (replyTarget.connectInstanceId || replyTarget.toChet) return replyTarget.by;
+    return memberNames.get(replyTarget.by) || replyTarget.by;
+  }, [groups, thread, replyTarget, memberNames]);
   const quotedPresentationRefLabel = useMemo(
     () => (quotedPresentationRef ? getPresentationRefChipLabel(quotedPresentationRef) : ""),
     [quotedPresentationRef],
@@ -819,10 +829,10 @@ export function ChatComposer({
 
   const composerAssistantContext = useMemo<Record<string, unknown>>(
     () => ({
-      recipients: toTokens,
+      recipients: thread ? thread.to.map((id) => `${thread.groupId}::${id}`) : toTokens,
       message_mode: effectiveMessageMode,
       reply_target: replyTarget
-        ? `${replyTarget.by || "unknown"}: ${String(replyTarget.text || "").slice(0, 240)}`
+        ? `${thread ? replyByDisplayName : replyTarget.by || "unknown"}: ${String(replyTarget.text || "").slice(0, 240)}`
         : "",
       quoted_reference: quotedPresentationRef
         ? getPresentationRefChipLabel(quotedPresentationRef)
@@ -837,6 +847,8 @@ export function ChatComposer({
       quotedVoiceDocumentRef,
       recentChatExcerpt,
       replyTarget,
+      replyByDisplayName,
+      thread,
       toTokens,
     ],
   );
@@ -943,7 +955,7 @@ export function ChatComposer({
   // Delivery to a member on a retired runtime is on hold; say so where the recipients are
   // chosen, with the way to switch. With no recipient chosen, the message goes to the Foreman.
   const retiredRecipients = useMemo(() => {
-    if (destGroupId && destGroupId !== selectedGroupId) return [];
+    if (thread || (destGroupId && destGroupId !== selectedGroupId)) return [];
     const toForeman = toTokens.length === 0 || toTokens.includes("@foreman");
     return actors.filter(
       (actor) =>
@@ -952,13 +964,21 @@ export function ChatComposer({
           toTokens.includes("@all") ||
           (actor.role === "foreman" ? toForeman : toTokens.includes("@peers"))),
     );
-  }, [actors, destGroupId, selectedGroupId, toTokens]);
-  const recipientTitles = [
-    ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
-    ...toTokens.map((token) => actors.find((actor) => actor.id === token)?.title || token),
-  ];
+  }, [actors, destGroupId, selectedGroupId, thread, toTokens]);
+  const recipientTitles = thread
+    ? []
+    : [
+        ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
+        ...toTokens.map((token) => memberNames.get(token) || token),
+      ];
+  // The narrow summary can ellipsize the distinguishing suffix. Lead with the ID there.
+  const first = visibleUnavailableRecipients.length
+    ? undefined
+    : actors.find((actor) => actor.id === toTokens[0]);
+  const firstLabel =
+    first && memberLabel(first) !== recipientTitles[0] ? first.id : recipientTitles[0];
   const compactRecipients = recipientTitles.length
-    ? `${recipientTitles[0]}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
+    ? `${firstLabel}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
   useComposerTextareaAutoResize({
     composerRef,
@@ -1057,7 +1077,12 @@ export function ChatComposer({
             )}
           >
             <ReplyIcon size={12} className="flex-shrink-0 opacity-45" />
-            <span className="min-w-0 flex-1 truncate">
+            <span
+              className={classNames(
+                "min-w-0 flex-1",
+                thread ? "[overflow-wrap:anywhere]" : "truncate",
+              )}
+            >
               <span className="mr-1 opacity-55">{t("replyingTo")}</span>
               <span
                 className={classNames(
@@ -1067,9 +1092,11 @@ export function ChatComposer({
               >
                 {replyByDisplayName}
               </span>
-              <span className="mx-1 opacity-40">"</span>
-              <span className="opacity-75">{replyTarget.text}</span>
-              <span className="opacity-40">"</span>
+              <span className={thread ? "block truncate" : undefined}>
+                <span className="mx-1 opacity-40">"</span>
+                <span className="opacity-75">{replyTarget.text}</span>
+                <span className="opacity-40">"</span>
+              </span>
             </span>
             <button
               className={classNames(
@@ -1157,19 +1184,21 @@ export function ChatComposer({
         {/* Integrated composer */}
         <div className="flex flex-col">
           <div className="relative flex min-w-0 flex-1 flex-col" data-composer-inner>
-            <ComposerRecipientsRow
-              isDark={isDark}
-              isSmallScreen={isSmallScreen}
-              selectedGroupId={selectedGroupId}
-              busy={busy}
-              actors={actors}
-              allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
-              selectedGroupActorsHydrating={selectedGroupActorsHydrating}
-              toTokens={toTokens}
-              unavailableRecipients={visibleUnavailableRecipients}
-              onToggleRecipient={onToggleRecipient}
-              onClearRecipients={onClearRecipients}
-            />
+            {!thread && (
+              <ComposerRecipientsRow
+                isDark={isDark}
+                isSmallScreen={isSmallScreen}
+                selectedGroupId={selectedGroupId}
+                busy={busy}
+                actors={actors}
+                allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
+                selectedGroupActorsHydrating={selectedGroupActorsHydrating}
+                toTokens={toTokens}
+                unavailableRecipients={visibleUnavailableRecipients}
+                onToggleRecipient={onToggleRecipient}
+                onClearRecipients={onClearRecipients}
+              />
+            )}
             {retiredRecipients.length > 0 ? (
               <p
                 data-composer-retired-recipients
@@ -1177,7 +1206,9 @@ export function ChatComposer({
               >
                 <span>
                   {t("retiredRecipients", {
-                    names: retiredRecipients.map((actor) => actor.title || actor.id).join(", "),
+                    names: retiredRecipients
+                      .map((actor) => memberNames.get(actor.id) || actor.id)
+                      .join(", "),
                   })}
                 </span>
                 <button
@@ -1399,7 +1430,7 @@ export function ChatComposer({
             <div
               data-composer-action-bar
               className={classNames(
-                "flex flex-wrap items-center gap-2 px-2 @min-[600px]/composer:flex-nowrap @min-[600px]/composer:justify-between",
+                "flex flex-wrap items-center gap-2 px-2 @max-[320px]/composer:gap-x-1 @max-[320px]/composer:px-1 @min-[600px]/composer:flex-nowrap @min-[600px]/composer:justify-between",
                 compactViewport ? "pb-1 pt-0" : "pb-2 pt-1",
               )}
             >

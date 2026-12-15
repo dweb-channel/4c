@@ -26,7 +26,7 @@ mod backlog;
 pub(crate) mod capabilities;
 mod chet_group_wait;
 mod chet_history;
-mod codex_mcp;
+pub(crate) mod codex_mcp;
 pub(crate) mod codex_voice_analyst;
 pub(crate) mod codex_voice_controller;
 pub(crate) mod codex_voice_lifecycle;
@@ -90,6 +90,8 @@ pub(crate) mod runtime_delivery;
 mod runtime_mcp;
 pub(crate) mod runtime_restore;
 mod runtime_session;
+#[cfg(unix)]
+pub(crate) use runtime_session::resume_failure::ResumeBlocked;
 pub use runtime_session::{GrokWorkspaceKey, grok_provider_cwd};
 #[cfg(test)]
 mod context_tests;

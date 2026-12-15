@@ -172,11 +172,6 @@ pub(super) struct AcpLifecycleControl {
 }
 
 impl AcpLifecycleControl {
-    #[cfg(test)]
-    pub(super) async fn status(&self, session_id: &str, busy: bool) -> io::Result<()> {
-        self.session_status(session_id, busy, None).await
-    }
-
     pub(super) async fn session_status(
         &self,
         session_id: &str,
@@ -260,7 +255,8 @@ pub(super) struct AcpClient {
     pub(super) events: broadcast::Sender<AnalystEvent>,
     task: Mutex<Option<JoinHandle<()>>>,
     auxiliary_tasks: Mutex<Vec<JoinHandle<()>>>,
-    permissions: std::sync::Arc<Mutex<std::collections::BTreeMap<String, Value>>>,
+    permissions: std::sync::Arc<Mutex<permissions::Permissions>>,
+    pub(super) permission_private_values: Vec<String>,
     prompt_receipt: protocol_loop::SharedPromptReceipt,
     open_prompt: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -302,6 +298,11 @@ impl AcpClient {
         let prompt_receipt = std::sync::Arc::new(Mutex::new(None));
         let open_prompt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         framing::spawn_reader(stdout, frames)?;
+        let permission_private_values = if permission_policy == PermissionPolicy::Interactive {
+            private_values.diagnostics().to_vec()
+        } else {
+            Vec::new()
+        };
         let task = tokio::spawn(protocol_loop::run(
             std::sync::Arc::new(Mutex::new(stdin)),
             receiver,
@@ -324,6 +325,7 @@ impl AcpClient {
             auxiliary_tasks: Mutex::new(Vec::new()),
             prompt_receipt,
             permissions,
+            permission_private_values,
             open_prompt,
         })
     }
@@ -368,9 +370,15 @@ impl AcpClient {
     }
 
     pub(super) fn permissions(&self) -> Vec<Value> {
-        self.permissions.lock().map(|items| items.iter().map(|(key, message)| {
-            json!({"request_id":key,"kind":"permission","title":message.pointer("/params/toolCall/title").and_then(Value::as_str).unwrap_or("Permission requested"),"details":message.pointer("/params/toolCall/rawInput")})
-        }).collect()).unwrap_or_default()
+        self.permissions
+            .lock()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|(key, request)| request.card(key, &self.permission_private_values))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) async fn respond_permission(&self, request_id: &str, allow: bool) -> io::Result<()> {

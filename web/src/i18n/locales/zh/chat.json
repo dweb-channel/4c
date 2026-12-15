@@ -1,9 +1,11 @@
 {
   "notifications": {
     "groupNotFound": "找不到工作组：{{groupId}}",
-    "groupsUnavailable": "无法加载工作组，请再次打开通知。",
+    "groupsUnavailable": "无法加载工作组。",
     "groupsUnavailableForLink": "无法加载工作组，链接未能打开，请重试。",
     "messageUnavailable": "无法定位这条消息。",
+    "afterEditing": "点击通知后一分钟内关闭弹窗，就会打开那条消息。",
+    "cancelJump": "取消跳转",
     "retryMessage": "重试"
   },
   "messageActions": "更多",
@@ -631,6 +633,7 @@
   "changedShort": "变化：{{value}}",
   "reply": "回复",
   "replyTargetUnavailable": "这条消息暂时还不能回复。",
+  "crossGroupReplyUnavailable": "原消息或收件人不可用，回复未送达。请取消回复，核对收件人后再发。",
   "sourceMessageNotLocal": "原消息在远端工作组里，本地没有打开：{{groupId}}",
   "messageAuthorYou": "你",
   "runtimeDockMembers": "成员",
@@ -735,6 +738,7 @@
   "streamFinalAnswerPending": "正在生成回复…",
   "streamWorkingPending": "处理中…",
   "searchMessages": "搜索消息",
+  "searchLoadFailed": "搜索加载失败。请先发出或复制没发的内容，再刷新页面。",
   "query": "搜索关键词",
   "searchPlaceholder": "搜索文本 (不区分大小写)…",
   "kind": "类型",
@@ -1388,14 +1392,15 @@
   },
   "voiceRelay": {
     "recorded": "已发给 {{name}}：{{asked}}",
+    "askedQuote": "「{{asked}}」",
     "recordedName": "已发给 {{name}}",
     "rejected": "没有发给 {{name}}",
     "unconfirmed": "{{name}}：结果未知",
     "transcript": "通话转写",
     "transcriptYou": "你",
     "open": "打开这条消息",
-    "origin": "经语音传话员整理",
-    "originTitle": "这条消息由语音传话员根据你说的话整理后发出",
+    "origin": "语音转交",
+    "originTitle": "这条消息由 CCCC 从实时语音通话转来。",
     "accepted": "已交给 {{name}}：{{asked}}",
     "acceptedName": "已交给 {{name}}",
     "replied": "{{name}} 回复了：{{topic}}",
@@ -1409,6 +1414,7 @@
     "openChet": "打开 Chet 的记录",
     "chetTerminalTopic": "{{status}}：{{topic}}",
     "rejectedReason": "没有发给 {{name}}：{{reason}}",
+    "unknownReason": "结果未知：{{reason}}",
     "notSentReason": "这条没有发出：{{reason}}"
   }
 }

@@ -1,9 +1,11 @@
 {
   "notifications": {
     "groupNotFound": "Group not found: {{groupId}}",
-    "groupsUnavailable": "Could not load groups. Please open the notification again.",
+    "groupsUnavailable": "Could not load groups.",
     "groupsUnavailableForLink": "Could not load groups to open this link. Please try again.",
     "messageUnavailable": "Could not open this message.",
+    "afterEditing": "Close this dialog within a minute of clicking the notification to open the message.",
+    "cancelJump": "Cancel jump",
     "retryMessage": "Try again"
   },
   "messageActions": "More",
@@ -631,6 +633,7 @@
   "changedShort": "changed: {{value}}",
   "reply": "Reply",
   "replyTargetUnavailable": "This message is not ready for replies yet.",
+  "crossGroupReplyUnavailable": "Your reply was not delivered because the original message or recipient is unavailable. Select Cancel reply and check the recipient before sending again.",
   "sourceMessageNotLocal": "Original message is in a remote group that is not open locally: {{groupId}}",
   "messageAuthorYou": "You",
   "runtimeDockMembers": "Members",
@@ -735,6 +738,7 @@
   "streamFinalAnswerPending": "Drafting reply…",
   "streamWorkingPending": "Working…",
   "searchMessages": "Search Messages",
+  "searchLoadFailed": "Search could not load. Send or copy your drafts before refreshing the page.",
   "query": "Query",
   "searchPlaceholder": "Search text (case-insensitive)…",
   "kind": "Kind",
@@ -1392,6 +1396,7 @@
   },
   "voiceRelay": {
     "recorded": "Sent to {{name}}: {{asked}}",
+    "askedQuote": "“{{asked}}”",
     "recordedName": "Sent to {{name}}",
     "rejected": "Not sent to {{name}}",
     "unconfirmed": "{{name}}: result unknown",
@@ -1399,7 +1404,7 @@
     "transcriptYou": "You",
     "open": "Open this message",
     "origin": "Via voice relay",
-    "originTitle": "The voice relay wrote this message from what you said",
+    "originTitle": "CCCC relayed this message from a realtime voice call.",
     "accepted": "Handed to {{name}}: {{asked}}",
     "acceptedName": "Handed to {{name}}",
     "replied": "{{name}} replied: {{topic}}",
@@ -1413,6 +1418,7 @@
     "openChet": "Open Chet history",
     "chetTerminalTopic": "{{status}}: {{topic}}",
     "rejectedReason": "Not sent to {{name}}: {{reason}}",
+    "unknownReason": "Result unknown: {{reason}}",
     "notSentReason": "This was not sent: {{reason}}"
   }
 }

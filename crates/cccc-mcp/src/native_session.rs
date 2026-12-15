@@ -575,39 +575,6 @@ mod tests {
             .collect()
     }
 
-    /// Reads `tool(key="value", ...)  # comment`, the only form the examples use, into a
-    /// tool name and its arguments. Any other shape fails here instead of being guessed.
-    fn example_call(example: &str) -> (String, Value) {
-        let call = example.split("  #").next().expect("call").trim_end();
-        let (tool, rest) = call
-            .split_once('(')
-            .unwrap_or_else(|| panic!("not a call: {example}"));
-        let mut rest = rest
-            .strip_suffix(')')
-            .unwrap_or_else(|| panic!("unclosed call: {example}"));
-        let mut arguments = Map::new();
-        while !rest.is_empty() {
-            let (key, tail) = rest
-                .split_once("=\"")
-                .unwrap_or_else(|| panic!("unsupported argument: {example}"));
-            let (value, tail) = tail
-                .split_once('"')
-                .unwrap_or_else(|| panic!("unterminated value: {example}"));
-            assert!(
-                !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "unsupported argument name {key:?}: {example}"
-            );
-            arguments.insert(key.to_owned(), json!(value));
-            rest = if tail.is_empty() {
-                tail
-            } else {
-                tail.strip_prefix(", ")
-                    .unwrap_or_else(|| panic!("unsupported separator: {example}"))
-            };
-        }
-        (tool.to_owned(), Value::Object(arguments))
-    }
-
     #[test]
     fn receive_notice_repeats_only_after_a_change_a_new_loss_or_six_hours() {
         use std::time::Duration;
@@ -1635,6 +1602,8 @@ mod tests {
                 "cccc_capability_use",
                 json!({"capability_id":"pack:group-runtime"}),
             ),
+            ("cccc_task", json!({"action":"list"})),
+            ("cccc_agent_state", json!({"action":"clear"})),
             ("cccc_bootstrap", json!({})),
             ("cccc_file", json!({"path":"fixture.txt"})),
         ] {

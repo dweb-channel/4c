@@ -32,6 +32,23 @@ pub fn find_relay(home: &HomeLayout, group_id: &str, source_event_id: &str) -> O
     ledger::find_relay(&path, source_event_id).ok().flatten()
 }
 
+/// Keep the first cancellation even when a different authorized sender retries.
+pub fn find_cancellation(
+    path: &std::path::Path,
+    source_event_id: &str,
+) -> std::io::Result<Option<Event>> {
+    ledger::inspect(path, |events, _| {
+        events
+            .iter()
+            .find(|event| {
+                event.kind == "chat.reply_request.cancelled"
+                    && event.data.get("source_event_id").and_then(Value::as_str)
+                        == Some(source_event_id)
+            })
+            .cloned()
+    })
+}
+
 pub fn tracked_client_id(group_id: &str, by: &str, key: &str) -> String {
     let digest = Sha256::digest(format!("{group_id}\0{by}\0{key}"));
     format!("tracked-send:{digest:.32x}")

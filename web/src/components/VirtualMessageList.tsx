@@ -181,6 +181,16 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     getEstimatedSize,
   } = useVirtualScrollState(displayMessages, resetKey);
 
+  // A view the reader only looks at writes no snapshot, so returning keeps the saved place;
+  // once they act here, snapshots carry this view and the message being read.
+  const {
+    engagedRef,
+    touchedIdRef,
+    scrollIntentAtRef,
+    scrollIntentStartTopRef,
+    scrollIntentIdRef,
+  } = useReadingEngagement(parentRef);
+
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: displayMessages.length,
@@ -199,7 +209,33 @@ const VirtualMessageListInner = function VirtualMessageListInner({
       }
       return height;
     },
-    initialOffset: Math.max(0, Number(initialScrollOffsetPx) || 0),
+    // The virtualizer asks again when a short list grows past the threshold.
+    // Never move a reader who is already in the view.
+    initialOffset: (): number => {
+      if (
+        initialScrollOffsetPx != null ||
+        initialScrollTargetId ||
+        contextWindow ||
+        didInitialScrollRef.current ||
+        engagedRef.current
+      ) {
+        return Math.max(0, Number(initialScrollOffsetPx) || 0);
+      }
+      if (initialScrollAnchorId) {
+        if (!liveJumpActive) return 0;
+        const index = displayMessages.findIndex((message) => message.id === initialScrollAnchorId);
+        if (index < 0) return 0;
+        // Keep the jump target on screen as the live list replaces its context.
+        // Refresh estimates without getOffsetForIndex, which reads initialOffset.
+        virtualizer.getTotalSize();
+        return getScrollOffsetForMessageAnchor(
+          virtualizer.measurementsCache[index].start,
+          initialScrollAnchorOffsetPx ?? 0,
+        );
+      }
+      if (hasActiveFilters || chatUnreadCount > 0 || showScrollButton) return 0;
+      return virtualizer.getTotalSize();
+    },
     overscan: VIRTUAL_OVERSCAN_ROWS,
     paddingStart: 72 + topInset,
     paddingEnd: bottomInset,
@@ -222,15 +258,6 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     );
   }, []);
 
-  // A view the reader only looks at writes no snapshot, so returning keeps the saved place;
-  // once they act here, snapshots carry this view and the message being read.
-  const {
-    engagedRef,
-    touchedIdRef,
-    scrollIntentAtRef,
-    scrollIntentStartTopRef,
-    scrollIntentIdRef,
-  } = useReadingEngagement(parentRef);
   useMarginWheel(parentRef);
   const consumedContextScrollIntentRef = useRef(0);
   const awaitingLiveEndRef = useRef(false);

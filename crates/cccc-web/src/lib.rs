@@ -765,6 +765,10 @@ where
         routes::spawn_voice_model_cleanup(app_state.home.clone());
     }
     if !web_mode.is_read_only() {
+        app_state
+            .codex_voice
+            .attach_held_chet(&app_state.home)
+            .await;
         chet_group_input::spawn(app_state.clone());
         chet_im_input::spawn(app_state.clone());
     }

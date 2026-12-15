@@ -1,4 +1,5 @@
 use cccc_client::DaemonClient;
+use cccc_core::context::{RECOVERY_NOTES_CHARS, RECOVERY_OUTCOME_CHARS, preview_text as trim_text};
 use cccc_core::{GroupDoc, HomeLayout, group_scope};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
@@ -67,12 +68,12 @@ pub(crate) async fn build(
         .map(Vec::as_slice)
         .unwrap_or_default();
 
-    let context = daemon(
-        client,
-        "context_get",
-        request_args(&group_id, &actor_id, binding, native_binding),
-    )
-    .await?;
+    // Rank the complete list, without a second copy of the tasks in the board.
+    let mut context_args = request_args(&group_id, &actor_id, binding, native_binding);
+    context_args.insert("detail".into(), json!("summary"));
+    // Recovery ranks open tasks only; a daemon that predates the hint ignores it.
+    context_args.insert("read_for".into(), json!("bootstrap"));
+    let context = daemon(client, "context_get", context_args).await?;
 
     let mut inbox_args = request_args(&group_id, &actor_id, binding, native_binding);
     inbox_args.insert(
@@ -107,7 +108,8 @@ pub(crate) async fn build(
     }
     if let Ok(store) = cccc_core::GroupStore::new(home.clone())
         && let Ok(group) = store.load(&group_id)
-        && let Ok(Some(pending)) = cccc_core::inbox::mail_pending_summary(home, &group, &actor_id)
+        && let Ok(Some(pending)) =
+            cccc_core::inbox::tool_mail_pending_summary(home, &group, &actor_id)
     {
         payload["mail_pending"] = pending;
     }
@@ -280,7 +282,7 @@ fn assemble_payload(
         "next_calls": {
             "help": "cccc_help()  # when a CCCC route or state boundary is unclear",
             "context_get": "cccc_context_get(detail=\"overview\")  # brief, agent states",
-            "tasks": "cccc_task()  # open tasks, one row each; pass task_id to read one in full",
+            "tasks": "cccc_task()  # recovery is a preview. Page open tasks as needed and read task_id before acting on a handoff.",
             "connect": "cccc_connect()  # discover accessible remote Groups/Actors; use both instance_id and target_group_id for an external_groups entry",
             "inbox_read": "cccc_inbox_read()",
         }
@@ -395,12 +397,7 @@ fn build_recovery_pack(
         .into_iter()
         .flatten()
         .filter_map(Value::as_object)
-        .find(|state| {
-            state
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id.eq_ignore_ascii_case(actor_id))
-        });
+        .find(|state| state.get("id").and_then(Value::as_str) == Some(actor_id));
     let raw_hot = actor_state
         .and_then(|state| state.get("hot"))
         .and_then(Value::as_object);
@@ -418,7 +415,8 @@ fn build_recovery_pack(
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let (assigned_active, attention) = task_slice(tasks, actor_id);
+    let current = hot.get("active_task_id").and_then(Value::as_str);
+    let (assigned_active, attention) = task_slice(tasks, actor_id, current);
     let updated_at = actor_state
         .and_then(|state| state.get("updated_at"))
         .cloned()
@@ -547,7 +545,7 @@ fn mind_context_mini(source: Option<&Map<String, Value>>) -> Value {
     ])))
 }
 
-fn task_slice(tasks: &[Value], actor_id: &str) -> (Vec<Value>, Vec<Value>) {
+fn task_slice(tasks: &[Value], actor_id: &str, current: Option<&str>) -> (Vec<Value>, Vec<Value>) {
     let mut assigned = Vec::new();
     let mut actor_attention = Vec::new();
     let mut waiting_user = Vec::new();
@@ -560,17 +558,45 @@ fn task_slice(tasks: &[Value], actor_id: &str) -> (Vec<Value>, Vec<Value>) {
         let assignee = string_value(task.get("assignee")).unwrap_or_default();
         let handoff_to = string_value(task.get("handoff_to")).unwrap_or_default();
         let waiting_on = lower_string(task.get("waiting_on"));
-        let slim = slim_task(task);
         if assignee == actor_id && status == "active" {
-            assigned.push(slim);
+            assigned.push(task);
         } else if assignee == actor_id || handoff_to == actor_id || waiting_on == "actor" {
-            actor_attention.push(slim);
+            actor_attention.push(task);
         } else if waiting_on == "user" {
-            waiting_user.push(slim);
+            waiting_user.push(task);
         } else if cccc_core::context::task_is_blocked(task) {
-            globally_blocked.push(slim);
+            globally_blocked.push(task);
         }
     }
+
+    // A handoff waiting for an Actor may need this recipient's attention.
+    // It remains blocked on the board and still depends on any unfinished prerequisites.
+    let waiting = |task: &Map<String, Value>, direct: bool| match task
+        .get("waiting_on")
+        .and_then(Value::as_str)
+    {
+        Some("user") => true,
+        Some("actor") if direct => cccc_core::context::task_has_open_dependencies(task),
+        _ => cccc_core::context::task_is_blocked(task),
+    };
+    // The recovery budget can leave just the first row of either list.
+    // A personal pointer can order owned work, but cannot grant ownership.
+    assigned.sort_by_cached_key(|task| {
+        let in_progress = checklist(task).any(|step| step_status(step) == "in_progress");
+        (
+            waiting(task, false),
+            task.get("id").and_then(Value::as_str) != current,
+            !in_progress,
+        )
+    });
+    actor_attention.sort_by_key(|task| {
+        let direct = task.get("handoff_to").and_then(Value::as_str) == Some(actor_id);
+        (
+            !direct,
+            waiting(task, direct),
+            task.get("assignee").and_then(Value::as_str) != Some(actor_id),
+        )
+    });
 
     let mut seen = HashSet::new();
     let primary = take_unique(&assigned, 3, &mut seen);
@@ -588,7 +614,11 @@ fn task_slice(tasks: &[Value], actor_id: &str) -> (Vec<Value>, Vec<Value>) {
     (primary, attention)
 }
 
-fn take_unique(items: &[Value], limit: usize, seen: &mut HashSet<String>) -> Vec<Value> {
+fn take_unique(
+    items: &[&Map<String, Value>],
+    limit: usize,
+    seen: &mut HashSet<String>,
+) -> Vec<Value> {
     if limit == 0 {
         return Vec::new();
     }
@@ -598,7 +628,7 @@ fn take_unique(items: &[Value], limit: usize, seen: &mut HashSet<String>) -> Vec
         if id.is_empty() || !seen.insert(id.to_owned()) {
             continue;
         }
-        output.push(item.clone());
+        output.push(slim_task(item));
         if output.len() >= limit {
             break;
         }
@@ -606,24 +636,34 @@ fn take_unique(items: &[Value], limit: usize, seen: &mut HashSet<String>) -> Vec
     output
 }
 
-fn slim_task(task: &Map<String, Value>) -> Value {
-    let checklist = task
-        .get("checklist")
+fn checklist(task: &Map<String, Value>) -> impl Iterator<Item = &Map<String, Value>> {
+    task.get("checklist")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_object)
+}
+
+fn step_status(step: &Map<String, Value>) -> &str {
+    step.get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("pending")
+}
+
+fn slim_task(task: &Map<String, Value>) -> Value {
+    let mut steps: Vec<_> = checklist(task).collect();
+    if steps.iter().any(|step| step_status(step) != "done") {
+        steps.retain(|step| step_status(step) != "done");
+        steps.sort_by_key(|step| step_status(step) != "in_progress");
+    }
+    let checklist = steps
+        .into_iter()
         .take(3)
         .map(|item| {
             Value::Object(clean_object(Map::from_iter([
                 ("id".into(), trimmed_value(item.get("id"), 64)),
                 ("text".into(), trimmed_value(item.get("text"), 120)),
-                (
-                    "status".into(),
-                    Value::String(
-                        string_value(item.get("status")).unwrap_or_else(|| "pending".into()),
-                    ),
-                ),
+                ("status".into(), Value::String(step_status(item).to_owned())),
             ])))
         })
         .collect::<Vec<_>>();
@@ -635,7 +675,10 @@ fn slim_task(task: &Map<String, Value>) -> Value {
             task.get("rev").cloned().unwrap_or(Value::Null),
         ),
         ("title".into(), trimmed_value(task.get("title"), 120)),
-        ("outcome".into(), trimmed_value(task.get("outcome"), 160)),
+        (
+            "outcome".into(),
+            trimmed_value(task.get("outcome"), RECOVERY_OUTCOME_CHARS),
+        ),
         ("parent_id".into(), trimmed_value(task.get("parent_id"), 64)),
         ("status".into(), trimmed_value(task.get("status"), 32)),
         ("assignee".into(), trimmed_value(task.get("assignee"), 64)),
@@ -649,7 +692,10 @@ fn slim_task(task: &Map<String, Value>) -> Value {
             trimmed_value(task.get("handoff_to"), 64),
         ),
         ("task_type".into(), trimmed_value(task.get("task_type"), 48)),
-        ("notes".into(), trimmed_value(task.get("notes"), 240)),
+        (
+            "notes".into(),
+            trimmed_value(task.get("notes"), RECOVERY_NOTES_CHARS),
+        ),
         ("checklist".into(), Value::Array(checklist)),
         (
             "updated_at".into(),
@@ -997,23 +1043,6 @@ fn trimmed_list(value: Option<&Value>, max_items: usize, max_chars: usize) -> Ve
         .collect()
 }
 
-fn trim_text(value: &str, max_chars: usize) -> String {
-    let text = value.trim();
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    if max_chars <= 3 {
-        return text.chars().take(max_chars).collect();
-    }
-    format!(
-        "{}...",
-        text.chars()
-            .take(max_chars - 3)
-            .collect::<String>()
-            .trim_end()
-    )
-}
-
 fn non_blank(value: Option<&Value>) -> bool {
     string_value(value).is_some_and(|value| !value.is_empty())
 }
@@ -1301,7 +1330,7 @@ mod tests {
         let done = json!({"id":"T2","status":"planned","blocked_by":["T1"],"open_blocked_by":[]});
         let missing =
             json!({"id":"T3","status":"planned","blocked_by":["T99"],"open_blocked_by":["T99"]});
-        let (_, attention) = task_slice(&[done.clone(), missing], "peer");
+        let (_, attention) = task_slice(&[done.clone(), missing], "peer", None);
         assert_eq!(attention.len(), 1);
         assert_eq!(attention[0]["id"], "T3");
         assert_eq!(

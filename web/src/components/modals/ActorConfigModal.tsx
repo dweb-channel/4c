@@ -38,6 +38,7 @@ import { createPortal } from "react-dom";
 import * as api from "../../services/api";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { formatCapabilityIdInput, parseCapabilityIdInput } from "../../utils/capabilityAutoload";
+import { trimBlock } from "../../utils/helpMarkdown";
 import { formatDaemonError } from "../../utils/daemonErrorText";
 import { commandInError } from "../../utils/commandError";
 import { CommandErrorBody } from "../CommandErrorBody";
@@ -79,6 +80,7 @@ import { useGroupStore, useModalStore, useUIStore } from "../../stores";
 import { SUPPORTED_RUNTIMES } from "../../types";
 import { isGrokBotUrl } from "../../utils/webModelTargetDraft";
 import { ModalFrame } from "./ModalFrame";
+import { PendingJumpNotice } from "./PendingJumpNotice";
 import { SettingsNotice } from "./settings/SettingsKit";
 import { useChatObscuringView } from "../../hooks/useChatObscuringView";
 
@@ -1187,6 +1189,7 @@ function CreateActorConfigModal({
           </div>
         );
       })()}
+      <PendingJumpNotice />
     </ModalFrame>
   );
 }
@@ -1494,7 +1497,8 @@ function EditActorConfigModal({
     JSON.stringify(parseCapabilityIdInput(baseline.current.capabilityAutoloadText));
   const basicsChanged =
     title.trim() !== baseline.current.title.trim() ||
-    (baseline.current.notesLoaded && actorNotes.trim() !== baseline.current.actorNotes.trim());
+    (baseline.current.notesLoaded &&
+      trimBlock(actorNotes) !== trimBlock(baseline.current.actorNotes));
   const otherChanges =
     scopeUnavailable ||
     hasSecretChanges ||
@@ -3048,6 +3052,7 @@ function EditActorConfigModal({
             document.body,
           )
         : null}
+      <PendingJumpNotice />
     </ModalFrame>
   );
 }

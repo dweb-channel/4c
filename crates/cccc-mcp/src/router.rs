@@ -821,6 +821,15 @@ fn postprocess_task_result(
     {
         return Err("archived_hidden: archived task is hidden by default".into());
     }
+    if arguments.get("include_parent").and_then(Value::as_bool) == Some(true) {
+        let parent = result
+            .get_mut("parent")
+            .ok_or(crate::task_summary::MISSING_PARENT_FIELD)?;
+        if !include_archived && parent.get("status").and_then(Value::as_str) == Some("archived") {
+            *parent = Value::Null;
+            result.insert("parent_hidden".into(), json!("archived"));
+        }
+    }
     crate::task_summary::summarize_children(result);
     crate::task_summary::list_page(result, arguments)
 }
@@ -1165,7 +1174,8 @@ fn insert_mail_pending_context(
     let Ok(group) = store.load(group_id) else {
         return;
     };
-    let Ok(Some(pending)) = cccc_core::inbox::mail_pending_summary(home, &group, actor_id) else {
+    let Ok(Some(pending)) = cccc_core::inbox::tool_mail_pending_summary(home, &group, actor_id)
+    else {
         return;
     };
     payload.insert("mail_pending".into(), pending);

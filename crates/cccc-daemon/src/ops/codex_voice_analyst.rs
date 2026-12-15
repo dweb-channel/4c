@@ -15,6 +15,7 @@ pub(crate) use claude::capture_host_environment as claude_host_environment;
 pub(crate) use claude::{claude_config_dir, load_claude_settings};
 mod control;
 mod grok;
+pub(crate) use grok::accepts_session_id as grok_accepts_session_id;
 mod grok_voice_auth;
 mod hermes_gateway;
 pub(crate) use grok_voice_auth::{grok_voice_bearer, grok_voice_credentials_available};
@@ -260,7 +261,7 @@ pub(crate) const MANAGED_AGENT_DELEGATION_ATTACHED_METHOD: &str =
     "cccc/managedAgent/delegationAttached";
 const CODEX_TURN_CORRELATION_KEY: &str = "cccc_turn_correlation_id";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LaunchConfig {
     pub workdir: PathBuf,
     pub runtime: ActorRuntime,
@@ -331,7 +332,7 @@ enum SessionPurpose {
     VoiceSecretary,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TurnReceipt {
     pub delegation_id: String,
     pub thread_id: String,

@@ -406,10 +406,9 @@ pub(super) async fn upgrade_terminal(
                     json!({"generation":generation}),
                 )
             })?;
-        let target = terminal::Target::Confirmation(prompt);
-        return Ok(
-            ws.on_upgrade(move |socket| terminal::serve(socket, state, target, query, principal))
-        );
+        return Ok(ws.on_upgrade(move |socket| {
+            terminal::serve_confirmation(socket, state, prompt, query, principal)
+        }));
     }
     let session = state
         .codex_voice
@@ -426,8 +425,7 @@ pub(super) async fn upgrade_terminal(
                 json!({"generation":generation}),
             )
         })?;
-    let target = terminal::Target::Analyst(session);
-    Ok(ws.on_upgrade(move |socket| terminal::serve(socket, state, target, query, principal)))
+    Ok(ws.on_upgrade(move |socket| terminal::serve(socket, state, session, query, principal)))
 }
 
 fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {

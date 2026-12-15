@@ -134,6 +134,14 @@ When a send request omits recipients or supplies an empty list, the daemon MUST 
 **Actor IDs**
 - Example: `"peer-1"`, `"claude-1"`
 
+For replies within one instance, a concrete Actor ID from the parent
+event's `by` or `data.to` identifies a member of that Group. An ID in
+`data.dst_to` on the outgoing source record identifies a member of the
+destination Group. If the ID is absent, the daemon MUST
+NOT resolve it as another Actor's display name. This applies whether
+the caller repeats the ID or the daemon supplies it by default.
+The caller may explicitly choose a different recipient by ID.
+
 **Selectors (MUST start with `@`)**
 - `@all`: all visible collaboration actors in the group
 - `@peers`: all visible peer actors
@@ -725,7 +733,10 @@ To relay a message from group A into group B:
 - If the source is unavailable due to permissions or retention, clients MUST show a clear “source unavailable” state (not silent failure).
 
 For replies over the local cross-group transport, each copy's `reply_to` MUST
-identify the parent in that copy's Group. The source audit record retains
+identify the parent in that copy's Group. This includes a reply to the sending Group's
+own audit record of an earlier cross-group message: the destination parent is
+the copy the transport delivered there, never a manual forward naming the same
+source, and without that copy nothing is written. The source audit record retains
 `dst_reply_to` for the destination parent, so a partially delivered reply can be
 retried without changing either thread or its destination Group. A conflicting
 retry MUST be rejected before any additional ledger write. Local cross-group
