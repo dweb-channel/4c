@@ -180,14 +180,15 @@ cccc im start
 
 报告安全漏洞的方式见 [SECURITY.md](SECURITY.md)。
 
-## 0.4.68 更新内容
+## 0.4.74 更新内容
 
-- **钉钉私聊直连 Chet。** 把一对一钉钉私聊切到 Chet：回答以 AI 卡片流式显示，发 `/stop` 可停止，图片和文件会交给 Chet。
-- **Claude 用量额度恢复**：CCCC 终端上的 Claude 成员重新上报用量，不读取任何密钥、不调用用量接口；已重置的窗口不再显示旧百分比。
-- **成员一轮结束就能收到邮件**；Claude 后台子代理运行期间成员保持"工作中"。
-- **Chet 面板与语音秘书。** Chet 面板更简洁，需要时直接弹出 Claude 的信任确认；被 Claude 拒绝的秘书任务留在队列中，其余可"丢弃"或"重新提交"。
+- **合入上游 ChesterRa/cccc v0.4.69–v0.4.74。** Chet 由 daemon 管理；每个工作组有一个 Shell 终端，可以邀请成员或 Chet 一起用；实时语音可以直接对 Chet 或正在运行的成员说话。
+- **为每个成员选择模型**（Codex 和 Claude Code 还能选推理强度），在成员编辑框或工具栏里都能改。
+- **配对另一台电脑从安装到连上一步步引导**，跨网络连接用的设备中转默认开启。
+- **开着 Clash Verge 的 TUN 也能直连**：不再把隧道的 198.18.x 地址发给对方。
+- **修复。** Claude 成员干完活不再一直显示“工作中”，其他工作组成员的工作状态即时更新，每个成员都能读到工作组的完整聊天记录。
 
-**从 4c v0.4.67 升级。** 使用 `cccc update` 或安装脚本，继续使用原有的 `CCCC_HOME`，然后一起重启 daemon 和 Web。详见 [0.4.68 发布说明](https://dweb-channel.github.io/4c/release/v0.4.68_release_notes)。
+**从 4c v0.4.68 升级。** 使用 `cccc update` 或安装脚本，继续使用原有的 `CCCC_HOME`，然后一起重启 daemon 和 Web。升级这次重启保不住 Chet 当前的回合。详见 [0.4.74 发布说明](https://dweb-channel.github.io/4c/release/v0.4.74_release_notes)。
 
 ## CLI 速查
 

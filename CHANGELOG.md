@@ -6,6 +6,61 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.74]
+
+Changes since the [dweb-channel/4c v0.4.68 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.68).
+This release includes upstream ChesterRa/cccc v0.4.69 to v0.4.74; their
+entries are in the upstream changelog.
+
+### Added
+
+- Choose the model, and for Codex and Claude Code the reasoning effort, in the
+  agent editor and from a model key in the agent's toolbar. Codex models come
+  from `model/list` and Antigravity models from `agy models`, through the
+  administrator-only `GET /api/v1/runtimes/{runtime}/models`, which keeps a
+  complete listing for 15 minutes. Saving from the toolbar restarts a running
+  agent.
+- Every Group member can read the Group's whole chat history with
+  `message_history`; Mail state and delivery stay per recipient.
+- Pairing another computer shows the install command, each runtime's
+  requirements and a third step once the new device connects.
+- Voice settings: **Audio devices** is its own tab beside **Realtime** and
+  **Secretary**. Bailian offers the dated snapshot
+  `fun-asr-realtime-2026-02-28`.
+- From upstream: a shell terminal for each Group that a member or Chet can be
+  invited to use, realtime voice calls to Chet or a running member, Grok
+  Build in TUI or ACP mode, Hermes Agent 1.0.2, cross-Group reply threads and
+  task reads with `include_parent`.
+
+### Changed
+
+- Chet is managed by the daemon, as in upstream: restarting only the Web no
+  longer stops it. Claude's workspace-trust prompt for a refused Chet start
+  and a DingTalk owner's `/stop` keep working with it.
+- The device relay is on by default (`session_node_relay_set`); the earlier
+  `relay_enabled` state field is not read.
+- Group connections are listed compactly, those needing attention first,
+  five a page.
+- Replying to a message whose sender is no longer a member addresses that
+  message's own audience.
+- Text defaults to 90%.
+- Bailian in Singapore offers and accepts only `fun-asr-realtime`, the one
+  model Bailian serves there.
+
+### Fixed
+
+- A terminal's working state comes from its root OSC 7501 report only. A
+  Claude member no longer shows as working after it finishes because of a
+  subagent report ([#14](https://github.com/dweb-channel/4c/pull/14) is
+  reverted).
+- With a proxy's TUN mode on (Clash Verge, Surge, sing-box), Direct
+  invitations, LAN hints and session nodes no longer advertise the tunnel's
+  198.18.0.0/15 address; physical interfaces come before VPN and tunnel ones.
+- Other Groups' members in the sidebar show working as soon as they start or
+  finish, instead of on the next 15-second read.
+- The compact phone composer centres its placeholder, and mobile layouts no
+  longer overlap.
+
 ## [0.4.68]
 
 Changes since the [dweb-channel/4c v0.4.67 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.67).

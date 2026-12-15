@@ -180,14 +180,15 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.68
+## What's new in 0.4.74
 
-- **Chet in DingTalk private chats.** Route a one-to-one DingTalk chat to Chet: answers stream into an AI card, `/stop` stops the work, and images and files reach Chet.
-- **Claude usage limits are back** for members on CCCC's terminal, without reading keys or calling usage endpoints. Reset windows no longer show old percentages.
-- **Mail arrives as soon as a member finishes a turn**, and Claude members stay "working" while background subagents run.
-- **Chet panel and Voice Secretary.** A calmer Chet panel that opens Claude's trust prompt when needed; Secretary tasks Claude refused stay queued, with Discard and Resubmit for the rest.
+- **Upstream ChesterRa/cccc v0.4.69–v0.4.74.** Chet runs under the daemon, each Group gets a shell terminal you can invite a member or Chet into, and realtime voice calls reach Chet or a running member.
+- **Choose each agent's model** (and reasoning effort for Codex and Claude Code) in the agent editor or from the toolbar.
+- **Pair another computer from install to connection**, with the device relay on by default for connections across networks.
+- **Direct connections work with Clash Verge's TUN mode on**: the tunnel's 198.18.x address is no longer advertised.
+- **Fixes.** Claude members no longer stay "working" after they finish, other Groups' members show working at once, and every member can read the Group's whole chat history.
 
-**Upgrading from 4c v0.4.67.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. Details: [0.4.68 release notes](https://dweb-channel.github.io/4c/release/v0.4.68_release_notes).
+**Upgrading from 4c v0.4.68.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. The restart into this version cannot keep Chet's current turn. Details: [0.4.74 release notes](https://dweb-channel.github.io/4c/release/v0.4.74_release_notes).
 
 ## CLI cheat sheet
 
