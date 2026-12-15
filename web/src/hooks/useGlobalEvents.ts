@@ -13,6 +13,7 @@ import {
   subscribePageSoundRuntime,
 } from "../features/pageSound/controller";
 import { refreshGlobalEventsFallback } from "./globalEventFallback";
+import { noteGroupActivity } from "../components/layout/groupBarsRefresh";
 import {
   globalEventErrorCode,
   shouldKeepGlobalEventsConnected,
@@ -155,6 +156,8 @@ export function useGlobalEvents({
             missedWhileHidden = true;
             return;
           }
+          // Sidebar bars of Groups that are not open follow their members' work.
+          if (ev?.kind === "actor.activity") noteGroupActivity(String(ev.group_id || ""));
           if (shouldRefreshGroupsAfterGlobalEvent(ev)) {
             invalidateAndRefreshGroups();
           }
