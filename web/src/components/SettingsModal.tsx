@@ -22,6 +22,7 @@ import { useModalA11y } from "../hooks/useModalA11y";
 import { useChatObscuringView } from "../hooks/useChatObscuringView";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 
+import type { VoiceSettingsSection } from "./modals/settings/VoiceSettingsTab";
 const AutomationTab = lazy(() =>
   import("./modals/settings/AutomationTab").then((module) => ({ default: module.AutomationTab })),
 );
@@ -139,7 +140,7 @@ export function SettingsModal({
   onOpenMember,
 }: SettingsModalProps) {
   const { t } = useTranslation("settings");
-  const [voiceSection, setVoiceSection] = useState<"secretary" | "realtime">("realtime");
+  const [voiceSection, setVoiceSection] = useState<VoiceSettingsSection>("realtime");
   const [voiceAudioRequest, setVoiceAudioRequest] = useState(0);
   const [voiceFeatureRequest, setVoiceFeatureRequest] = useState(0);
   const [imFocusTarget, setImFocusTarget] = useState<
@@ -562,7 +563,9 @@ export function SettingsModal({
       setFocusReachOnOpen(false);
       if (nextTab) setGroupTab(nextTab as GroupTabId);
     }
-    if (settingsTarget.voiceSection) setVoiceSection(settingsTarget.voiceSection);
+    // Opening the audio devices shows their tab.
+    if (settingsTarget.voiceAudio) setVoiceSection("audio");
+    else if (settingsTarget.voiceSection) setVoiceSection(settingsTarget.voiceSection);
     setVoiceAudioRequest(settingsTarget.voiceAudio ? settingsTarget.nonce : 0);
     setVoiceFeatureRequest(
       settingsTarget.voiceSection && !settingsTarget.voiceAudio ? settingsTarget.nonce : 0,

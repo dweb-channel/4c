@@ -168,7 +168,7 @@ describe("global voice configuration", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  const render = (section: "secretary" | "realtime" = "secretary") =>
+  const render = (section: "secretary" | "realtime" | "audio" = "secretary") =>
     act(async () =>
       root.render(
         <VoiceSettingsTab
@@ -200,6 +200,7 @@ describe("global voice configuration", () => {
     expect([...voiceTabs].map((tab) => tab.textContent)).toEqual([
       "voiceSettings.realtime",
       "voiceSettings.secretary",
+      "voiceAudio.title",
     ]);
     expect(select("runtime").value).toBe("");
     await change("runtime", "claude");
@@ -237,6 +238,16 @@ describe("global voice configuration", () => {
       );
     },
   );
+  it("shows the audio devices as their own tab, open with nothing to fold", async () => {
+    await render("audio");
+    const panel = host.querySelector<HTMLElement>("#voice-settings-audio-panel")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector("[data-voice-audio-settings]")).not.toBeNull();
+    expect(panel.querySelector('[aria-controls="voice-audio-body"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>("#voice-settings-secretary-panel")!.hidden).toBe(true);
+    await render("realtime");
+    expect(host.querySelector<HTMLElement>("#voice-settings-audio-panel")!.hidden).toBe(true);
+  });
   it("shows Realtime calls with no Chet runtime in it", async () => {
     await render("realtime");
     expect(host.querySelector("[data-realtime-settings]")?.getAttribute("data-active")).toBe(

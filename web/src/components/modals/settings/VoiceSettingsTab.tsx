@@ -10,6 +10,9 @@ import { useVoiceSecretarySettings } from "./useVoiceSecretarySettings";
 import { Button } from "../../ui/button";
 import { UnderlineTabs } from "../../ui/underline-tabs";
 
+/** Realtime calls, the Secretary, and the audio devices both of them use. */
+export type VoiceSettingsSection = "realtime" | "secretary" | "audio";
+
 export function VoiceSettingsTab({
   isActive,
   onBeforeLeaveChange,
@@ -21,8 +24,8 @@ export function VoiceSettingsTab({
   initialFocusRef,
 }: {
   voice: CodexVoiceShellState;
-  section?: "secretary" | "realtime";
-  onSectionChange: (section: "secretary" | "realtime") => void;
+  section?: VoiceSettingsSection;
+  onSectionChange: (section: VoiceSettingsSection) => void;
   isDark: boolean;
   audioRequest?: number;
   featureRequest?: number;
@@ -97,23 +100,17 @@ export function VoiceSettingsTab({
           </Button>
         }
       >
-        <VoiceAudioSettings
-          active={isActive}
-          devices={devices}
-          focusRequest={audioRequest}
-          initialFocusRef={initialFocusRef}
-        />
         <div ref={featureTabs}>
           <UnderlineTabs
             ariaLabel={t("voiceSettings.title")}
             idBase="voice-settings"
-            tabs={(["realtime", "secretary"] as const).map((part) => ({
+            tabs={(["realtime", "secretary", "audio"] as const).map((part) => ({
               id: part,
-              label: t(`voiceSettings.${part}`),
+              label: part === "audio" ? t("voiceAudio.title") : t(`voiceSettings.${part}`),
               panelId: `voice-settings-${part}-panel`,
             }))}
             activeId={section}
-            onChange={(id) => onSectionChange(id as "secretary" | "realtime")}
+            onChange={(id) => onSectionChange(id as VoiceSettingsSection)}
           />
         </div>
         <VoiceSecretarySettings
@@ -134,6 +131,20 @@ export function VoiceSettingsTab({
           <CodexVoiceSettingsPanel
             active={isActive && section === "realtime"}
             controller={voice.controller}
+          />
+        </section>
+        <section
+          id="voice-settings-audio-panel"
+          role="tabpanel"
+          hidden={section !== "audio"}
+          aria-labelledby="voice-settings-tab-audio"
+        >
+          <VoiceAudioSettings
+            active={isActive && section === "audio"}
+            devices={devices}
+            focusRequest={audioRequest}
+            initialFocusRef={initialFocusRef}
+            alwaysOpen
           />
         </section>
       </SettingsPage>
