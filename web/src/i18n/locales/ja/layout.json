@@ -343,7 +343,11 @@
     "keyUsesLabel": "使用回数",
     "invitationAddress": "招待に記録された接続先",
     "invitationAddressChanged": "現在の受信アドレスは {{address}} です。このアドレスを共有するには、新しい招待を作成してください。",
-    "savedPrivateAddressMissing": "保存済みのプライベート IP は現在のネットワークインターフェースにありません。「変更」で別のアドレスを選べます。VPN や転送先から到達できる場合は、そのまま使えます。"
+    "savedPrivateAddressMissing": "保存済みのプライベート IP は現在のネットワークインターフェースにありません。「変更」で別のアドレスを選べます。VPN や転送先から到達できる場合は、そのまま使えます。",
+    "connectedGroups": "接続済みグループ",
+    "paginationRange": "{{total}} 件中 {{start}}–{{end}} 件",
+    "prevPage": "前へ",
+    "nextPage": "次へ"
   },
   "groupRun": {
     "retiredSkipped": "起動しませんでした：{{names}}。Cursor CLI は廃止されました。各メンバーの設定で別のランタイムを選んでください。",

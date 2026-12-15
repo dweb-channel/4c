@@ -81,26 +81,28 @@ function GroupConnectionsDialog({
       }}
     >
       <DialogContent
-        className="w-[min(calc(100vw-2rem),60rem)] max-h-[calc(100dvh-2rem)] gap-4 p-4 max-sm:max-h-[calc(100dvh-1rem)] max-sm:w-[calc(100vw-1rem)] sm:p-6"
+        className="w-[min(calc(100vw-2rem),60rem)] max-h-[calc(100dvh-2rem)] gap-3 p-4 max-sm:max-h-[calc(100dvh-1rem)] max-sm:w-[calc(100vw-1rem)] sm:p-5"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (document.activeElement === document.body && returnFocus.current?.isConnected)
             returnFocus.current.focus();
         }}
       >
-        <DialogTitle
-          title={`${t("groupConnections.title")} · ${currentTitle}`}
-          className="line-clamp-2 shrink-0 break-words pr-8 text-lg font-semibold [overflow-wrap:anywhere]"
-        >
-          {t("groupConnections.title")} · {currentTitle}
-        </DialogTitle>
-        <DialogDescription className="shrink-0 text-sm leading-relaxed">
-          {t("groupConnections.description")}
-        </DialogDescription>
-        {/* Leaving clears connect_invite, so the invitation review keeps its own flow without the link. */}
-        {!invitation && current && (
-          <ExistingSessionsHint onOpen={() => onOpenExistingSessions(current)} />
-        )}
+        <div className="shrink-0 space-y-1">
+          <DialogTitle
+            title={`${t("groupConnections.title")} · ${currentTitle}`}
+            className="line-clamp-2 break-words pr-8 text-base font-semibold [overflow-wrap:anywhere] sm:text-lg"
+          >
+            {t("groupConnections.title")} · {currentTitle}
+          </DialogTitle>
+          <DialogDescription className="text-xs leading-relaxed text-[var(--color-text-secondary)] sm:text-[13px]">
+            {t("groupConnections.description")}
+          </DialogDescription>
+          {/* Leaving clears connect_invite, so the invitation review keeps its own flow without the link. */}
+          {!invitation && current && (
+            <ExistingSessionsHint onOpen={() => onOpenExistingSessions(current)} />
+          )}
+        </div>
         {/* One scrolling body keeps actions reachable even with long names on short screens. */}
         <div
           role="region"

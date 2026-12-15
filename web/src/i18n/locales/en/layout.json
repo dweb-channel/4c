@@ -343,7 +343,11 @@
     "keyUsesLabel": "Uses",
     "invitationAddress": "Address in this invitation",
     "invitationAddressChanged": "The current receiving address is {{address}}. To share that address, create a new invitation.",
-    "savedPrivateAddressMissing": "This saved private IP is absent from the current network interfaces. Choose Change to use another address, or keep it if the other computer can reach it through a VPN or forwarding."
+    "savedPrivateAddressMissing": "This saved private IP is absent from the current network interfaces. Choose Change to use another address, or keep it if the other computer can reach it through a VPN or forwarding.",
+    "connectedGroups": "Connected groups",
+    "paginationRange": "{{start}}–{{end}} of {{total}}",
+    "prevPage": "Previous",
+    "nextPage": "Next"
   },
   "groupRun": {
     "retiredSkipped": "Not started: {{names}}. Cursor CLI has been retired; choose another runtime in each member’s settings.",

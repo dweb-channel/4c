@@ -10,11 +10,14 @@ export function ExistingSessionsHint({ onOpen }: { onOpen: () => void }) {
   const canAdd = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
   if (!canAdd) return null;
   return (
-    <p className="shrink-0 text-sm leading-relaxed text-[var(--color-text-secondary)]">
+    <p className="shrink-0 text-xs leading-relaxed text-[var(--color-text-tertiary)]">
+      <span aria-hidden="true" className="mr-1 select-none opacity-70">
+        ↳
+      </span>
       {t("groupConnections.membersStaySeparate")}{" "}
       <button
         type="button"
-        className="underline underline-offset-2 hover:text-[var(--color-text-primary)]"
+        className="text-[var(--color-text-secondary)] underline underline-offset-2 hover:text-[var(--color-text-primary)]"
         onClick={onOpen}
       >
         {t("groupConnections.useExistingSessions")}

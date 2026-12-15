@@ -343,7 +343,11 @@
     "keyUsesLabel": "使用次数",
     "invitationAddress": "邀请内的连接地址",
     "invitationAddressChanged": "当前保存的接收地址为 {{address}}。如需分享这个地址，请创建新邀请。",
-    "savedPrivateAddressMissing": "当前网卡未列出已保存的私网 IP。可点「更改」选择新地址。如果对方仍可通过 VPN 或转发访问原地址，也可以继续使用。"
+    "savedPrivateAddressMissing": "当前网卡未列出已保存的私网 IP。可点「更改」选择新地址。如果对方仍可通过 VPN 或转发访问原地址，也可以继续使用。",
+    "connectedGroups": "已连接工作组",
+    "paginationRange": "第 {{start}}–{{end}} 条，共 {{total}} 条",
+    "prevPage": "上一页",
+    "nextPage": "下一页"
   },
   "groupRun": {
     "retiredSkipped": "未启动：{{names}}。Cursor CLI 已退役，请在这些成员的设置里换一个运行时。",

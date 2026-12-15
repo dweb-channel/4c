@@ -25,12 +25,13 @@ export function DirectSharedInvitations({
   const [deleting, setDeleting] = useState<string | null>(null);
   if (!invitations.length) return null;
   return (
-    <section className="space-y-3" aria-label={t("direct.sharedInvitations")}>
-      <h3 className="font-semibold">
-        {t("direct.sharedInvitations")}{" "}
-        <span className="text-[var(--color-text-secondary)]">{invitations.length}</span>
+    <section className="space-y-2" aria-label={t("direct.sharedInvitations")}>
+      <h3 className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
+        <span>{t("direct.sharedInvitations")}</span>
+        <span aria-hidden="true">·</span>
+        <span className="tabular-nums">{invitations.length}</span>
       </h3>
-      <ul className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] gap-3">
+      <ul className="space-y-2">
         {invitations.map((invitation) => (
           <li key={invitation.id}>
             <DirectInvitationCard

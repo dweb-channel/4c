@@ -39,7 +39,7 @@ export function DirectConnectionsPanel({
   return (
     <div
       ref={panel}
-      className={fill ? "flex min-h-full flex-col gap-4 text-sm" : "space-y-4 text-sm"}
+      className={fill ? "flex min-h-full flex-col gap-3 text-sm" : "space-y-3 text-sm"}
     >
       {(error || pollFailed) && (
         <p role="alert" className="break-words text-[var(--color-accent-danger)]">

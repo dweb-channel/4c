@@ -44,13 +44,11 @@ export function GroupConnectionsPanel(props: {
             activeId={active}
             onChange={(option) => setMode(option as "account" | "direct")}
           />
-          <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
-            {t(
-              active === "account"
-                ? "groupConnections.accountRequirement"
-                : "groupConnections.directRequirement",
-            )}
-          </p>
+          {active === "account" && (
+            <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
+              {t("groupConnections.accountRequirement")}
+            </p>
+          )}
         </div>
       )}
       <div
