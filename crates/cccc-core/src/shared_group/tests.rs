@@ -423,3 +423,178 @@ fn the_store_only_accepts_valid_successor_rosters() {
     );
     assert_eq!(state.clock(), Hlc { ms: 9, counter: 1 });
 }
+
+mod replication {
+    use super::*;
+    use crate::shared_group::import::{ImportOutcome, export, import, version_vector};
+
+    fn group_ledger(instance: &Instance) -> std::path::PathBuf {
+        let dir = instance.home.groups_dir().join("g_shared");
+        std::fs::create_dir_all(&dir).expect("group dir");
+        dir.join("ledger.jsonl")
+    }
+
+    fn share(owner: &Instance, members: &[&Instance]) {
+        let roster = shared(owner, members);
+        for instance in std::iter::once(owner).chain(members.iter().copied()) {
+            SharedGroupStore::new(&instance.home, "g_shared")
+                .expect("store")
+                .save_roster(&roster)
+                .expect("roster");
+            group_ledger(instance);
+        }
+    }
+
+    fn send(instance: &Instance, by: &str, to: &[&str], text: &str) -> Event {
+        let mut event = message(by, text);
+        event.data.insert("to".into(), json!(to));
+        crate::ledger::append(&group_ledger(instance), &event).expect("append");
+        crate::ledger::read_all(&group_ledger(instance))
+            .expect("read")
+            .pop()
+            .expect("appended")
+    }
+
+    #[test]
+    fn local_appends_are_sealed_in_order_and_keep_the_local_user() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let first = send(&alice, "user", &["@all"], "one");
+        let second = send(&alice, "claude-1", &["user"], "two");
+        assert_eq!(
+            first.by, "user",
+            "this instance's person stays user locally"
+        );
+        assert_eq!(second.data["to"], json!(["user"]));
+        assert_eq!(SgMeta::of(&first).expect("sealed").seq, 1);
+        assert_eq!(SgMeta::of(&second).expect("sealed").seq, 2);
+
+        let mut local_only = Event::new("actor.activity", "g_shared");
+        local_only.by = "system".into();
+        crate::ledger::append(&group_ledger(&alice), &local_only).expect("append");
+        let stored = crate::ledger::read_all(&group_ledger(&alice)).expect("read");
+        assert!(
+            !stored[2].data.contains_key("sg"),
+            "local kinds are not replicated"
+        );
+        assert_eq!(
+            version_vector(&alice.home, "g_shared").expect("vv"),
+            VersionVector::from([("alice".into(), 2)])
+        );
+    }
+
+    #[test]
+    fn events_replicate_with_people_mapped_per_replica() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        send(&alice, "user", &["user:bob"], "hi bob");
+        send(&alice, "claude-1", &["user"], "for alice");
+
+        let wire = export(&alice.home, "g_shared", "alice", 1, 10).expect("export");
+        assert_eq!(wire[0].by, "user:alice");
+        assert_eq!(wire[1].data["to"], json!(["user:alice"]));
+        for event in &wire {
+            assert_eq!(
+                import(&bob.home, "g_shared", event).expect("import"),
+                ImportOutcome::Appended { released: 0 }
+            );
+        }
+        assert_eq!(
+            import(&bob.home, "g_shared", &wire[0]).expect("again"),
+            ImportOutcome::AlreadyHeld
+        );
+        let at_bob = crate::ledger::read_all(&group_ledger(&bob)).expect("read");
+        assert_eq!(at_bob[0].by, "user:alice");
+        assert_eq!(
+            at_bob[0].data["to"],
+            json!(["user"]),
+            "bob is user on his own replica"
+        );
+        assert_eq!(at_bob[1].data["to"], json!(["user:alice"]));
+
+        // Bob's reply chains on his own author stream and travels back.
+        send(&bob, "user", &["user:alice"], "hi alice");
+        let back = export(&bob.home, "g_shared", "bob", 1, 10).expect("export");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].by, "user:bob");
+        assert!(matches!(
+            import(&alice.home, "g_shared", &back[0]).expect("import"),
+            ImportOutcome::Appended { .. }
+        ));
+        let at_alice = crate::ledger::read_all(&group_ledger(&alice)).expect("read");
+        assert_eq!(at_alice[2].by, "user:bob");
+        assert_eq!(at_alice[2].data["to"], json!(["user"]));
+    }
+
+    #[test]
+    fn out_of_order_events_wait_and_are_released_in_order() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        for text in ["a", "b", "c"] {
+            send(&alice, "user", &["@all"], text);
+        }
+        let wire = export(&alice.home, "g_shared", "alice", 1, 10).expect("export");
+        assert_eq!(
+            import(&bob.home, "g_shared", &wire[2]).expect("3"),
+            ImportOutcome::Waiting
+        );
+        assert_eq!(
+            import(&bob.home, "g_shared", &wire[1]).expect("2"),
+            ImportOutcome::Waiting
+        );
+        assert_eq!(
+            import(&bob.home, "g_shared", &wire[0]).expect("1"),
+            ImportOutcome::Appended { released: 2 }
+        );
+        let texts: Vec<_> = crate::ledger::read_all(&group_ledger(&bob))
+            .expect("read")
+            .iter()
+            .map(|event| event.data["text"].clone())
+            .collect();
+        assert_eq!(texts, vec![json!("a"), json!("b"), json!("c")]);
+    }
+
+    #[test]
+    fn a_removed_or_dissolved_replica_cannot_write() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let store = SharedGroupStore::new(&bob.home, "g_shared").expect("store");
+        let mut roster = store.roster().expect("roster");
+        roster.remove("bob", 0).expect("remove");
+        roster.sign(&alice.identity).expect("sign");
+        store.save_roster(&roster).expect("save");
+        let error = crate::ledger::append(&group_ledger(&bob), &message("user", "late"))
+            .expect_err("read-only");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_seal_whose_ledger_write_landed_before_a_crash_is_recovered() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let first = send(&alice, "user", &["@all"], "one");
+        // Simulate a stop between the ledger write and settling the seal.
+        let store = SharedGroupStore::new(&alice.home, "g_shared").expect("store");
+        let mut state = store.state().expect("state");
+        let landed = state.heads.remove("alice").expect("head");
+        state.pending = Some(crate::shared_group::append::PendingSeal {
+            event_id: first.id.clone(),
+            head: landed,
+        });
+        store.save_state(&state).expect("save");
+
+        let second = send(&alice, "user", &["@all"], "two");
+        assert_eq!(
+            SgMeta::of(&second).expect("sealed").seq,
+            2,
+            "no seq is reused"
+        );
+        let wire = export(&alice.home, "g_shared", "alice", 1, 10).expect("export");
+        for event in &wire {
+            assert!(matches!(
+                import(&bob.home, "g_shared", event).expect("import"),
+                ImportOutcome::Appended { .. }
+            ));
+        }
+    }
+}

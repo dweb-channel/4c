@@ -217,6 +217,24 @@ fn append_with(
         .read(true)
         .open(path)?;
     let original_len = file.metadata()?.len();
+    let sealed_event;
+    let (event, sealing) = match crate::shared_group::append::prepare(path, event, &mut file)? {
+        Some((sealed, sealing)) => {
+            sealed_event = sealed;
+            (&sealed_event, Some(sealing))
+        }
+        None => (event, None),
+    };
+    // A sealed event's chain position is settled before the lock is released. A
+    // failure here leaves the seal pending; the next append resolves it from the
+    // ledger's last line, so it never turns a durable append into an error.
+    let settle = |sealing: Option<crate::shared_group::append::Sealing>, written: bool| {
+        if let Some(sealing) = sealing
+            && let Err(error) = crate::shared_group::append::finish(sealing, written)
+        {
+            tracing::warn!(%error, "could not settle a shared Group seal");
+        }
+    };
     let mut encoded = serde_json::to_vec(event).map_err(io::Error::other)?;
     encoded.push(b'\n');
     if original_len > 0 {
@@ -234,6 +252,7 @@ fn append_with(
             appended_bytes_match(&mut file, original_len, &encoded),
             Ok(true)
         ) {
+            settle(sealing, true);
             let source = snapshot::Source::from_file(path, &file).ok();
             let _ = FileExt::unlock(&lock);
             if let Some(source) = source {
@@ -248,7 +267,13 @@ fn append_with(
             crate::ledger_index::note_append(path, event, encoded.len());
             return Ok(());
         }
-        file.set_len(original_len).map_err(|rollback| {
+        let truncated = file.set_len(original_len);
+        // Without the event, the seal is released; if the truncation failed the
+        // pending seal stays and the next append checks the ledger's last line.
+        if truncated.is_ok() {
+            settle(sealing, false);
+        }
+        truncated.map_err(|rollback| {
             io::Error::other(format!(
                 "{error}; rollback_failed: could not truncate incomplete ledger append: {rollback}"
             ))
@@ -261,6 +286,7 @@ fn append_with(
         let _ = FileExt::unlock(&lock);
         return Err(error);
     }
+    settle(sealing, true);
     let source = snapshot::Source::from_file(path, &file).ok();
     let _ = FileExt::unlock(&lock);
     if let Some(source) = source {

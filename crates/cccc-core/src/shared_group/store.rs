@@ -16,6 +16,9 @@ pub struct ReplicaState {
     pub heads: BTreeMap<String, ChainHead>,
     #[serde(default)]
     pub hlc: String,
+    /// A local seal whose ledger write has not been confirmed (see `append`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<super::append::PendingSeal>,
 }
 
 impl ReplicaState {

@@ -176,7 +176,7 @@ pub fn check_authority(
     if event.kind.starts_with("group.") && !is_owner {
         return Err(deny(format!("{} (owner only)", event.kind)));
     }
-    if event.kind.starts_with("actor.") {
+    if event.kind.starts_with("actor.") || event.kind == super::append::AGENT_KIND {
         for actor in referenced_actors(event) {
             if agent_owner(&actor, roster) != author {
                 return Err(deny(format!("{} for agent {actor}", event.kind)));
