@@ -108,9 +108,9 @@ export function ChetComposer({
       <div className="mx-auto flex max-w-3xl flex-col gap-2">
         {notice}
         {/* One box for the text and its actions; a style may draw it as a single surface. */}
-        <div className="flex flex-col gap-2" data-chet-composer-box>
+        <div className="relative min-w-0" data-chet-composer-box>
           <Textarea
-            className="min-h-16 max-h-40 resize-none"
+            className="min-h-16 max-h-40 w-full resize-none pr-24"
             value={draft}
             rows={2}
             aria-label={t("chet.composer.inputLabel")}
@@ -130,19 +130,21 @@ export function ChetComposer({
               if (!sendBlocked) onSend();
             }}
           />
-          <div className="flex min-w-0 flex-wrap items-center gap-2" data-chet-composer-actions>
-            <div className="ml-auto flex flex-none flex-wrap items-center justify-end gap-2">
-              <Button
-                type="submit"
-                size="sm"
-                className="max-sm:min-h-11"
-                disabled={!draft.trim() || Boolean(sendBlocked)}
-                title={sendBlocked || undefined}
-              >
-                <SendIcon size={15} aria-hidden="true" />
-                {t("chet.composer.send")}
-              </Button>
-            </div>
+          {/* Send floats in the box's bottom-right corner, so no row is spent on it. */}
+          <div
+            className="absolute bottom-2 right-2 flex items-center gap-2"
+            data-chet-composer-actions
+          >
+            <Button
+              type="submit"
+              size="sm"
+              className="max-sm:min-h-11"
+              disabled={!draft.trim() || Boolean(sendBlocked)}
+              title={sendBlocked || undefined}
+            >
+              <SendIcon size={15} aria-hidden="true" />
+              {t("chet.composer.send")}
+            </Button>
           </div>
         </div>
       </div>
