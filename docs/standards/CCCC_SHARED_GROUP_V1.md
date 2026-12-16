@@ -296,18 +296,77 @@ member's delivery. Each member can still pause or stop its own agents.
 
 ## 10. Convergence of mutable state
 
-*Not yet implemented beyond chat and agent cards.*
+*Task and context replication is not yet implemented; this section is its
+design. Chat and agent cards replicate today.*
 
-Chat is append-only and needs no merge. State derived from events must reach
-the same result on every replica regardless of append order:
+Chat is append-only and needs no merge. Task and context state must reach the
+same result on every replica whatever the order events arrive in. Task
+lifecycle, claims, permissions and parent links depend on each other, so a
+replica does not apply a task operation once, on arrival. It keeps every
+operation as a fact and derives the state by replaying all of them in one
+order.
 
-- **Task and context fields** are last-writer-wins registers. The write with
-  the higher `(hlc, author)` wins.
-- **Deletion** is a tombstone that beats every write with a lower
-  `(hlc, author)`.
-- **Claims.** When several members claim a task concurrently, the claim with
-  the lowest `(hlc, author)` since the last release wins. A losing claimant's
-  replica notifies its agent with "claimed first by …".
+- **Facts.** A member's context change is replicated as an
+  `x.cccc.shared.context` event, sealed on its author chain. It carries the
+  operations as they were after the author's own replica applied them, with
+  every outcome fixed: the task ID a create was given, the time, the explicit
+  set of task IDs a delete removed (never recomputed from the subtree
+  elsewhere), parent and blocker references resolved to IDs, and for a claim a
+  `claim_id` (event ID and operation index). An operation that ends a holding,
+  such as a release, names the `claim_id` it ends. People appear as
+  `user:<handle>`, and `client_request_id` is scoped to its author. The local
+  `context.sync` event stays local, as a summary.
+- **Baseline.** When a Group is shared, the owner seals one baseline event: a
+  snapshot of its tasks and context, limited to the fields replicated in a
+  shared Group. An agent's private state, local paths and secrets stay local.
+- **Replay.** A replica's shared context is the baseline with every fact
+  replayed in `(hlc, author, seq, op_index)` order by a pure function. IDs,
+  times and authors come from the facts; replay reads no local clock and
+  allocates nothing. A fact that arrives late, a revocation (§15) and a change
+  of `final_seq` rebuild the state from the baseline.
+- **Two kinds of check.** Identity, signature and chain are checked on
+  import, and a failing event is rejected (§7.1). Permission, the current
+  holder and whether a task exists depend on the state at that point in the
+  order, so they are decided during replay: an operation that does not hold is
+  skipped and its reason recorded, and its author's chain is never stalled. An
+  update that arrives before its create is skipped until the create is in the
+  order, and the next rebuild applies it.
+- **Claims.** The first claim in the order holds the task; a later claim in
+  the same holding is skipped, and the losing claimant's replica tells its
+  agent "claimed first by ...". A release ends only the `claim_id` it names, so
+  a loser's release changes nothing and never promotes a loser. Done, archive,
+  reassignment away from the holder, deletion and the holder's removal end the
+  holding; reopening does not revive it. The assignee a claim sets follows the
+  winning claim, because replay writes it there.
+- **Deletion and execution.** Deletion is a tombstone over its explicit ID
+  set, and no update revives a deleted task. Restore keeps its meaning: it
+  returns archived tasks only. A task whose execution took effect anywhere in
+  the order is archived instead of deleted, so no order loses execution
+  history; `ever_executed` becomes true only from an execution that took
+  effect. A child attached while its parent is deleted is kept and its
+  dangling parent cleared. Of two attachments that would form a cycle, the one
+  later in the order is skipped.
+- **Versions.** `if_version` and `if_task_rev` guard local writes only. A
+  rebuild advances a task's local `rev` and raises notifications and
+  automation only when that task's final state changed; a repeated import, an
+  older write or an equal value changes nothing visible.
+- **Task IDs.** The owner's tasks are `T<n>`. *Members' task IDs are pending a
+  decision (§19.3).* Each author keeps its own high-water mark, so tasks
+  created offline never collide.
+- **Upgrade.** When an existing shared Group turns on task replication, each
+  member's earlier local tasks move to a read-only archive on its instance.
+  They are not replicated and take no part in ID lookup. Shared tasks start
+  from the owner's baseline. An earlier reference is never rewritten: it
+  resolves by the instance it came from and whether it predates replication,
+  to the archive, or else to a history entry showing its original title,
+  which cannot be opened or edited.
+- **Group settings.** Title, topic and Group-wide pause travel as an
+  owner-signed settings document whose digest is the roster's
+  `settings_digest`; a replica accepts the roster and its settings as a pair.
+  Removals in a newer roster apply at once even before its settings arrive,
+  and until a replica has confirmed the pause state it holds delivery.
+  Attached directories and starting or stopping local agents stay with each
+  instance.
 - **Reply-request obligations** close on the earliest qualifying reply or
   cancellation by `(hlc, author)`.
 
