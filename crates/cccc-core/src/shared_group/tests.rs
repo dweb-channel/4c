@@ -726,3 +726,51 @@ fn agent_ids_carry_their_members_handle() {
     );
     add(&alice, "claude-1").expect("the owner keeps ordinary IDs");
 }
+
+#[test]
+fn the_agent_limit_counts_the_first_cards_on_every_replica() {
+    let alice = instance();
+    let store = SharedGroupStore::new(&alice.home, "g_shared").expect("store");
+    std::fs::create_dir_all(store.path("")).expect("dir");
+    // 257 cards; two added concurrently at the same millisecond by different members.
+    let mut order = std::collections::BTreeMap::new();
+    for index in 0..255 {
+        order.insert(
+            format!("a{index}"),
+            (format!("{}-0", 1000 + index), "alice".to_owned()),
+        );
+    }
+    order.insert(
+        "bob-late".to_owned(),
+        ("5000-0".to_owned(), "bob".to_owned()),
+    );
+    order.insert(
+        "a-late".to_owned(),
+        ("5000-0".to_owned(), "alice".to_owned()),
+    );
+    crate::fs::write_secret_json(&store.path("agent_order.json"), &order).expect("order");
+    let (counted, over) = store.agent_limit();
+    assert_eq!(counted.len(), MAX_AGENTS);
+    assert_eq!(over, vec!["bob-late".to_owned()], "ties break by author");
+}
+
+#[test]
+fn a_members_agents_are_all_peers() {
+    let groups = crate::GroupStore::new(instance().home.clone()).expect("groups");
+    let group = groups.create("Shared", "").expect("group");
+    let doc = groups
+        .mutate(&group.group_id, |doc| {
+            doc.extra.insert(
+                store::SHARED_GROUP_KEY.into(),
+                json!({"handle": "bob", "owner": false, "people": []}),
+            );
+            crate::actors::add(doc, cccc_contracts::Actor::new("bob-dev")).map(|_| ())
+        })
+        .and_then(|()| groups.load(&group.group_id))
+        .expect("doc");
+    assert_eq!(
+        crate::actors::effective_role(&doc, "bob-dev"),
+        Some(cccc_contracts::ActorRole::Peer),
+        "@foreman names only the owner's foreman"
+    );
+}

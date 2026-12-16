@@ -154,6 +154,15 @@ pub fn effective_role(group: &GroupDoc, actor_id: &str) -> Option<ActorRole> {
     if actor.internal_kind.is_some() {
         return Some(ActorRole::Peer);
     }
+    // In a shared Group the foreman is the owner's (CCCC_SHARED_GROUP_V1 §6):
+    // a member's agents are all peers, so @foreman reaches only the owner's.
+    if group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)
+        .is_some_and(|shared| shared.get("owner").and_then(Value::as_bool) != Some(true))
+    {
+        return Some(ActorRole::Peer);
+    }
     Some(
         visible(group)
             .next()
@@ -378,6 +387,11 @@ pub fn web_model_browser_delivery_state(internal_status: &str) -> &'static str {
 
 pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec<String>> {
     let actors: Vec<_> = visible(group).collect();
+    let over_limit = group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)
+        .and_then(|shared| shared.get("over_limit"))
+        .and_then(Value::as_array);
     let mut output = Vec::new();
     for raw in tokens {
         let mut token = raw.trim();
@@ -404,6 +418,12 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
                 matches[0].id.clone()
             }
         };
+        if over_limit.is_some_and(|over| over.iter().any(|id| id == canonical.as_str())) {
+            return Err(io::Error::other(format!(
+                "{canonical} is past the shared Group's limit of {} agents and does not count",
+                crate::shared_group::MAX_AGENTS
+            )));
+        }
         if !output.contains(&canonical) {
             output.push(canonical);
         }

@@ -293,13 +293,16 @@ impl SharedGroupStore {
                 .member(handle)
                 .is_some_and(|member| member.removed.is_none())
         };
+        let over_limit = self.agent_limit().1;
         let agents: Vec<serde_json::Value> = self
             .remote_agents()
             .unwrap_or_default()
             .agents
             .into_values()
-            .filter(|(handle, _)| {
-                active(handle) && own.as_ref().is_none_or(|own| &own.handle != handle)
+            .filter(|(handle, card)| {
+                active(handle)
+                    && own.as_ref().is_none_or(|own| &own.handle != handle)
+                    && !over_limit.contains(&card.id)
             })
             .map(|(handle, card)| {
                 serde_json::json!({
@@ -319,6 +322,7 @@ impl SharedGroupStore {
             "leaving": self.is_leaving(),
             "people": people,
             "agents": agents,
+            "over_limit": over_limit,
             "revoked": revoked_after(roster),
         });
         let Ok(groups) = crate::GroupStore::new(home) else {

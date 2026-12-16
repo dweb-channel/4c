@@ -1181,6 +1181,10 @@
     "waiting": "正在联系群主的电脑…",
     "retrying": "仍在尝试连接群主的电脑：{{reason}}",
     "refused": "群主的电脑拒绝了这个密钥。",
-    "joined": "已加入。"
+    "joined": "已加入。",
+    "directory": "这台电脑上的项目目录",
+    "directoryPlaceholder": "/path/to/your/checkout",
+    "directoryHint": "你的 Agent 在这里工作。每个人用自己的本地仓库，代码通过 git 交换。可以先留空、以后再关联，但关联之前你的 Agent 无法启动。",
+    "attachFailed": "已加入，但目录关联失败：{{reason}}"
   }
 }

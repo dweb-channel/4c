@@ -12,7 +12,7 @@ use crate::{GroupStore, HomeLayout};
 use cccc_contracts::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 /// One agent as other members see it.
@@ -57,6 +57,55 @@ impl SharedGroupStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(RemoteAgents::default()),
             other => other,
         }
+    }
+
+    /// When each agent's card first appeared, as `(hlc, author)` (§19.1).
+    fn order(&self) -> io::Result<BTreeMap<String, (String, String)>> {
+        match read_json(&self.path("agent_order.json")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            other => other,
+        }
+    }
+
+    /// Note a card's first appearance, or forget a removed agent.
+    fn note_order(&self, id: &str, card: Option<(&Event, &str)>) -> io::Result<()> {
+        let mut order = self.order()?;
+        match card {
+            Some((event, author)) => {
+                if order.contains_key(id) {
+                    return Ok(());
+                }
+                let hlc = super::SgMeta::of(event)
+                    .map(|meta| meta.hlc)
+                    .unwrap_or_default();
+                order.insert(id.to_owned(), (hlc, author.to_owned()));
+            }
+            None => {
+                if order.remove(id).is_none() {
+                    return Ok(());
+                }
+            }
+        }
+        write_secret_json(&self.path("agent_order.json"), &order)
+    }
+
+    /// The agents the Group counts (§19.1): the first `MAX_AGENTS` cards by when
+    /// they first appeared, `(hlc, author)`. The same set on every replica.
+    /// Returns the counted IDs and those past the limit.
+    pub fn agent_limit(&self) -> (BTreeSet<String>, Vec<String>) {
+        let mut cards: Vec<(super::Hlc, String, String)> = self
+            .order()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, (hlc, author))| (super::Hlc::parse(&hlc).unwrap_or_default(), author, id))
+            .collect();
+        cards.sort();
+        let over = cards
+            .split_off(cards.len().min(MAX_AGENTS))
+            .into_iter()
+            .map(|(_, _, id)| id)
+            .collect();
+        (cards.into_iter().map(|(_, _, id)| id).collect(), over)
     }
 
     fn published(&self) -> io::Result<BTreeMap<String, AgentCard>> {
@@ -113,9 +162,18 @@ pub fn publish(home: &HomeLayout, group_id: &str) -> io::Result<usize> {
             event.data = map;
         }
         crate::ledger::append(&ledger, &event)?;
+        let stored = crate::ledger::find_event(&ledger, &event.id)?;
         match current.get(&id) {
-            Some(card) => published.insert(id, card.clone()),
-            None => published.remove(&id),
+            Some(card) => {
+                if let Some(stored) = &stored {
+                    store.note_order(&id, Some((stored, &own.handle)))?;
+                }
+                published.insert(id, card.clone())
+            }
+            None => {
+                store.note_order(&id, None)?;
+                published.remove(&id)
+            }
         };
         write_secret_json(&store.path("published_agents.json"), &published)?;
         sent += 1;
@@ -139,10 +197,15 @@ pub(crate) fn apply(store: &SharedGroupStore, author: &str, event: &Event) -> io
     let mut remote = store.remote_agents()?;
     if event.data.get("removed").and_then(Value::as_bool) == Some(true) {
         remote.agents.remove(id);
-    } else if let Ok(card) = serde_json::from_value::<AgentCard>(event.data["actor"].clone()) {
+        store.note_order(id, None)?;
+    } else if let Ok(mut card) = serde_json::from_value::<AgentCard>(event.data["actor"].clone()) {
+        // Only the owner's foreman answers to @foreman (§6).
+        let roster = store.roster()?;
+        card.foreman &= roster.owner().handle == author;
         remote
             .agents
             .insert(id.to_owned(), (author.to_owned(), card));
+        store.note_order(id, Some((event, author)))?;
     }
     write_secret_json(&store.path("agents.json"), &remote)?;
     store.republish()

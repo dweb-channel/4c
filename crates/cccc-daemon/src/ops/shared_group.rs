@@ -94,8 +94,23 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         "dissolved": roster.dissolved,
         "epoch": roster.epoch,
         "members": members,
-        "errors": shared_group_net::recent_errors(home, group_id),
+        "errors": errors(home, &store, group_id),
     }))
+}
+
+/// Rejected events, then agents past the v1 limit (§19.1).
+fn errors(home: &HomeLayout, store: &SharedGroupStore, group_id: &str) -> Vec<Value> {
+    let mut errors = shared_group_net::recent_errors(home, group_id);
+    errors.extend(store.agent_limit().1.into_iter().map(|id| {
+        json!({
+            "agent": id,
+            "reason": format!(
+                "past the limit of {} agents: it does not count and cannot be addressed",
+                cccc_core::shared_group::MAX_AGENTS
+            ),
+        })
+    }));
+    errors
 }
 
 fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {

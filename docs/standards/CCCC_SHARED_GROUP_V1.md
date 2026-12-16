@@ -126,6 +126,9 @@ Joining:
    roster, settings and the current version vector (§7).
 4. The joiner creates a local replica with the same `group_id` and fetches the
    history from any member (§8).
+5. The replica starts with no scope. The member attaches a directory on its
+   own computer, from the join dialog or later, because each computer works on
+   its own checkout (§1). Its agents cannot start until it does.
 
 Joining requires the owner online, so uses and revocation are exact. A join
 whose reply is lost is retried with the same `key_id` and instance key: it
@@ -163,8 +166,10 @@ once everyone has joined.
   event before signing it. An event that other replicas would reject is
   refused locally and takes no `seq`. Otherwise it would stall that author's
   chain everywhere.
-- **`@foreman`** names the owner's foreman. **`@all`** and **`@peers`** span all
-  members' agents.
+- **`@foreman`** names the owner's foreman. On a member's instance every agent
+  is a peer: the first-agent-is-foreman rule of an ordinary Group applies only
+  on the owner's instance. A card's `foreman` flag counts only when the owner
+  authored it. **`@all`** and **`@peers`** span all members' agents.
 
 ## 7. Events and authorship
 
@@ -213,6 +218,23 @@ locally with its author, `seq` and reason, and `shared_group_status` lists the
 latest ones under `errors`. The event is never "partly" applied. A replica
 does not fetch the same author and `seq` again from the peer that served the
 rejected event, and it keeps syncing that peer's other authors.
+
+### 7.1 Checked again on import
+
+A replica never trusts that another instance enforced a rule locally. On
+import it checks again:
+
+- the author's signature and chain (`seq`, `prev`), and the roster epoch it was
+  admitted in;
+- the author's authority for the kind and target (§9), including the
+  `<handle>-` prefix of agent IDs (§6);
+- `final_seq` of a removed author, including revocation of events it already
+  holds (§15);
+- the agent limit, by the `(hlc, author)` order (§19.1);
+- the clock lead (§10).
+
+An instance also runs these checks on its own events before signing them (§6
+self-check).
 
 ## 8. Replication
 
@@ -289,8 +311,9 @@ the agent joined. An agent reads older history only on demand, through
 when it joined. Events whose `hlc` is earlier are history and are never
 delivered. Events from other authors reach a local agent exactly like local ones;
 delivery is never duplicated across instances. A recipient agent hosted by an
-offline member receives on that member's next sync. The sender sees `queued`
-until that member's `runtime.delivery` arrives.
+offline member receives on that member's next sync. v1 does not replicate
+`runtime.delivery`. The sender sees the message as sent, and the delivery state
+of an agent shows only on the instance that hosts it.
 
 ## 12. Relays
 
@@ -420,9 +443,14 @@ are unaffected.
 | History at join | complete (§8) |
 | Signing authority | owner only |
 
-The owner instance refuses a join or a new agent beyond these limits, with an
-explicit error. Every replica also refuses to import an `actor.*` event that
-would exceed them.
+The owner instance refuses a join beyond these limits, with an explicit error.
+An instance refuses to add an agent when the Group already counts 256. Members
+may still add agents concurrently, so the agents that count are decided the
+same way on every replica. They are the first 256 cards ordered by
+`(hlc, author)` of each card's first appearance, as for claims (§10). An agent
+past the limit cannot be addressed and does not count for `@all` or
+`@peers`. `shared_group_status` lists it under `errors` so its owner can remove
+it. Its messages are still imported, since its author is a valid member.
 
 ### 19.2 Why v1 stops there
 
