@@ -1679,6 +1679,12 @@ headings use smaller phone sizes, and document content scrolls within the availa
 space. Wider layouts use
 the existing workspace arrangement.
 
+In a shared Group, select one or more people such as `user:alice` in the recipient row
+above the message box. This works even when the Group has no agents. Replying to a
+person selects that person. Selecting an agent or `@all` clears the people selection,
+and selecting a person clears agent selections. Mail is available only for agents.
+Typing `@user:alice` in the message body leaves the recipient selection unchanged.
+
 Recipient selections are remembered separately for each Group while the Web page remains open.
 Sending a normal message keeps the selection; switching Groups restores that Group's selection
 and unsent draft. Use Clear recipients to return to the Group's default routing.

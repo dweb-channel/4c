@@ -180,6 +180,10 @@ once everyone has joined.
   wire form. The Web shows your own handle as "you". When an agent addresses
   `user`, the stored `user` is that agent's own person, which is
   `user:<its handle>` on the wire.
+  The Web recipient row offers other active people by `user:<handle>` on a
+  writable replica. A reply to a person retains that principal. People and
+  agents are separate audiences, and a mention in the body does not change
+  the audience.
 - **Self-check.** An instance runs the import checks of §7 and §9 on its own
   event before signing it. An event that other replicas would reject is
   refused locally and takes no `seq`. Otherwise it would stall that author's

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as api from "../services/api";
 import { useComposerStore, useGroupStore, useUIStore } from "../stores";
 import { useChatTab } from "./useChatTab";
+import { ComposerRecipientsRow } from "../pages/chat/ComposerRecipientsRow";
 import type { Actor } from "../types";
 
 vi.mock("../services/api", () => ({
@@ -24,15 +25,28 @@ const actors = ["peer-1", "peer-2"].map(
 let root: Root;
 let host: HTMLDivElement;
 let chat: ReturnType<typeof useChatTab>;
-function Harness() {
+function Harness({ members = actors }: { members?: Actor[] }) {
   const selectedGroupId = useGroupStore((s) => s.selectedGroupId);
   chat = useChatTab({
     selectedGroupId,
     selectedGroupRunning: false,
-    actors,
-    recipientActors: actors,
+    actors: members,
+    recipientActors: members,
   });
-  return null;
+  return (
+    <ComposerRecipientsRow
+      isDark={false}
+      isSmallScreen={false}
+      selectedGroupId={selectedGroupId}
+      busy=""
+      actors={members}
+      sharedPeople={chat.sharedPeople}
+      toTokens={chat.toTokens}
+      unavailableRecipients={chat.unavailableRecipients}
+      onToggleRecipient={chat.toggleRecipient}
+      onClearRecipients={chat.clearRecipients}
+    />
+  );
 }
 
 beforeEach(async () => {
@@ -66,6 +80,105 @@ afterEach(async () => {
 });
 
 describe("composer recipient isolation through actual send callbacks", () => {
+  const shared = {
+    handle: "bob",
+    read_only: false,
+    people: [
+      { handle: "alice", name: "Alice", removed: false },
+      { handle: "bob", name: "Bob", removed: false },
+      { handle: "carol", name: "Carol", removed: false },
+      { handle: "former", name: "Former", removed: true },
+    ],
+  };
+  const chip = (id: string) =>
+    Array.from(host.querySelectorAll("button")).find((button) => button.textContent === id);
+
+  it("leaves the default audience unchanged for a typed human mention", async () => {
+    await act(async () => {
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
+      useComposerStore.getState().setToText("");
+      useComposerStore.getState().setComposerText("@user:alice hello");
+    });
+    vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.sendMessage).mock.calls[0][2]).toEqual([]);
+  });
+
+  it("addresses people without agents and keeps body mentions out of routing", async () => {
+    expect(chip("user:alice")).toBeUndefined();
+    await act(async () => {
+      root.render(<Harness members={[]} />);
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
+      useComposerStore.setState({
+        toText: "@all",
+        messageMode: "mail",
+        composerText: "@user:carol hello",
+      });
+    });
+    expect(chip("user:bob")).toBeUndefined();
+    expect(chip("user:former")).toBeUndefined();
+    await act(async () => chip("user:alice")!.click());
+    expect(chip("user:alice")?.getAttribute("aria-pressed")).toBe("true");
+    expect(chat.toTokens).toEqual(["user:alice"]);
+    vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.sendMessage).mock.calls[0].slice(0, 5)).toEqual([
+      "g-a",
+      "@user:carol hello",
+      ["user:alice"],
+      undefined,
+      "send",
+    ]);
+    await act(async () => chip("user:carol")!.click());
+    expect(chat.toTokens).toEqual(["user:alice", "user:carol"]);
+    await act(async () => chip("@all")!.click());
+    expect(chat.toTokens).toEqual(["@all"]);
+  });
+
+  it("replies to the person and blocks stale or removed targets instead of falling back", async () => {
+    await act(async () =>
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } }),
+    );
+    const message = {
+      id: "evt_shared",
+      by: "user:alice",
+      kind: "chat.message",
+      data: { to: ["user"], text: "hello" },
+    };
+    await act(async () => chat.startReply(message));
+    expect(chat.toTokens).toEqual(["user:alice"]);
+    vi.mocked(api.replyMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.replyMessage).mock.calls[0].slice(0, 4)).toEqual([
+      "g-a",
+      "first message",
+      ["user:alice"],
+      "evt_shared",
+    ]);
+    await act(async () => {
+      chat.startReply({ ...message, by: "user:former" });
+      useComposerStore.getState().setComposerText("still here");
+    });
+    expect(chat.unavailableRecipients).toEqual(["user:former"]);
+    await act(async () => chat.sendMessage());
+    expect(api.replyMessage).toHaveBeenCalledOnce();
+    expect(useComposerStore.getState().composerText).toBe("still here");
+  });
+
+  it("does not offer people on read-only replicas or in another Group", async () => {
+    await act(async () =>
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, read_only: true } },
+      }),
+    );
+    expect(chat.sharedPeople).toEqual([]);
+    await act(async () => {
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
+      useComposerStore.getState().setDestGroupId("g-b");
+    });
+    expect(chat.sharedPeople).toEqual([]);
+  });
+
   it("keeps a rejected Chet selector and shows the host's ambiguity error", async () => {
     vi.mocked(api.sendMessage).mockResolvedValue({
       ok: false,

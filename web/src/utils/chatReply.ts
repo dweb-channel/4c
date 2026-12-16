@@ -111,13 +111,15 @@ export function buildReplyComposerState(
       },
     };
   }
-  const authorIsActor =
-    by && by !== "user" && actors.some((actor) => String(actor.id || "") === by);
+  // Preserve the exact human target even after removal, so the composer can flag it.
+  const addressAuthor =
+    by.startsWith("user:") ||
+    (by && by !== "user" && actors.some((actor) => String(actor.id || "") === by));
   // A sender that is not a current member (an external tool, or an Actor that
   // left) cannot receive the reply. Address the message's own audience instead:
   // a notice sent to @foreman is answered to @foreman.
   const authorIsUnavailableActor =
-    by && by !== "user" && by !== "system" && !by.startsWith("svc:") && !authorIsActor;
+    by && by !== "user" && by !== "system" && !by.startsWith("svc:") && !addressAuthor;
   const originalTo = Array.isArray(data?.to)
     ? data.to.map((token: string) => String(token || "").trim()).filter(Boolean)
     : [];
@@ -131,7 +133,7 @@ export function buildReplyComposerState(
     ? originalTo
     : by === CHET_PRINCIPAL
       ? []
-      : authorIsActor
+      : addressAuthor
         ? [by]
         : authorIsUnavailableActor
           ? originalAgents.length > 0

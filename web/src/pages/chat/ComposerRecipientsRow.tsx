@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CloseIcon } from "../../components/Icons";
 import { ScrollFade } from "../../components/ScrollFade";
 import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
-import type { Actor } from "../../types";
+import type { Actor, SharedGroupPerson } from "../../types";
 import { classNames } from "../../utils/classNames";
 import { CHET_SELECTOR } from "../../utils/chetIdentity";
 import { RecipientPopover } from "./RecipientPopover";
@@ -16,6 +16,7 @@ interface ComposerRecipientsRowProps {
   selectedGroupId: string;
   busy: string;
   actors: Actor[];
+  sharedPeople?: SharedGroupPerson[];
   allowChet?: boolean;
   selectedGroupActorsHydrating?: boolean;
   toTokens: string[];
@@ -30,6 +31,7 @@ export function ComposerRecipientsRow({
   selectedGroupId,
   busy,
   actors,
+  sharedPeople = [],
   allowChet = false,
   selectedGroupActorsHydrating,
   toTokens,
@@ -132,6 +134,29 @@ export function ComposerRecipientsRow({
                   aria-pressed={active}
                 >
                   <span className="truncate">{token}</span>
+                </button>
+              );
+            })}
+            {sharedPeople.map(({ handle, name }) => {
+              const id = `user:${handle}`;
+              const active = toTokens.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={classNames(
+                    chipBaseClass,
+                    active ? chipActiveClass : chipInactiveClass,
+                  )}
+                  onClick={(event) => {
+                    lastSelected.current = active ? null : event.currentTarget;
+                    onToggleRecipient(id);
+                  }}
+                  disabled={actorChipDisabled}
+                  aria-pressed={active}
+                  title={name || id}
+                >
+                  {id}
                 </button>
               );
             })}

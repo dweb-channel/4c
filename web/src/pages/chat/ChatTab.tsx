@@ -388,6 +388,7 @@ export function ChatTab({
     clearQuotedPresentationRef,
     setQuotedVoiceDocumentRef,
     clearQuotedVoiceDocumentRef,
+    sharedPeople,
     toTokens,
     unavailableRecipients,
     toggleRecipient,
@@ -2214,6 +2215,7 @@ export function ChatTab({
                         quotedVoiceDocumentRef={quotedVoiceDocumentRef}
                         onQuoteVoiceDocumentRef={handleQuoteVoiceDocumentReference}
                         onClearQuotedVoiceDocumentRef={clearQuotedVoiceDocumentRef}
+                        sharedPeople={sharedPeople}
                         toTokens={toTokens}
                         unavailableRecipients={unavailableRecipients}
                         onToggleRecipient={toggleRecipient}

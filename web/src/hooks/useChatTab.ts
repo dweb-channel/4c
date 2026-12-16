@@ -396,6 +396,14 @@ export function useChatTab({
     [actors, groupSettings?.default_send_to],
   );
 
+  // Shared people belong to this replica's Group, never a cross-Group route.
+  const sendGroupId = getEffectiveComposerDestGroupId(destGroupId, activeGroupId, selectedGroupId);
+  const shared = groupDoc?.group_id === selectedGroupId ? groupDoc.shared_group : undefined;
+  const sharedPeople = useMemo(() => {
+    if (!shared?.people || shared.read_only || sendGroupId !== selectedGroupId) return [];
+    return shared.people.filter((person) => !person.removed && person.handle !== shared.handle);
+  }, [shared, sendGroupId, selectedGroupId]);
+
   // Recipient parsing accepts tokens selected from either the current group or
   // the destination group, because @ suggestions can switch source by cursor
   // position while selected chips still serialize into one toText field.
@@ -409,8 +417,9 @@ export function useChatTab({
       const id = String(a.id || "").trim();
       if (id) out.add(id);
     }
+    for (const person of sharedPeople) out.add(`user:${person.handle}`);
     return out;
-  }, [actors, recipientActors]);
+  }, [actors, recipientActors, sharedPeople]);
 
   const crossGroupValidRecipientSet = useMemo(() => {
     // Keep an existing service target visible on a changed route so the
@@ -422,11 +431,6 @@ export function useChatTab({
     }
     return out;
   }, [recipientActors]);
-
-  // Send group ID (respects cross-group destination)
-  const sendGroupId = useMemo(() => {
-    return getEffectiveComposerDestGroupId(destGroupId, activeGroupId, selectedGroupId);
-  }, [destGroupId, activeGroupId, selectedGroupId]);
 
   // Parse toText into validated tokens
   const toTokens = useMemo(() => {
@@ -747,9 +751,16 @@ export function useChatTab({
         );
         setToText(next.join(", "));
       } else {
-        // Chet is a separate audience domain and cannot be mixed with Actors.
+        // People, agents (including selectors) and Chet are separate audiences.
         const next =
-          t === CHET_SELECTOR ? [t] : cur.filter((item) => item !== CHET_SELECTOR).concat(t);
+          t === CHET_SELECTOR
+            ? [t]
+            : cur
+                .filter(
+                  (item) =>
+                    item !== CHET_SELECTOR && item.startsWith("user:") === t.startsWith("user:"),
+                )
+                .concat(t);
         setToText(next.join(", "));
       }
     },
@@ -1701,6 +1712,7 @@ export function useChatTab({
     clearQuotedPresentationRef: () => setQuotedPresentationRef(null),
     setQuotedVoiceDocumentRef,
     clearQuotedVoiceDocumentRef: () => setQuotedVoiceDocumentRef(null),
+    sharedPeople,
     toTokens,
     unavailableRecipients,
     toggleRecipient,

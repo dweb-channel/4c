@@ -17,6 +17,7 @@ import {
   LedgerEvent,
   PresentationMessageRef,
   ReplyTarget,
+  SharedGroupPerson,
   Task,
   VoiceDocumentMessageRef,
 } from "../../types";
@@ -81,7 +82,6 @@ import { ComposerRecipientsRow } from "./ComposerRecipientsRow";
 import { useComposerTextareaAutoResize } from "./useComposerTextareaAutoResize";
 import { mergeVoiceComposerDraftText } from "./voice-secretary/voiceComposerDraftRouting";
 import { useShortTouchViewport } from "../../hooks/useShortTouchViewport";
-import { CHET_SELECTOR } from "../../utils/chetIdentity";
 import { clipboardFiles } from "../../utils/clipboardFiles";
 import { messageModeForRecipients } from "../../stores/composerMessageMode";
 import {
@@ -182,6 +182,7 @@ export interface ChatComposerProps {
   onClearQuotedVoiceDocumentRef: () => void;
 
   // Recipients
+  sharedPeople?: SharedGroupPerson[];
   toTokens: string[];
   unavailableRecipients?: string[];
   onToggleRecipient: (token: string) => void;
@@ -249,6 +250,7 @@ export function ChatComposer({
   quotedVoiceDocumentRef,
   onQuoteVoiceDocumentRef,
   onClearQuotedVoiceDocumentRef,
+  sharedPeople,
   toTokens,
   unavailableRecipients = [],
   onToggleRecipient,
@@ -799,10 +801,10 @@ export function ChatComposer({
     { key: "request_reply", label: t("modeSendReply"), description: t("modeSendReplyDesc") },
     { key: "mail", label: t("modeMail"), description: t("modeMailDesc") },
   ];
-  const toChet = toTokens.includes(CHET_SELECTOR) || !!replyTarget?.toChet;
+  const canMail = messageModeForRecipients("mail", toTokens, !!replyTarget?.toChet) === "mail";
   const modeOptions = allModeOptions.filter(
     (option) =>
-      !(replyTarget && option.key === "request_reply") && !(toChet && option.key === "mail"),
+      !(replyTarget && option.key === "request_reply") && (canMail || option.key !== "mail"),
   );
 
   const effectiveMessageMode: ComposerMessageMode = messageModeForRecipients(
@@ -1191,6 +1193,7 @@ export function ChatComposer({
                 selectedGroupId={selectedGroupId}
                 busy={busy}
                 actors={actors}
+                sharedPeople={sharedPeople}
                 allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
                 selectedGroupActorsHydrating={selectedGroupActorsHydrating}
                 toTokens={toTokens}
