@@ -1183,7 +1183,8 @@
     "refused": "The owner's computer refused this key.",
     "joined": "Joined.",
     "directory": "Project directory on this computer",
-    "directoryPlaceholder": "/path/to/your/checkout",
+    "chooseDirectory": "Choose project folder",
+    "clearDirectory": "Clear",
     "directoryHint": "Your agents work here. Each member uses their own checkout; git is how you exchange code. You can leave it empty and attach one later, but your agents cannot start until you do."
   }
 }

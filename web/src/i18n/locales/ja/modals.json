@@ -1183,7 +1183,8 @@
     "refused": "オーナーのコンピュータがこのキーを拒否しました。",
     "joined": "参加しました。",
     "directory": "このコンピューター上のプロジェクトディレクトリ",
-    "directoryPlaceholder": "/path/to/your/checkout",
+    "chooseDirectory": "プロジェクトフォルダーを選択",
+    "clearDirectory": "クリア",
     "directoryHint": "エージェントはここで作業します。各メンバーは自分のチェックアウトを使い、コードは git でやり取りします。空のままにして後で関連付けることもできますが、それまでエージェントは起動できません。"
   }
 }

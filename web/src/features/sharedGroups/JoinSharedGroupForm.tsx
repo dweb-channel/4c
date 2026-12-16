@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FolderIcon } from "../../components/Icons";
+import { CreateGroupDirectoryBrowser } from "../../components/modals/CreateGroupDirectoryBrowser";
+import { driveSuggestions } from "../../components/modals/createGroupDirectoryModel";
+import { useWorkspaceDirectoryPicker } from "../../components/modals/settings/useWorkspaceDirectoryPicker";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
@@ -24,6 +28,7 @@ export function JoinSharedGroupForm({
   const [key, setKey] = useState("");
   const [name, setName] = useState("");
   const [dir, setDir] = useState(defaultDir);
+  const picker = useWorkspaceDirectoryPicker();
   const [groupId, setGroupId] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -59,6 +64,47 @@ export function JoinSharedGroupForm({
     };
   }, [groupId, onJoined, t]);
 
+  if (picker.open) {
+    return (
+      <div className="space-y-3">
+        <div className="text-sm font-medium">{t("joinShared.directory")}</div>
+        <CreateGroupDirectoryBrowser
+          dirItems={picker.items}
+          currentDir={picker.currentDir}
+          parentDir={picker.parentDir}
+          driveLocations={driveSuggestions(picker.locations)}
+          error={picker.error}
+          createError={picker.createError}
+          onClearCreateError={picker.clearCreateError}
+          onRetry={picker.retryPath ? picker.retryCreatedDirectory : () => picker.show(dir || "~")}
+          creatingDirectory={picker.busy}
+          onFetch={picker.fetchDirectory}
+          onCreateDirectory={picker.createDirectory}
+        />
+        <div className="flex items-center justify-end gap-2">
+          {picker.busy && (
+            <span role="status" className="mr-auto text-xs">
+              {t("common:loading")}
+            </span>
+          )}
+          <Button type="button" variant="secondary" onClick={picker.close}>
+            {t("common:cancel")}
+          </Button>
+          <Button
+            type="button"
+            disabled={picker.busy || !!picker.error || !picker.currentDir}
+            onClick={() => {
+              setDir(picker.currentDir);
+              picker.close();
+            }}
+          >
+            {t("settings:copyGroups.useFolder")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   const trimmed = key.trim();
   const valid = trimmed.startsWith(KEY_PREFIX) && trimmed.length > KEY_PREFIX.length;
   return (
@@ -87,17 +133,36 @@ export function JoinSharedGroupForm({
           disabled={Boolean(groupId)}
         />
       </label>
-      <label className="block text-xs font-medium text-[var(--color-text-muted)]">
-        {t("joinShared.directory")}
-        <Input
-          className="mt-1 font-mono text-xs"
-          value={dir}
-          onChange={(event) => setDir(event.target.value)}
-          placeholder={t("joinShared.directoryPlaceholder")}
-          disabled={Boolean(groupId)}
-        />
-        <span className="mt-1 block font-normal">{t("joinShared.directoryHint")}</span>
-      </label>
+      <fieldset
+        disabled={busy || Boolean(groupId)}
+        className="min-w-0 space-y-1 text-xs text-[var(--color-text-muted)]"
+      >
+        <legend className="font-medium">{t("joinShared.directory")}</legend>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="min-w-0 flex-1 justify-start px-3"
+            title={dir || undefined}
+            onClick={() => void picker.show(dir || "~")}
+          >
+            <FolderIcon size={16} className="shrink-0" />
+            {dir ? (
+              <span dir="rtl" className="truncate">
+                <bdi dir="ltr">{dir}</bdi>
+              </span>
+            ) : (
+              t("joinShared.chooseDirectory")
+            )}
+          </Button>
+          {dir && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setDir("")}>
+              {t("joinShared.clearDirectory")}
+            </Button>
+          )}
+        </div>
+        <p>{t("joinShared.directoryHint")}</p>
+      </fieldset>
       <div className="flex items-center gap-2">
         <Button
           disabled={!valid || busy || Boolean(groupId)}

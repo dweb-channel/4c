@@ -113,7 +113,10 @@ interface SharedGroupRosterV1 {
 In the Web sidebar, the owner opens **Group connections → Shared** from
 the Group's menu, selects **Share this Group** if needed, then chooses
 **Create and copy key**. The other person opens **New → Join a shared Group**
-and pastes the key. On success, the Web selects the Group and refreshes the
+and pastes the key. To attach a checkout, select **Choose project folder**,
+open the directory on the joining computer and select **Use this folder**.
+Cancel keeps the previous choice. **Clear** lets the member join without a
+directory. On success, the Web selects the Group and refreshes the
 sidebar. A rejected key leaves the dialog open and shows the reason.
 
 The key has this format.

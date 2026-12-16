@@ -1183,7 +1183,8 @@
     "refused": "群主的电脑拒绝了这个密钥。",
     "joined": "已加入。",
     "directory": "这台电脑上的项目目录",
-    "directoryPlaceholder": "/path/to/your/checkout",
+    "chooseDirectory": "选择项目目录",
+    "clearDirectory": "清除",
     "directoryHint": "你的 Agent 在这里工作。每个人用自己的本地仓库，代码通过 git 交换。可以先留空、以后再关联，但关联之前你的 Agent 无法启动。"
   }
 }

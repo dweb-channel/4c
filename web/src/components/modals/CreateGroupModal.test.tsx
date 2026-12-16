@@ -5,6 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import enModals from "../../i18n/locales/en/modals.json";
+import enCommon from "../../i18n/locales/en/common.json";
+import enSettings from "../../i18n/locales/en/settings.json";
+import * as api from "../../services/api";
 import * as sharedGroups from "../../features/sharedGroups/sharedGroupApi";
 import { useGroupStore, useUIStore } from "../../stores";
 import { CreateGroupModal, type CreateGroupModalProps } from "./CreateGroupModal";
@@ -18,7 +21,7 @@ beforeAll(async () => {
     .use(initReactI18next)
     .init({
       lng: "en",
-      resources: { en: { modals: enModals } },
+      resources: { en: { modals: enModals, common: enCommon, settings: enSettings } },
       defaultNS: "modals",
       interpolation: { escapeValue: false },
     });
@@ -138,6 +141,53 @@ it("selects Join by click and keyboard and only shows the create footer on the b
   expect(join.getAttribute("aria-disabled")).toBe("true");
   expect(document.querySelector("textarea")).toBeNull();
 });
+
+it.each([false, true])(
+  "joins with a confirmed directory or none after clearing (clear=%s)",
+  async (clear) => {
+    useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+    const action = vi
+      .spyOn(sharedGroups, "sharedAction")
+      .mockResolvedValue({ ok: true, result: { group_id: "g_joined" } });
+    vi.spyOn(sharedGroups, "readSharedStatus").mockResolvedValue({
+      ok: true,
+      result: { groups: [], joining: [], addresses: [] },
+    });
+    vi.spyOn(api, "fetchDirSuggestions").mockResolvedValue({
+      ok: true,
+      result: { suggestions: [] },
+    });
+    vi.spyOn(api, "fetchDirContents").mockImplementation(async (path) => ({
+      ok: true,
+      result:
+        path === "/home/project"
+          ? { path, parent: "/home", items: [] }
+          : {
+              path: "/home",
+              parent: "/",
+              items: [{ name: "project", path: "/home/project", is_dir: true }],
+            },
+    }));
+    await mount({ onSelectGroup: vi.fn() });
+    const click = (text: string) => act(async () => button(text).click());
+    await click(enModals.joinShared.tab);
+    await replaceValue(document.querySelector("textarea")!, "cccc-group:test");
+    await click(enModals.joinShared.chooseDirectory);
+    await click("project");
+    await click(enSettings.copyGroups.useFolder);
+    await click("/home/project");
+    await click("..");
+    await click(enCommon.cancel);
+    expect(button("/home/project")).toBeDefined();
+    if (clear) await click(enModals.joinShared.clearDirectory);
+    await click(enModals.joinShared.join);
+    expect(action).toHaveBeenCalledWith("join", {
+      key: "cccc-group:test",
+      name: "",
+      path: clear ? undefined : "/home/project",
+    });
+  },
+);
 
 it("refreshes the sidebar when a shared Group joins", async () => {
   useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
