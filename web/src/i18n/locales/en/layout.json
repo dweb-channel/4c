@@ -588,7 +588,7 @@
     "members_other": "{{count}} members",
     "owner": "Owner",
     "you": "(you)",
-    "removed": "You were removed from this Group. Its history stays readable here, but you can no longer write to it.",
+    "removed": "You’re no longer a member of this Group. You can still read its history here, but you can’t send messages.",
     "dissolved": "The owner dissolved this Group. Its history stays readable here.",
     "invite": "Invite people",
     "inviteHint": "Send the key through a channel you trust. Anyone holding it can join until it expires, is used up or you revoke it. Joining needs this computer online, on the same network for now.",

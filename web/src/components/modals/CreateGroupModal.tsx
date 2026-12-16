@@ -16,7 +16,7 @@ import { ModalFrame } from "./ModalFrame";
 import { ActorConfigTabs } from "./ActorConfigTabs";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { JoinSharedGroupForm } from "../../features/sharedGroups/JoinSharedGroupForm";
-import { useUIStore } from "../../stores";
+import { useGroupStore, useUIStore } from "../../stores";
 
 export interface CreateGroupModalProps {
   isOpen: boolean;
@@ -305,6 +305,7 @@ export function CreateGroupModal({
                     onJoined={(groupId) => {
                       onSelectGroup(groupId);
                       onClose();
+                      void useGroupStore.getState().refreshGroups();
                     }}
                   />
                 </div>

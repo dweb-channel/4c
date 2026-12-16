@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import enModals from "../../i18n/locales/en/modals.json";
-import { useUIStore } from "../../stores";
+import * as sharedGroups from "../../features/sharedGroups/sharedGroupApi";
+import { useGroupStore, useUIStore } from "../../stores";
 import { CreateGroupModal, type CreateGroupModalProps } from "./CreateGroupModal";
 
 const i18n = createInstance();
@@ -33,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   useUIStore.setState(useUIStore.getInitialState(), true);
 });
 
@@ -85,8 +87,8 @@ async function typeInto(input: HTMLInputElement, text: string) {
   }
 }
 
-async function replaceValue(input: HTMLInputElement, value: string) {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+async function replaceValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
   await act(async () => {
     setValue?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -135,6 +137,24 @@ it("selects Join by click and keyboard and only shows the create footer on the b
   expect(blank.getAttribute("aria-selected")).toBe("true");
   expect(join.getAttribute("aria-disabled")).toBe("true");
   expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("refreshes the sidebar when a shared Group joins", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  const refresh = vi.spyOn(useGroupStore.getState(), "refreshGroups").mockResolvedValue();
+  const onSelectGroup = vi.fn();
+  const group_id = "g_joined";
+  vi.spyOn(sharedGroups, "sharedAction").mockResolvedValue({ ok: true, result: { group_id } });
+  vi.spyOn(sharedGroups, "readSharedStatus").mockResolvedValue({
+    ok: true,
+    result: { groups: [{ group_id, shared: true }], joining: [], addresses: [] },
+  });
+  await mount({ onSelectGroup });
+  await act(async () => button(enModals.joinShared.tab).click());
+  await replaceValue(document.querySelector("textarea")!, "cccc-group:test");
+  await act(async () => button(enModals.joinShared.join).click());
+  expect(onSelectGroup).toHaveBeenCalledWith(group_id);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it.each([
