@@ -93,10 +93,20 @@ impl SharedGroupStore {
     /// they first appeared, `(hlc, author)`. The same set on every replica.
     /// Returns the counted IDs and those past the limit.
     pub fn agent_limit(&self) -> (BTreeSet<String>, Vec<String>) {
+        let roster = self.roster().ok();
+        let active = |author: &str| {
+            roster.as_ref().is_none_or(|roster| {
+                roster
+                    .member(author)
+                    .is_some_and(|member| member.removed.is_none())
+            })
+        };
+        // A removed member's agents no longer count, so they free their places.
         let mut cards: Vec<(super::Hlc, String, String)> = self
             .order()
             .unwrap_or_default()
             .into_iter()
+            .filter(|(_, (_, author))| active(author))
             .map(|(id, (hlc, author))| (super::Hlc::parse(&hlc).unwrap_or_default(), author, id))
             .collect();
         cards.sort();
@@ -177,6 +187,9 @@ pub fn publish(home: &HomeLayout, group_id: &str) -> io::Result<usize> {
         };
         write_secret_json(&store.path("published_agents.json"), &published)?;
         sent += 1;
+    }
+    if sent > 0 {
+        store.republish()?;
     }
     Ok(sent)
 }

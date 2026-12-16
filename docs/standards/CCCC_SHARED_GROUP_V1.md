@@ -1,9 +1,14 @@
 # CCCC Shared Group v1 (Draft)
 
 Status: draft, partly implemented. Implemented: roster, join keys, signed
-event chains, agent cards, direct-path replication, delivery to agents,
-leaving, removal and dissolution (§4-§11, §15). Not yet: relays (§12), terminal viewing (§13) and fetching
-attachments from other members (§14).
+event chains, chat and agent cards, direct-path replication, delivery to
+agents, leaving, removal and dissolution (§4-§8, §11, §15). Not yet: relays
+(§12); task and context replication and claim convergence (§9, §10); signed
+Group settings, including Group-wide pause and title (§4, §9); terminal viewing
+(§13); fetching attachments from other members (§14). Until task and context
+replication lands, each replica's tasks and context are its own. A task created
+in a shared Group, for example by a tracked send, exists only on the instance
+that created it.
 
 A shared Group is one Group that several people take part in, each from their
 own CCCC instance on their own computer. The owner creates it and hands out join
@@ -145,7 +150,12 @@ once everyone has joined.
 ## 6. Principals and identifiers
 
 - **Agents.** The owner's agents keep their ordinary IDs, so an existing Group
-  can be shared without renaming. A member's agents use `<handle>-<name>`, and
+  can be shared without renaming. The owner assigns a joining member a handle
+  that no agent ID the Group has known starts with as `<handle>-`. Known IDs
+  are its current agents, every sealed event's author and every agent card,
+  removed ones included. For example, if an agent `bob-dev` exists, Bob joins
+  as `bob2`. A member joining therefore never changes the owner of an earlier
+  event. A member's agents use `<handle>-<name>`, and
   the whole ID must still satisfy the 32-character actor ID rule. No instance
   may create an agent ID that begins with another member's `<handle>-`. Each
   instance refuses such an ID when the agent is added, and every replica
@@ -246,9 +256,12 @@ self-check).
   version vector and addresses. The answer carries the peer's roster, version
   vector and known member addresses. The replica then fetches what it lacks, in
   per-author `seq` order, in batches of at most 512 events.
-- A `sync` also wakes the receiver to pull back from the sender, and ends any
-  retry wait the receiver kept for that sender, so a new
-  event reaches every online member within about one round.
+- A `sync` ends any retry wait the receiver kept for the sender. It wakes the
+  receiver to pull back only when there is something to pull: the sender's
+  version vector holds a `seq` the receiver lacks and has not rejected from that
+  sender, or the sender brought a newer roster. Two idle members therefore do
+  not wake each other. A local write wakes its own replica at once. A new event
+  reaches every online member within about one round.
 - Any member serves any author's events: they are signed, so they relay
   safely. A newcomer can catch up from whichever member is online.
 - A replica syncs with at most 8 members at a time. A member that cannot be
@@ -280,6 +293,8 @@ Group pause, stop and resume are owner settings. Pausing affects every
 member's delivery. Each member can still pause or stop its own agents.
 
 ## 10. Convergence of mutable state
+
+*Not yet implemented beyond chat and agent cards.*
 
 Chat is append-only and needs no merge. State derived from events must reach
 the same result on every replica regardless of append order:
@@ -472,6 +487,11 @@ millions of events a day. A single owner has to sign every join.
 
 v1 implementations MUST accept these reserved fields and frames without
 misapplying them, as described for each.
+
+- **Ownership by first card.** v1 derives an agent's owner from its
+  `<handle>-` prefix and keeps that stable by choosing handles around existing
+  IDs. A later version may bind each agent ID to the author of its first card
+  instead, so no prefix rule is needed.
 
 - **Feature negotiation.** The hello carries `features: string[]`, which is
   empty in v1. Peers use only the features both sides list.

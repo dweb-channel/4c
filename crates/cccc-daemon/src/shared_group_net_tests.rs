@@ -459,3 +459,90 @@ async fn a_sync_from_a_member_ends_its_retry_wait() {
     assert!(matches!(synced, Response::Synced { .. }));
     assert!(due(&bob, alice_key), "alice is back, so bob pulls at once");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_sync_does_not_wake_the_receiver() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "idle").await;
+    round(&bob).await;
+    round(&alice).await;
+    let alice_key = key_bytes(
+        &InstanceIdentity::load(&alice)
+            .expect("identity")
+            .public_key_b64,
+    )
+    .expect("key");
+    let sync = |vv: VersionVector| Request::Sync {
+        group_id: group_id.clone(),
+        roster: store(&alice, &group_id).roster().expect("roster"),
+        vv,
+        addresses: vec![],
+    };
+    // Drain any wake left over from the setup.
+    let _ = tokio::time::timeout(Duration::from_millis(20), waker(&bob).notified()).await;
+    let same = store(&alice, &group_id)
+        .state()
+        .expect("state")
+        .version_vector();
+    let _ = answer(&bob, alice_key, sync(same.clone()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), waker(&bob).notified())
+            .await
+            .is_err(),
+        "nothing to pull, so no wake: two idle members must not wake each other"
+    );
+    let mut ahead = same;
+    *ahead.entry("alice".into()).or_default() += 1;
+    let _ = answer(&bob, alice_key, sync(ahead));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), waker(&bob).notified())
+            .await
+            .is_ok(),
+        "alice holds something bob lacks, so bob pulls now"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_member_never_takes_an_existing_agents_prefix() {
+    let temp = tempfile::tempdir().expect("temp");
+    let alice = instance(&temp, "alice-prefix");
+    let bob = instance(&temp, "bob-prefix");
+    started(&alice).await;
+    started(&bob).await;
+    let group = GroupStore::new(alice.clone())
+        .expect("groups")
+        .create("Team", "")
+        .expect("group");
+    GroupStore::new(alice.clone())
+        .expect("groups")
+        .mutate(&group.group_id, |doc| {
+            cccc_core::actors::add(doc, cccc_contracts::Actor::new("bob-dev")).map(|_| ())
+        })
+        .expect("alice's own bob-dev");
+    let identity = InstanceIdentity::load(&alice).expect("identity");
+    let mut roster = Roster::create(&group.group_id, &identity.public_key_b64, "Alice", "");
+    roster.sign(&identity).expect("sign");
+    store(&alice, &group.group_id)
+        .save_roster(&roster)
+        .expect("share");
+    round(&alice).await; // publishes bob-dev's card as alice's
+    let key = create_key(&alice, &group.group_id, None, None).expect("key");
+    begin_join(&bob, key, "Bob", None).expect("join");
+    round(&bob).await;
+    let roster = store(&bob, &group.group_id).roster().expect("roster");
+    let own = InstanceIdentity::load(&bob)
+        .expect("identity")
+        .public_key_b64;
+    assert_eq!(roster.member_by_key(&own).expect("bob").handle, "bob2");
+    round(&bob).await; // pulls alice's history, the bob-dev card included
+    assert!(
+        recent_errors(&bob, &group.group_id).is_empty(),
+        "{:?}",
+        recent_errors(&bob, &group.group_id)
+    );
+    let at_bob = GroupStore::new(bob.clone())
+        .expect("groups")
+        .load(&group.group_id)
+        .expect("replica");
+    assert!(cccc_core::actors::shared_agents(&at_bob).any(|agent| agent["id"] == "bob-dev"));
+}

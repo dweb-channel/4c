@@ -556,9 +556,22 @@ export function ChatTab({
   }, [composerHidden, selectedGroupId]);
   // Both member bars, under the messages and under the terminals, show the member in the
   // terminal view the same way: its page in the current layout, its pane framed.
+  // A member key opens that member's terminal. Pressed again while its terminal is the one on
+  // screen, it goes back to the messages, so the way back is where the hand already is.
+  const lastRevealed = useRef<{ groupId: string; actorId: string } | null>(null);
   const jumpToRuntimeActor = useCallback(
     (actorId: string) => {
-      if (selectedGroupId) useUIStore.getState().revealTerminal(selectedGroupId, actorId);
+      if (!selectedGroupId) return;
+      const ui = useUIStore.getState();
+      const onTerminals = getChatSession(selectedGroupId, ui.chatSessions).workView === "terminals";
+      const last = lastRevealed.current;
+      if (onTerminals && last?.groupId === selectedGroupId && last.actorId === actorId) {
+        lastRevealed.current = null;
+        ui.setGroupWorkView(selectedGroupId, "messages");
+        return;
+      }
+      lastRevealed.current = { groupId: selectedGroupId, actorId };
+      ui.revealTerminal(selectedGroupId, actorId);
     },
     [selectedGroupId],
   );

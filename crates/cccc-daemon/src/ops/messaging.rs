@@ -748,6 +748,13 @@ fn send_with_audience_policy(
         scope_key,
         chet_answer,
     )?;
+    // Other members pull a shared Group's new message on their next sync; start
+    // that round now rather than at the next tick (§8).
+    if cccc_core::shared_group::SharedGroupStore::new(home, &group.group_id)
+        .is_ok_and(|shared| shared.is_shared())
+    {
+        crate::shared_group_net::wake(home);
+    }
     let mut advisories = Vec::new();
     let mut send_advisories = Vec::new();
     if kind == "chat.message"

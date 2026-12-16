@@ -820,3 +820,35 @@ fn revocation_is_read_from_the_group_document() {
     assert!(!at("alice", 9));
     assert!(!store::revoked_in(&doc, &message("user", "unsealed")));
 }
+
+#[test]
+fn a_removed_members_agents_free_their_places() {
+    let (alice, bob) = (instance(), instance());
+    let mut roster = shared(&alice, &[&bob]);
+    let store = SharedGroupStore::new(&alice.home, "g_shared").expect("store");
+    store.save_roster(&roster).expect("share");
+    let mut order = std::collections::BTreeMap::new();
+    order.insert("bob-x".to_owned(), ("1000-0".to_owned(), "bob".to_owned()));
+    for index in 0..MAX_AGENTS {
+        order.insert(
+            format!("a{index}"),
+            (format!("{}-0", 2000 + index), "alice".to_owned()),
+        );
+    }
+    crate::fs::write_secret_json(&store.path("agent_order.json"), &order).expect("order");
+    assert_eq!(store.agent_limit().1.len(), 1, "one past the limit");
+    roster.remove("bob", 0).expect("remove");
+    roster.sign(&alice.identity).expect("sign");
+    store.save_roster(&roster).expect("save");
+    let (counted, over) = store.agent_limit();
+    assert!(over.is_empty(), "{over:?}");
+    assert_eq!(counted.len(), MAX_AGENTS);
+}
+
+#[test]
+fn handles_avoid_existing_agent_prefixes() {
+    let ids = vec!["bob-dev".to_owned(), "bob2x-y".to_owned()];
+    assert_eq!(derive_handle_avoiding("Bob", &[], &ids), "bob2");
+    assert_eq!(derive_handle_avoiding("Bob", &["bob2"], &ids), "bob3");
+    assert_eq!(derive_handle_avoiding("Carol", &[], &ids), "carol");
+}

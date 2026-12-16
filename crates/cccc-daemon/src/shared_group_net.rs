@@ -231,7 +231,7 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
         Request::Sync {
             group_id,
             roster,
-            vv: _,
+            vv: their_vv,
             addresses,
         } => {
             let Ok(store) = SharedGroupStore::new(home, &group_id) else {
@@ -250,16 +250,30 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 };
             };
             // A newer roster spreads from whoever has it; only the owner signs one.
+            let mut news = false;
             if let Ok(current) = store.roster()
                 && roster.epoch > current.epoch
-                && let Err(error) = store.save_roster(&roster)
             {
-                tracing::debug!(%error, "ignored a shared Group roster");
+                match store.save_roster(&roster) {
+                    Ok(()) => news = true,
+                    Err(error) => tracing::debug!(%error, "ignored a shared Group roster"),
+                }
             }
             note_peer(home, &group_id, &handle, &addresses);
-            // The peer is back: pull from it now rather than after its retry wait (§8).
+            // The peer is back: pull from it now rather than after its retry wait (§8),
+            // but only when it holds something to pull. Waking on every sync would
+            // have two idle members wake each other without end.
             note_reach(home, peer_key, true);
-            wake(home);
+            let ours = store
+                .state()
+                .map(|state| state.version_vector())
+                .unwrap_or_default();
+            news |= missing(&ours, &their_vv)
+                .iter()
+                .any(|(author, from, _)| !refused_before(home, &group_id, peer_key, author, *from));
+            if news {
+                wake(home);
+            }
             match (store.roster(), store.state()) {
                 (Ok(roster), Ok(state)) => Response::Synced {
                     roster,
@@ -400,7 +414,7 @@ fn admit(
         let name = name.trim();
         let name = if name.is_empty() { "Member" } else { name };
         let (handle, added) = roster
-            .admit(peer, name)
+            .admit_avoiding(peer, name, &known_agent_ids(home, group_id))
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
         if added {
             roster.sign(&identity)?;
@@ -410,6 +424,44 @@ fn admit(
         store.save_keys(&keys)?;
         Ok((roster, handle))
     })
+}
+
+/// Every agent ID this Group has ever known (§6): current local agents, every
+/// sealed event's author principal, and every agent card, removed ones included,
+/// since the history keeps them and a new replica verifies that history.
+fn known_agent_ids(home: &HomeLayout, group_id: &str) -> Vec<String> {
+    let Ok(groups) = GroupStore::new(home.clone()) else {
+        return Vec::new();
+    };
+    let mut ids: std::collections::BTreeSet<String> = groups
+        .load(group_id)
+        .map(|group| {
+            cccc_core::actors::visible(&group)
+                .map(|actor| actor.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let events = groups
+        .ledger_path(group_id)
+        .and_then(|ledger| cccc_core::ledger::read_all(&ledger))
+        .unwrap_or_default();
+    for event in events
+        .iter()
+        .filter(|event| cccc_core::shared_group::SgMeta::of(event).is_some())
+    {
+        if !event.by.is_empty() && event.by != "system" && !event.by.starts_with("user") {
+            ids.insert(event.by.clone());
+        }
+        if let Some(id) = event
+            .data
+            .get("actor")
+            .and_then(|actor| actor.get("id"))
+            .and_then(serde_json::Value::as_str)
+        {
+            ids.insert(id.to_owned());
+        }
+    }
+    ids.into_iter().collect()
 }
 
 /// A key the owner hands out (§5).

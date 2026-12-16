@@ -1,6 +1,6 @@
 //! The owner-signed member list (§4). The owner is its only writer, so rosters
 //! never conflict: replicas accept only a valid signature with a higher epoch.
-use super::{MAX_MEMBER_INSTANCES, derive_handle, validate_handle, verify};
+use super::{MAX_MEMBER_INSTANCES, derive_handle, derive_handle_avoiding, validate_handle, verify};
 use crate::instance_identity::InstanceIdentity;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -216,6 +216,16 @@ impl Roster {
     /// Admit an instance (§5). Admitting a key that is already active returns its
     /// handle without a new epoch, so a retried join consumes nothing.
     pub fn admit(&mut self, key: &str, name: &str) -> Result<(String, bool), RosterError> {
+        self.admit_avoiding(key, name, &[])
+    }
+
+    /// `admit`, with a handle that no existing agent ID starts with (§6).
+    pub fn admit_avoiding(
+        &mut self,
+        key: &str,
+        name: &str,
+        agent_ids: &[String],
+    ) -> Result<(String, bool), RosterError> {
         if self.dissolved {
             return Err(RosterError::Dissolved);
         }
@@ -233,7 +243,7 @@ impl Roster {
             .iter()
             .map(|member| member.handle.as_str())
             .collect();
-        let handle = derive_handle(name, &taken);
+        let handle = derive_handle_avoiding(name, &taken, agent_ids);
         self.epoch += 1;
         self.members.push(RosterMember {
             handle: handle.clone(),

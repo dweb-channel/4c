@@ -50,6 +50,21 @@ pub fn validate_handle(value: &str) -> io::Result<()> {
 /// lowercased, then a number when that handle was ever used in this Group.
 #[must_use]
 pub fn derive_handle(name: &str, taken: &[&str]) -> String {
+    derive_handle_avoiding(name, taken, &[])
+}
+
+/// `derive_handle`, also skipping any handle that an existing agent ID already
+/// starts with (`<handle>-`). Agent ownership follows the prefix (§6), so a new
+/// member whose handle matched an earlier agent would take that agent's history.
+#[must_use]
+pub fn derive_handle_avoiding(name: &str, taken: &[&str], agent_ids: &[String]) -> String {
+    let free = |candidate: &str| {
+        !taken.contains(&candidate)
+            && !agent_ids.iter().any(|id| {
+                id.strip_prefix(candidate)
+                    .is_some_and(|rest| rest.starts_with('-'))
+            })
+    };
     let mut base: String = name
         .chars()
         .filter(char::is_ascii_alphanumeric)
@@ -60,12 +75,12 @@ pub fn derive_handle(name: &str, taken: &[&str]) -> String {
     if base.len() < 2 {
         base = "member".into();
     }
-    if !taken.contains(&base.as_str()) {
+    if free(&base) {
         return base;
     }
     (2..)
         .map(|number| format!("{base}{number}"))
-        .find(|candidate| !taken.contains(&candidate.as_str()))
+        .find(|candidate| free(candidate))
         .expect("an unbounded range always yields a free handle")
 }
 

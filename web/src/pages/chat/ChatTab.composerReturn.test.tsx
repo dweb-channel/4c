@@ -466,19 +466,25 @@ describe("ChatTab returns from terminals view when external actions populate the
 
   it("shows a member through the same reveal from the bar under the messages and the terminals", async () => {
     await renderChat(undefined, [{ id: "actor-2" } as Actor]);
+    const dock = () => host.querySelector<HTMLButtonElement>("[data-test-dock]")!;
     for (const view of ["messages", "terminals"] as const) {
       await act(async () => {
         useUIStore.getState().setGroupWorkView("g1", view);
         useUIStore.setState({ terminalReveal: null });
       });
-      const dock = host.querySelector<HTMLButtonElement>("[data-test-dock]");
-      expect(dock).not.toBeNull();
-      await act(async () => dock!.click());
+      await act(async () => dock().click());
       expect(useUIStore.getState().terminalReveal).toMatchObject({
         groupId: "g1",
         actorId: "actor-2",
       });
       expect(useUIStore.getState().chatSessions.g1.workView).toBe("terminals");
+      // Pressing the same member again, its terminal on screen, goes back to the messages.
+      await act(async () => {
+        useUIStore.setState({ terminalReveal: null });
+      });
+      await act(async () => dock().click());
+      expect(useUIStore.getState().chatSessions.g1.workView).toBe("messages");
+      expect(useUIStore.getState().terminalReveal).toBeNull();
     }
   });
 
