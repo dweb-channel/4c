@@ -350,22 +350,28 @@ order.
   the holder, deletion and the holder's removal end the holding; reopening
   does not revive it. The assignee a claim sets follows the winning claim,
   because replay writes it there.
-- **Deletion and execution.** Deletion tombstones its explicit ID set. A
-  tombstoned task stays in the replayed state, hidden. An execution of a
-  tombstoned task (any change that sets `ever_executed`, such as starting it)
-  whose author's position the delete's `observed` vector does not include is
-  concurrent with the delete: it still takes effect, judged against the task
-  as if not deleted, and the task ends archived rather than deleted. An
-  execution the delete had observed is history the delete chose to remove; an
-  execution after the delete that observed it does not hold. So delete before
-  start and start before delete end in the same archived task, with its
-  execution history. Only an execution that took effect sets
-  `ever_executed`; one skipped as unauthorized or revoked does not. No update
-  revives a deleted task. Restore keeps its meaning: it returns archived tasks
-  only. A child attached while its parent is deleted is kept and its dangling
-  parent cleared; a `blocked_by` reference to a deleted task is dropped. Any
-  parent link that would close a cycle, of any length, is skipped when it is
-  reached in the order.
+- **Deletion and execution.** Deletion tombstones its explicit ID set, and
+  as locally, a task with execution history cannot be deleted: a delete whose
+  targets include a task that has `ever_executed` at that point in the order,
+  from the baseline or from an execution that took effect, does not hold, and
+  with it nothing of its event. A delete D and an execution E (any change that
+  sets `ever_executed`, such as starting a task) are concurrent when neither
+  saw the other: `D.observed[E.author] < E.seq` and
+  `E.observed[D.author] < D.seq`. Within one event, operations are ordered by
+  `op_index` and are never concurrent. A tombstoned task stays in the replayed
+  state, hidden. When E reaches a task tombstoned by a concurrent D, E's whole
+  event is judged against the task as if not deleted; if it holds, its
+  execution takes effect and the task ends archived rather than deleted, with
+  its history. An execution that saw the delete does not hold. So for a
+  concurrent delete and start, either order ends in the same archived task.
+  Only an execution that took effect sets `ever_executed`; one that did not
+  hold, or was revoked, does not. No update revives a deleted task. Restore
+  keeps its meaning: it returns archived tasks only.
+- **Links.** A parent link that would close a cycle, of any length, does not
+  hold, and so neither does the rest of its event. After each step, replay
+  clears references to deleted tasks: a child's dangling parent, and a
+  `blocked_by` entry naming a deleted task. This cleanup is deterministic and
+  is not an operation that can fail.
 - **Versions.** `if_version` and `if_task_rev` guard local writes only. A
   rebuild advances a task's local `rev` and raises notifications only when
   that task's final state changed. A late fact may change it, as an earlier
@@ -379,13 +385,16 @@ order.
 - **Upgrade.** When an existing shared Group turns on task replication, each
   member other than the owner moves its earlier local tasks to a read-only
   archive on its instance. They are not replicated and take no part in ID
-  lookup. The owner's tasks go into the baseline. Each instance records the
-  local ledger position at which replication began, and a task reference in an
-  event before that position is resolved against its archive, never against
-  the shared tasks. An earlier reference is never rewritten. If the archive
-  does not hold it, it shows its original title as a history entry that cannot
-  be opened or edited. Earlier references neither read the title or status of
-  a shared task with the same ID nor join the shared tasks' reverse index.
+  lookup. The owner's tasks go into the baseline. Ledger order differs between
+  replicas (§7), so references are not judged by where they sit in a ledger.
+  Every task reference written once replication is on carries an explicit
+  shared scope. A reference without it is an earlier one: only the instance
+  that wrote it resolves it, against its own archive; every other replica,
+  including one that receives the event late or joins later, shows it as a
+  history entry with its original title, which cannot be opened or edited.
+  Earlier references never read the title or status of a shared task with the
+  same ID and never join the shared tasks' reverse index. An earlier reference
+  is never rewritten.
 - **Group settings.** Title, topic, scope changes and Group-wide pause, stop
   and resume (§9) travel as an owner-signed settings document whose digest is
   the roster's `settings_digest`. A replica accepts a settings document only if
