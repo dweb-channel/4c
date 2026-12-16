@@ -145,7 +145,7 @@ pub(crate) fn prepare(
     let Some(own) = roster.member_by_key(&identity.public_key_b64) else {
         return refuse("this instance is not a member of the shared Group");
     };
-    if own.removed.is_some() || roster.dissolved {
+    if store.read_only(&roster, Some(own)) {
         return refuse("this shared Group is read-only on this instance");
     }
     let author = own.handle.clone();

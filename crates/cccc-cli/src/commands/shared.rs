@@ -40,6 +40,14 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
         SharedAction::CancelJoin { group_id } => {
             ("shared_group_join_cancel", json!({"group_id": group_id}))
         }
+        SharedAction::Leave { group_id } => ("shared_group_leave", json!({"group_id": group_id})),
+        SharedAction::Remove { group_id, handle } => (
+            "shared_group_remove_member",
+            json!({"group_id": group_id, "handle": handle}),
+        ),
+        SharedAction::Dissolve { group_id } => {
+            ("shared_group_dissolve", json!({"group_id": group_id}))
+        }
     };
     args["by"] = json!("user");
     print(call(client, op, args).await?)

@@ -98,7 +98,13 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
     <div className="space-y-4">
       {summary.read_only && (
         <p role="status" className="text-sm text-[var(--color-text-secondary)]">
-          {t(summary.dissolved ? "shared.dissolved" : "shared.removed")}
+          {t(
+            summary.dissolved
+              ? "shared.dissolved"
+              : summary.leaving
+                ? "shared.leaving"
+                : "shared.removed",
+          )}
         </p>
       )}
       <section aria-labelledby="shared-members" className="space-y-2">
@@ -117,6 +123,20 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
               )}
               {member.handle === summary.handle && (
                 <span className="text-xs text-[var(--color-text-muted)]">{t("shared.you")}</span>
+              )}
+              {summary.owner && !summary.read_only && !member.owner && !member.removed && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(t("shared.removeConfirm", { name: member.name })))
+                      void run("remove_member", { handle: member.handle });
+                  }}
+                >
+                  {t("shared.remove")}
+                </Button>
               )}
             </li>
           ))}
@@ -219,6 +239,21 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
               ))}
             </ul>
           )}
+        </section>
+      )}
+      {!summary.read_only && (
+        <section className="border-t border-[var(--glass-border-subtle)] pt-3">
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={busy}
+            onClick={() => {
+              const action = summary.owner ? "dissolve" : "leave";
+              if (window.confirm(t(`shared.${action}Confirm`))) void run(action, {});
+            }}
+          >
+            {t(summary.owner ? "shared.dissolve" : "shared.leave")}
+          </Button>
         </section>
       )}
       {error && (

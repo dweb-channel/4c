@@ -10,7 +10,7 @@ use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::shared_group::import::{ImportOutcome, export, import};
 use cccc_core::shared_group::join_key::{JoinKey, OwnerAddr};
 use cccc_core::shared_group::store::KeyRecord;
-use cccc_core::shared_group::{Roster, SharedGroupStore, VersionVector, missing};
+use cccc_core::shared_group::{Roster, RosterError, SharedGroupStore, VersionVector, missing};
 use cccc_core::{GroupStore, HomeLayout, fs::read_json, fs::write_secret_json};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
@@ -94,6 +94,9 @@ pub(crate) enum Request {
         from_seq: u64,
         limit: usize,
     },
+    /// A member asks the owner to remove it (§15), once the owner holds every
+    /// event it wrote, up to `final_seq`.
+    Leave { group_id: String, final_seq: u64 },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -111,6 +114,9 @@ pub(crate) enum Response {
     },
     Events {
         events: Vec<Event>,
+    },
+    Left {
+        roster: Roster,
     },
     Refused {
         reason: String,
@@ -232,7 +238,16 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 return refused("unknown Group");
             };
             let Some(handle) = active_member(&store, &peer) else {
-                return refused("not a member of this Group");
+                // A removed member, or any member of a dissolved Group, learns the
+                // final roster and nothing else, so its replica turns read-only.
+                return match store.roster() {
+                    Ok(roster) if roster.member_by_key(&peer).is_some() => Response::Synced {
+                        roster,
+                        vv: VersionVector::new(),
+                        peers: BTreeMap::new(),
+                    },
+                    _ => refused("not a member of this Group"),
+                };
             };
             // A newer roster spreads from whoever has it; only the owner signs one.
             if let Ok(current) = store.roster()
@@ -269,7 +284,77 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 Err(error) => refused(error.to_string()),
             }
         }
+        Request::Leave {
+            group_id,
+            final_seq,
+        } => match apply_leave(home, &group_id, &peer, final_seq) {
+            Ok(Some(roster)) => Response::Left { roster },
+            Ok(None) => {
+                wake(home);
+                refused("the owner is still catching up with this member")
+            }
+            Err(error) => refused(error.to_string()),
+        },
     }
+}
+
+/// The owner changes its roster (§15): `change` edits it with this replica's
+/// state at hand, then the owner signs and saves it and tells the others.
+pub fn owner_change(
+    home: &HomeLayout,
+    group_id: &str,
+    change: impl FnOnce(
+        &mut Roster,
+        &cccc_core::shared_group::store::ReplicaState,
+    ) -> Result<(), RosterError>,
+) -> io::Result<Roster> {
+    let store = SharedGroupStore::new(home, group_id)?;
+    let identity = InstanceIdentity::load(home)?;
+    let roster = store.locked(|| {
+        let mut roster = store.roster()?;
+        if roster.owner_key != identity.public_key_b64 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "only the owner changes the members of a shared Group",
+            ));
+        }
+        let before = roster.epoch;
+        change(&mut roster, &store.state()?)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        if roster.epoch != before {
+            roster.sign(&identity)?;
+            store.save_roster(&roster)?;
+        }
+        Ok(roster)
+    })?;
+    wake(home);
+    Ok(roster)
+}
+
+/// The owner removes a leaving member once it holds that member's last event.
+/// `None` means not yet: the owner pulls first and the member asks again.
+fn apply_leave(
+    home: &HomeLayout,
+    group_id: &str,
+    peer: &str,
+    final_seq: u64,
+) -> io::Result<Option<Roster>> {
+    let store = SharedGroupStore::new(home, group_id)?;
+    let roster = store.roster()?;
+    let member = roster
+        .member_by_key(peer)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "not a member"))?;
+    if member.removed.is_some() || roster.dissolved {
+        return Ok(Some(roster));
+    }
+    let handle = member.handle.clone();
+    if store.state()?.head(&handle).seq < final_seq {
+        return Ok(None);
+    }
+    owner_change(home, group_id, |roster, state| {
+        roster.remove(&handle, state.head(&handle).seq)
+    })
+    .map(Some)
 }
 
 fn active_member(store: &SharedGroupStore, peer: &str) -> Option<String> {
@@ -688,7 +773,15 @@ pub async fn round(home: &HomeLayout) {
             continue;
         };
         let Ok(roster) = store.roster() else { continue };
+        let own = roster.member_by_key(&identity.public_key_b64);
+        if roster.dissolved || own.is_none_or(|own| own.removed.is_some()) {
+            continue;
+        }
         let peers = load_peers(home, &group_id);
+        if store.is_leaving() {
+            ask_to_leave(home, &store, &roster, &peers).await;
+            continue;
+        }
         let others: Vec<([u8; 32], Vec<String>)> = roster
             .active()
             .filter(|member| member.key != identity.public_key_b64)
@@ -699,15 +792,9 @@ pub async fn round(home: &HomeLayout) {
                 ))
             })
             .collect();
-        let now = std::time::Instant::now();
         let due: Vec<_> = others
             .into_iter()
-            .filter(|(key, _)| {
-                cooldowns().lock().map_or(true, |all| {
-                    all.get(&(home.root().to_path_buf(), *key))
-                        .is_none_or(|cooldown| cooldown.until <= now)
-                })
-            })
+            .filter(|(key, _)| due(home, *key))
             .collect();
         futures_util::stream::iter(due)
             .for_each_concurrent(PARALLEL_PEERS, |(key, addresses)| {
@@ -719,6 +806,47 @@ pub async fn round(home: &HomeLayout) {
             })
             .await;
     }
+}
+
+/// A leaving member asks the owner to apply it, and stops pulling meanwhile (§15).
+/// The owner still pulls this member's last events through its own rounds.
+async fn ask_to_leave(home: &HomeLayout, store: &SharedGroupStore, roster: &Roster, peers: &Peers) {
+    let owner = roster.owner();
+    let (Some(key), Some(addresses)) = (key_bytes(&owner.key), peers.addresses.get(&owner.handle))
+    else {
+        return;
+    };
+    let identity = match InstanceIdentity::load(home) {
+        Ok(identity) => identity,
+        Err(_) => return,
+    };
+    let Some(own) = roster.member_by_key(&identity.public_key_b64) else {
+        return;
+    };
+    let Ok(state) = store.state() else { return };
+    if !due(home, key) {
+        return;
+    }
+    let request = Request::Leave {
+        group_id: roster.group_id.clone(),
+        final_seq: state.head(&own.handle).seq,
+    };
+    let answer = call(home, key, addresses, &request).await;
+    note_reach(home, key, answer.is_ok());
+    if let Ok(Response::Left { roster }) = answer
+        && let Err(error) = store.save_roster(&roster)
+    {
+        tracing::debug!(%error, "could not save the roster after leaving");
+    }
+}
+
+/// Whether a member is out of its retry wait (§8).
+fn due(home: &HomeLayout, key: [u8; 32]) -> bool {
+    let now = std::time::Instant::now();
+    cooldowns().lock().map_or(true, |all| {
+        all.get(&(home.root().to_path_buf(), key))
+            .is_none_or(|cooldown| cooldown.until <= now)
+    })
 }
 
 fn wakers() -> &'static Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Notify>>> {

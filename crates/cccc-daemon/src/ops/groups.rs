@@ -581,6 +581,9 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .map_err(OpError::io)?;
         super::actor_secrets::remove_group(home, &group.group_id)?;
         super::voice_secretary::purge_deleted_group(home, &group.group_id).map_err(OpError::io)?;
+        cccc_core::shared_group::SharedGroupStore::new(home, &group.group_id)
+            .and_then(|shared| shared.purge())
+            .map_err(OpError::io)?;
         drop(browser_work);
         cccc_core::web_model_connectors::remove_browser_work_locks(home, &group.group_id);
     }

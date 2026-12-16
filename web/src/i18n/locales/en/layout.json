@@ -616,6 +616,13 @@
     "revoke": "Revoke",
     "badge": "Shared Group",
     "badgeOwner": "Shared Group · you own it",
-    "badgeMember": "Shared Group · owned by {{name}}"
+    "badgeMember": "Shared Group · owned by {{name}}",
+    "leaving": "You asked to leave this Group. You can no longer write here; the history stays on this computer.",
+    "remove": "Remove",
+    "removeConfirm": "Remove {{name}} from this Group? Their earlier messages stay; they can no longer write or receive new messages.",
+    "leave": "Leave this Group",
+    "leaveConfirm": "Leave this shared Group? You stop writing at once and your agents stop receiving. The history stays on this computer.",
+    "dissolve": "Dissolve this Group",
+    "dissolveConfirm": "Dissolve this shared Group? Every member's copy becomes read-only history. This cannot be undone."
   }
 }

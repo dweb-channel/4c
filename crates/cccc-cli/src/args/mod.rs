@@ -348,6 +348,23 @@ pub enum SharedAction {
         /// The Group ID shown by `cccc shared status`.
         group_id: String,
     },
+    /// Leave a shared Group you joined. You stop writing at once and keep its history.
+    Leave {
+        /// Target Group ID.
+        group_id: String,
+    },
+    /// Remove a member from a Group you own. Their history stays.
+    Remove {
+        /// Target Group ID.
+        group_id: String,
+        /// The member's handle, as `cccc shared status` lists it.
+        handle: String,
+    },
+    /// Dissolve a Group you own. Every copy becomes read-only history.
+    Dissolve {
+        /// Target Group ID.
+        group_id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

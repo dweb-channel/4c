@@ -227,7 +227,8 @@ impl SharedGroupStore {
         let summary = serde_json::json!({
             "handle": own.as_ref().map(|own| own.handle.clone()),
             "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
-            "read_only": own.as_ref().is_none_or(|own| own.removed.is_some()) || roster.dissolved,
+            "read_only": self.read_only(roster, own.as_ref()),
+            "leaving": self.is_leaving(),
             "people": people,
         });
         let Ok(groups) = crate::GroupStore::new(home) else {
@@ -241,6 +242,38 @@ impl SharedGroupStore {
             && error.kind() != io::ErrorKind::NotFound
         {
             tracing::debug!(%error, "could not mirror a shared Group roster");
+        }
+    }
+
+    /// Whether this replica can no longer write (§15): not a member, removed,
+    /// leaving, or the Group was dissolved.
+    #[must_use]
+    pub fn read_only(&self, roster: &Roster, own: Option<&super::RosterMember>) -> bool {
+        own.is_none_or(|own| own.removed.is_some()) || roster.dissolved || self.is_leaving()
+    }
+
+    /// This member asked the owner to remove it (§15). Until the owner applies it,
+    /// the replica stops writing and stops pulling, and keeps its history.
+    #[must_use]
+    pub fn is_leaving(&self) -> bool {
+        self.dir.join("leaving.json").is_file()
+    }
+
+    pub fn set_leaving(&self) -> io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        write_secret_json(
+            &self.dir.join("leaving.json"),
+            &serde_json::json!({"at": cccc_contracts::utc_now()}),
+        )?;
+        self.publish_people(&self.roster()?);
+        Ok(())
+    }
+
+    /// Forget this replica's shared state, once its Group is deleted locally.
+    pub fn purge(&self) -> io::Result<()> {
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
         }
     }
 

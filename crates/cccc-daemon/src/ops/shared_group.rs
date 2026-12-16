@@ -12,9 +12,12 @@ use serde_json::{Value, json};
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "shared_group_status" | "shared_group_key_list" => Operation::new(Policy::Read, read),
-        "shared_group_share" | "shared_group_key_create" | "shared_group_key_revoke" => {
-            Operation::new(Policy::Write, write)
-        }
+        "shared_group_share"
+        | "shared_group_key_create"
+        | "shared_group_key_revoke"
+        | "shared_group_leave"
+        | "shared_group_remove_member"
+        | "shared_group_dissolve" => Operation::new(Policy::Write, write),
         "shared_group_join" | "shared_group_join_cancel" => {
             Operation::new(Policy::GlobalWrite, join)
         }
@@ -86,7 +89,8 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         "shared": true,
         "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
         "handle": own.as_ref().map(|own| own.handle.clone()),
-        "read_only": own.as_ref().is_none_or(|own| own.removed.is_some()) || roster.dissolved,
+        "read_only": store.read_only(&roster, own.as_ref()),
+        "leaving": store.is_leaving() && own.as_ref().is_some_and(|own| own.removed.is_none()),
         "dissolved": roster.dissolved,
         "epoch": roster.epoch,
         "members": members,
@@ -194,6 +198,40 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             let key = shared_group_net::create_key(home, &group_id, expires_at, max_uses)
                 .map_err(denied)?;
             object(json!({"key": key.encode(), "key_id": key.key_id}))
+        }
+        "shared_group_leave" => {
+            let roster = store.roster().map_err(OpError::not_found)?;
+            let identity = InstanceIdentity::load(home).map_err(OpError::io)?;
+            if roster.owner_key == identity.public_key_b64 {
+                return Err(OpError::invalid(
+                    "The owner cannot leave a shared Group. Dissolve it instead.",
+                ));
+            }
+            if !store.read_only(&roster, roster.member_by_key(&identity.public_key_b64)) {
+                store.set_leaving().map_err(OpError::io)?;
+            }
+            shared_group_net::wake(home);
+            object(summary(home, &group_id)?)
+        }
+        "shared_group_remove_member" | "shared_group_dissolve" => {
+            let handle = if request.op == "shared_group_remove_member" {
+                Some(required_arg(request, "handle")?)
+            } else {
+                None
+            };
+            shared_group_net::owner_change(home, &group_id, |roster, state| match &handle {
+                Some(handle) => roster.remove(handle, state.head(handle).seq),
+                None => {
+                    roster.dissolve();
+                    Ok(())
+                }
+            })
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::PermissionDenied => denied(error),
+                std::io::ErrorKind::InvalidInput => OpError::invalid(error.to_string()),
+                _ => OpError::io(error),
+            })?;
+            object(summary(home, &group_id)?)
         }
         _ => {
             let key_id = required_arg(request, "key_id")?;

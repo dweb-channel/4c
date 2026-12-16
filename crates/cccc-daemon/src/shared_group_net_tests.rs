@@ -222,3 +222,123 @@ async fn only_members_can_sync_or_fetch() {
         ));
     }
 }
+
+fn try_send(home: &HomeLayout, group_id: &str, text: &str) -> io::Result<()> {
+    let mut event = cccc_contracts::Event::new("chat.message", group_id);
+    event.by = "user".into();
+    event.data.insert("text".into(), serde_json::json!(text));
+    event.data.insert("to".into(), serde_json::json!(["@all"]));
+    let ledger = GroupStore::new(home.clone())?.ledger_path(group_id)?;
+    cccc_core::ledger::append(&ledger, &event).map(|_| ())
+}
+
+/// Alice owns a shared Group that Bob has joined; both replicas are in step.
+async fn alice_and_bob(temp: &tempfile::TempDir, tag: &str) -> (HomeLayout, HomeLayout, String) {
+    let (alice, bob) = (
+        instance(temp, &format!("alice-{tag}")),
+        instance(temp, &format!("bob-{tag}")),
+    );
+    started(&alice).await;
+    started(&bob).await;
+    let group = GroupStore::new(alice.clone())
+        .expect("groups")
+        .create("Team", "")
+        .expect("group");
+    let identity = InstanceIdentity::load(&alice).expect("identity");
+    let mut roster = Roster::create(&group.group_id, &identity.public_key_b64, "Alice", "");
+    roster.sign(&identity).expect("sign");
+    SharedGroupStore::new(&alice, &group.group_id)
+        .expect("store")
+        .save_roster(&roster)
+        .expect("share");
+    let key = create_key(&alice, &group.group_id, None, None).expect("key");
+    begin_join(&bob, key, "Bob").expect("join");
+    round(&bob).await;
+    assert!(joining(&bob).is_empty(), "{:?}", joining(&bob));
+    (alice, bob, group.group_id)
+}
+
+fn store(home: &HomeLayout, group_id: &str) -> SharedGroupStore {
+    SharedGroupStore::new(home, group_id).expect("store")
+}
+
+fn bob_entry(home: &HomeLayout, group_id: &str) -> cccc_core::shared_group::RosterMember {
+    store(home, group_id)
+        .roster()
+        .expect("roster")
+        .member("bob")
+        .cloned()
+        .expect("bob is listed")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leaving_member_is_removed_only_after_the_owner_holds_its_last_event() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "leave").await;
+    send(&bob, &group_id, "last words");
+    store(&bob, &group_id).set_leaving().expect("leave");
+    assert!(
+        try_send(&bob, &group_id, "too late").is_err(),
+        "a leaving member stops writing at once"
+    );
+
+    // Alice has not pulled "last words" yet, so she defers the removal.
+    round(&bob).await;
+    assert!(bob_entry(&alice, &group_id).removed.is_none());
+
+    round(&alice).await;
+    round(&bob).await;
+    let removed = bob_entry(&alice, &group_id).removed.expect("bob removed");
+    assert_eq!(removed.final_seq, 1);
+    assert!(
+        bob_entry(&bob, &group_id).removed.is_some(),
+        "bob learns it"
+    );
+    assert_eq!(
+        texts(&alice, &group_id),
+        vec![("user:bob".into(), "last words".into())]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_member_learns_it_on_its_next_sync_and_turns_read_only() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "remove").await;
+    owner_change(&alice, &group_id, |roster, state| {
+        roster.remove("bob", state.head("bob").seq)
+    })
+    .expect("remove");
+    assert!(
+        owner_change(&bob, &group_id, |roster, _| {
+            roster.dissolve();
+            Ok(())
+        })
+        .is_err(),
+        "only the owner changes the roster"
+    );
+
+    round(&bob).await;
+    assert!(bob_entry(&bob, &group_id).removed.is_some());
+    assert!(try_send(&bob, &group_id, "still here?").is_err());
+    let doc = GroupStore::new(bob.clone())
+        .expect("groups")
+        .load(&group_id)
+        .expect("replica stays");
+    assert_eq!(doc.extra["shared_group"]["read_only"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dissolving_turns_every_replica_read_only() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "dissolve").await;
+    owner_change(&alice, &group_id, |roster, _| {
+        roster.dissolve();
+        Ok(())
+    })
+    .expect("dissolve");
+    assert!(try_send(&alice, &group_id, "anyone?").is_err());
+
+    round(&bob).await;
+    assert!(store(&bob, &group_id).roster().expect("roster").dissolved);
+    assert!(try_send(&bob, &group_id, "hello?").is_err());
+}

@@ -15,6 +15,8 @@ export type SharedGroupSummary = {
   owner?: boolean;
   handle?: string | null;
   read_only?: boolean;
+  /** Asked the owner to be removed; read-only until the owner applies it. */
+  leaving?: boolean;
   dissolved?: boolean;
   epoch?: number;
   members?: SharedMember[];

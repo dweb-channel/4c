@@ -1,6 +1,9 @@
 # CCCC Shared Group v1 (Draft)
 
-Status: draft for review. Nothing here is implemented yet.
+Status: draft, partly implemented. Implemented: roster, join keys, signed
+event chains, direct-path replication, leaving, removal and dissolution
+(§4-§8, §15). Not yet: relays (§12), terminal viewing (§13) and fetching
+attachments from other members (§14).
 
 A shared Group is one Group that several people take part in, each from their
 own CCCC instance on their own computer. The owner creates it and hands out join
@@ -310,13 +313,20 @@ and fails explicitly when an agent reads it.
 
 - **Leave.** A member asks the owner to be removed. Until the owner applies it,
   the member's instance stops writing and delivering and keeps a read-only
-  replica.
+  replica. Its `leave { final_seq }` names its own last `seq`. The owner
+  applies it only once it holds that event. Until then, it pulls from the
+  member and the member asks again, so nothing the member wrote is lost.
 - **Removal** (owner only). The new roster records the member's `final_seq`
   as the owner holds it. Every replica rejects that author's later `seq`, and
   the removed member's agents stop receiving. Its replica becomes read-only
   history.
 - **Dissolve** (owner only). The roster is marked `dissolved`. Every replica
   becomes read-only, and members may then delete their copy locally.
+- A removed member, or any member of a dissolved Group, that sends `sync`
+  gets the current roster with an empty version vector and no addresses. That
+  is how an instance that was offline learns it is read-only. It stops syncing
+  once it has that roster.
+- Deleting the Group on an instance also deletes that instance's shared state.
 - The owner instance cannot leave. Ownership transfer is out of scope for v1.
 
 ## 16. Storage
