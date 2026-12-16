@@ -110,7 +110,13 @@ interface SharedGroupRosterV1 {
 
 ## 5. Join keys
 
-The owner creates a join key from the Group's **Invite members** action:
+In the Web sidebar, the owner opens **Group connections → Shared** from
+the Group's menu, selects **Share this Group** if needed, then chooses
+**Create and copy key**. The other person opens **New → Join a shared Group**
+and pastes the key. On success, the Web selects the Group and refreshes the
+sidebar. A rejected key leaves the dialog open and shows the reason.
+
+The key has this format.
 
 ```
 cccc-group:<base64url JSON>
