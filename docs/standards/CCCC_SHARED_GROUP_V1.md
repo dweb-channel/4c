@@ -350,20 +350,25 @@ order.
   the holder, deletion and the holder's removal end the holding; reopening
   does not revive it. The assignee a claim sets follows the winning claim,
   because replay writes it there.
-- **Deletion and execution.** Deletion tombstones its explicit ID set, and
-  as locally, a task with execution history cannot be deleted: a delete whose
-  targets include a task that has `ever_executed` at that point in the order,
-  from the baseline or from an execution that took effect, does not hold, and
-  with it nothing of its event. A delete D and an execution E (any change that
+- **Deletion and execution.** A delete D and an execution E (any change that
   sets `ever_executed`, such as starting a task) are concurrent when neither
   saw the other: `D.observed[E.author] < E.seq` and
   `E.observed[D.author] < D.seq`. Within one event, operations are ordered by
-  `op_index` and are never concurrent. A tombstoned task stays in the replayed
+  `op_index`, so an execution earlier in the delete's own event is known to
+  it. As locally, D may not delete execution history it knows of: if any
+  target has execution history from the baseline, or from an execution that
+  took effect and that D observed, D does not hold, and with it nothing of its
+  event. A target whose only execution history comes from executions D did not
+  observe is archived instead of deleted, and its holding ends; D's other
+  targets are deleted as usual. Deletion tombstones the rest of its explicit
+  ID set. A tombstoned task stays in the replayed
   state, hidden. When E reaches a task tombstoned by a concurrent D, E's whole
   event is judged against the task as if not deleted; if it holds, its
   execution takes effect and the task ends archived rather than deleted, with
-  its history. An execution that saw the delete does not hold. So for a
-  concurrent delete and start, either order ends in the same archived task.
+  its history. An execution that saw the delete does not hold. So a
+  concurrent delete and start end in the same archived task whichever sorts
+  first: start first, the delete archives the task; delete first, the start
+  archives it.
   Only an execution that took effect sets `ever_executed`; one that did not
   hold, or was revoked, does not. No update revives a deleted task. Restore
   keeps its meaning: it returns archived tasks only.
@@ -389,7 +394,9 @@ order.
   replicas (§7), so references are not judged by where they sit in a ledger.
   Every task reference written once replication is on carries an explicit
   shared scope. A reference without it is an earlier one: only the instance
-  that wrote it resolves it, against its own archive; every other replica,
+  that wrote it resolves it, against its own archive, and if that archive
+  does not hold it, as on the owner, it too shows the history entry; every
+  other replica,
   including one that receives the event late or joins later, shows it as a
   history entry with its original title, which cannot be opened or edited.
   Earlier references never read the title or status of a shared task with the
