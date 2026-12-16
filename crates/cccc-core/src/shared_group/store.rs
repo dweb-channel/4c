@@ -1,0 +1,224 @@
+//! Owner-only shared-Group state (§16), beside the ordinary Group ledger.
+use super::chain::ChainHead;
+use super::join_key::{JoinKey, expired};
+use super::{Hlc, Roster, VersionVector, sha256_hex};
+use crate::HomeLayout;
+use crate::fs::{read_json, with_exclusive_lock, write_secret_json};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+
+/// Replication progress: each author's chain head and the highest clock seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaState {
+    #[serde(default)]
+    pub heads: BTreeMap<String, ChainHead>,
+    #[serde(default)]
+    pub hlc: String,
+}
+
+impl ReplicaState {
+    #[must_use]
+    pub fn version_vector(&self) -> VersionVector {
+        self.heads
+            .iter()
+            .map(|(author, head)| (author.clone(), head.seq))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn head(&self, author: &str) -> ChainHead {
+        self.heads.get(author).cloned().unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn clock(&self) -> Hlc {
+        Hlc::parse(&self.hlc).unwrap_or_default()
+    }
+
+    /// Advance the clock past a value seen locally or on an imported event.
+    pub fn observe(&mut self, seen: Hlc) {
+        if seen > self.clock() {
+            self.hlc = seen.to_string();
+        }
+    }
+}
+
+/// One join key as the owner keeps it: the secret only as a digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRecord {
+    pub key_id: String,
+    pub secret_digest: String,
+    pub expires_at: String,
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+    /// Instance keys admitted with this key; a retried join reuses its entry.
+    #[serde(default)]
+    pub used_by: Vec<String>,
+    #[serde(default)]
+    pub revoked: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum JoinRefusal {
+    #[error("this key is not valid for the Group")]
+    UnknownKey,
+    #[error("this key was revoked")]
+    Revoked,
+    #[error("this key has expired")]
+    Expired,
+    #[error("this key has been used the maximum number of times")]
+    UsedUp,
+}
+
+impl KeyRecord {
+    #[must_use]
+    pub fn of(key: &JoinKey) -> Self {
+        Self {
+            key_id: key.key_id.clone(),
+            secret_digest: key.secret_digest(),
+            expires_at: key.expires_at.clone(),
+            max_uses: key.max_uses,
+            used_by: Vec::new(),
+            revoked: false,
+            created_at: cccc_contracts::utc_now(),
+        }
+    }
+
+    /// Check a join and record its use (§5). Reusing the key from an instance it
+    /// already admitted succeeds without consuming another use.
+    pub fn admit(
+        &mut self,
+        secret: &str,
+        instance_key: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), JoinRefusal> {
+        if sha256_hex(secret.as_bytes()) != self.secret_digest {
+            return Err(JoinRefusal::UnknownKey);
+        }
+        if self.revoked {
+            return Err(JoinRefusal::Revoked);
+        }
+        if self.used_by.iter().any(|used| used == instance_key) {
+            return Ok(());
+        }
+        if expired(&self.expires_at, now) {
+            return Err(JoinRefusal::Expired);
+        }
+        if self
+            .max_uses
+            .is_some_and(|max| self.used_by.len() >= max as usize)
+        {
+            return Err(JoinRefusal::UsedUp);
+        }
+        self.used_by.push(instance_key.into());
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedGroupStore {
+    dir: PathBuf,
+}
+
+impl SharedGroupStore {
+    pub fn new(home: &HomeLayout, group_id: &str) -> io::Result<Self> {
+        let safe = !group_id.is_empty()
+            && group_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        if !safe {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid group_id",
+            ));
+        }
+        Ok(Self {
+            dir: Self::root(home).join(group_id),
+        })
+    }
+
+    fn root(home: &HomeLayout) -> PathBuf {
+        home.root().join("state").join("shared_groups")
+    }
+
+    /// Group IDs this instance holds a shared-Group replica for.
+    pub fn list(home: &HomeLayout) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(Self::root(home)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut ids: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().join("roster.json").is_file())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Run `operation` under this Group's shared-state lock.
+    pub fn locked<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        with_exclusive_lock(&self.dir.join("lock"), operation)
+    }
+
+    #[must_use]
+    pub fn is_shared(&self) -> bool {
+        self.dir.join("roster.json").is_file()
+    }
+
+    pub fn roster(&self) -> io::Result<Roster> {
+        read_json(&self.dir.join("roster.json"))
+    }
+
+    /// Save a verified roster: the first one, or a valid successor of the current one.
+    pub fn save_roster(&self, next: &Roster) -> io::Result<()> {
+        let invalid = |error: super::RosterError| io::Error::new(io::ErrorKind::InvalidData, error);
+        match self.roster() {
+            Ok(current) => current.check_successor(next).map_err(invalid)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                next.verify().map_err(invalid)?;
+            }
+            Err(error) => return Err(error),
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        write_secret_json(&self.dir.join("roster.json"), next)
+    }
+
+    pub fn state(&self) -> io::Result<ReplicaState> {
+        match read_json(&self.dir.join("state.json")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ReplicaState::default()),
+            other => other,
+        }
+    }
+
+    pub fn save_state(&self, state: &ReplicaState) -> io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        write_secret_json(&self.dir.join("state.json"), state)
+    }
+
+    pub fn keys(&self) -> io::Result<Vec<KeyRecord>> {
+        match read_json(&self.dir.join("keys.json")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            other => other,
+        }
+    }
+
+    pub fn save_keys(&self, keys: &[KeyRecord]) -> io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        write_secret_json(&self.dir.join("keys.json"), &keys)
+    }
+
+    /// The owner's key to this Group as the joining instance keeps it, for reconnects.
+    pub fn save_join_key(&self, key: &JoinKey) -> io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        write_secret_json(&self.dir.join("join_key.json"), key)
+    }
+
+    pub fn join_key(&self) -> io::Result<JoinKey> {
+        read_json(&self.dir.join("join_key.json"))
+    }
+}

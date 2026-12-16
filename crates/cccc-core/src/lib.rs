@@ -70,6 +70,7 @@ pub mod runtime_switches;
 pub mod scope;
 pub mod session_nodes;
 pub mod settings;
+pub mod shared_group;
 pub mod system_prompt;
 pub mod trackers;
 pub mod unattended;
