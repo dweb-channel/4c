@@ -146,7 +146,7 @@ fn sealed_events_chain_and_verify_on_another_replica() {
     let mut head = ChainHead::default();
     let mut events = Vec::new();
     let mut clock = Hlc::default();
-    for (index, by) in ["user:bob", "bob-claude", "system"].iter().enumerate() {
+    for (index, by) in ["user:bob", "bob-claude", "bob-dev"].iter().enumerate() {
         let mut event = message(by, &format!("hello {index}"));
         clock = clock.tick(1_000);
         head = seal_event(&bob.identity, &mut event, "bob", &head, clock).expect("seal");
@@ -569,6 +569,30 @@ mod replication {
     }
 
     #[test]
+    fn only_the_owner_speaks_as_the_system() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let roster = SharedGroupStore::new(&bob.home, "g_shared")
+            .expect("store")
+            .roster()
+            .expect("roster");
+        let notice = message("system", "you were removed");
+        assert!(chain::check_authority(&roster, &notice, "bob").is_err());
+        assert!(chain::check_authority(&roster, &notice, "alice").is_ok());
+        // A member's own system notice stays on its replica, unsealed.
+        let mut local = notice.clone();
+        local.data.insert("to".into(), json!(["user"]));
+        crate::ledger::append(&group_ledger(&bob), &local).expect("append");
+        let stored = crate::ledger::read_all(&group_ledger(&bob)).expect("read");
+        assert!(SgMeta::of(stored.last().expect("stored")).is_none());
+        assert!(
+            export(&bob.home, "g_shared", "bob", 1, 10)
+                .expect("export")
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn an_event_other_replicas_would_reject_takes_no_seq() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);
@@ -773,4 +797,26 @@ fn a_members_agents_are_all_peers() {
         Some(cccc_contracts::ActorRole::Peer),
         "@foreman names only the owner's foreman"
     );
+}
+
+#[test]
+fn revocation_is_read_from_the_group_document() {
+    let groups = crate::GroupStore::new(instance().home.clone()).expect("groups");
+    let mut doc = groups.create("Shared", "").expect("group");
+    doc.extra.insert(
+        store::SHARED_GROUP_KEY.into(),
+        json!({"revoked": {"bob": 1}}),
+    );
+    let at = |author: &str, seq: u64| {
+        let mut event = message("user:bob", "x");
+        event.data.insert(
+            "sg".into(),
+            json!({"author": author, "seq": seq, "hlc": "1-0", "prev": "", "sig": ""}),
+        );
+        store::revoked_in(&doc, &event)
+    };
+    assert!(!at("bob", 1));
+    assert!(at("bob", 2));
+    assert!(!at("alice", 9));
+    assert!(!store::revoked_in(&doc, &message("user", "unsealed")));
 }

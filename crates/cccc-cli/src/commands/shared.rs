@@ -24,7 +24,7 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
             "shared_group_key_revoke",
             json!({"group_id": group_id, "key_id": key_id}),
         ),
-        SharedAction::Join { name } => {
+        SharedAction::Join { name, path } => {
             use tokio::io::AsyncReadExt;
             let mut input = String::new();
             tokio::io::stdin()
@@ -34,7 +34,7 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
             anyhow::ensure!(input.len() <= 4096, "The key is too large");
             (
                 "shared_group_join",
-                json!({"key": input.trim(), "name": name}),
+                json!({"key": input.trim(), "name": name, "path": path}),
             )
         }
         SharedAction::CancelJoin { group_id } => {

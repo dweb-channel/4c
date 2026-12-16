@@ -75,12 +75,17 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         .members
         .iter()
         .map(|member| {
+            // A removed member counts up to its final seq on every replica; any
+            // later event this replica holds is revoked (§15).
+            let held = state.head(&member.handle).seq;
+            let final_seq = member.removed.as_ref().map(|removed| removed.final_seq);
             json!({
                 "handle": member.handle,
                 "name": member.name,
                 "owner": member.key == roster.owner_key,
                 "removed": member.removed.is_some(),
-                "seq": state.head(&member.handle).seq,
+                "seq": final_seq.map_or(held, |last| held.min(last)),
+                "revoked": final_seq.map_or(0, |last| held.saturating_sub(last)),
             })
         })
         .collect();
@@ -283,8 +288,27 @@ fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             "This key has expired. Ask the owner for a new one.",
         ));
     }
+    // The directory this member works in (§5 step 5), checked now so a typo
+    // fails here rather than after the owner answers.
+    let directory = match request
+        .args
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        None => None,
+        Some(path) => {
+            let scope =
+                cccc_core::scope::detect(std::path::Path::new(path)).map_err(OpError::invalid)?;
+            if !std::path::Path::new(&scope.url).is_dir() {
+                return Err(OpError::invalid("path must be a directory"));
+            }
+            Some(scope.url)
+        }
+    };
     let group_id = key.group_id.clone();
-    shared_group_net::begin_join(home, key, &person_name(request)).map_err(|error| {
+    shared_group_net::begin_join(home, key, &person_name(request), directory).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             OpError::new("already_exists", error.to_string())
         } else {

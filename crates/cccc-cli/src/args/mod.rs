@@ -342,6 +342,9 @@ pub enum SharedAction {
         /// Your name as other members see it (defaults to this computer's name).
         #[arg(long)]
         name: Option<String>,
+        /// The project directory on this computer your agents work in.
+        #[arg(long)]
+        path: Option<String>,
     },
     /// Stop trying to join a Group.
     CancelJoin {

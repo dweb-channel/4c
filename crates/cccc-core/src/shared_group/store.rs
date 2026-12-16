@@ -138,6 +138,22 @@ pub fn revoked(roster: &Roster, author: &str, seq: u64) -> bool {
         .is_some_and(|removed| seq > removed.final_seq)
 }
 
+/// Whether a stored event is revoked (§15), judged from the Group document's
+/// mirror alone, for readers that hold only the document.
+#[must_use]
+pub fn revoked_in(group: &crate::GroupDoc, event: &cccc_contracts::Event) -> bool {
+    let Some(meta) = super::SgMeta::of(event) else {
+        return false;
+    };
+    group
+        .extra
+        .get(SHARED_GROUP_KEY)
+        .and_then(|shared| shared.get("revoked"))
+        .and_then(|revoked| revoked.get(&meta.author))
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|final_seq| meta.seq > final_seq)
+}
+
 /// Each removed member's `final_seq`, by handle, as the Web reads it.
 fn revoked_after(roster: &Roster) -> serde_json::Value {
     roster
@@ -175,6 +191,11 @@ impl SharedGroupStore {
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
+    }
+
+    /// Mirror the current roster and agents into the Group document again.
+    pub fn refresh_mirror(&self) -> io::Result<()> {
+        self.republish()
     }
 
     /// Mirror the current roster and agents into the Group document again.

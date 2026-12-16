@@ -451,6 +451,9 @@ pub fn create_key(
 pub struct Joining {
     pub key: JoinKey,
     pub name: String,
+    /// The project directory on this computer to attach once the replica exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -463,7 +466,12 @@ fn joining_path(home: &HomeLayout, group_id: &str) -> PathBuf {
         .join(format!("{group_id}.json"))
 }
 
-pub fn begin_join(home: &HomeLayout, key: JoinKey, name: &str) -> io::Result<()> {
+pub fn begin_join(
+    home: &HomeLayout,
+    key: JoinKey,
+    name: &str,
+    directory: Option<String>,
+) -> io::Result<()> {
     if GroupStore::new(home.clone())?.load(&key.group_id).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -477,6 +485,7 @@ pub fn begin_join(home: &HomeLayout, key: JoinKey, name: &str) -> io::Result<()>
         &Joining {
             key,
             name: name.to_owned(),
+            path: directory,
             error: None,
             refused: false,
         },
@@ -556,6 +565,9 @@ async fn complete_join(home: &HomeLayout, pending: Joining) {
                 topic,
             }) => {
                 create_replica(&home, &key, &roster, &title, &topic)?;
+                if let Some(dir) = &pending.path {
+                    attach_directory(&home, &key.group_id, dir);
+                }
                 std::fs::remove_file(path)
             }
             Ok(Response::Refused { reason }) => {
@@ -575,6 +587,18 @@ async fn complete_join(home: &HomeLayout, pending: Joining) {
     .await;
     if let Err(error) = result {
         tracing::warn!(%error, "could not finish joining a shared Group");
+    }
+}
+
+/// Attach the directory chosen at join (§5 step 5). Best effort: the Group exists
+/// either way, and the member can attach one later.
+fn attach_directory(home: &HomeLayout, group_id: &str, dir: &str) {
+    let attached = cccc_core::scope::detect(std::path::Path::new(dir)).and_then(|scope| {
+        let store = GroupStore::new(home.clone())?;
+        cccc_core::group_scope::attach(&store, group_id, scope)
+    });
+    if let Err(error) = attached {
+        tracing::warn!(%error, group_id, "could not attach the directory chosen at join");
     }
 }
 
@@ -1058,6 +1082,18 @@ pub(crate) fn spawn(home: &HomeLayout) {
     let Some(host) = host() else { return };
     let home = home.clone();
     tokio::spawn(async move {
+        // Refresh every replica's Group document mirror, so fields added since a
+        // roster last changed (such as revocations) appear after an upgrade.
+        let refresh = home.clone();
+        let _ = blocking(move || {
+            for group_id in SharedGroupStore::list(&refresh)? {
+                if let Err(error) = SharedGroupStore::new(&refresh, &group_id)?.refresh_mirror() {
+                    tracing::debug!(%error, group_id, "could not refresh a shared Group mirror");
+                }
+            }
+            Ok(())
+        })
+        .await;
         let wake = waker(&home);
         let mut started = false;
         loop {

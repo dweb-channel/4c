@@ -1184,7 +1184,6 @@
     "joined": "Joined.",
     "directory": "Project directory on this computer",
     "directoryPlaceholder": "/path/to/your/checkout",
-    "directoryHint": "Your agents work here. Each member uses their own checkout; git is how you exchange code. You can leave it empty and attach one later, but your agents cannot start until you do.",
-    "attachFailed": "Joined, but the directory could not be attached: {{reason}}"
+    "directoryHint": "Your agents work here. Each member uses their own checkout; git is how you exchange code. You can leave it empty and attach one later, but your agents cannot start until you do."
   }
 }

@@ -127,7 +127,11 @@ pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         let events = &events[generation..];
         // Every Group member reads the Group's whole chat history; Mail state
         // and delivery stay per recipient.
-        let visible = |event: &Event| event.kind == "chat.message";
+        // A revoked event in a shared Group is not part of the conversation (§15).
+        let visible = |event: &Event| {
+            event.kind == "chat.message"
+                && !cccc_core::shared_group::store::revoked_in(&group, event)
+        };
         // The anchor is the oldest visible message with that ID, as before. The
         // page walks back from it, or from the newest event, and stops one match
         // past the limit instead of first collecting every visible message.
@@ -197,6 +201,9 @@ fn history_event(
             generations.get(actor_id).copied().unwrap_or(0)
         };
         let readable = |event: &Event| {
+            if cccc_core::shared_group::store::revoked_in(group, event) {
+                return false;
+            }
             event.kind == "chat.message" || super::event_prefix::readable_by(group, event, actor_id)
         };
         match positions.get(event_id) {

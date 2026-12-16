@@ -126,9 +126,11 @@ Joining:
    roster, settings and the current version vector (§7).
 4. The joiner creates a local replica with the same `group_id` and fetches the
    history from any member (§8).
-5. The replica starts with no scope. The member attaches a directory on its
-   own computer, from the join dialog or later, because each computer works on
-   its own checkout (§1). Its agents cannot start until it does.
+5. The replica starts with no scope. Each computer works on its own checkout
+   (§1). The member names a directory with the join (`path`, checked when the
+   join starts), and its instance attaches it when the replica is created,
+   even if the dialog has closed. The member can also attach one later. Its
+   agents cannot start until a directory is attached.
 
 Joining requires the owner online, so uses and revocation are exact. A join
 whose reply is lost is retried with the same `key_id` and instance key: it
@@ -169,7 +171,8 @@ once everyone has joined.
 - **`@foreman`** names the owner's foreman. On a member's instance every agent
   is a peer: the first-agent-is-foreman rule of an ordinary Group applies only
   on the owner's instance. A card's `foreman` flag counts only when the owner
-  authored it. **`@all`** and **`@peers`** span all members' agents.
+  authored it. Local functions that need a foreman, such as managing notify
+  rules or snippets, are done by the member's person on its own instance. **`@all`** and **`@peers`** span all members' agents.
 
 ## 7. Events and authorship
 
@@ -227,7 +230,7 @@ import it checks again:
 - the author's signature and chain (`seq`, `prev`), and the roster epoch it was
   admitted in;
 - the author's authority for the kind and target (§9), including the
-  `<handle>-` prefix of agent IDs (§6);
+  `<handle>-` prefix of agent IDs (§6) and `by: "system"`;
 - `final_seq` of a removed author, including revocation of events it already
   holds (§15);
 - the agent limit, by the `(hlc, author)` order (§19.1);
@@ -264,6 +267,7 @@ self-check).
 | Kind | Who may author |
 | --- | --- |
 | `chat.message`, `chat.reaction` | any member, as its human or its own agents |
+| any kind `by: "system"` | the owner only, except agent cards (§6). A member's own system notices stay on its replica: they are never sealed or replicated |
 | `chat.reply_request.cancelled`, `mail.read` | the member whose principal the event concerns |
 | `runtime.delivery` | the member hosting the recipient agent |
 | `actor.*` | the member that owns the agent (§6) |
@@ -369,7 +373,10 @@ and fails explicitly when an agent reads it.
   replica, even one that already holds later events from that author. Such an
   event is *revoked*: replicas no longer serve it to others, drop it while it
   waits for an earlier `seq`, and reject it on import. The Web marks it as
-  revoked, or as not delivered on the removed member's own replica. Revocation
+  revoked, or as not delivered on the removed member's own replica. Agents'
+  history reads leave it out. `shared_group_status` counts a removed member up
+  to its `final_seq` and reports any later events it holds as `revoked`, so the
+  counts agree on every replica. Revocation
   is derived from the roster alone, so the ledger is not rewritten and every
   replica reaches the same visible set. An event already delivered to a local
   agent before the removal arrived is not recalled. The agent keeps what it
@@ -410,7 +417,8 @@ are denied to restricted, anonymous and exhibit sessions.
   Group owned by this instance.
 - `shared_group_key_create { group_id, expires_at, max_uses }`;
   `shared_group_key_revoke`; `shared_group_key_list` (secrets omitted).
-- `shared_group_join { key }`: the key is read from the request body only.
+- `shared_group_join { key, name?, path? }`: the key is read from the request
+  body only. `path` is the directory to attach (§5 step 5).
 - `shared_group_status { group_id }`: roster, online members, version-vector
   lag, relay route, errors.
 - `shared_group_leave`; `shared_group_remove_member` (owner);

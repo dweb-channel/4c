@@ -69,7 +69,13 @@ async fn join_and_sync_over_loopback_quic() {
             .iter()
             .any(|address| address.starts_with("127.0.0.1:"))
     );
-    net::begin_join(&bob, JoinKey::decode(&key.encode()).expect("decode"), "Bob").expect("join");
+    net::begin_join(
+        &bob,
+        JoinKey::decode(&key.encode()).expect("decode"),
+        "Bob",
+        None,
+    )
+    .expect("join");
     net::round(&bob).await;
     assert!(net::joining(&bob).is_empty(), "{:?}", net::joining(&bob));
     net::round(&bob).await;

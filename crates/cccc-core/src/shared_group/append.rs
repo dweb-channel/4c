@@ -145,6 +145,10 @@ pub(crate) fn prepare(
     let Some(own) = roster.member_by_key(&identity.public_key_b64) else {
         return refuse("this instance is not a member of the shared Group");
     };
+    // A member's own system notices are for its replica only (§9).
+    if event.by == "system" && event.kind != AGENT_KIND && own.key != roster.owner_key {
+        return Ok(None);
+    }
     if store.read_only(&roster, Some(own)) {
         return refuse("this shared Group is read-only on this instance");
     }

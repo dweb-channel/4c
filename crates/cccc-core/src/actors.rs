@@ -398,6 +398,12 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
         if token.starts_with('@') && !matches!(token, "@all" | "@peers" | "@foreman" | "@user") {
             token = token.trim_start_matches('@');
         }
+        if over_limit.is_some_and(|over| over.iter().any(|id| id == token)) {
+            return Err(io::Error::other(format!(
+                "{token} is past the shared Group's limit of {} agents and does not count",
+                crate::shared_group::MAX_AGENTS
+            )));
+        }
         let canonical = match token {
             "" => continue,
             "@all" | "@peers" | "@foreman" => token.to_owned(),

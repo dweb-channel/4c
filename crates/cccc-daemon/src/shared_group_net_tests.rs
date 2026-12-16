@@ -137,7 +137,7 @@ async fn a_member_joins_with_a_key_and_both_replicas_converge() {
 
     let key = create_key(&alice, &group.group_id, None, Some(1)).expect("key");
     let decoded = JoinKey::decode(&key.encode()).expect("decode");
-    begin_join(&bob, decoded.clone(), "Bob").expect("join");
+    begin_join(&bob, decoded.clone(), "Bob", None).expect("join");
     round(&bob).await;
 
     assert!(joining(&bob).is_empty(), "{:?}", joining(&bob));
@@ -165,7 +165,7 @@ async fn a_member_joins_with_a_key_and_both_replicas_converge() {
     // The single-use key is spent; a retry from Bob's own instance is still fine.
     let carol = instance(&temp, "carol");
     started(&carol).await;
-    begin_join(&carol, decoded, "Carol").expect("join");
+    begin_join(&carol, decoded, "Carol", None).expect("join");
     round(&carol).await;
     let refused = joining(&carol);
     assert_eq!(refused.len(), 1);
@@ -252,9 +252,20 @@ async fn alice_and_bob(temp: &tempfile::TempDir, tag: &str) -> (HomeLayout, Home
         .save_roster(&roster)
         .expect("share");
     let key = create_key(&alice, &group.group_id, None, None).expect("key");
-    begin_join(&bob, key, "Bob").expect("join");
+    let checkout = temp.path().join(format!("checkout-{tag}"));
+    std::fs::create_dir_all(&checkout).expect("checkout");
+    let checkout = checkout.canonicalize().expect("canonical");
+    begin_join(&bob, key, "Bob", Some(checkout.display().to_string())).expect("join");
     round(&bob).await;
     assert!(joining(&bob).is_empty(), "{:?}", joining(&bob));
+    let replica = GroupStore::new(bob.clone())
+        .expect("groups")
+        .load(&group.group_id)
+        .expect("replica");
+    assert!(
+        !replica.active_scope_key.is_empty(),
+        "the directory chosen at join is attached"
+    );
     (alice, bob, group.group_id)
 }
 

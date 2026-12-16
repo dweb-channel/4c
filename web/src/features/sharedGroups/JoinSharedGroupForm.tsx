@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
-import { attachScope } from "../../services/api/groups";
 import { readSharedStatus, sharedAction } from "./sharedGroupApi";
 
 const KEY_PREFIX = "cccc-group:";
@@ -11,8 +10,8 @@ const KEY_PREFIX = "cccc-group:";
 /**
  * Join someone else's shared Group with the key they sent (CCCC_SHARED_GROUP_V1 §5).
  * The daemon keeps trying until the owner answers, so this only follows its progress.
- * Each computer works in its own checkout (§1), so the replica gets the project
- * directory chosen here; without one, this member's agents cannot start.
+ * Each computer works in its own checkout (§1). The daemon attaches the directory
+ * chosen here once the replica exists, even if this dialog has closed by then.
  */
 export function JoinSharedGroupForm({
   onJoined,
@@ -38,15 +37,6 @@ export function JoinSharedGroupForm({
       if (stopped || !status.ok) return;
       if (status.result.groups.some((group) => group.group_id === groupId)) {
         stopped = true;
-        const path = dir.trim();
-        if (path) {
-          const attached = await attachScope(groupId, path, { activate: true });
-          if (!attached.ok) {
-            setProgress("");
-            setError(t("joinShared.attachFailed", { reason: attached.error.message }));
-            return;
-          }
-        }
         setProgress(t("joinShared.joined"));
         onJoined?.(groupId);
         return;
@@ -67,7 +57,7 @@ export function JoinSharedGroupForm({
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [dir, groupId, onJoined, t]);
+  }, [groupId, onJoined, t]);
 
   const trimmed = key.trim();
   const valid = trimmed.startsWith(KEY_PREFIX) && trimmed.length > KEY_PREFIX.length;
@@ -114,7 +104,11 @@ export function JoinSharedGroupForm({
           onClick={async () => {
             setBusy(true);
             setError("");
-            const result = await sharedAction<{ group_id: string }>("join", { key: trimmed, name });
+            const result = await sharedAction<{ group_id: string }>("join", {
+              key: trimmed,
+              name,
+              path: dir.trim() || undefined,
+            });
             setBusy(false);
             if (!result.ok) {
               setError(result.error.message);

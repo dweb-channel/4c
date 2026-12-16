@@ -163,7 +163,10 @@ pub fn check_authority(
     };
     let is_owner = roster.owner().handle == author;
     let principal_ok = match event.by.as_str() {
-        "system" => true,
+        // Only the owner speaks as the system; a member's own system events stay
+        // on its replica. Agent cards are signed by `system` from any member and
+        // are checked by agent ownership below.
+        "system" => is_owner || event.kind == super::append::AGENT_KIND,
         "" | "user" => false,
         by => match by.strip_prefix("user:") {
             Some(handle) => handle == author,
