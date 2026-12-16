@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { GroupConnectionsControl } from "./GroupConnectionsControl";
+import { useGroupStore } from "../../stores/useGroupStore";
 import { useModalStore } from "../../stores/useModalStore";
 import { useUIStore } from "../../stores/useUIStore";
 import type { GroupMeta } from "../../types";
@@ -69,6 +70,32 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
 });
+
+it.each(["a", "b"])(
+  "applies a read-only status only to the matching open Group (%s)",
+  async (groupId) => {
+    const previous = useGroupStore.getState().groupDoc;
+    const shared = { handle: "bob", read_only: false, people: [] };
+    useGroupStore.getState().setGroupDoc({ group_id: groupId, shared_group: shared });
+    try {
+      await render();
+      await openConnections();
+      mocks.request.mockResolvedValue({
+        ok: true,
+        result: {
+          groups: [
+            { group_id: "a", shared: true, handle: "bob", read_only: true, dissolved: true },
+          ],
+        },
+      });
+      await act(async () => button("shared.tab").click());
+      expect(document.body.textContent).toContain("shared.dissolved");
+      expect(useGroupStore.getState().groupDoc?.shared_group?.read_only).toBe(groupId === "a");
+    } finally {
+      useGroupStore.getState().setGroupDoc(previous);
+    }
+  },
+);
 
 it("uses the explicitly selected Group for an incoming invitation and leaves approval to the account website", async () => {
   const invitation = "11111111-1111-4111-8111-111111111111";

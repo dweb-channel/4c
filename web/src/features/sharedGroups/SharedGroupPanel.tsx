@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { SelectMenu } from "../../components/ui/select-menu";
+import { useGroupStore } from "../../stores/useGroupStore";
 import { copyTextToClipboard } from "../../utils/copy";
 import {
   KEY_LIFETIMES,
@@ -39,6 +40,14 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
     }
     const current = status.result.groups[0] ?? { group_id: groupId, shared: false };
     setSummary(current);
+    // The panel may learn about departure before the composer receives the Group update.
+    if (current.read_only) {
+      const { groupDoc, setGroupDoc } = useGroupStore.getState();
+      const shared = groupDoc?.shared_group;
+      if (groupDoc?.group_id === current.group_id && shared && !shared.read_only) {
+        setGroupDoc({ ...groupDoc, shared_group: { ...shared, read_only: true } });
+      }
+    }
     if (current.shared && current.owner) {
       const listed = await sharedAction<{ keys: SharedKey[] }>("keys", { group_id: groupId });
       if (listed.ok) setKeys(listed.result.keys);
