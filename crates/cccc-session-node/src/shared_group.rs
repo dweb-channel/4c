@@ -1,15 +1,15 @@
 //! QUIC endpoint for shared Groups (CCCC_SHARED_GROUP_V1 §3). The daemon owns the
 //! policy (`cccc_daemon::shared_group_net`); this module only moves one request
 //! and one response frame per stream between endpoints keyed by instance keys.
-//! v1 uses direct IP paths; member-hosted relays come later (§12).
+//! Direct IP paths come first; member-hosted relays carry the rest (§12).
 use crate::connect_lan::{read_frame, write_frame};
 use anyhow::{Context, Result, ensure};
 use cccc_core::HomeLayout;
 use cccc_core::shared_group::SHARED_GROUP_ALPN;
-use cccc_daemon::shared_group_net::{MAX_FRAME, SharedGroupHost, SharedGroupInbound};
+use cccc_daemon::shared_group_net::{MAX_FRAME, RelayRoute, SharedGroupHost, SharedGroupInbound};
 use futures_util::future::BoxFuture;
 use iroh::{
-    Endpoint, EndpointAddr, PublicKey, SecretKey,
+    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayUrl, SecretKey,
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use std::{
@@ -44,6 +44,8 @@ struct Running {
     endpoint: Endpoint,
     accept: JoinHandle<()>,
     outbound: Arc<Mutex<HashMap<PublicKey, Outbound>>>,
+    /// The relay map as last set, with each relay's auth token.
+    relays: Arc<Mutex<HashMap<RelayUrl, Option<String>>>>,
 }
 
 fn running() -> &'static Mutex<HashMap<PathBuf, Running>> {
@@ -72,6 +74,8 @@ impl SharedGroupHost for SharedGroupEndpoint {
                     .secret_key(SecretKey::from_bytes(&seed))
                     .alpns(vec![SHARED_GROUP_ALPN.to_vec()])
                     .clear_ip_transports()
+                    // Member relays join at run time (§12); never a public default.
+                    .relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::empty()))
                     .bind_addr((Ipv4Addr::UNSPECIFIED, port))
             };
             // The saved port keeps advertised addresses stable; fall back if it is taken.
@@ -95,6 +99,7 @@ impl SharedGroupHost for SharedGroupEndpoint {
                     endpoint,
                     accept,
                     outbound: Default::default(),
+                    relays: Default::default(),
                 },
             );
             Ok(bound)
@@ -115,6 +120,7 @@ impl SharedGroupHost for SharedGroupEndpoint {
         home: HomeLayout,
         peer_key: [u8; 32],
         addresses: Vec<SocketAddr>,
+        relays: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
         Box::pin(async move {
@@ -127,7 +133,11 @@ impl SharedGroupHost for SharedGroupEndpoint {
             };
             let key = PublicKey::from_bytes(&peer_key).map_err(|error| error.to_string())?;
             let result = async {
-                let connection = connection(&endpoint, &outbound, key, addresses).await?;
+                let relays = relays
+                    .iter()
+                    .filter_map(|url| url.parse::<RelayUrl>().ok())
+                    .collect();
+                let connection = connection(&endpoint, &outbound, key, addresses, relays).await?;
                 let (mut send, mut recv) =
                     tokio::time::timeout(CONNECT_BUDGET, connection.open_bi()).await??;
                 tokio::time::timeout(REQUEST_BUDGET, async {
@@ -144,6 +154,52 @@ impl SharedGroupHost for SharedGroupEndpoint {
             result.map_err(|error: anyhow::Error| error.to_string())
         })
     }
+
+    fn set_relays(&self, home: HomeLayout, routes: Vec<RelayRoute>) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let (endpoint, relays) = {
+                let all = running().lock().await;
+                let Some(running) = all.get(home.root()) else {
+                    return;
+                };
+                (running.endpoint.clone(), running.relays.clone())
+            };
+            let wanted: HashMap<RelayUrl, Option<String>> = routes
+                .into_iter()
+                .filter_map(|route| Some((route.url.parse().ok()?, route.token)))
+                .collect();
+            let mut current = relays.lock().await;
+            if *current == wanted {
+                return;
+            }
+            for url in current.keys().filter(|url| !wanted.contains_key(*url)) {
+                endpoint.remove_relay(url).await;
+            }
+            for (url, token) in &wanted {
+                if current.get(url) != Some(token) {
+                    let mut config = RelayConfig::new(url.clone(), None);
+                    if let Some(token) = token {
+                        config = config.with_auth_token(token.clone());
+                    }
+                    endpoint.insert_relay(url.clone(), Arc::new(config)).await;
+                }
+            }
+            *current = wanted;
+        })
+    }
+
+    fn home_relay(&self, home: HomeLayout) -> BoxFuture<'static, Option<String>> {
+        Box::pin(async move {
+            let all = running().lock().await;
+            let running = all.get(home.root())?;
+            running
+                .endpoint
+                .addr()
+                .relay_urls()
+                .next()
+                .map(ToString::to_string)
+        })
+    }
 }
 
 async fn connection(
@@ -151,6 +207,7 @@ async fn connection(
     outbound: &Mutex<HashMap<PublicKey, Outbound>>,
     key: PublicKey,
     addresses: Vec<SocketAddr>,
+    relays: Vec<RelayUrl>,
 ) -> Result<Connection> {
     let mut all = outbound.lock().await;
     all.retain(|_, entry| {
@@ -161,10 +218,18 @@ async fn connection(
         return Ok(entry.connection.clone());
     }
     drop(all);
-    ensure!(!addresses.is_empty(), "No address for this member");
+    ensure!(
+        !addresses.is_empty() || !relays.is_empty(),
+        "No address for this member"
+    );
+    // Direct paths and the member's relay together: iroh tries the direct paths
+    // and moves off the relay once one works (§12).
     let mut destination = EndpointAddr::new(key);
     for address in addresses {
         destination = destination.with_ip_addr(address);
+    }
+    for relay in relays {
+        destination = destination.with_relay_url(relay);
     }
     let connection = tokio::time::timeout(
         CONNECT_BUDGET,

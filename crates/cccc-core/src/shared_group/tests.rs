@@ -852,3 +852,72 @@ fn handles_avoid_existing_agent_prefixes() {
     assert_eq!(derive_handle_avoiding("Bob", &["bob2"], &ids), "bob3");
     assert_eq!(derive_handle_avoiding("Carol", &[], &ids), "carol");
 }
+
+fn key_of(instance: &Instance) -> [u8; 32] {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(&instance.identity.public_key_b64)
+        .expect("key")
+        .try_into()
+        .expect("32 bytes")
+}
+
+#[test]
+fn the_relay_admits_active_members_only() {
+    let (alice, bob, stranger) = (instance(), instance(), instance());
+    let mut roster = shared(&alice, &[&bob]);
+    let store = SharedGroupStore::new(&alice.home, "g_shared").expect("store");
+    store.save_roster(&roster).expect("share");
+    let members = super::relay_members(&alice.home);
+    assert!(members.contains(&key_of(&alice)) && members.contains(&key_of(&bob)));
+    assert!(!members.contains(&key_of(&stranger)));
+
+    roster.remove("bob", 0).expect("remove");
+    roster.sign(&alice.identity).expect("sign");
+    store.save_roster(&roster).expect("save");
+    assert!(!super::relay_members(&alice.home).contains(&key_of(&bob)));
+
+    roster.dissolve();
+    roster.sign(&alice.identity).expect("sign");
+    store.save_roster(&roster).expect("save");
+    assert!(super::relay_members(&alice.home).is_empty());
+}
+
+#[test]
+fn the_owners_relay_admits_a_joiner_by_a_valid_key_without_using_it() {
+    let (alice, bob, carol) = (instance(), instance(), instance());
+    let roster = shared(&alice, &[]);
+    let store = SharedGroupStore::new(&alice.home, "g_shared").expect("store");
+    store.save_roster(&roster).expect("share");
+    let key = JoinKey::create(
+        "g_shared",
+        &alice.identity.public_key_b64,
+        OwnerAddr::default(),
+        None,
+        Some(1),
+    );
+    store.save_keys(&[KeyRecord::of(&key)]).expect("keys");
+    let token = super::relay_join_token("g_shared", &key.key_id, &key.secret);
+    assert!(super::relay_join_admits(&alice.home, &token, &key_of(&bob)));
+    // Checking does not use the key: another instance may still be admitted.
+    assert!(super::relay_join_admits(
+        &alice.home,
+        &token,
+        &key_of(&carol)
+    ));
+    let wrong = super::relay_join_token("g_shared", &key.key_id, "not-the-secret");
+    assert!(!super::relay_join_admits(
+        &alice.home,
+        &wrong,
+        &key_of(&bob)
+    ));
+    // Only the owner's relay honors a join key.
+    let at_bob = SharedGroupStore::new(&bob.home, "g_shared").expect("store");
+    at_bob.save_roster(&roster).expect("replica");
+    at_bob.save_keys(&[KeyRecord::of(&key)]).expect("keys");
+    assert!(!super::relay_join_admits(
+        &bob.home,
+        &token,
+        &key_of(&carol)
+    ));
+}

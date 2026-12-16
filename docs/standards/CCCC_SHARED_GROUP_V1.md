@@ -2,8 +2,8 @@
 
 Status: draft, partly implemented. Implemented: roster, join keys, signed
 event chains, chat and agent cards, direct-path replication, delivery to
-agents, leaving, removal and dissolution (§4-§8, §11, §15). Not yet: relays
-(§12); task and context replication and claim convergence (§9, §10); signed
+agents, member-hosted relays, leaving, removal and dissolution (§4-§8, §11,
+§12, §15). Not yet: task and context replication and claim convergence (§9, §10); signed
 Group settings, including Group-wide pause and title (§4, §9); terminal viewing
 (§13); fetching attachments from other members (§14). Until task and context
 replication lands, each replica's tasks and context are its own. A task created
@@ -339,18 +339,45 @@ of an agent shows only on the instance that hosts it.
 Members on different networks need a relay when no direct path works.
 Members host the relays; no third-party relay is used.
 
-- A member with HTTPS remote access and the relay turned on offers its
-  existing `/relay` route to the Group. It advertises the route in its
-  presence frame, and the key carries the owner's route.
-- A connecting member tries direct paths first, then every advertised relay
-  of an online member. Relays are also the meeting point for hole punching,
-  so a successful punch moves the traffic off the relay.
-- Relay access is authorized by roster membership. The relaying member checks
-  that both QUIC peer keys belong to the current roster.
+- **Hosting.** A member hosts a relay while its device relay is in effect: HTTPS
+  remote access is on, the relay switch is on and its device gateway runs. The
+  relay is the gateway's existing one, served at the public Web URL. An
+  instance that has never started its gateway hosts no relay, but still uses
+  other members' relays.
+- **Admission.** The relay admits a connecting endpoint when its key is an
+  active member of some shared Group in which the hosting instance is itself an
+  active member. iroh-relay decides only on connect, not per pair of peers, so
+  two admitted members of different Groups could exchange packets through it.
+  They still read nothing of each other's Groups: QUIC pins each peer's key,
+  and every request is checked against that Group's roster (§7). The relay
+  re-checks admitted endpoints every second and disconnects one that is no
+  longer an active member of any such Group. Removal from one Group leaves
+  sync in the other Groups the two still share untouched.
+- **Joining.** A joiner is in no roster yet. It presents its join key to the
+  owner's relay as the relay auth token
+  `cccc-shared-group:<group_id>:<key_id>:<secret>`. The owner's relay admits it
+  while that key would admit this instance, without using the key, and keeps it
+  for at most two minutes unless it becomes a member. Only the owner's relay
+  honors a join key; the join key's `owner_addr.relays` carries the owner's
+  relay.
+- **Home relay.** Each endpoint is reachable through one relay, its home relay.
+  A member that hosts a relay takes its own. Any other member chooses among the
+  relays other members advertise, at most 8; a pending join adds the owner's
+  relays.
+- **Advertising.** A member advertises its home relay URL in the same
+  `addresses` list as its `ip:port` entries, in `join` and `sync` requests.
+  Replicas keep at most 2 relay URLs per member. A replica that predates relays
+  keeps only the entries that parse as sockets, so the frames are unchanged.
+- **Dialing.** A connecting member gives iroh the peer's direct addresses and
+  its relay together. iroh tries the direct paths and moves the traffic off the
+  relay once a direct path or a hole punch works. A peer is reached through its
+  own home relay, which may be any member's; v1 does not try each advertised
+  relay in turn.
 - If no relaying member is online, members on different networks reach only
   peers with a direct path. They catch up once a relay or direct path
   returns.
 - Relays carry only end-to-end encrypted QUIC and cannot read Group content.
+- v1 reaches relays directly; it does not yet use a configured HTTP proxy.
 
 ## 13. Terminals
 

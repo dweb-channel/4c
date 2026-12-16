@@ -51,14 +51,111 @@ pub trait SharedGroupHost: Send + Sync + 'static {
         inbound: Arc<dyn SharedGroupInbound>,
     ) -> BoxFuture<'static, anyhow::Result<u16>>;
     fn stop(&self, home: HomeLayout) -> BoxFuture<'static, ()>;
-    /// One request on a fresh stream to the pinned key at the given addresses.
+    /// One request on a fresh stream to the pinned key at the given direct
+    /// addresses, or through the given relays (§12) when no direct path works.
     fn send(
         &self,
         home: HomeLayout,
         peer_key: [u8; 32],
         addresses: Vec<SocketAddr>,
+        relays: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>>;
+    /// The relays this endpoint may choose its home relay from, each with the
+    /// auth token to present there, if any (§12).
+    fn set_relays(&self, _home: HomeLayout, _relays: Vec<RelayRoute>) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+    /// The relay this endpoint is reachable through now, to advertise (§12).
+    fn home_relay(&self, _home: HomeLayout) -> BoxFuture<'static, Option<String>> {
+        Box::pin(async { None })
+    }
+}
+
+/// A relay this instance's endpoint uses (§12), and the auth token it presents
+/// there: only a joiner presents one, its join key, at the owner's relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayRoute {
+    pub url: String,
+    pub token: Option<String>,
+}
+
+/// Most relay URLs kept for one member (§12).
+const MAX_RELAYS: usize = 2;
+/// Most relays one endpoint chooses its home relay from.
+const MAX_HOME_CANDIDATES: usize = 8;
+
+/// A member-hosted relay URL in its normal form, or `None` for anything else.
+/// Relay URLs travel in the same `addresses` lists as `ip:port` entries; a
+/// replica that predates relays keeps only the entries that parse as sockets.
+fn relay_url(raw: &str) -> Option<String> {
+    if raw.parse::<SocketAddr>().is_ok() {
+        return None;
+    }
+    cccc_core::session_nodes::normalize_relay_url(raw).ok()
+}
+
+/// This instance's own relay, while it hosts one (§12).
+pub fn own_relay(home: &HomeLayout) -> Option<String> {
+    cccc_core::session_nodes::relay_status(home)
+        .ok()
+        .filter(|status| status.effective)
+        .and_then(|status| status.public_url)
+}
+
+/// What this instance advertises to other members: its direct addresses, then
+/// the relay it is reachable through.
+async fn advertised(home: &HomeLayout) -> Vec<String> {
+    let mut list = local_addresses(home);
+    let relay = match host() {
+        Some(host) => host.home_relay(home.clone()).await,
+        None => None,
+    };
+    list.extend(relay.or_else(|| own_relay(home)));
+    list
+}
+
+/// Choose the relays this endpoint takes its home relay from (§12). A member
+/// that hosts a relay is reachable through its own; any other member, through
+/// the relays other members advertise. A pending join adds the owner's relays
+/// with the join key as the token, since the joiner is in no roster yet.
+async fn use_relays(home: &HomeLayout) {
+    let Some(host) = host() else { return };
+    let mut routes: Vec<RelayRoute> = Vec::new();
+    let mut add = |url: String, token: Option<String>| {
+        if let Some(existing) = routes.iter_mut().find(|route| route.url == url) {
+            if token.is_some() {
+                existing.token = token;
+            }
+        } else if routes.len() < MAX_HOME_CANDIDATES {
+            routes.push(RelayRoute { url, token });
+        }
+    };
+    for pending in joining(home).into_iter().filter(|pending| !pending.refused) {
+        let key = &pending.key;
+        let token =
+            cccc_core::shared_group::relay_join_token(&key.group_id, &key.key_id, &key.secret);
+        for url in key
+            .owner_addr
+            .relays
+            .iter()
+            .filter_map(|raw| relay_url(raw))
+        {
+            add(url, Some(token.clone()));
+        }
+    }
+    if let Some(own) = own_relay(home) {
+        add(own, None);
+    } else {
+        for group_id in SharedGroupStore::list(home).unwrap_or_default() {
+            for list in load_peers(home, &group_id).addresses.values() {
+                for url in list.iter().filter_map(|raw| relay_url(raw)) {
+                    add(url, None);
+                }
+            }
+        }
+    }
+    host.set_relays(home.clone(), routes).await;
 }
 
 static HOST: OnceLock<Arc<dyn SharedGroupHost>> = OnceLock::new();
@@ -143,13 +240,20 @@ fn load_peers(home: &HomeLayout, group_id: &str) -> Peers {
     read_json(&peers_path(home, group_id)).unwrap_or_default()
 }
 
-fn note_peer(home: &HomeLayout, group_id: &str, handle: &str, addresses: &[String]) {
-    let addresses: Vec<String> = addresses
+fn note_peer(home: &HomeLayout, group_id: &str, handle: &str, advertised: &[String]) {
+    // Direct addresses first, then at most MAX_RELAYS relay URLs (§12).
+    let mut addresses: Vec<String> = advertised
         .iter()
         .filter(|address| address.parse::<SocketAddr>().is_ok())
         .take(MAX_ADDRESSES)
         .cloned()
         .collect();
+    addresses.extend(
+        advertised
+            .iter()
+            .filter_map(|raw| relay_url(raw))
+            .take(MAX_RELAYS),
+    );
     if addresses.is_empty() {
         return;
     }
@@ -485,7 +589,7 @@ pub fn create_key(
         &roster.owner_key,
         OwnerAddr {
             addresses: local_addresses(home),
-            relays: Vec::new(),
+            relays: own_relay(home).into_iter().collect(),
         },
         expires_at,
         max_uses,
@@ -577,11 +681,17 @@ async fn call(
 ) -> Result<Response, String> {
     let host = host().ok_or("the shared Group endpoint is not available")?;
     let targets = addresses(peer_addresses);
-    if targets.is_empty() {
+    let relays: Vec<String> = peer_addresses
+        .iter()
+        .filter_map(|raw| relay_url(raw))
+        .collect();
+    if targets.is_empty() && relays.is_empty() {
         return Err("no known address for this member".into());
     }
     let bytes = serde_json::to_vec(request).map_err(|error| error.to_string())?;
-    let reply = host.send(home.clone(), peer_key, targets, bytes).await?;
+    let reply = host
+        .send(home.clone(), peer_key, targets, relays, bytes)
+        .await?;
     serde_json::from_slice(&reply).map_err(|error| error.to_string())
 }
 
@@ -604,9 +714,16 @@ async fn complete_join(home: &HomeLayout, pending: Joining) {
         key_id: key.key_id.clone(),
         secret: key.secret.clone(),
         name: pending.name.clone(),
-        addresses: local_addresses(home),
+        addresses: advertised(home).await,
     };
-    let outcome = call(home, owner, &key.owner_addr.addresses, &request).await;
+    let owner_route: Vec<String> = key
+        .owner_addr
+        .addresses
+        .iter()
+        .chain(&key.owner_addr.relays)
+        .cloned()
+        .collect();
+    let outcome = call(home, owner, &owner_route, &request).await;
     let home = home.clone();
     let result = blocking(move || {
         let path = joining_path(&home, &key.group_id);
@@ -705,12 +822,14 @@ fn create_replica(
     let mut state = store.state()?;
     state.joined_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
     store.save_state(&state)?;
-    note_peer(
-        home,
-        &key.group_id,
-        &roster.owner().handle,
-        &key.owner_addr.addresses,
-    );
+    let owner_route: Vec<String> = key
+        .owner_addr
+        .addresses
+        .iter()
+        .chain(&key.owner_addr.relays)
+        .cloned()
+        .collect();
+    note_peer(home, &key.group_id, &roster.owner().handle, &owner_route);
     Ok(())
 }
 
@@ -736,7 +855,7 @@ async fn sync_member(
         group_id: group_id.to_owned(),
         roster,
         vv: vv.clone(),
-        addresses: local_addresses(home),
+        addresses: advertised(home).await,
     };
     let Ok(Response::Synced {
         roster: theirs,
@@ -984,6 +1103,7 @@ fn note_reach(home: &HomeLayout, key: [u8; 32], reached: bool) {
 
 /// One pass over every shared Group and pending join.
 pub async fn round(home: &HomeLayout) {
+    use_relays(home).await;
     for pending in joining(home).into_iter().filter(|pending| !pending.refused) {
         complete_join(home, pending).await;
     }

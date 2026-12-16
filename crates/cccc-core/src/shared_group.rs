@@ -183,3 +183,87 @@ pub(crate) fn verify(key_b64: &str, signature: &str, material: &[u8]) -> bool {
         crate::instance_identity::verify_signature(&peer_id, key_b64, signature, material)
     })
 }
+
+/// The instance keys this instance's relay admits for shared Groups (§12): the
+/// active members of every shared Group in which this instance is itself an
+/// active member. A removed member, or any member of a dissolved Group, is not
+/// admitted.
+#[must_use]
+pub fn relay_members(home: &crate::HomeLayout) -> std::collections::BTreeSet<[u8; 32]> {
+    use base64::Engine;
+    let mut keys = std::collections::BTreeSet::new();
+    let Ok(identity) = crate::instance_identity::InstanceIdentity::load(home) else {
+        return keys;
+    };
+    let active = |roster: &Roster, key: &str| {
+        !roster.dissolved
+            && roster
+                .member_by_key(key)
+                .is_some_and(|member| member.removed.is_none())
+    };
+    for group_id in SharedGroupStore::list(home).unwrap_or_default() {
+        let Ok(roster) = SharedGroupStore::new(home, &group_id).and_then(|store| store.roster())
+        else {
+            continue;
+        };
+        if !active(&roster, &identity.public_key_b64) {
+            continue;
+        }
+        for member in roster.members.iter().filter(|m| active(&roster, &m.key)) {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&member.key)
+                && let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice())
+            {
+                keys.insert(key);
+            }
+        }
+    }
+    keys
+}
+
+/// The relay auth token a joiner presents to the owner's relay before it is in
+/// any roster (§12): `cccc-shared-group:<group_id>:<key_id>:<secret>`.
+pub const RELAY_JOIN_PREFIX: &str = "cccc-shared-group:";
+
+#[must_use]
+pub fn relay_join_token(group_id: &str, key_id: &str, secret: &str) -> String {
+    format!("{RELAY_JOIN_PREFIX}{group_id}:{key_id}:{secret}")
+}
+
+/// Whether this instance's relay admits a joiner by its join key (§12): this
+/// instance owns the Group, and the key would admit `instance_key` now. The
+/// check consumes no use; the owner records the use when it admits the join.
+#[must_use]
+pub fn relay_join_admits(home: &crate::HomeLayout, token: &str, instance_key: &[u8; 32]) -> bool {
+    use base64::Engine;
+    let Some(rest) = token.strip_prefix(RELAY_JOIN_PREFIX) else {
+        return false;
+    };
+    let mut parts = rest.splitn(3, ':');
+    let (Some(group_id), Some(key_id), Some(secret)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let Ok(identity) = crate::instance_identity::InstanceIdentity::load(home) else {
+        return false;
+    };
+    let Ok(store) = SharedGroupStore::new(home, group_id) else {
+        return false;
+    };
+    let Ok(roster) = store.roster() else {
+        return false;
+    };
+    if roster.dissolved || roster.owner_key != identity.public_key_b64 {
+        return false;
+    }
+    let peer = base64::engine::general_purpose::STANDARD.encode(instance_key);
+    store.keys().is_ok_and(|keys| {
+        keys.iter()
+            .filter(|record| record.key_id == key_id)
+            .any(|record| {
+                record
+                    .clone()
+                    .admit(secret, &peer, chrono::Utc::now())
+                    .is_ok()
+            })
+    })
+}

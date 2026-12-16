@@ -40,6 +40,7 @@ impl SharedGroupHost for MemoryHost {
         home: HomeLayout,
         peer_key: [u8; 32],
         addresses: Vec<SocketAddr>,
+        _relays: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
         let all = self.inbound.lock().expect("hosts");
@@ -545,4 +546,35 @@ async fn a_new_member_never_takes_an_existing_agents_prefix() {
         .load(&group.group_id)
         .expect("replica");
     assert!(cccc_core::actors::shared_agents(&at_bob).any(|agent| agent["id"] == "bob-dev"));
+}
+
+#[test]
+fn relay_urls_travel_with_the_addresses() {
+    assert_eq!(
+        relay_url("https://relay.example.com").as_deref(),
+        Some("https://relay.example.com/")
+    );
+    assert_eq!(relay_url("10.0.0.2:4433"), None);
+    assert_eq!(relay_url("http://relay.example.com/"), None, "HTTPS only");
+    assert_eq!(relay_url("https://relay.example.com/other"), None);
+    let temp = tempfile::tempdir().expect("temp");
+    let home = instance(&temp, "peers");
+    let advertised: Vec<String> = [
+        "10.0.0.2:4433",
+        "https://a.example.com/",
+        "https://b.example.com/",
+        "https://c.example.com/",
+        "not an address",
+    ]
+    .map(String::from)
+    .to_vec();
+    note_peer(&home, "g_x", "bob", &advertised);
+    assert_eq!(
+        load_peers(&home, "g_x").addresses["bob"],
+        [
+            "10.0.0.2:4433",
+            "https://a.example.com/",
+            "https://b.example.com/"
+        ]
+    );
 }
