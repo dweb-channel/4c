@@ -94,6 +94,7 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         "dissolved": roster.dissolved,
         "epoch": roster.epoch,
         "members": members,
+        "errors": shared_group_net::recent_errors(home, group_id),
     }))
 }
 

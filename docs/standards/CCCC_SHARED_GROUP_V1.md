@@ -1,8 +1,8 @@
 # CCCC Shared Group v1 (Draft)
 
 Status: draft, partly implemented. Implemented: roster, join keys, signed
-event chains, direct-path replication, leaving, removal and dissolution
-(§4-§8, §15). Not yet: relays (§12), terminal viewing (§13) and fetching
+event chains, agent cards, direct-path replication, delivery to agents,
+leaving, removal and dissolution (§4-§11, §15). Not yet: relays (§12), terminal viewing (§13) and fetching
 attachments from other members (§14).
 
 A shared Group is one Group that several people take part in, each from their
@@ -142,13 +142,27 @@ once everyone has joined.
 - **Agents.** The owner's agents keep their ordinary IDs, so an existing Group
   can be shared without renaming. A member's agents use `<handle>-<name>`, and
   the whole ID must still satisfy the 32-character actor ID rule. No instance
-  may create an agent ID that begins with another member's `<handle>-`, and
-  every replica enforces this on import.
-- **People.** In a shared Group each person is the principal `user:<handle>`,
-  in `by` and in `to`, including on their own instance. The Web shows your own
-  handle as "you". When an agent addresses `user`, its instance resolves it to
-  that agent's owner, `user:<its handle>`, before appending. The stored `to`
-  is always resolved.
+  may create an agent ID that begins with another member's `<handle>-`. Each
+  instance refuses such an ID when the agent is added, and every replica
+  enforces the rule on import. A Group holds at most 256 agents across all
+  members (§19.1), and adding one beyond that is refused.
+- **Agent cards.** Each instance publishes a card for each of its own agents
+  as a replicated `x.cccc.shared.agent` event: `actor { id, title, runtime,
+  enabled, foreman }`, or `actor { id }` with `removed: true` when it is
+  removed. A card never carries a command, environment or path. Other replicas
+  keep the latest card per agent and accept its ID as a recipient. Cards of a
+  removed member's agents are dropped.
+- **People.** On the wire, each person is the principal `user:<handle>`, in
+  `by` and in `to`. Each replica stores its own person as plain `user`, as
+  every other part of CCCC expects. It stores everyone else as
+  `user:<handle>`. The conversion is exact both ways, and signatures cover the
+  wire form. The Web shows your own handle as "you". When an agent addresses
+  `user`, the stored `user` is that agent's own person, which is
+  `user:<its handle>` on the wire.
+- **Self-check.** An instance runs the import checks of §7 and §9 on its own
+  event before signing it. An event that other replicas would reject is
+  refused locally and takes no `seq`. Otherwise it would stall that author's
+  chain everywhere.
 - **`@foreman`** names the owner's foreman. **`@all`** and **`@peers`** span all
   members' agents.
 
@@ -195,7 +209,10 @@ An imported event is accepted only if all of the following hold:
 4. The author has authority for the kind and target (§9).
 
 A rejected event is not appended and is not forwarded. The rejection is logged
-locally, but the event is never "partly" applied.
+locally with its author, `seq` and reason, and `shared_group_status` lists the
+latest ones under `errors`. The event is never "partly" applied. A replica
+does not fetch the same author and `seq` again from the peer that served the
+rejected event, and it keeps syncing that peer's other authors.
 
 ## 8. Replication
 
@@ -204,7 +221,8 @@ locally, but the event is never "partly" applied.
   version vector and addresses. The answer carries the peer's roster, version
   vector and known member addresses. The replica then fetches what it lacks, in
   per-author `seq` order, in batches of at most 512 events.
-- A `sync` also wakes the receiver to pull back from the sender, so a new
+- A `sync` also wakes the receiver to pull back from the sender, and ends any
+  retry wait the receiver kept for that sender, so a new
   event reaches every online member within about one round.
 - Any member serves any author's events: they are signed, so they relay
   safely. A newcomer can catch up from whichever member is online.
@@ -267,7 +285,9 @@ to the ledger as already delivered and read. They create no Inbox entries,
 no runtime deliveries, no reply obligations for local agents, and no unread
 counts. The same holds for events that arrive late but were authored before
 the agent joined. An agent reads older history only on demand, through
-`cccc_message_history` and the existing bounded reads. Events from other authors reach a local agent exactly like local ones;
+`cccc_message_history` and the existing bounded reads. A replica records
+when it joined. Events whose `hlc` is earlier are history and are never
+delivered. Events from other authors reach a local agent exactly like local ones;
 delivery is never duplicated across instances. A recipient agent hosted by an
 offline member receives on that member's next sync. The sender sees `queued`
 until that member's `runtime.delivery` arrives.

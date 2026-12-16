@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
+pub mod agents;
 pub mod append;
 pub mod chain;
 pub mod import;

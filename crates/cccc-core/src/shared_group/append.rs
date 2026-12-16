@@ -149,6 +149,13 @@ pub(crate) fn prepare(
         return refuse("this shared Group is read-only on this instance");
     }
     let author = own.handle.clone();
+    // The same check every other replica makes on import (§7, §9): an event they
+    // would reject must not take a seq, or this author's chain stalls there.
+    let mut wire = event.clone();
+    to_wire(&mut wire, &author);
+    if let Err(error) = super::chain::check_authority(&roster, &wire, &author) {
+        return refuse(&error.to_string());
+    }
     let landed = store
         .state()?
         .pending

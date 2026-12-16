@@ -19,6 +19,10 @@ pub struct ReplicaState {
     pub heads: BTreeMap<String, ChainHead>,
     #[serde(default)]
     pub hlc: String,
+    /// When this replica joined, in Unix ms. Events authored earlier came with the
+    /// join-time history and are never delivered to agents (§11). 0 for the owner.
+    #[serde(default)]
+    pub joined_ms: u64,
     /// A local seal whose ledger write has not been confirmed (see `append`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<super::append::PendingSeal>,
@@ -146,6 +150,16 @@ impl SharedGroupStore {
         })
     }
 
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    /// Mirror the current roster and agents into the Group document again.
+    pub(crate) fn republish(&self) -> io::Result<()> {
+        self.publish_people(&self.roster()?);
+        Ok(())
+    }
+
     fn root(home: &HomeLayout) -> PathBuf {
         home.root().join("state").join("shared_groups")
     }
@@ -224,12 +238,37 @@ impl SharedGroupStore {
                 })
             })
             .collect();
+        let active = |handle: &str| {
+            roster
+                .member(handle)
+                .is_some_and(|member| member.removed.is_none())
+        };
+        let agents: Vec<serde_json::Value> = self
+            .remote_agents()
+            .unwrap_or_default()
+            .agents
+            .into_values()
+            .filter(|(handle, _)| {
+                active(handle) && own.as_ref().is_none_or(|own| &own.handle != handle)
+            })
+            .map(|(handle, card)| {
+                serde_json::json!({
+                    "id": card.id,
+                    "title": card.title,
+                    "runtime": card.runtime,
+                    "enabled": card.enabled,
+                    "foreman": card.foreman,
+                    "handle": handle,
+                })
+            })
+            .collect();
         let summary = serde_json::json!({
             "handle": own.as_ref().map(|own| own.handle.clone()),
             "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
             "read_only": self.read_only(roster, own.as_ref()),
             "leaving": self.is_leaving(),
             "people": people,
+            "agents": agents,
         });
         let Ok(groups) = crate::GroupStore::new(home) else {
             return;

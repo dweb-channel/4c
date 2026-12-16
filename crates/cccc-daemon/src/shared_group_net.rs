@@ -7,7 +7,7 @@
 //! request also tells the receiver to pull back, so new events spread quickly.
 use cccc_contracts::Event;
 use cccc_core::instance_identity::InstanceIdentity;
-use cccc_core::shared_group::import::{ImportOutcome, export, import};
+use cccc_core::shared_group::import::{ImportOutcome, export, import_with};
 use cccc_core::shared_group::join_key::{JoinKey, OwnerAddr};
 use cccc_core::shared_group::store::KeyRecord;
 use cccc_core::shared_group::{Roster, RosterError, SharedGroupStore, VersionVector, missing};
@@ -257,6 +257,8 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 tracing::debug!(%error, "ignored a shared Group roster");
             }
             note_peer(home, &group_id, &handle, &addresses);
+            // The peer is back: pull from it now rather than after its retry wait (§8).
+            note_reach(home, peer_key, true);
             wake(home);
             match (store.roster(), store.state()) {
                 (Ok(roster), Ok(state)) => Response::Synced {
@@ -624,6 +626,9 @@ fn create_replica(
     let store = SharedGroupStore::new(home, &key.group_id)?;
     store.save_roster(roster)?;
     store.save_join_key(key)?;
+    let mut state = store.state()?;
+    state.joined_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+    store.save_state(&state)?;
     note_peer(
         home,
         &key.group_id,
@@ -681,7 +686,10 @@ async fn sync_member(
         })
         .await;
     }
-    for (author, mut from_seq, last) in missing(&vv, &their_vv) {
+    'authors: for (author, mut from_seq, last) in missing(&vv, &their_vv) {
+        if refused_before(home, group_id, peer_key, &author, from_seq) {
+            continue;
+        }
         while from_seq <= last {
             let fetch = Request::Fetch {
                 group_id: group_id.to_owned(),
@@ -698,24 +706,166 @@ async fn sync_member(
                 break;
             }
             let count = events.len() as u64;
-            let (home, group_id) = (home.clone(), group_id.to_owned());
-            let imported = blocking(move || {
-                for event in &events {
-                    if let ImportOutcome::Rejected(reason) = import(&home, &group_id, event)? {
-                        tracing::warn!(%reason, "rejected a shared Group event");
-                        return Ok(false);
+            let imported = {
+                let (home, group_id) = (home.clone(), group_id.to_owned());
+                blocking(move || {
+                    let joined_ms = SharedGroupStore::new(&home, &group_id)?.state()?.joined_ms;
+                    let mut fresh = Vec::new();
+                    for event in &events {
+                        let outcome = import_with(&home, &group_id, event, &mut |local| {
+                            if authored_after(local, joined_ms) {
+                                fresh.push(local.clone());
+                            }
+                        })?;
+                        if let ImportOutcome::Rejected(reason) = outcome {
+                            deliver(&home, &group_id, &fresh);
+                            let seq = cccc_core::shared_group::SgMeta::of(event)
+                                .map_or(0, |meta| meta.seq);
+                            return Ok(Err((seq, reason.to_string())));
+                        }
                     }
+                    deliver(&home, &group_id, &fresh);
+                    Ok(Ok(()))
+                })
+                .await
+            };
+            match imported {
+                Ok(Ok(())) => from_seq += count,
+                Ok(Err((seq, reason))) => {
+                    // Skip only this author, and do not fetch the same event again.
+                    note_rejection(home, group_id, peer_key, &author, seq, &reason);
+                    continue 'authors;
                 }
-                Ok(true)
-            })
-            .await;
-            if !matches!(imported, Ok(true)) {
-                return true;
+                Err(error) => {
+                    tracing::warn!(group_id, %error, "could not import shared Group events");
+                    return true;
+                }
             }
-            from_seq += count;
         }
     }
     true
+}
+
+/// Whether an imported event was written after this replica joined (§11).
+fn authored_after(event: &Event, joined_ms: u64) -> bool {
+    cccc_core::shared_group::SgMeta::of(event)
+        .and_then(|meta| cccc_core::shared_group::Hlc::parse(&meta.hlc))
+        .is_some_and(|clock| clock.ms >= joined_ms)
+}
+
+/// Hand other members' new messages to this replica's own agents, through the
+/// same path as a local message. Mail waits in the Inbox as it does locally.
+fn deliver(home: &HomeLayout, group_id: &str, events: &[Event]) {
+    let messages: Vec<&Event> = events
+        .iter()
+        .filter(|event| event.kind == "chat.message")
+        .filter(|event| {
+            event
+                .data
+                .get("message_mode")
+                .and_then(serde_json::Value::as_str)
+                != Some("mail")
+        })
+        .collect();
+    if messages.is_empty() {
+        return;
+    }
+    let Ok(group) = GroupStore::new(home.clone()).and_then(|store| store.load(group_id)) else {
+        return;
+    };
+    for event in messages {
+        let _ = crate::ops::actor_delivery::dispatch(home, &group, event);
+    }
+}
+
+/// An event a peer served that failed verification, so that author is not
+/// fetched from that peer again at that seq (§7: never partly applied).
+type Refusals = Mutex<BTreeMap<(PathBuf, String, [u8; 32], String), u64>>;
+
+fn refusals() -> &'static Refusals {
+    static REFUSALS: OnceLock<Refusals> = OnceLock::new();
+    REFUSALS.get_or_init(Default::default)
+}
+
+fn refused_before(
+    home: &HomeLayout,
+    group_id: &str,
+    peer: [u8; 32],
+    author: &str,
+    from: u64,
+) -> bool {
+    refusals()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&(
+            home.root().to_path_buf(),
+            group_id.to_owned(),
+            peer,
+            author.to_owned(),
+        ))
+        .is_some_and(|seq| *seq == from)
+}
+
+/// The latest rejections per Group, newest last, for `shared_group_status` (§17).
+type Errors = Mutex<BTreeMap<(PathBuf, String), Vec<serde_json::Value>>>;
+
+fn errors() -> &'static Errors {
+    static ERRORS: OnceLock<Errors> = OnceLock::new();
+    ERRORS.get_or_init(Default::default)
+}
+
+const KEPT_ERRORS: usize = 20;
+
+fn note_rejection(
+    home: &HomeLayout,
+    group_id: &str,
+    peer: [u8; 32],
+    author: &str,
+    seq: u64,
+    reason: &str,
+) {
+    tracing::warn!(
+        group_id,
+        author,
+        seq,
+        reason,
+        "rejected a shared Group event from {author} at seq {seq}: {reason}"
+    );
+    refusals()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(
+            (
+                home.root().to_path_buf(),
+                group_id.to_owned(),
+                peer,
+                author.to_owned(),
+            ),
+            seq,
+        );
+    let mut all = errors().lock().unwrap_or_else(|poison| poison.into_inner());
+    let list = all
+        .entry((home.root().to_path_buf(), group_id.to_owned()))
+        .or_default();
+    list.push(serde_json::json!({
+        "at": cccc_contracts::utc_now(),
+        "author": author,
+        "seq": seq,
+        "reason": reason,
+    }));
+    if list.len() > KEPT_ERRORS {
+        list.remove(0);
+    }
+}
+
+/// Recent rejected events in this Group on this replica, newest last.
+pub fn recent_errors(home: &HomeLayout, group_id: &str) -> Vec<serde_json::Value> {
+    errors()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&(home.root().to_path_buf(), group_id.to_owned()))
+        .cloned()
+        .unwrap_or_default()
 }
 
 const PARALLEL_PEERS: usize = 8;
@@ -778,6 +928,14 @@ pub async fn round(home: &HomeLayout) {
             continue;
         }
         let peers = load_peers(home, &group_id);
+        {
+            let (home, group_id) = (home.clone(), group_id.clone());
+            if let Err(error) =
+                blocking(move || cccc_core::shared_group::agents::publish(&home, &group_id)).await
+            {
+                tracing::debug!(%error, "could not publish shared Group agents");
+            }
+        }
         if store.is_leaving() {
             ask_to_leave(home, &store, &roster, &peers).await;
             continue;

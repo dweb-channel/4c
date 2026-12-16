@@ -294,6 +294,17 @@ fn reject_sender_only_audience(
     {
         return Ok(());
     }
+    // So is another member's agent, addressed by ID or by a broadcast selector.
+    if actors::shared_agents(group).any(|agent| {
+        agent["enabled"] != false
+            && recipients.iter().any(|recipient| match recipient.as_str() {
+                "@all" | "@peers" => true,
+                "@foreman" => agent["foreman"] == true,
+                id => agent["id"] == id,
+            })
+    }) {
+        return Ok(());
+    }
 
     let mut event = Event::new("chat.message", &group.group_id);
     event.data.insert("to".into(), json!(recipients));

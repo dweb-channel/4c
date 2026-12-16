@@ -569,6 +569,23 @@ mod replication {
     }
 
     #[test]
+    fn an_event_other_replicas_would_reject_takes_no_seq() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        // An agent without Bob's handle prefix belongs to Alice on every replica.
+        let error = crate::ledger::append(&group_ledger(&bob), &message("helper", "hi"))
+            .expect_err("unauthorized");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let sent = send(&bob, "user", &["user:alice"], "still in step");
+        assert_eq!(SgMeta::of(&sent).expect("sealed").seq, 1);
+        let wire = export(&bob.home, "g_shared", "bob", 1, 10).expect("export");
+        assert_eq!(
+            import(&alice.home, "g_shared", &wire[0]).expect("import"),
+            ImportOutcome::Appended { released: 0 }
+        );
+    }
+
+    #[test]
     fn a_seal_whose_ledger_write_landed_before_a_crash_is_recovered() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);
@@ -625,4 +642,42 @@ fn people_in_a_shared_group_are_addressable_by_handle() {
     assert_eq!(resolve(&["user:alice"]).expect("owner"), vec!["user:alice"]);
     assert_eq!(resolve(&["user:bob"]).expect("self"), vec!["user"]);
     assert!(resolve(&["user:mallory"]).is_err());
+}
+
+#[test]
+fn agent_ids_carry_their_members_handle() {
+    let (alice, bob) = (instance(), instance());
+    let roster = shared(&alice, &[&bob]);
+    let add = |instance: &Instance, id: &str| {
+        let groups = crate::GroupStore::new(instance.home.clone()).expect("groups");
+        let group = groups
+            .list()
+            .expect("list")
+            .into_iter()
+            .next()
+            .map(|meta| meta.group_id);
+        let group_id = group.unwrap_or_else(|| {
+            let group = groups.create("Shared", "").expect("group");
+            let mut replica = roster.clone();
+            replica.group_id = group.group_id.clone();
+            replica.sign(&alice.identity).expect("sign");
+            SharedGroupStore::new(&instance.home, &group.group_id)
+                .expect("store")
+                .save_roster(&replica)
+                .expect("save");
+            group.group_id
+        });
+        let actor = cccc_contracts::Actor::new(id);
+        groups.mutate(&group_id, |doc| crate::actors::add(doc, actor).map(|_| ()))
+    };
+    assert!(
+        add(&bob, "helper").is_err(),
+        "a member's agent needs its prefix"
+    );
+    add(&bob, "bob-dev").expect("prefixed");
+    assert!(
+        add(&alice, "bob-x").is_err(),
+        "the owner cannot take Bob's prefix"
+    );
+    add(&alice, "claude-1").expect("the owner keeps ordinary IDs");
 }

@@ -342,3 +342,109 @@ async fn dissolving_turns_every_replica_read_only() {
     assert!(store(&bob, &group_id).roster().expect("roster").dissolved);
     assert!(try_send(&bob, &group_id, "hello?").is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_agents_are_addressable_from_the_other_replicas() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "agents").await;
+    let add = |home: &HomeLayout, id: &str| {
+        GroupStore::new(home.clone())
+            .expect("groups")
+            .mutate(&group_id, |doc| {
+                cccc_core::actors::add(doc, cccc_contracts::Actor::new(id)).map(|_| ())
+            })
+    };
+    assert!(
+        add(&bob, "helper").is_err(),
+        "bob's agents carry his handle"
+    );
+    add(&bob, "bob-dev").expect("bob-dev");
+
+    round(&bob).await; // publishes bob-dev's card
+    round(&alice).await; // pulls it
+    let at_alice = GroupStore::new(alice.clone())
+        .expect("groups")
+        .load(&group_id)
+        .expect("group");
+    let agents: Vec<_> = cccc_core::actors::shared_agents(&at_alice)
+        .cloned()
+        .collect();
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    assert_eq!(agents[0]["id"], "bob-dev");
+    assert_eq!(agents[0]["handle"], "bob");
+    assert_eq!(
+        cccc_core::actors::resolve_recipients(&at_alice, &["bob-dev".into()]).expect("resolves"),
+        vec!["bob-dev".to_owned()]
+    );
+    assert!(
+        add(&alice, "bob-x").is_err(),
+        "alice cannot take bob's prefix"
+    );
+
+    let mut event = cccc_contracts::Event::new("chat.message", &group_id);
+    event.by = "user".into();
+    event.data.insert("text".into(), serde_json::json!("ping"));
+    event
+        .data
+        .insert("to".into(), serde_json::json!(["bob-dev"]));
+    let ledger = GroupStore::new(alice.clone())
+        .expect("groups")
+        .ledger_path(&group_id)
+        .expect("ledger");
+    cccc_core::ledger::append(&ledger, &event).expect("append");
+    round(&bob).await;
+    let at_bob = cccc_core::ledger::read_all(
+        &GroupStore::new(bob.clone())
+            .expect("groups")
+            .ledger_path(&group_id)
+            .expect("ledger"),
+    )
+    .expect("read");
+    let ping = at_bob
+        .iter()
+        .find(|event| event.data.get("text") == Some(&serde_json::json!("ping")))
+        .expect("ping replicated");
+    assert_eq!(ping.data["to"], serde_json::json!(["bob-dev"]));
+
+    // Removing the agent withdraws its card everywhere.
+    GroupStore::new(bob.clone())
+        .expect("groups")
+        .mutate(&group_id, |doc| {
+            cccc_core::actors::remove(doc, "bob-dev").map(|_| ())
+        })
+        .expect("remove");
+    round(&bob).await;
+    round(&alice).await;
+    let at_alice = GroupStore::new(alice.clone())
+        .expect("groups")
+        .load(&group_id)
+        .expect("group");
+    assert_eq!(cccc_core::actors::shared_agents(&at_alice).count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_from_a_member_ends_its_retry_wait() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, group_id) = alice_and_bob(&temp, "cooldown").await;
+    let alice_key = key_bytes(
+        &InstanceIdentity::load(&alice)
+            .expect("identity")
+            .public_key_b64,
+    )
+    .expect("key");
+    note_reach(&bob, alice_key, false);
+    assert!(!due(&bob, alice_key), "alice was unreachable, so bob waits");
+    let roster = store(&alice, &group_id).roster().expect("roster");
+    let synced = answer(
+        &bob,
+        alice_key,
+        Request::Sync {
+            group_id: group_id.clone(),
+            roster,
+            vv: VersionVector::new(),
+            addresses: vec![],
+        },
+    );
+    assert!(matches!(synced, Response::Synced { .. }));
+    assert!(due(&bob, alice_key), "alice is back, so bob pulls at once");
+}

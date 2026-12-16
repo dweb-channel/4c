@@ -170,6 +170,7 @@ pub fn add(group: &mut GroupDoc, mut actor: Actor) -> io::Result<Actor> {
     }
 
     actor.id = validate_actor_id(&actor.id)?;
+    shared_agent_id(group, &actor.id)?;
     actor.model_label = validate_model_label(&actor.model_label)?;
     if !actor.external_session_id.is_empty()
         && !matches!(
@@ -389,6 +390,7 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
             "user" | "@user" => "user".into(),
             _ if actors.iter().any(|actor| actor.id == token) => token.into(),
             _ if token.starts_with("user:") => shared_person(group, token)?,
+            _ if shared_agents(group).any(|agent| agent["id"] == token) => token.into(),
             _ => {
                 let matches: Vec<_> = actors
                     .iter()
@@ -407,6 +409,69 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
         }
     }
     Ok(output)
+}
+
+/// Other members' agents in a shared Group, as this replica's Group document
+/// mirrors them (CCCC_SHARED_GROUP_V1 §6). Empty for an ordinary Group.
+pub fn shared_agents(group: &GroupDoc) -> impl Iterator<Item = &Value> {
+    group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)
+        .and_then(|shared| shared.get("agents"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// Who may name an agent what in a shared Group (CCCC_SHARED_GROUP_V1 §6): a
+/// member's agents are `<handle>-<name>`, and no one else may use that prefix.
+/// Every other replica rejects a violation on import, so it is refused here.
+fn shared_agent_id(group: &GroupDoc, actor_id: &str) -> io::Result<()> {
+    let Some(shared) = group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)
+    else {
+        return Ok(());
+    };
+    if shared.get("read_only").and_then(Value::as_bool) == Some(true) {
+        return Err(io::Error::other(
+            "this shared Group is read-only on this instance",
+        ));
+    }
+    if !crate::shared_group::agents::has_room(group) {
+        return Err(io::Error::other(format!(
+            "a shared Group holds at most {} agents across all members",
+            crate::shared_group::MAX_AGENTS
+        )));
+    }
+    let owns = |handle: &str| {
+        actor_id
+            .strip_prefix(handle)
+            .is_some_and(|rest| rest.starts_with('-'))
+    };
+    let own = shared.get("handle").and_then(Value::as_str).unwrap_or("");
+    if shared.get("owner").and_then(Value::as_bool) != Some(true) {
+        if own.is_empty() || !owns(own) {
+            return Err(io::Error::other(format!(
+                "in a shared Group your agents' IDs start with \"{own}-\", for example {own}-dev"
+            )));
+        }
+        return Ok(());
+    }
+    let taken = shared
+        .get("people")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|person| person.get("owner").and_then(Value::as_bool) != Some(true))
+        .filter_map(|person| person.get("handle").and_then(Value::as_str))
+        .find(|handle| owns(handle));
+    match taken {
+        Some(handle) => Err(io::Error::other(format!(
+            "IDs starting with \"{handle}-\" belong to the member {handle} in this shared Group"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// A person in a shared Group, addressed as `user:<handle>` (CCCC_SHARED_GROUP_V1 §6).

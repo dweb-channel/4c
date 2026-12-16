@@ -55,6 +55,17 @@ fn own_handle(home: &HomeLayout, store: &SharedGroupStore) -> io::Result<String>
 
 /// Import one event in wire form.
 pub fn import(home: &HomeLayout, group_id: &str, wire: &Event) -> io::Result<ImportOutcome> {
+    import_with(home, group_id, wire, &mut |_| {})
+}
+
+/// `import`, calling `appended` with each event in the local form it was stored
+/// in, the released waiting ones included.
+pub fn import_with(
+    home: &HomeLayout,
+    group_id: &str,
+    wire: &Event,
+    appended: &mut dyn FnMut(&Event),
+) -> io::Result<ImportOutcome> {
     let store = SharedGroupStore::new(home, group_id)?;
     let lock = home
         .root()
@@ -64,7 +75,7 @@ pub fn import(home: &HomeLayout, group_id: &str, wire: &Event) -> io::Result<Imp
         .join("import.lock");
     with_exclusive_lock(&lock, || {
         let own = own_handle(home, &store)?;
-        let first = import_one(home, group_id, &store, &own, wire)?;
+        let first = import_one(home, group_id, &store, &own, wire, appended)?;
         let ImportOutcome::Appended { .. } = first else {
             return Ok(first);
         };
@@ -76,7 +87,7 @@ pub fn import(home: &HomeLayout, group_id: &str, wire: &Event) -> io::Result<Imp
             let Ok(event) = read_json::<Event>(&path) else {
                 break;
             };
-            let outcome = import_one(home, group_id, &store, &own, &event)?;
+            let outcome = import_one(home, group_id, &store, &own, &event, appended)?;
             if outcome == ImportOutcome::Waiting {
                 break;
             }
@@ -96,6 +107,7 @@ fn import_one(
     store: &SharedGroupStore,
     own: &str,
     wire: &Event,
+    appended: &mut dyn FnMut(&Event),
 ) -> io::Result<ImportOutcome> {
     let roster = store.roster()?;
     let state = store.state()?;
@@ -121,6 +133,8 @@ fn import_one(
         state.observe(clock);
         store.save_state(&state)
     })?;
+    super::agents::apply(store, &author, wire)?;
+    appended(&local);
     Ok(ImportOutcome::Appended { released: 0 })
 }
 
