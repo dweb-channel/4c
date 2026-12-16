@@ -196,6 +196,7 @@ async fn run() -> Result<()> {
         Some(CommandKind::Runtime { action }) => runtime(&client, action).await,
         Some(CommandKind::Login) => commands::membership::login(&client).await,
         Some(CommandKind::Direct { action }) => commands::direct::run(&client, action).await,
+        Some(CommandKind::Shared { action }) => commands::shared::run(&client, action).await,
         Some(CommandKind::Logout) => commands::membership::logout(&client).await,
         Some(CommandKind::Reach { action }) => commands::membership::reach(&client, action).await,
         Some(CommandKind::Status) => commands::status::run(&home, PRODUCT_VERSION).await,

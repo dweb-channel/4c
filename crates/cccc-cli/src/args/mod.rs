@@ -199,6 +199,11 @@ pub enum CommandKind {
         #[command(subcommand)]
         action: DirectAction,
     },
+    /// Share a Group with other people's CCCC, or join one with a key.
+    Shared {
+        #[command(subcommand)]
+        action: SharedAction,
+    },
     /// Show the version, daemon state, active Group and available runtimes.
     Status,
     /// Check the environment and diagnose problems.
@@ -291,6 +296,57 @@ pub enum DirectAction {
         group_id: String,
         /// Connection or approval ID.
         id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SharedAction {
+    /// Show shared Groups, their members and any join in progress.
+    Status {
+        /// Only this Group.
+        group_id: Option<String>,
+    },
+    /// Share a Group you own so others can join it with a key.
+    Share {
+        /// Target Group ID.
+        group_id: String,
+        /// Your name as other members see it (defaults to this computer's name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Create a join key for a Group you own and print it.
+    Invite {
+        /// Target Group ID.
+        group_id: String,
+        /// Seconds until the key expires (default: never).
+        #[arg(long)]
+        expires_in: Option<i64>,
+        /// How many instances may join with this key (default: unlimited).
+        #[arg(long)]
+        max_uses: Option<u32>,
+    },
+    /// List a Group's join keys, without their secrets.
+    Keys {
+        /// Target Group ID.
+        group_id: String,
+    },
+    /// Revoke a join key. Members who already joined stay.
+    Revoke {
+        /// Target Group ID.
+        group_id: String,
+        /// Key ID from `cccc shared keys`.
+        key_id: String,
+    },
+    /// Join a shared Group: reads the key from standard input, keeping it out of shell history.
+    Join {
+        /// Your name as other members see it (defaults to this computer's name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Stop trying to join a Group.
+    CancelJoin {
+        /// The Group ID shown by `cccc shared status`.
+        group_id: String,
     },
 }
 
