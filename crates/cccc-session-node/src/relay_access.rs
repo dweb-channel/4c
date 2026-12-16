@@ -69,17 +69,21 @@ impl RelayAccess {
         if connections.is_empty() {
             return;
         }
-        let pending: Vec<(EndpointId, String)> = self
+        let pending: Vec<(EndpointId, std::time::Instant, String)> = self
             .joiners
             .lock()
             .map(|mut joiners| {
                 joiners.retain(|_, (since, _)| since.elapsed() < JOIN_GRACE);
                 joiners
                     .iter()
-                    .map(|(node, (_, token))| (*node, token.clone()))
+                    .map(|(node, (since, token))| (*node, *since, token.clone()))
                     .collect()
             })
             .unwrap_or_default();
+        let checked: Vec<(EndpointId, std::time::Instant)> = pending
+            .iter()
+            .map(|(node, since, _)| (*node, *since))
+            .collect();
         let home = self.home.clone();
         let gateway = self.gateway.clone();
         let (allowed, members, joining) = tokio::task::spawn_blocking(move || {
@@ -88,10 +92,10 @@ impl RelayAccess {
             // after the key is revoked or expires, or the Group is dissolved.
             let joining: std::collections::BTreeSet<EndpointId> = pending
                 .into_iter()
-                .filter(|(node, token)| {
+                .filter(|(node, _, token)| {
                     cccc_core::shared_group::relay_join_admits(&home, token, node.as_bytes())
                 })
-                .map(|(node, _)| node)
+                .map(|(node, _, _)| node)
                 .collect();
             (
                 session_nodes::relay_authorities(&home, &gateway).unwrap_or_default(),
@@ -101,8 +105,12 @@ impl RelayAccess {
         })
         .await
         .unwrap_or_default();
+        // Drop only the entries checked here that failed and are unchanged: a
+        // joiner admitted while the check ran is left for the next reap.
         if let Ok(mut joiners) = self.joiners.lock() {
-            joiners.retain(|node, _| joining.contains(node));
+            joiners.retain(|node, (since, _)| {
+                joining.contains(node) || !checked.contains(&(*node, *since))
+            });
         }
         for (connection, node) in connections {
             // A member removed from every shared Group this instance shares loses
