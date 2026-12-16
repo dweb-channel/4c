@@ -32,6 +32,17 @@ fn heard(home: &HomeLayout, group_id: &str) -> Vec<String> {
         .collect()
 }
 
+async fn relay_holds(home: &HomeLayout, node: &iroh::PublicKey) -> bool {
+    let hubs = crate::hub::hubs().lock().await;
+    let Some(hub) = hubs.get(home.root()) else {
+        return false;
+    };
+    let relay = hub.relay.lock().await;
+    relay
+        .as_ref()
+        .is_some_and(|(_, local)| local.access.holds(node))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_joins_and_syncs_through_the_owners_relay() {
     net::register(std::sync::Arc::new(SharedGroupEndpoint));
@@ -88,6 +99,34 @@ async fn a_member_joins_and_syncs_through_the_owners_relay() {
         heard(&alice, &group.group_id) == vec!["hello", "hi"]
     })
     .await;
+
+    // Bob is a member now and keeps the relay as one; once removed, he loses it
+    // at the next reap, though his join key's grace would still run.
+    let bob_key: [u8; 32] = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(
+                InstanceIdentity::load(&bob)
+                    .expect("identity")
+                    .public_key_b64,
+            )
+            .expect("key")
+            .try_into()
+            .expect("32 bytes")
+    };
+    let bob_id = iroh::PublicKey::from_bytes(&bob_key).expect("endpoint id");
+    until(async || relay_holds(&alice, &bob_id).await).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert!(
+        relay_holds(&alice, &bob_id).await,
+        "a member keeps the relay"
+    );
+    let store = SharedGroupStore::new(&alice, &group.group_id).expect("store");
+    let mut roster = store.roster().expect("roster");
+    roster.remove("bob", 1).expect("remove");
+    roster.sign(&identity).expect("sign");
+    store.save_roster(&roster).expect("save");
+    until(async || !relay_holds(&alice, &bob_id).await).await;
     net::shutdown(&alice).await;
     net::shutdown(&bob).await;
     drop(fixture);

@@ -493,7 +493,29 @@ async fn an_idle_sync_does_not_wake_the_receiver() {
         "nothing to pull, so no wake: two idle members must not wake each other"
     );
     let mut ahead = same;
-    *ahead.entry("alice".into()).or_default() += 1;
+    let next = {
+        let seq = ahead.entry("alice".into()).or_default();
+        *seq += 1;
+        *seq
+    };
+    // Bob already holds alice's next event, waiting for his clock (§10): only
+    // time releases it, so the sync is no reason to wake.
+    let held = bob
+        .root()
+        .join("state/shared_groups")
+        .join(&group_id)
+        .join("pending")
+        .join(format!("alice-{next:020}.json"));
+    std::fs::create_dir_all(held.parent().expect("dir")).expect("pending");
+    std::fs::write(&held, b"{}").expect("hold");
+    let _ = answer(&bob, alice_key, sync(ahead.clone()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), waker(&bob).notified())
+            .await
+            .is_err(),
+        "an event held for the clock is not news"
+    );
+    std::fs::remove_file(&held).expect("release");
     let _ = answer(&bob, alice_key, sync(ahead));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), waker(&bob).notified())

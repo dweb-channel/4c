@@ -44,6 +44,13 @@ fn waiting_path(home: &HomeLayout, group_id: &str, author: &str, seq: u64) -> Pa
     waiting_dir(home, group_id).join(format!("{author}-{seq:020}.json"))
 }
 
+/// Whether this replica already holds `author`'s event `seq`, waiting for an
+/// earlier one or for the local clock (§10). Fetching it again changes nothing.
+#[must_use]
+pub fn is_waiting(home: &HomeLayout, group_id: &str, author: &str, seq: u64) -> bool {
+    waiting_path(home, group_id, author, seq).is_file()
+}
+
 fn own_handle(home: &HomeLayout, store: &SharedGroupStore) -> io::Result<String> {
     let identity = InstanceIdentity::load(home)?;
     store
@@ -79,7 +86,15 @@ pub fn import_with(
         let ImportOutcome::Appended { .. } = first else {
             return Ok(first);
         };
-        let author = SgMeta::of(wire).map(|meta| meta.author).unwrap_or_default();
+        let (author, seq) = SgMeta::of(wire)
+            .map(|meta| (meta.author, meta.seq))
+            .unwrap_or_default();
+        // The same event may also wait here from an earlier fetch, held for the
+        // clock: it is in the ledger now, so the copy only took a waiting slot.
+        let held = waiting_path(home, group_id, &author, seq);
+        if held.is_file() {
+            std::fs::remove_file(&held)?;
+        }
         let mut released = 0;
         loop {
             let next = store.state()?.head(&author).seq + 1;

@@ -258,8 +258,10 @@ self-check).
   per-author `seq` order, in batches of at most 512 events.
 - A `sync` ends any retry wait the receiver kept for the sender. It wakes the
   receiver to pull back only when there is something to pull: the sender's
-  version vector holds a `seq` the receiver lacks and has not rejected from that
-  sender, or the sender brought a newer roster. Two idle members therefore do
+  version vector holds a `seq` the receiver lacks, has not rejected from that
+  sender and does not already hold waiting for its clock, or the sender brought
+  a newer roster. An event held for the clock is released by time, and the
+  periodic round retries it. Two idle members therefore do
   not wake each other. A local write wakes its own replica at once. A new event
   reaches every online member within about one round.
 - Any member serves any author's events: they are signed, so they relay
@@ -356,8 +358,13 @@ Members host the relays; no third-party relay is used.
 - **Joining.** A joiner is in no roster yet. It presents its join key to the
   owner's relay as the relay auth token
   `cccc-shared-group:<group_id>:<key_id>:<secret>`. The owner's relay admits it
-  while that key would admit this instance, without using the key, and keeps it
-  for at most two minutes unless it becomes a member. Only the owner's relay
+  while the key would admit it to that Group, without using the key. The grace
+  is tied to that invitation: the relay checks it again every second and ends
+  it once the joiner is in that Group's roster, even as a removed member, once
+  the key is revoked or expires, once the Group is dissolved, and after two
+  minutes at most. Membership is then judged across all Groups as above, so a
+  member removed right after joining loses the relay within a second, while a
+  removal from another Group does not affect a new invitation. Only the owner's relay
   honors a join key; the join key's `owner_addr.relays` carries the owner's
   relay.
 - **Home relay.** Each endpoint is reachable through one relay, its home relay.

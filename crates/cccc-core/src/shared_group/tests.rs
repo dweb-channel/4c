@@ -555,6 +555,33 @@ mod replication {
     }
 
     #[test]
+    fn an_event_held_for_the_clock_frees_its_slot_once_imported() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        send(&alice, "user", &["@all"], "early");
+        let wire = export(&alice.home, "g_shared", "alice", 1, 10).expect("export");
+        // As held for the local clock by an earlier fetch (§10).
+        let held = bob
+            .home
+            .root()
+            .join("state/shared_groups/g_shared/pending")
+            .join(format!("alice-{:020}.json", 1));
+        std::fs::create_dir_all(held.parent().expect("dir")).expect("pending");
+        std::fs::write(&held, serde_json::to_vec(&wire[0]).expect("json")).expect("hold");
+        assert!(crate::shared_group::import::is_waiting(
+            &bob.home, "g_shared", "alice", 1
+        ));
+        assert_eq!(
+            import(&bob.home, "g_shared", &wire[0]).expect("import"),
+            ImportOutcome::Appended { released: 0 }
+        );
+        assert!(
+            !crate::shared_group::import::is_waiting(&bob.home, "g_shared", "alice", 1),
+            "the held copy no longer takes a waiting slot"
+        );
+    }
+
+    #[test]
     fn a_removed_or_dissolved_replica_cannot_write() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);
@@ -919,5 +946,78 @@ fn the_owners_relay_admits_a_joiner_by_a_valid_key_without_using_it() {
         &bob.home,
         &token,
         &key_of(&carol)
+    ));
+}
+
+#[test]
+fn a_join_key_admits_to_the_relay_only_until_the_join_is_done() {
+    let (alice, bob) = (instance(), instance());
+    let owner_key = alice.identity.public_key_b64.clone();
+    let invite = |group_id: &str| {
+        let mut roster = Roster::create(group_id, &owner_key, "Alice", "");
+        roster.sign(&alice.identity).expect("sign");
+        let store = SharedGroupStore::new(&alice.home, group_id).expect("store");
+        store.save_roster(&roster).expect("share");
+        let key = JoinKey::create(group_id, &owner_key, OwnerAddr::default(), None, None);
+        store.save_keys(&[KeyRecord::of(&key)]).expect("keys");
+        (
+            store,
+            roster,
+            super::relay_join_token(group_id, &key.key_id, &key.secret),
+        )
+    };
+    // Bob was in g_one and left; a fresh invitation to g_two is unaffected.
+    let (one, mut one_roster, _) = invite("g_one");
+    one_roster
+        .admit(&bob.identity.public_key_b64, "Bob")
+        .expect("admit");
+    one_roster.remove("bob", 0).expect("remove");
+    one_roster.sign(&alice.identity).expect("sign");
+    one.save_roster(&one_roster).expect("save");
+    let (two, mut two_roster, token) = invite("g_two");
+    assert!(super::relay_join_admits(&alice.home, &token, &key_of(&bob)));
+
+    // Joined: membership decides from now on, not the key.
+    two_roster
+        .admit(&bob.identity.public_key_b64, "Bob")
+        .expect("admit");
+    two_roster.sign(&alice.identity).expect("sign");
+    two.save_roster(&two_roster).expect("save");
+    assert!(!super::relay_join_admits(
+        &alice.home,
+        &token,
+        &key_of(&bob)
+    ));
+    // Joined and removed at once: still not a joiner, and not a member.
+    two_roster.remove("bob", 0).expect("remove");
+    two_roster.sign(&alice.identity).expect("sign");
+    two.save_roster(&two_roster).expect("save");
+    assert!(!super::relay_join_admits(
+        &alice.home,
+        &token,
+        &key_of(&bob)
+    ));
+    assert!(!super::relay_members(&alice.home).contains(&key_of(&bob)));
+
+    // A revoked key, or a dissolved Group, ends a pending join's grace.
+    let (three, mut three_roster, token) = invite("g_three");
+    assert!(super::relay_join_admits(&alice.home, &token, &key_of(&bob)));
+    let mut keys = three.keys().expect("keys");
+    keys[0].revoked = true;
+    three.save_keys(&keys).expect("revoke");
+    assert!(!super::relay_join_admits(
+        &alice.home,
+        &token,
+        &key_of(&bob)
+    ));
+    keys[0].revoked = false;
+    three.save_keys(&keys).expect("restore");
+    three_roster.dissolve();
+    three_roster.sign(&alice.identity).expect("sign");
+    three.save_roster(&three_roster).expect("dissolve");
+    assert!(!super::relay_join_admits(
+        &alice.home,
+        &token,
+        &key_of(&bob)
     ));
 }

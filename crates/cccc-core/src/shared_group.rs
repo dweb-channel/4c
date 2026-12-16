@@ -230,7 +230,9 @@ pub fn relay_join_token(group_id: &str, key_id: &str, secret: &str) -> String {
 }
 
 /// Whether this instance's relay admits a joiner by its join key (§12): this
-/// instance owns the Group, and the key would admit `instance_key` now. The
+/// instance owns the Group, `instance_key` is not yet in that Group's roster,
+/// and the key would admit it now. Once the joiner is in the roster, even as a
+/// removed member, the key no longer admits it there: membership decides. The
 /// check consumes no use; the owner records the use when it admits the join.
 #[must_use]
 pub fn relay_join_admits(home: &crate::HomeLayout, token: &str, instance_key: &[u8; 32]) -> bool {
@@ -256,6 +258,9 @@ pub fn relay_join_admits(home: &crate::HomeLayout, token: &str, instance_key: &[
         return false;
     }
     let peer = base64::engine::general_purpose::STANDARD.encode(instance_key);
+    if roster.member_by_key(&peer).is_some() {
+        return false;
+    }
     store.keys().is_ok_and(|keys| {
         keys.iter()
             .filter(|record| record.key_id == key_id)

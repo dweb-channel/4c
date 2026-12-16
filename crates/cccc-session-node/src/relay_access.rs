@@ -19,7 +19,9 @@ pub(crate) struct RelayAccess {
     gateway: String,
     hub_id: EndpointId,
     admitted: Mutex<HashMap<ConnectionId, EndpointId>>,
-    joiners: Mutex<HashMap<EndpointId, std::time::Instant>>,
+    /// Endpoints admitted by a join key, with the key and when they came. Each
+    /// reap checks the key again, so the grace ends once the join is done.
+    joiners: Mutex<HashMap<EndpointId, (std::time::Instant, String)>>,
     checks: tokio::sync::Semaphore,
     pub stopped: AtomicBool,
 }
@@ -45,6 +47,14 @@ impl RelayAccess {
         }
     }
 
+    /// Whether an endpoint holds an admitted relay connection now.
+    #[cfg(test)]
+    pub fn holds(&self, node: &EndpointId) -> bool {
+        self.admitted
+            .lock()
+            .is_ok_and(|admitted| admitted.values().any(|held| held == node))
+    }
+
     pub async fn reap(&self, service: &RelayService) {
         let connections = self
             .admitted
@@ -59,29 +69,49 @@ impl RelayAccess {
         if connections.is_empty() {
             return;
         }
+        let pending: Vec<(EndpointId, String)> = self
+            .joiners
+            .lock()
+            .map(|mut joiners| {
+                joiners.retain(|_, (since, _)| since.elapsed() < JOIN_GRACE);
+                joiners
+                    .iter()
+                    .map(|(node, (_, token))| (*node, token.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let home = self.home.clone();
         let gateway = self.gateway.clone();
-        let (allowed, members) = tokio::task::spawn_blocking(move || {
+        let (allowed, members, joining) = tokio::task::spawn_blocking(move || {
+            // A joiner keeps its grace only while its key still admits it to
+            // the Group it was invited to: not once it is in that roster, nor
+            // after the key is revoked or expires, or the Group is dissolved.
+            let joining: std::collections::BTreeSet<EndpointId> = pending
+                .into_iter()
+                .filter(|(node, token)| {
+                    cccc_core::shared_group::relay_join_admits(&home, token, node.as_bytes())
+                })
+                .map(|(node, _)| node)
+                .collect();
             (
                 session_nodes::relay_authorities(&home, &gateway).unwrap_or_default(),
                 cccc_core::shared_group::relay_members(&home),
+                joining,
             )
         })
         .await
         .unwrap_or_default();
-        let joining = |node: &EndpointId| {
-            self.joiners.lock().is_ok_and(|mut joiners| {
-                joiners.retain(|_, since| since.elapsed() < JOIN_GRACE);
-                joiners.contains_key(node)
-            })
-        };
+        if let Ok(mut joiners) = self.joiners.lock() {
+            joiners.retain(|node, _| joining.contains(node));
+        }
         for (connection, node) in connections {
-            if joining(&node) {
-                continue;
-            }
             // A member removed from every shared Group this instance shares loses
-            // the relay at the next reap (CCCC_SHARED_GROUP_V1 §12).
-            if !allowed.contains(&node.to_string()) && !members.contains(node.as_bytes()) {
+            // the relay at the next reap (CCCC_SHARED_GROUP_V1 §12), and so does a
+            // joiner whose join is done or no longer valid.
+            if !joining.contains(&node)
+                && !allowed.contains(&node.to_string())
+                && !members.contains(node.as_bytes())
+            {
                 service.clients().disconnect(node, Some(connection));
             }
         }
@@ -121,24 +151,23 @@ impl AccessControl for RelayAccess {
                     // Shared Group members relay through each other (§12).
                     || cccc_core::shared_group::relay_members(&home).contains(&key)
                 {
-                    Some(false)
-                } else if raw.as_deref().is_some_and(|raw| {
-                    // A joiner is in no roster yet: it shows its join key (§12).
-                    cccc_core::shared_group::relay_join_admits(&home, raw, &key)
-                }) {
-                    Some(true)
+                    Some(None)
                 } else {
-                    None
+                    // A joiner is in no roster yet: it shows its join key (§12).
+                    raw.filter(|raw| cccc_core::shared_group::relay_join_admits(&home, raw, &key))
+                        .map(Some)
                 }
             })
             .await;
             match result {
-                Ok(Some(true)) => {
+                Ok(Some(Some(token))) => {
                     if let Ok(mut joiners) = self.joiners.lock() {
-                        joiners.insert(node, std::time::Instant::now());
+                        joiners
+                            .entry(node)
+                            .or_insert_with(|| (std::time::Instant::now(), token));
                     }
                 }
-                Ok(Some(false)) => {}
+                Ok(Some(None)) => {}
                 _ => return denied(),
             }
         }

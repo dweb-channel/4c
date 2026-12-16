@@ -372,9 +372,12 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 .state()
                 .map(|state| state.version_vector())
                 .unwrap_or_default();
-            news |= missing(&ours, &their_vv)
-                .iter()
-                .any(|(author, from, _)| !refused_before(home, &group_id, peer_key, author, *from));
+            news |= missing(&ours, &their_vv).iter().any(|(author, from, _)| {
+                // An event held here for the clock (§10) is not news: only
+                // time releases it, and the periodic round retries.
+                !refused_before(home, &group_id, peer_key, author, *from)
+                    && !cccc_core::shared_group::import::is_waiting(home, &group_id, author, *from)
+            });
             if news {
                 wake(home);
             }
