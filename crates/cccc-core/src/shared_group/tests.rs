@@ -17,7 +17,7 @@ struct Instance {
 fn instance() -> Instance {
     let temp = tempfile::tempdir().expect("temp");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
-    std::fs::create_dir_all(home.root()).expect("root");
+    home.initialize().expect("home");
     let identity = InstanceIdentity::load_or_create(&home).expect("identity");
     Instance {
         _temp: temp,
@@ -597,4 +597,32 @@ mod replication {
             ));
         }
     }
+}
+
+#[test]
+fn people_in_a_shared_group_are_addressable_by_handle() {
+    let (alice, bob) = (instance(), instance());
+    let roster = shared(&alice, &[&bob]);
+    let groups = crate::GroupStore::new(bob.home.clone()).expect("groups");
+    let mut group = groups.create("Shared", "").expect("group");
+    let mut replica = roster.clone();
+    replica.group_id = group.group_id.clone();
+    replica.sign(&alice.identity).expect("sign");
+    SharedGroupStore::new(&bob.home, &group.group_id)
+        .expect("store")
+        .save_roster(&replica)
+        .expect("save");
+    group = groups.load(&group.group_id).expect("reload");
+    let resolve = |tokens: &[&str]| {
+        crate::actors::resolve_recipients(
+            &group,
+            &tokens
+                .iter()
+                .map(|token| (*token).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(resolve(&["user:alice"]).expect("owner"), vec!["user:alice"]);
+    assert_eq!(resolve(&["user:bob"]).expect("self"), vec!["user"]);
+    assert!(resolve(&["user:mallory"]).is_err());
 }

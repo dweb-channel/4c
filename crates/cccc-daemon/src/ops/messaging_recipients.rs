@@ -287,6 +287,13 @@ fn reject_sender_only_audience(
     {
         return Ok(());
     }
+    // Another person in a shared Group is a recipient on their own replica.
+    if recipients
+        .iter()
+        .any(|recipient| recipient.starts_with("user:"))
+    {
+        return Ok(());
+    }
 
     let mut event = Event::new("chat.message", &group.group_id);
     event.data.insert("to".into(), json!(recipients));
@@ -337,12 +344,13 @@ pub(crate) fn validate_message_audience(
     recipients: &[String],
     message_mode: &str,
 ) -> Result<(), OpError> {
-    let has_user = recipients
-        .iter()
-        .any(|recipient| matches!(recipient.trim(), "user" | "@user"));
+    // People in a shared Group (`user:<handle>`) are users too.
+    let person =
+        |recipient: &str| matches!(recipient, "user" | "@user") || recipient.starts_with("user:");
+    let has_user = recipients.iter().any(|recipient| person(recipient.trim()));
     let has_agent = recipients
         .iter()
-        .any(|recipient| !matches!(recipient.trim(), "" | "user" | "@user"));
+        .any(|recipient| !recipient.trim().is_empty() && !person(recipient.trim()));
     if has_user && has_agent {
         let mut error = OpError::new(
             "mixed_recipient_kinds",

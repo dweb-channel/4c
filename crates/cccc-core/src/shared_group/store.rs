@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
+/// The Group document key that mirrors this replica's view of the roster.
+pub const SHARED_GROUP_KEY: &str = "shared_group";
+
 /// Replication progress: each author's chain head and the highest clock seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplicaState {
@@ -188,7 +191,57 @@ impl SharedGroupStore {
             Err(error) => return Err(error),
         }
         std::fs::create_dir_all(&self.dir)?;
-        write_secret_json(&self.dir.join("roster.json"), next)
+        write_secret_json(&self.dir.join("roster.json"), next)?;
+        self.publish_people(next);
+        Ok(())
+    }
+
+    /// Mirror the roster into the Group document, where recipient resolution and
+    /// the Web read it: this replica's handle, the owner's and everyone else's.
+    /// Best effort: the roster file stays the authority.
+    fn publish_people(&self, roster: &Roster) {
+        let Some(home) = self
+            .dir
+            .ancestors()
+            .nth(3)
+            .and_then(|root| HomeLayout::from_path(root).ok())
+        else {
+            return;
+        };
+        let own = crate::instance_identity::InstanceIdentity::load(&home)
+            .ok()
+            .and_then(|identity| roster.member_by_key(&identity.public_key_b64).cloned());
+        let people: Vec<serde_json::Value> = roster
+            .members
+            .iter()
+            .filter(|member| own.as_ref().is_none_or(|own| own.key != member.key))
+            .map(|member| {
+                serde_json::json!({
+                    "handle": member.handle,
+                    "name": member.name,
+                    "owner": member.key == roster.owner_key,
+                    "removed": member.removed.is_some(),
+                })
+            })
+            .collect();
+        let summary = serde_json::json!({
+            "handle": own.as_ref().map(|own| own.handle.clone()),
+            "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
+            "read_only": own.as_ref().is_none_or(|own| own.removed.is_some()) || roster.dissolved,
+            "people": people,
+        });
+        let Ok(groups) = crate::GroupStore::new(home) else {
+            return;
+        };
+        let result = groups.mutate(&roster.group_id, |group| {
+            group.extra.insert(SHARED_GROUP_KEY.into(), summary);
+            Ok(())
+        });
+        if let Err(error) = result
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::debug!(%error, "could not mirror a shared Group roster");
+        }
     }
 
     pub fn state(&self) -> io::Result<ReplicaState> {

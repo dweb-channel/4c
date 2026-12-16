@@ -388,6 +388,7 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
             "@all" | "@peers" | "@foreman" => token.to_owned(),
             "user" | "@user" => "user".into(),
             _ if actors.iter().any(|actor| actor.id == token) => token.into(),
+            _ if token.starts_with("user:") => shared_person(group, token)?,
             _ => {
                 let matches: Vec<_> = actors
                     .iter()
@@ -406,6 +407,38 @@ pub fn resolve_recipients(group: &GroupDoc, tokens: &[String]) -> io::Result<Vec
         }
     }
     Ok(output)
+}
+
+/// A person in a shared Group, addressed as `user:<handle>` (CCCC_SHARED_GROUP_V1 §6).
+/// This replica's own person is `user`.
+fn shared_person(group: &GroupDoc, token: &str) -> io::Result<String> {
+    let shared = group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY);
+    let handle = token.trim_start_matches("user:");
+    if shared
+        .and_then(|shared| shared.get("handle"))
+        .and_then(Value::as_str)
+        == Some(handle)
+    {
+        return Ok("user".into());
+    }
+    let member = shared
+        .and_then(|shared| shared.get("people"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|person| {
+            person.get("handle").and_then(Value::as_str) == Some(handle)
+                && person.get("removed").and_then(Value::as_bool) != Some(true)
+        });
+    if member {
+        Ok(token.to_owned())
+    } else {
+        Err(io::Error::other(format!(
+            "unknown or ambiguous recipient: {token}"
+        )))
+    }
 }
 
 fn dedupe(values: Vec<String>) -> Vec<String> {
