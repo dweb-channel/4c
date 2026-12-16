@@ -280,10 +280,24 @@ pub(in crate::ops) fn set_group_paused(group_id: &str, paused: bool) {
     }
 }
 
+/// Whether this Group delivers to its agents now: not while it is paused or
+/// stopped, nor while it is a read-only shared Group replica, whose member is
+/// leaving, was removed, or whose Group was dissolved (CCCC_SHARED_GROUP_V1
+/// §15). A local resume does not lift the read-only state.
+pub(crate) fn delivery_closed(group: &GroupDoc) -> bool {
+    matches!(group.state, GroupState::Paused | GroupState::Stopped)
+        || group
+            .extra
+            .get("shared_group")
+            .and_then(|shared| shared.get("read_only"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
 /// Schedule a whole-history catch-up for one member after a pre-enqueue failure
 /// (e.g. pending read error, restore failure, or >queue-capacity backlog).
 pub(in crate::ops) fn record_member_catchup(group: &GroupDoc, actor: &Actor) {
-    if matches!(group.state, GroupState::Paused | GroupState::Stopped)
+    if delivery_closed(group)
         || !actor.enabled
         || actor.runtime.is_retired() && actor.profile_id.is_empty()
         || held_for_switch(group, actor)
@@ -755,9 +769,7 @@ fn dispatch_with_origin(
     event: &Event,
     source: DispatchSource<'_>,
 ) -> DispatchReport {
-    if !matches!(event.kind.as_str(), "chat.message" | "system.notify")
-        || matches!(group.state, GroupState::Paused | GroupState::Stopped)
-    {
+    if !matches!(event.kind.as_str(), "chat.message" | "system.notify") || delivery_closed(group) {
         return report(0, 0, 0);
     }
 
@@ -991,7 +1003,7 @@ fn dispatch_to_inner_outcome(
     mut claims: Option<ExplicitDeliveryTargets<'_>>,
     source: DispatchSource<'_>,
 ) -> DispatchOutcome {
-    if matches!(group.state, GroupState::Paused | GroupState::Stopped) {
+    if delivery_closed(group) {
         return DispatchOutcome {
             report: report(targets.len(), 0, 0),
             interrupted: false,
@@ -1239,7 +1251,7 @@ fn offer_delivery(
 }
 
 pub fn dispatch_unread(home: &HomeLayout, group: &GroupDoc, actor_id: &str) -> usize {
-    if matches!(group.state, GroupState::Paused | GroupState::Stopped) {
+    if delivery_closed(group) {
         set_refill(&group.group_id, actor_id, false);
         return 0;
     }

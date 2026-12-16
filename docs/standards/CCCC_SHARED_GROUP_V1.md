@@ -409,6 +409,11 @@ and fails explicitly when an agent reads it.
 
 ## 15. Leaving, removal and dissolution
 
+A read-only replica delivers nothing to its agents, as a paused Group does:
+not imported events, not unread messages refilled after a local resume, not
+work already queued. A local resume does not lift it. Work already handed to a
+runtime finishes under the ordinary delivery rules.
+
 - **Leave.** A member asks the owner to be removed. Until the owner applies it,
   the member's instance stops writing and delivering and keeps a read-only
   replica. Its `leave { final_seq }` names its own last `seq`. The owner

@@ -175,7 +175,7 @@ fn prepare_member(
     };
     if !actor.enabled
         || !actor.external_session_id.is_empty()
-        || matches!(group.state, GroupState::Paused | GroupState::Stopped)
+        || super::delivery_closed(group)
         || held_for_switch(group, actor)
     {
         return Some(GapAction::Complete);

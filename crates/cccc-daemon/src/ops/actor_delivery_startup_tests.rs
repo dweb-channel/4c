@@ -1,7 +1,7 @@
 //! Offline PTY fixtures for ready input and the early paste-mode startup race.
 //! They do not establish provider receipt or completion of login/trust dialogs.
 use super::*;
-use cccc_contracts::{DaemonRequest, Event, RunnerKind};
+use cccc_contracts::{DaemonRequest, Event, GroupState, RunnerKind};
 use cccc_core::{GroupStore, HomeLayout};
 use std::collections::BTreeMap;
 

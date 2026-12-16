@@ -1,6 +1,6 @@
 use crate::session_owner::runtime as cccc_runtime;
 use cccc_contracts::event::DeliveryEvidence;
-use cccc_contracts::{Actor, ActorRuntime, GroupState};
+use cccc_contracts::{Actor, ActorRuntime};
 use cccc_core::GroupStore;
 use cccc_runtime::PtyHandoff;
 use std::collections::HashSet;
@@ -90,10 +90,7 @@ pub(super) fn process_batch_tracked(
     else {
         return BatchOutcome::Retry;
     };
-    if matches!(
-        current_group.state,
-        GroupState::Paused | GroupState::Stopped
-    ) {
+    if super::actor_delivery::delivery_closed(&current_group) {
         return BatchOutcome::Retry;
     }
     let Some(current_actor) = current_group
@@ -577,7 +574,7 @@ fn process_external_batch(
         }) else {
             return BatchOutcome::Retry;
         };
-        if matches!(group.state, GroupState::Paused | GroupState::Stopped) {
+        if super::actor_delivery::delivery_closed(&group) {
             return BatchOutcome::Retry;
         }
         let Some(session) =

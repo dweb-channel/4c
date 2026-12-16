@@ -686,3 +686,59 @@ fn queued_managed_retry_keeps_its_claim_when_recovery_or_send_now_runs() {
         );
     }
 }
+
+#[test]
+fn a_read_only_shared_replica_delivers_like_a_paused_group() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+    let store = GroupStore::new(home.clone()).expect("store");
+    let mut group = store.create("shared replica", "").expect("group");
+    let actor = Actor::new("peer1");
+    group.actors.push(actor.clone());
+    store.save(&group).expect("save actor");
+    assert!(!delivery_closed(&group), "a local Group delivers");
+
+    let mut event = Event::new("chat.message", &group.group_id);
+    event.by = "user".into();
+    event.data = json!({"to":["peer1"],"text":"after leaving","message_mode":"send"})
+        .as_object()
+        .cloned()
+        .expect("event data");
+    ledger::append(
+        &store.ledger_path(&group.group_id).expect("ledger path"),
+        &event,
+    )
+    .expect("append");
+    // Queued while the Group was active.
+    let mut jobs = vec![DeliveryJob {
+        home: home.clone(),
+        group: group.clone(),
+        actor: actor.clone(),
+        event,
+        claimed: true,
+        transport: "pty",
+    }];
+    // Then the member starts leaving (§15): the mirror turns read-only, and a
+    // local resume does not lift it.
+    group.extra.insert(
+        "shared_group".into(),
+        json!({"handle":"bob","read_only":true,"leaving":true}),
+    );
+    group.state = GroupState::Active;
+    store.save(&group).expect("read-only");
+    assert!(delivery_closed(&group));
+
+    let mut attempted = std::collections::HashSet::new();
+    assert_eq!(
+        actor_delivery_worker::process_batch_tracked(
+            &mut jobs,
+            &mut String::new(),
+            &AtomicBool::new(false),
+            &mut attempted,
+            &mut actor_delivery_worker::WakeBudget::default(),
+        ),
+        actor_delivery_worker::BatchOutcome::Retry
+    );
+    assert!(attempted.is_empty(), "nothing reaches the runtime");
+    assert_eq!(dispatch_unread(&home, &group, "peer1"), 0);
+}
