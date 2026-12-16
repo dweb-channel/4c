@@ -433,7 +433,9 @@ are denied to restricted, anonymous and exhibit sessions.
 - `shared_group_key_create { group_id, expires_at, max_uses }`;
   `shared_group_key_revoke`; `shared_group_key_list` (secrets omitted).
 - `shared_group_join { key, name?, path? }`: the key is read from the request
-  body only. `path` is the directory to attach (§5 step 5).
+  body only. `path` is the absolute directory to attach (§5 step 5); a relative path is
+  refused, since the daemon's working directory means nothing to the caller.
+  The CLI resolves `--path` against its own working directory first.
 - `shared_group_status { group_id }`: roster, online members, version-vector
   lag, relay route, errors.
 - `shared_group_leave`; `shared_group_remove_member` (owner);

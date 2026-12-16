@@ -288,25 +288,7 @@ fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             "This key has expired. Ask the owner for a new one.",
         ));
     }
-    // The directory this member works in (§5 step 5), checked now so a typo
-    // fails here rather than after the owner answers.
-    let directory = match request
-        .args
-        .get("path")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-    {
-        None => None,
-        Some(path) => {
-            let scope =
-                cccc_core::scope::detect(std::path::Path::new(path)).map_err(OpError::invalid)?;
-            if !std::path::Path::new(&scope.url).is_dir() {
-                return Err(OpError::invalid("path must be a directory"));
-            }
-            Some(scope.url)
-        }
-    };
+    let directory = join_directory(request)?;
     let group_id = key.group_id.clone();
     shared_group_net::begin_join(home, key, &person_name(request), directory).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -316,4 +298,56 @@ fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         }
     })?;
     object(json!({"group_id": group_id, "joining": true}))
+}
+
+/// The directory this member works in (§5 step 5), checked now so a typo
+/// fails here rather than after the owner answers.
+fn join_directory(request: &DaemonRequest) -> Result<Option<String>, OpError> {
+    Ok(
+        match request
+            .args
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            None => None,
+            Some(path) => {
+                // The daemon's own working directory means nothing to the caller.
+                if !std::path::Path::new(path).is_absolute() {
+                    return Err(OpError::invalid("path must be absolute"));
+                }
+                let scope = cccc_core::scope::detect(std::path::Path::new(path))
+                    .map_err(OpError::invalid)?;
+                if !std::path::Path::new(&scope.url).is_dir() {
+                    return Err(OpError::invalid("path must be a directory"));
+                }
+                Some(scope.url)
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_directory;
+    use cccc_contracts::DaemonRequest;
+    use serde_json::json;
+
+    fn request(path: &str) -> DaemonRequest {
+        serde_json::from_value(json!({"op": "shared_group_join", "args": {"path": path}}))
+            .expect("request")
+    }
+
+    #[test]
+    fn a_join_directory_must_be_absolute() {
+        let error = join_directory(&request(".")).expect_err("relative");
+        assert!(error.message.contains("absolute"), "{error:?}");
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = join_directory(&request(&temp.path().to_string_lossy()))
+            .expect("absolute")
+            .expect("some");
+        assert!(std::path::Path::new(&dir).is_absolute());
+        assert!(join_directory(&request("")).expect("empty").is_none());
+    }
 }

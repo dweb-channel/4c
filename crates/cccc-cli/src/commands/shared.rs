@@ -32,10 +32,7 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
                 .read_to_string(&mut input)
                 .await?;
             anyhow::ensure!(input.len() <= 4096, "The key is too large");
-            (
-                "shared_group_join",
-                json!({"key": input.trim(), "name": name, "path": path}),
-            )
+            ("shared_group_join", join_request(input.trim(), name, path)?)
         }
         SharedAction::CancelJoin { group_id } => {
             ("shared_group_join_cancel", json!({"group_id": group_id}))
@@ -51,4 +48,34 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
     };
     args["by"] = json!("user");
     print(call(client, op, args).await?)
+}
+
+/// The join request. A relative `--path` names a directory from where the
+/// command runs, not from the daemon's working directory, so it is made
+/// absolute here.
+fn join_request(
+    key: &str,
+    name: Option<String>,
+    path: Option<String>,
+) -> std::io::Result<serde_json::Value> {
+    let path = path
+        .map(|path| std::path::absolute(path).map(|path| path.to_string_lossy().into_owned()))
+        .transpose()?;
+    Ok(json!({"key": key, "name": name, "path": path}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_request;
+
+    #[test]
+    fn a_relative_join_path_resolves_where_the_command_runs() {
+        let request = join_request("k", None, Some(".".into())).expect("request");
+        let here = std::env::current_dir().expect("cwd");
+        let sent = std::path::PathBuf::from(request["path"].as_str().expect("path"));
+        assert!(sent.is_absolute());
+        assert_eq!(sent.components().collect::<std::path::PathBuf>(), here);
+        let request = join_request("k", None, None).expect("request");
+        assert!(request["path"].is_null());
+    }
 }
