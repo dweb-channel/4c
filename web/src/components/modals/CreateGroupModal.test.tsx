@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import enModals from "../../i18n/locales/en/modals.json";
-import { CreateGroupModal } from "./CreateGroupModal";
+import { useUIStore } from "../../stores";
+import { CreateGroupModal, type CreateGroupModalProps } from "./CreateGroupModal";
 
 const i18n = createInstance();
 let host: HTMLDivElement;
@@ -32,9 +33,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  useUIStore.setState(useUIStore.getInitialState(), true);
 });
 
-function Harness() {
+function Harness(props: Partial<CreateGroupModalProps>) {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   return (
@@ -57,6 +59,7 @@ function Harness() {
       onCreateGroup={vi.fn()}
       onClose={vi.fn()}
       onCancelAndReset={vi.fn()}
+      {...props}
     />
   );
 }
@@ -90,15 +93,68 @@ async function replaceValue(input: HTMLInputElement, value: string) {
   });
 }
 
-async function mount() {
+async function mount(props: Partial<CreateGroupModalProps> = {}) {
   await act(async () =>
     root.render(
       <I18nextProvider i18n={i18n}>
-        <Harness />
+        <Harness {...props} />
       </I18nextProvider>,
     ),
   );
 }
+
+function button(label: string) {
+  const target = Array.from(document.querySelectorAll("button")).find(
+    (item) => item.textContent === label && !item.closest("[hidden]"),
+  );
+  if (!target) throw new Error(`Missing button: ${label}`);
+  return target;
+}
+
+it("selects Join by click and keyboard and only shows the create footer on the blank tab", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  await mount({ onSelectGroup: vi.fn() });
+  const blank = button(enModals.createGroup.blankStart);
+  const join = button(enModals.joinShared.tab);
+  const create = button(enModals.createGroup.createGroup);
+  await act(async () => join.click());
+  expect(join.getAttribute("aria-selected")).toBe("true");
+  expect(document.getElementById(join.getAttribute("aria-controls")!)?.hidden).toBe(false);
+  expect(button(enModals.joinShared.join).disabled).toBe(true);
+  expect(document.body.textContent).not.toContain(enModals.createGroup.subtitle);
+  expect(create.isConnected).toBe(false);
+  await act(async () => blank.click());
+  expect(blank.getAttribute("aria-selected")).toBe("true");
+  expect(button(enModals.createGroup.createGroup)).toBeDefined();
+  await act(async () => {
+    blank.focus();
+    blank.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  });
+  expect(join.getAttribute("aria-selected")).toBe("true");
+  await act(async () => useUIStore.setState({ webReadOnly: true }));
+  expect(blank.getAttribute("aria-selected")).toBe("true");
+  expect(join.getAttribute("aria-disabled")).toBe("true");
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+it.each([
+  { isWebAdmin: false },
+  { isWebAdmin: true, webReadOnly: true },
+  { isWebAdmin: true, busy: "create" },
+  { isWebAdmin: true, creatingDirectory: true },
+  { isWebAdmin: true, onSelectGroup: undefined },
+])(
+  "blocks Join without permission, a selection handler, or while creating: %o",
+  async ({ isWebAdmin, webReadOnly = false, ...props }) => {
+    useUIStore.setState({ isWebAdmin, webReadOnly });
+    await mount({ onSelectGroup: vi.fn(), ...props });
+    const join = button(enModals.joinShared.tab);
+    expect(join.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => join.click());
+    expect(button(enModals.createGroup.blankStart).getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector("textarea")).toBeNull();
+  },
+);
 
 it("keeps a group name the user typed when the path changes", async () => {
   await mount();

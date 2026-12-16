@@ -77,8 +77,17 @@ export function CreateGroupModal({
   const [existingBusy, setExistingBusy] = useState(false);
   const [pairing, setPairing] = useState(false);
   const isAdmin = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
-  const existingAllowed = isAdmin && Boolean(onSelectGroup);
-  const existingActive = existingAllowed && entryTab === "existing";
+  const canSelectGroup = isAdmin && Boolean(onSelectGroup);
+  const creating = busy === "create" || creatingDirectory;
+  const entryDisabledReason = !canSelectGroup
+    ? t("actors:runtimeSwitch.notAdmin")
+    : creating
+      ? t("createGroup.creating")
+      : undefined;
+  const activeTab = canSelectGroup && !creating ? entryTab : "blank";
+  const existingActive = activeTab === "existing";
+  const switchingDisabledReason =
+    existingActive && existingBusy ? t("createGroup.creating") : undefined;
   useEffect(() => {
     if (!isOpen) {
       setEntryTab("blank");
@@ -124,16 +133,18 @@ export function CreateGroupModal({
           <div className="text-lg font-semibold text-[var(--color-text-primary)]">
             {t("createGroup.title")}
           </div>
-          <div className="text-sm mt-1 text-[var(--color-text-muted)]">
-            {t(existingActive ? "createGroup.subtitleExisting" : "createGroup.subtitle")}
-          </div>
+          {activeTab !== "join" && (
+            <div className="text-sm mt-1 text-[var(--color-text-muted)]">
+              {t(existingActive ? "createGroup.subtitleExisting" : "createGroup.subtitle")}
+            </div>
+          )}
         </div>
       }
       closeAriaLabel={t("common:close")}
-      panelClassName={`w-full h-full sm:mt-16 sm:max-h-[calc(100vh-8rem)] ${existingActive ? "sm:h-[calc(100vh-8rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-lg"}`}
+      panelClassName={`w-full h-full sm:mt-16 sm:max-h-[calc(100vh-8rem)] ${existingActive ? "sm:h-[calc(100vh-8rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-xl"}`}
       modalRef={modalRef}
       footerActions={
-        existingActive ? undefined : (
+        activeTab === "blank" ? (
           <div className="flex flex-col-reverse gap-3 pb-2 sm:flex-row sm:justify-end">
             <Button
               type="button"
@@ -147,25 +158,25 @@ export function CreateGroupModal({
               type="button"
               className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
               onClick={onCreateGroup}
-              disabled={!createGroupPath.trim() || busy === "create"}
+              disabled={!createGroupPath.trim() || creating}
             >
               {busy === "create" ? t("createGroup.creating") : t("createGroup.createGroup")}
             </Button>
           </div>
-        )
+        ) : undefined
       }
     >
       <ActorConfigTabs
         fill
         hideTabs={existingActive && pairing}
         ariaLabel={t("createGroup.title")}
-        activeId={existingActive ? "existing" : "blank"}
+        activeId={activeTab}
         onChange={setEntryTab}
         tabs={[
           {
             id: "blank",
             label: t("createGroup.blankStart"),
-            disabledReason: existingActive && existingBusy ? t("createGroup.creating") : undefined,
+            disabledReason: switchingDisabledReason,
             panel: (
               <div className="p-6 space-y-5 overflow-y-auto min-h-0 flex-1 bg-[var(--color-bg-primary)]">
                 {dirSuggestions.length > 0 && !createGroupPath && (
@@ -269,13 +280,9 @@ export function CreateGroupModal({
           {
             id: "existing",
             label: t("createGroup.fromExistingSessions"),
-            disabledReason: !existingAllowed
-              ? t("actors:runtimeSwitch.notAdmin")
-              : busy === "create" || creatingDirectory
-                ? t("createGroup.creating")
-                : undefined,
+            disabledReason: entryDisabledReason,
             panel:
-              existingAllowed && onSelectGroup ? (
+              canSelectGroup && onSelectGroup ? (
                 <LocalSessionsPicker
                   active={existingActive}
                   groupId={null}
@@ -290,15 +297,17 @@ export function CreateGroupModal({
           {
             id: "join",
             label: t("joinShared.tab"),
-            disabledReason: !existingAllowed ? t("actors:runtimeSwitch.notAdmin") : undefined,
+            disabledReason: entryDisabledReason ?? switchingDisabledReason,
             panel:
-              existingAllowed && onSelectGroup ? (
-                <JoinSharedGroupForm
-                  onJoined={(groupId) => {
-                    onSelectGroup(groupId);
-                    onClose();
-                  }}
-                />
+              activeTab === "join" && onSelectGroup ? (
+                <div className="min-h-0 flex-1 overflow-y-auto p-6">
+                  <JoinSharedGroupForm
+                    onJoined={(groupId) => {
+                      onSelectGroup(groupId);
+                      onClose();
+                    }}
+                  />
+                </div>
               ) : null,
           },
         ]}
