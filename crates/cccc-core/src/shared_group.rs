@@ -23,8 +23,8 @@ pub use store::SharedGroupStore;
 /// QUIC ALPN for shared-Group traffic (§3).
 pub const SHARED_GROUP_ALPN: &[u8] = b"cccc-shared-group/1";
 /// v1 limits (§19.1).
-pub const MAX_MEMBER_INSTANCES: usize = 16;
-pub const MAX_AGENTS: usize = 64;
+pub const MAX_MEMBER_INSTANCES: usize = 64;
+pub const MAX_AGENTS: usize = 256;
 /// An event this far ahead of the receiver's clock is held (§10).
 pub const MAX_CLOCK_LEAD_MS: u64 = 5 * 60 * 1000;
 

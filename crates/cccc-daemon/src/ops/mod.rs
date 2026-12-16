@@ -36,6 +36,7 @@ pub(crate) mod connect_outbound;
 mod connect_peer;
 mod context;
 mod direct;
+mod shared_group;
 pub(crate) mod trackers;
 pub(crate) use connect::ConnectService;
 mod context_projection;
@@ -143,6 +144,7 @@ pub(crate) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         connect::resolve_operation,
         connect_peer::resolve_operation,
         direct::resolve_operation,
+        shared_group::resolve_operation,
         connect_outbound::resolve_operation,
         runtime_state::resolve_operation,
         dots_events::resolve_operation,

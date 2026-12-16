@@ -146,6 +146,7 @@ async fn serve_tcp(
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
     crate::session_node_host::spawn_restore(&paths.home);
+    crate::shared_group_net::spawn(&paths.home);
     let mut connections = ConnectionTasks::default();
     let signal = shutdown_signal();
     tokio::pin!(signal);
@@ -181,6 +182,7 @@ async fn serve_tcp(
     drop(connect_service);
     crate::session_node_host::shutdown(&paths.home).await;
     crate::connect_lan::shutdown(&paths.home).await;
+    crate::shared_group_net::shutdown(&paths.home).await;
     automation.finish().await;
     connections.finish().await;
     Ok(())
@@ -229,6 +231,7 @@ async fn serve_platform_default(
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
     crate::session_node_host::spawn_restore(&paths.home);
+    crate::shared_group_net::spawn(&paths.home);
     let mut connections = ConnectionTasks::default();
     let signal = shutdown_signal();
     tokio::pin!(signal);
@@ -264,6 +267,7 @@ async fn serve_platform_default(
     drop(connect_service);
     crate::session_node_host::shutdown(&paths.home).await;
     crate::connect_lan::shutdown(&paths.home).await;
+    crate::shared_group_net::shutdown(&paths.home).await;
     automation.finish().await;
     connections.finish().await;
     Ok(())

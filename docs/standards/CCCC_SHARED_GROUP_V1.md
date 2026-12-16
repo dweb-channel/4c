@@ -31,7 +31,7 @@ Non-goals for v1:
   is the exchange.
 - Sharing terminals by default, remote control of another member's agents, or
   running another member's tools.
-- Large Groups. v1 is sized for at most 16 member instances and 64 agents
+- Large Groups. v1 is sized for at most 64 member instances and 256 agents
   per Group (§19).
 - Chet participation. Chet stays local to each instance and does not read or
   write shared Groups in v1.
@@ -196,15 +196,21 @@ locally, but the event is never "partly" applied.
 
 ## 8. Replication
 
-- On connecting, peers exchange version vectors and the latest roster. Each
-  side sends what the other lacks, in per-author `seq` order, in batches of at
-  most 512 events or 8 MiB.
-- New events are pushed to every connected member. Any member serves any
-  author's events: they are signed, so they relay safely. A newcomer can catch
-  up from whichever member is online.
-- Peer addresses travel as ephemeral `presence` frames, signed by their
-  instance. Presence is not written to the ledger and expires after 120 seconds
-  without renewal.
+- Replication is pull-based. Every few seconds, and at once after a local
+  write, a replica sends each member it can reach a `sync` with its roster,
+  version vector and addresses. The answer carries the peer's roster, version
+  vector and known member addresses. The replica then fetches what it lacks, in
+  per-author `seq` order, in batches of at most 512 events.
+- A `sync` also wakes the receiver to pull back from the sender, so a new
+  event reaches every online member within about one round.
+- Any member serves any author's events: they are signed, so they relay
+  safely. A newcomer can catch up from whichever member is online.
+- A replica syncs with at most 8 members at a time. A member that cannot be
+  reached is retried after 30 seconds, doubling up to 5 minutes, so offline
+  members do not slow a round down.
+- Member addresses are hints, kept per handle and never written to the
+  ledger. The QUIC handshake pins each member's instance key, so a wrong or
+  stale address fails rather than reaching someone else.
 - A joining replica fetches the complete history, like a full ledger node,
   and verifies every author's chain. The fetch is resumable, in bounded
   batches, and the Group shows its progress. The Group is usable once the
@@ -352,9 +358,11 @@ create keys, admit or remove members.
 
 Instances without `cccc-shared-group/1` cannot join and are told to upgrade.
 An ordinary Group becomes shared only through `shared_group_share`. Sharing it
-assigns the owner's handle and starts `seq` at 1. Earlier history is exported
-as owner-authored events in ledger order. Connect, Direct and device-session
-membership of the owner's agents are unaffected.
+assigns the owner's handle and starts `seq` at 1. Earlier history is not
+rewritten or replicated: events from before sharing stay on the owner's
+instance only, so members see the Group's history from the moment it was
+shared. Connect, Direct and device-session membership of the owner's agents
+are unaffected.
 
 ## 19. Scale and extension points
 
@@ -362,9 +370,9 @@ membership of the owner's agents are unaffected.
 
 | Limit | v1 value |
 | --- | --- |
-| Member instances per Group | 16 |
-| Agents per Group, all members together | 64 |
-| Replication | every online member connects to every other |
+| Member instances per Group | 64 |
+| Agents per Group, all members together | 256 |
+| Replication | every online member pulls from every other, at most 8 at a time |
 | History at join | complete (§8) |
 | Signing authority | owner only |
 

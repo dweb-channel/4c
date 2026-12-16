@@ -49,6 +49,9 @@ async fn run() -> Result<()> {
     // A daemon started by this process owns the device-session gateway.
     cccc_daemon::session_node_host::register(std::sync::Arc::new(cccc_session_node::Host));
     cccc_daemon::connect_lan::register(std::sync::Arc::new(cccc_session_node::ConnectLanHost));
+    cccc_daemon::shared_group_net::register(std::sync::Arc::new(
+        cccc_session_node::SharedGroupEndpoint,
+    ));
     #[cfg(windows)]
     let _console_encoding = console_encoding::use_utf8();
     // rustls refuses to choose a crypto backend once the graph enables both of

@@ -1,0 +1,86 @@
+//! Two homes in one process joined and synced over real iroh QUIC on loopback.
+use super::SharedGroupEndpoint;
+use cccc_core::shared_group::join_key::JoinKey;
+use cccc_core::shared_group::{Roster, SharedGroupStore};
+use cccc_core::{GroupStore, HomeLayout, instance_identity::InstanceIdentity};
+use cccc_daemon::shared_group_net as net;
+
+fn home(temp: &tempfile::TempDir, name: &str) -> HomeLayout {
+    let home = HomeLayout::from_path(temp.path().join(name)).expect("home");
+    home.initialize().expect("initialize");
+    InstanceIdentity::load_or_create(&home).expect("identity");
+    home
+}
+
+fn say(home: &HomeLayout, group_id: &str, text: &str) {
+    let mut event = cccc_contracts::Event::new("chat.message", group_id);
+    event.by = "user".into();
+    event.data.insert("text".into(), serde_json::json!(text));
+    let ledger = GroupStore::new(home.clone())
+        .expect("groups")
+        .ledger_path(group_id)
+        .expect("ledger");
+    cccc_core::ledger::append(&ledger, &event).expect("append");
+}
+
+fn heard(home: &HomeLayout, group_id: &str) -> Vec<String> {
+    let ledger = GroupStore::new(home.clone())
+        .expect("groups")
+        .ledger_path(group_id)
+        .expect("ledger");
+    cccc_core::ledger::read_all(&ledger)
+        .expect("read")
+        .into_iter()
+        .map(|event| {
+            format!(
+                "{}: {}",
+                event.by,
+                event.data["text"].as_str().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn join_and_sync_over_loopback_quic() {
+    net::register(std::sync::Arc::new(SharedGroupEndpoint));
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob) = (home(&temp, "alice"), home(&temp, "bob"));
+    assert!(net::start_endpoint(&alice).await);
+    assert!(net::start_endpoint(&bob).await);
+
+    let group = GroupStore::new(alice.clone())
+        .expect("groups")
+        .create("Over QUIC", "")
+        .expect("group");
+    let identity = InstanceIdentity::load(&alice).expect("identity");
+    let mut roster = Roster::create(&group.group_id, &identity.public_key_b64, "Alice", "");
+    roster.sign(&identity).expect("sign");
+    SharedGroupStore::new(&alice, &group.group_id)
+        .expect("store")
+        .save_roster(&roster)
+        .expect("share");
+    say(&alice, &group.group_id, "hello");
+
+    let key = net::create_key(&alice, &group.group_id, None, None).expect("key");
+    assert!(
+        key.owner_addr
+            .addresses
+            .iter()
+            .any(|address| address.starts_with("127.0.0.1:"))
+    );
+    net::begin_join(&bob, JoinKey::decode(&key.encode()).expect("decode"), "Bob").expect("join");
+    net::round(&bob).await;
+    assert!(net::joining(&bob).is_empty(), "{:?}", net::joining(&bob));
+    net::round(&bob).await;
+    assert_eq!(heard(&bob, &group.group_id), vec!["user:alice: hello"]);
+
+    say(&bob, &group.group_id, "hi");
+    net::round(&alice).await;
+    assert_eq!(
+        heard(&alice, &group.group_id),
+        vec!["user: hello", "user:bob: hi"]
+    );
+    net::shutdown(&alice).await;
+    net::shutdown(&bob).await;
+}

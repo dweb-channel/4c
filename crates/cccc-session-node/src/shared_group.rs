@@ -1,0 +1,271 @@
+//! QUIC endpoint for shared Groups (CCCC_SHARED_GROUP_V1 §3). The daemon owns the
+//! policy (`cccc_daemon::shared_group_net`); this module only moves one request
+//! and one response frame per stream between endpoints keyed by instance keys.
+//! v1 uses direct IP paths; member-hosted relays come later (§12).
+use crate::connect_lan::{read_frame, write_frame};
+use anyhow::{Context, Result, ensure};
+use cccc_core::HomeLayout;
+use cccc_core::shared_group::SHARED_GROUP_ALPN;
+use cccc_daemon::shared_group_net::{MAX_FRAME, SharedGroupHost, SharedGroupInbound};
+use futures_util::future::BoxFuture;
+use iroh::{
+    Endpoint, EndpointAddr, PublicKey, SecretKey,
+    endpoint::{Connection, RecvStream, SendStream, presets},
+};
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    task::JoinHandle,
+    time::Instant,
+};
+
+#[cfg(test)]
+#[path = "shared_group_tests.rs"]
+mod tests;
+
+const CONNECT_BUDGET: Duration = Duration::from_secs(5);
+const REQUEST_BUDGET: Duration = Duration::from_secs(30);
+const IDLE_CLOSE: Duration = Duration::from_secs(45);
+const STREAMS_PER_PEER: u32 = 8;
+const MAX_INBOUND_CONNECTIONS: usize = 64;
+
+struct Outbound {
+    connection: Connection,
+    last_used: Instant,
+}
+
+struct Running {
+    endpoint: Endpoint,
+    accept: JoinHandle<()>,
+    outbound: Arc<Mutex<HashMap<PublicKey, Outbound>>>,
+}
+
+fn running() -> &'static Mutex<HashMap<PathBuf, Running>> {
+    static RUNNING: OnceLock<Mutex<HashMap<PathBuf, Running>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// Registered by the `cccc` binary before the daemon starts.
+pub struct SharedGroupEndpoint;
+
+impl SharedGroupHost for SharedGroupEndpoint {
+    fn start(
+        &self,
+        home: HomeLayout,
+        seed: [u8; 32],
+        port: u16,
+        inbound: Arc<dyn SharedGroupInbound>,
+    ) -> BoxFuture<'static, Result<u16>> {
+        Box::pin(async move {
+            let mut all = running().lock().await;
+            if let Some(previous) = all.remove(home.root()) {
+                close(previous).await;
+            }
+            let bind = |port: u16| {
+                Endpoint::builder(presets::Minimal)
+                    .secret_key(SecretKey::from_bytes(&seed))
+                    .alpns(vec![SHARED_GROUP_ALPN.to_vec()])
+                    .clear_ip_transports()
+                    .bind_addr((Ipv4Addr::UNSPECIFIED, port))
+            };
+            // The saved port keeps advertised addresses stable; fall back if it is taken.
+            let endpoint = match bind(port)?.bind().await {
+                Ok(endpoint) => endpoint,
+                Err(_) if port != 0 => bind(0)?.bind().await?,
+                Err(error) => {
+                    return Err(error).context("Could not bind the shared Group UDP port");
+                }
+            };
+            let bound = endpoint
+                .bound_sockets()
+                .into_iter()
+                .find(SocketAddr::is_ipv4)
+                .context("The shared Group UDP socket is unavailable")?
+                .port();
+            let accept = tokio::spawn(accept(endpoint.clone(), inbound));
+            all.insert(
+                home.root().to_path_buf(),
+                Running {
+                    endpoint,
+                    accept,
+                    outbound: Default::default(),
+                },
+            );
+            Ok(bound)
+        })
+    }
+
+    fn stop(&self, home: HomeLayout) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let previous = running().lock().await.remove(home.root());
+            if let Some(previous) = previous {
+                close(previous).await;
+            }
+        })
+    }
+
+    fn send(
+        &self,
+        home: HomeLayout,
+        peer_key: [u8; 32],
+        addresses: Vec<SocketAddr>,
+        request: Vec<u8>,
+    ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let (endpoint, outbound) = {
+                let all = running().lock().await;
+                let running = all
+                    .get(home.root())
+                    .ok_or("the shared Group endpoint is stopped")?;
+                (running.endpoint.clone(), running.outbound.clone())
+            };
+            let key = PublicKey::from_bytes(&peer_key).map_err(|error| error.to_string())?;
+            let result = async {
+                let connection = connection(&endpoint, &outbound, key, addresses).await?;
+                let (mut send, mut recv) =
+                    tokio::time::timeout(CONNECT_BUDGET, connection.open_bi()).await??;
+                tokio::time::timeout(REQUEST_BUDGET, async {
+                    write_frame(&mut send, &request).await?;
+                    send.finish()?;
+                    read_frame(&mut recv, MAX_FRAME).await
+                })
+                .await?
+            }
+            .await;
+            if result.is_err() {
+                outbound.lock().await.remove(&key);
+            }
+            result.map_err(|error: anyhow::Error| error.to_string())
+        })
+    }
+}
+
+async fn connection(
+    endpoint: &Endpoint,
+    outbound: &Mutex<HashMap<PublicKey, Outbound>>,
+    key: PublicKey,
+    addresses: Vec<SocketAddr>,
+) -> Result<Connection> {
+    let mut all = outbound.lock().await;
+    all.retain(|_, entry| {
+        entry.last_used.elapsed() < IDLE_CLOSE && entry.connection.close_reason().is_none()
+    });
+    if let Some(entry) = all.get_mut(&key) {
+        entry.last_used = Instant::now();
+        return Ok(entry.connection.clone());
+    }
+    drop(all);
+    ensure!(!addresses.is_empty(), "No address for this member");
+    let mut destination = EndpointAddr::new(key);
+    for address in addresses {
+        destination = destination.with_ip_addr(address);
+    }
+    let connection = tokio::time::timeout(
+        CONNECT_BUDGET,
+        endpoint.connect(destination, SHARED_GROUP_ALPN),
+    )
+    .await
+    .context("The shared Group connection timed out")??;
+    ensure!(
+        connection.remote_id() == key,
+        "The shared Group peer key does not match"
+    );
+    outbound.lock().await.insert(
+        key,
+        Outbound {
+            connection: connection.clone(),
+            last_used: Instant::now(),
+        },
+    );
+    Ok(connection)
+}
+
+async fn close(running: Running) {
+    running.accept.abort();
+    for (_, entry) in running.outbound.lock().await.drain() {
+        entry
+            .connection
+            .close(0u32.into(), b"shared Group endpoint stopped");
+    }
+    running.endpoint.close().await;
+}
+
+async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
+    let permits = Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS));
+    let mut tasks = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+            incoming = endpoint.accept() => {
+                let Some(incoming) = incoming else { break };
+                let Ok(permit) = permits.clone().try_acquire_owned() else {
+                    incoming.refuse();
+                    continue;
+                };
+                let inbound = inbound.clone();
+                tasks.spawn(async move {
+                    let _permit = permit;
+                    let Ok(Ok(connection)) = tokio::time::timeout(CONNECT_BUDGET, incoming).await else {
+                        return;
+                    };
+                    serve(connection, inbound).await;
+                });
+            }
+        }
+    }
+    tasks.abort_all();
+}
+
+async fn serve(connection: Connection, inbound: Arc<dyn SharedGroupInbound>) {
+    connection.set_max_concurrent_bi_streams(STREAMS_PER_PEER.into());
+    let peer_key = *connection.remote_id().as_bytes();
+    let mut streams = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            Some(_) = streams.join_next(), if !streams.is_empty() => {}
+            stream = tokio::time::timeout(IDLE_CLOSE, connection.accept_bi()) => {
+                let Ok(Ok((send, recv))) = stream else { break };
+                let inbound = inbound.clone();
+                streams.spawn(async move {
+                    if let Err(error) = request(peer_key, send, recv, inbound).await {
+                        // Request bodies are never logged.
+                        tracing::debug!(error_class = %error.root_cause(), "shared Group request failed");
+                    }
+                });
+            }
+        }
+    }
+    streams.abort_all();
+    connection.close(0u32.into(), b"shared Group idle");
+}
+
+async fn request(
+    peer_key: [u8; 32],
+    mut send: SendStream,
+    mut recv: RecvStream,
+    inbound: Arc<dyn SharedGroupInbound>,
+) -> Result<()> {
+    let response = tokio::time::timeout(REQUEST_BUDGET, async {
+        let request = read_frame(&mut recv, MAX_FRAME).await?;
+        inbound
+            .handle(peer_key, request)
+            .await
+            .map_err(anyhow::Error::msg)
+    })
+    .await
+    .context("The shared Group request timed out")??;
+    tokio::time::timeout(REQUEST_BUDGET, async {
+        write_frame(&mut send, &response).await?;
+        send.finish()?;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("The shared Group response timed out")??;
+    Ok(())
+}

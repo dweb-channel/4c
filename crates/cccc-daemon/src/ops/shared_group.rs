@@ -1,0 +1,241 @@
+//! Shared Group administration (CCCC_SHARED_GROUP_V1 §17). User-only operations:
+//! agents can use a shared Group but never create keys or admit members.
+use super::operation::{Operation, Policy};
+use crate::dispatch::{OpError, OpResult, object, required_arg};
+use crate::shared_group_net;
+use cccc_contracts::DaemonRequest;
+use cccc_core::shared_group::join_key::JoinKey;
+use cccc_core::shared_group::{Roster, SharedGroupStore};
+use cccc_core::{GroupStore, HomeLayout, instance_identity::InstanceIdentity};
+use serde_json::{Value, json};
+
+pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
+    Some(match request.op.as_str() {
+        "shared_group_status" | "shared_group_key_list" => Operation::new(Policy::Read, read),
+        "shared_group_share" | "shared_group_key_create" | "shared_group_key_revoke" => {
+            Operation::new(Policy::Write, write)
+        }
+        "shared_group_join" | "shared_group_join_cancel" => {
+            Operation::new(Policy::GlobalWrite, join)
+        }
+        _ => return None,
+    })
+}
+
+fn user(request: &DaemonRequest) -> Result<(), OpError> {
+    if request
+        .args
+        .get("by")
+        .and_then(Value::as_str)
+        .unwrap_or("user")
+        != "user"
+    {
+        return Err(OpError::new(
+            "permission_denied",
+            "Only the local administrator can manage shared Groups",
+        ));
+    }
+    Ok(())
+}
+
+fn person_name(request: &DaemonRequest) -> String {
+    request
+        .args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(super::membership::initial_instance_name)
+        .unwrap_or_else(|| "Member".into())
+}
+
+fn denied(error: std::io::Error) -> OpError {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        OpError::new("permission_denied", error.to_string())
+    } else {
+        OpError::io(error)
+    }
+}
+
+fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
+    let store = SharedGroupStore::new(home, group_id).map_err(OpError::invalid)?;
+    if !store.is_shared() {
+        return Ok(json!({"group_id": group_id, "shared": false}));
+    }
+    let roster = store.roster().map_err(OpError::io)?;
+    let state = store.state().map_err(OpError::io)?;
+    let own = InstanceIdentity::load(home)
+        .ok()
+        .and_then(|identity| roster.member_by_key(&identity.public_key_b64).cloned());
+    let members: Vec<Value> = roster
+        .members
+        .iter()
+        .map(|member| {
+            json!({
+                "handle": member.handle,
+                "name": member.name,
+                "owner": member.key == roster.owner_key,
+                "removed": member.removed.is_some(),
+                "seq": state.head(&member.handle).seq,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "group_id": group_id,
+        "shared": true,
+        "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
+        "handle": own.as_ref().map(|own| own.handle.clone()),
+        "read_only": own.as_ref().is_none_or(|own| own.removed.is_some()) || roster.dissolved,
+        "dissolved": roster.dissolved,
+        "epoch": roster.epoch,
+        "members": members,
+    }))
+}
+
+fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    if request.op == "shared_group_key_list" {
+        let group_id = required_arg(request, "group_id")?;
+        let store = SharedGroupStore::new(home, &group_id).map_err(OpError::invalid)?;
+        let keys: Vec<Value> = store
+            .keys()
+            .map_err(OpError::io)?
+            .into_iter()
+            .map(|key| {
+                json!({
+                    "key_id": key.key_id,
+                    "expires_at": key.expires_at,
+                    "max_uses": key.max_uses,
+                    "uses": key.used_by.len(),
+                    "revoked": key.revoked,
+                    "created_at": key.created_at,
+                })
+            })
+            .collect();
+        return object(json!({"keys": keys}));
+    }
+    let groups = match request.args.get("group_id").and_then(Value::as_str) {
+        Some(group_id) if !group_id.is_empty() => vec![summary(home, group_id)?],
+        _ => SharedGroupStore::list(home)
+            .map_err(OpError::io)?
+            .iter()
+            .map(|group_id| summary(home, group_id))
+            .collect::<Result<_, _>>()?,
+    };
+    let joining: Vec<Value> = shared_group_net::joining(home)
+        .into_iter()
+        .map(|pending| {
+            json!({
+                "group_id": pending.key.group_id,
+                "error": pending.error,
+                "refused": pending.refused,
+            })
+        })
+        .collect();
+    object(json!({
+        "groups": groups,
+        "joining": joining,
+        "addresses": shared_group_net::local_addresses(home),
+    }))
+}
+
+fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    let group_id = required_arg(request, "group_id")?;
+    let groups = GroupStore::new(home.clone()).map_err(OpError::io)?;
+    let group = groups.load(&group_id).map_err(OpError::not_found)?;
+    let store = SharedGroupStore::new(home, &group_id).map_err(OpError::invalid)?;
+    match request.op.as_str() {
+        "shared_group_share" => {
+            if store.is_shared() {
+                return object(summary(home, &group_id)?);
+            }
+            let identity = InstanceIdentity::load_or_create(home).map_err(OpError::io)?;
+            let mut roster = Roster::create(
+                &group.group_id,
+                &identity.public_key_b64,
+                &person_name(request),
+                "",
+            );
+            roster.sign(&identity).map_err(OpError::io)?;
+            store.save_roster(&roster).map_err(OpError::io)?;
+            shared_group_net::wake(home);
+            object(summary(home, &group_id)?)
+        }
+        "shared_group_key_create" => {
+            let expires_at = match request
+                .args
+                .get("expires_in_seconds")
+                .and_then(Value::as_i64)
+            {
+                None | Some(0) => None,
+                Some(seconds) if seconds > 0 => {
+                    Some(chrono::Utc::now() + chrono::Duration::seconds(seconds))
+                }
+                Some(_) => return Err(OpError::invalid("expires_in_seconds must be positive")),
+            };
+            let max_uses = match request.args.get("max_uses") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .and_then(|uses| u32::try_from(uses).ok())
+                        .filter(|uses| *uses > 0)
+                        .ok_or_else(|| OpError::invalid("max_uses must be a positive integer"))?,
+                ),
+            };
+            if shared_group_net::local_addresses(home).is_empty() {
+                return Err(OpError::new(
+                    "unavailable",
+                    "The shared Group endpoint is still starting. Try again in a few seconds.",
+                ));
+            }
+            let key = shared_group_net::create_key(home, &group_id, expires_at, max_uses)
+                .map_err(denied)?;
+            object(json!({"key": key.encode(), "key_id": key.key_id}))
+        }
+        _ => {
+            let key_id = required_arg(request, "key_id")?;
+            store
+                .locked(|| {
+                    let mut keys = store.keys()?;
+                    let Some(record) = keys.iter_mut().find(|record| record.key_id == key_id)
+                    else {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "no such key",
+                        ));
+                    };
+                    record.revoked = true;
+                    store.save_keys(&keys)
+                })
+                .map_err(OpError::not_found)?;
+            object(json!({"revoked": true}))
+        }
+    }
+}
+
+fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    if request.op == "shared_group_join_cancel" {
+        let group_id = required_arg(request, "group_id")?;
+        shared_group_net::cancel_join(home, &group_id).map_err(OpError::io)?;
+        return object(json!({"cancelled": true}));
+    }
+    let key = JoinKey::decode(&required_arg(request, "key")?).map_err(OpError::invalid)?;
+    if key.expired(chrono::Utc::now()) {
+        return Err(OpError::invalid(
+            "This key has expired. Ask the owner for a new one.",
+        ));
+    }
+    let group_id = key.group_id.clone();
+    shared_group_net::begin_join(home, key, &person_name(request)).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            OpError::new("already_exists", error.to_string())
+        } else {
+            OpError::io(error)
+        }
+    })?;
+    object(json!({"group_id": group_id, "joining": true}))
+}

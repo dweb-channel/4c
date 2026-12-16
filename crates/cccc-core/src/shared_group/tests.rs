@@ -116,7 +116,7 @@ fn admitting_is_idempotent_handles_are_never_reused_and_size_is_capped() {
     roster.remove("bob", 0).expect("remove");
     assert_eq!(roster.admit("k2", "Bob").expect("admit").0, "bob2");
     assert_eq!(roster.admit("k1", "Bob"), Err(RosterError::Rewritten));
-    for index in 0..14 {
+    for index in 0..MAX_MEMBER_INSTANCES - 2 {
         roster.admit(&format!("x{index}"), "Peer").expect("admit");
     }
     assert_eq!(roster.active().count(), MAX_MEMBER_INSTANCES);

@@ -24,6 +24,7 @@ mod relay_probe;
 mod relay_proxy;
 mod relay_proxy_system;
 mod relay_runtime;
+mod shared_group;
 
 pub use capabilities::verify as verify_daemon;
 pub use client::{connect, stop_signal};
@@ -33,6 +34,7 @@ pub use host::Host;
 pub use hub::{create_invitation, restore, revoke, set_relay, stop, stop_explicitly};
 pub use network::{decode as decode_ticket, encode as encode_ticket};
 pub use relay_http::routes as relay_routes;
+pub use shared_group::SharedGroupEndpoint;
 
 #[cfg(test)]
 mod relay_tests;
