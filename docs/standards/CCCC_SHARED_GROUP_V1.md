@@ -313,7 +313,9 @@ the same result on every replica regardless of append order:
 
 HLC rules: on append, `hlc = max(local wall clock, highest hlc seen) + tick`.
 An event whose `hlc` is more than 5 minutes ahead of the receiver's clock is
-held until the clock catches up or a later event confirms it. One fast clock
+held until the clock catches up or a later event confirms it. Every round,
+each replica imports the held events that have come due, through the ordinary
+checks, so they are released even while their sender is offline. One fast clock
 therefore cannot win every conflict.
 
 ## 11. Delivery to agents

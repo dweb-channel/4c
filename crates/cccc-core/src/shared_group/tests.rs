@@ -582,6 +582,44 @@ mod replication {
     }
 
     #[test]
+    fn held_events_come_due_without_any_member_online() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        send(&alice, "user", &["@all"], "one");
+        send(&alice, "user", &["@all"], "two");
+        let wire = export(&alice.home, "g_shared", "alice", 1, 10).expect("export");
+        let pending = bob.home.root().join("state/shared_groups/g_shared/pending");
+        std::fs::create_dir_all(&pending).expect("pending");
+        // Held earlier for the clock, which has since caught up; alice is gone.
+        for (index, event) in wire.iter().enumerate() {
+            std::fs::write(
+                pending.join(format!("alice-{:020}.json", index + 1)),
+                serde_json::to_vec(event).expect("json"),
+            )
+            .expect("hold");
+        }
+        let mut appended = Vec::new();
+        let count = crate::shared_group::import::release_due(&bob.home, "g_shared", &mut |event| {
+            appended.push(event.data["text"].clone());
+        })
+        .expect("release");
+        assert_eq!(count, 2);
+        assert_eq!(appended, vec![json!("one"), json!("two")]);
+        assert_eq!(std::fs::read_dir(&pending).expect("dir").count(), 0);
+
+        // A held copy of an event already in the ledger only frees its slot.
+        std::fs::write(
+            pending.join(format!("alice-{:020}.json", 3)),
+            serde_json::to_vec(&wire[0]).expect("json"),
+        )
+        .expect("stale");
+        let count = crate::shared_group::import::release_due(&bob.home, "g_shared", &mut |_| {})
+            .expect("release");
+        assert_eq!(count, 0);
+        assert_eq!(std::fs::read_dir(&pending).expect("dir").count(), 0);
+    }
+
+    #[test]
     fn a_removed_or_dissolved_replica_cannot_write() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);

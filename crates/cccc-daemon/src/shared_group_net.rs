@@ -1135,6 +1135,27 @@ pub async fn round(home: &HomeLayout) {
                 tracing::debug!(%error, "could not publish shared Group agents");
             }
         }
+        {
+            // Events held for the clock come due with time alone (§10), even
+            // while the member that sent them is offline.
+            let (home, group_id) = (home.clone(), group_id.clone());
+            let released = blocking(move || {
+                let joined_ms = SharedGroupStore::new(&home, &group_id)?.state()?.joined_ms;
+                let mut fresh = Vec::new();
+                let count =
+                    cccc_core::shared_group::import::release_due(&home, &group_id, &mut |local| {
+                        if authored_after(local, joined_ms) {
+                            fresh.push(local.clone());
+                        }
+                    })?;
+                deliver(&home, &group_id, &fresh);
+                Ok(count)
+            })
+            .await;
+            if let Err(error) = released {
+                tracing::debug!(%error, "could not release held shared Group events");
+            }
+        }
         if store.is_leaving() {
             ask_to_leave(home, &store, &roster, &peers).await;
             continue;

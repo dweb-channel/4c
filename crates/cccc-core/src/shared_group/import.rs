@@ -44,6 +44,41 @@ fn waiting_path(home: &HomeLayout, group_id: &str, author: &str, seq: u64) -> Pa
     waiting_dir(home, group_id).join(format!("{author}-{seq:020}.json"))
 }
 
+/// Import the events held here that are now due (§10): for each author, the
+/// one waiting at its next `seq`, which time may have released while no member
+/// was online to send it again. Each goes through the ordinary import, so the
+/// roster, chain and clock are checked again; a rejected one is dropped. Calls
+/// `appended` as `import_with` does, and returns how many were imported.
+pub fn release_due(
+    home: &HomeLayout,
+    group_id: &str,
+    appended: &mut dyn FnMut(&Event),
+) -> io::Result<usize> {
+    let store = SharedGroupStore::new(home, group_id)?;
+    let authors: Vec<String> = store
+        .roster()?
+        .members
+        .iter()
+        .map(|member| member.handle.clone())
+        .collect();
+    let mut imported = 0;
+    for author in authors {
+        let next = store.state()?.head(&author).seq + 1;
+        let path = waiting_path(home, group_id, &author, next);
+        let Ok(event) = read_json::<Event>(&path) else {
+            continue;
+        };
+        match import_with(home, group_id, &event, appended)? {
+            ImportOutcome::Appended { released } => imported += 1 + released,
+            ImportOutcome::Waiting => {}
+            ImportOutcome::AlreadyHeld | ImportOutcome::Rejected(_) => {
+                std::fs::remove_file(&path)?;
+            }
+        }
+    }
+    Ok(imported)
+}
+
 /// Whether this replica already holds `author`'s event `seq`, waiting for an
 /// earlier one or for the local clock (§10). Fetching it again changes nothing.
 #[must_use]
