@@ -66,14 +66,14 @@ fn prompt(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 
 fn list(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
-    authorize(&group, request, ActorAction::List, "")?;
+    authorize(home, &group, request, ActorAction::List, "")?;
     object(json!({"actors": super::actor_listing::list(home, &group, request)?}))
 }
 
 fn add(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
     let group = store(home)?.load(&group_id).map_err(OpError::not_found)?;
-    authorize(&group, request, ActorAction::Add, "")?;
+    authorize(home, &group, request, ActorAction::Add, "")?;
     let mut actor = actor_from_args(request)?;
     actor.runtime.require_active()?;
     let private_env = private_env_arg(request)?;
@@ -173,7 +173,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
     let actor_id = required_arg(request, "actor_id")?;
     let group = store(home)?.load(&group_id).map_err(OpError::not_found)?;
-    authorize(&group, request, ActorAction::Update, &actor_id)?;
+    authorize(home, &group, request, ActorAction::Update, &actor_id)?;
     super::actor_switch::refuse_pending(home, &group_id, &actor_id)?;
     let profile_id = string_arg(request, "profile_id").unwrap_or_default();
     let profile_action = string_arg(request, "profile_action").unwrap_or_default();
@@ -201,6 +201,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                         "group_id"
                             | "actor_id"
                             | "by"
+                            | "by_group_id"
                             | "caller_id"
                             | "is_admin"
                             | "allowed_groups"
@@ -217,6 +218,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         "group_id",
         "actor_id",
         "by",
+        "by_group_id",
         "caller_id",
         "is_admin",
         "allowed_groups",
@@ -673,7 +675,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
     let actor_id = required_arg(request, "actor_id")?;
     let group = store(home)?.load(&group_id).map_err(OpError::not_found)?;
-    authorize(&group, request, ActorAction::Remove, &actor_id)?;
+    authorize(home, &group, request, ActorAction::Remove, &actor_id)?;
     // Its switch audit must not be lost with the member, and its Retry,
     // not a removal that may still fail, completes and resumes it.
     super::actor_switch::refuse_pending(home, &group_id, &actor_id)?;
@@ -955,7 +957,7 @@ pub(super) fn lifecycle_leading(
         "actor.stop" => ActorAction::Stop,
         _ => ActorAction::Restart,
     };
-    authorize(&group, request, action, &actor_id)?;
+    authorize(home, &group, request, action, &actor_id)?;
     if kind != "actor.stop" {
         // Stopping stays available; a start waits for the switch's retry.
         super::actor_switch::refuse_pending(home, &group_id, &actor_id)?;
@@ -1462,18 +1464,38 @@ fn load(home: &HomeLayout, request: &DaemonRequest) -> Result<GroupDoc, OpError>
 }
 
 fn authorize(
+    home: &HomeLayout,
     group: &GroupDoc,
     request: &DaemonRequest,
     action: ActorAction,
     target: &str,
 ) -> Result<(), OpError> {
-    permissions::require_actor(
-        group,
-        &string_arg(request, "by").unwrap_or_else(|| "user".into()),
-        action,
-        target,
-    )
-    .map_err(OpError::invalid)
+    let by = string_arg(request, "by").unwrap_or_else(|| "user".into());
+    let caller_group = resolve_caller_group(home, group, request, &by)?;
+    permissions::require_actor_in(group, caller_group.as_ref(), &by, action, target)
+        .map_err(OpError::invalid)
+}
+
+fn resolve_caller_group(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    request: &DaemonRequest,
+    by: &str,
+) -> Result<Option<GroupDoc>, OpError> {
+    let who = by.trim();
+    if who.is_empty() || who == "user" || who == "system" {
+        return Ok(None);
+    }
+    let Some(by_group_id) = string_arg(request, "by_group_id")
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && value.as_str() != group.group_id.as_str())
+    else {
+        return Ok(None);
+    };
+    let caller = store(home)?
+        .load(&by_group_id)
+        .map_err(|_| OpError::invalid(format!("unknown caller group: {by_group_id}")))?;
+    Ok(Some(caller))
 }
 
 fn append_event(
@@ -1486,6 +1508,15 @@ fn append_event(
     let mut event = Event::new(kind, group_id);
     event.by = string_arg(request, "by").unwrap_or_else(|| "user".into());
     event.data = data.as_object().cloned().unwrap_or_default();
+    if !matches!(event.by.trim(), "" | "user" | "system")
+        && let Some(by_group_id) = string_arg(request, "by_group_id")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty() && value != group_id)
+    {
+        event
+            .data
+            .insert("by_group_id".into(), Value::String(by_group_id));
+    }
     ledger::append(
         &store(home)?.ledger_path(group_id).map_err(OpError::io)?,
         &event,

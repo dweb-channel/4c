@@ -125,7 +125,7 @@ async fn call_scoped(
     // that member in the same field, so keep the target the caller gave for the projection,
     // before the runtime environment fills an omitted one.
     let agent_state_target = agent_state_read_target(name, &arguments);
-    add_runtime_context(home, &mut arguments);
+    add_runtime_context(home, name, &mut arguments);
     arguments.remove("_cccc_web_binding");
     arguments.remove("_cccc_native_binding");
     apply_mcp_identity(
@@ -350,7 +350,8 @@ fn authorize_tool(
         .and_then(Value::as_str)
         .unwrap_or("user");
     let group_id = arguments
-        .get("group_id")
+        .get("by_group_id")
+        .or_else(|| arguments.get("group_id"))
         .and_then(Value::as_str)
         .unwrap_or("");
     let group = if actor_id == "user" || group_id.is_empty() {
@@ -997,9 +998,12 @@ pub(crate) async fn daemon(
     ))
 }
 
-fn add_runtime_context(home: &HomeLayout, args: &mut Map<String, Value>) {
+fn add_runtime_context(home: &HomeLayout, name: &str, args: &mut Map<String, Value>) {
+    let configured_group = cccc_core::home::context_var("CCCC_GROUP_ID")
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
     if !args.contains_key("group_id") {
-        let group = runtime_group_id(home, cccc_core::home::context_var("CCCC_GROUP_ID"));
+        let group = runtime_group_id(home, configured_group.clone());
         if let Some(group) = group {
             args.insert("group_id".into(), Value::String(group));
         }
@@ -1007,6 +1011,27 @@ fn add_runtime_context(home: &HomeLayout, args: &mut Map<String, Value>) {
     let actor =
         cccc_core::home::context_var("CCCC_ACTOR_ID").filter(|value| !value.trim().is_empty());
     apply_actor_context(args, actor.as_deref());
+    apply_caller_group(name, args, actor.as_deref(), configured_group.as_deref());
+}
+
+fn apply_caller_group(
+    name: &str,
+    args: &mut Map<String, Value>,
+    actor: Option<&str>,
+    caller_group: Option<&str>,
+) {
+    if !matches!(name, "cccc_actor" | "cccc_group") {
+        return;
+    }
+    if actor
+        .map(str::trim)
+        .is_some_and(|who| !who.is_empty() && who != "user" && who != "system")
+        && let Some(group) = caller_group
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+    {
+        args.insert("by_group_id".into(), Value::String(group.to_owned()));
+    }
 }
 
 fn runtime_group_id(home: &HomeLayout, configured: Option<String>) -> Option<String> {
@@ -1043,9 +1068,10 @@ fn agent_state_read_target(name: &str, args: &Map<String, Value>) -> Option<Valu
 }
 
 fn remove_untrusted_authority(args: &mut Map<String, Value>) {
-    // These fields belong to authenticated human-facing ports. MCP arguments are
-    // model-controlled; Actor authority is supplied separately through `by`.
-    for key in ["caller_id", "is_admin", "allowed_groups"] {
+    // These fields belong to authenticated human-facing ports or the host runtime.
+    // MCP arguments are model-controlled; Actor authority is supplied separately through `by`
+    // and `by_group_id`.
+    for key in ["caller_id", "is_admin", "allowed_groups", "by_group_id"] {
         args.remove(key);
     }
 }
@@ -1125,6 +1151,7 @@ fn apply_request_context(name: &str, args: &mut Map<String, Value>, context: Req
         );
     }
     args.insert("by".into(), Value::String(context.actor_id.to_owned()));
+    args.remove("by_group_id");
 }
 
 pub(crate) fn tool_result(payload: Value) -> Value {

@@ -1043,6 +1043,7 @@ fn model_arguments_cannot_supply_human_profile_authority() {
         "caller_id":"profile-owner",
         "is_admin":true,
         "allowed_groups":["g_other"],
+        "by_group_id":"g_forged",
         "view":"all"
     })
     .as_object()
@@ -1054,7 +1055,52 @@ fn model_arguments_cannot_supply_human_profile_authority() {
     assert!(!args.contains_key("caller_id"));
     assert!(!args.contains_key("is_admin"));
     assert!(!args.contains_key("allowed_groups"));
+    assert!(!args.contains_key("by_group_id"));
     assert_eq!(args["view"], "all");
+}
+
+#[test]
+fn caller_group_is_bound_only_for_actor_sessions_and_preserves_target_group() {
+    let mut actor_args = json!({
+        "action":"stop",
+        "group_id":"g_target",
+        "actor_id":"target-worker"
+    })
+    .as_object()
+    .expect("args")
+    .clone();
+    apply_actor_context(&mut actor_args, Some("lead-a"));
+    super::apply_caller_group(
+        "cccc_actor",
+        &mut actor_args,
+        Some("lead-a"),
+        Some("g_source"),
+    );
+    assert_eq!(actor_args["group_id"], "g_target");
+    assert_eq!(actor_args["actor_id"], "target-worker");
+    assert_eq!(actor_args["by"], "lead-a");
+    assert_eq!(actor_args["by_group_id"], "g_source");
+
+    let mut notify_args = json!({"group_id":"g_target","title":"hi","message":"ok"})
+        .as_object()
+        .expect("args")
+        .clone();
+    apply_actor_context(&mut notify_args, Some("lead-a"));
+    super::apply_caller_group(
+        "cccc_notify",
+        &mut notify_args,
+        Some("lead-a"),
+        Some("g_source"),
+    );
+    assert!(!notify_args.contains_key("by_group_id"));
+
+    let mut user_args = json!({"group_id":"g_target"})
+        .as_object()
+        .expect("args")
+        .clone();
+    apply_actor_context(&mut user_args, Some("user"));
+    super::apply_caller_group("cccc_group", &mut user_args, Some("user"), Some("g_source"));
+    assert!(!user_args.contains_key("by_group_id"));
 }
 
 #[test]
