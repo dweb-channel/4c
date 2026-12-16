@@ -18,6 +18,8 @@ mod capability_state;
 mod capability_url_privacy;
 #[path = "suite/chet_obligations.rs"]
 mod chet_obligations;
+#[path = "suite/cross_group_actor_control.rs"]
+mod cross_group_actor_control;
 #[path = "suite/cross_group_attachments.rs"]
 mod cross_group_attachments;
 #[path = "suite/cross_group_foreman_default.rs"]

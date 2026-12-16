@@ -596,7 +596,7 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 
 fn set_state(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
-    authorize(&group, request)?;
+    authorize_lifecycle(home, &group, request)?;
     let raw = required_arg(request, "state")?;
     let state: GroupState = serde_json::from_value(Value::String(raw)).map_err(OpError::invalid)?;
     if state == GroupState::Stopped {
@@ -737,7 +737,7 @@ fn set_foreman(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 
 fn running(home: &HomeLayout, request: &DaemonRequest, value: bool) -> OpResult {
     let group = load(home, request)?;
-    authorize(&group, request)?;
+    authorize_lifecycle(home, &group, request)?;
     if value && !group.running {
         cccc_core::automation::reset_rule_timers_on_resume(home, &group.group_id)
             .map_err(OpError::io)?;
@@ -825,6 +825,30 @@ fn authorize(group: &GroupDoc, request: &DaemonRequest) -> Result<(), OpError> {
     .map_err(OpError::invalid)
 }
 
+fn authorize_lifecycle(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    request: &DaemonRequest,
+) -> Result<(), OpError> {
+    let by = string_arg(request, "by").unwrap_or_else(|| "user".into());
+    let who = by.trim();
+    let caller_group = if who.is_empty() || who == "user" || who == "system" {
+        None
+    } else if let Some(by_group_id) = string_arg(request, "by_group_id")
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && value.as_str() != group.group_id.as_str())
+    {
+        Some(
+            store(home)?
+                .load(&by_group_id)
+                .map_err(|_| OpError::invalid(format!("unknown caller group: {by_group_id}")))?,
+        )
+    } else {
+        None
+    };
+    permissions::require_group_in(group, caller_group.as_ref(), &by).map_err(OpError::invalid)
+}
+
 pub(super) fn append_group_event(
     home: &HomeLayout,
     group: &GroupDoc,
@@ -835,6 +859,15 @@ pub(super) fn append_group_event(
     let mut event = Event::new(kind, &group.group_id);
     event.by = string_arg(request, "by").unwrap_or_else(|| "user".into());
     event.data = data.as_object().cloned().unwrap_or_default();
+    if !matches!(event.by.trim(), "" | "user" | "system")
+        && let Some(by_group_id) = string_arg(request, "by_group_id")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty() && value.as_str() != group.group_id.as_str())
+    {
+        event
+            .data
+            .insert("by_group_id".into(), Value::String(by_group_id));
+    }
     ledger::append(
         &store(home)?
             .ledger_path(&group.group_id)
