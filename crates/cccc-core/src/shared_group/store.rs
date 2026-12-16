@@ -128,6 +128,29 @@ impl KeyRecord {
     }
 }
 
+/// Whether an author's event is revoked (§15): the owner removed that author
+/// before holding it, so no replica shows, delivers or serves it.
+#[must_use]
+pub fn revoked(roster: &Roster, author: &str, seq: u64) -> bool {
+    roster
+        .member(author)
+        .and_then(|member| member.removed.as_ref())
+        .is_some_and(|removed| seq > removed.final_seq)
+}
+
+/// Each removed member's `final_seq`, by handle, as the Web reads it.
+fn revoked_after(roster: &Roster) -> serde_json::Value {
+    roster
+        .members
+        .iter()
+        .filter_map(|member| {
+            let removed = member.removed.as_ref()?;
+            Some((member.handle.clone(), serde_json::json!(removed.final_seq)))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 #[derive(Clone, Debug)]
 pub struct SharedGroupStore {
     dir: PathBuf,
@@ -206,8 +229,35 @@ impl SharedGroupStore {
         }
         std::fs::create_dir_all(&self.dir)?;
         write_secret_json(&self.dir.join("roster.json"), next)?;
+        self.drop_revoked_waiting(next);
         self.publish_people(next);
         Ok(())
+    }
+
+    /// Events of a removed author past its `final_seq` that wait for an earlier
+    /// one would only be rejected once released, so they go now (§15).
+    fn drop_revoked_waiting(&self, roster: &Roster) {
+        let Ok(entries) = std::fs::read_dir(self.dir.join("pending")) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name();
+            let Some((author, seq)) = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".json"))
+                .and_then(|name| name.rsplit_once('-'))
+            else {
+                continue;
+            };
+            let Ok(seq) = seq.parse::<u64>() else {
+                continue;
+            };
+            if revoked(roster, author, seq)
+                && let Err(error) = std::fs::remove_file(entry.path())
+            {
+                tracing::debug!(%error, "could not drop a revoked waiting event");
+            }
+        }
     }
 
     /// Mirror the roster into the Group document, where recipient resolution and
@@ -269,6 +319,7 @@ impl SharedGroupStore {
             "leaving": self.is_leaving(),
             "people": people,
             "agents": agents,
+            "revoked": revoked_after(roster),
         });
         let Ok(groups) = crate::GroupStore::new(home) else {
             return;

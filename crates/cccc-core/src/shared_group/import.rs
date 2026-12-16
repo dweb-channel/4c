@@ -175,11 +175,15 @@ pub fn export(
 ) -> io::Result<Vec<Event>> {
     let store = SharedGroupStore::new(home, group_id)?;
     let own = own_handle(home, &store)?;
+    let roster = store.roster()?;
     let mut events: Vec<(u64, Event)> = crate::ledger::read_all(&ledger(home, group_id))?
         .into_iter()
         .filter_map(|event| {
             let meta = SgMeta::of(&event)?;
-            (meta.author == author && meta.seq >= from_seq).then_some((meta.seq, event))
+            (meta.author == author
+                && meta.seq >= from_seq
+                && !super::store::revoked(&roster, author, meta.seq))
+            .then_some((meta.seq, event))
         })
         .collect();
     events.sort_by_key(|(seq, _)| *seq);

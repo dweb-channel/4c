@@ -118,6 +118,15 @@ fn shared_marker(group: &GroupDoc) -> Option<Value> {
         "owner": owner,
         "read_only": shared["read_only"].as_bool().unwrap_or(false),
     });
+    if let Some(handle) = shared["handle"].as_str() {
+        marker["handle"] = json!(handle);
+    }
+    if shared["revoked"]
+        .as_object()
+        .is_some_and(|revoked| !revoked.is_empty())
+    {
+        marker["revoked"] = shared["revoked"].clone();
+    }
     if let Some(name) = owner_name {
         marker["owner_name"] = json!(name);
     }
@@ -143,7 +152,7 @@ mod tests {
         );
         assert_eq!(
             summary(&home, meta, &doc)["shared"],
-            json!({"owner": false, "read_only": false, "owner_name": "Alice"})
+            json!({"owner": false, "read_only": false, "owner_name": "Alice", "handle": "bob"})
         );
     }
 

@@ -623,6 +623,8 @@
     "leave": "Leave this Group",
     "leaveConfirm": "Leave this shared Group? You stop writing at once and your agents stop receiving. The history stays on this computer.",
     "dissolve": "Dissolve this Group",
-    "dissolveConfirm": "Dissolve this shared Group? Every member's copy becomes read-only history. This cannot be undone."
+    "dissolveConfirm": "Dissolve this shared Group? Every member's copy becomes read-only history. This cannot be undone.",
+    "revokedMessage": "Revoked: the sender was removed before the owner received this, so other members don't see it.",
+    "notDelivered": "Not delivered: you were removed before the owner received this."
   }
 }

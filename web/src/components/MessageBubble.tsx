@@ -63,6 +63,7 @@ import { effectiveReplyTemplates } from "../features/quickReplies/effective";
 import { PinIcon } from "./Icons";
 import { messageBlobAttachments } from "./messageBubble/attachmentPreviewItems";
 import { useGroupStore, useUIStore } from "../stores";
+import { SharedRevokedMark } from "../features/sharedGroups/SharedRevokedMark";
 import {
   CHET_NAME,
   CHET_PRINCIPAL,
@@ -822,18 +823,21 @@ export const MessageBubble = memo(
     );
 
     const messageFooter = (
-      <MessageFooter
-        readOnly={readOnly}
-        obligationSummary={obligationSummary}
-        visibleReadStatusEntries={visibleReadStatusEntries}
-        webModelDeliveryStatus={webModelDeliveryStatus}
-        readPreviewEntries={readPreviewEntries}
-        readPreviewOverflow={readPreviewOverflow}
-        displayNameMap={displayNameMap}
-        isDark={isDark}
-        onShowRecipients={onShowRecipients}
-        event={ev}
-      />
+      <>
+        <SharedRevokedMark groupId={groupId} event={ev} />
+        <MessageFooter
+          readOnly={readOnly}
+          obligationSummary={obligationSummary}
+          visibleReadStatusEntries={visibleReadStatusEntries}
+          webModelDeliveryStatus={webModelDeliveryStatus}
+          readPreviewEntries={readPreviewEntries}
+          readPreviewOverflow={readPreviewOverflow}
+          displayNameMap={displayNameMap}
+          isDark={isDark}
+          onShowRecipients={onShowRecipients}
+          event={ev}
+        />
+      </>
     );
 
     // Without a reply count or read receipts in the footer, the action menu opens the recipient

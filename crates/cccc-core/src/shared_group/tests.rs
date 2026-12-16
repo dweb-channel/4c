@@ -586,6 +586,51 @@ mod replication {
     }
 
     #[test]
+    fn events_past_a_removed_authors_final_seq_are_revoked_everywhere() {
+        let (alice, bob, carol) = (instance(), instance(), instance());
+        share(&alice, &[&bob, &carol]);
+        for text in ["one", "two", "three", "four"] {
+            send(&bob, "user", &["@all"], text);
+        }
+        let wire = export(&bob.home, "g_shared", "bob", 1, 10).expect("export");
+        // Carol holds bob's first two events; the fourth waits for the third.
+        for event in &wire[..2] {
+            import(&carol.home, "g_shared", event).expect("import");
+        }
+        assert_eq!(
+            import(&carol.home, "g_shared", &wire[3]).expect("import"),
+            ImportOutcome::Waiting
+        );
+        // The owner held only "one" when it removed bob.
+        let store = SharedGroupStore::new(&carol.home, "g_shared").expect("store");
+        let mut roster = store.roster().expect("roster");
+        roster.remove("bob", 1).expect("remove");
+        roster.sign(&alice.identity).expect("sign");
+        store.save_roster(&roster).expect("save");
+
+        assert!(super::super::store::revoked(&roster, "bob", 2));
+        assert!(!super::super::store::revoked(&roster, "bob", 1));
+        let served = export(&carol.home, "g_shared", "bob", 1, 10).expect("export");
+        assert_eq!(
+            served.len(),
+            1,
+            "carol no longer forwards the revoked event"
+        );
+        let waiting = std::fs::read_dir(
+            carol
+                .home
+                .root()
+                .join("state/shared_groups/g_shared/pending"),
+        )
+        .map_or(0, Iterator::count);
+        assert_eq!(waiting, 0, "waiting revoked events are dropped");
+        assert!(matches!(
+            import(&carol.home, "g_shared", &wire[2]).expect("import"),
+            ImportOutcome::Rejected(_)
+        ));
+    }
+
+    #[test]
     fn a_seal_whose_ledger_write_landed_before_a_crash_is_recovered() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);

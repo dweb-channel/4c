@@ -342,11 +342,25 @@ and fails explicitly when an agent reads it.
   history.
 - **Dissolve** (owner only). The roster is marked `dissolved`. Every replica
   becomes read-only, and members may then delete their copy locally.
+- **Revocation.** `final_seq` is the owner's decision and holds on every
+  replica, even one that already holds later events from that author. Such an
+  event is *revoked*: replicas no longer serve it to others, drop it while it
+  waits for an earlier `seq`, and reject it on import. The Web marks it as
+  revoked, or as not delivered on the removed member's own replica. Revocation
+  is derived from the roster alone, so the ledger is not rewritten and every
+  replica reaches the same visible set. An event already delivered to a local
+  agent before the removal arrived is not recalled. The agent keeps what it
+  received, and revocation only stops further delivery, display as an
+  ordinary message, and forwarding. v1 does not sync with members before a
+  removal, so the owner should remove a member while it is in sync with the
+  others to keep revocations rare.
 - A removed member, or any member of a dissolved Group, that sends `sync`
   gets the current roster with an empty version vector and no addresses. That
   is how an instance that was offline learns it is read-only. It stops syncing
   once it has that roster.
 - Deleting the Group on an instance also deletes that instance's shared state.
+- A write refused because the replica is read-only, or because other replicas
+  would reject it (§6 self-check), fails with `permission_denied`.
 - The owner instance cannot leave. Ownership transfer is out of scope for v1.
 
 ## 16. Storage

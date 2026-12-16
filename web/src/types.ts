@@ -24,7 +24,15 @@ export type GroupMeta = {
   state?: "active" | "idle" | "paused" | "stopped";
   runtime_status?: GroupRuntimeStatus;
   /** Present for a Group shared with other people's CCCC (CCCC_SHARED_GROUP_V1). */
-  shared?: { owner: boolean; read_only: boolean; owner_name?: string };
+  shared?: {
+    owner: boolean;
+    read_only: boolean;
+    owner_name?: string;
+    /** This replica's own handle. */
+    handle?: string;
+    /** Each removed member's last accepted seq; later events are revoked (§15). */
+    revoked?: Record<string, number>;
+  };
 };
 
 export type WorkspaceGitStatus =

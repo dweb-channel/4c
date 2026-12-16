@@ -1660,7 +1660,15 @@ fn append_in_scope(
         &store(home)?.ledger_path(group_id).map_err(OpError::io)?,
         &event,
     )
-    .map_err(OpError::io)?;
+    .map_err(|error| {
+        // A shared Group refuses writes it would not replicate (read-only, or
+        // an author other members would reject): a refusal, not an I/O fault.
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            OpError::new("permission_denied", error.to_string())
+        } else {
+            OpError::io(error)
+        }
+    })?;
     Ok(event)
 }
 
