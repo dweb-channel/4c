@@ -23,6 +23,8 @@ export type GroupMeta = {
   running?: boolean;
   state?: "active" | "idle" | "paused" | "stopped";
   runtime_status?: GroupRuntimeStatus;
+  /** Present for a Group shared with other people's CCCC (CCCC_SHARED_GROUP_V1). */
+  shared?: { owner: boolean; read_only: boolean; owner_name?: string };
 };
 
 export type WorkspaceGitStatus =

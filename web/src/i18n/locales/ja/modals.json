@@ -1168,5 +1168,19 @@
     "runtime": "ランタイム",
     "groupMessageUnfold": "全文を表示",
     "groupMessageFold": "折りたたむ"
+  },
+  "joinShared": {
+    "tab": "共有グループに参加",
+    "intro": "送られてきたキーを貼り付けてください。オーナーのコンピュータが応答すると、共有グループがサイドバーに表示されます。",
+    "key": "キー",
+    "keyPlaceholder": "cccc-group:…",
+    "yourName": "このグループでのあなたの名前",
+    "yourNamePlaceholder": "既定ではこのコンピュータの名前",
+    "join": "参加",
+    "cancel": "参加をやめる",
+    "waiting": "オーナーのコンピュータに接続しています…",
+    "retrying": "オーナーのコンピュータに接続を試みています: {{reason}}",
+    "refused": "オーナーのコンピュータがこのキーを拒否しました。",
+    "joined": "参加しました。"
   }
 }

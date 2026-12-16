@@ -1168,5 +1168,19 @@
     "runtime": "运行环境",
     "groupMessageUnfold": "展开全文",
     "groupMessageFold": "收起"
+  },
+  "joinShared": {
+    "tab": "加入共享工作组",
+    "intro": "粘贴别人发给你的密钥。群主的电脑响应后，这个共享工作组就会出现在你的侧栏里。",
+    "key": "密钥",
+    "keyPlaceholder": "cccc-group:…",
+    "yourName": "你在这个组里的名字",
+    "yourNamePlaceholder": "默认用这台电脑的名字",
+    "join": "加入",
+    "cancel": "停止尝试",
+    "waiting": "正在联系群主的电脑…",
+    "retrying": "仍在尝试连接群主的电脑：{{reason}}",
+    "refused": "群主的电脑拒绝了这个密钥。",
+    "joined": "已加入。"
   }
 }

@@ -1,0 +1,61 @@
+//! Shared Group administration (CCCC_SHARED_GROUP_V1 §17). Administrator only:
+//! `/api/v1/shared-groups` is gated by `auth::requires_admin`, and exhibits and
+//! other read-only modes are refused here as well.
+use crate::{
+    AppState,
+    api::{ApiError, ApiResult, call, object},
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Query, State},
+    routing::get,
+};
+use serde_json::json;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/shared-groups", get(status).post(action))
+        .layer(DefaultBodyLimit::max(8192))
+}
+
+#[derive(serde::Deserialize)]
+struct StatusQuery {
+    #[serde(default)]
+    group_id: Option<String>,
+}
+
+fn administrator(state: &AppState) -> Result<(), ApiError> {
+    if state.web_mode.is_read_only() {
+        return Err(ApiError::forbidden(
+            "Shared Groups require administrator access",
+        ));
+    }
+    Ok(())
+}
+
+async fn status(State(state): State<AppState>, Query(query): Query<StatusQuery>) -> ApiResult {
+    administrator(&state)?;
+    call(
+        &state,
+        "shared_group_status",
+        object(json!({"group_id": query.group_id, "by": "user"})),
+    )
+    .await
+}
+
+async fn action(State(state): State<AppState>, Json(body): Json<serde_json::Value>) -> ApiResult {
+    administrator(&state)?;
+    let op = match body["action"].as_str().unwrap_or("") {
+        "share" => "shared_group_share",
+        "invite" => "shared_group_key_create",
+        "keys" => "shared_group_key_list",
+        "revoke" => "shared_group_key_revoke",
+        "join" => "shared_group_join",
+        "cancel_join" => "shared_group_join_cancel",
+        _ => return Err(ApiError::forbidden("Unknown shared Group action")),
+    };
+    let mut args = object(body);
+    args.remove("action");
+    args.insert("by".into(), json!("user"));
+    call(&state, op, args).await
+}

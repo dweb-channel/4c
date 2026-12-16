@@ -15,6 +15,7 @@ import {
 import { ModalFrame } from "./ModalFrame";
 import { ActorConfigTabs } from "./ActorConfigTabs";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
+import { JoinSharedGroupForm } from "../../features/sharedGroups/JoinSharedGroupForm";
 import { useUIStore } from "../../stores";
 
 export interface CreateGroupModalProps {
@@ -283,6 +284,20 @@ export function CreateGroupModal({
                   onSelectGroup={onSelectGroup}
                   onBusyChange={setExistingBusy}
                   onPairingChange={setPairing}
+                />
+              ) : null,
+          },
+          {
+            id: "join",
+            label: t("joinShared.tab"),
+            disabledReason: !existingAllowed ? t("actors:runtimeSwitch.notAdmin") : undefined,
+            panel:
+              existingAllowed && onSelectGroup ? (
+                <JoinSharedGroupForm
+                  onJoined={(groupId) => {
+                    onSelectGroup(groupId);
+                    onClose();
+                  }}
                 />
               ) : null,
           },

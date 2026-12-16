@@ -91,6 +91,9 @@ fn summary_snapshot(home: &cccc_core::HomeLayout, meta: GroupMeta, group: &Group
         object.insert("desired_running".into(), Value::Bool(group.running));
         object.insert("state".into(), json!(group.state));
         object.insert("runtime_status".into(), runtime_status.clone());
+        if let Some(shared) = shared_marker(group) {
+            object.insert("shared".into(), shared);
+        }
         if runtime_status["available"].as_bool() != Some(false) {
             object.insert("running".into(), runtime_status["runtime_running"].clone());
         } else {
@@ -100,9 +103,49 @@ fn summary_snapshot(home: &cccc_core::HomeLayout, meta: GroupMeta, group: &Group
     value
 }
 
+/// What the sidebar shows for a shared Group (CCCC_SHARED_GROUP_V1): whether this
+/// replica owns it, and the owner's name. Absent for an ordinary Group.
+fn shared_marker(group: &GroupDoc) -> Option<Value> {
+    let shared = group
+        .extra
+        .get(cccc_core::shared_group::store::SHARED_GROUP_KEY)?;
+    let owner = shared["owner"].as_bool().unwrap_or(false);
+    let owner_name = shared["people"]
+        .as_array()
+        .and_then(|people| people.iter().find(|person| person["owner"] == true))
+        .and_then(|person| person["name"].as_str());
+    let mut marker = json!({
+        "owner": owner,
+        "read_only": shared["read_only"].as_bool().unwrap_or(false),
+    });
+    if let Some(name) = owner_name {
+        marker["owner_name"] = json!(name);
+    }
+    Some(marker)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_groups_are_marked_in_the_list() {
+        let temporary = tempfile::tempdir().expect("isolated home");
+        let home = cccc_core::HomeLayout::from_path(temporary.path()).expect("layout");
+        let store = cccc_core::GroupStore::new(home.clone()).expect("store");
+        let mut doc = store.create("shared", "").expect("group");
+        let meta = store.list().expect("list").remove(0);
+        assert!(summary(&home, meta.clone(), &doc).get("shared").is_none());
+        doc.extra.insert(
+            cccc_core::shared_group::store::SHARED_GROUP_KEY.into(),
+            json!({"handle":"bob","owner":false,"read_only":false,
+                "people":[{"handle":"alice","name":"Alice","owner":true,"removed":false}]}),
+        );
+        assert_eq!(
+            summary(&home, meta, &doc)["shared"],
+            json!({"owner": false, "read_only": false, "owner_name": "Alice"})
+        );
+    }
 
     #[test]
     fn group_projection_omits_private_browser_targets() {

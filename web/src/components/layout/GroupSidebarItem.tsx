@@ -18,6 +18,8 @@ import { GroupPendingIndicator } from "../../features/pendingReplies/PendingIndi
 import { usePendingGroupLabel } from "../../features/pendingReplies/usePendingGroupLabel";
 import { useVoiceCallMarks } from "../../features/codexVoice/useVoiceCallTargetMarks";
 import { VoiceCallTargetBadge } from "../../features/codexVoice/voiceCallMark";
+import { SharedGroupBadge } from "../../features/sharedGroups/SharedGroupBadge";
+import { useSharedGroupLabel } from "../../features/sharedGroups/useSharedGroupLabel";
 
 interface GroupSidebarItemProps {
   group: GroupMeta;
@@ -85,8 +87,10 @@ export function GroupSidebarItem({
   // The realtime voice is talking to a member of this Group: the same mark as the member's tile.
   const inVoiceCall = useVoiceCallMarks(gid);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
+  const sharedLabel = useSharedGroupLabel(group);
   const rowTitle = [
     formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
+    sharedLabel,
     inVoiceCallLabel,
   ]
     .filter(Boolean)
@@ -173,6 +177,7 @@ export function GroupSidebarItem({
               >
                 {groupTitle}
               </span>
+              <SharedGroupBadge label={sharedLabel} />
               {inVoiceCall ? <VoiceCallTargetBadge label={inVoiceCallLabel} /> : null}
             </span>
             {/* One bar per member, as before the status line replaced them. */}

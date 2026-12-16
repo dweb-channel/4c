@@ -1168,5 +1168,19 @@
     "runtime": "Runtime",
     "groupMessageUnfold": "Show full message",
     "groupMessageFold": "Fold"
+  },
+  "joinShared": {
+    "tab": "Join a shared Group",
+    "intro": "Paste the key someone sent you. The shared Group appears in your sidebar once its owner's computer answers.",
+    "key": "Key",
+    "keyPlaceholder": "cccc-group:…",
+    "yourName": "Your name in this Group",
+    "yourNamePlaceholder": "Defaults to this computer's name",
+    "join": "Join",
+    "cancel": "Stop trying",
+    "waiting": "Contacting the owner's computer…",
+    "retrying": "Still trying to reach the owner's computer: {{reason}}",
+    "refused": "The owner's computer refused this key.",
+    "joined": "Joined."
   }
 }

@@ -2730,6 +2730,9 @@ and actual runtime observations, and include
 members remain independently observable. `actor.activity` uses the same signal;
 consumers MUST discard old runtime observations for that member. This reason
 is distinct from ordinary headless working-state uncertainty.
+A shared Group's entry in `groups` carries `shared: {owner: bool, read_only:
+bool, owner_name?: string}` (CCCC_SHARED_GROUP_V1); an ordinary Group has no
+`shared` field. `group_show` returns the full `shared_group` record instead.
 `groups` and `group_show` include `runtime_status.available: false` when Group
 liveness cannot be fully observed, omitting unverified runtime counts/flags.
 Configuration-write responses use the same unknown projection. Missing

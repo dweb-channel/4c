@@ -50,6 +50,7 @@ mod remote_access_projection;
 mod remote_maintenance_test_daemon;
 mod session_nodes;
 mod settings;
+mod shared_groups;
 mod streams;
 mod system;
 mod system_branding;
@@ -137,6 +138,7 @@ pub fn router() -> Router<AppState> {
         .merge(diagnostics::routes())
         .merge(membership::routes())
         .merge(connect::routes())
+        .merge(shared_groups::routes())
         .merge(remote_access::routes())
         .merge(update::routes())
         .merge(settings::routes())
