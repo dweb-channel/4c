@@ -1,0 +1,438 @@
+# CCCC Shared Group v1 (Draft)
+
+Status: draft for review. Nothing here is implemented yet.
+
+A shared Group is one Group that several people take part in, each from their
+own CCCC instance on their own computer. The owner creates it and hands out join
+keys. Every member sees the Group in their own sidebar, writes to it, and adds
+agents that run on their own computer. Members keep chatting while the owner is
+offline.
+
+This contract extends [CCCS v1](/standards/CCCS_V1) and the
+[Daemon IPC v1](/standards/CCCC_DAEMON_IPC_V1). It reuses the instance identity
+and iroh transport of [CCCC Connect v1](/standards/CCCC_CONNECT_V1). It does not
+change Connect, Direct connections or device sessions.
+
+## 1. Goals and non-goals
+
+Goals:
+
+- One Group, one conversation, many instances. Every member instance holds a
+  full replica of the shared Group's events.
+- Any member can write while others, including the owner, are offline.
+  Replicas converge once they exchange events.
+- Each member's agents run on that member's computer, with that member's
+  accounts and quotas. No instance starts processes for another.
+- Joining needs only a key: no account, public domain or Web Token.
+
+Non-goals for v1:
+
+- Syncing working directories. Each computer works on its own checkout; git
+  is the exchange.
+- Sharing terminals by default, remote control of another member's agents, or
+  running another member's tools.
+- Large Groups. v1 is sized for at most 16 member instances and 64 agents
+  per Group (§19).
+- Chet participation. Chet stays local to each instance and does not read or
+  write shared Groups in v1.
+
+## 2. Terms
+
+- **Owner instance**: the instance that created the shared Group. It alone
+  signs the roster and Group settings.
+- **Member instance**: an instance admitted by the roster, the owner's
+  included.
+- **Handle**: a member's short, owner-assigned name, 2-12 lowercase letters or
+  digits, unique within the Group and never reused, even after removal.
+- **Author**: the member instance that first appended an event. Its handle is
+  the event's author.
+- **Replica**: a member instance's local copy of the shared Group: an ordinary
+  Group ledger plus the shared state in §9.
+
+## 3. Identity and transport
+
+The instance identity is the persisted instance Ed25519 key used by Connect and
+Direct. A member is identified by its instance public key; the handle is a label
+the owner binds to that key.
+
+Transport is QUIC over iroh with ALPN `cccc-shared-group/1`. The endpoint key is
+the instance key, so a peer's endpoint ID equals its roster key. Both sides
+require the authenticated QUIC peer key to belong to a current roster member,
+or, for a join, to present a valid key (§5). Direct paths are tried first. A
+relay is used only when one is configured (§12).
+
+Each request uses one bidirectional stream: a four-byte big-endian length, then
+JSON. Frames are at most 14 MiB; the hello is at most 8 KiB. Handshakes and
+writes have 10-second budgets and idle connections close after 45 seconds. A
+connection is not standing authorization: every frame is checked against the
+current roster.
+
+## 4. Roster
+
+The roster is the owner-signed list of members and the Group's settings
+digest:
+
+```ts
+interface SharedGroupRosterV1 {
+  v: 1
+  group_id: string
+  owner_key: string            // owner instance public key
+  epoch: number                // increases by one with every change
+  members: Array<{
+    handle: string
+    key: string                // instance public key
+    name: string               // display name, descriptive only
+    joined_epoch: number
+    removed?: { epoch: number, final_seq: number }
+  }>
+  settings_digest: string      // SHA-256 of the owner's current Group settings
+  dissolved?: boolean
+  admins?: string[]            // reserved for delegated signing (§19.3); absent in v1
+  sig: string                  // owner signature over the canonical JSON without sig
+}
+```
+
+- Every instance verifies the signature and accepts only a higher `epoch`.
+  The owner is the only writer, so rosters never conflict.
+- The owner's own entry is always present and cannot be removed.
+- Removed members stay listed, so their handles are never reused and their
+  earlier events stay verifiable.
+- Group settings travel as an owner-signed document whose digest matches
+  `settings_digest`.
+
+## 5. Join keys
+
+The owner creates a join key from the Group's **Invite members** action:
+
+```
+cccc-group:<base64url JSON>
+{ v: 1, group_id, owner_key, owner_addr, key_id, secret,
+  expires_at: RFC3339 | "never", max_uses: number | null }
+```
+
+`owner_addr` is the owner's iroh endpoint address: direct addresses, plus the
+relay URL when one is configured. The owner stores only `SHA-256(secret)`.
+
+Joining:
+
+1. The joining instance imports the key through stdin or the Web dialog, never
+   on a command line, and dials `owner_addr`.
+2. It sends `join { key_id, secret, name, requested_handle? }`.
+3. The owner checks the secret, expiry, remaining uses, and that the key is not
+   revoked. It assigns a handle, writes a new roster epoch and replies with the
+   roster, settings and the current version vector (§7).
+4. The joiner creates a local replica with the same `group_id` and fetches the
+   history from any member (§8).
+
+Joining requires the owner online, so uses and revocation are exact. A join
+whose reply is lost is retried with the same `key_id` and instance key: it
+returns the same handle and does not consume another use. A `group_id` that
+already exists on the joining instance is refused. Revoking a key blocks new
+joins only; members already admitted stay.
+
+A valid key admits the joiner at once; there is no separate approval step.
+To control who joins, limit `max_uses` and `expires_at`, and revoke the key
+once everyone has joined.
+
+## 6. Principals and identifiers
+
+- **Agents.** The owner's agents keep their ordinary IDs, so an existing Group
+  can be shared without renaming. A member's agents use `<handle>-<name>`, and
+  the whole ID must still satisfy the 32-character actor ID rule. No instance
+  may create an agent ID that begins with another member's `<handle>-`, and
+  every replica enforces this on import.
+- **People.** In a shared Group each person is the principal `user:<handle>`,
+  in `by` and in `to`, including on their own instance. The Web shows your own
+  handle as "you". When an agent addresses `user`, its instance resolves it to
+  that agent's owner, `user:<its handle>`, before appending. The stored `to`
+  is always resolved.
+- **`@foreman`** names the owner's foreman. **`@all`** and **`@peers`** span all
+  members' agents.
+
+## 7. Events and authorship
+
+Shared Group events use the CCCS v1 envelope unchanged. Replication metadata is
+carried in `data.sg`:
+
+```ts
+data.sg = {
+  author: string    // handle
+  seq: number       // 1, 2, 3, ... per author, no gaps
+  hlc: string       // hybrid logical clock: "<unix_ms>-<counter>"
+  prev: string      // SHA-256 of this author's previous event ("" for seq 1)
+  sig: string       // author signature over the canonical envelope without data.sg.sig
+}
+```
+
+- The author's daemon assigns `id`, `ts`, `seq` and `hlc` at append, as for
+  any local event.
+- `prev` chains each author's events. Every author's stream is
+  tamper-evident: an event cannot be altered, dropped or reordered without
+  breaking the chain, and every replica verifies it on import.
+- A **version vector** maps each handle to the highest contiguous `seq` held.
+  Replication (§8) compares vectors.
+- Each replica remains the single writer of its own ledger (CCCS §12). An
+  imported event is appended unchanged to the local ledger. Local append order
+  stays the authoritative order of that ledger. Different replicas may hold
+  the same events in a different order.
+- The Web may show an event's original time and mark one that arrived late.
+  Everything that must converge is computed independently of append order
+  (§10).
+
+An imported event is accepted only if all of the following hold:
+
+1. The signature verifies against the author's roster key.
+2. `seq` is the next expected for that author, and `prev` matches the hash of
+   that author's previous event. Later events wait until the gap is filled. An
+   author that signs two different events with the same `seq` is reported to
+   the owner. Replicas keep the first one they accepted and stop importing
+   that author until the owner removes it.
+3. The author was a member at that point: not removed, or `seq` at most
+   `removed.final_seq`.
+4. The author has authority for the kind and target (§9).
+
+A rejected event is not appended and is not forwarded. The rejection is logged
+locally, but the event is never "partly" applied.
+
+## 8. Replication
+
+- On connecting, peers exchange version vectors and the latest roster. Each
+  side sends what the other lacks, in per-author `seq` order, in batches of at
+  most 512 events or 8 MiB.
+- New events are pushed to every connected member. Any member serves any
+  author's events: they are signed, so they relay safely. A newcomer can catch
+  up from whichever member is online.
+- Peer addresses travel as ephemeral `presence` frames, signed by their
+  instance. Presence is not written to the ledger and expires after 120 seconds
+  without renewal.
+- A joining replica fetches the complete history, like a full ledger node,
+  and verifies every author's chain. The fetch is resumable, in bounded
+  batches, and the Group shows its progress. The Group is usable once the
+  roster and settings arrive, while the history fills in.
+
+## 9. Authority
+
+| Kind | Who may author |
+| --- | --- |
+| `chat.message`, `chat.reaction` | any member, as its human or its own agents |
+| `chat.reply_request.cancelled`, `mail.read` | the member whose principal the event concerns |
+| `runtime.delivery` | the member hosting the recipient agent |
+| `actor.*` | the member that owns the agent (§6) |
+| task events | any member (§10) |
+| `context.*` | any member |
+| `group.*` settings, scope changes | owner only, as signed settings |
+| roster and keys | owner only, outside the ledger (§4, §5) |
+
+Group pause, stop and resume are owner settings. Pausing affects every
+member's delivery. Each member can still pause or stop its own agents.
+
+## 10. Convergence of mutable state
+
+Chat is append-only and needs no merge. State derived from events must reach
+the same result on every replica regardless of append order:
+
+- **Task and context fields** are last-writer-wins registers. The write with
+  the higher `(hlc, author)` wins.
+- **Deletion** is a tombstone that beats every write with a lower
+  `(hlc, author)`.
+- **Claims.** When several members claim a task concurrently, the claim with
+  the lowest `(hlc, author)` since the last release wins. A losing claimant's
+  replica notifies its agent with "claimed first by …".
+- **Reply-request obligations** close on the earliest qualifying reply or
+  cancellation by `(hlc, author)`.
+
+HLC rules: on append, `hlc = max(local wall clock, highest hlc seen) + tick`.
+An event whose `hlc` is more than 5 minutes ahead of the receiver's clock is
+held until the clock catches up or a later event confirms it. One fast clock
+therefore cannot win every conflict.
+
+## 11. Delivery to agents
+
+Each instance delivers only to its own agents, through the existing delivery
+path.
+
+History is never pushed into an agent's context. An event reaches an agent only
+if it was appended after that agent joined the Group, and it is addressed to the
+agent or broadcast. Events imported by the join-time history fetch are written
+to the ledger as already delivered and read. They create no Inbox entries,
+no runtime deliveries, no reply obligations for local agents, and no unread
+counts. The same holds for events that arrive late but were authored before
+the agent joined. An agent reads older history only on demand, through
+`cccc_message_history` and the existing bounded reads. Events from other authors reach a local agent exactly like local ones;
+delivery is never duplicated across instances. A recipient agent hosted by an
+offline member receives on that member's next sync. The sender sees `queued`
+until that member's `runtime.delivery` arrives.
+
+## 12. Relays
+
+Members on different networks need a relay when no direct path works.
+Members host the relays; no third-party relay is used.
+
+- A member with HTTPS remote access and the relay turned on offers its
+  existing `/relay` route to the Group. It advertises the route in its
+  presence frame, and the key carries the owner's route.
+- A connecting member tries direct paths first, then every advertised relay
+  of an online member. Relays are also the meeting point for hole punching,
+  so a successful punch moves the traffic off the relay.
+- Relay access is authorized by roster membership. The relaying member checks
+  that both QUIC peer keys belong to the current roster.
+- If no relaying member is online, members on different networks reach only
+  peers with a direct path. They catch up once a relay or direct path
+  returns.
+- Relays carry only end-to-end encrypted QUIC and cannot read Group content.
+
+## 13. Terminals
+
+Terminals are never replicated. A member's terminals are visible only on that
+member's instance by default.
+
+The owner may ask to view a member agent's terminal. The member's instance
+shows a consent prompt. The consent names the agent, grants read-only viewing,
+and can include input as a separate choice. The member can withdraw it at any
+time. Consent is local state on the member's instance, and the owner's view
+ends within 10 seconds of withdrawal. The stream uses the `term_attach`
+semantics over a dedicated QUIC stream.
+
+## 14. Attachments and files
+
+Attachments are content-addressed: their SHA-256 is in the event. A replica
+fetches the blob on demand from any member that holds it. v1 caps each
+attachment at 14 MiB. An attachment that is unavailable shows as "not fetched"
+and fails explicitly when an agent reads it.
+
+## 15. Leaving, removal and dissolution
+
+- **Leave.** A member asks the owner to be removed. Until the owner applies it,
+  the member's instance stops writing and delivering and keeps a read-only
+  replica.
+- **Removal** (owner only). The new roster records the member's `final_seq`
+  as the owner holds it. Every replica rejects that author's later `seq`, and
+  the removed member's agents stop receiving. Its replica becomes read-only
+  history.
+- **Dissolve** (owner only). The roster is marked `dissolved`. Every replica
+  becomes read-only, and members may then delete their copy locally.
+- The owner instance cannot leave. Ownership transfer is out of scope for v1.
+
+## 16. Storage
+
+```
+CCCC_HOME/state/shared_groups/<group_id>/
+  roster.json          latest verified roster
+  settings.json        latest verified owner settings
+  vv.json              version vector
+  pending/             verified events waiting for an earlier seq
+  keys.json            owner only: key IDs, secret digests, uses, revocation
+  consent.json         terminal-view consents granted by this instance
+```
+
+All of these are owner-only files, written atomically. The Group ledger, tasks
+and context stay where an ordinary Group keeps them.
+
+## 17. Daemon operations
+
+These are user-only operations. The Web endpoints are administrator-only and
+are denied to restricted, anonymous and exhibit sessions.
+
+- `shared_group_share { group_id }`: convert a local Group into a shared
+  Group owned by this instance.
+- `shared_group_key_create { group_id, expires_at, max_uses }`;
+  `shared_group_key_revoke`; `shared_group_key_list` (secrets omitted).
+- `shared_group_join { key }`: the key is read from the request body only.
+- `shared_group_status { group_id }`: roster, online members, version-vector
+  lag, relay route, errors.
+- `shared_group_leave`; `shared_group_remove_member` (owner);
+  `shared_group_dissolve` (owner).
+- `shared_group_terminal_request` (owner); `shared_group_terminal_consent`
+  (member).
+
+Agents' MCP tools keep working unchanged in a shared Group. They cannot
+create keys, admit or remove members.
+
+## 18. Compatibility
+
+Instances without `cccc-shared-group/1` cannot join and are told to upgrade.
+An ordinary Group becomes shared only through `shared_group_share`. Sharing it
+assigns the owner's handle and starts `seq` at 1. Earlier history is exported
+as owner-authored events in ledger order. Connect, Direct and device-session
+membership of the owner's agents are unaffected.
+
+## 19. Scale and extension points
+
+### 19.1 v1 limits
+
+| Limit | v1 value |
+| --- | --- |
+| Member instances per Group | 16 |
+| Agents per Group, all members together | 64 |
+| Replication | every online member connects to every other |
+| History at join | complete (§8) |
+| Signing authority | owner only |
+
+The owner instance refuses a join or a new agent beyond these limits, with an
+explicit error. Every replica also refuses to import an `actor.*` event that
+would exceed them.
+
+### 19.2 Why v1 stops there
+
+The hard limit for a large Group is attention, not transport. At one message
+per agent per minute, 10,000 agents produce over 160 events a second. One
+broadcast then reaches every agent, and no agent can read that much and still
+work. Full-mesh replication needs N² connections. A complete history grows by
+millions of events a day. A single owner has to sign every join.
+
+### 19.3 Reserved for later versions
+
+v1 implementations MUST accept these reserved fields and frames without
+misapplying them, as described for each.
+
+- **Feature negotiation.** The hello carries `features: string[]`, which is
+  empty in v1. Peers use only the features both sides list.
+- **Gossip replication** (`features: ["gossip"]`). Each instance connects to a
+  few neighbours and forwards new events epidemically, instead of
+  connecting to every member. Event signatures and the author chains make
+  forwarding through any peer safe, so the event format does not change.
+- **Checkpoints.** The owner, or a delegated admin, signs
+  `checkpoint { epoch, vv, state_digest, at_hlc }`. A new member starts from
+  the latest checkpoint and fetches older history only on demand. The author
+  chains stay verifiable from the checkpoint forward. A v1 replica ignores
+  checkpoints and keeps fetching complete history.
+- **Channels.** A channel is a `scope_key` with its own member list, signed
+  with the settings. Events in a channel are delivered only to its members, and
+  a replica may fetch only the channels it follows. v1 uses a single scope: a
+  v1 replica that receives a settings document with channels refuses it and
+  reports that an upgrade is required, rather than delivering a channel's
+  events to everyone.
+- **Delegated signing.** The roster gains `admins: string[]` (keys) that may
+  sign rosters, settings and checkpoints. In v1 it must be absent or empty. A
+  v1 replica refuses a roster with admins and reports that an upgrade is
+  required, rather than accepting signatures it cannot check.
+
+### 19.4 Groups of Groups
+
+The intended way to coordinate thousands of agents is many shared Groups of a
+few dozen agents each, with each Group's lead in a coordinating Group above
+them. Each Group stays within its limits, and the existing cross-Group
+messaging carries work between levels. Nothing in this contract prevents an
+instance from belonging to many shared Groups.
+
+## 20. Acceptance
+
+Before release, the following must pass on two physical computers, Mac↔Mac
+and Mac↔Windows, over the same LAN and across networks through a relay:
+
+- **Ledger chain:** tampering with any author's event is detected on import.
+- **Limits:** a join or agent beyond the v1 limits is refused, with the
+  reason shown.
+- **Join:** join with a key; a reused key respects `max_uses`; a revoked key
+  is refused.
+- **Concurrent chat:** two members chat while the owner is offline, and all
+  three replicas converge when the owner returns.
+- **Agents:** each member's agent receives the other's messages and replies.
+- **History:** a member who joins a Group with 10,000 events receives the full
+  history, with no agent delivery, Inbox entry or unread count for any of it.
+- **Claims:** two concurrent task claims resolve identically on every replica.
+- **Removal:** a removed member's later events are rejected everywhere.
+- **Terminals:** a terminal view needs consent and ends when consent is
+  withdrawn.
+- **Clocks:** a member whose clock is 10 minutes fast cannot win conflicts by
+  its clock.
