@@ -107,7 +107,7 @@ export function SortableGroupItem({
   const groupTitle = group.title || gid;
   const inVoiceCall = useVoiceCallMarks(gid);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
-  const sharedLabel = useSharedGroupLabel(group);
+  const { sharedLabel, readOnlyLabel } = useSharedGroupLabel(group);
   const rowTitle = [
     formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
     sharedLabel,
@@ -162,7 +162,7 @@ export function SortableGroupItem({
           onMouseEnter={onWarm}
           onFocus={onWarm}
           title={rowTitle}
-          aria-label={[collapsedLabel, inVoiceCallLabel].filter(Boolean).join(" · ")}
+          aria-label={[collapsedLabel, sharedLabel, inVoiceCallLabel].filter(Boolean).join(" · ")}
         >
           <span
             data-sidebar-group-name=""
@@ -182,6 +182,7 @@ export function SortableGroupItem({
               className="absolute bottom-0.5 right-0.5"
             />
           )}
+          <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} collapsed />
           <GroupPendingIndicator groupId={gid} collapsed />
         </button>
         {menu.menu}
@@ -256,7 +257,7 @@ export function SortableGroupItem({
               >
                 {groupTitle}
               </span>
-              <SharedGroupBadge label={sharedLabel} />
+              <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} />
               {inVoiceCall && <VoiceCallTargetBadge label={inVoiceCallLabel} />}
             </span>
             {/* One bar per member, as before the status line replaced them. */}

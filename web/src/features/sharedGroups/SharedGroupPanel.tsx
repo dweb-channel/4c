@@ -4,6 +4,8 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { SelectMenu } from "../../components/ui/select-menu";
+import { invalidateGroupsRead } from "../../services/api/base";
+import { hasComposerDraft, useComposerStore } from "../../stores/useComposerStore";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { copyTextToClipboard } from "../../utils/copy";
 import {
@@ -14,6 +16,32 @@ import {
   type SharedGroupSummary,
   type SharedKey,
 } from "./sharedGroupApi";
+
+async function refreshSharing(groupId: string) {
+  invalidateGroupsRead();
+  await useGroupStore.getState().refreshGroups();
+  const { selectedGroupId, loadGroup } = useGroupStore.getState();
+  if (selectedGroupId === groupId) await loadGroup(groupId);
+}
+
+function clearLocalSharing(groupId: string) {
+  const { groupDoc, setGroupDoc } = useGroupStore.getState();
+  if (groupDoc?.group_id === groupId && groupDoc.shared_group) {
+    const local = { ...groupDoc };
+    delete local.shared_group;
+    setGroupDoc(local);
+  }
+  const composer = useComposerStore.getState();
+  // Never silently retarget a draft that was addressed to another person.
+  if (
+    composer.activeGroupId === groupId &&
+    !hasComposerDraft(composer) &&
+    (!composer.destGroupId || composer.destGroupId === groupId) &&
+    composer.toText.startsWith("user:")
+  ) {
+    composer.setToText("");
+  }
+}
 
 /**
  * Share this Group with other people's CCCC, and hand out join keys
@@ -31,14 +59,35 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const keyField = useRef<HTMLTextAreaElement>(null);
+  const revision = useRef(0);
+  const invalidateReads = useCallback(() => {
+    revision.current++;
+  }, []);
+
+  const showLocalGroup = useCallback(() => {
+    setSummary({ group_id: groupId, shared: false });
+    setKeys([]);
+    setNewKey("");
+    setCopied(false);
+    setLifetime(86400);
+    setUses(1);
+    clearLocalSharing(groupId);
+  }, [groupId]);
 
   const load = useCallback(async () => {
+    const request = ++revision.current;
     const status = await readSharedStatus(groupId);
+    if (request !== revision.current) return;
     if (!status.ok) {
       setError(status.error.message);
       return;
     }
-    const current = status.result.groups[0] ?? { group_id: groupId, shared: false };
+    const current = status.result.groups.find((group) => group.group_id === groupId);
+    if (!current) return;
+    if (!current.shared) {
+      showLocalGroup();
+      return;
+    }
     setSummary(current);
     // The panel may learn about departure before the composer receives the Group update.
     if (current.read_only) {
@@ -48,29 +97,59 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
         setGroupDoc({ ...groupDoc, shared_group: { ...shared, read_only: true } });
       }
     }
-    if (current.shared && current.owner) {
+    if (current.owner && !current.read_only) {
       const listed = await sharedAction<{ keys: SharedKey[] }>("keys", { group_id: groupId });
-      if (listed.ok) setKeys(listed.result.keys);
+      if (request === revision.current && listed.ok) setKeys(listed.result.keys);
     }
-  }, [groupId]);
+  }, [groupId, showLocalGroup]);
 
   useEffect(() => {
     void load();
+    return invalidateReads;
+  }, [load, invalidateReads]);
+
+  useEffect(() => {
+    if (busy) return;
     const timer = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [busy, load]);
 
   const run = async (action: string, body: Record<string, unknown>) => {
+    invalidateReads();
     setBusy(true);
     setError("");
-    const result = await sharedAction<{ key?: string }>(action, { group_id: groupId, ...body });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error.message);
-      return null;
+    try {
+      const result = await sharedAction<{ key?: string; group_id?: string; shared?: boolean }>(
+        action,
+        { group_id: groupId, ...body },
+      );
+      if (!result.ok) {
+        const unsupported =
+          result.error.code === "unknown_op" ||
+          result.error.message === "Unknown shared Group action";
+        setError(
+          action === "stop_sharing" && unsupported
+            ? t("shared.stopUnsupported")
+            : result.error.message,
+        );
+        return null;
+      }
+      if (action === "stop_sharing") {
+        // Never fall back to dissolve: older services would freeze the owner's copy too.
+        if (result.result?.group_id !== groupId || result.result.shared !== false) {
+          setError(t("shared.stopUnconfirmed"));
+          return null;
+        }
+        showLocalGroup();
+        await refreshSharing(groupId);
+      } else {
+        await load();
+        if (action === "share") await refreshSharing(groupId);
+      }
+      return result.result;
+    } finally {
+      setBusy(false);
     }
-    await load();
-    return result.result;
   };
 
   if (!summary) {
@@ -257,11 +336,11 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
             variant="destructive"
             disabled={busy}
             onClick={() => {
-              const action = summary.owner ? "dissolve" : "leave";
-              if (window.confirm(t(`shared.${action}Confirm`))) void run(action, {});
+              const prompt = t(summary.owner ? "shared.stopSharingConfirm" : "shared.leaveConfirm");
+              if (window.confirm(prompt)) void run(summary.owner ? "stop_sharing" : "leave", {});
             }}
           >
-            {t(summary.owner ? "shared.dissolve" : "shared.leave")}
+            {t(summary.owner ? "shared.stopSharing" : "shared.leave")}
           </Button>
         </section>
       )}

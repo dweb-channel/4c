@@ -27,6 +27,7 @@ export type GroupMeta = {
   shared?: {
     owner: boolean;
     read_only: boolean;
+    wire_group?: string;
     owner_name?: string;
     /** This replica's own handle. */
     handle?: string;

@@ -247,7 +247,7 @@ export interface ChatTabProps {
 export function ChatTab({
   isDark,
   isSmallScreen,
-  readOnly,
+  readOnly: viewReadOnly,
   canCreateGroup = false,
   mobileAppHeaderReserved = false,
   voiceHeaderKey = false,
@@ -283,6 +283,13 @@ export function ChatTab({
   setMentionActorScope,
   setMentionTargetGroupId,
 }: ChatTabProps) {
+  const historyOnly = useGroupStore((state) =>
+    state.groupDoc?.group_id === selectedGroupId
+      ? state.groupDoc.shared_group?.read_only === true
+      : state.groups.find((group) => group.group_id === selectedGroupId)?.shared?.read_only ===
+        true,
+  );
+  const readOnly = viewReadOnly || historyOnly;
   usePreloadQuickReplyTemplates(!readOnly);
   const shortTouchViewport = useShortTouchViewport();
   const [composerInputFocused, setComposerInputFocused] = useState(false);

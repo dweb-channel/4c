@@ -12,7 +12,11 @@ export function SharedRevokedMark({ groupId, event }: { groupId: string; event: 
   const shared = useGroupStore(
     (state) => state.groups.find((group) => group.group_id === groupId)?.shared,
   );
-  const sg = (event.data as { sg?: { author?: unknown; seq?: unknown } } | undefined)?.sg;
+  const sg = (
+    event.data as { sg?: { author?: unknown; seq?: unknown; wire_group?: string } } | undefined
+  )?.sg;
+  // Handles and sequence numbers can recur in a later sharing session.
+  if (sg?.wire_group !== shared?.wire_group) return null;
   const author = typeof sg?.author === "string" ? sg.author : "";
   const seq = typeof sg?.seq === "number" ? sg.seq : 0;
   const finalSeq = author ? shared?.revoked?.[author] : undefined;

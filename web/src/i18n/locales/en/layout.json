@@ -199,7 +199,7 @@
   },
   "groupConnections": {
     "title": "Group connections",
-    "description": "Connect selected Groups to exchange messages and files without sharing terminals or full history.",
+    "description": "Connect separate Groups to exchange messages and files, or share this Group so invitees can read the conversation from the start of this sharing session. Terminals stay private.",
     "localGroup": "Local Group",
     "invitation": "Select the Group you want to connect. Review both sides and confirm on the account website.",
     "unavailable": "Group selection is unavailable. Refresh and try again.",
@@ -223,7 +223,7 @@
     "countUnknown": "Group connections: status unconfirmed",
     "accountRequirement": "Account + remote access",
     "directRequirement": "LAN / VPN",
-    "membersStaySeparate": "Each side keeps its own members and history; nothing moves here. To make a session on another computer a member of this Group, use",
+    "membersStaySeparate": "To add a session from another computer as a member of this Group, use",
     "useExistingSessions": "Add Agent → Native session"
   },
   "workspaceFilesButton": "Workspace files",
@@ -589,7 +589,7 @@
     "owner": "Owner",
     "you": "(you)",
     "removed": "You’re no longer a member of this Group. You can still read its history here, but you can’t send messages.",
-    "dissolved": "The owner dissolved this Group. Its history stays readable here.",
+    "dissolved": "The owner stopped sharing. You can read the history here, but you can no longer send or receive new messages.",
     "invite": "Invite people",
     "inviteHint": "New members can read the full conversation since sharing began. Send the key only to invitees. The owner’s computer must be online when they join.",
     "lifetimeLabel": "Key expiry",
@@ -615,6 +615,7 @@
     "revoked": "revoked",
     "revoke": "Revoke",
     "badge": "Shared Group",
+    "readOnly": "Read-only",
     "badgeOwner": "Shared Group · you own it",
     "badgeMember": "Shared Group · owned by {{name}}",
     "leaving": "You asked to leave this Group. You can no longer write here; the history stays on this computer.",
@@ -622,8 +623,10 @@
     "removeConfirm": "Remove {{name}} from this Group? Their earlier messages stay; they can no longer write or receive new messages.",
     "leave": "Leave this Group",
     "leaveConfirm": "Leave this shared Group? You stop writing at once and your agents stop receiving. The history stays on this computer.",
-    "dissolve": "Dissolve this Group",
-    "dissolveConfirm": "Dissolve this shared Group? Every member's copy becomes read-only history. This cannot be undone.",
+    "stopSharing": "Stop sharing",
+    "stopSharingConfirm": "Stop sharing? You can keep using this Group on this computer with its chat history, tasks, project directories and local agents. Other members keep read-only history after they sync. All existing invitation keys expire. Sharing again starts a new session with new invitations. Messages written while sharing is off stay local.",
+    "stopUnsupported": "This service does not support stopping sharing. Update CCCC and try again.",
+    "stopUnconfirmed": "Could not confirm whether sharing stopped. Refresh to check the sharing status.",
     "revokedMessage": "Revoked: the sender was removed before the owner received this, so other members don't see it.",
     "notDelivered": "Not delivered: you were removed before the owner received this."
   }

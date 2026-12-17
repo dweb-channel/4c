@@ -400,6 +400,20 @@ describe("ChatTab returns from terminals view when external actions populate the
     vi.useRealTimers();
   });
 
+  it("keeps the composer for the local owner but hides it in a read-only shared history", async () => {
+    const original = useGroupStore.getState().groupDoc!;
+    const composer = () => host.querySelector("[data-work-view-composer]");
+    expect(composer()).not.toBeNull();
+    await act(async () =>
+      useGroupStore.setState({
+        groupDoc: { ...original, shared_group: { handle: "bob", read_only: true, people: [] } },
+      }),
+    );
+    expect(composer()).toBeNull();
+    await act(async () => useGroupStore.setState({ groupDoc: original }));
+    expect(composer()).not.toBeNull();
+  });
+
   it("hides the composer in the terminals view until its key opens it", async () => {
     const slot = () => host.querySelector<HTMLElement>("[data-work-view-composer]")!;
     const toggle = () => host.querySelector<HTMLButtonElement>("[data-terminal-composer-toggle]")!;

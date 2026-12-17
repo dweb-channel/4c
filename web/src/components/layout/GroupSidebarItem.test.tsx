@@ -7,6 +7,7 @@ import type { GroupMeta } from "../../types";
 
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
 import { GroupSidebarItem } from "./GroupSidebarItem";
+import { SortableGroupItem } from "./SortableGroupItem";
 
 import { BRAND_CARD_CLOSE_DELAY_MS, SidebarBrandName } from "./SidebarBrandName";
 
@@ -27,6 +28,45 @@ describe("GroupSidebarItem mobile actions", () => {
     await act(async () => root.unmount());
     host.remove();
   });
+
+  it.each([GroupSidebarItem, SortableGroupItem])(
+    "distinguishes read-only history from a same-named active Group in %s",
+    async (Row) => {
+      const render = (isCollapsed: boolean) =>
+        act(async () =>
+          root.render(
+            <>
+              {[true, false].map((readOnly) => (
+                <Row
+                  key={String(readOnly)}
+                  group={{
+                    group_id: readOnly ? "g_history" : "g_active",
+                    title: "Alpha",
+                    shared: { owner: false, owner_name: "Alice", read_only: readOnly },
+                  }}
+                  isDark={false}
+                  isActive={false}
+                  isCollapsed={isCollapsed}
+                  onSelect={vi.fn()}
+                />
+              ))}
+            </>,
+          ),
+        );
+      await render(false);
+      const [history, active] = host.querySelectorAll("[data-shared-group-badge]");
+      expect(history.textContent).toBe("shared.readOnly");
+      expect(history.getAttribute("aria-label")).toContain("shared.readOnly");
+      expect(history.closest("button")?.title).toContain("shared.readOnly");
+      expect(active.textContent).toBe("");
+      expect(active.getAttribute("aria-label")).not.toContain("shared.readOnly");
+      await render(true);
+      const [oldKey, newKey] = host.querySelectorAll('[data-sidebar-group-row="collapsed"]');
+      expect(oldKey.getAttribute("aria-label")).toContain("shared.readOnly");
+      expect(oldKey.querySelector("svg")).not.toBeNull();
+      expect(newKey.getAttribute("aria-label")).not.toContain("shared.readOnly");
+    },
+  );
 
   it("marks the Group a realtime call talks to, beside its name and on its collapsed key", async () => {
     const { useVoiceTargetStore } = await import("../../stores/useVoiceTargetStore");

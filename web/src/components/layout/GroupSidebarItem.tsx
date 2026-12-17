@@ -87,7 +87,7 @@ export function GroupSidebarItem({
   // The realtime voice is talking to a member of this Group: the same mark as the member's tile.
   const inVoiceCall = useVoiceCallMarks(gid);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
-  const sharedLabel = useSharedGroupLabel(group);
+  const { sharedLabel, readOnlyLabel } = useSharedGroupLabel(group);
   const rowTitle = [
     formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
     sharedLabel,
@@ -110,7 +110,7 @@ export function GroupSidebarItem({
         onMouseEnter={onWarm}
         onFocus={onWarm}
         title={rowTitle}
-        aria-label={[collapsedLabel, inVoiceCallLabel].filter(Boolean).join(" · ")}
+        aria-label={[collapsedLabel, sharedLabel, inVoiceCallLabel].filter(Boolean).join(" · ")}
       >
         {isActive && (
           <span className="absolute left-0 top-3 bottom-3 w-0.75 rounded-r bg-[rgb(35,36,37)] dark:bg-white animate-in slide-in-from-left-1 duration-200" />
@@ -133,6 +133,7 @@ export function GroupSidebarItem({
             className="absolute bottom-0.5 right-0.5"
           />
         ) : null}
+        <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} collapsed />
         <GroupPendingIndicator groupId={gid} collapsed />
       </button>
     );
@@ -177,7 +178,7 @@ export function GroupSidebarItem({
               >
                 {groupTitle}
               </span>
-              <SharedGroupBadge label={sharedLabel} />
+              <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} />
               {inVoiceCall ? <VoiceCallTargetBadge label={inVoiceCallLabel} /> : null}
             </span>
             {/* One bar per member, as before the status line replaced them. */}
