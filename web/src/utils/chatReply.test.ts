@@ -4,6 +4,43 @@ import { buildReplyComposerState } from "./chatReply";
 import type { LedgerEvent } from "../types";
 
 describe("buildReplyComposerState", () => {
+  it("labels both directions with the remote Group and participants, never the local sender", () => {
+    for (const data of [
+      {
+        src_instance_id: "remote",
+        src_group_id: "g-b",
+        src_group_title: "Harbor",
+        src_instance_name: "Office",
+        sender_title: "Pilot",
+      },
+      {
+        dst_instance_id: "remote",
+        dst_group_id: "g-b",
+        dst_group_title: "Harbor",
+        dst_instance_name: "Office",
+        dst_actor_titles: { pilot: "Pilot" },
+        dst_to: ["pilot"],
+        sender_title: "Me",
+      },
+    ]) {
+      const state = buildReplyComposerState(
+        { id: "source", kind: "chat.message", by: "user", data },
+        "g-a",
+        [],
+        null,
+      );
+      expect(state).toMatchObject({
+        destGroupId: "g-a",
+        toText: "",
+        replyTarget: {
+          eventId: "source",
+          by: "Office / Harbor · Pilot",
+          connectInstanceId: "remote",
+        },
+      });
+    }
+  });
+
   it("does not route historical remote replies to a same-ID local Actor", () => {
     const event: LedgerEvent = {
       id: "evt_reply",

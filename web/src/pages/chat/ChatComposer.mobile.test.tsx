@@ -98,6 +98,39 @@ function Harness({
   );
 }
 
+it("shows only the remote destination while replying and restores local choices on cancel", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const originalRefreshSettings = useGroupStore.getState().refreshSettings;
+  useGroupStore.setState({ refreshSettings: async () => {} });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <Harness
+          initialTokens={["@foreman"]}
+          replyTarget={{
+            eventId: "parent",
+            by: "Harbor · Pilot",
+            text: "question",
+            connectInstanceId: "remote",
+          }}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Harbor · Pilot");
+    expect(host.textContent).not.toContain("@foreman");
+    expect(host.querySelector("[data-composer-recipient-row]")).toBeNull();
+    await act(async () => root.render(<Harness initialTokens={["@foreman"]} />));
+    expect(host.textContent).toContain("@foreman");
+  } finally {
+    await act(async () => root.unmount());
+    useGroupStore.setState({ refreshSettings: originalRefreshSettings });
+    host.remove();
+  }
+});
+
 it("keeps an unavailable recipient visible when the mobile composer is compact", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useComposerStore.setState({ composerText: "" });

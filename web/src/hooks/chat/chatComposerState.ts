@@ -169,7 +169,7 @@ export function unavailableComposerRecipients({
 }): string[] {
   // The destination checks the thread's IDs. A recipient need not have
   // permission to list the sending Group's members.
-  if (replyTarget?.crossGroup) return [];
+  if (replyTarget?.crossGroup || replyTarget?.connectInstanceId) return [];
   const allowed = isCrossGroup ? crossGroupValidRecipientSet : validRecipientSet;
   return [
     ...new Set(

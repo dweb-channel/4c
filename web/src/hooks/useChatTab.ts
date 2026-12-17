@@ -434,7 +434,7 @@ export function useChatTab({
 
   // Parse toText into validated tokens
   const toTokens = useMemo(() => {
-    if (replyTarget?.crossGroup) return [];
+    if (replyTarget?.crossGroup || replyTarget?.connectInstanceId) return [];
     return buildComposerSendRecipientTokens({
       toText,
       isCrossGroup: !!sendGroupId && !!selectedGroupId && sendGroupId !== selectedGroupId,
@@ -1247,7 +1247,8 @@ export function useChatTab({
     const isCrossGroup = !!thread || routingSnapshot.isCrossGroup;
     // A fixed reply has no editable recipients. Live member lists must
     // not change the retry key or turn it into a local optimistic send.
-    const toTextSnapshot = thread ? "" : composerStateSnapshot.toText;
+    const fixedReply = !!thread || !!replyTargetSnapshot?.connectInstanceId;
+    const toTextSnapshot = fixedReply ? "" : composerStateSnapshot.toText;
     const localToTokensSnapshot = buildComposerSendRecipientTokens({
       toText: toTextSnapshot,
       isCrossGroup: false,
@@ -1314,7 +1315,7 @@ export function useChatTab({
     const quotedPresentationRefSnapshot = composerStateSnapshot.quotedPresentationRef;
     const quotedVoiceDocumentRefSnapshot = composerStateSnapshot.quotedVoiceDocumentRef;
     // Local delegation hints are not instructions for another Group.
-    const composedRefs: MessageRef[] = thread
+    const composedRefs: MessageRef[] = fixedReply
       ? []
       : [
           ...(quotedPresentationRefSnapshot ? [quotedPresentationRefSnapshot] : []),

@@ -125,6 +125,9 @@ in a narrow message column, **More** ends each message's header and lists every
 action, including copying.
 Read-only views retain status information without exposing these actions. The composer groups recipients, text and tools into one surface.
 
+When you reply through CCCC Connect, the composer shows the remote Group and
+the people who will receive the reply. Cancel the reply to choose local recipients again.
+
 On phones, the chat keeps as much of the screen as possible for messages. An empty
 composer that is not in use is a single row with the attachment button, the message
 box, voice and Send, plus a short label for a chosen recipient; tapping it or one of

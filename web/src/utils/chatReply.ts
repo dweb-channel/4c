@@ -1,5 +1,9 @@
 import type { Actor, ChatMessageData, GroupSettings, LedgerEvent, ReplyTarget } from "../types";
-import { isConnectMessage, isCrossInstanceInboundMessage } from "./crossInstanceMessages";
+import {
+  connectGroupLabel,
+  isConnectMessage,
+  isCrossInstanceInboundMessage,
+} from "./crossInstanceMessages";
 import { CHET_NAME, CHET_PRINCIPAL, isChetAnswer, isChetMessage } from "./chetIdentity";
 
 type ReplyComposerState = { destGroupId: string; toText: string; replyTarget: ReplyTarget };
@@ -59,14 +63,21 @@ export function buildReplyComposerState(
   const by = String(event.by || "").trim();
   // The daemon resolves a Connect reply from the local canonical event. Remote
   // IDs must never be interpreted in this instance's Group namespace.
-  if (isConnectMessage(data)) {
+  if (data && isConnectMessage(data)) {
+    const incoming = !!data.src_instance_id;
+    const group = incoming
+      ? connectGroupLabel(data.src_group_id || "", data.src_group_title, data.src_instance_name)
+      : connectGroupLabel(data.dst_group_id || "", data.dst_group_title, data.dst_instance_name);
+    const people = incoming
+      ? data.sender_title || data.source_user_id || by
+      : data.dst_to?.map((id) => data.dst_actor_titles?.[id] || id).join(", ");
     return {
       destGroupId: selectedGroupId,
       toText: "",
       replyTarget: {
         eventId: replyEventId,
         connectInstanceId: data?.src_instance_id || data?.dst_instance_id,
-        by: data?.sender_title || by,
+        by: [group, people].filter(Boolean).join(" · ") || by,
         text: text.slice(0, 100) + (text.length > 100 ? "..." : ""),
       },
     };

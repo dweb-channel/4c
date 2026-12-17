@@ -457,6 +457,33 @@ it("keeps the ID for a long draft that is sent as a time-named attachment", asyn
   }
 });
 
+it("retries a Connect reply with its original parent and no local recipients", async () => {
+  vi.mocked(api.replyMessage)
+    .mockResolvedValueOnce(lost)
+    .mockImplementation(async (...args) => accepted(String(args[5])));
+  await act(async () => {
+    useComposerStore
+      .getState()
+      .setReplyTarget({
+        eventId: "parent",
+        by: "Harbor · Pilot",
+        text: "question",
+        connectInstanceId: "remote",
+      });
+    useComposerStore.getState().setToText("@foreman");
+  });
+  await send("answer");
+  await act(async () => useComposerStore.getState().setToText("removed"));
+  await send();
+  const calls = vi.mocked(api.replyMessage).mock.calls;
+  expect(calls.map((c) => [c[2], c[3]])).toEqual([
+    [[], "parent"],
+    [[], "parent"],
+  ]);
+  expect(calls[1][5]).toBe(calls[0][5]);
+  expect(api.sendMessage).not.toHaveBeenCalled();
+});
+
 it("retries the same thread without importing the destination copy into this Group", async () => {
   vi.mocked(api.sendCrossGroupMessage)
     .mockResolvedValueOnce(lost)

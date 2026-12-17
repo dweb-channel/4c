@@ -521,6 +521,7 @@ export function ChatComposer({
 
   const memberNames = useActorDisplayNameMap(actors);
   const thread = replyTarget?.crossGroup;
+  const fixedReply = !!thread || !!replyTarget?.connectInstanceId;
   // A remote reply can carry a display name rather than a local member ID.
   const replyByDisplayName = useMemo(() => {
     if (thread) {
@@ -957,7 +958,7 @@ export function ChatComposer({
   // Delivery to a member on a retired runtime is on hold; say so where the recipients are
   // chosen, with the way to switch. With no recipient chosen, the message goes to the Foreman.
   const retiredRecipients = useMemo(() => {
-    if (thread || (destGroupId && destGroupId !== selectedGroupId)) return [];
+    if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return [];
     const toForeman = toTokens.length === 0 || toTokens.includes("@foreman");
     return actors.filter(
       (actor) =>
@@ -966,8 +967,8 @@ export function ChatComposer({
           toTokens.includes("@all") ||
           (actor.role === "foreman" ? toForeman : toTokens.includes("@peers"))),
     );
-  }, [actors, destGroupId, selectedGroupId, thread, toTokens]);
-  const recipientTitles = thread
+  }, [actors, destGroupId, selectedGroupId, fixedReply, toTokens]);
+  const recipientTitles = fixedReply
     ? []
     : [
         ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
@@ -1082,7 +1083,7 @@ export function ChatComposer({
             <span
               className={classNames(
                 "min-w-0 flex-1",
-                thread ? "[overflow-wrap:anywhere]" : "truncate",
+                fixedReply ? "[overflow-wrap:anywhere]" : "truncate",
               )}
             >
               <span className="mr-1 opacity-55">{t("replyingTo")}</span>
@@ -1094,7 +1095,7 @@ export function ChatComposer({
               >
                 {replyByDisplayName}
               </span>
-              <span className={thread ? "block truncate" : undefined}>
+              <span className={fixedReply ? "block truncate" : undefined}>
                 <span className="mx-1 opacity-40">"</span>
                 <span className="opacity-75">{replyTarget.text}</span>
                 <span className="opacity-40">"</span>
@@ -1186,7 +1187,7 @@ export function ChatComposer({
         {/* Integrated composer */}
         <div className="flex flex-col">
           <div className="relative flex min-w-0 flex-1 flex-col" data-composer-inner>
-            {!thread && (
+            {!fixedReply && (
               <ComposerRecipientsRow
                 isDark={isDark}
                 isSmallScreen={isSmallScreen}
