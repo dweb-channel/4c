@@ -744,6 +744,16 @@ mod replication {
         store.set_leaving().unwrap();
         local.kind = "chat.message".into();
         assert!(crate::ledger::append(&path, &local).is_err());
+        local.data.insert("connect_message".into(), json!({}));
+        local.data.insert("reply_to".into(), json!("original"));
+        assert!(crate::ledger::append_connect_local(&path, &local).is_err());
+        local.data.remove("sg");
+        assert_eq!(
+            crate::ledger::append_connect_local(&path, &local)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]

@@ -155,6 +155,7 @@ pub(crate) fn prepare(
     ledger: &Path,
     event: &Event,
     file: &mut File,
+    connect_local: bool,
 ) -> io::Result<Option<(Event, Sealing)>> {
     if !replicated(&event.kind) || event.data.contains_key("sg") {
         return Ok(None);
@@ -185,6 +186,9 @@ pub(crate) fn prepare(
     }
     if store.read_only(&roster, Some(own)) {
         return refuse("this shared Group is read-only on this instance");
+    }
+    if connect_local {
+        return Ok(None);
     }
     let author = own.handle.clone();
     // The same check every other replica makes on import (§7, §9): an event they
@@ -283,6 +287,40 @@ pub fn wire_form(stored: &Event, own: &str) -> (Event, String) {
     to_wire(&mut wire, own);
     let hash = event_hash(&wire);
     (wire, hash)
+}
+
+/// Compare a pre-append snapshot with its local ledger copy. Only the ledger's
+/// own signed seal may differ. Check the historical wire ID even after re-share.
+pub fn matches_local_projection(
+    home: &HomeLayout,
+    mut stored: Event,
+    expected: &Event,
+) -> io::Result<bool> {
+    if expected.data.contains_key("sg") {
+        return Ok(false);
+    }
+    let Some(meta) = SgMeta::of(&stored) else {
+        return Ok(stored == *expected);
+    };
+    let (wire, _) = wire_form(&stored, &meta.author);
+    stored.data.remove("sg");
+    if stored != *expected || meta.seq == 0 || Hlc::parse(&meta.hlc).is_none() {
+        return Ok(false);
+    }
+    let store = SharedGroupStore::new(home, &wire.group_id)?;
+    if !store.is_shared() || store.local_id()? != expected.group_id {
+        return Ok(false);
+    }
+    let roster = store.roster()?;
+    let key = InstanceIdentity::load(home)?.public_key_b64;
+    // Historical records may belong to a closed share. Verify provenance,
+    // without admitting a new event or advancing the author's chain.
+    Ok(roster.group_id == wire.group_id
+        && roster.verify().is_ok()
+        && roster
+            .member(&meta.author)
+            .is_some_and(|member| member.key == key)
+        && super::verify(&key, &meta.sig, &super::chain::material(&wire)))
 }
 
 /// A cancellation may only concern an earlier request on the author's own chain.

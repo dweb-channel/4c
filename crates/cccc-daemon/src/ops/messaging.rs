@@ -1663,10 +1663,12 @@ fn append_in_scope(
             }
         }
     }
-    cccc_core::ledger::append(
-        &store(home)?.ledger_path(group_id).map_err(OpError::io)?,
-        &event,
-    )
+    let path = store(home)?.ledger_path(group_id).map_err(OpError::io)?;
+    if by.starts_with("connect:") && event.data.contains_key("connect_message_sha256") {
+        cccc_core::ledger::append_connect_local(&path, &event)
+    } else {
+        cccc_core::ledger::append(&path, &event)
+    }
     .map_err(|error| {
         // A shared Group refuses writes it would not replicate (read-only, or
         // an author other members would reject): a refusal, not an I/O fault.

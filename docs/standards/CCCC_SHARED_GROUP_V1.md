@@ -243,6 +243,10 @@ data.sg = {
 - The author's daemon assigns `id`, `ts`, `seq` and `hlc` at append, as for
   any local event. The ledger reserves `data.sg` for its own sealer and the
   authenticated import path. Local callers cannot supply replication metadata.
+- An outgoing Connect message uses the same local seal. Verified incoming
+  Connect messages, Connect replies and cancellation controls stay local to
+  the endpoint and consume no shared sequence. They remain subject to the
+  replica's read-only check. See [Connect delivery](CCCC_CONNECT_V1.md#durable-message-transport).
 - `prev` chains each author's events. Every author's stream is
   tamper-evident: an event cannot be altered, dropped or reordered without
   breaking the chain, and every replica verifies it on import.

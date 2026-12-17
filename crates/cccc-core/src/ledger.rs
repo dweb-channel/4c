@@ -208,17 +208,40 @@ pub fn append(path: &Path, event: &Event) -> io::Result<()> {
         ));
     }
     crate::shared_group::append::preflight(path, event)?;
-    append_with(path, event, append_locked)
+    append_with(path, event, false, append_locked)
+}
+
+/// Only for verified Connect deliveries, replies quoting a pair-local message,
+/// and controls. A peer is not a shared Group author. Never forward its private
+/// projection through the replica chain. The writer still enforces read-only.
+pub fn append_connect_local(path: &Path, event: &Event) -> io::Result<()> {
+    let valid = match event.kind.as_str() {
+        "chat.message" => {
+            event.data.contains_key("connect_message")
+                && (event.data.contains_key("connect_message_sha256")
+                    || event.data.contains_key("reply_to"))
+        }
+        "chat.reply_request.cancelled" => event.data.contains_key("connect_cancel"),
+        _ => false,
+    };
+    if !valid || event.data.contains_key("sg") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Connect projection",
+        ));
+    }
+    append_with(path, event, true, append_locked)
 }
 
 /// Only the replica importer can supply an already authenticated wire event.
 pub(crate) fn append_imported(path: &Path, event: &Event) -> io::Result<()> {
-    append_with(path, event, append_locked)
+    append_with(path, event, false, append_locked)
 }
 
 fn append_with(
     path: &Path,
     event: &Event,
+    connect_local: bool,
     write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let lock = acquire_writer_lock(path)?;
@@ -230,13 +253,14 @@ fn append_with(
         .open(path)?;
     let original_len = file.metadata()?.len();
     let sealed_event;
-    let (event, sealing) = match crate::shared_group::append::prepare(path, event, &mut file)? {
-        Some((sealed, sealing)) => {
-            sealed_event = sealed;
-            (&sealed_event, Some(sealing))
-        }
-        None => (event, None),
-    };
+    let (event, sealing) =
+        match crate::shared_group::append::prepare(path, event, &mut file, connect_local)? {
+            Some((sealed, sealing)) => {
+                sealed_event = sealed;
+                (&sealed_event, Some(sealing))
+            }
+            None => (event, None),
+        };
     // A sealed event's chain position is settled before the lock is released. A
     // failure here leaves the seal pending; the next append resolves it from the
     // ledger's last line, so it never turns a durable append into an error.
@@ -879,7 +903,7 @@ mod tests {
         append(&path, &event).expect("initial append");
         let original = std::fs::read(&path).expect("original ledger");
 
-        let error = append_with(&path, &event, |file, encoded| {
+        let error = append_with(&path, &event, false, |file, encoded| {
             file.write_all(&encoded[..encoded.len() / 2])?;
             Err(io::Error::other("injected partial write failure"))
         })
