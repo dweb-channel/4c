@@ -591,7 +591,7 @@
     "removed": "You’re no longer a member of this Group. You can still read its history here, but you can’t send messages.",
     "dissolved": "The owner dissolved this Group. Its history stays readable here.",
     "invite": "Invite people",
-    "inviteHint": "Send the key through a channel you trust. Anyone holding it can join until it expires, is used up or you revoke it. Joining needs this computer online, on the same network for now.",
+    "inviteHint": "New members can read the full conversation since sharing began. Send the key only to invitees. The owner’s computer must be online when they join.",
     "lifetimeLabel": "Key expiry",
     "lifetime": {
       "0": "Never expires",

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { GroupConnectionsControl } from "./GroupConnectionsControl";
+import { sharedAction } from "../sharedGroups/sharedGroupApi";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { useModalStore } from "../../stores/useModalStore";
 import { useUIStore } from "../../stores/useUIStore";
@@ -69,6 +70,59 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+});
+
+it("offers a single-use one-day invitation and explains shared history", async () => {
+  await render();
+  await openConnections();
+  mocks.request.mockImplementation(async (path: string) => ({
+    ok: true,
+    result: path.includes("?")
+      ? { groups: [{ group_id: "a", shared: true, owner: true }] }
+      : { keys: [] },
+  }));
+  await act(async () => button("shared.tab").click());
+  expect(document.body.textContent).toContain("shared.inviteHint");
+  await act(async () => button("shared.createKey").click());
+  const sent = mocks.request.mock.calls.flatMap(([, options]) =>
+    options?.body ? [JSON.parse(options.body)] : [],
+  );
+  expect(sent).toContainEqual({
+    action: "invite",
+    group_id: "a",
+    expires_in_seconds: 86400,
+    max_uses: 1,
+  });
+});
+
+it("uses legacy unlimited only after an explicit rejection of zero", async () => {
+  const body = { group_id: "a", expires_in_seconds: 0, max_uses: 0 };
+  const success = { ok: true, result: { key_id: "test" } };
+  const invalid = {
+    ok: false,
+    error: { code: "invalid_args", message: "max_uses must be a positive integer" },
+  };
+  mocks.request.mockResolvedValueOnce(invalid).mockResolvedValueOnce(success);
+  expect(await sharedAction("invite", body)).toEqual(success);
+  expect(mocks.request.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "invite", ...body },
+    { action: "invite", ...body, max_uses: null },
+  ]);
+  mocks.request.mockClear();
+  const timeout = { ok: false, error: { code: "network_error", message: "timeout" } };
+  for (const response of [
+    success,
+    timeout,
+    { ...invalid, error: { ...invalid.error, message: "bad expiry" } },
+  ]) {
+    mocks.request.mockResolvedValueOnce(response);
+    expect(await sharedAction("invite", body)).toEqual(response);
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    mocks.request.mockClear();
+  }
+  mocks.request.mockResolvedValueOnce(invalid);
+  expect(await sharedAction("invite", { ...body, max_uses: 5 })).toEqual(invalid);
+  expect(mocks.request).toHaveBeenCalledTimes(1);
 });
 
 it.each(["a", "b"])(

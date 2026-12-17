@@ -45,8 +45,22 @@ export function readSharedStatus(groupId?: string) {
   return apiJson<SharedStatus>(groupId ? `${PATH}?group_id=${encodeURIComponent(groupId)}` : PATH);
 }
 
-export function sharedAction<T>(action: string, body: Record<string, unknown>) {
-  return apiJson<T>(PATH, { method: "POST", body: JSON.stringify({ action, ...body }) });
+export async function sharedAction<T>(action: string, body: Record<string, unknown>) {
+  const post = (args: Record<string, unknown>) =>
+    apiJson<T>(PATH, { method: "POST", body: JSON.stringify({ action, ...args }) });
+  const result = await post(body);
+  // Old daemons require null for unlimited uses. Only this validation failure
+  // guarantees that the first request did not create a key.
+  if (
+    action === "invite" &&
+    body.max_uses === 0 &&
+    !result.ok &&
+    result.error.code === "invalid_args" &&
+    result.error.message === "max_uses must be a positive integer"
+  ) {
+    return post({ ...body, max_uses: null });
+  }
+  return result;
 }
 
 /** Seconds until a new key expires; 0 means it never does. */

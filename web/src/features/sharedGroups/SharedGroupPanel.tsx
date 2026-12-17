@@ -25,7 +25,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const [keys, setKeys] = useState<SharedKey[]>([]);
   const [name, setName] = useState("");
   const [lifetime, setLifetime] = useState<number>(86400);
-  const [uses, setUses] = useState<number>(0);
+  const [uses, setUses] = useState(1);
   const [newKey, setNewKey] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -181,7 +181,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
               onClick={async () => {
                 const created = await run("invite", {
                   expires_in_seconds: lifetime,
-                  max_uses: uses || null,
+                  max_uses: uses,
                 });
                 if (created?.key) {
                   setNewKey(created.key);
