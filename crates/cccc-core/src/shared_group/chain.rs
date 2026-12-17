@@ -12,6 +12,9 @@ use std::io;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SgMeta {
+    /// Owner ledger only. The wire envelope already carries this ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_group: Option<String>,
     pub author: String,
     pub seq: u64,
     pub hlc: String,
@@ -57,14 +60,18 @@ pub enum EventChainError {
     BrokenChain { author: String, seq: u64 },
     #[error("the signature of {author} seq {seq} does not verify")]
     BadSignature { author: String, seq: u64 },
-    #[error("the clock value is malformed")]
+    #[error("conflicting signed events at seq {seq} of {author}; author paused")]
+    Conflict { author: String, seq: u64 },
+    #[error("this shared Group is dissolved")]
+    Dissolved,
+    #[error("the clock value is malformed or did not advance")]
     BadClock,
     #[error("{author} may not write {what}")]
     Unauthorized { author: String, what: String },
 }
 
 /// Signing material: the canonical event (sorted keys, compact) without `data.sg.sig`.
-fn material(event: &Event) -> Vec<u8> {
+pub(super) fn material(event: &Event) -> Vec<u8> {
     let mut value = serde_json::to_value(event).expect("an event always serializes");
     if let Some(sg) = value.pointer_mut("/data/sg").and_then(Value::as_object_mut) {
         sg.remove("sig");
@@ -86,7 +93,10 @@ pub fn seal_event(
     head: &ChainHead,
     hlc: Hlc,
 ) -> io::Result<ChainHead> {
-    let seq = head.seq + 1;
+    let seq = head
+        .seq
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("shared sequence exhausted"))?;
     event.data.insert(
         "sg".into(),
         json!({"author": author, "seq": seq, "hlc": hlc.to_string(), "prev": head.hash}),
@@ -108,21 +118,17 @@ pub fn verify_event(
     event: &Event,
     head: &ChainHead,
 ) -> Result<(SgMeta, ChainHead), EventChainError> {
-    let meta = SgMeta::of(event).ok_or(EventChainError::Unsealed)?;
-    if event.group_id != roster.group_id {
-        return Err(EventChainError::WrongGroup);
-    }
-    let author = roster
-        .member(&meta.author)
-        .ok_or_else(|| EventChainError::UnknownAuthor(meta.author.clone()))?;
+    let meta = authenticate(roster, event)?;
+    let next = extend(&meta, event, head)?;
+    Ok((meta, next))
+}
+
+pub(super) fn extend(
+    meta: &SgMeta,
+    event: &Event,
+    head: &ChainHead,
+) -> Result<ChainHead, EventChainError> {
     let (name, seq) = (meta.author.clone(), meta.seq);
-    if author
-        .removed
-        .as_ref()
-        .is_some_and(|removed| seq > removed.final_seq)
-    {
-        return Err(EventChainError::Removed { author: name, seq });
-    }
     if seq <= head.seq {
         return Err(EventChainError::AlreadyHeld { author: name, seq });
     }
@@ -136,6 +142,35 @@ pub fn verify_event(
     if meta.prev != head.hash {
         return Err(EventChainError::BrokenChain { author: name, seq });
     }
+    Ok(ChainHead {
+        seq,
+        hash: event_hash(event),
+    })
+}
+
+/// Verify everything independent of the predecessor before retaining an event.
+pub(super) fn authenticate(roster: &Roster, event: &Event) -> Result<SgMeta, EventChainError> {
+    if roster.dissolved {
+        return Err(EventChainError::Dissolved);
+    }
+    let meta = SgMeta::of(event).ok_or(EventChainError::Unsealed)?;
+    if event.data["sg"].get("wire_group").is_some() || event.group_id != roster.group_id {
+        return Err(EventChainError::WrongGroup);
+    }
+    let author = roster
+        .member(&meta.author)
+        .ok_or_else(|| EventChainError::UnknownAuthor(meta.author.clone()))?;
+    let (name, seq) = (meta.author.clone(), meta.seq);
+    if author
+        .removed
+        .as_ref()
+        .is_some_and(|removed| seq > removed.final_seq)
+    {
+        return Err(EventChainError::Removed { author: name, seq });
+    }
+    if seq == 0 {
+        return Err(EventChainError::BrokenChain { author: name, seq });
+    }
     if Hlc::parse(&meta.hlc).is_none() {
         return Err(EventChainError::BadClock);
     }
@@ -143,11 +178,7 @@ pub fn verify_event(
         return Err(EventChainError::BadSignature { author: name, seq });
     }
     check_authority(roster, event, &meta.author)?;
-    let head = ChainHead {
-        seq,
-        hash: event_hash(event),
-    };
-    Ok((meta, head))
+    Ok(meta)
 }
 
 /// Whether `author` may write this event (§9). The event's own principal must be
@@ -170,47 +201,93 @@ pub fn check_authority(
         "" | "user" => false,
         by => match by.strip_prefix("user:") {
             Some(handle) => handle == author,
-            None => agent_owner(by, roster) == author,
+            None => valid_agent(by) && agent_owner(by, roster) == author,
         },
     };
     if !principal_ok {
         return Err(deny(format!("as {:?}", event.by)));
     }
-    if event.kind.starts_with("group.") && !is_owner {
-        return Err(deny(format!("{} (owner only)", event.kind)));
-    }
-    if event.kind.starts_with("actor.") || event.kind == super::append::AGENT_KIND {
-        for actor in referenced_actors(event) {
-            if agent_owner(&actor, roster) != author {
-                return Err(deny(format!("{} for agent {actor}", event.kind)));
+    match event.kind.as_str() {
+        "chat.message" => check_recipients(roster, event, author)?,
+        "chat.reaction" | "chat.reply_request.cancelled" => {}
+        super::append::AGENT_KIND => {
+            let card = event
+                .data
+                .get("actor")
+                .and_then(|value| {
+                    serde_json::from_value::<super::agents::AgentCard>(value.clone()).ok()
+                })
+                .ok_or_else(|| deny("an invalid agent card".into()))?;
+            if event.by != "system"
+                || !valid_agent(&card.id)
+                || agent_owner(&card.id, roster) != author
+                || (!is_owner && card.foreman)
+                || event.data.get("removed").is_some_and(|v| !v.is_boolean())
+            {
+                return Err(deny("an invalid agent card".into()));
             }
         }
-    }
-    if event.kind == "runtime.delivery" {
-        // Only the member hosting the recipient records its delivery.
-        for actor in referenced_actors(event) {
-            if agent_owner(&actor, roster) != author {
-                return Err(deny(format!("a delivery to {actor}")));
-            }
-        }
+        // A lifecycle event can be locally authorized without being a replicated card.
+        "actor.add"
+            if event
+                .data
+                .get("actor")
+                .and_then(|actor| actor.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| valid_agent(id) && agent_owner(id, roster) == author) => {}
+        _ => return Err(deny(event.kind.clone())),
     }
     Ok(())
 }
 
-fn referenced_actors(event: &Event) -> Vec<String> {
-    let mut actors = Vec::new();
-    if let Some(id) = event.data.get("actor_id").and_then(Value::as_str) {
-        actors.push(id.to_owned());
-    }
-    if let Some(id) = event
+fn valid_agent(id: &str) -> bool {
+    id == id.trim() && crate::actors::validate_actor_id(id).is_ok()
+}
+
+fn check_recipients(roster: &Roster, event: &Event, author: &str) -> Result<(), EventChainError> {
+    let invalid = || EventChainError::Unauthorized {
+        author: author.into(),
+        what: "invalid shared recipients".into(),
+    };
+    if event
         .data
-        .get("actor")
-        .and_then(|actor| actor.get("id"))
-        .and_then(Value::as_str)
+        .get("message_mode")
+        .is_some_and(|mode| !matches!(mode.as_str(), Some("send" | "mail" | "request_reply")))
     {
-        actors.push(id.to_owned());
+        return Err(invalid());
     }
-    actors
+    let recipients = event
+        .data
+        .get("to")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+        .ok_or_else(invalid)?;
+    let mut human = false;
+    let mut agent = false;
+    for value in recipients {
+        let token = value.as_str().ok_or_else(invalid)?;
+        if let Some(handle) = token.strip_prefix("user:") {
+            // A member may since have left. Their history still belongs in the chain.
+            if roster.member(handle).is_none() {
+                return Err(invalid());
+            }
+            human = true;
+        } else if matches!(token, "@all" | "@peers" | "@foreman") || valid_agent(token) {
+            agent = true;
+        } else {
+            return Err(invalid());
+        }
+    }
+    if human
+        && (agent
+            || event
+                .data
+                .get("message_mode")
+                .is_some_and(|mode| mode == "mail"))
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Rewrite a locally typed `user` principal as this member's person (§6).

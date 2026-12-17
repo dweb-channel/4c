@@ -318,12 +318,12 @@ pub enum SharedAction {
     Invite {
         /// Target Group ID.
         group_id: String,
-        /// Seconds until the key expires (default: never).
-        #[arg(long)]
-        expires_in: Option<i64>,
-        /// How many instances may join with this key (default: unlimited).
-        #[arg(long)]
-        max_uses: Option<u32>,
+        /// Seconds until expiry. Use 0 for no expiry.
+        #[arg(long, default_value_t = 86400)]
+        expires_in: i64,
+        /// Number of instances this key admits. Use 0 for unlimited.
+        #[arg(long, default_value_t = 1)]
+        max_uses: u32,
     },
     /// List a Group's join keys, without their secrets.
     Keys {
@@ -363,8 +363,9 @@ pub enum SharedAction {
         /// The member's handle, as `cccc shared status` lists it.
         handle: String,
     },
-    /// Dissolve a Group you own. Every copy becomes read-only history.
-    Dissolve {
+    /// Stop sharing. Keep this Group locally and leave other members read-only history.
+    #[command(visible_alias = "dissolve")]
+    StopSharing {
         /// Target Group ID.
         group_id: String,
     },

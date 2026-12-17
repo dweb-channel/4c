@@ -54,6 +54,7 @@ async fn action(State(state): State<AppState>, Json(body): Json<serde_json::Valu
         "cancel_join" => "shared_group_join_cancel",
         "leave" => "shared_group_leave",
         "remove_member" => "shared_group_remove_member",
+        "stop_sharing" => "shared_group_stop_sharing",
         "dissolve" => "shared_group_dissolve",
         _ => return Err(ApiError::forbidden("Unknown shared Group action")),
     };

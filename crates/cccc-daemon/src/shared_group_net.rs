@@ -8,7 +8,9 @@
 use cccc_contracts::Event;
 use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::shared_group::import::{ImportOutcome, export, import_with};
-use cccc_core::shared_group::join_key::{JoinKey, OwnerAddr};
+use cccc_core::shared_group::join_key::{
+    JoinKey, MAX_ADDRESSES, MAX_RELAYS, OwnerAddr, direct_address, relay_address, validate_group_id,
+};
 use cccc_core::shared_group::store::KeyRecord;
 use cccc_core::shared_group::{Roster, RosterError, SharedGroupStore, VersionVector, missing};
 use cccc_core::{GroupStore, HomeLayout, fs::read_json, fs::write_secret_json};
@@ -22,6 +24,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+mod conflicts;
+
 #[cfg(test)]
 #[path = "shared_group_net_tests.rs"]
 mod tests;
@@ -29,13 +33,13 @@ mod tests;
 pub const MAX_FRAME: usize = 14 * 1024 * 1024;
 const ROUND: Duration = Duration::from_secs(3);
 const FETCH_BATCH: usize = 512;
-const MAX_ADDRESSES: usize = 16;
 
 /// Inbound requests, one per QUIC stream, from an authenticated peer key.
 pub trait SharedGroupInbound: Send + Sync + 'static {
     fn handle(
         &self,
         peer_key: [u8; 32],
+        paths: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>>;
 }
@@ -80,8 +84,6 @@ pub struct RelayRoute {
     pub token: Option<String>,
 }
 
-/// Most relay URLs kept for one member (§12).
-const MAX_RELAYS: usize = 2;
 /// Most relays one endpoint chooses its home relay from.
 const MAX_HOME_CANDIDATES: usize = 8;
 
@@ -89,10 +91,7 @@ const MAX_HOME_CANDIDATES: usize = 8;
 /// Relay URLs travel in the same `addresses` lists as `ip:port` entries; a
 /// replica that predates relays keeps only the entries that parse as sockets.
 fn relay_url(raw: &str) -> Option<String> {
-    if raw.parse::<SocketAddr>().is_ok() {
-        return None;
-    }
-    cccc_core::session_nodes::normalize_relay_url(raw).ok()
+    relay_address(raw)
 }
 
 /// This instance's own relay, while it hosts one (§12).
@@ -185,6 +184,10 @@ pub(crate) enum Request {
         vv: VersionVector,
         addresses: Vec<String>,
     },
+    Compare {
+        group_id: String,
+        heads: conflicts::Heads,
+    },
     Fetch {
         group_id: String,
         author: String,
@@ -237,14 +240,20 @@ fn peers_path(home: &HomeLayout, group_id: &str) -> PathBuf {
 }
 
 fn load_peers(home: &HomeLayout, group_id: &str) -> Peers {
-    read_json(&peers_path(home, group_id)).unwrap_or_default()
+    let mut peers = read_json::<Peers>(&peers_path(home, group_id)).unwrap_or_default();
+    if let Ok(roster) = SharedGroupStore::new(home, group_id).and_then(|store| store.roster()) {
+        peers.addresses.retain(|handle, _| {
+            !roster.dissolved && roster.member(handle).is_some_and(|m| m.removed.is_none())
+        });
+    }
+    peers
 }
 
 fn note_peer(home: &HomeLayout, group_id: &str, handle: &str, advertised: &[String]) {
     // Direct addresses first, then at most MAX_RELAYS relay URLs (§12).
     let mut addresses: Vec<String> = advertised
         .iter()
-        .filter(|address| address.parse::<SocketAddr>().is_ok())
+        .filter(|address| direct_address(address).is_some())
         .take(MAX_ADDRESSES)
         .cloned()
         .collect();
@@ -257,12 +266,18 @@ fn note_peer(home: &HomeLayout, group_id: &str, handle: &str, advertised: &[Stri
     if addresses.is_empty() {
         return;
     }
-    let mut peers = load_peers(home, group_id);
-    if peers.addresses.get(handle) != Some(&addresses) {
-        peers.addresses.insert(handle.to_owned(), addresses);
-        if let Err(error) = write_secret_json(&peers_path(home, group_id), &peers) {
-            tracing::debug!(%error, "could not save shared Group peer addresses");
+    let Ok(store) = SharedGroupStore::new(home, group_id) else {
+        return;
+    };
+    if let Err(error) = store.locked(|| {
+        let mut peers = load_peers(home, group_id);
+        if peers.addresses.get(handle) != Some(&addresses) {
+            peers.addresses.insert(handle.to_owned(), addresses);
+            write_secret_json(&peers_path(home, group_id), &peers)?;
         }
+        Ok(())
+    }) {
+        tracing::debug!(%error, "could not save shared Group peer addresses");
     }
 }
 
@@ -319,7 +334,9 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
         } => match admit(home, &group_id, &key_id, &secret, &peer, &name) {
             Ok((roster, handle)) => {
                 note_peer(home, &group_id, &handle, &addresses);
-                let group = GroupStore::new(home.clone()).and_then(|store| store.load(&group_id));
+                let group = SharedGroupStore::new(home, &group_id)
+                    .and_then(|s| s.local_id())
+                    .and_then(|id| GroupStore::new(home.clone())?.load(&id));
                 let (title, topic) = group.map_or_else(
                     |_| (String::new(), String::new()),
                     |group| (group.title, group.topic),
@@ -354,40 +371,53 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 };
             };
             // A newer roster spreads from whoever has it; only the owner signs one.
-            let mut news = false;
-            if let Ok(current) = store.roster()
-                && roster.epoch > current.epoch
-            {
-                match store.save_roster(&roster) {
-                    Ok(()) => news = true,
-                    Err(error) => tracing::debug!(%error, "ignored a shared Group roster"),
-                }
+            let Ok(current) = store.roster() else {
+                return refused("this replica is unavailable");
+            };
+            let Ok(verified) = merge_roster(&store, &roster) else {
+                return refused("invalid roster");
+            };
+            let mut news = verified.epoch > current.epoch;
+            if !verified.active().any(|m| m.key == peer) || verified.dissolved {
+                return Response::Synced {
+                    roster: verified,
+                    vv: VersionVector::new(),
+                    peers: BTreeMap::new(),
+                };
             }
             note_peer(home, &group_id, &handle, &addresses);
             // The peer is back: pull from it now rather than after its retry wait (§8),
             // but only when it holds something to pull. Waking on every sync would
             // have two idle members wake each other without end.
             note_reach(home, peer_key, true);
-            let ours = store
-                .state()
-                .map(|state| state.version_vector())
-                .unwrap_or_default();
-            news |= missing(&ours, &their_vv).iter().any(|(author, from, _)| {
-                // An event held here for the clock (§10) is not news: only
-                // time releases it, and the periodic round retries.
-                !refused_before(home, &group_id, peer_key, author, *from)
-                    && !cccc_core::shared_group::import::is_waiting(home, &group_id, author, *from)
-            });
+            let Ok(state) = store.state() else {
+                return refused("this replica is unavailable");
+            };
+            let ours = state.version_vector();
+            news |= wanted(&verified, &ours, &their_vv)
+                .iter()
+                .any(|(author, from, _)| {
+                    // An event held here for the clock (§10) is not news: only
+                    // time releases it, and the periodic round retries.
+                    !state.conflicts.contains_key(author)
+                        && !refused_before(home, &group_id, peer_key, author, *from)
+                        && !cccc_core::shared_group::import::is_waiting(
+                            home, &group_id, author, *from,
+                        )
+                });
             if news {
                 wake(home);
             }
-            match (store.roster(), store.state()) {
-                (Ok(roster), Ok(state)) => Response::Synced {
-                    roster,
-                    vv: state.version_vector(),
-                    peers: load_peers(home, &group_id).addresses,
-                },
-                _ => refused("this replica is unavailable"),
+            Response::Synced {
+                roster: verified,
+                vv: ours,
+                peers: load_peers(home, &group_id).addresses,
+            }
+        }
+        Request::Compare { group_id, heads } => {
+            match conflicts::compare(home, &group_id, &peer, &heads) {
+                Ok(events) => Response::Events { events },
+                Err(error) => refused(error.to_string()),
             }
         }
         Request::Fetch {
@@ -402,8 +432,14 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
             if active_member(&store, &peer).is_none() {
                 return refused("not a member of this Group");
             }
+            if from_seq == 0
+                || limit == 0
+                || cccc_core::shared_group::validate_handle(&author).is_err()
+            {
+                return refused("invalid history range");
+            }
             match export(home, &group_id, &author, from_seq, limit.min(FETCH_BATCH)) {
-                Ok(events) => Response::Events { events },
+                Ok(events) => history_page(events, MAX_FRAME),
                 Err(error) => refused(error.to_string()),
             }
         }
@@ -419,6 +455,26 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
             Err(error) => refused(error.to_string()),
         },
     }
+}
+
+// A page of large events may hit the wire byte limit before its count limit.
+// Return a contiguous prefix so the next round can resume at the durable head.
+fn history_page(mut events: Vec<Event>, max_bytes: usize) -> Response {
+    let mut remaining = max_bytes.saturating_sub(32); // JSON envelope and delimiters
+    for (index, event) in events.iter().enumerate() {
+        let Ok(bytes) = serde_json::to_vec(event) else {
+            return refused("invalid history event");
+        };
+        let Some(left) = remaining.checked_sub(bytes.len() + 1) else {
+            if index == 0 {
+                return refused("history event exceeds frame limit");
+            }
+            events.truncate(index);
+            break;
+        };
+        remaining = left;
+    }
+    Response::Events { events }
 }
 
 /// The owner changes its roster (§15): `change` edits it with this replica's
@@ -480,6 +536,24 @@ fn apply_leave(
     .map(Some)
 }
 
+fn merge_roster(store: &SharedGroupStore, incoming: &Roster) -> io::Result<Roster> {
+    let current = store.roster()?;
+    if incoming.group_id != current.group_id || incoming.owner_key != current.owner_key {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "wrong roster"));
+    }
+    if incoming.epoch <= current.epoch {
+        return Ok(current);
+    }
+    store.locked(|| {
+        let current = store.roster()?;
+        if incoming.epoch <= current.epoch {
+            return Ok(current);
+        }
+        store.save_roster(incoming)?;
+        Ok(incoming.clone())
+    })
+}
+
 fn active_member(store: &SharedGroupStore, peer: &str) -> Option<String> {
     let roster = store.roster().ok()?;
     roster
@@ -497,7 +571,14 @@ fn admit(
     peer: &str,
     name: &str,
 ) -> io::Result<(Roster, String)> {
+    validate_group_id(group_id)?;
     let store = SharedGroupStore::new(home, group_id)?;
+    if !store.is_shared() || name.len() > 256 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid join request",
+        ));
+    }
     let identity = InstanceIdentity::load(home)?;
     store.locked(|| {
         let mut roster = store.roster()?;
@@ -525,10 +606,12 @@ fn admit(
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
         if added {
             roster.sign(&identity)?;
+            // Reserve this use before publishing membership. If interrupted here,
+            // KeyRecord::admit lets only the same key holder finish that use.
+            *record = checked;
+            store.save_keys(&keys)?;
             store.save_roster(&roster)?;
         }
-        *record = checked;
-        store.save_keys(&keys)?;
         Ok((roster, handle))
     })
 }
@@ -540,8 +623,11 @@ fn known_agent_ids(home: &HomeLayout, group_id: &str) -> Vec<String> {
     let Ok(groups) = GroupStore::new(home.clone()) else {
         return Vec::new();
     };
+    let Ok(local_id) = SharedGroupStore::new(home, group_id).and_then(|s| s.local_id()) else {
+        return Vec::new();
+    };
     let mut ids: std::collections::BTreeSet<String> = groups
-        .load(group_id)
+        .load(&local_id)
         .map(|group| {
             cccc_core::actors::visible(&group)
                 .map(|actor| actor.id.clone())
@@ -549,7 +635,7 @@ fn known_agent_ids(home: &HomeLayout, group_id: &str) -> Vec<String> {
         })
         .unwrap_or_default();
     let events = groups
-        .ledger_path(group_id)
+        .ledger_path(&local_id)
         .and_then(|ledger| cccc_core::ledger::read_all(&ledger))
         .unwrap_or_default();
     for event in events
@@ -581,10 +667,10 @@ pub fn create_key(
     let store = SharedGroupStore::new(home, group_id)?;
     let identity = InstanceIdentity::load(home)?;
     let roster = store.roster()?;
-    if roster.owner_key != identity.public_key_b64 {
+    if roster.dissolved || roster.owner_key != identity.public_key_b64 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "only the owner creates join keys",
+            "only the owner of an active Group creates join keys",
         ));
     }
     let key = JoinKey::create(
@@ -598,6 +684,12 @@ pub fn create_key(
         max_uses,
     );
     store.locked(|| {
+        if store.roster()?.dissolved {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "sharing has stopped",
+            ));
+        }
         let mut keys = store.keys()?;
         keys.push(KeyRecord::of(&key));
         store.save_keys(&keys)
@@ -619,10 +711,40 @@ pub struct Joining {
     pub refused: bool,
 }
 
-fn joining_path(home: &HomeLayout, group_id: &str) -> PathBuf {
-    shared_dir(home)
+fn joining_path(home: &HomeLayout, group_id: &str) -> io::Result<PathBuf> {
+    validate_group_id(group_id)?;
+    Ok(shared_dir(home)
         .join("joining")
-        .join(format!("{group_id}.json"))
+        .join(format!("{group_id}.json")))
+}
+
+fn check_join_target(home: &HomeLayout, group_id: &str) -> io::Result<()> {
+    validate_group_id(group_id)?;
+    for path in [
+        home.groups_dir().join(group_id),
+        shared_dir(home).join(group_id),
+    ] {
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "this Group already exists on this instance",
+                ));
+            }
+        }
+    }
+    if cccc_core::registry::Registry::load(home)?
+        .groups
+        .contains_key(group_id)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "this Group is already registered",
+        ));
+    }
+    Ok(())
 }
 
 pub fn begin_join(
@@ -631,24 +753,38 @@ pub fn begin_join(
     name: &str,
     directory: Option<String>,
 ) -> io::Result<()> {
-    if GroupStore::new(home.clone())?.load(&key.group_id).is_ok() {
+    let path = joining_path(home, &key.group_id)?;
+    if key_bytes(&key.owner_key).is_none() || name.len() > 256 {
         return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "this Group already exists on this instance",
+            io::ErrorKind::InvalidInput,
+            "invalid owner key or member name",
         ));
     }
-    let path = joining_path(home, &key.group_id);
-    std::fs::create_dir_all(path.parent().expect("joining dir"))?;
-    write_secret_json(
-        &path,
-        &Joining {
-            key,
-            name: name.to_owned(),
-            path: directory,
-            error: None,
-            refused: false,
-        },
-    )?;
+    cccc_core::fs::with_exclusive_lock(&shared_dir(home).join("joining.lock"), || {
+        check_join_target(home, &key.group_id)?;
+        if let Ok(existing) = read_json::<Joining>(&path)
+            && !existing.refused
+        {
+            return if existing.key == key {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "a join is already pending for this Group",
+                ))
+            };
+        }
+        write_secret_json(
+            &path,
+            &Joining {
+                key,
+                name: name.to_owned(),
+                path: directory,
+                error: None,
+                refused: false,
+            },
+        )
+    })?;
     wake(home);
     Ok(())
 }
@@ -659,20 +795,30 @@ pub fn joining(home: &HomeLayout) -> Vec<Joining> {
     };
     entries
         .filter_map(Result::ok)
-        .filter_map(|entry| read_json(&entry.path()).ok())
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let record = read_json::<Joining>(&entry.path()).ok()?;
+            (joining_path(home, &record.key.group_id).ok()? == entry.path()).then_some(record)
+        })
         .collect()
 }
 
 pub(crate) fn cancel_join(home: &HomeLayout, group_id: &str) -> io::Result<()> {
-    match std::fs::remove_file(joining_path(home, group_id)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
+    let path = joining_path(home, group_id)?;
+    cccc_core::fs::with_exclusive_lock(&shared_dir(home).join("joining.lock"), || {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    })
 }
 
 fn addresses(list: &[String]) -> Vec<SocketAddr> {
     list.iter()
-        .filter_map(|address| address.parse().ok())
+        .filter_map(|address| direct_address(address))
+        .take(MAX_ADDRESSES)
         .collect()
 }
 
@@ -687,14 +833,18 @@ async fn call(
     let relays: Vec<String> = peer_addresses
         .iter()
         .filter_map(|raw| relay_url(raw))
+        .take(MAX_RELAYS)
         .collect();
     if targets.is_empty() && relays.is_empty() {
         return Err("no known address for this member".into());
     }
     let bytes = serde_json::to_vec(request).map_err(|error| error.to_string())?;
-    let reply = host
-        .send(home.clone(), peer_key, targets, relays, bytes)
-        .await?;
+    let reply = tokio::time::timeout(
+        PEER_BUDGET,
+        host.send(home.clone(), peer_key, targets, relays, bytes),
+    )
+    .await
+    .map_err(|_| "shared Group request timed out".to_owned())??;
     serde_json::from_slice(&reply).map_err(|error| error.to_string())
 }
 
@@ -729,32 +879,49 @@ async fn complete_join(home: &HomeLayout, pending: Joining) {
     let outcome = call(home, owner, &owner_route, &request).await;
     let home = home.clone();
     let result = blocking(move || {
-        let path = joining_path(&home, &key.group_id);
-        match outcome {
-            Ok(Response::Joined {
-                roster,
-                title,
-                topic,
-            }) => {
-                create_replica(&home, &key, &roster, &title, &topic)?;
-                if let Some(dir) = &pending.path {
-                    attach_directory(&home, &key.group_id, dir);
+        cccc_core::fs::with_exclusive_lock(&shared_dir(&home).join("joining.lock"), || {
+            let path = joining_path(&home, &key.group_id)?;
+            // Do not resurrect a cancelled join or overwrite a replacement invitation.
+            if !read_json::<Joining>(&path)
+                .is_ok_and(|current| !current.refused && current.key == key)
+            {
+                return Ok(());
+            }
+            match outcome {
+                Ok(Response::Joined {
+                    roster,
+                    title,
+                    topic,
+                }) => {
+                    if let Err(error) = create_replica(&home, &key, &roster, &title, &topic) {
+                        if error.kind() != io::ErrorKind::AlreadyExists {
+                            return Err(error);
+                        }
+                        std::fs::remove_file(path)?;
+                        return Ok(());
+                    }
+                    if let Some(dir) = &pending.path {
+                        attach_directory(&home, &key.group_id, dir);
+                    }
+                    std::fs::remove_file(path)?;
+                    wake(&home);
+                    Ok(())
                 }
-                std::fs::remove_file(path)
+                Ok(Response::Refused { reason }) => {
+                    let mut record = pending;
+                    record.error = Some(reason.replace(&record.key.secret, "[redacted]"));
+                    record.key.secret.clear();
+                    record.refused = true;
+                    write_secret_json(&path, &record)
+                }
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    let mut record = pending;
+                    record.error = Some(error);
+                    write_secret_json(&path, &record)
+                }
             }
-            Ok(Response::Refused { reason }) => {
-                let mut record = pending;
-                record.error = Some(reason);
-                record.refused = true;
-                write_secret_json(&path, &record)
-            }
-            Ok(_) => Ok(()),
-            Err(error) => {
-                let mut record = pending;
-                record.error = Some(error);
-                write_secret_json(&path, &record)
-            }
-        }
+        })
     })
     .await;
     if let Err(error) = result {
@@ -781,6 +948,7 @@ fn create_replica(
     title: &str,
     topic: &str,
 ) -> io::Result<()> {
+    check_join_target(home, &key.group_id)?;
     roster
         .verify()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -821,7 +989,6 @@ fn create_replica(
     })?;
     let store = SharedGroupStore::new(home, &key.group_id)?;
     store.save_roster(roster)?;
-    store.save_join_key(key)?;
     let mut state = store.state()?;
     state.joined_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
     store.save_state(&state)?;
@@ -836,13 +1003,110 @@ fn create_replica(
     Ok(())
 }
 
-/// Sync with one member: exchange rosters and version vectors, then pull what is missing.
+/// A peer advertises hints, never the loop bounds. Only roster authors can be
+/// missing, and a removed author's tail is not available for replication.
+fn wanted(
+    roster: &Roster,
+    ours: &VersionVector,
+    remote: &VersionVector,
+) -> Vec<(String, u64, u64)> {
+    let mut theirs = VersionVector::new();
+    for member in &roster.members {
+        if let Some(&seq) = remote.get(&member.handle) {
+            let last = member
+                .removed
+                .as_ref()
+                .map_or(seq, |end| seq.min(end.final_seq));
+            theirs.insert(member.handle.clone(), last);
+        }
+    }
+    missing(ours, &theirs)
+}
+
+const PEER_BUDGET: Duration = Duration::from_secs(10);
+const MAX_FETCHES: usize = 8;
+type PeerId = (PathBuf, String, [u8; 32]);
+
+fn cursors() -> &'static Mutex<BTreeMap<PeerId, String>> {
+    static CURSORS: OnceLock<Mutex<BTreeMap<PeerId, String>>> = OnceLock::new();
+    CURSORS.get_or_init(Default::default)
+}
+
+/// Start after the last attempted author, including if that fetch timed out.
+fn rotate_authors(work: &mut [(String, u64, u64)], after: &str) {
+    let offset = work.partition_point(|(author, _, _)| author.as_str() <= after);
+    work.rotate_left(offset);
+}
+
+fn valid_batch(
+    events: &[Event],
+    group_id: &str,
+    author: &str,
+    from: u64,
+    last: u64,
+    limit: usize,
+) -> bool {
+    !events.is_empty()
+        && events.len() <= limit
+        && events.iter().enumerate().all(|(index, event)| {
+            event.group_id == group_id
+                && cccc_core::shared_group::SgMeta::of(event).is_some_and(|meta| {
+                    meta.author == author
+                        && meta.seq <= last
+                        && from.checked_add(index as u64) == Some(meta.seq)
+                })
+        })
+}
+
+/// Deliver the accepted prefix even if a later event has to wait or fails.
+fn import_page(
+    home: &HomeLayout,
+    group_id: &str,
+    peer_key: [u8; 32],
+    author: &str,
+    events: &[Event],
+) -> io::Result<(u64, bool)> {
+    let store = SharedGroupStore::new(home, group_id)?;
+    let before = store.state()?;
+    let mut fresh = Vec::new();
+    let mut failure = None;
+    for event in events {
+        match import_with(home, group_id, event, &mut |local| {
+            if authored_after(local, before.joined_ms) {
+                fresh.push(local.clone());
+            }
+        }) {
+            Ok(ImportOutcome::Rejected(reason)) => {
+                let seq = cccc_core::shared_group::SgMeta::of(event)
+                    .expect("validated batch")
+                    .seq;
+                note_rejection(home, group_id, peer_key, author, seq, &reason.to_string());
+                break;
+            }
+            Ok(ImportOutcome::Waiting) => break,
+            Ok(_) => {}
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+    }
+    deliver(home, group_id, &fresh);
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let head = store.state()?.head(author).seq;
+    Ok((head, head > before.head(author).seq))
+}
+
+/// Sync with one member: one bounded pass, resumed from durable heads on the next round.
 async fn sync_member(
     home: &HomeLayout,
     group_id: &str,
     peer_key: [u8; 32],
     peer_addresses: Vec<String>,
 ) -> bool {
+    let deadline = tokio::time::Instant::now() + PEER_BUDGET;
     let snapshot = {
         let (home, group_id) = (home.clone(), group_id.to_owned());
         blocking(move || {
@@ -857,7 +1121,7 @@ async fn sync_member(
     let request = Request::Sync {
         group_id: group_id.to_owned(),
         roster,
-        vv: vv.clone(),
+        vv,
         addresses: advertised(home).await,
     };
     let Ok(Response::Synced {
@@ -868,77 +1132,111 @@ async fn sync_member(
     else {
         return false;
     };
-    {
+    let snapshot = {
         let (home, group_id) = (home.clone(), group_id.to_owned());
-        let _ = blocking(move || {
+        blocking(move || {
             let store = SharedGroupStore::new(&home, &group_id)?;
-            if theirs.epoch > store.roster()?.epoch {
-                store.save_roster(&theirs)?;
+            let roster = merge_roster(&store, &theirs)?;
+            let own = InstanceIdentity::load(&home)?;
+            if store.read_only(&roster, roster.member_by_key(&own.public_key_b64))
+                || !roster.active().any(|m| m.key == key_b64(peer_key))
+            {
+                return Ok((Vec::new(), None));
             }
-            for (handle, addresses) in &peers {
-                if !load_peers(&home, &group_id).addresses.contains_key(handle) {
-                    note_peer(&home, &group_id, handle, addresses);
+            // Third-party hints only bootstrap discovery via the owner. A
+            // directly authenticated peer always replaces an older hint.
+            if roster.owner_key == key_b64(peer_key) {
+                let known = load_peers(&home, &group_id);
+                for member in roster
+                    .active()
+                    .filter(|m| m.key != own.public_key_b64 && m.key != roster.owner_key)
+                {
+                    if !known.addresses.contains_key(&member.handle)
+                        && let Some(addrs) = peers.get(&member.handle)
+                    {
+                        note_peer(&home, &group_id, &member.handle, addrs);
+                    }
                 }
             }
-            Ok(())
+            let state = store.state()?;
+            let mut work = wanted(&roster, &state.version_vector(), &their_vv);
+            work.retain(|(author, from, _)| {
+                !state.conflicts.contains_key(author)
+                    && roster
+                        .member(author)
+                        .is_some_and(|member| member.key != own.public_key_b64)
+                    && !refused_before(&home, &group_id, peer_key, author, *from)
+            });
+            let audit = if work.is_empty() && roster.owner_key == own.public_key_b64 {
+                conflicts::request(&home, &roster, peer_key, &state)
+            } else {
+                None
+            };
+            Ok((work, audit))
         })
+        .await
+    };
+    let Ok((mut work, audit)) = snapshot else {
+        return false;
+    };
+    if let Some(request) = audit {
+        let _ = tokio::time::timeout_at(
+            deadline,
+            conflicts::check(home, group_id, peer_key, &peer_addresses, request),
+        )
         .await;
     }
-    'authors: for (author, mut from_seq, last) in missing(&vv, &their_vv) {
-        if refused_before(home, group_id, peer_key, &author, from_seq) {
+    if work.is_empty() {
+        return true;
+    }
+    let peer = (home.root().to_path_buf(), group_id.to_owned(), peer_key);
+    if let Some(after) = cursors()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&peer)
+    {
+        rotate_authors(&mut work, after);
+    }
+    let limit = FETCH_BATCH / work.len().min(MAX_FETCHES);
+    for (author, from_seq, last) in work.into_iter().take(MAX_FETCHES) {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        cursors()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(peer.clone(), author.clone());
+        // Newer writes may already exist on the sender. Request only the
+        // range advertised by this sync, not a moving tail.
+        let limit = limit.min(usize::try_from(last - from_seq + 1).unwrap_or(usize::MAX));
+        let fetch = Request::Fetch {
+            group_id: group_id.to_owned(),
+            author: author.clone(),
+            from_seq,
+            limit,
+        };
+        let response =
+            tokio::time::timeout_at(deadline, call(home, peer_key, &peer_addresses, &fetch)).await;
+        let Ok(Ok(Response::Events { events })) = response else {
+            defer_fetch(home, group_id, peer_key, &author, from_seq);
+            continue;
+        };
+        if !valid_batch(&events, group_id, &author, from_seq, last, limit) {
+            defer_fetch(home, group_id, peer_key, &author, from_seq);
             continue;
         }
-        while from_seq <= last {
-            let fetch = Request::Fetch {
-                group_id: group_id.to_owned(),
-                author: author.clone(),
-                from_seq,
-                limit: FETCH_BATCH,
-            };
-            let Ok(Response::Events { events }) =
-                call(home, peer_key, &peer_addresses, &fetch).await
-            else {
-                return true;
-            };
-            if events.is_empty() {
-                break;
-            }
-            let count = events.len() as u64;
-            let imported = {
-                let (home, group_id) = (home.clone(), group_id.to_owned());
-                blocking(move || {
-                    let joined_ms = SharedGroupStore::new(&home, &group_id)?.state()?.joined_ms;
-                    let mut fresh = Vec::new();
-                    for event in &events {
-                        let outcome = import_with(&home, &group_id, event, &mut |local| {
-                            if authored_after(local, joined_ms) {
-                                fresh.push(local.clone());
-                            }
-                        })?;
-                        if let ImportOutcome::Rejected(reason) = outcome {
-                            deliver(&home, &group_id, &fresh);
-                            let seq = cccc_core::shared_group::SgMeta::of(event)
-                                .map_or(0, |meta| meta.seq);
-                            return Ok(Err((seq, reason.to_string())));
-                        }
-                    }
-                    deliver(&home, &group_id, &fresh);
-                    Ok(Ok(()))
-                })
-                .await
-            };
-            match imported {
-                Ok(Ok(())) => from_seq += count,
-                Ok(Err((seq, reason))) => {
-                    // Skip only this author, and do not fetch the same event again.
-                    note_rejection(home, group_id, peer_key, &author, seq, &reason);
-                    continue 'authors;
-                }
-                Err(error) => {
-                    tracing::warn!(group_id, %error, "could not import shared Group events");
-                    return true;
-                }
-            }
+        let imported = {
+            let (home, group_id, author) = (home.clone(), group_id.to_owned(), author.clone());
+            blocking(move || import_page(&home, &group_id, peer_key, &author, &events)).await
+        };
+        match imported {
+            Ok((head, true)) if head < last => wake(home),
+            Ok((head, _)) if head >= from_seq => {}
+            Ok(_)
+                if cccc_core::shared_group::import::is_waiting(
+                    home, group_id, &author, from_seq,
+                ) => {}
+            _ => defer_fetch(home, group_id, peer_key, &author, from_seq),
         }
     }
     true
@@ -968,7 +1266,16 @@ fn deliver(home: &HomeLayout, group_id: &str, events: &[Event]) {
     if messages.is_empty() {
         return;
     }
-    let Ok(group) = GroupStore::new(home.clone()).and_then(|store| store.load(group_id)) else {
+    let Some(local_id) = messages.first().map(|event| &event.group_id) else {
+        return;
+    };
+    let Ok(Some(current)) = SharedGroupStore::for_local(home, local_id) else {
+        return;
+    };
+    if current.wire_id() != group_id {
+        return;
+    }
+    let Ok(group) = GroupStore::new(home.clone()).and_then(|store| store.load(local_id)) else {
         return;
     };
     for event in messages {
@@ -978,7 +1285,22 @@ fn deliver(home: &HomeLayout, group_id: &str, events: &[Event]) {
 
 /// An event a peer served that failed verification, so that author is not
 /// fetched from that peer again at that seq (§7: never partly applied).
-type Refusals = Mutex<BTreeMap<(PathBuf, String, [u8; 32], String), u64>>;
+type Refusals =
+    Mutex<BTreeMap<(PathBuf, String, [u8; 32], String), (u64, Option<std::time::Instant>)>>;
+
+fn defer_fetch(home: &HomeLayout, group_id: &str, peer: [u8; 32], author: &str, seq: u64) {
+    let mut all = refusals().lock().unwrap_or_else(|p| p.into_inner());
+    let key = (
+        home.root().to_path_buf(),
+        group_id.to_owned(),
+        peer,
+        author.to_owned(),
+    );
+    if all.get(&key) == Some(&(seq, None)) {
+        return;
+    }
+    all.insert(key, (seq, Some(std::time::Instant::now() + ROUND)));
+}
 
 fn refusals() -> &'static Refusals {
     static REFUSALS: OnceLock<Refusals> = OnceLock::new();
@@ -1001,7 +1323,9 @@ fn refused_before(
             peer,
             author.to_owned(),
         ))
-        .is_some_and(|seq| *seq == from)
+        .is_some_and(|(seq, until)| {
+            *seq == from && until.is_none_or(|until| until > std::time::Instant::now())
+        })
 }
 
 /// The latest rejections per Group, newest last, for `shared_group_status` (§17).
@@ -1039,7 +1363,7 @@ fn note_rejection(
                 peer,
                 author.to_owned(),
             ),
-            seq,
+            (seq, None),
         );
     let mut all = errors().lock().unwrap_or_else(|poison| poison.into_inner());
     let list = all
@@ -1066,7 +1390,7 @@ pub fn recent_errors(home: &HomeLayout, group_id: &str) -> Vec<serde_json::Value
         .unwrap_or_default()
 }
 
-const PARALLEL_PEERS: usize = 8;
+const PARALLEL_PEERS: usize = 2;
 const FIRST_RETRY: Duration = Duration::from_secs(30);
 const LONGEST_RETRY: Duration = Duration::from_secs(300);
 
@@ -1107,83 +1431,97 @@ fn note_reach(home: &HomeLayout, key: [u8; 32], reached: bool) {
 /// One pass over every shared Group and pending join.
 pub async fn round(home: &HomeLayout) {
     use_relays(home).await;
-    for pending in joining(home).into_iter().filter(|pending| !pending.refused) {
-        complete_join(home, pending).await;
-    }
-    let identity = match InstanceIdentity::load(home) {
-        Ok(identity) => identity,
-        Err(_) => return,
+    let joins =
+        futures_util::stream::iter(joining(home).into_iter().filter(|pending| !pending.refused))
+            .for_each_concurrent(2, |pending| {
+                let home = home.clone();
+                async move { complete_join(&home, pending).await }
+            });
+    let groups = async {
+        let Ok(identity) = InstanceIdentity::load(home) else {
+            return;
+        };
+        let Ok(groups) = SharedGroupStore::list(home) else {
+            return;
+        };
+        // A slow peer or a join in another Group must not serialize all replicas.
+        futures_util::stream::iter(groups)
+            .for_each_concurrent(4, |group_id| {
+                let home = home.clone();
+                let own_key = identity.public_key_b64.clone();
+                async move { sync_group(&home, &own_key, group_id).await }
+            })
+            .await;
     };
-    let Ok(groups) = SharedGroupStore::list(home) else {
+    tokio::join!(joins, groups);
+}
+
+async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
+    let Ok(store) = SharedGroupStore::new(home, &group_id) else {
         return;
     };
-    for group_id in groups {
-        let Ok(store) = SharedGroupStore::new(home, &group_id) else {
-            continue;
-        };
-        let Ok(roster) = store.roster() else { continue };
-        let own = roster.member_by_key(&identity.public_key_b64);
-        if roster.dissolved || own.is_none_or(|own| own.removed.is_some()) {
-            continue;
-        }
-        let peers = load_peers(home, &group_id);
-        {
-            let (home, group_id) = (home.clone(), group_id.clone());
-            if let Err(error) =
-                blocking(move || cccc_core::shared_group::agents::publish(&home, &group_id)).await
-            {
-                tracing::debug!(%error, "could not publish shared Group agents");
-            }
-        }
-        {
-            // Events held for the clock come due with time alone (§10), even
-            // while the member that sent them is offline.
-            let (home, group_id) = (home.clone(), group_id.clone());
-            let released = blocking(move || {
-                let joined_ms = SharedGroupStore::new(&home, &group_id)?.state()?.joined_ms;
-                let mut fresh = Vec::new();
-                let count =
-                    cccc_core::shared_group::import::release_due(&home, &group_id, &mut |local| {
-                        if authored_after(local, joined_ms) {
-                            fresh.push(local.clone());
-                        }
-                    })?;
-                deliver(&home, &group_id, &fresh);
-                Ok(count)
-            })
-            .await;
-            if let Err(error) = released {
-                tracing::debug!(%error, "could not release held shared Group events");
-            }
-        }
-        if store.is_leaving() {
-            ask_to_leave(home, &store, &roster, &peers).await;
-            continue;
-        }
-        let others: Vec<([u8; 32], Vec<String>)> = roster
-            .active()
-            .filter(|member| member.key != identity.public_key_b64)
-            .filter_map(|member| {
-                Some((
-                    key_bytes(&member.key)?,
-                    peers.addresses.get(&member.handle).cloned()?,
-                ))
-            })
-            .collect();
-        let due: Vec<_> = others
-            .into_iter()
-            .filter(|(key, _)| due(home, *key))
-            .collect();
-        futures_util::stream::iter(due)
-            .for_each_concurrent(PARALLEL_PEERS, |(key, addresses)| {
-                let group_id = group_id.clone();
-                async move {
-                    let reached = sync_member(home, &group_id, key, addresses).await;
-                    note_reach(home, key, reached);
-                }
-            })
-            .await;
+    let Ok(roster) = store.roster() else { return };
+    let own = roster.member_by_key(own_key);
+    if roster.dissolved || own.is_none_or(|own| own.removed.is_some()) {
+        return;
     }
+    let peers = load_peers(home, &group_id);
+    {
+        let (home, group_id) = (home.clone(), group_id.clone());
+        if let Err(error) =
+            blocking(move || cccc_core::shared_group::agents::publish(&home, &group_id)).await
+        {
+            tracing::debug!(%error, "could not publish shared Group agents");
+        }
+    }
+    {
+        // Events held for the clock come due with time alone (§10), even
+        // while the member that sent them is offline.
+        let (home, group_id) = (home.clone(), group_id.clone());
+        let released = blocking(move || {
+            let joined_ms = SharedGroupStore::new(&home, &group_id)?.state()?.joined_ms;
+            let mut fresh = Vec::new();
+            let count =
+                cccc_core::shared_group::import::release_due(&home, &group_id, &mut |local| {
+                    if authored_after(local, joined_ms) {
+                        fresh.push(local.clone());
+                    }
+                })?;
+            deliver(&home, &group_id, &fresh);
+            Ok(count)
+        })
+        .await;
+        if let Err(error) = released {
+            tracing::debug!(%error, "could not release held shared Group events");
+        }
+    }
+    if store.is_leaving() {
+        ask_to_leave(home, &store, &roster, &peers).await;
+        return;
+    }
+    let others: Vec<([u8; 32], Vec<String>)> = roster
+        .active()
+        .filter(|member| member.key != own_key)
+        .filter_map(|member| {
+            Some((
+                key_bytes(&member.key)?,
+                peers.addresses.get(&member.handle).cloned()?,
+            ))
+        })
+        .collect();
+    let due: Vec<_> = others
+        .into_iter()
+        .filter(|(key, _)| due(home, *key))
+        .collect();
+    futures_util::stream::iter(due)
+        .for_each_concurrent(PARALLEL_PEERS, |(key, addresses)| {
+            let group_id = group_id.clone();
+            async move {
+                let reached = sync_member(home, &group_id, key, addresses).await;
+                note_reach(home, key, reached);
+            }
+        })
+        .await;
 }
 
 /// A leaving member asks the owner to apply it, and stops pulling meanwhile (§15).
@@ -1254,12 +1592,18 @@ impl SharedGroupInbound for Inbound {
     fn handle(
         &self,
         peer_key: [u8; 32],
+        paths: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
         let home = self.home.clone();
         Box::pin(async move {
-            let request: Request =
+            let mut request: Request =
                 serde_json::from_slice(&request).map_err(|_| "malformed request".to_owned())?;
+            // Ignore unverified address claims. Use paths observed by QUIC instead.
+            if let Request::Join { addresses, .. } | Request::Sync { addresses, .. } = &mut request
+            {
+                *addresses = paths;
+            }
             let response = tokio::task::spawn_blocking(move || answer(&home, peer_key, request))
                 .await
                 .map_err(|error| error.to_string())?;
@@ -1283,6 +1627,14 @@ pub(crate) fn spawn(home: &HomeLayout) {
         let refresh = home.clone();
         let _ = blocking(move || {
             for group_id in SharedGroupStore::list(&refresh)? {
+                if validate_group_id(&group_id).is_err() {
+                    continue;
+                }
+                // Older replicas saved an unused copy after joining. Reconnects use
+                // the instance identity and the roster, never the invitation.
+                let _ = std::fs::remove_file(
+                    shared_dir(&refresh).join(&group_id).join("join_key.json"),
+                );
                 if let Err(error) = SharedGroupStore::new(&refresh, &group_id)?.refresh_mirror() {
                     tracing::debug!(%error, group_id, "could not refresh a shared Group mirror");
                 }
@@ -1346,6 +1698,14 @@ async fn start(host: &Arc<dyn SharedGroupHost>, home: &HomeLayout) -> bool {
 }
 
 pub async fn shutdown(home: &HomeLayout) {
+    cursors()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(root, _, _), _| root != home.root());
+    refusals()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(root, _, _, _), _| root != home.root());
     if let Some(host) = host() {
         host.stop(home.clone()).await;
     }

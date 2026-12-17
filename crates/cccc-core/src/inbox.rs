@@ -503,6 +503,18 @@ pub fn is_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     {
         return false;
     }
+    // A concurrently created agent outside the shared limit does not
+    // participate in broadcasts, even on its own replica (§19.1).
+    if event.data.contains_key("sg")
+        && group
+            .extra
+            .get(crate::shared_group::store::SHARED_GROUP_KEY)
+            .and_then(|shared| shared.get("over_limit"))
+            .and_then(Value::as_array)
+            .is_some_and(|over| over.iter().any(|id| id == actor_id))
+    {
+        return false;
+    }
     let to: Vec<_> = event
         .data
         .get("to")

@@ -2,8 +2,8 @@
 //! events to them (§7, §8). Imports are serialized per Group by their own lock,
 //! taken before the ledger writer lock; the replica-state lock is only ever held
 //! briefly and never while waiting for the ledger.
-use super::append::{to_local, wire_form};
-use super::chain::{EventChainError, SgMeta, verify_event};
+use super::append::{belongs_to, localize, wire_form};
+use super::chain::{EventChainError, SgMeta, authenticate, event_hash, extend, material};
 use super::store::SharedGroupStore;
 use super::{Hlc, VersionVector};
 use crate::HomeLayout;
@@ -15,6 +15,51 @@ use std::path::PathBuf;
 
 /// The most events a replica keeps waiting for an earlier seq.
 pub const MAX_WAITING: usize = 8192;
+const MAX_WAITING_PER_AUTHOR: usize = 1024;
+const MAX_WAITING_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_AUTHOR_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Evidence must contain two independently authenticated statements, never a peer's accusation.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct ConflictProof {
+    pub first: Event,
+    pub second: Event,
+}
+
+pub fn conflict_proof(store: &SharedGroupStore, author: &str) -> io::Result<ConflictProof> {
+    super::validate_handle(author)?;
+    read_json(&store.path(&format!("conflict-{author}.json")))
+}
+
+pub fn record_conflict(store: &SharedGroupStore, proof: &ConflictProof) -> io::Result<bool> {
+    let roster = store.roster()?;
+    let (Ok(first), Ok(second)) = (
+        authenticate(&roster, &proof.first),
+        authenticate(&roster, &proof.second),
+    ) else {
+        return Ok(false);
+    };
+    if first.author != second.author
+        || first.seq != second.seq
+        || material(&proof.first) == material(&proof.second)
+    {
+        return Ok(false);
+    }
+    store.locked(|| {
+        let mut state = store.state()?;
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            state.conflicts.entry(first.author)
+        {
+            write_secret_json(
+                &store.path(&format!("conflict-{}.json", entry.key())),
+                proof,
+            )?;
+            entry.insert(first.seq);
+            store.save_state(&state)?;
+        }
+        Ok(true)
+    })
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ImportOutcome {
@@ -30,6 +75,13 @@ pub enum ImportOutcome {
 
 fn ledger(home: &HomeLayout, group_id: &str) -> PathBuf {
     home.groups_dir().join(group_id).join("ledger.jsonl")
+}
+
+fn remove_waiting(path: &std::path::Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn waiting_dir(home: &HomeLayout, group_id: &str) -> PathBuf {
@@ -63,7 +115,9 @@ pub fn release_due(
         .collect();
     let mut imported = 0;
     for author in authors {
-        let next = store.state()?.head(&author).seq + 1;
+        let Some(next) = store.state()?.head(&author).seq.checked_add(1) else {
+            continue;
+        };
         let path = waiting_path(home, group_id, &author, next);
         let Ok(event) = read_json::<Event>(&path) else {
             continue;
@@ -72,7 +126,7 @@ pub fn release_due(
             ImportOutcome::Appended { released } => imported += 1 + released,
             ImportOutcome::Waiting => {}
             ImportOutcome::AlreadyHeld | ImportOutcome::Rejected(_) => {
-                std::fs::remove_file(&path)?;
+                remove_waiting(&path)?;
             }
         }
     }
@@ -128,11 +182,13 @@ pub fn import_with(
         // clock: it is in the ledger now, so the copy only took a waiting slot.
         let held = waiting_path(home, group_id, &author, seq);
         if held.is_file() {
-            std::fs::remove_file(&held)?;
+            remove_waiting(&held)?;
         }
         let mut released = 0;
         loop {
-            let next = store.state()?.head(&author).seq + 1;
+            let Some(next) = store.state()?.head(&author).seq.checked_add(1) else {
+                break;
+            };
             let path = waiting_path(home, group_id, &author, next);
             let Ok(event) = read_json::<Event>(&path) else {
                 break;
@@ -141,7 +197,7 @@ pub fn import_with(
             if outcome == ImportOutcome::Waiting {
                 break;
             }
-            std::fs::remove_file(&path)?;
+            remove_waiting(&path)?;
             if !matches!(outcome, ImportOutcome::Appended { .. }) {
                 break;
             }
@@ -161,25 +217,97 @@ fn import_one(
 ) -> io::Result<ImportOutcome> {
     let roster = store.roster()?;
     let state = store.state()?;
-    let author = SgMeta::of(wire).map(|meta| meta.author).unwrap_or_default();
-    let (meta, head) = match verify_event(&roster, wire, &state.head(&author)) {
-        Ok(verified) => verified,
+    let meta = match authenticate(&roster, wire) {
+        Ok(meta) => meta,
+        Err(reason) => return Ok(ImportOutcome::Rejected(reason)),
+    };
+    let author = meta.author.clone();
+    let deny = |what: &str| {
+        ImportOutcome::Rejected(EventChainError::Unauthorized {
+            author: author.clone(),
+            what: what.to_owned(),
+        })
+    };
+    if !super::append::replicated(&wire.kind) {
+        return Ok(deny("a local-only event"));
+    }
+    if let Some(&seq) = state.conflicts.get(&author) {
+        return Ok(ImportOutcome::Rejected(EventChainError::Conflict {
+            author,
+            seq,
+        }));
+    }
+    let previous = state.head(&author);
+    // The signature is valid. A relay's damaged copy must never pause an author.
+    let held = meta.seq <= previous.seq;
+    let path = waiting_path(home, group_id, &author, meta.seq);
+    let earlier = if held {
+        if previous.seq == meta.seq && previous.hash == event_hash(wire) {
+            return Ok(ImportOutcome::AlreadyHeld);
+        }
+        export(home, group_id, &author, meta.seq, 1)?
+            .into_iter()
+            .next()
+    } else {
+        read_json::<Event>(&path).ok()
+    };
+    if let Some(first) = earlier
+        && first != *wire
+        && record_conflict(
+            store,
+            &ConflictProof {
+                first,
+                second: wire.clone(),
+            },
+        )?
+    {
+        return Ok(ImportOutcome::Rejected(EventChainError::Conflict {
+            author,
+            seq: meta.seq,
+        }));
+    }
+    let head = match extend(&meta, wire, &previous) {
+        Ok(head) => head,
         Err(EventChainError::AlreadyHeld { .. }) => return Ok(ImportOutcome::AlreadyHeld),
         Err(EventChainError::Gap { seq, .. }) => return wait(home, group_id, &author, seq, wire),
-        Err(rejected) => return Ok(ImportOutcome::Rejected(rejected)),
+        Err(reason) => return Ok(ImportOutcome::Rejected(reason)),
     };
-    let clock = Hlc::parse(&meta.hlc).unwrap_or_default();
+    let clock = Hlc::parse(&meta.hlc).expect("verified clock");
+    if state
+        .author_clocks
+        .get(&author)
+        .and_then(|last| Hlc::parse(last))
+        .is_some_and(|last| clock <= last)
+    {
+        return Ok(ImportOutcome::Rejected(EventChainError::BadClock));
+    }
+    let local_id = store.local_id()?;
+    if !super::append::permitted_source(&ledger(home, &local_id), wire, &author)? {
+        return Ok(deny("another principal's reply request"));
+    }
+    if author != roster.owner().handle
+        && wire.by != "system"
+        && wire.by != super::user_principal(&author)
+        && store
+            .remote_agents()?
+            .agents
+            .get(&wire.by)
+            .is_none_or(|(owner, _)| owner != &author)
+    {
+        return Ok(deny("an unpublished agent"));
+    }
     let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
     if clock.too_far_ahead(now) {
         // Held until the local clock catches up (§10).
         return wait(home, group_id, &author, meta.seq, wire);
     }
     let mut local = wire.clone();
-    to_local(&mut local, own);
-    crate::ledger::append(&ledger(home, group_id), &local)?;
+    localize(&mut local, own, &local_id);
+    crate::ledger::append_imported(&ledger(home, &local_id), &local)?;
     store.locked(|| {
         let mut state = store.state()?;
-        state.heads.insert(author.clone(), head.clone());
+        state.heads.insert(author.clone(), head);
+        state.author_clocks.insert(author.clone(), meta.hlc);
         state.observe(clock);
         store.save_state(&state)
     })?;
@@ -197,11 +325,43 @@ fn wait(
 ) -> io::Result<ImportOutcome> {
     let dir = waiting_dir(home, group_id);
     std::fs::create_dir_all(&dir)?;
-    let waiting = std::fs::read_dir(&dir)?.count();
     let path = waiting_path(home, group_id, author, seq);
-    if waiting >= MAX_WAITING && !path.exists() {
-        return Err(io::Error::other(
-            "too many shared Group events are waiting for earlier ones",
+    if read_json::<Event>(&path).is_ok_and(|held| held == *wire) {
+        return Ok(ImportOutcome::Waiting);
+    }
+    // Serialized by import.lock. Count the actual file encoding, including its newline.
+    let bytes = serde_json::to_vec_pretty(wire)
+        .map_err(io::Error::other)?
+        .len() as u64
+        + 1;
+    let (mut total, mut own) = (bytes, bytes);
+    let (mut count, mut by_author) = (1usize, 1usize);
+    let prefix = format!("{author}-");
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        if entry.path() == path {
+            continue;
+        }
+        let size = match entry.metadata() {
+            Ok(info) => info.len(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        total = total.saturating_add(size);
+        count += 1;
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            own = own.saturating_add(size);
+            by_author += 1;
+        }
+    }
+    if count > MAX_WAITING
+        || by_author > MAX_WAITING_PER_AUTHOR
+        || total > MAX_WAITING_BYTES
+        || own > MAX_AUTHOR_BYTES
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "shared Group pending capacity reached",
         ));
     }
     write_secret_json(&path, wire)?;
@@ -226,20 +386,34 @@ pub fn export(
     let store = SharedGroupStore::new(home, group_id)?;
     let own = own_handle(home, &store)?;
     let roster = store.roster()?;
-    let mut events: Vec<(u64, Event)> = crate::ledger::read_all(&ledger(home, group_id))?
+    if roster.dissolved {
+        return Ok(Vec::new());
+    }
+    // An author's committed events are contiguous in ledger order. Clone
+    // only the requested window, including when comparing an older head.
+    let batch = crate::ledger::inspect(&ledger(home, &store.local_id()?), |events, _| {
+        events
+            .iter()
+            .filter(|event| {
+                let Some(meta) = event.data.get("sg") else {
+                    return false;
+                };
+                belongs_to(event, group_id)
+                    && meta.get("author").and_then(serde_json::Value::as_str) == Some(author)
+                    && meta
+                        .get("seq")
+                        .and_then(serde_json::Value::as_u64)
+                        .is_some_and(|seq| {
+                            seq >= from_seq && !super::store::revoked(&roster, author, seq)
+                        })
+            })
+            .take(limit)
+            .cloned()
+            .collect::<Vec<_>>()
+    })?;
+    Ok(batch
         .into_iter()
-        .filter_map(|event| {
-            let meta = SgMeta::of(&event)?;
-            (meta.author == author
-                && meta.seq >= from_seq
-                && !super::store::revoked(&roster, author, meta.seq))
-            .then_some((meta.seq, event))
-        })
-        .collect();
-    events.sort_by_key(|(seq, _)| *seq);
-    Ok(events
-        .into_iter()
-        .take(limit)
-        .map(|(_, event)| wire_form(&event, &own).0)
+        .map(|event| wire_form(&event, &own).0)
+        .filter(|wire| super::append::replicated(&wire.kind) && authenticate(&roster, wire).is_ok())
         .collect())
 }

@@ -118,7 +118,7 @@ impl SharedGroupStore {
         (cards.into_iter().map(|(_, _, id)| id).collect(), over)
     }
 
-    fn published(&self) -> io::Result<BTreeMap<String, AgentCard>> {
+    pub(super) fn published(&self) -> io::Result<BTreeMap<String, AgentCard>> {
         match read_json(&self.path("published_agents.json")) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
             other => other,
@@ -142,8 +142,9 @@ pub fn publish(home: &HomeLayout, group_id: &str) -> io::Result<usize> {
         return Ok(0);
     }
     let groups = GroupStore::new(home.clone())?;
-    let group = groups.load(group_id)?;
-    let ledger = groups.ledger_path(group_id)?;
+    let local_id = store.local_id()?;
+    let group = groups.load(&local_id)?;
+    let ledger = groups.ledger_path(&local_id)?;
     let current: BTreeMap<String, AgentCard> = crate::actors::visible(&group)
         .filter(|actor| agent_owner(&actor.id, &roster) == own.handle)
         .map(|actor| (actor.id.clone(), card(&group, actor)))
@@ -166,7 +167,7 @@ pub fn publish(home: &HomeLayout, group_id: &str) -> io::Result<usize> {
         )
         .collect::<Vec<_>>();
     for (id, data) in changes {
-        let mut event = Event::new(AGENT_KIND, group_id);
+        let mut event = Event::new(AGENT_KIND, &local_id);
         event.by = "system".into();
         if let Value::Object(map) = data {
             event.data = map;

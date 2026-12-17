@@ -201,6 +201,18 @@ impl LedgerFollower {
 }
 
 pub fn append(path: &Path, event: &Event) -> io::Result<()> {
+    if event.data.contains_key("sg") {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "shared metadata is reserved for the ledger",
+        ));
+    }
+    crate::shared_group::append::preflight(path, event)?;
+    append_with(path, event, append_locked)
+}
+
+/// Only the replica importer can supply an already authenticated wire event.
+pub(crate) fn append_imported(path: &Path, event: &Event) -> io::Result<()> {
     append_with(path, event, append_locked)
 }
 

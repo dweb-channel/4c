@@ -148,6 +148,30 @@ fn local_foreman_can_manage_other_group_actors_and_lifecycle_with_by_group_id() 
     );
     assert!(!peer_group_stop_refused.ok);
 
+    // A matching display ID does not transfer the target foreman's authority.
+    for op in [
+        "group_update",
+        "group_preamble_set",
+        "group_preamble_reset",
+        "group_reset",
+        "group_delete",
+    ] {
+        let result = call(
+            &home,
+            op,
+            json!({
+                "by":"lead-b", "by_group_id":source_group_id, "group_id":target_group_id,
+                "title":"Other", "content":"Other",
+                "confirm":if op == "group_preamble_reset" { "preamble" } else { &target_group_id }
+            }),
+        );
+        let error = result.error.expect("operation must be refused");
+        assert!(
+            error.message.contains("authority in the target Group"),
+            "{op}: {error:?}"
+        );
+    }
+
     // Unknown caller group is refused.
     let bad_caller_group = call(
         &home,

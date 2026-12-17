@@ -44,10 +44,10 @@ impl SharedGroupHost for MemoryHost {
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
         let all = self.inbound.lock().expect("hosts");
-        let caller = all
-            .values()
-            .find(|(existing, _, _)| existing.root() == home.root())
-            .map(|(_, key, _)| *key)
+        let (caller, port) = all
+            .iter()
+            .find(|(_, (existing, _, _))| existing.root() == home.root())
+            .map(|(port, (_, key, _))| (*key, *port))
             .expect("caller started");
         let target = addresses
             .iter()
@@ -57,7 +57,9 @@ impl SharedGroupHost for MemoryHost {
         drop(all);
         Box::pin(async move {
             let inbound = target.ok_or("unreachable")?;
-            inbound.handle(caller, request).await
+            inbound
+                .handle(caller, vec![format!("127.0.0.1:{port}")], request)
+                .await
         })
     }
 }
@@ -171,6 +173,10 @@ async fn a_member_joins_with_a_key_and_both_replicas_converge() {
     let refused = joining(&carol);
     assert_eq!(refused.len(), 1);
     assert!(refused[0].refused);
+    assert!(
+        refused[0].key.secret.is_empty(),
+        "refused invitation was discarded"
+    );
     assert!(
         GroupStore::new(carol.clone())
             .expect("groups")
@@ -599,4 +605,452 @@ fn relay_urls_travel_with_the_addresses() {
             "https://b.example.com/"
         ]
     );
+}
+
+#[test]
+fn joins_check_ids_and_existing_paths_before_writing() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = instance(&temp, "protected");
+    let owner = InstanceIdentity::load(&home).unwrap();
+    let key = |id| JoinKey::create(id, &owner.public_key_b64, OwnerAddr::default(), None, None);
+    for id in ["", "g_invalid/name", "g_invalid.name", "g_..", "joining"] {
+        assert!(begin_join(&home, key(id), "Member", None).is_err());
+        assert!(cancel_join(&home, id).is_err());
+    }
+    let group = GroupStore::new(home.clone())
+        .unwrap()
+        .create("keep", "")
+        .unwrap();
+    let existing = &group.group_id;
+    assert_eq!(
+        begin_join(&home, key(existing), "Member", None)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    let orphan = shared_dir(&home).join("g_orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("keys.json"), b"retained").unwrap();
+    assert!(begin_join(&home, key("g_orphan"), "Member", None).is_err());
+    assert_eq!(
+        std::fs::read(orphan.join("keys.json")).unwrap(),
+        b"retained"
+    );
+    assert!(joining(&home).is_empty());
+    let pending = key("g_fresh");
+    begin_join(&home, pending.clone(), "Member", None).unwrap();
+    begin_join(&home, pending.clone(), "Member", None).unwrap();
+    assert!(begin_join(&home, key("g_fresh"), "Member", None).is_err());
+    assert_eq!(joining(&home)[0].key, pending);
+    cancel_join(&home, "g_fresh").unwrap();
+    assert!(joining(&home).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn single_use_reservation_survives_interruption_and_retries() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "reserve").await;
+    let carol = instance(&temp, "reserve-carol");
+    let peer = InstanceIdentity::load(&carol).unwrap().public_key_b64;
+    let other = InstanceIdentity::load(&instance(&temp, "reserve-other"))
+        .unwrap()
+        .public_key_b64;
+    let key = create_key(&alice, &id, None, Some(1)).unwrap();
+    let store = store(&alice, &id);
+    let mut keys = store.keys().unwrap();
+    let record = keys.iter_mut().find(|k| k.key_id == key.key_id).unwrap();
+    // Simulate a stop after the durable reservation and before roster publication.
+    record
+        .admit(&key.secret, &peer, chrono::Utc::now())
+        .unwrap();
+    store.save_keys(&keys).unwrap();
+    assert!(
+        !store
+            .roster()
+            .unwrap()
+            .members
+            .iter()
+            .any(|m| m.key == peer)
+    );
+    assert!(admit(&alice, &id, &key.key_id, &key.secret, &other, "Other").is_err());
+    let (first, handle) = admit(&alice, &id, &key.key_id, &key.secret, &peer, "Carol").unwrap();
+    let (again, second) = admit(&alice, &id, &key.key_id, &key.secret, &peer, "New Name").unwrap();
+    assert_eq!(first.epoch, again.epoch);
+    assert_eq!(handle, second);
+    assert_eq!(store.keys().unwrap().last().unwrap().used_by, vec![peer]);
+    assert!(!shared_dir(&bob).join(&id).join("join_key.json").exists());
+    assert!(joining(&bob).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delayed_join_cannot_replace_an_existing_group() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "delayed").await;
+    let key = create_key(&alice, &id, None, None).unwrap();
+    let before = store(&bob, &id).roster().unwrap();
+    let fresh = owner_change(&alice, &id, |roster, _| {
+        roster.dissolve();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        create_replica(&bob, &key, &fresh, "replacement", "")
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(store(&bob, &id).roster().unwrap().epoch, before.epoch);
+    assert!(
+        !GroupStore::new(bob)
+            .unwrap()
+            .load(&id)
+            .unwrap()
+            .title
+            .contains("replacement")
+    );
+}
+
+#[test]
+fn fetch_windows_are_contiguous_and_rotate_past_a_stalled_author() {
+    let mut work = vec![
+        ("alice".to_owned(), 1, u64::MAX),
+        ("bob".to_owned(), 1, 4),
+        ("carol".to_owned(), 1, 9),
+    ];
+    rotate_authors(&mut work, "alice");
+    assert_eq!(work[0].0, "bob");
+    let event = |seq| {
+        let mut event = Event::new("chat.message", "g_batch");
+        event.data.insert(
+            "sg".into(),
+            serde_json::json!({"seq":seq,"author":"alice","hlc":"1-0","prev":""}),
+        );
+        event
+    };
+    let valid = |batch: &[Event]| valid_batch(batch, "g_batch", "alice", 1, u64::MAX, 2);
+    assert!(!valid(&[]));
+    assert!(!valid(&[event(2)]));
+    assert!(!valid(&[event(1), event(1)]));
+    assert!(!valid(&[event(1), event(2), event(3)]));
+    assert!(valid(&[event(1), event(2)]));
+    assert!(!valid_batch(
+        &[event(u64::MAX), event(0)],
+        "g_batch",
+        "alice",
+        u64::MAX,
+        u64::MAX,
+        2
+    ));
+}
+
+#[tokio::test]
+async fn owner_compares_equal_length_histories_and_verifies_the_second_event() {
+    use cccc_core::shared_group::{Hlc, chain::ChainHead, seal_event};
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "heads").await;
+    let signer = InstanceIdentity::load(&bob).unwrap();
+    send(&bob, &id, "one");
+    let mut other = Event::new("chat.message", &id);
+    other.by = "user:bob".into();
+    other.data.insert("to".into(), serde_json::json!(["@all"]));
+    other.data.insert("text".into(), serde_json::json!("two"));
+    seal_event(
+        &signer,
+        &mut other,
+        "bob",
+        &ChainHead::default(),
+        Hlc::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        import_with(&alice, &id, &other, &mut |_| {}).unwrap(),
+        ImportOutcome::Appended { .. }
+    ));
+    let owner = store(&alice, &id);
+    let peer = key_bytes(&signer.public_key_b64).unwrap();
+    let request = conflicts::request(
+        &alice,
+        &owner.roster().unwrap(),
+        peer,
+        &owner.state().unwrap(),
+    )
+    .unwrap();
+    conflicts::check(&alice, &id, peer, &local_addresses(&bob), request).await;
+    assert_eq!(owner.state().unwrap().conflicts.get("bob"), Some(&1));
+    assert_eq!(texts(&alice, &id), vec![("user:bob".into(), "two".into())]);
+}
+
+#[tokio::test]
+async fn owner_checks_conflicting_signed_heads_without_accepting_a_peers_claim() {
+    use cccc_core::shared_group::import::{ConflictProof, record_conflict};
+    use cccc_core::shared_group::{Hlc, chain::ChainHead, seal_event};
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "compare").await;
+    let signing = InstanceIdentity::load(&bob).unwrap();
+    let signed = |text: &str| {
+        let mut event = Event::new("chat.message", &id);
+        event.by = "user:bob".into();
+        event.data.insert("to".into(), serde_json::json!(["@all"]));
+        event.data.insert("text".into(), serde_json::json!(text));
+        seal_event(
+            &signing,
+            &mut event,
+            "bob",
+            &ChainHead::default(),
+            Hlc::default(),
+        )
+        .unwrap();
+        event
+    };
+    let first = signed("one");
+    let second = signed("two");
+    let owner = store(&alice, &id);
+    let local = store(&bob, &id);
+    let mut damaged = second.clone();
+    damaged
+        .data
+        .insert("text".into(), serde_json::json!("changed"));
+    assert!(
+        !record_conflict(
+            &local,
+            &ConflictProof {
+                first: first.clone(),
+                second: damaged
+            }
+        )
+        .unwrap()
+    );
+    assert!(record_conflict(&local, &ConflictProof { first, second }).unwrap());
+    let peer = key_bytes(&signing.public_key_b64).unwrap();
+    let request = conflicts::request(
+        &alice,
+        &owner.roster().unwrap(),
+        peer,
+        &owner.state().unwrap(),
+    )
+    .unwrap();
+    let addresses = local_addresses(&bob);
+    conflicts::check(&alice, &id, peer, &addresses, request).await;
+    assert_eq!(owner.state().unwrap().conflicts.get("bob"), Some(&1));
+    assert!(
+        conflicts::request(
+            &alice,
+            &owner.roster().unwrap(),
+            peer,
+            &owner.state().unwrap()
+        )
+        .is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_history_does_not_starve_another_group() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "fair").await;
+    let identity = InstanceIdentity::load(&alice).unwrap();
+    let peer = key_bytes(&identity.public_key_b64).unwrap();
+    let second = GroupStore::new(alice.clone())
+        .unwrap()
+        .create("healthy", "")
+        .unwrap()
+        .group_id;
+    let mut roster = Roster::create(&second, &identity.public_key_b64, "Alice", "");
+    roster.sign(&identity).unwrap();
+    store(&alice, &second).save_roster(&roster).unwrap();
+    let key = create_key(&alice, &second, None, None).unwrap();
+    begin_join(&bob, key, "Bob", None).unwrap();
+    round(&bob).await;
+
+    // A fixture with an advertised head but no matching event must yield.
+    let source = store(&alice, &id);
+    let mut state = source.state().unwrap();
+    state.heads.entry("alice".into()).or_default().seq = u64::MAX;
+    source.save_state(&state).unwrap();
+    send(&alice, &second, "healthy");
+    tokio::time::timeout(Duration::from_secs(5), round(&bob))
+        .await
+        .expect("bounded round");
+    assert_eq!(
+        texts(&bob, &second),
+        vec![("user:alice".into(), "healthy".into())]
+    );
+    assert!(refused_before(&bob, &id, peer, "alice", 1));
+    assert!(!refused_before(&bob, &second, peer, "alice", 1));
+    assert_eq!(store(&bob, &id).state().unwrap().head("alice").seq, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dial_back_uses_authenticated_paths_and_only_roster_members() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "hints").await;
+    let bob_key = key_bytes(&InstanceIdentity::load(&bob).unwrap().public_key_b64).unwrap();
+    let roster = store(&alice, &id).roster().unwrap();
+    assert!(
+        wanted(
+            &roster,
+            &VersionVector::new(),
+            &VersionVector::from([("unknown".into(), 7)])
+        )
+        .is_empty()
+    );
+    let req = Request::Sync {
+        group_id: id.clone(),
+        roster,
+        vv: VersionVector::new(),
+        addresses: vec!["192.168.1.17:9321".into(), "https://other.example/".into()],
+    };
+    let link = Inbound {
+        home: alice.clone(),
+    };
+    link.handle(
+        bob_key,
+        vec!["10.2.3.4:4444".into()],
+        serde_json::to_vec(&req).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(load_peers(&alice, &id).addresses["bob"], ["10.2.3.4:4444"]);
+    owner_change(&alice, &id, |r, _| r.remove("bob", 0)).unwrap();
+    assert!(!load_peers(&alice, &id).addresses.contains_key("bob"));
+}
+
+#[test]
+fn history_pages_stop_before_the_frame_limit() {
+    let first = Event::new("chat.message", "g_large");
+    let second = Event::new("chat.message", "g_large");
+    let limit = serde_json::to_vec(&first).unwrap().len() + 33;
+    let page = history_page(vec![first.clone(), second], limit);
+    assert!(serde_json::to_vec(&page).unwrap().len() <= limit);
+    let Response::Events { events } = page else {
+        panic!("missing history page")
+    };
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].id, first.id);
+    assert!(matches!(
+        history_page(vec![first], 1),
+        Response::Refused { .. }
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
+    let temp = tempfile::tempdir().unwrap();
+    let (owner, member, id) = alice_and_bob(&temp, "turn").await;
+    let groups = GroupStore::new(owner.clone()).unwrap();
+    let scope = cccc_core::scope::detect(temp.path()).unwrap();
+    cccc_core::group_scope::attach(&groups, &id, scope).unwrap();
+    groups
+        .mutate(&id, |doc| {
+            cccc_core::actors::add(doc, cccc_contracts::Actor::new("local-agent"))?;
+            doc.extra
+                .insert("local_setting".into(), serde_json::json!("keep"));
+            Ok(())
+        })
+        .unwrap();
+    let before = groups.load(&id).unwrap();
+    let key = create_key(&owner, &id, None, None).unwrap();
+    send(&owner, &id, "original share");
+    round(&member).await;
+    assert!(SharedGroupStore::stop_sharing(&member, &id).is_err());
+    assert!(!store(&owner, &id).roster().unwrap().dissolved);
+    SharedGroupStore::stop_sharing(&owner, &id).unwrap();
+    SharedGroupStore::stop_sharing(&owner, &id).unwrap();
+    assert!(SharedGroupStore::for_local(&owner, &id).unwrap().is_none());
+    assert!(store(&owner, &id).keys().unwrap().is_empty());
+    assert!(store(&owner, &id).roster().unwrap().dissolved);
+    store(&owner, &id).refresh_mirror().unwrap();
+    let local = groups.load(&id).unwrap();
+    assert_eq!(local.generation, before.generation);
+    assert_eq!(local.actors, before.actors);
+    assert_eq!(local.scopes, before.scopes);
+    assert_eq!(local.active_scope_key, before.active_scope_key);
+    assert_eq!(local.extra["local_setting"], "keep");
+    assert!(!local.extra.contains_key("shared_group"));
+    send(&owner, &id, "private interval");
+    assert!(export(&owner, &id, "alice", 1, 100).unwrap().is_empty());
+
+    // The original member is still offline while the owner starts a new share.
+    SharedGroupStore::share(&owner, &id, "Alice").unwrap();
+    let current = SharedGroupStore::for_local(&owner, &id).unwrap().unwrap();
+    let next = current.wire_id().to_owned();
+    assert_ne!(next, id);
+    assert_eq!(current.local_id().unwrap(), id);
+    assert!(create_key(&owner, &id, None, None).is_err());
+    let peer = InstanceIdentity::load(&member).unwrap();
+    assert!(
+        admit(
+            &owner,
+            &id,
+            &key.key_id,
+            &key.secret,
+            &peer.public_key_b64,
+            "Bob"
+        )
+        .is_err()
+    );
+    round(&member).await;
+    assert!(store(&member, &id).roster().unwrap().dissolved);
+    assert!(try_send(&member, &id, "closed").is_err());
+    assert_eq!(
+        texts(&member, &id),
+        vec![("user:alice".into(), "original share".into())]
+    );
+    assert_eq!(current.roster().unwrap().members.len(), 1);
+
+    // A fresh invitation is usable on an instance that kept its old history.
+    let ledger = groups.ledger_path(&id).unwrap();
+    let private = cccc_core::ledger::read_all(&ledger)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.data.get("text").is_some_and(|s| s == "private interval"))
+        .unwrap();
+    let mut reply = Event::new("chat.message", &id);
+    reply.by = "user".into();
+    reply.data=serde_json::json!({"to":["@all"], "reply_to":private.id,"quote_text":"private interval","text":"quoted"}).as_object().unwrap().clone();
+    assert_eq!(
+        cccc_core::ledger::append(&ledger, &reply)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    send(&owner, &id, "new share");
+    let invite = create_key(&owner, &next, None, None).unwrap();
+    begin_join(&member, invite, "Bob", None).unwrap();
+    round(&member).await;
+    round(&owner).await;
+    round(&member).await;
+    assert_eq!(
+        texts(&member, &next),
+        vec![("user:alice".into(), "new share".into())]
+    );
+    let replica = GroupStore::new(member.clone())
+        .unwrap()
+        .load(&next)
+        .unwrap();
+    assert_eq!(replica.title, before.title);
+    assert!(cccc_core::actors::shared_agents(&replica).any(|actor| actor["id"] == "local-agent"));
+    send(&member, &next, "reply");
+    round(&owner).await;
+    assert_eq!(
+        texts(&owner, &id)
+            .iter()
+            .map(|e| e.1.as_str())
+            .collect::<Vec<_>>(),
+        ["original share", "private interval", "new share", "reply"]
+    );
+    assert_eq!(
+        export(&owner, &next, "bob", 1, 1).unwrap()[0].group_id,
+        next
+    );
+    store(&owner, &id).refresh_mirror().unwrap();
+    assert_eq!(
+        groups.load(&id).unwrap().extra["shared_group"]["people"][0]["handle"],
+        "bob"
+    );
+    SharedGroupStore::stop_sharing(&owner, &id).unwrap();
+    send(&owner, &id, "local again");
+    round(&member).await;
+    assert!(try_send(&member, &next, "closed too").is_err());
+    SharedGroupStore::purge_local(&owner, &id).unwrap();
+    assert!(!current.is_shared() && !store(&owner, &id).is_shared());
 }

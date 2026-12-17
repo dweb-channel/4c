@@ -121,6 +121,9 @@ fn shared_marker(group: &GroupDoc) -> Option<Value> {
     if let Some(handle) = shared["handle"].as_str() {
         marker["handle"] = json!(handle);
     }
+    if let Some(wire_group) = shared["wire_group"].as_str() {
+        marker["wire_group"] = json!(wire_group);
+    }
     if shared["revoked"]
         .as_object()
         .is_some_and(|revoked| !revoked.is_empty())

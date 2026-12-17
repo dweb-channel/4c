@@ -9,7 +9,7 @@ use cccc_core::shared_group::SHARED_GROUP_ALPN;
 use cccc_daemon::shared_group_net::{MAX_FRAME, RelayRoute, SharedGroupHost, SharedGroupInbound};
 use futures_util::future::BoxFuture;
 use iroh::{
-    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayUrl, SecretKey,
+    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayUrl, SecretKey, TransportAddr,
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use std::{
@@ -34,6 +34,9 @@ const REQUEST_BUDGET: Duration = Duration::from_secs(30);
 const IDLE_CLOSE: Duration = Duration::from_secs(45);
 const STREAMS_PER_PEER: u32 = 8;
 const MAX_INBOUND_CONNECTIONS: usize = 64;
+// Only responses carry event batches. Join, Sync and Fetch are control frames.
+const MAX_REQUEST_BYTES: usize = 256 * 1024;
+const MAX_INBOUND_REQUESTS: usize = 32;
 
 struct Outbound {
     connection: Connection,
@@ -124,6 +127,9 @@ impl SharedGroupHost for SharedGroupEndpoint {
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
         Box::pin(async move {
+            if request.len() > MAX_REQUEST_BYTES {
+                return Err("shared Group control request exceeds frame limit".into());
+            }
             let (endpoint, outbound) = {
                 let all = running().lock().await;
                 let running = all
@@ -263,6 +269,7 @@ async fn close(running: Running) {
 
 async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
     let permits = Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS));
+    let requests = Arc::new(Semaphore::new(MAX_INBOUND_REQUESTS));
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
@@ -274,12 +281,13 @@ async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
                     continue;
                 };
                 let inbound = inbound.clone();
+                let requests = requests.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
                     let Ok(Ok(connection)) = tokio::time::timeout(CONNECT_BUDGET, incoming).await else {
                         return;
                     };
-                    serve(connection, inbound).await;
+                    serve(connection, inbound, requests).await;
                 });
             }
         }
@@ -287,7 +295,11 @@ async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
     tasks.abort_all();
 }
 
-async fn serve(connection: Connection, inbound: Arc<dyn SharedGroupInbound>) {
+async fn serve(
+    connection: Connection,
+    inbound: Arc<dyn SharedGroupInbound>,
+    requests: Arc<Semaphore>,
+) {
     connection.set_max_concurrent_bi_streams(STREAMS_PER_PEER.into());
     let peer_key = *connection.remote_id().as_bytes();
     let mut streams = tokio::task::JoinSet::new();
@@ -296,9 +308,17 @@ async fn serve(connection: Connection, inbound: Arc<dyn SharedGroupInbound>) {
             Some(_) = streams.join_next(), if !streams.is_empty() => {}
             stream = tokio::time::timeout(IDLE_CLOSE, connection.accept_bi()) => {
                 let Ok(Ok((send, recv))) = stream else { break };
+                let Ok(permit) = requests.clone().try_acquire_owned() else { continue };
                 let inbound = inbound.clone();
+                // Only the authenticated connection can supply direct dial-back paths.
+                let paths = connection.paths().iter().filter_map(|path| match path.remote_addr() {
+                    TransportAddr::Ip(addr) => Some(addr.to_string()),
+                    TransportAddr::Relay(url) => Some(url.to_string()),
+                    _ => None,
+                }).collect();
                 streams.spawn(async move {
-                    if let Err(error) = request(peer_key, send, recv, inbound).await {
+                    let _permit = permit;
+                    if let Err(error) = request(peer_key, paths, send, recv, inbound).await {
                         // Request bodies are never logged.
                         tracing::debug!(error_class = %error.root_cause(), "shared Group request failed");
                     }
@@ -312,19 +332,22 @@ async fn serve(connection: Connection, inbound: Arc<dyn SharedGroupInbound>) {
 
 async fn request(
     peer_key: [u8; 32],
+    paths: Vec<String>,
     mut send: SendStream,
     mut recv: RecvStream,
     inbound: Arc<dyn SharedGroupInbound>,
 ) -> Result<()> {
-    let response = tokio::time::timeout(REQUEST_BUDGET, async {
-        let request = read_frame(&mut recv, MAX_FRAME).await?;
-        inbound
-            .handle(peer_key, request)
-            .await
-            .map_err(anyhow::Error::msg)
-    })
-    .await
-    .context("The shared Group request timed out")??;
+    let request = tokio::time::timeout(CONNECT_BUDGET, read_frame(&mut recv, MAX_REQUEST_BYTES))
+        .await
+        .context("The shared Group request timed out")??;
+    let response = inbound
+        .handle(peer_key, paths, request)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        response.len() <= MAX_FRAME,
+        "Shared Group response too large"
+    );
     tokio::time::timeout(REQUEST_BUDGET, async {
         write_frame(&mut send, &response).await?;
         send.finish()?;

@@ -2,7 +2,7 @@
 
 Status: draft, partly implemented. Implemented: roster, join keys, signed
 event chains, chat and agent cards, direct-path replication, delivery to
-agents, member-hosted relays, leaving, removal and dissolution (§4-§8, §11,
+agents, member-hosted relays, leaving, removal and stopping sharing (§4-§8, §11,
 §12, §15). Not yet: task and context replication and claim convergence (§9, §10); signed
 Group settings, including Group-wide pause and title (§4, §9); terminal viewing
 (§13); fetching attachments from other members (§14). Until task and context
@@ -119,6 +119,12 @@ Cancel keeps the previous choice. **Clear** lets the member join without a
 directory. On success, the Web selects the Group and refreshes the
 sidebar. A rejected key leaves the dialog open and shows the reason.
 
+The default invitation admits one instance within 24 hours. The owner can
+choose more uses or a different expiry without adding an approval step.
+The invitation panel tells the owner that a new member can read all shared
+history from the moment sharing began. Addressing a person controls delivery
+and does not create a private conversation.
+
 The key has this format.
 
 ```
@@ -146,7 +152,12 @@ Joining:
    even if the dialog has closed. The member can also attach one later. Its
    agents cannot start until a directory is attached.
 
-Joining requires the owner online, so uses and revocation are exact. A join
+The joiner validates the Group ID before using it as a path component and
+checks for an existing Group again before creating its replica. Joining
+requires the owner online. While holding the Group lock the owner reserves
+a use for the joining instance key before publishing a signed roster. An
+interruption between these writes may reserve a place until that instance
+retries. No second instance may claim that place. A join
 whose reply is lost is retried with the same `key_id` and instance key: it
 returns the same handle and does not consume another use. A `group_id` that
 already exists on the joining instance is refused. Revoking a key blocks new
@@ -213,7 +224,8 @@ data.sg = {
 ```
 
 - The author's daemon assigns `id`, `ts`, `seq` and `hlc` at append, as for
-  any local event.
+  any local event. The ledger reserves `data.sg` for its own sealer and the
+  authenticated import path. Local callers cannot supply replication metadata.
 - `prev` chains each author's events. Every author's stream is
   tamper-evident: an event cannot be altered, dropped or reordered without
   breaking the chain, and every replica verifies it on import.
@@ -245,6 +257,15 @@ latest ones under `errors`. The event is never "partly" applied. A replica
 does not fetch the same author and `seq` again from the peer that served the
 rejected event, and it keeps syncing that peer's other authors.
 
+A duplicate with the same signed content is harmless. Conflicting statements
+are retained as evidence, with one pair per author. A replica checks both
+signatures before pausing that author's imports. A damaged copy alone never
+pauses an author. When caught up, the owner can compare equal-height chain
+heads with a peer and request evidence, at most once per peer per 30 seconds.
+The owner independently verifies both signed statements. This check is
+best effort and needs a reachable peer that supports comparison. A different
+hash alone is insufficient to establish a conflict.
+
 ### 7.1 Checked again on import
 
 A replica never trusts that another instance enforced a rule locally. On
@@ -268,7 +289,12 @@ self-check).
   write, a replica sends each member it can reach a `sync` with its roster,
   version vector and addresses. The answer carries the peer's roster, version
   vector and known member addresses. The replica then fetches what it lacks, in
-  per-author `seq` order, in batches of at most 512 events.
+  per-author `seq` order. Each peer pass allows 10 seconds for network
+  requests and at most eight fetches sharing a 512-event budget. The next
+  pass rotates between authors and resumes from verified local progress.
+  Empty, noncontiguous or stalled replies cause a retry delay for that source.
+  Control frames are limited to 256 KiB and 32 concurrent requests per
+  endpoint. A history response carries a contiguous prefix within 14 MiB.
 - A `sync` ends any retry wait the receiver kept for the sender. It wakes the
   receiver to pull back only when there is something to pull: the sender's
   version vector holds a `seq` the receiver lacks, has not rejected from that
@@ -279,10 +305,12 @@ self-check).
   reaches every online member within about one round.
 - Any member serves any author's events: they are signed, so they relay
   safely. A newcomer can catch up from whichever member is online.
-- A replica syncs with at most 8 members at a time. A member that cannot be
+- An instance syncs up to four Groups concurrently, with two peers per Group. A member that cannot be
   reached is retried after 30 seconds, doubling up to 5 minutes, so offline
   members do not slow a round down.
-- Member addresses are hints, kept per handle and never written to the
+- Dial-back paths come from authenticated connections. Only the owner can
+  introduce addresses for other roster members. Direct and relay addresses
+  are validated and bounded. Member addresses are hints, kept per handle and never written to the
   ledger. The QUIC handshake pins each member's instance key, so a wrong or
   stale address fails rather than reaching someone else.
 - A joining replica fetches the complete history, like a full ledger node,
@@ -291,6 +319,21 @@ self-check).
   roster and settings arrive, while the history fills in.
 
 ## 9. Authority
+
+The current wire allowlist contains `chat.message`, `chat.reaction`,
+`chat.reply_request.cancelled` and `x.cccc.shared.agent`. The table also
+describes local operations and future replicated kinds. A replica never
+imports a local system notice, read cursor or runtime delivery as a shared
+event. A member's agent card precedes its messages. A cancellation must
+reference a request on the same author's chain and match its sender or the
+sender's local human. A chat envelope must carry explicit recipients with a
+valid audience. The local ledger makes a legacy human broadcast explicit
+before sealing it.
+
+Local cross-Group lifecycle delegation remains limited to the operations
+that resolve the caller's role in the source Group. Updating, deleting,
+resetting or changing the target Group's preamble requires authority in
+that Group. The same actor ID in a different Group gives no such authority.
 
 | Kind | Who may author |
 | --- | --- |
@@ -311,6 +354,12 @@ member's delivery. Each member can still pause or stop its own agents.
 
 *Task and context replication is not yet implemented; this section is its
 design. Chat and agent cards replicate today.*
+
+Before enabling task replication, specify human permissions separately for
+each operation. A claimed observation is not proof of another author's
+history. Require verifiable dependencies for decisions that discard history.
+A release must be authorized for its sender as well as naming the active
+claim. The member ID decision below remains open.
 
 Chat is append-only and needs no merge. Task and context state must reach the
 same result on every replica whatever the order events arrive in. Task
@@ -428,7 +477,7 @@ order.
   cancellation by `(hlc, author)`.
 
 HLC rules: on append, `hlc = max(local wall clock, highest hlc seen) + tick`.
-An event whose `hlc` is more than 5 minutes ahead of the receiver's clock is
+Each author chain must advance its clock. An event whose `hlc` is more than 5 minutes ahead of the receiver's clock is
 held until the clock catches up or a later event confirms it. Every round,
 each replica imports the held events that have come due, through the ordinary
 checks, so they are released even while their sender is offline. One fast clock
@@ -523,7 +572,7 @@ fetches the blob on demand from any member that holds it. v1 caps each
 attachment at 14 MiB. An attachment that is unavailable shows as "not fetched"
 and fails explicitly when an agent reads it.
 
-## 15. Leaving, removal and dissolution
+## 15. Leaving, removal and stopping sharing
 
 A read-only replica delivers nothing to its agents, as a paused Group does:
 not imported events, not unread messages refilled after a local resume, not
@@ -539,8 +588,17 @@ runtime finishes under the ordinary delivery rules.
   as the owner holds it. Every replica rejects that author's later `seq`, and
   the removed member's agents stop receiving. Its replica becomes read-only
   history.
-- **Dissolve** (owner only). The roster is marked `dissolved`. Every replica
-  becomes read-only, and members may then delete their copy locally.
+- **Stop sharing** (owner only). The owner signs a final `dissolved` roster
+  and invalidates all invitations for this share. The same local Group stays
+  writable with its original ID, agents, tasks, directories and history.
+  There is no automatic restart of its agents. Other members keep their
+  existing history read-only once they receive the final roster.
+- **Share again.** The owner uses a new wire Group ID, roster, key set and
+  author chains. Previous members need new invitations. Their old copies
+  remain separate and display a read-only badge. Only events from the new
+  share can be exported. A local reply that would quote an earlier session
+  must be sent as a new message instead. The owner retains the signed final
+  roster under each old wire ID for members that reconnect later.
 - **Revocation.** `final_seq` is the owner's decision and holds on every
   replica, even one that already holds later events from that author. Such an
   event is *revoked*: replicas no longer serve it to others, drop it while it
@@ -570,12 +628,30 @@ runtime finishes under the ordinary delivery rules.
 ```
 CCCC_HOME/state/shared_groups/<group_id>/
   roster.json          latest verified roster
+  current.json         owner local directory, current wire ID or null after stopping
+  owner_group.json     later shares only, local owner Group ID
   settings.json        latest verified owner settings
   vv.json              version vector
-  pending/             verified events waiting for an earlier seq
+  pending/             signed events waiting for an earlier seq or the clock
+  conflict-*.json      two conflicting signed statements for one author
   keys.json            owner only: key IDs, secret digests, uses, revocation
   consent.json         terminal-view consents granted by this instance
 ```
+
+A missing `current.json` keeps the original one-to-one ID mapping. On later
+shares the owner's ledger keeps its local Group ID. The local-only
+`data.sg.wire_group` restores the original wire ID before verification and
+export. Received wire events cannot supply this local marker.
+
+Pending events pass signature and authority checks before storage and are
+checked again when the missing prefix arrives. A replica holds up to 8,192
+files or 64 MiB per Group and 1,024 files or 16 MiB per author, whichever
+limit is reached first. Full queues apply temporary backpressure. An earlier
+missing event can still append without consuming a waiting slot.
+
+Pending joins retain the credential needed for retry. A successful join
+uses the instance identity to reconnect and does not retain the invitation.
+A refused join clears its secret.
 
 All of these are owner-only files, written atomically. The Group ledger, tasks
 and context stay where an ordinary Group keeps them.
@@ -587,16 +663,25 @@ are denied to restricted, anonymous and exhibit sessions.
 
 - `shared_group_share { group_id }`: convert a local Group into a shared
   Group owned by this instance.
-- `shared_group_key_create { group_id, expires_at, max_uses }`;
-  `shared_group_key_revoke`; `shared_group_key_list` (secrets omitted).
+- `shared_group_key_create { group_id, expires_in_seconds?, max_uses? }`;
+  omitted or null limits default to 86,400 seconds and one use. Explicit
+  zero means no limit for that field. When an older daemon explicitly
+  rejects zero uses before creating a key, the Web retries once with its
+  legacy unlimited value (`null`). A timeout never triggers a second invite.
+  `shared_group_key_revoke` and
+  `shared_group_key_list` omit secrets.
 - `shared_group_join { key, name?, path? }`: the key is read from the request
   body only. `path` is the absolute directory to attach (§5 step 5); a relative path is
   refused, since the daemon's working directory means nothing to the caller.
   The CLI resolves `--path` against its own working directory first.
 - `shared_group_status { group_id }`: roster, online members, version-vector
   lag, relay route, errors.
-- `shared_group_leave`; `shared_group_remove_member` (owner);
-  `shared_group_dissolve` (owner).
+- `shared_group_leave` (member) and `shared_group_remove_member` (owner).
+- `shared_group_stop_sharing { group_id }` (owner). The Web sends
+  `stop_sharing` and the CLI offers `cccc shared stop-sharing <GROUP_ID>`.
+  The daemon accepts the legacy `shared_group_dissolve` name as an alias.
+  New clients never fall back to dissolution on an old daemon because that
+  would also freeze the owner's local Group. Local deletion is separate.
 - `shared_group_terminal_request` (owner); `shared_group_terminal_consent`
   (member).
 
@@ -621,7 +706,7 @@ are unaffected.
 | --- | --- |
 | Member instances per Group | 64 |
 | Agents per Group, all members together | 256 |
-| Replication | every online member pulls from every other, at most 8 at a time |
+| Replication | up to 4 concurrent Groups and 2 peers per Group |
 | History at join | complete (§8) |
 | Signing authority | owner only |
 

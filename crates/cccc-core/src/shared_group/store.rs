@@ -19,6 +19,12 @@ pub struct ReplicaState {
     pub heads: BTreeMap<String, ChainHead>,
     #[serde(default)]
     pub hlc: String,
+    /// Verified conflicting sequence numbers. Only the affected author is paused.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conflicts: BTreeMap<String, u64>,
+    /// Last accepted signed timestamp per author, independent of local clock skew.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub author_clocks: BTreeMap<String, String>,
     /// When this replica joined, in Unix ms. Events authored earlier came with the
     /// join-time history and are never delivered to agents (§11). 0 for the owner.
     #[serde(default)]
@@ -148,6 +154,10 @@ pub fn revoked_in(group: &crate::GroupDoc, event: &cccc_contracts::Event) -> boo
     group
         .extra
         .get(SHARED_GROUP_KEY)
+        .filter(|shared| {
+            shared.get("wire_group").and_then(serde_json::Value::as_str)
+                == meta.wire_group.as_deref()
+        })
         .and_then(|shared| shared.get("revoked"))
         .and_then(|revoked| revoked.get(&meta.author))
         .and_then(serde_json::Value::as_u64)
@@ -169,7 +179,7 @@ fn revoked_after(roster: &Roster) -> serde_json::Value {
 
 #[derive(Clone, Debug)]
 pub struct SharedGroupStore {
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
 }
 
 impl SharedGroupStore {
@@ -240,6 +250,18 @@ impl SharedGroupStore {
 
     /// Save a verified roster: the first one, or a valid successor of the current one.
     pub fn save_roster(&self, next: &Roster) -> io::Result<()> {
+        self.persist_roster(next)?;
+        self.publish_people(next);
+        Ok(())
+    }
+
+    pub(super) fn persist_roster(&self, next: &Roster) -> io::Result<()> {
+        if self.dir.file_name() != Some(next.group_id.as_ref()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                super::RosterError::Mismatch,
+            ));
+        }
         let invalid = |error: super::RosterError| io::Error::new(io::ErrorKind::InvalidData, error);
         match self.roster() {
             Ok(current) => current.check_successor(next).map_err(invalid)?,
@@ -251,7 +273,6 @@ impl SharedGroupStore {
         std::fs::create_dir_all(&self.dir)?;
         write_secret_json(&self.dir.join("roster.json"), next)?;
         self.drop_revoked_waiting(next);
-        self.publish_people(next);
         Ok(())
     }
 
@@ -273,7 +294,7 @@ impl SharedGroupStore {
             let Ok(seq) = seq.parse::<u64>() else {
                 continue;
             };
-            if revoked(roster, author, seq)
+            if (roster.dissolved || revoked(roster, author, seq))
                 && let Err(error) = std::fs::remove_file(entry.path())
             {
                 tracing::debug!(%error, "could not drop a revoked waiting event");
@@ -336,7 +357,7 @@ impl SharedGroupStore {
                 })
             })
             .collect();
-        let summary = serde_json::json!({
+        let mut summary = serde_json::json!({
             "handle": own.as_ref().map(|own| own.handle.clone()),
             "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
             "read_only": self.read_only(roster, own.as_ref()),
@@ -346,11 +367,26 @@ impl SharedGroupStore {
             "over_limit": over_limit,
             "revoked": revoked_after(roster),
         });
-        let Ok(groups) = crate::GroupStore::new(home) else {
+        let Ok(local_id) = self.local_id() else {
             return;
         };
-        let result = groups.mutate(&roster.group_id, |group| {
-            group.extra.insert(SHARED_GROUP_KEY.into(), summary);
+        if local_id != roster.group_id {
+            summary["wire_group"] = serde_json::json!(roster.group_id);
+        }
+        let Ok(groups) = crate::GroupStore::new(home.clone()) else {
+            return;
+        };
+        let result = groups.mutate(&local_id, |group| {
+            // A delayed refresh of a retired share must not replace the local view.
+            match Self::for_local(&home, &local_id)? {
+                Some(active) if active.dir == self.dir => {
+                    group.extra.insert(SHARED_GROUP_KEY.into(), summary);
+                }
+                None => {
+                    group.extra.remove(SHARED_GROUP_KEY);
+                }
+                _ => {}
+            }
             Ok(())
         });
         if let Err(error) = result
@@ -414,15 +450,5 @@ impl SharedGroupStore {
     pub fn save_keys(&self, keys: &[KeyRecord]) -> io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         write_secret_json(&self.dir.join("keys.json"), &keys)
-    }
-
-    /// The owner's key to this Group as the joining instance keeps it, for reconnects.
-    pub fn save_join_key(&self, key: &JoinKey) -> io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
-        write_secret_json(&self.dir.join("join_key.json"), key)
-    }
-
-    pub fn join_key(&self) -> io::Result<JoinKey> {
-        read_json(&self.dir.join("join_key.json"))
     }
 }

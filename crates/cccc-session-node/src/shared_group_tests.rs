@@ -90,3 +90,20 @@ async fn join_and_sync_over_loopback_quic() {
     net::shutdown(&alice).await;
     net::shutdown(&bob).await;
 }
+
+#[tokio::test]
+async fn control_frames_are_bounded_before_dialing() {
+    use cccc_daemon::shared_group_net::SharedGroupHost;
+    let temp = tempfile::tempdir().unwrap();
+    let local = home(&temp, "control");
+    let result = SharedGroupEndpoint
+        .send(
+            local,
+            [0; 32],
+            vec![],
+            vec![],
+            vec![0; super::MAX_REQUEST_BYTES + 1],
+        )
+        .await;
+    assert!(result.unwrap_err().contains("frame limit"));
+}

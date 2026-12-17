@@ -41,6 +41,7 @@ fn message(by: &str, text: &str) -> Event {
     let mut event = Event::new("chat.message", "g_shared");
     event.by = by.into();
     event.data.insert("text".into(), json!(text));
+    event.data.insert("to".into(), json!(["@all"]));
     event
 }
 
@@ -720,6 +721,226 @@ mod replication {
     }
 
     #[test]
+    fn local_metadata_is_reserved_and_read_only_cannot_be_bypassed() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let path = group_ledger(&bob);
+        let mut local = message("user", "local");
+        local.data.insert("sg".into(), json!({}));
+        for kind in ["chat.message", "system.notify"] {
+            local.kind = kind.into();
+            assert_eq!(
+                crate::ledger::append(&path, &local).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+        }
+        assert!(version_vector(&bob.home, "g_shared").unwrap().is_empty());
+        assert!(
+            export(&bob.home, "g_shared", "bob", 1, 10)
+                .unwrap()
+                .is_empty()
+        );
+        let store = SharedGroupStore::new(&bob.home, "g_shared").unwrap();
+        store.set_leaving().unwrap();
+        local.kind = "chat.message".into();
+        assert!(crate::ledger::append(&path, &local).is_err());
+    }
+
+    #[test]
+    fn gaps_are_verified_and_duplicate_evidence_only_pauses_its_author() {
+        let (alice, bob, carol) = (instance(), instance(), instance());
+        share(&alice, &[&bob, &carol]);
+        for text in ["first", "next"] {
+            send(&bob, "user", &["@all"], text);
+        }
+        let wire = export(&bob.home, "g_shared", "bob", 1, 10).unwrap();
+        let receive = |event: &Event| import(&carol.home, "g_shared", event).unwrap();
+        let mut altered = wire[1].clone();
+        altered.data.insert("text".into(), json!("altered"));
+        assert!(matches!(
+            receive(&altered),
+            ImportOutcome::Rejected(EventChainError::BadSignature { .. })
+        ));
+        assert!(!import::is_waiting(&carol.home, "g_shared", "bob", 2));
+        assert_eq!(receive(&wire[1]), ImportOutcome::Waiting);
+        assert_eq!(receive(&wire[0]), ImportOutcome::Appended { released: 1 });
+        assert_eq!(receive(&wire[0]), ImportOutcome::AlreadyHeld);
+        assert!(matches!(
+            receive(&altered),
+            ImportOutcome::Rejected(EventChainError::BadSignature { .. })
+        ));
+        let mut conflict = message("user:bob", "other");
+        conflict.data.insert("to".into(), json!(["@all"]));
+        seal_event(
+            &bob.identity,
+            &mut conflict,
+            "bob",
+            &ChainHead::default(),
+            Hlc::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            receive(&conflict),
+            ImportOutcome::Rejected(EventChainError::Conflict { seq: 1, .. })
+        ));
+        let store = SharedGroupStore::new(&carol.home, "g_shared").unwrap();
+        let proof = import::conflict_proof(&store, "bob").unwrap();
+        assert_eq!(store.state().unwrap().conflicts["bob"], 1);
+        let owner = SharedGroupStore::new(&alice.home, "g_shared").unwrap();
+        assert!(import::record_conflict(&owner, &proof).unwrap());
+        assert_eq!(owner.state().unwrap().conflicts["bob"], 1);
+        send(&alice, "user", &["@all"], "unaffected");
+        let other = export(&alice.home, "g_shared", "alice", 1, 1).unwrap();
+        assert!(matches!(receive(&other[0]), ImportOutcome::Appended { .. }));
+        assert_eq!(
+            export(&carol.home, "g_shared", "bob", 1, 1).unwrap()[0],
+            wire[0]
+        );
+    }
+
+    #[test]
+    fn pending_capacity_is_local_to_the_author_and_missing_prefix_can_still_arrive() {
+        let (alice, bob, carol) = (instance(), instance(), instance());
+        share(&alice, &[&bob, &carol]);
+        let dir = carol
+            .home
+            .root()
+            .join("state/shared_groups/g_shared/pending");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::File::create(dir.join("bob-00000000000000000010.json"))
+            .unwrap()
+            .set_len(16 * 1024 * 1024)
+            .unwrap();
+        for sender in [&alice, &bob] {
+            for text in ["one", "two"] {
+                send(sender, "user", &["@all"], text);
+            }
+        }
+        let wire = export(&bob.home, "g_shared", "bob", 1, 2).unwrap();
+        assert_eq!(
+            import(&carol.home, "g_shared", &wire[1])
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(matches!(
+            import(&carol.home, "g_shared", &wire[0]).unwrap(),
+            ImportOutcome::Appended { .. }
+        ));
+        let other = export(&alice.home, "g_shared", "alice", 1, 2).unwrap();
+        assert_eq!(
+            import(&carol.home, "g_shared", &other[1]).unwrap(),
+            ImportOutcome::Waiting
+        );
+    }
+
+    #[test]
+    fn reject_local_only_kinds_unknown_recipients_and_foreign_cancellations() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let mut request = message("user", "question");
+        request
+            .data
+            .insert("message_mode".into(), json!("request_reply"));
+        request.data.insert("to".into(), json!(["user:bob"]));
+        crate::ledger::append(&group_ledger(&alice), &request).unwrap();
+        let source = export(&alice.home, "g_shared", "alice", 1, 1).unwrap();
+        assert!(matches!(
+            import(&bob.home, "g_shared", &source[0]).unwrap(),
+            ImportOutcome::Appended { .. }
+        ));
+        for (kind, by, data) in [
+            ("system.notify", "user:bob", json!({})),
+            ("mail.read", "user:bob", json!({})),
+            ("chat.message", "user:bob", json!({})),
+            ("chat.message", "user:bob", json!({"to":[]})),
+            ("chat.message", "user:bob", json!({"to":["user:absent"]})),
+            (
+                "chat.message",
+                "user:bob",
+                json!({"to":["user:alice","@all"]}),
+            ),
+            ("chat.message", "bob-unknown", json!({"to":["@all"]})),
+            (
+                "chat.reply_request.cancelled",
+                "user:bob",
+                json!({"source_event_id":request.id}),
+            ),
+        ] {
+            let mut event = Event::new(kind, "g_shared");
+            event.by = by.into();
+            event.data = data.as_object().unwrap().clone();
+            seal_event(
+                &bob.identity,
+                &mut event,
+                "bob",
+                &ChainHead::default(),
+                Hlc::default(),
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    import(&alice.home, "g_shared", &event).unwrap(),
+                    ImportOutcome::Rejected(_)
+                ),
+                "{kind}"
+            );
+        }
+        let mut cancel = Event::new("chat.reply_request.cancelled", "g_shared");
+        cancel.by = "user".into();
+        cancel
+            .data
+            .insert("source_event_id".into(), json!(request.id));
+        assert!(crate::ledger::append(&group_ledger(&bob), &cancel).is_err());
+        crate::ledger::append(&group_ledger(&alice), &cancel).unwrap();
+        let cancellation = export(&alice.home, "g_shared", "alice", 2, 1).unwrap();
+        assert!(matches!(
+            import(&bob.home, "g_shared", &cancellation[0]).unwrap(),
+            ImportOutcome::Appended { .. }
+        ));
+    }
+
+    #[test]
+    fn a_clock_regression_and_post_dissolution_import_do_not_advance_the_chain() {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let mut first = message("user:bob", "one");
+        let mut second = message("user:bob", "two");
+        let head = seal_event(
+            &bob.identity,
+            &mut first,
+            "bob",
+            &ChainHead::default(),
+            Hlc::default().tick(10),
+        )
+        .unwrap();
+        seal_event(
+            &bob.identity,
+            &mut second,
+            "bob",
+            &head,
+            Hlc::default().tick(9),
+        )
+        .unwrap();
+        let receive = |event: &Event| import(&alice.home, "g_shared", event).unwrap();
+        assert!(matches!(receive(&first), ImportOutcome::Appended { .. }));
+        assert_eq!(
+            receive(&second),
+            ImportOutcome::Rejected(EventChainError::BadClock)
+        );
+        let store = SharedGroupStore::new(&alice.home, "g_shared").unwrap();
+        let mut roster = store.roster().unwrap();
+        roster.dissolve();
+        roster.sign(&alice.identity).unwrap();
+        store.save_roster(&roster).unwrap();
+        assert_eq!(
+            receive(&second),
+            ImportOutcome::Rejected(EventChainError::Dissolved)
+        );
+        assert_eq!(store.state().unwrap().head("bob").seq, 1);
+    }
+
+    #[test]
     fn a_seal_whose_ledger_write_landed_before_a_crash_is_recovered() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);
@@ -862,6 +1083,21 @@ fn a_members_agents_are_all_peers() {
         Some(cccc_contracts::ActorRole::Peer),
         "@foreman names only the owner's foreman"
     );
+}
+
+#[test]
+fn shared_broadcasts_skip_excess_cards_without_dropping_history() {
+    let local = instance();
+    let groups = crate::GroupStore::new(local.home).unwrap();
+    let mut doc = groups.create("Shared", "").unwrap();
+    doc.extra.insert(
+        store::SHARED_GROUP_KEY.into(),
+        json!({"over_limit": ["bob-extra"]}),
+    );
+    let mut event = message("user:alice", "broadcast");
+    event.data.insert("sg".into(), json!({"author":"alice"}));
+    assert!(crate::inbox::is_for_actor(&doc, &event, "bob-available"));
+    assert!(!crate::inbox::is_for_actor(&doc, &event, "bob-extra"));
 }
 
 #[test]

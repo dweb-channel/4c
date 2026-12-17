@@ -485,7 +485,7 @@ fn move_import_entry(
     }
 }
 
-fn validate_group_id(value: &str) -> io::Result<()> {
+pub(crate) fn validate_group_id(value: &str) -> io::Result<()> {
     let valid = value.starts_with("g_")
         && value.len() >= 5
         && value

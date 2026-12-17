@@ -47,15 +47,43 @@ pub struct PendingSeal {
     pub head: ChainHead,
 }
 
-fn shared_store(ledger: &Path) -> Option<(HomeLayout, SharedGroupStore)> {
-    let group_dir = ledger.parent()?;
-    let groups = group_dir.parent()?;
-    if groups.file_name()? != "groups" {
-        return None;
+fn shared_store(ledger: &Path) -> io::Result<Option<(HomeLayout, SharedGroupStore)>> {
+    let Some(group_dir) = ledger.parent() else {
+        return Ok(None);
+    };
+    let Some(groups) = group_dir.parent() else {
+        return Ok(None);
+    };
+    if groups.file_name().and_then(|s| s.to_str()) != Some("groups") {
+        return Ok(None);
     }
-    let home = HomeLayout::from_path(groups.parent()?).ok()?;
-    let store = SharedGroupStore::new(&home, group_dir.file_name()?.to_str()?).ok()?;
-    store.is_shared().then_some((home, store))
+    let (Some(root), Some(id)) = (
+        groups.parent(),
+        group_dir.file_name().and_then(|s| s.to_str()),
+    ) else {
+        return Ok(None);
+    };
+    let home = HomeLayout::from_path(root).map_err(io::Error::other)?;
+    Ok(SharedGroupStore::for_local(&home, id)?.map(|store| (home, store)))
+}
+
+/// On re-share the owner keeps the same local ledger. Preserve the exact signed
+/// Group ID so a later export cannot confuse two runs of the same author.
+pub(super) fn localize(event: &mut Event, own: &str, local_id: &str) {
+    to_local(event, own);
+    if event.group_id != local_id {
+        let wire = std::mem::replace(&mut event.group_id, local_id.to_owned());
+        event.data.get_mut("sg").expect("sealed event")["wire_group"] = Value::String(wire);
+    }
+}
+
+pub(super) fn belongs_to(event: &Event, wire_id: &str) -> bool {
+    event.data.get("sg").is_some_and(|meta| {
+        meta.get("wire_group")
+            .and_then(Value::as_str)
+            .unwrap_or(&event.group_id)
+            == wire_id
+    })
 }
 
 fn map_principals(event: &mut Event, map: impl Fn(&str) -> Option<String>) {
@@ -131,9 +159,15 @@ pub(crate) fn prepare(
     if !replicated(&event.kind) || event.data.contains_key("sg") {
         return Ok(None);
     }
-    let Some((home, store)) = shared_store(ledger) else {
+    let Some((home, store)) = shared_store(ledger)? else {
         return Ok(None);
     };
+    if ledger.parent().and_then(Path::file_name) != Some(event.group_id.as_ref()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "shared Group does not match ledger",
+        ));
+    }
     let identity = InstanceIdentity::load(&home)?;
     let roster = store.roster()?;
     let refuse = |reason: &str| {
@@ -156,6 +190,12 @@ pub(crate) fn prepare(
     // The same check every other replica makes on import (§7, §9): an event they
     // would reject must not take a seq, or this author's chain stalls there.
     let mut wire = event.clone();
+    // The local ledger accepts untargeted human chat as a broadcast.
+    // Make that choice explicit before signing, never during import.
+    if wire.kind == "chat.message" && wire.by == "user" && !wire.data.contains_key("to") {
+        wire.data.insert("to".into(), serde_json::json!(["@all"]));
+    }
+    wire.group_id.clone_from(&roster.group_id);
     to_wire(&mut wire, &author);
     if let Err(error) = super::chain::check_authority(&roster, &wire, &author) {
         return refuse(&error.to_string());
@@ -171,14 +211,24 @@ pub(crate) fn prepare(
         })
         .transpose()?;
     let (mut local, head) = store.locked(|| {
+        if store.roster()?.dissolved {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "sharing ended during append",
+            ));
+        }
         let mut state = store.state()?;
         if let Some((true, pending)) = &landed {
             state.heads.insert(author.clone(), pending.head.clone());
         }
+        if state.conflicts.contains_key(&author) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "conflicting signed events for this author",
+            ));
+        }
         let head = state.head(&author);
         let clock = state.clock().tick(now_ms());
-        let mut wire = event.clone();
-        to_wire(&mut wire, &author);
         let next = seal_event(&identity, &mut wire, &author, &head, clock)?;
         state.pending = Some(PendingSeal {
             event_id: event.id.clone(),
@@ -191,7 +241,7 @@ pub(crate) fn prepare(
     let clock = SgMeta::of(&local)
         .and_then(|meta| Hlc::parse(&meta.hlc))
         .unwrap_or_default();
-    to_local(&mut local, &author);
+    localize(&mut local, &author, &event.group_id);
     Ok(Some((
         local,
         Sealing {
@@ -222,7 +272,99 @@ pub(crate) fn finish(sealing: Sealing, written: bool) -> io::Result<()> {
 #[must_use]
 pub fn wire_form(stored: &Event, own: &str) -> (Event, String) {
     let mut wire = stored.clone();
+    if let Some(Value::String(id)) = wire
+        .data
+        .get_mut("sg")
+        .and_then(Value::as_object_mut)
+        .and_then(|meta| meta.remove("wire_group"))
+    {
+        wire.group_id = id;
+    }
     to_wire(&mut wire, own);
     let hash = event_hash(&wire);
     (wire, hash)
+}
+
+/// A cancellation may only concern an earlier request on the author's own chain.
+/// Look it up outside the ledger write lock, as the index may need a snapshot.
+pub(super) fn permitted_source(ledger: &Path, event: &Event, author: &str) -> io::Result<bool> {
+    if event.kind != "chat.reply_request.cancelled" {
+        return Ok(true);
+    }
+    let Some(id) = event.data.get("source_event_id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let Some(source) = crate::ledger::find_event(ledger, id)? else {
+        return Ok(false);
+    };
+    Ok(belongs_to(&source, &event.group_id)
+        && source.kind == "chat.message"
+        && source
+            .data
+            .get("message_mode")
+            .is_some_and(|mode| mode == "request_reply")
+        && SgMeta::of(&source).is_some_and(|meta| meta.author == author)
+        && (source.by == event.by || event.by == user_principal(author) || event.by == "system"))
+}
+
+pub(crate) fn preflight(ledger: &Path, event: &Event) -> io::Result<()> {
+    if !replicated(&event.kind)
+        || event.kind == AGENT_KIND
+        || (event.kind != "chat.reply_request.cancelled"
+            && !event.data.contains_key("reply_to")
+            && matches!(event.by.as_str(), "user" | "system"))
+    {
+        return Ok(());
+    }
+    let Some((home, store)) = shared_store(ledger)? else {
+        return Ok(());
+    };
+    let roster = store.roster()?;
+    let identity = InstanceIdentity::load(&home)?;
+    let Some(own) = roster.member_by_key(&identity.public_key_b64) else {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "not a shared Group member",
+        ));
+    };
+    if let Some(id) = event.data.get("reply_to").and_then(Value::as_str)
+        && let Some(source) = crate::ledger::find_event(ledger, id)?
+        && !belongs_to(&source, &roster.group_id)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "this message predates the current share; send a new message instead",
+        ));
+    }
+    if event.kind == "chat.reply_request.cancelled" {
+        let mut wire = event.clone();
+        wire.group_id.clone_from(&roster.group_id);
+        to_wire(&mut wire, &own.handle);
+        if !permitted_source(ledger, &wire, &own.handle)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "only the requester or its local user may cancel",
+            ));
+        }
+    }
+    // A new agent may speak before the next publication round. Its card must
+    // precede its first message on the same author's chain.
+    if own.key != roster.owner_key && !matches!(event.by.as_str(), "user" | "system") {
+        if super::agent_owner(&event.by, &roster) != own.handle {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "agent belongs to another member",
+            ));
+        }
+        if !store.published()?.contains_key(&event.by) {
+            super::agents::publish(&home, &roster.group_id)?;
+        }
+        if !store.published()?.contains_key(&event.by) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "unpublished shared Group agent",
+            ));
+        }
+    }
+    Ok(())
 }

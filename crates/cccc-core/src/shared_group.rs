@@ -10,6 +10,7 @@ pub mod append;
 pub mod chain;
 pub mod import;
 pub mod join_key;
+mod lifecycle;
 pub mod roster;
 pub mod store;
 #[cfg(test)]
@@ -130,6 +131,12 @@ impl Hlc {
     /// value seen so far.
     #[must_use]
     pub fn tick(self, now_ms: u64) -> Self {
+        if self.counter == u32::MAX {
+            return Self {
+                ms: now_ms.max(self.ms.saturating_add(1)),
+                counter: 0,
+            };
+        }
         if now_ms > self.ms {
             Self {
                 ms: now_ms,

@@ -750,8 +750,8 @@ fn send_with_audience_policy(
     )?;
     // Other members pull a shared Group's new message on their next sync; start
     // that round now rather than at the next tick (§8).
-    if cccc_core::shared_group::SharedGroupStore::new(home, &group.group_id)
-        .is_ok_and(|shared| shared.is_shared())
+    if cccc_core::shared_group::SharedGroupStore::for_local(home, &group.group_id)
+        .is_ok_and(|shared| shared.is_some())
     {
         crate::shared_group_net::wake(home);
     }

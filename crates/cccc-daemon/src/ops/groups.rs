@@ -581,8 +581,7 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .map_err(OpError::io)?;
         super::actor_secrets::remove_group(home, &group.group_id)?;
         super::voice_secretary::purge_deleted_group(home, &group.group_id).map_err(OpError::io)?;
-        cccc_core::shared_group::SharedGroupStore::new(home, &group.group_id)
-            .and_then(|shared| shared.purge())
+        cccc_core::shared_group::SharedGroupStore::purge_local(home, &group.group_id)
             .map_err(OpError::io)?;
         drop(browser_work);
         cccc_core::web_model_connectors::remove_browser_work_locks(home, &group.group_id);
@@ -820,7 +819,17 @@ fn load(home: &HomeLayout, request: &DaemonRequest) -> Result<GroupDoc, OpError>
         .map_err(OpError::not_found)
 }
 
-fn authorize(group: &GroupDoc, request: &DaemonRequest) -> Result<(), OpError> {
+pub(super) fn authorize(group: &GroupDoc, request: &DaemonRequest) -> Result<(), OpError> {
+    // Only lifecycle operations delegate authority to a different Group.
+    if string_arg(request, "by_group_id")
+        .is_some_and(|id| !id.trim().is_empty() && id.trim() != group.group_id)
+        && string_arg(request, "by").is_some_and(|by| !matches!(by.trim(), "" | "user" | "system"))
+    {
+        return Err(OpError::new(
+            "permission_denied",
+            "this operation requires authority in the target Group",
+        ));
+    }
     permissions::require_group(
         group,
         &string_arg(request, "by").unwrap_or_else(|| "user".into()),
