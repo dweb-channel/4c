@@ -43,12 +43,17 @@ async fn status(State(state): State<AppState>, Query(query): Query<StatusQuery>)
     .await
 }
 
-async fn action(State(state): State<AppState>, Json(body): Json<serde_json::Value>) -> ApiResult {
+async fn action(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
     administrator(&state)?;
     let op = match body["action"].as_str().unwrap_or("") {
         "share" => "shared_group_share",
         "invite" => "shared_group_key_create",
         "keys" => "shared_group_key_list",
+        "copy_key" => "shared_group_key_copy",
+        "reset_key" => "shared_group_key_reset",
         "revoke" => "shared_group_key_revoke",
         "join" => "shared_group_join",
         "cancel_join" => "shared_group_join_cancel",
@@ -61,5 +66,6 @@ async fn action(State(state): State<AppState>, Json(body): Json<serde_json::Valu
     let mut args = object(body);
     args.remove("action");
     args.insert("by".into(), json!("user"));
-    call(&state, op, args).await
+    let result = call(&state, op, args).await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
 }

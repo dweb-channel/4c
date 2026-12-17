@@ -1,6 +1,8 @@
 //! Join keys (§5): `cccc-group:` plus base64url JSON. The owner keeps only a
 //! digest of the secret; the key itself is shared through a trusted channel.
-use super::sha256_hex;
+use super::{sha256_hex, store::KeyRecord};
+use crate::instance_identity::InstanceIdentity;
+use aws_lc_rs::hkdf::{HKDF_SHA256, Salt};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -76,6 +78,90 @@ pub struct JoinKey {
     pub max_uses: Option<u32>,
 }
 
+impl KeyRecord {
+    /// Rebuild the original encoded invitation without storing a bearer secret.
+    /// All inputs except the instance seed are stable public fields. In
+    /// particular, address discovery and use counts must not affect a copy.
+    fn derive_key(&self, group_id: &str, identity: &InstanceIdentity) -> io::Result<JoinKey> {
+        let owner_addr = self.copy_addr_v1.clone().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "legacy invitation requires a reset",
+            )
+        })?;
+        let context = serde_json::to_vec(&(
+            group_id,
+            &self.key_id,
+            &owner_addr,
+            &self.expires_at,
+            self.max_uses,
+        ))
+        .map_err(io::Error::other)?;
+        let mut secret = [0u8; 32];
+        Salt::new(HKDF_SHA256, b"cccc/shared-group/invitation/v1")
+            .extract(&identity.secret_seed())
+            .expand(&[&context], HKDF_SHA256)
+            .and_then(|key| key.fill(&mut secret))
+            .map_err(|_| io::Error::other("could not derive invitation"))?;
+        Ok(JoinKey {
+            v: 1,
+            group_id: group_id.into(),
+            owner_key: identity.public_key_b64.clone(),
+            owner_addr,
+            key_id: self.key_id.clone(),
+            secret: URL_SAFE_NO_PAD.encode(secret),
+            expires_at: self.expires_at.clone(),
+            max_uses: self.max_uses,
+        })
+    }
+
+    pub fn issue(
+        group_id: &str,
+        identity: &InstanceIdentity,
+        addr: OwnerAddr,
+        expires_at: String,
+        max_uses: Option<u32>,
+    ) -> io::Result<(Self, JoinKey)> {
+        let mut record = Self {
+            key_id: format!("sgk-{}", uuid::Uuid::new_v4().simple()),
+            secret_digest: String::new(),
+            copy_addr_v1: Some(addr),
+            expires_at,
+            max_uses,
+            used_by: Vec::new(),
+            revoked: false,
+            created_at: cccc_contracts::utc_now(),
+        };
+        let key = record.derive_key(group_id, identity)?;
+        record.secret_digest = key.secret_digest();
+        Ok((record, key))
+    }
+
+    pub fn copy_key(&self, group_id: &str, identity: &InstanceIdentity) -> io::Result<JoinKey> {
+        if self.copy_status(chrono::Utc::now()) != "ready" {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "invitation unavailable",
+            ));
+        }
+        let key = self.derive_key(group_id, identity)?;
+        if key.secret_digest() != self.secret_digest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invitation does not match the owner record",
+            ));
+        }
+        Ok(key)
+    }
+}
+
+pub fn expiry(at: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    at.map_or_else(
+        || NEVER.into(),
+        |at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )
+}
+
 impl JoinKey {
     #[must_use]
     pub fn create(
@@ -96,10 +182,7 @@ impl JoinKey {
             owner_addr,
             key_id: format!("sgk-{}", uuid::Uuid::new_v4().simple()),
             secret: URL_SAFE_NO_PAD.encode(secret),
-            expires_at: expires_at.map_or_else(
-                || NEVER.into(),
-                |at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            ),
+            expires_at: expiry(expires_at),
             max_uses,
         }
     }

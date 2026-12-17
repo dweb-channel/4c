@@ -673,16 +673,13 @@ pub fn create_key(
             "only the owner of an active Group creates join keys",
         ));
     }
-    let key = JoinKey::create(
+    let (record, key) = KeyRecord::issue(
         group_id,
-        &roster.owner_key,
-        OwnerAddr {
-            addresses: local_addresses(home),
-            relays: own_relay(home).into_iter().collect(),
-        },
-        expires_at,
+        &identity,
+        invitation_address(home),
+        cccc_core::shared_group::join_key::expiry(expires_at),
         max_uses,
-    );
+    )?;
     store.locked(|| {
         if store.roster()?.dissolved {
             return Err(io::Error::new(
@@ -691,10 +688,69 @@ pub fn create_key(
             ));
         }
         let mut keys = store.keys()?;
-        keys.push(KeyRecord::of(&key));
+        keys.push(record);
         store.save_keys(&keys)
     })?;
     Ok(key)
+}
+
+fn invitation_address(home: &HomeLayout) -> OwnerAddr {
+    OwnerAddr {
+        addresses: local_addresses(home),
+        relays: own_relay(home).into_iter().collect(),
+    }
+}
+
+/// A copy never writes. A confirmed legacy reset replaces exactly one record
+/// under the same lock used by admission, revocation and stopping sharing.
+pub(crate) fn existing_key(
+    home: &HomeLayout,
+    store: &SharedGroupStore,
+    key_id: &str,
+    reset: bool,
+) -> io::Result<JoinKey> {
+    let identity = InstanceIdentity::load(home)?;
+    store.locked(|| {
+        let roster = store.roster()?;
+        if roster.dissolved || roster.owner_key != identity.public_key_b64 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "only the active owner can copy an invitation",
+            ));
+        }
+        let mut keys = store.keys()?;
+        let record = keys
+            .iter_mut()
+            .find(|entry| entry.key_id == key_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "invitation not found"))?;
+        if !reset {
+            return record.copy_key(store.wire_id(), &identity);
+        }
+        if record.copy_status(chrono::Utc::now()) != "legacy" {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "only active legacy invitations can be reset",
+            ));
+        }
+        let address = invitation_address(home);
+        if address.addresses.is_empty() && address.relays.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "shared Group endpoint unavailable",
+            ));
+        }
+        let (mut replacement, key) = KeyRecord::issue(
+            store.wire_id(),
+            &identity,
+            address,
+            record.expires_at.clone(),
+            record.max_uses,
+        )?;
+        replacement.used_by = std::mem::take(&mut record.used_by);
+        *record = replacement;
+        store.save_keys(&keys)?;
+        Ok(key)
+    })
 }
 
 /// A join waiting for the owner: kept until it succeeds or is refused.

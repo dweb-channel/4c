@@ -11,8 +11,11 @@ use serde_json::{Value, json};
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
-        "shared_group_status" | "shared_group_key_list" => Operation::new(Policy::Read, read),
+        "shared_group_status" | "shared_group_key_list" | "shared_group_key_copy" => {
+            Operation::new(Policy::Read, read)
+        }
         "shared_group_share"
+        | "shared_group_key_reset"
         | "shared_group_key_create"
         | "shared_group_key_revoke"
         | "shared_group_leave"
@@ -130,12 +133,16 @@ fn errors(
 
 fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     user(request)?;
+    if request.op == "shared_group_key_copy" {
+        return existing_key(home, request);
+    }
     if request.op == "shared_group_key_list" {
         let group_id = required_arg(request, "group_id")?;
         let Some(store) = SharedGroupStore::for_local(home, &group_id).map_err(OpError::invalid)?
         else {
             return object(json!({"keys":[]}));
         };
+        let now = chrono::Utc::now();
         let keys: Vec<Value> = store
             .keys()
             .map_err(OpError::io)?
@@ -143,6 +150,7 @@ fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .map(|key| {
                 json!({
                     "key_id": key.key_id,
+                    "copy_status":key.copy_status(now),
                     "expires_at": key.expires_at,
                     "max_uses": key.max_uses,
                     "uses": key.used_by.len(),
@@ -187,6 +195,23 @@ fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }))
 }
 
+fn existing_key(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    let reset = request.op == "shared_group_key_reset";
+    if reset && request.args.get("confirm") != Some(&Value::Bool(true)) {
+        return Err(OpError::new(
+            "confirm_required",
+            "confirm before resetting an invitation",
+        ));
+    }
+    let group_id = required_arg(request, "group_id")?;
+    let key_id = required_arg(request, "key_id")?;
+    let store = SharedGroupStore::for_local(home, &group_id)
+        .map_err(OpError::io)?
+        .ok_or_else(|| OpError::invalid("this Group is not shared"))?;
+    let key = shared_group_net::existing_key(home, &store, &key_id, reset).map_err(denied)?;
+    object(json!({"key":key.encode(),"key_id":key.key_id}))
+}
+
 fn invite_limits(
     request: &DaemonRequest,
 ) -> Result<(Option<chrono::DateTime<chrono::Utc>>, Option<u32>), OpError> {
@@ -221,6 +246,7 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let groups = GroupStore::new(home.clone()).map_err(OpError::io)?;
     groups.load(&group_id).map_err(OpError::not_found)?;
     match request.op.as_str() {
+        "shared_group_key_reset" => return existing_key(home, request),
         "shared_group_share" => {
             SharedGroupStore::share(home, &group_id, &person_name(request)).map_err(denied)?;
             shared_group_net::wake(home);

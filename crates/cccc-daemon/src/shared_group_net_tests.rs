@@ -1054,3 +1054,131 @@ async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
     SharedGroupStore::purge_local(&owner, &id).unwrap();
     assert!(!current.is_shared() && !store(&owner, &id).is_shared());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_can_copy_a_valid_invitation_after_reopening_without_consuming_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "key-copy").await;
+    let original = create_key(&alice, &id, None, Some(2)).unwrap();
+    let reopened = HomeLayout::from_path(alice.root()).unwrap();
+    let owner = store(&reopened, &id);
+    let before = owner.keys().unwrap();
+    let persisted = serde_json::to_string(&before).unwrap();
+    assert!(!persisted.contains(&original.secret));
+    assert!(!persisted.contains(&original.encode()));
+    let copy = || existing_key(&reopened, &owner, &original.key_id, false);
+    assert!(copy().unwrap().encode() == original.encode());
+    assert!(copy().unwrap().encode() == original.encode());
+    assert_eq!(owner.keys().unwrap(), before);
+    assert!(existing_key(&bob, &store(&bob, &id), &original.key_id, false).is_err());
+    assert!(existing_key(&alice, &owner, &original.key_id, true).is_err());
+    let mut changed = before;
+    let entry = changed
+        .iter_mut()
+        .find(|r| r.key_id == original.key_id)
+        .unwrap();
+    entry.max_uses = Some(3);
+    assert!(
+        entry
+            .copy_key(&id, &InstanceIdentity::load(&alice).unwrap())
+            .is_err()
+    );
+    entry.max_uses = Some(2);
+    entry.used_by.push("one".into());
+    owner.save_keys(&changed).unwrap();
+    assert!(copy().unwrap().encode() == original.encode());
+    let entry = changed
+        .iter_mut()
+        .find(|r| r.key_id == original.key_id)
+        .unwrap();
+    entry.used_by.push("two".into());
+    assert_eq!(entry.copy_status(chrono::Utc::now()), "exhausted");
+    owner.save_keys(&changed).unwrap();
+    assert!(copy().is_err());
+    let entry = changed
+        .iter_mut()
+        .find(|r| r.key_id == original.key_id)
+        .unwrap();
+    entry.used_by.clear();
+    entry.revoked = true;
+    owner.save_keys(&changed).unwrap();
+    assert!(copy().is_err());
+    let expired = create_key(
+        &alice,
+        &id,
+        Some(chrono::Utc::now() - chrono::Duration::days(1)),
+        None,
+    )
+    .unwrap();
+    assert!(existing_key(&alice, &owner, &expired.key_id, false).is_err());
+    let active = create_key(&alice, &id, None, None).unwrap();
+    SharedGroupStore::stop_sharing(&alice, &id).unwrap();
+    assert!(existing_key(&alice, &owner, &active.key_id, false).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_legacy_invite_can_only_be_replaced_with_confirmation_preserving_its_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, _, id) = alice_and_bob(&temp, "legacy-key").await;
+    let owner = store(&alice, &id);
+    let legacy = JoinKey::create(
+        &id,
+        &owner.roster().unwrap().owner_key,
+        OwnerAddr::default(),
+        Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+        Some(2),
+    );
+    let mut old = KeyRecord::of(&legacy);
+    old.used_by.push("already admitted".into());
+    owner.save_keys(&[old.clone()]).unwrap();
+    let call = |op: &str, by: &str, key_id: &str, confirm: bool| {
+        let request: cccc_contracts::DaemonRequest = serde_json::from_value(serde_json::json!({
+            "op":op,"args":{"group_id":id,"by":by,"key_id":key_id,"confirm":confirm}
+        }))
+        .unwrap();
+        crate::handle_request(&alice, &request)
+    };
+    let list = call("shared_group_key_list", "user", &legacy.key_id, false);
+    assert_eq!(list.result["keys"][0]["copy_status"], "legacy");
+    assert!(list.result["keys"][0].get("secret_digest").is_none());
+    assert!(!call("shared_group_key_copy", "user", &legacy.key_id, false).ok);
+    assert!(!call("shared_group_key_reset", "user", &legacy.key_id, false).ok);
+    assert!(!call("shared_group_key_reset", "agent", &legacy.key_id, true).ok);
+    assert_eq!(owner.keys().unwrap(), vec![old.clone()]);
+    let reset = call("shared_group_key_reset", "user", &legacy.key_id, true);
+    assert!(reset.ok);
+    let replacement = JoinKey::decode(reset.result["key"].as_str().unwrap()).unwrap();
+    assert_ne!(replacement.key_id, legacy.key_id);
+    assert_eq!(replacement.expires_at, legacy.expires_at);
+    assert_eq!(replacement.max_uses, legacy.max_uses);
+    assert!(!call("shared_group_key_reset", "user", &legacy.key_id, true).ok);
+    let records = owner.keys().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].used_by, old.used_by);
+    assert!(!call("shared_group_key_copy", "agent", &replacement.key_id, false).ok);
+    let copied = call("shared_group_key_copy", "user", &replacement.key_id, false);
+    assert!(copied.ok && copied.result["key"] == reset.result["key"]);
+    let listing = call("shared_group_key_list", "user", &replacement.key_id, false);
+    assert_eq!(listing.result["keys"][0]["copy_status"], "ready");
+    assert!(
+        !serde_json::to_string(&listing.result)
+            .unwrap()
+            .contains(&replacement.secret)
+    );
+    assert!(
+        !serde_json::to_string(&listing.result)
+            .unwrap()
+            .contains(&replacement.encode())
+    );
+    assert!(
+        admit(
+            &alice,
+            &id,
+            &legacy.key_id,
+            &legacy.secret,
+            "unused",
+            "Other"
+        )
+        .is_err()
+    );
+}

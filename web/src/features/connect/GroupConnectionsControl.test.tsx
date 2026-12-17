@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { GroupConnectionsControl } from "./GroupConnectionsControl";
-import { sharedAction } from "../sharedGroups/sharedGroupApi";
+import { sharedAction, type SharedKey } from "../sharedGroups/sharedGroupApi";
+import { copyTextToClipboard } from "../../utils/copy";
 import zhLayout from "../../i18n/locales/zh/layout.json";
 import { useComposerStore } from "../../stores/useComposerStore";
 import { useGroupStore } from "../../stores/useGroupStore";
@@ -74,6 +75,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   mocks.request.mockReset().mockResolvedValue({ ok: true, result: status });
+  vi.mocked(copyTextToClipboard).mockReset().mockResolvedValue(true);
   mocks.invalidate.mockReset();
   mocks.t.mockReset();
   mocks.existing.mockReset();
@@ -179,16 +181,192 @@ const ownerStatus = {
   members: [{ handle: "bob", name: "Bob", owner: false, removed: false }],
 };
 
-async function openShared(owner = true) {
+async function openShared(owner = true, keys: SharedKey[] = []) {
   await render();
   await openConnections();
   mocks.request.mockImplementation(async (path: string) => ({
     ok: true,
-    result: path.includes("?") ? { groups: [{ ...ownerStatus, owner }] } : { keys: [] },
+    result: path.includes("?") ? { groups: [{ ...ownerStatus, owner }] } : { keys: [...keys] },
   }));
   await act(async () => button("shared.tab").click());
   mocks.request.mockClear();
 }
+
+function invitation(copy_status?: SharedKey["copy_status"]): SharedKey {
+  return {
+    key_id: `sgk-${copy_status ?? "old"}`,
+    copy_status,
+    max_uses: 5,
+    uses: 2,
+    revoked: copy_status === "revoked",
+    expires_at: "never",
+    created_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+const displayedKey = () => document.querySelector<HTMLTextAreaElement>("textarea[readonly]");
+const keyActions = () =>
+  mocks.request.mock.calls.flatMap(([, options]) =>
+    options?.body ? [JSON.parse(options.body)] : [],
+  );
+
+it("copies a ready invitation without rotating it or displaying its secret", async () => {
+  const key = invitation("ready");
+  await openShared(true, [key]);
+  expect(copyTextToClipboard).not.toHaveBeenCalled();
+  mocks.request.mockResolvedValueOnce({
+    ok: true,
+    result: { key: "fixture-secret", key_id: key.key_id },
+  });
+  await act(async () => button("shared.copy").click());
+  expect(keyActions()).toEqual([{ action: "copy_key", group_id: "a", key_id: key.key_id }]);
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-secret", null);
+  expect(displayedKey()).toBeNull();
+  expect(document.body.innerHTML).not.toContain("fixture-secret");
+  expect(document.body.textContent).toContain("shared.copied");
+});
+
+it("resets a legacy invitation only after confirmation and uses the replacement ID", async () => {
+  const old = invitation("legacy");
+  const keys = [old];
+  mocks.t.mockImplementation((key) =>
+    key === "shared.resetConfirm" ? zhLayout.shared.resetConfirm : key,
+  );
+  await openShared(true, keys);
+  vi.mocked(window.confirm).mockReturnValueOnce(false);
+  await act(async () => button("shared.resetAndCopy").click());
+  expect(window.confirm).toHaveBeenCalledWith(zhLayout.shared.resetConfirm);
+  expect(zhLayout.shared.resetConfirm).toContain("旧密钥将立即失效");
+  expect(zhLayout.shared.resetConfirm).toContain("已加入的成员不受影响");
+  expect(zhLayout.shared.resetConfirm).toContain("到期时间和剩余使用次数");
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(copyTextToClipboard).not.toHaveBeenCalled();
+
+  const replacement = invitation("ready");
+  keys[0] = replacement;
+  const response = { ok: true, result: { key_id: replacement.key_id, key: "fixture-new" } };
+  mocks.request.mockResolvedValueOnce(response);
+  await act(async () => button("shared.resetAndCopy").click());
+  expect(keyActions()).toEqual([
+    { action: "reset_key", group_id: "a", key_id: old.key_id, confirm: true },
+    { action: "keys", group_id: "a" },
+  ]);
+  expect(button("shared.resetAndCopy")).toBeUndefined();
+  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-new", null);
+  expect(document.body.textContent).toContain("shared.resetCopied");
+  mocks.request.mockResolvedValueOnce(response);
+  await act(async () => button("shared.copy").click());
+  expect(keyActions().at(-1)).toEqual({
+    action: "copy_key",
+    group_id: "a",
+    key_id: replacement.key_id,
+  });
+});
+
+it.each(["ready", "legacy"] as const)(
+  "offers manual copy if the clipboard rejects a %s key",
+  async (status) => {
+    const keys = [invitation(status)];
+    await openShared(true, keys);
+    const reset = status === "legacy";
+    keys[0] = invitation("ready");
+    mocks.request.mockResolvedValueOnce({
+      ok: true,
+      result: { key_id: keys[0].key_id, key: "manual-key" },
+    });
+    vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
+    await act(async () => button(reset ? "shared.resetAndCopy" : "shared.copy").click());
+    const field = displayedKey();
+    expect(field?.value).toBe("manual-key");
+    expect(document.body.textContent).toContain(reset ? "shared.resetManual" : "shared.copyManual");
+    mocks.request.mockClear();
+    await act(async () => button("shared.copyKey").click());
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(copyTextToClipboard).toHaveBeenLastCalledWith("manual-key", field);
+    await act(async () => button("shared.revoke").click());
+    expect(displayedKey()).toBeNull();
+  },
+);
+
+it("offers neither copy nor reset for invalid invitations and an older service", async () => {
+  await openShared(true, [
+    invitation("expired"),
+    invitation("exhausted"),
+    invitation("revoked"),
+    invitation(),
+  ]);
+  expect(button("shared.copy")).toBeUndefined();
+  expect(button("shared.resetAndCopy")).toBeUndefined();
+  for (const label of [
+    "shared.expired",
+    "shared.exhausted",
+    "shared.revoked",
+    "shared.updateToCopy",
+  ]) {
+    expect(document.body.textContent).toContain(label);
+  }
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(copyTextToClipboard).not.toHaveBeenCalled();
+});
+
+it("discards manual copy text when the invitation runs out", async () => {
+  vi.useFakeTimers();
+  try {
+    const keys = [invitation("ready")];
+    await openShared(true, keys);
+    mocks.request.mockResolvedValueOnce({
+      ok: true,
+      result: { key_id: keys[0].key_id, key: "temporary-key" },
+    });
+    vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
+    await act(async () => button("shared.copy").click());
+    expect(displayedKey()?.value).toBe("temporary-key");
+    keys[0] = { ...keys[0], copy_status: "exhausted", uses: 5 };
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(displayedKey()).toBeNull();
+    expect(button("shared.copy")).toBeUndefined();
+    expect(document.body.textContent).toContain("shared.exhausted");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("never copies a response that arrives after the panel has closed", async () => {
+  await openShared(true, [invitation("ready")]);
+  let finish!: (response: unknown) => void;
+  mocks.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => button("shared.copy").click());
+  expect(button("shared.copy").disabled).toBe(true);
+  await act(async () => button("Close").click());
+  await act(async () => finish({ ok: true, result: { key_id: "sgk-ready", key: "late-key" } }));
+  expect(copyTextToClipboard).not.toHaveBeenCalled();
+  expect(displayedKey()).toBeNull();
+});
+
+it("does not echo a failed copy, issue a new invitation, or accept a mismatched key", async () => {
+  await openShared(true, [invitation("ready")]);
+  for (const response of [
+    { ok: false, error: { code: "permission_denied", message: "fixture-secret" } },
+    { ok: true, result: { key_id: "different", key: "fixture-secret" } },
+  ]) {
+    mocks.request.mockResolvedValueOnce(response);
+    await act(async () => button("shared.copy").click());
+    expect(document.body.textContent).not.toContain("fixture-secret");
+    expect(document.body.textContent).toContain("shared.copyFailed");
+    expect(document.body.textContent).not.toContain("shared.copied");
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+  }
+  expect(keyActions().filter((request) => request.action !== "keys")).toEqual([
+    { action: "copy_key", group_id: "a", key_id: "sgk-ready" },
+    { action: "copy_key", group_id: "a", key_id: "sgk-ready" },
+  ]);
+});
 
 it("confirms stopping in Chinese, keeps the local Group and never restores stale invitations", async () => {
   const previous = useGroupStore.getState();

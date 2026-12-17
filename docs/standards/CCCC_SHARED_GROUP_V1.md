@@ -125,6 +125,18 @@ The invitation panel tells the owner that a new member can read all shared
 history from the moment sharing began. Addressing a person controls delivery
 and does not create a private conversation.
 
+An owner can select **Copy** on a usable invitation after closing the panel,
+refreshing the page or restarting CCCC. This returns the same invitation,
+including its original addresses, expiry and use limit. Copying consumes no
+use. When the owner address changes, create a new invitation with the
+current addresses.
+
+Older records with only a digest cannot reproduce their random secret.
+**Reset and copy** asks for confirmation before replacing that one invitation.
+The old key stops working. Its replacement keeps the original deadline,
+use limit and existing reservations. Members already admitted stay in the
+Group. Revoked, expired and exhausted invitations cannot be copied or reset.
+
 The key has this format.
 
 ```
@@ -134,7 +146,12 @@ cccc-group:<base64url JSON>
 ```
 
 `owner_addr` is the owner's iroh endpoint address: direct addresses, plus the
-relay URL when one is configured. The owner stores only `SHA-256(secret)`.
+relay URL when one is configured. The owner stores `SHA-256(secret)` for
+admission. New invitations also retain their public address snapshot.
+The owner reconstructs the secret with HKDF-SHA256 from its instance seed,
+a dedicated invitation domain and the immutable invitation fields, including
+the random key ID and wire Group ID. The digest must match before release.
+The owner never stores the plaintext secret in the key list.
 
 Joining:
 
@@ -634,7 +651,7 @@ CCCC_HOME/state/shared_groups/<group_id>/
   vv.json              version vector
   pending/             signed events waiting for an earlier seq or the clock
   conflict-*.json      two conflicting signed statements for one author
-  keys.json            owner only: key IDs, secret digests, uses, revocation
+  keys.json            owner only: IDs, digests, address snapshots, expiry, uses, revocation
   consent.json         terminal-view consents granted by this instance
 ```
 
@@ -668,8 +685,13 @@ are denied to restricted, anonymous and exhibit sessions.
   zero means no limit for that field. When an older daemon explicitly
   rejects zero uses before creating a key, the Web retries once with its
   legacy unlimited value (`null`). A timeout never triggers a second invite.
-  `shared_group_key_revoke` and
-  `shared_group_key_list` omit secrets.
+  `shared_group_key_revoke` and `shared_group_key_list` omit secrets. The
+  list exposes `copy_status` as `ready`, `legacy`, `expired`, `exhausted`
+  or `revoked`.
+- `shared_group_key_copy { group_id, key_id }` returns the original key to
+  the active owner. `shared_group_key_reset { group_id, key_id, confirm: true }`
+  replaces only a usable legacy key. The Web actions are `copy_key` and
+  `reset_key`. Both return `key` and `key_id` and use `Cache-Control: no-store`.
 - `shared_group_join { key, name?, path? }`: the key is read from the request
   body only. `path` is the absolute directory to attach (§5 step 5); a relative path is
   refused, since the daemon's working directory means nothing to the caller.

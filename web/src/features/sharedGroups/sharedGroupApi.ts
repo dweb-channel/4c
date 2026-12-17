@@ -32,6 +32,8 @@ export type SharedStatus = {
 
 export type SharedKey = {
   key_id: string;
+  /** Older services do not support retrieving an existing invitation. */
+  copy_status?: "ready" | "legacy" | "expired" | "exhausted" | "revoked";
   expires_at: string;
   max_uses: number | null;
   uses: number;

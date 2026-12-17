@@ -1,6 +1,6 @@
 //! Owner-only shared-Group state (§16), beside the ordinary Group ledger.
 use super::chain::ChainHead;
-use super::join_key::{JoinKey, expired};
+use super::join_key::{JoinKey, OwnerAddr, expired};
 use super::{Hlc, Roster, VersionVector, sha256_hex};
 use crate::HomeLayout;
 use crate::fs::{read_json, with_exclusive_lock, write_secret_json};
@@ -66,6 +66,10 @@ impl ReplicaState {
 pub struct KeyRecord {
     pub key_id: String,
     pub secret_digest: String,
+    /// Original public endpoints for reproducible v1 invitations. Older
+    /// randomly generated secrets have only a digest and cannot be recovered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) copy_addr_v1: Option<OwnerAddr>,
     pub expires_at: String,
     #[serde(default)]
     pub max_uses: Option<u32>,
@@ -95,11 +99,31 @@ impl KeyRecord {
         Self {
             key_id: key.key_id.clone(),
             secret_digest: key.secret_digest(),
+            copy_addr_v1: None,
             expires_at: key.expires_at.clone(),
             max_uses: key.max_uses,
             used_by: Vec::new(),
             revoked: false,
             created_at: cccc_contracts::utc_now(),
+        }
+    }
+
+    /// A retry from an already joined instance can still be idempotent
+    /// after exhaustion, but a new invitee cannot use that key.
+    pub fn copy_status(&self, now: chrono::DateTime<chrono::Utc>) -> &'static str {
+        if self.revoked {
+            "revoked"
+        } else if expired(&self.expires_at, now) {
+            "expired"
+        } else if self
+            .max_uses
+            .is_some_and(|limit| self.used_by.len() >= limit as usize)
+        {
+            "exhausted"
+        } else if self.copy_addr_v1.is_none() {
+            "legacy"
+        } else {
+            "ready"
         }
     }
 
