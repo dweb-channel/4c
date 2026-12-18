@@ -511,14 +511,17 @@ path.
 
 History is never pushed into an agent's context. An event reaches an agent only
 if it was appended after that agent joined the Group, and it is addressed to the
-agent or broadcast. Events imported by the join-time history fetch are written
-to the ledger as already delivered and read. They create no Inbox entries,
+agent or broadcast. The replica keeps imported history in its ledger without
+creating synthetic delivery or read receipts. These events create no Inbox entries,
 no runtime deliveries, no reply obligations for local agents, and no unread
 counts. The same holds for events that arrive late but were authored before
 the agent joined. An agent reads older history only on demand, through
 `cccc_message_history` and the existing bounded reads. A replica records
-when it joined. Events whose `hlc` is earlier are history and are never
-delivered. Events from other authors reach a local agent exactly like local ones;
+when it joined. Events whose `hlc` is earlier than the replica's `joined_ms`
+are history. Immediate delivery, unread counts and catch-up after a restart
+all use this same boundary. If an older member's Group document lacks the
+boundary, its first load uses the saved replica state without waiting for a
+roster update. New messages from other authors reach a local agent like local ones;
 delivery is never duplicated across instances. A recipient agent hosted by an
 offline member receives on that member's next sync. v1 does not replicate
 `runtime.delivery`. The sender sees the message as sent, and the delivery state

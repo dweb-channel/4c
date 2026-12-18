@@ -496,6 +496,15 @@ pub fn foreman_delivery_closed(state: &str, retryable: Option<bool>) -> bool {
         || (state == "failed" && retryable == Some(false))
 }
 
+fn joined_ms(group: &GroupDoc) -> u64 {
+    group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)
+        .and_then(|shared| shared.get("joined_ms"))
+        .and_then(Value::as_u64)
+        .unwrap_or_default()
+}
+
 pub fn is_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     if event.by == actor_id
         || !matches!(event.kind.as_str(), "chat.message" | "system.notify")
@@ -503,17 +512,21 @@ pub fn is_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     {
         return false;
     }
-    // A concurrently created agent outside the shared limit does not
-    // participate in broadcasts, even on its own replica (§19.1).
-    if event.data.contains_key("sg")
-        && group
+    if event.data.contains_key("sg") {
+        let joined = joined_ms(group);
+        if joined != 0 && !crate::shared_group::import::authored_after(event, joined) {
+            return false;
+        }
+        // Agents outside the shared limit do not participate in broadcasts (§19.1).
+        if group
             .extra
             .get(crate::shared_group::store::SHARED_GROUP_KEY)
             .and_then(|shared| shared.get("over_limit"))
             .and_then(Value::as_array)
             .is_some_and(|over| over.iter().any(|id| id == actor_id))
-    {
-        return false;
+        {
+            return false;
+        }
     }
     let to: Vec<_> = event
         .data

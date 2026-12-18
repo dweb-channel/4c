@@ -7,7 +7,7 @@
 //! request also tells the receiver to pull back, so new events spread quickly.
 use cccc_contracts::Event;
 use cccc_core::instance_identity::InstanceIdentity;
-use cccc_core::shared_group::import::{ImportOutcome, export, import_with};
+use cccc_core::shared_group::import::{ImportOutcome, authored_after, export, import_with};
 use cccc_core::shared_group::join_key::{
     JoinKey, MAX_ADDRESSES, MAX_RELAYS, OwnerAddr, direct_address, relay_address, validate_group_id,
 };
@@ -1044,10 +1044,11 @@ fn create_replica(
         extra: serde_json::Map::new(),
     })?;
     let store = SharedGroupStore::new(home, &key.group_id)?;
-    store.save_roster(roster)?;
+    // The first roster publication also mirrors the join boundary into the Group.
     let mut state = store.state()?;
     state.joined_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
     store.save_state(&state)?;
+    store.save_roster(roster)?;
     let owner_route: Vec<String> = key
         .owner_addr
         .addresses
@@ -1296,13 +1297,6 @@ async fn sync_member(
         }
     }
     true
-}
-
-/// Whether an imported event was written after this replica joined (§11).
-fn authored_after(event: &Event, joined_ms: u64) -> bool {
-    cccc_core::shared_group::SgMeta::of(event)
-        .and_then(|meta| cccc_core::shared_group::Hlc::parse(&meta.hlc))
-        .is_some_and(|clock| clock.ms >= joined_ms)
 }
 
 /// Hand other members' new messages to this replica's own agents, through the

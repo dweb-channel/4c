@@ -19,6 +19,19 @@ const MAX_WAITING_PER_AUTHOR: usize = 1024;
 const MAX_WAITING_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_AUTHOR_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Use the same §11 boundary for immediate delivery, Inbox reads and catch-up.
+/// Import order is not authorship order: an agent may exist before backfill ends.
+#[must_use]
+pub fn authored_after(event: &Event, joined_ms: u64) -> bool {
+    event
+        .data
+        .get("sg")
+        .and_then(|sg| sg.get("hlc"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(Hlc::parse)
+        .is_some_and(|clock| clock.ms >= joined_ms)
+}
+
 /// Evidence must contain two independently authenticated statements, never a peer's accusation.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct ConflictProof {

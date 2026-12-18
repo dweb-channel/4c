@@ -1,4 +1,4 @@
-//! The join handshake and sync loop over an in-memory endpoint: two homes in one
+//! The join handshake and sync loop over an in-memory endpoint: isolated homes in one
 //! process, addressed by loopback "addresses" that map to each home's inbound.
 use super::*;
 use std::sync::Mutex as StdMutex;
@@ -7,6 +7,7 @@ type Listener = (HomeLayout, [u8; 32], Arc<dyn SharedGroupInbound>);
 
 struct MemoryHost {
     inbound: StdMutex<BTreeMap<u16, Listener>>,
+    offline: StdMutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl SharedGroupHost for MemoryHost {
@@ -17,6 +18,7 @@ impl SharedGroupHost for MemoryHost {
         _port: u16,
         inbound: Arc<dyn SharedGroupInbound>,
     ) -> BoxFuture<'static, anyhow::Result<u16>> {
+        self.offline.lock().unwrap().remove(home.root());
         let mut all = self.inbound.lock().expect("hosts");
         let port = all
             .iter()
@@ -31,7 +33,8 @@ impl SharedGroupHost for MemoryHost {
         Box::pin(async move { Ok(port) })
     }
 
-    fn stop(&self, _home: HomeLayout) -> BoxFuture<'static, ()> {
+    fn stop(&self, home: HomeLayout) -> BoxFuture<'static, ()> {
+        self.offline.lock().unwrap().insert(home.root().to_owned());
         Box::pin(async {})
     }
 
@@ -52,7 +55,9 @@ impl SharedGroupHost for MemoryHost {
         let target = addresses
             .iter()
             .find_map(|address| all.get(&address.port()))
-            .filter(|(_, key, _)| *key == peer_key)
+            .filter(|(other, key, _)| {
+                *key == peer_key && !self.offline.lock().unwrap().contains(other.root())
+            })
             .map(|(_, _, inbound)| inbound.clone());
         drop(all);
         Box::pin(async move {
@@ -69,6 +74,7 @@ fn memory_host() -> Arc<MemoryHost> {
     HOST.get_or_init(|| {
         let host = Arc::new(MemoryHost {
             inbound: StdMutex::new(BTreeMap::new()),
+            offline: StdMutex::default(),
         });
         register(host.clone());
         host
@@ -1181,4 +1187,260 @@ async fn a_legacy_invite_can_only_be_replaced_with_confirmation_preserving_its_l
         )
         .is_err()
     );
+}
+
+fn chat_ids(home: &HomeLayout, group_id: &str) -> Vec<String> {
+    let path = GroupStore::new(home.clone())
+        .unwrap()
+        .ledger_path(group_id)
+        .unwrap();
+    cccc_core::ledger::inspect(&path, |events, _| {
+        let mut ids: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "chat.message")
+            .map(|e| e.id.clone())
+            .collect();
+        ids.sort_unstable();
+        assert!(
+            ids.windows(2).all(|pair| pair[0] != pair[1]),
+            "duplicate chat message"
+        );
+        ids
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn replicas_recover_after_member_and_owner_outages() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "offline").await;
+    let carol = instance(&temp, "offline-carol");
+    started(&carol).await;
+    let key = create_key(&alice, &id, None, Some(1)).unwrap();
+    begin_join(&carol, key, "Carol", None).unwrap();
+    round(&carol).await;
+    round(&bob).await;
+    round(&carol).await;
+    let all = [&alice, &bob, &carol];
+    for home in all {
+        assert_eq!(store(home, &id).roster().unwrap().active().count(), 3);
+    }
+    shutdown(&bob).await;
+    send(&alice, &id, "member offline");
+    round(&alice).await;
+    round(&carol).await;
+    assert_eq!(chat_ids(&carol, &id).len(), 1);
+    assert!(chat_ids(&bob, &id).is_empty());
+    started(&bob).await;
+    round(&bob).await;
+    assert_eq!(chat_ids(&bob, &id), chat_ids(&alice, &id));
+
+    shutdown(&alice).await;
+    for i in 0..20 {
+        send(&bob, &id, &format!("bob {i}"));
+        send(&carol, &id, &format!("carol {i}"));
+    }
+    round(&bob).await;
+    round(&carol).await;
+    assert_eq!(chat_ids(&alice, &id).len(), 1);
+    assert_eq!(chat_ids(&bob, &id).len(), 41);
+    assert_eq!(chat_ids(&bob, &id), chat_ids(&carol, &id));
+    started(&alice).await;
+    send(&alice, &id, "owner online");
+    for _ in 0..2 {
+        for home in all {
+            round(home).await;
+        }
+    }
+    let expected = chat_ids(&alice, &id);
+    assert_eq!(expected.len(), 42);
+    let vector = VersionVector::from([
+        ("alice".into(), 2),
+        ("bob".into(), 20),
+        ("carol".into(), 20),
+    ]);
+    for home in all {
+        assert_eq!(chat_ids(home, &id), expected);
+        assert_eq!(store(home, &id).state().unwrap().version_vector(), vector);
+        assert!(recent_errors(home, &id).is_empty());
+        shutdown(home).await;
+    }
+}
+
+async fn check_join_history(count: usize) {
+    use cccc_core::inbox;
+    let temp = tempfile::tempdir().unwrap();
+    let alice = instance(&temp, "history-alice");
+    let bob = instance(&temp, "history-bob");
+    started(&alice).await;
+    started(&bob).await;
+    let groups = GroupStore::new(alice.clone()).unwrap();
+    let id = groups.create("History", "").unwrap().group_id;
+    SharedGroupStore::share(&alice, &id, "Alice").unwrap();
+    let ledger = groups.ledger_path(&id).unwrap();
+    let write = |index: usize| {
+        let mut event = Event::new("chat.message", &id);
+        event.by = "user".into();
+        let mode = if index.is_multiple_of(2) {
+            "mail"
+        } else {
+            "send"
+        };
+        event
+            .data
+            .insert("text".into(), format!("message {index}").into());
+        event.data.insert("to".into(), serde_json::json!(["@all"]));
+        event.data.insert("message_mode".into(), mode.into());
+        cccc_core::ledger::append(&ledger, &event).unwrap();
+    };
+    for i in 0..count {
+        write(i);
+    }
+    let key = create_key(&alice, &id, None, Some(1)).unwrap();
+    begin_join(&bob, key, "Bob", None).unwrap();
+    round(&bob).await;
+    let local = GroupStore::new(bob.clone()).unwrap();
+    // The replica is usable before catch-up completes. Keep delivery paused
+    // so that the pending queue can be inspected without launching a runtime.
+    local
+        .mutate(&id, |group| {
+            group.state = cccc_contracts::GroupState::Paused;
+            cccc_core::actors::add(group, cccc_contracts::Actor::new("bob-reader"))?;
+            Ok(())
+        })
+        .unwrap();
+    let shared = store(&bob, &id);
+    let mut head = shared.state().unwrap().head("alice").seq;
+    assert!(head < count as u64);
+    while head < count as u64 {
+        round(&bob).await;
+        let next = shared.state().unwrap().head("alice").seq;
+        assert!(
+            next > head && next - head <= FETCH_BATCH as u64,
+            "invalid progress {head} -> {next}"
+        );
+        head = next;
+    }
+    round(&bob).await;
+    let ids = chat_ids(&bob, &id);
+    assert_eq!(ids.len(), count);
+    assert_eq!(ids, chat_ids(&alice, &id));
+    assert!(recent_errors(&bob, &id).is_empty());
+    let doc = local.load(&id).unwrap();
+    assert_eq!(
+        doc.extra["shared_group"]["joined_ms"],
+        shared.state().unwrap().joined_ms
+    );
+    let actor = "bob-reader";
+    let counters = || {
+        let counts = inbox::unread_counts(&bob, &doc, &[actor.into()], 10).unwrap();
+        let unread = inbox::list_unread(&bob, &doc, actor, 10).unwrap();
+        let pending = inbox::pending_deliveries(&bob, &doc, actor, 10).unwrap();
+        let refill =
+            inbox::unclaimed_or_unsubmitted_deliveries(&bob, &doc, actor, None, 10).unwrap();
+        (counts[actor], unread.len(), pending.len(), refill.len())
+    };
+    assert_eq!(
+        counters(),
+        (0, 0, 0, 0),
+        "history must not become Mail or runtime work"
+    );
+    write(count);
+    write(count + 1);
+    round(&bob).await;
+    round(&bob).await;
+    assert_eq!(
+        counters(),
+        (1, 1, 1, 1),
+        "fresh Mail and Send must be visible exactly once"
+    );
+    assert_eq!(chat_ids(&bob, &id).len(), count + 2);
+    let consumed = inbox::consume_unread(&bob, &doc, actor, actor, 10).unwrap();
+    assert_eq!(consumed.messages.len(), 1);
+    assert_eq!(
+        consumed.messages[0].data["text"],
+        format!("message {count}")
+    );
+    round(&bob).await;
+    assert_eq!(
+        counters(),
+        (0, 0, 1, 1),
+        "reading Mail does not consume Send"
+    );
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+}
+
+#[tokio::test]
+async fn joining_history_does_not_add_unread_or_pending_messages() {
+    check_join_history(4).await;
+}
+
+#[tokio::test]
+#[ignore = "full 10,000-message acceptance run (CCCC_SHARED_GROUP_V1 §20)"]
+async fn joining_ten_thousand_messages() {
+    check_join_history(10_000).await;
+}
+
+#[tokio::test]
+async fn old_member_recovers_join_time_before_first_inbox_read() {
+    use cccc_core::inbox;
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "upgrade").await;
+    let local = GroupStore::new(bob.clone()).unwrap();
+    let shared = store(&bob, &id);
+    let joined = shared.state().unwrap().joined_ms;
+    assert_ne!(joined, 0);
+    let actor = "bob-reader";
+    let mut old = local.load(&id).unwrap();
+    cccc_core::actors::add(&mut old, cccc_contracts::Actor::new(actor)).unwrap();
+    old.extra
+        .get_mut("shared_group")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("joined_ms");
+    local.save(&old).unwrap();
+    let snapshot = std::fs::read(local.group_dir(&id).unwrap().join("group.yaml")).unwrap();
+    let signer = InstanceIdentity::load(&alice).unwrap();
+    let mut head = cccc_core::shared_group::chain::ChainHead::default();
+    for (ms, mode) in [
+        (joined - 1, "mail"),
+        (joined - 1, "send"),
+        (joined, "mail"),
+        (joined, "send"),
+    ] {
+        let mut event = Event::new("chat.message", &id);
+        event.by = "user:alice".into();
+        event.data = serde_json::json!({"text":ms.to_string(),"to":["@all"],"message_mode":mode})
+            .as_object()
+            .unwrap()
+            .clone();
+        let clock = cccc_core::shared_group::Hlc {
+            ms,
+            counter: u32::from(mode == "send"),
+        };
+        head = cccc_core::shared_group::seal_event(&signer, &mut event, "alice", &head, clock)
+            .unwrap();
+        assert!(matches!(
+            cccc_core::shared_group::import::import(&bob, &id, &event).unwrap(),
+            ImportOutcome::Appended { .. }
+        ));
+    }
+    // No sync loop, roster change or mirror refresh between load and the first read.
+    let reopened = GroupStore::new(bob.clone()).unwrap();
+    let doc = reopened.load(&id).unwrap();
+    assert_eq!(doc.extra["shared_group"]["joined_ms"], joined);
+    let unread = inbox::list_unread(&bob, &doc, actor, 10).unwrap();
+    let pending = inbox::pending_deliveries(&bob, &doc, actor, 10).unwrap();
+    for page in [unread, pending] {
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].data["text"], joined.to_string());
+    }
+    assert_eq!(
+        std::fs::read(local.group_dir(&id).unwrap().join("group.yaml")).unwrap(),
+        snapshot
+    );
+    shutdown(&alice).await;
+    shutdown(&bob).await;
 }

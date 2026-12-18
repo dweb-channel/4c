@@ -12,6 +12,23 @@ use std::path::PathBuf;
 /// The Group document key that mirrors this replica's view of the roster.
 pub const SHARED_GROUP_KEY: &str = "shared_group";
 
+/// The first Inbox read on upgrade can precede the daemon's mirror refresh.
+/// Only an old member mirror needs a disk lookup. Do not write on this read path.
+pub(crate) fn restore_join_boundary(
+    home: &HomeLayout,
+    group_id: &str,
+    group: &mut crate::GroupDoc,
+) -> io::Result<()> {
+    if let Some(shared) = group.extra.get_mut(SHARED_GROUP_KEY)
+        && shared["owner"] == false
+        && shared.get("joined_ms").is_none()
+        && let Some(store) = SharedGroupStore::for_local(home, group_id)?
+    {
+        shared["joined_ms"] = store.state()?.joined_ms.into();
+    }
+    Ok(())
+}
+
 /// Replication progress: each author's chain head and the highest clock seen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplicaState {
@@ -391,6 +408,11 @@ impl SharedGroupStore {
             "over_limit": over_limit,
             "revoked": revoked_after(roster),
         });
+        if summary["owner"] == false
+            && let Ok(state) = self.state()
+        {
+            summary["joined_ms"] = state.joined_ms.into();
+        }
         let Ok(local_id) = self.local_id() else {
             return;
         };

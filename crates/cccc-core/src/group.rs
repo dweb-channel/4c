@@ -128,6 +128,7 @@ impl GroupStore {
     pub fn load(&self, group_id: &str) -> io::Result<GroupDoc> {
         let mut group: GroupDoc = read_yaml(&self.group_dir(group_id)?.join("group.yaml"))?;
         group.extra.remove(RETIRED_WEB_MODEL_DELIVERY_PREFERENCES);
+        crate::shared_group::store::restore_join_boundary(&self.home, group_id, &mut group)?;
         for actor in &mut group.actors {
             actor.normalize_runtime_constraints();
         }
