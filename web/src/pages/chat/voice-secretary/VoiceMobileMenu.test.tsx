@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { VoiceMobileMenu } from "./VoiceMobileMenu";
@@ -32,6 +32,11 @@ describe("mobile voice options", () => {
     languageSaving = false,
     disabled = false,
     mode: VoiceSecretaryCaptureMode = "prompt",
+    modes: ComponentProps<typeof VoiceMobileMenu>["modes"] = [
+      { key: "prompt", label: "Prompt" },
+      { key: "document", label: "Document" },
+      { key: "instruction", label: "Ask" },
+    ],
   ) {
     await act(async () => {
       root.render(
@@ -41,11 +46,7 @@ describe("mobile voice options", () => {
           promptAutoRefine={promptAutoRefine}
           onPromptAutoRefineChange={onPromptAutoRefineChange}
           mode={mode}
-          modes={[
-            { key: "prompt", label: "Prompt" },
-            { key: "document", label: "Document" },
-            { key: "instruction", label: "Ask" },
-          ]}
+          modes={modes}
           onModeChange={onModeChange}
           language="mixed"
           languageDisabled={settingsLocked || languageSaving}

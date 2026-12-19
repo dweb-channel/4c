@@ -4,7 +4,6 @@ use cccc_core::{GroupDoc, HomeLayout, group_scope};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
-use std::fs;
 
 use crate::ToolCallError;
 use crate::router::daemon;
@@ -12,7 +11,6 @@ use crate::router::daemon;
 const RECOVERY_TOKEN_BUDGET: usize = 1_100;
 const MAX_RECOVERY_CONSTRAINTS: usize = 6;
 const STALE_AFTER_SECONDS: i64 = 20 * 60;
-const MIND_HOT_ONLY_UPDATE_THRESHOLD: u64 = 3;
 const MAX_LISTED_SKILLS: usize = 8;
 const MAX_RECOMMENDED_ENTRIES: usize = 24;
 const MAX_RECOMMENDED_BYTES: usize = 3072;
@@ -82,8 +80,7 @@ pub(crate) async fn build(
     );
     let inbox = daemon(client, "inbox_peek", inbox_args).await?;
 
-    let runtime_meta = load_runtime_meta(home, &group_id, &actor_id);
-    let recovery_pack = build_recovery_pack(&context, &actor_id, &runtime_meta, Utc::now());
+    let recovery_pack = build_recovery_pack(&context, &actor_id, Utc::now());
     let context_hygiene = recovery_pack
         .get("context_hygiene")
         .cloned()
@@ -108,9 +105,11 @@ pub(crate) async fn build(
     }
     if let Ok(store) = cccc_core::GroupStore::new(home.clone())
         && let Ok(group) = store.load(&group_id)
-        && let Ok(Some(pending)) =
+        && let Ok(Some(mut pending)) =
             cccc_core::inbox::tool_mail_pending_summary(home, &group, &actor_id)
     {
+        let source = native_binding.and_then(|binding| binding["source_id"].as_str());
+        name_group_in_mail_read(&mut pending, &group_id, source);
         payload["mail_pending"] = pending;
     }
     // Bootstrap must survive a failed read; the agent only misses the capability lists.
@@ -292,16 +291,10 @@ fn assemble_payload(
 /// A native session has no Group of its own to fall back on, so the calls
 /// bootstrap suggests to it name the Group.
 fn name_group_in_examples(payload: &mut Value, group_id: &str) {
-    let name_group = |example: &mut Value| {
-        if let Some((tool, arguments)) = example.as_str().and_then(|call| call.split_once('(')) {
-            let separator = if arguments.starts_with(')') { "" } else { ", " };
-            *example = json!(format!(
-                "{tool}(group_id=\"{group_id}\"{separator}{arguments}"
-            ));
-        }
-    };
     if let Some(calls) = payload["next_calls"].as_object_mut() {
-        calls.values_mut().for_each(name_group);
+        calls
+            .values_mut()
+            .for_each(|example| name_group_in_call(example, group_id));
     }
     for key in [
         "update_command",
@@ -309,8 +302,31 @@ fn name_group_in_examples(payload: &mut Value, group_id: &str) {
         "mind_context_update_command",
     ] {
         if let Some(example) = payload["context_hygiene"].get_mut(key) {
-            name_group(example);
+            name_group_in_call(example, group_id);
         }
+    }
+}
+
+/// A native session on this host names its Group in every call, so its suggested Mail read
+/// does too. A session on another computer selects this Hub with hub_id, so its hint stays.
+pub(crate) fn name_group_in_mail_read(
+    pending: &mut Value,
+    group_id: &str,
+    native_source: Option<&str>,
+) {
+    if native_source.is_some_and(|source| !cccc_core::session_nodes::is_remote_source(source))
+        && let Some(action) = pending.get_mut("action")
+    {
+        name_group_in_call(action, group_id);
+    }
+}
+
+fn name_group_in_call(example: &mut Value, group_id: &str) {
+    if let Some((tool, arguments)) = example.as_str().and_then(|call| call.split_once('(')) {
+        let separator = if arguments.starts_with(')') { "" } else { ", " };
+        *example = json!(format!(
+            "{tool}(group_id=\"{group_id}\"{separator}{arguments}"
+        ));
     }
 }
 
@@ -385,12 +401,7 @@ fn build_session(
     })
 }
 
-fn build_recovery_pack(
-    context: &Map<String, Value>,
-    actor_id: &str,
-    runtime_meta: &Map<String, Value>,
-    now: DateTime<Utc>,
-) -> Value {
+fn build_recovery_pack(context: &Map<String, Value>, actor_id: &str, now: DateTime<Utc>) -> Value {
     let actor_state = context
         .get("agent_states")
         .and_then(Value::as_array)
@@ -413,23 +424,23 @@ fn build_recovery_pack(
     let tasks = coordination
         .and_then(|value| value.get("tasks"))
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let current = hot.get("active_task_id").and_then(Value::as_str);
-    let (assigned_active, attention) = task_slice(tasks, actor_id, current);
+        .map(Vec::as_slice);
+    let current = raw_hot
+        .and_then(|state| state.get("active_task_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let (assigned_active, attention, current_open) =
+        task_slice(tasks.unwrap_or_default(), actor_id, current);
+    let task_not_open = current.is_some()
+        && tasks.is_some()
+        && context.get("truncated") != Some(&Value::Bool(true))
+        && !current_open;
     let updated_at = actor_state
         .and_then(|state| state.get("updated_at"))
         .cloned()
         .unwrap_or(Value::Null);
-    let hygiene = evaluate_hygiene(
-        actor_id,
-        raw_hot,
-        raw_warm,
-        actor_state.and_then(|state| state.get("updated_at")),
-        runtime_meta,
-        actor_state.is_some(),
-        now,
-    );
+    let hygiene = evaluate_hygiene(actor_id, raw_hot, raw_warm, actor_state, task_not_open, now);
 
     let pack = json!({
         "agent_state": {
@@ -545,7 +556,12 @@ fn mind_context_mini(source: Option<&Map<String, Value>>) -> Value {
     ])))
 }
 
-fn task_slice(tasks: &[Value], actor_id: &str, current: Option<&str>) -> (Vec<Value>, Vec<Value>) {
+fn task_slice(
+    tasks: &[Value],
+    actor_id: &str,
+    current: Option<&str>,
+) -> (Vec<Value>, Vec<Value>, bool) {
+    let mut current_open = false;
     let mut assigned = Vec::new();
     let mut actor_attention = Vec::new();
     let mut waiting_user = Vec::new();
@@ -555,6 +571,9 @@ fn task_slice(tasks: &[Value], actor_id: &str, current: Option<&str>) -> (Vec<Va
         if matches!(status.as_str(), "done" | "archived") {
             continue;
         }
+        // A saved task may belong to another member or fall outside both previews.
+        current_open |=
+            current.is_some_and(|id| task.get("id").and_then(Value::as_str) == Some(id));
         let assignee = string_value(task.get("assignee")).unwrap_or_default();
         let handoff_to = string_value(task.get("handoff_to")).unwrap_or_default();
         let waiting_on = lower_string(task.get("waiting_on"));
@@ -611,7 +630,7 @@ fn task_slice(tasks: &[Value], actor_id: &str, current: Option<&str>) -> (Vec<Va
         3usize.saturating_sub(attention.len()),
         &mut seen,
     ));
-    (primary, attention)
+    (primary, attention, current_open)
 }
 
 fn take_unique(
@@ -782,14 +801,22 @@ fn evaluate_hygiene(
     actor_id: &str,
     hot: Option<&Map<String, Value>>,
     warm: Option<&Map<String, Value>>,
-    updated_at: Option<&Value>,
-    runtime_meta: &Map<String, Value>,
-    present: bool,
+    actor_state: Option<&Map<String, Value>>,
+    task_not_open: bool,
     now: DateTime<Utc>,
 ) -> Value {
-    let updated = string_value(updated_at).unwrap_or_default();
-    let execution_age = age_seconds(&updated, now);
-    let execution_is_stale = execution_age.is_none_or(|age| age > STALE_AFTER_SECONDS);
+    let present = actor_state.is_some();
+    // Whole-record writes include memos. Only a recorded section write
+    // establishes its age, including on the first read after an upgrade.
+    let times = actor_state.and_then(|state| state.get("recovery_times"));
+    let written = |key: &str| {
+        let timestamp = times?.get(key)?.as_str()?;
+        Some((timestamp, age_seconds(timestamp, now)?))
+    };
+    let execution_age = written("execution").map(|(_, age)| age);
+    let execution_is_stale = execution_age.map(|age| age > STALE_AFTER_SECONDS);
+    let mind = written("mind_context");
+    let mind_age = mind.map(|(_, age)| age);
     let mut execution_fields = Vec::new();
     for field in ["active_task_id", "focus", "next_action"] {
         if non_blank(hot.and_then(|value| value.get(field))) {
@@ -807,31 +834,25 @@ fn evaluate_hygiene(
         .into_iter()
         .filter(|field| non_blank(warm.and_then(|value| value.get(*field))))
         .collect::<Vec<_>>();
-    let mut mind_touched =
-        string_value(runtime_meta.get("mind_context_touched_at")).unwrap_or_default();
-    if mind_touched.is_empty() && !mind_present.is_empty() {
-        mind_touched.clone_from(&updated);
-    }
-    let mind_age = age_seconds(&mind_touched, now);
-    let churn = runtime_meta
-        .get("hot_only_updates_since_mind_touch")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let mind_is_stale = mind_age.is_none_or(|age| age > STALE_AFTER_SECONDS)
-        || churn >= MIND_HOT_ONLY_UPDATE_THRESHOLD;
     let execution_status = if !present || execution_fields.is_empty() {
         "missing"
-    } else if execution_is_stale {
+    } else if execution_is_stale == Some(true) {
         "stale"
+    } else if task_not_open {
+        "task_not_open"
+    } else if execution_age.is_none() {
+        "unknown"
     } else {
         "ready"
     };
     let mind_status = if !present || mind_present.is_empty() {
         "missing"
-    } else if mind_is_stale {
-        "stale"
     } else if mind_present.len() < mind_fields.len() {
         "partial"
+    } else if mind_age.is_some_and(|age| age > STALE_AFTER_SECONDS) {
+        "stale"
+    } else if mind_age.is_none() {
+        "unknown"
     } else {
         "ready"
     };
@@ -841,10 +862,14 @@ fn evaluate_hygiene(
         "fill_execution_state"
     } else if execution_status == "stale" {
         "refresh_execution_state"
+    } else if execution_status == "task_not_open" {
+        "check_saved_plan"
     } else if matches!(mind_status, "missing" | "partial") {
         "fill_mind_context"
+    } else if execution_status == "unknown" || mind_status == "unknown" {
+        "freshness_unknown"
     } else if mind_status == "stale" {
-        "refresh_mind_context"
+        "execution_ready"
     } else {
         "state_healthy"
     };
@@ -877,9 +902,8 @@ fn evaluate_hygiene(
             "status": mind_status,
             "present_fields": mind_present,
             "missing_fields": missing_mind_fields,
-            "touched_at": if mind_touched.is_empty() { Value::Null } else { Value::String(mind_touched) },
+            "touched_at": mind.map(|(timestamp, _)| timestamp),
             "touch_age_seconds": mind_age,
-            "hot_only_updates_since_touch": churn,
         },
         "update_command": "cccc_agent_state(action=\"update\", focus=\"...\", next_action=\"...\", what_changed=\"...\", environment_summary=\"...\", user_model=\"...\", persona_notes=\"...\")",
         "execution_update_command": "cccc_agent_state(action=\"update\", focus=\"...\", next_action=\"...\", what_changed=\"...\")",
@@ -889,7 +913,7 @@ fn evaluate_hygiene(
 }
 
 fn missing_hygiene(actor_id: &str) -> Value {
-    evaluate_hygiene(actor_id, None, None, None, &Map::new(), false, Utc::now())
+    evaluate_hygiene(actor_id, None, None, None, false, Utc::now())
 }
 
 fn age_seconds(value: &str, now: DateTime<Utc>) -> Option<i64> {
@@ -897,21 +921,6 @@ fn age_seconds(value: &str, now: DateTime<Utc>) -> Option<i64> {
         .ok()?
         .with_timezone(&Utc);
     Some(now.signed_duration_since(parsed).num_seconds().max(0))
-}
-
-fn load_runtime_meta(home: &HomeLayout, group_id: &str, actor_id: &str) -> Map<String, Value> {
-    let path = home
-        .groups_dir()
-        .join(group_id)
-        .join("state")
-        .join("automation.json");
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|root| root.get("actors").cloned())
-        .and_then(|actors| actors.get(actor_id).cloned())
-        .and_then(|actor| actor.as_object().cloned())
-        .unwrap_or_default()
 }
 
 fn shrink_recovery_pack(pack: &mut Value) {
@@ -1109,7 +1118,11 @@ mod tests {
                     "user_model": "evidence first",
                     "persona_notes": "concise"
                 },
-                "updated_at": "2026-08-09T05:00:00Z"
+                "updated_at": "2026-08-09T05:00:00Z",
+                "recovery_times": {
+                    "execution": "2026-08-09T05:00:00Z",
+                    "mind_context": "2026-08-09T05:00:00Z"
+                }
             }]
         })
         .as_object()
@@ -1123,7 +1136,7 @@ mod tests {
             .with_ymd_and_hms(2026, 8, 9, 5, 1, 0)
             .single()
             .expect("timestamp");
-        let pack = build_recovery_pack(&fixture_context(), "peer1", &Map::new(), now);
+        let pack = build_recovery_pack(&fixture_context(), "peer1", now);
         let recovery = build_recovery(&pack);
 
         assert_eq!(
@@ -1180,7 +1193,7 @@ mod tests {
                 json!(vec![rule.clone(); 8]);
             context.get_mut("coordination").expect("valid test fixture")["brief"]["updated_at"] =
                 json!("2026-08-07T10:43:13Z");
-            let pack = build_recovery_pack(&context, "peer1", &Map::new(), Utc::now());
+            let pack = build_recovery_pack(&context, "peer1", Utc::now());
             assert!(estimate_tokens(&pack) <= RECOVERY_TOKEN_BUDGET);
             assert_eq!(
                 pack["coordination_brief"]["updated_at"],
@@ -1330,12 +1343,178 @@ mod tests {
         let done = json!({"id":"T2","status":"planned","blocked_by":["T1"],"open_blocked_by":[]});
         let missing =
             json!({"id":"T3","status":"planned","blocked_by":["T99"],"open_blocked_by":["T99"]});
-        let (_, attention) = task_slice(&[done.clone(), missing], "peer", None);
+        let (_, attention, _) = task_slice(&[done.clone(), missing], "peer", None);
         assert_eq!(attention.len(), 1);
         assert_eq!(attention[0]["id"], "T3");
         assert_eq!(
             slim_task(done.as_object().expect("task"))["open_blocked_by"],
             json!([])
         );
+    }
+
+    #[test]
+    fn execution_and_mind_context_age_independently_across_the_twenty_minute_boundary() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 8, 9, 5, 20, 0)
+            .single()
+            .expect("time");
+        let mut context = fixture_context();
+        let recent = "2026-08-09T05:00:00Z";
+        let old = "2026-08-09T04:59:59Z";
+        context["agent_states"][0]["updated_at"] = json!("2026-08-09T05:20:00Z");
+        for (work, background, recommendation) in [
+            (recent, recent, "state_healthy"),
+            (recent, old, "execution_ready"),
+            (old, recent, "refresh_execution_state"),
+            (old, old, "refresh_execution_state"),
+        ] {
+            context["agent_states"][0]["recovery_times"] =
+                json!({"execution":work,"mind_context":background});
+            let pack = build_recovery_pack(&context, "peer1", now);
+            let health = &pack["context_hygiene"];
+            let mind = &health["mind_context_health"];
+            assert_eq!(health["recommendation"], recommendation);
+            assert_eq!(health["age_seconds"], if work == old { 1201 } else { 1200 });
+            assert_eq!(health["stale"], work == old);
+            assert_eq!(
+                health["execution_health"]["status"],
+                if work == old { "stale" } else { "ready" }
+            );
+            assert_eq!(mind["touched_at"], background);
+            assert_eq!(
+                mind["touch_age_seconds"],
+                if background == old { 1201 } else { 1200 }
+            );
+            assert_eq!(
+                mind["status"],
+                if background == old { "stale" } else { "ready" }
+            );
+            assert!(mind.get("hot_only_updates_since_touch").is_none());
+            assert!(pack["agent_state"].get("recovery_times").is_none());
+        }
+        context["agent_states"][0]["recovery_times"] =
+            json!({"execution":recent,"mind_context":old});
+        context["agent_states"][0]["warm"] = json!({"environment_summary":"only one field"});
+        let pack = build_recovery_pack(&context, "peer1", now);
+        let health = &pack["context_hygiene"];
+        assert_eq!(health["mind_context_health"]["touch_age_seconds"], 1201);
+        assert_eq!(health["mind_context_health"]["status"], "partial");
+        assert_eq!(health["recommendation"], "fill_mind_context");
+    }
+
+    #[test]
+    fn unknown_times_do_not_invent_recency_or_hide_a_closed_task() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 8, 9, 5, 1, 0)
+            .single()
+            .expect("time");
+        let mut context = fixture_context();
+        context["agent_states"][0]
+            .as_object_mut()
+            .expect("state")
+            .remove("recovery_times");
+        let health = |ctx: &Map<String, Value>| {
+            build_recovery_pack(ctx, "peer1", now)["context_hygiene"].clone()
+        };
+        let unknown = health(&context);
+        assert_eq!(unknown["execution_health"]["status"], "unknown");
+        assert_eq!(unknown["mind_context_health"]["status"], "unknown");
+        assert_eq!(unknown["recommendation"], "freshness_unknown");
+        for path in [
+            "/age_seconds",
+            "/stale",
+            "/mind_context_health/touched_at",
+            "/mind_context_health/touch_age_seconds",
+        ] {
+            assert_eq!(unknown.pointer(path), Some(&Value::Null));
+        }
+        context["agent_states"][0]["recovery_times"] =
+            json!({"mind_context":"2026-08-09T05:00:00Z"});
+        let mixed = health(&context);
+        assert_eq!(mixed["execution_health"]["status"], "unknown");
+        assert_eq!(mixed["mind_context_health"]["status"], "ready");
+        assert_eq!(mixed["recommendation"], "freshness_unknown");
+        context["agent_states"][0]["hot"]["active_task_id"] = json!("T2");
+        assert_eq!(health(&context)["recommendation"], "check_saved_plan");
+        context.insert("truncated".into(), json!(true));
+        assert_eq!(health(&context)["recommendation"], "freshness_unknown");
+        context["agent_states"][0]["recovery_times"] =
+            json!({"execution":"2026-08-09T05:00:00Z","mind_context":"invalid"});
+        let mixed = health(&context);
+        assert_eq!(mixed["execution_health"]["status"], "ready");
+        assert_eq!(mixed["mind_context_health"]["status"], "unknown");
+        assert!(mixed["mind_context_health"]["touched_at"].is_null());
+        assert_eq!(mixed["recommendation"], "freshness_unknown");
+    }
+
+    #[test]
+    fn a_recent_plan_needs_review_only_if_the_full_snapshot_rules_out_its_task() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 8, 9, 5, 1, 0)
+            .single()
+            .expect("time");
+        let mut context = fixture_context();
+        context["agent_states"][0]["hot"]["active_task_id"] = json!("T1");
+        for (tasks, not_open) in [
+            (json!([]), true),
+            (json!([{"id":"T1","status":"done"}]), true),
+            (json!([{"id":"T1","status":"archived"}]), true),
+            (json!([{"id":"T2","status":"active"}]), true),
+            (
+                json!([{"id":"T1","status":"planned","assignee":"other"}]),
+                false,
+            ),
+            (
+                json!([{"id":"T1","status":"active","waiting_on":"user"}]),
+                false,
+            ),
+        ] {
+            context["coordination"]["tasks"] = tasks;
+            let pack = build_recovery_pack(&context, "peer1", now);
+            let health = &pack["context_hygiene"];
+            assert_eq!(
+                health["execution_health"]["status"],
+                if not_open { "task_not_open" } else { "ready" }
+            );
+            assert_eq!(
+                health["recommendation"],
+                if not_open {
+                    "check_saved_plan"
+                } else {
+                    "state_healthy"
+                }
+            );
+            assert_eq!(health["min_fields_ready"], true);
+            assert_eq!(health["stale"], false);
+            assert_eq!(pack["agent_state"]["hot"]["next_action"], "compare packets");
+        }
+    }
+
+    #[test]
+    fn a_task_check_requires_evidence_and_preserves_the_existing_stale_warning() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 8, 9, 5, 1, 0)
+            .single()
+            .expect("time");
+        let mut context = fixture_context();
+        let status = |ctx: &Map<String, Value>| {
+            let pack = build_recovery_pack(ctx, "peer1", now);
+            pack["context_hygiene"]["execution_health"]["status"].clone()
+        };
+        context["coordination"]["tasks"] = json!([]);
+        assert_eq!(status(&context), "ready");
+        context["agent_states"][0]["hot"]["active_task_id"] = json!("T1");
+        context.insert("truncated".into(), json!(true));
+        assert_eq!(status(&context), "ready");
+        context.remove("truncated");
+        context["coordination"] = json!({});
+        assert_eq!(status(&context), "ready");
+        context["coordination"]["tasks"] = json!([]);
+        context["agent_states"][0]["recovery_times"]["execution"] = json!("2026-08-09T04:00:00Z");
+        let pack = build_recovery_pack(&context, "peer1", now);
+        let health = &pack["context_hygiene"];
+        assert_eq!(health["execution_health"]["status"], "stale");
+        assert_eq!(health["recommendation"], "refresh_execution_state");
+        assert_eq!(health["stale"], true);
     }
 }

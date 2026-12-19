@@ -14,11 +14,13 @@ use crate::ledger;
 use crate::{GroupDoc, GroupStore, HomeLayout};
 
 mod deliveries;
+pub use deliveries::delivery_retryable;
 mod foreman;
 mod notices;
 pub(crate) mod projection;
 
 pub use foreman::ForemanTenures;
+pub use projection::{DeliveryContext, delivery_context};
 
 const MAIL_CURSOR_SCHEMA: u64 = 1;
 const PENDING_READ_SCHEMA: u64 = 1;

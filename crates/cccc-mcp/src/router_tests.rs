@@ -1132,6 +1132,7 @@ fn pending_mail_context_preserves_message_outcome() {
         "peer1",
         "cccc_message_send",
         &fields,
+        None,
     );
     assert_eq!(success["structuredContent"]["event"]["id"], "event-1");
     assert!(
@@ -1164,9 +1165,38 @@ fn pending_mail_context_preserves_message_outcome() {
         "peer1",
         "cccc_message_send",
         &Default::default(),
+        None,
     );
     assert!(incomplete["structuredContent"]["post_message_nudge"].is_null());
     assert_eq!(incomplete["structuredContent"]["mail_pending"]["count"], 1);
+    assert_eq!(
+        incomplete["structuredContent"]["mail_pending"]["action"],
+        "cccc_inbox_read()"
+    );
+
+    let stale = cccc_contracts::local_session::LocalSessionBinding {
+        group_id: group.group_id.clone(),
+        actor_id: "peer1".into(),
+        actor_generation: "previous".into(),
+        source_id: "claude:fixture".into(),
+        session_revision: "retired".into(),
+    };
+    let original = super::tool_result(json!({"partial_failure":true}));
+    let native = with_post_message_context(
+        &home,
+        original.clone(),
+        &group.group_id,
+        "peer1",
+        "cccc_message_send",
+        &Default::default(),
+        Some(RequestContext {
+            group_id: &stale.group_id,
+            actor_id: &stale.actor_id,
+            binding: None,
+            native_binding: Some(&stale),
+        }),
+    );
+    assert_eq!(native, original);
 }
 
 #[tokio::test]
@@ -1292,5 +1322,101 @@ async fn delegated_and_direct_external_results_preserve_skipped_verification() {
             server.abort();
             let _ = server.await;
         }
+    }
+}
+
+#[test]
+fn only_direct_user_sends_and_replies_include_continuation() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = cccc_core::HomeLayout::from_path(temp.path().join("home")).expect("home");
+    let message = json!({"event":{"id":"e1", "group_id":"g", "kind":"chat.message", "by":"lead",
+        "data":{"message_mode":"send","to":["user"],"sender_runtime":"codex"}}});
+    let project = |name: &str, receipt: &Value| {
+        let result = with_post_message_context(
+            &home,
+            super::tool_result(receipt.clone()),
+            "g",
+            "lead",
+            name,
+            &Default::default(),
+            None,
+        );
+        let text: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().expect("text"))
+                .expect("receipt JSON");
+        assert_eq!(text, result["structuredContent"]);
+        text
+    };
+    for name in ["cccc_message_send", "cccc_message_reply"] {
+        for duplicate in [false, true] {
+            let mut receipt = message.clone();
+            if duplicate {
+                receipt["duplicate"] = json!(true);
+            }
+            let mut expected = receipt.clone();
+            expected["continuation"] = json!(super::CONTINUATION);
+            assert_eq!(project(name, &receipt), expected);
+        }
+        for (path, value) in [
+            ("/event/group_id", json!("remote")),
+            ("/event/by", json!("user")),
+            ("/event/by", json!("svc:chet")),
+            ("/event/data/sender_runtime", Value::Null),
+            ("/event/data/to", json!(["peer"])),
+            ("/event/data/to", json!(["@all"])),
+            ("/event/data/message_mode", json!("request_reply")),
+        ] {
+            let mut receipt = message.clone();
+            *receipt.pointer_mut(path).expect("fixture field") = value;
+            assert_eq!(project(name, &receipt), receipt, "{path}");
+        }
+        for key in ["dst_group_id", "src_group_id", "connect_message", "answer"] {
+            let mut receipt = message.clone();
+            receipt["event"]["data"][key] = json!("other");
+            assert_eq!(project(name, &receipt), receipt, "{key}");
+        }
+        for key in ["partial_failure", "error"] {
+            let mut failed = message.clone();
+            failed[key] = json!(true);
+            assert_eq!(project(name, &failed), failed);
+        }
+        let mut failed = super::tool_result(message.clone());
+        failed["isError"] = json!(true);
+        let result =
+            with_post_message_context(&home, failed, "g", "lead", name, &Default::default(), None);
+        assert_eq!(result["structuredContent"], message);
+    }
+    for name in ["cccc_file_send", "cccc_tracked_send"] {
+        assert_eq!(project(name, &message), message);
+    }
+}
+
+#[test]
+fn incomplete_receipts_and_errors_do_not_prompt_continuation() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = cccc_core::HomeLayout::from_path(temp.path().join("home")).expect("home");
+    for payload in [
+        json!({"event":{"id":"event-1"}}),
+        json!({"receipt":{"status":"retrying"}}),
+        json!({"sent":true,"result":{"event":{"id":"event-2"}}}),
+        json!({"partial_failure":true,"event":{"id":"event-1"}}),
+        json!({"message_sent":false}),
+        json!({"receipt":{"status":"failed"}}),
+        json!({"error":{"code":"invalid_recipient","message":"unknown actor"}}),
+    ] {
+        let result = with_post_message_context(
+            &home,
+            super::tool_result(payload.clone()),
+            "",
+            "",
+            "cccc_message_send",
+            &Default::default(),
+            None,
+        );
+        assert_eq!(result["structuredContent"], payload);
+        let text: serde_json::Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().expect("text"))
+                .expect("payload JSON");
+        assert_eq!(text, payload);
     }
 }

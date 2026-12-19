@@ -41,6 +41,7 @@ import { useVirtualMessageMetadata } from "./virtualMessageList/useVirtualMessag
 import type { VirtualMessageListProps } from "./virtualMessageList/types";
 import { useReplyTargetNavigation } from "./virtualMessageList/useReplyTargetNavigation";
 import { MessageRows } from "./virtualMessageList/MessageRows";
+import { GroupDeliveryContext, useGroupDeliveryBatches } from "./webModel/groupDeliveryBatches";
 import { useVirtualScrollState } from "./virtualMessageList/useVirtualScrollState";
 import { useScrollAnchorRestoration as useAnchorRestoration } from "./virtualMessageList/useScrollAnchorRestoration";
 import { useInitialMessageScroll } from "./virtualMessageList/useInitialMessageScroll";
@@ -181,15 +182,23 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     getEstimatedSize,
   } = useVirtualScrollState(displayMessages, resetKey);
 
+  // The opening place waits a frame on its own, independent of pending bottom scrolls.
+  const initialScrollRafRef = useRef<number | null>(null);
   // A view the reader only looks at writes no snapshot, so returning keeps the saved place;
   // once they act here, snapshots carry this view and the message being read.
   const {
     engagedRef,
+    isEngaged,
     touchedIdRef,
     scrollIntentAtRef,
     scrollIntentStartTopRef,
     scrollIntentIdRef,
-  } = useReadingEngagement(parentRef);
+  } = useReadingEngagement(
+    parentRef,
+    initialScrollTargetId && highlightEventId === initialScrollTargetId
+      ? initialScrollRafRef
+      : undefined,
+  );
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -322,9 +331,6 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     },
     [],
   );
-  // The opening place waits a frame on its own: a scroll the list fires itself while opening,
-  // such as the virtualizer applying its initial offset, cancels pending bottom scrolls only.
-  const initialScrollRafRef = useRef<number | null>(null);
   // A message asked for while its whole row is readable is marked where it is: a jump to it
   // would open a new view, and the list would be laid out again under the reader.
   const highlightVisibleMessage = useCallback(
@@ -358,7 +364,6 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     },
     [engagedRef, onScrollSnapshot],
   );
-  const isEngaged = useCallback(() => engagedRef.current, [engagedRef]);
   const markEngaged = useCallback(() => {
     engagedRef.current = true;
   }, [engagedRef]);
@@ -1769,8 +1774,13 @@ const VirtualMessageListInner = function VirtualMessageListInner({
 
 export const VirtualMessageList = memo(function VirtualMessageList(props: VirtualMessageListProps) {
   const resetKey = props.viewKey ?? props.groupId;
+  const deliveries = useGroupDeliveryBatches(props.groupId, props.actors, props.readOnly);
   // Group/window switches must remount the virtualizer instance. Reusing a
   // single instance across transcripts lets measurement/order caches bleed
   // into the next view, which is worse than a brief re-measure on mount.
-  return <VirtualMessageListInner key={resetKey} {...props} resetKey={resetKey} />;
+  return (
+    <GroupDeliveryContext.Provider value={deliveries}>
+      <VirtualMessageListInner key={resetKey} {...props} resetKey={resetKey} />
+    </GroupDeliveryContext.Provider>
+  );
 });

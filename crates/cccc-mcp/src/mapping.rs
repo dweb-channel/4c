@@ -67,7 +67,10 @@ pub fn daemon_call(
             bound_context_page(&mut args);
             "context_get"
         }
-        "cccc_context_sync" => "context_sync",
+        "cccc_context_sync" => {
+            args.remove("include_still_open");
+            "context_sync"
+        }
         "cccc_actor_avatar" => "actor_avatar_update",
         "cccc_capability_search" => "capability_search",
         "cccc_capability_state" => "capability_state",
@@ -95,7 +98,11 @@ pub fn daemon_call(
             }
             return Ok((op, args));
         }
-        "cccc_actor" => return action(args, actions::actor),
+        "cccc_actor" => {
+            // The manual-start hint belongs to the interactive Web member list.
+            args.remove("include_manual_start");
+            return action(args, actions::actor);
+        }
         "cccc_actor_notes" => return action(args, actions::actor_notes),
         "cccc_coordination" => return context_action(args, "coordination"),
         "cccc_task" => return context_action(args, "task"),
@@ -297,6 +304,11 @@ fn task_action(
         return Ok(("task_list".into(), request));
     }
     let mut operations = Vec::new();
+    if matches!(action_name, "update" | "move")
+        && args.get("status").and_then(Value::as_str).map(str::trim) == Some("done")
+    {
+        request.insert("include_still_open".into(), Value::Bool(true));
+    }
     match action_name {
         "create" => {
             if let Some(value) = args.remove("type") {
@@ -481,7 +493,7 @@ pub(crate) fn connect_destination(args: &mut Map<String, Value>) -> Result<bool,
 mod tests {
     use super::daemon_call;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn group_set_state_stopped_uses_the_stop_operation_with_authority_intact() {
@@ -770,5 +782,42 @@ mod tests {
                 .clone();
         let error = daemon_call("cccc_tracked_send", args).expect_err("blank to");
         assert!(error.contains("invalid_recipient"), "{error}");
+    }
+
+    #[test]
+    fn actor_list_does_not_request_the_web_manual_start_hint() {
+        for action in ["get", "list"] {
+            let input = json!({
+                "action":action, "group_id":"g_example", "include_unread":true,
+                "include_manual_start":true
+            });
+            let (op, args) =
+                daemon_call("cccc_actor", input.as_object().expect("arguments").clone())
+                    .expect("actor list mapping");
+            assert_eq!(op, "actor_list");
+            assert_eq!(
+                Value::Object(args),
+                json!({"group_id":"g_example", "include_unread":true})
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_task_tool_opts_in_to_remaining_work_on_completion() {
+        for (action, status) in [("move", "done"), ("update", "done"), ("move", "active")] {
+            let args = json!({"action":action,"task_id":"T021","status":status});
+            let (_, request) = daemon_call("cccc_task", args.as_object().expect("args").clone())
+                .expect("task mapping");
+            assert_eq!(
+                request.get("include_still_open").is_some(),
+                status == "done"
+            );
+            assert!(request["ops"][0].get("include_still_open").is_none());
+        }
+        let args = json!({"include_still_open":true,"ops":[{"op":"task.move","task_id":"T021","status":"done"}]});
+        let (_, request) =
+            daemon_call("cccc_context_sync", args.as_object().expect("sync").clone())
+                .expect("raw sync");
+        assert!(!request.contains_key("include_still_open"));
     }
 }

@@ -4,7 +4,7 @@ pub(crate) mod actor_delivery;
 pub(crate) mod actor_delivery_preamble;
 mod actor_delivery_render;
 pub(crate) mod actor_delivery_worker;
-mod actor_listing;
+pub(crate) mod actor_listing;
 pub(crate) mod actor_profile_runtime;
 mod actor_retirement;
 pub(crate) mod actor_runtime;
@@ -92,7 +92,14 @@ mod runtime_mcp;
 pub(crate) mod runtime_restore;
 mod runtime_session;
 #[cfg(unix)]
+pub(crate) use runtime_session::decision::Conflict as ResumeConflict;
+pub(crate) use runtime_session::decision::refused as resume_refused;
+#[cfg(unix)]
 pub(crate) use runtime_session::resume_failure::ResumeBlocked;
+pub(crate) use runtime_session::{LAUNCH_RESUME, actor_resume_enabled};
+// Only the Unix session owner reads these.
+#[cfg(unix)]
+pub(crate) use runtime_session::{ClaudeResumeBlocked, resume_enabled as runtime_resume_enabled};
 pub use runtime_session::{GrokWorkspaceKey, grok_provider_cwd};
 #[cfg(test)]
 mod context_tests;

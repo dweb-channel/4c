@@ -26,6 +26,8 @@ pub(super) struct Backend {
     stop_all_pending: AtomicBool,
     stop_pending: Mutex<BTreeSet<Key>>,
     environments: Mutex<BTreeMap<Key, BTreeMap<String, String>>>,
+    /// The controller's resume setting sent with each member's Start.
+    resume_settings: Mutex<BTreeMap<Key, bool>>,
     preambles: Mutex<BTreeMap<Key, Arc<Mutex<Option<String>>>>>,
     provider_exits: Mutex<BTreeMap<Key, String>>,
     detached_work: Mutex<BTreeMap<Key, cccc_runtime::DetachedWork>>,
@@ -362,13 +364,20 @@ impl Backend {
                     .map_err(|_| poisoned())?
                     .insert(actor_key);
                 if let PreparedLaunch::Managed {
-                    host_environment, ..
+                    host_environment,
+                    resume,
+                    ..
                 } = &**launch
                 {
                     self.environments
                         .lock()
                         .map_err(|_| poisoned())?
                         .insert(key(actor), host_environment.clone());
+                    let mut settings = self.resume_settings.lock().map_err(|_| poisoned())?;
+                    match resume {
+                        Some(enabled) => settings.insert(key(actor), *enabled),
+                        None => settings.remove(&key(actor)),
+                    };
                 }
                 if let PreparedLaunch::Pty { preamble, .. } = &**launch {
                     self.preambles
@@ -507,16 +516,27 @@ impl Backend {
                 }
                 let launched = match *launch {
                     PreparedLaunch::Managed { group, actor, .. } => {
+                        // The resume setting was kept per member at admission.
                         local_headless::start(home, &group, &actor).map_err(|error| {
                             use crate::ops::codex_voice_analyst::AcpAuthenticationRequired;
                             if let Some(reason) = AcpAuthenticationRequired::from_io(&error) {
                                 Failure::new(reason.code(), reason.guidance())
+                            } else if let Some(conflict) = crate::ops::resume_refused(&error) {
+                                // The controller reconstructs the refusal from its reason code.
+                                Failure::new(conflict.reason(), error.to_string())
                             } else if let Some(blocked) = error
                                 .get_ref()
                                 .and_then(|cause| cause.downcast_ref::<crate::ops::ResumeBlocked>())
                             {
                                 Failure::new(
                                     crate::ops::actor_runtime::RUNTIME_RESUME_FAILED,
+                                    blocked.0.clone(),
+                                )
+                            } else if let Some(blocked) = error.get_ref().and_then(|cause| {
+                                cause.downcast_ref::<crate::ops::ClaudeResumeBlocked>()
+                            }) {
+                                Failure::new(
+                                    crate::ops::actor_runtime::CLAUDE_RESUME_FAILED,
                                     blocked.0.clone(),
                                 )
                             } else {
@@ -696,21 +716,7 @@ impl Backend {
                     };
                 };
                 let started = AtomicBool::new(false);
-                if let Some(OwnerIdentity::DeepSeek { generation }) = &verified_owner {
-                    if events.len() != 1 {
-                        return Err(Failure::new(
-                            "invalid_input",
-                            "DeepSeek executes one event per operation",
-                        ));
-                    }
-                    let event = events.first().ok_or_else(|| {
-                        Failure::new("invalid_input", "DeepSeek needs one source event")
-                    })?;
-                    let result = deepseek_runtime::deliver_prepared(
-                        home, &group, &actor, generation, event, &text, &cancelled, &started,
-                    );
-                    Ok(result.owner_result(started.load(Ordering::Acquire)))
-                } else if let Some(OwnerIdentity::Managed {
+                if let Some(OwnerIdentity::Managed {
                     generation: Some(generation),
                 }) = &verified_owner
                 {
@@ -972,7 +978,6 @@ impl Backend {
             cancelled.store(true, Ordering::Release);
         }
         local_headless::stop(&actor.group_id, &actor.actor_id).map_err(io_failure)?;
-        deepseek_runtime::stop_confirmed(&actor.group_id, &actor.actor_id).map_err(io_failure)?;
         match cccc_runtime::stop(&actor.group_id, &actor.actor_id) {
             Ok(_) | Err(cccc_runtime::RuntimeError::NotFound(_, _)) => {}
             Err(error) => return Err(runtime_failure(error)),
@@ -1003,6 +1008,10 @@ impl Backend {
             .map_err(|_| poisoned())?
             .remove(&key(actor));
         self.environments
+            .lock()
+            .map_err(|_| poisoned())?
+            .remove(&key(actor));
+        self.resume_settings
             .lock()
             .map_err(|_| poisoned())?
             .remove(&key(actor));
@@ -1197,6 +1206,14 @@ impl Backend {
             .cloned()
     }
 
+    pub(super) fn resume_setting(&self, group: &str, actor: &str) -> Option<bool> {
+        self.resume_settings
+            .lock()
+            .ok()?
+            .get(&(group.into(), actor.into()))
+            .copied()
+    }
+
     pub(super) fn read_terminal(
         &self,
         actor: &ActorRef,
@@ -1297,17 +1314,7 @@ fn snapshot(actor: &ActorRef) -> Result<ActorSnapshot, Failure> {
             Err(cccc_runtime::RuntimeError::NotFound(_, _)) => (None, None),
             Err(error) => return Err(runtime_failure(error)),
         };
-    let workspace = local_headless::registered_workspace(group, id)
-        .or_else(|| deepseek_runtime::registered_workspace(group, id))
-        .map(|(_, workspace)| workspace);
-    let deepseek_turn = owner.as_ref().and_then(|owner| match &owner.identity {
-        actor_runtime::OwnerIdentity::DeepSeek { generation }
-            if owner.state == actor_runtime::OwnerState::Running =>
-        {
-            deepseek_runtime::owned_turn(group, id, &actor.actor_created_at, generation)
-        }
-        _ => None,
-    });
+    let workspace = local_headless::registered_workspace(group, id).map(|(_, workspace)| workspace);
     Ok(ActorSnapshot {
         actor: ActorRef {
             generation,
@@ -1320,7 +1327,7 @@ fn snapshot(actor: &ActorRef) -> Result<ActorSnapshot, Failure> {
         terminal,
         terminal_program_status,
         managed_status: local_headless::status(group, id),
-        deepseek_turn,
+        deepseek_turn: None,
         provider_exited: false,
         workspace,
         structured: local_headless::structured_state(group, id),
@@ -1703,6 +1710,7 @@ mod tests {
                         group: group.clone(),
                         actor: configured,
                         host_environment: Default::default(),
+                        resume: None,
                     }),
                 })
                 .expect("reserve selected managed path");

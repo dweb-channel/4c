@@ -1290,6 +1290,17 @@ mod tests {
             &incoming,
         )
         .expect("incoming task");
+        let mut mail = Event::new("chat.message", &member_group.group_id);
+        mail.by = "user".into();
+        mail.data = json!({"to":["native-peer"],"text":"Read later","message_mode":"mail"})
+            .as_object()
+            .expect("mail data")
+            .clone();
+        cccc_core::ledger::append(
+            &groups.ledger_path(&member_group.group_id).expect("ledger"),
+            &mail,
+        )
+        .expect("unread Mail");
 
         let daemon_home = home.clone();
         let daemon_task = tokio::spawn(async move { cccc_daemon::run(daemon_home).await });
@@ -1377,6 +1388,10 @@ mod tests {
             examples["next_calls"]["inbox_read"],
             format!("cccc_inbox_read{named})")
         );
+        assert_eq!(
+            examples["mail_pending"]["action"],
+            examples["next_calls"]["inbox_read"]
+        );
         // Each suggested call runs exactly as returned. This checks that the arguments are
         // accepted, not what an agent would write in them.
         let call = |tool: &str, arguments: Value| {
@@ -1415,6 +1430,15 @@ mod tests {
             .as_str()
             .expect("recipient ID")
             .to_owned();
+        // The example inbox read above consumed the original Mail.
+        let mut later = Event::new("chat.message", &member_group.group_id);
+        later.by = mail.by;
+        later.data = mail.data;
+        cccc_core::ledger::append(
+            &groups.ledger_path(&member_group.group_id).expect("ledger"),
+            &later,
+        )
+        .expect("unread Mail before reply");
         let reply = context.handle(&home, &client, &json!({"id":2,"method":"tools/call","params":{
             "name":"cccc_message_reply","arguments":{"group_id":member_group.group_id,"event_id":incoming.id,"text":"Done from the original member","_cccc_native_binding":{"actor_id":"forged"}}
         }})).await;
@@ -1429,6 +1453,11 @@ mod tests {
         assert_eq!(
             reply["result"]["structuredContent"]["event"]["group_id"],
             member_group.group_id
+        );
+        assert!(reply["result"]["structuredContent"]["continuation"].is_string());
+        assert_eq!(
+            reply["result"]["structuredContent"]["mail_pending"]["action"],
+            examples["next_calls"]["inbox_read"]
         );
         for (tool, explicit_mode, nested) in [
             ("cccc_message_send", None, false),

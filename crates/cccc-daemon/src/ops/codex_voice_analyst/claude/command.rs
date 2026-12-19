@@ -236,10 +236,22 @@ struct ParsedArguments {
     settings: Option<String>,
 }
 
+// Agent View can accept a background launch with -m while dropping the
+// requested model. Check before stopping an existing worker as well as here.
+pub(in crate::ops) fn validate_model_flag(arguments: &[String]) -> io::Result<()> {
+    if arguments
+        .iter()
+        .any(|arg| arg == "-m" || arg.starts_with("-m="))
+    {
+        return invalid("Claude Code does not use -m to select a model. Use --model instead.");
+    }
+    Ok(())
+}
+
 fn parse_arguments(arguments: &[String]) -> io::Result<ParsedArguments> {
+    validate_model_flag(arguments)?;
     const VALUES: &[&str] = &[
         "--model",
-        "-m",
         "--agent",
         "--agents",
         "--routine",
@@ -551,7 +563,7 @@ pub(crate) fn capture_host_environment(
         .collect()
 }
 
-fn launcher_environment(
+pub(super) fn launcher_environment(
     environment: &BTreeMap<String, String>,
     inherited: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
@@ -591,7 +603,13 @@ mod inherited_environment_tests {
     }
 }
 
-pub(crate) fn config_dir(environment: &BTreeMap<String, String>) -> io::Result<PathBuf> {
+fn config_dir(environment: &BTreeMap<String, String>) -> io::Result<PathBuf> {
+    let path = config_path(environment)?;
+    std::fs::create_dir_all(&path)?;
+    path.canonicalize()
+}
+
+pub(crate) fn config_path(environment: &BTreeMap<String, String>) -> io::Result<PathBuf> {
     let configured = environment.get("CLAUDE_CONFIG_DIR").cloned().or_else(|| {
         environment
             .get("HOME")
@@ -626,8 +644,7 @@ pub(crate) fn config_dir(environment: &BTreeMap<String, String>) -> io::Result<P
     if !path.is_absolute() {
         return invalid("CLAUDE_CONFIG_DIR must resolve to an absolute path");
     }
-    std::fs::create_dir_all(&path)?;
-    path.canonicalize()
+    Ok(path)
 }
 
 pub(super) fn parse_version(text: &str) -> Option<Version> {
@@ -661,6 +678,28 @@ fn invalid<T>(message: impl Into<String>) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_requires_the_long_model_flag() {
+        for argv in [vec!["-m".into(), "sonnet".into()], vec!["-m=sonnet".into()]] {
+            let error = parse_arguments(&argv)
+                .err()
+                .expect("short flag is not a model selector");
+            assert_eq!(
+                error.to_string(),
+                "Claude Code does not use -m to select a model. Use --model instead."
+            );
+        }
+        for argv in [
+            vec!["--model".into(), "sonnet".into()],
+            vec!["--model=sonnet".into()],
+        ] {
+            assert_eq!(
+                parse_arguments(&argv).expect("explicit model").arguments,
+                argv
+            );
+        }
+    }
 
     #[test]
     fn preserves_runtime_configuration_but_rejects_session_ownership() {

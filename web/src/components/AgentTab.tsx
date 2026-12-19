@@ -25,6 +25,7 @@ import {
   RUNTIME_INFO,
 } from "../types";
 import { useActorDisplayState } from "../hooks/useActorDisplayState";
+import { manualStartHintShown } from "../utils/manualStartHint";
 import { classNames } from "../utils/classNames";
 import { formatFullTime } from "../utils/time";
 import { ActorUsageSummary } from "./usage/ActorUsageSummary";
@@ -67,6 +68,7 @@ import {
 } from "../utils/terminalProgramStatus";
 import { NATIVE_SESSION_AVAILABLE, nativeSessionStatusKey } from "../utils/nativeSessionStatus";
 import { runtimeConfirmationKeys } from "../utils/runtimeConfirmationKeys";
+import { resumeRefusalReason, resumeRefusalText } from "../utils/resumeRefusal";
 import {
   getEffectiveActorRunner,
   hasManagedRuntimeControls,
@@ -534,6 +536,28 @@ export function AgentTab({
       ) : null}
     </div>
   ) : null;
+  const resumeRefusal = resumeRefusalReason(actor.runtime_session_refused_reason);
+  // A start its saved conversation refused shows where a failed resume does.
+  const resumeRefusalNotice = resumeRefusal ? (
+    <div
+      className={classNames(
+        "flex w-full max-w-xl flex-col items-center rounded-lg border px-4 py-4 text-center",
+        "border-amber-500/30 bg-amber-500/10 text-amber-700",
+        "dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-100",
+      )}
+      data-status-tone="warning"
+      data-resume-refused={resumeRefusal}
+    >
+      <AlertIcon size={40} />
+      <div className="mt-3 text-lg font-semibold text-[var(--color-text-primary)]">
+        {t("common:resumeRefused.title")}
+      </div>
+      <div className="mt-2 max-w-md text-sm leading-relaxed text-[var(--color-text-secondary)]">
+        {resumeRefusalText(t, resumeRefusal)}
+      </div>
+    </div>
+  ) : null;
+  const sessionNotice = resumeRefusalNotice ?? resumeFailureNotice;
   useEffect(() => {
     terminalOptionsSnapshotRef.current.canControl = canControl;
     if (terminalRef.current) {
@@ -1014,6 +1038,15 @@ export function AgentTab({
 
       <ActorRuntimeConfirmationNotice actor={actor} groupId={groupId} readOnly={readOnly} />
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
+      {manualStartHintShown(actor, isRunning) ? (
+        <div
+          role="status"
+          data-manual-start-required
+          className="shrink-0 border-b border-[var(--glass-border-subtle)] px-4 py-2"
+        >
+          <SettingsNotice tone="warning">{t("runtimeManualStartRequired")}</SettingsNotice>
+        </div>
+      ) : null}
 
       {/* Terminal or Status Area */}
       {/* contain: layout prevents terminal content changes from triggering parent layout recalculation */}
@@ -1128,11 +1161,11 @@ export function AgentTab({
               )}
               {!isWebModel ? (
                 <div className="min-h-0 flex-1">
-                  {resumeFailureNotice && !isRunning ? (
+                  {sessionNotice && !isRunning ? (
                     <div
                       className={`flex h-full ${compact ? "min-h-0 overflow-y-auto" : "min-h-[420px]"} items-center justify-center`}
                     >
-                      {resumeFailureNotice}
+                      {sessionNotice}
                     </div>
                   ) : (
                     <HeadlessRuntimePanel
@@ -1243,8 +1276,8 @@ export function AgentTab({
                     {t("common:daemonErrors.runtime_retired")}
                   </div>
                 </>
-              ) : resumeFailureNotice ? (
-                <div className="mb-4">{resumeFailureNotice}</div>
+              ) : sessionNotice ? (
+                <div className="mb-4">{sessionNotice}</div>
               ) : (
                 <>
                   <div className="mb-4">

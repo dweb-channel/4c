@@ -218,16 +218,8 @@ fn a_terminal_reservation_is_private_and_never_overwrites_another_identity() {
         environment: &other,
         ..launch
     };
-    assert_eq!(
-        switched.terminal_arguments().expect("different Grok home"),
-        None
-    );
-    assert!(
-        switched
-            .managed_resume()
-            .expect("different Grok home")
-            .is_none()
-    );
+    assert!(switched.terminal_arguments().is_err());
+    assert!(switched.managed_resume(&other).is_err());
     assert!(launch.terminal_arguments().is_err());
     assert_eq!(
         read(&home, &group_id, "peer1").expect("retained reservation"),
@@ -284,7 +276,7 @@ printf '{"sessionId":"%s","turns":[{"turnNumber":1}]}' "$2"
         std::fs::write(cwd.join("expected"), &first).expect("first expected ID");
         assert!(
             launch
-                .managed_resume()
+                .managed_resume(&environment)
                 .expect("unused terminal ID")
                 .is_none()
         );
@@ -308,7 +300,7 @@ printf '{"sessionId":"%s","turns":[{"turnNumber":1}]}' "$2"
         }
         assert_eq!(
             launch
-                .managed_resume()
+                .managed_resume(&environment)
                 .expect("resume via ACP")
                 .expect("confirmed ACP session")
                 .attempt
@@ -337,6 +329,11 @@ printf '{"sessionId":"%s","turns":[{"turnNumber":1}]}' "$2"
             other.terminal_arguments().expect("other terminal actor"),
             None
         );
-        assert!(other.managed_resume().expect("other ACP actor").is_none());
+        assert!(
+            other
+                .managed_resume(&environment)
+                .expect("other ACP actor")
+                .is_none()
+        );
     }
 }

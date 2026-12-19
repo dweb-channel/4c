@@ -292,15 +292,16 @@ fn append_with(
             let source = snapshot::Source::from_file(path, &file).ok();
             let _ = FileExt::unlock(&lock);
             if let Some(source) = source {
+                let end = original_len + encoded.len() as u64;
                 crate::inbox::projection::note_append(
                     path,
                     event,
-                    source,
+                    source.clone(),
                     original_len,
-                    original_len + encoded.len() as u64,
+                    end,
                 );
+                crate::ledger_index::note_append(path, event, source, original_len, end);
             }
-            crate::ledger_index::note_append(path, event, encoded.len());
             return Ok(());
         }
         let truncated = file.set_len(original_len);
@@ -326,15 +327,10 @@ fn append_with(
     let source = snapshot::Source::from_file(path, &file).ok();
     let _ = FileExt::unlock(&lock);
     if let Some(source) = source {
-        crate::inbox::projection::note_append(
-            path,
-            event,
-            source,
-            original_len,
-            original_len + encoded.len() as u64,
-        );
+        let end = original_len + encoded.len() as u64;
+        crate::inbox::projection::note_append(path, event, source.clone(), original_len, end);
+        crate::ledger_index::note_append(path, event, source, original_len, end);
     }
-    crate::ledger_index::note_append(path, event, encoded.len());
     Ok(())
 }
 
@@ -406,6 +402,7 @@ pub fn read_all(path: &Path) -> io::Result<Vec<Event>> {
     crate::ledger_index::inspect(path, |events, _| events.to_vec())
 }
 
+#[cfg(test)]
 pub(crate) fn read_all_uncached(path: &Path) -> io::Result<Vec<Event>> {
     let group_id = ledger_group_id(path);
     let mut events = Vec::new();

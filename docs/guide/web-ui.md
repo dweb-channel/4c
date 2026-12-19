@@ -1372,7 +1372,7 @@ app-server and remote TUI receive the same executable, model, Profile, supported
 policy, and private environment. Claude's Agent View controller, transcript follower, and native TUI
 share one background session and one effective launch identity. OpenCode V2 uses its HTTP/SSE
 controller; Kilo uses ACP. Both attach a native TUI to
-one authenticated provider backend and exact session. Hermes Agent 1.0.2 controls Chet's session
+one authenticated provider backend and exact session. Hermes Agent 1.0.6 controls Chet's session
 through the Hermes Gateway and opens Hermes's TUI on that same session. CCCC injects the scoped MCP binding when it creates the
 managed session,
 so the model reached from either client has the same CCCC tools. Opening the embedded terminal
@@ -1591,12 +1591,15 @@ saved values are marked **Configured**, blank fields preserve them, and a new
 value replaces the saved one. **Use default** removes the Agent's saved address
 or model; **Remove this key** removes a saved key. The launch command remains
 available under advanced details. Restarting from the Agent inspector does not
-commit an open configuration draft. A missing DeepSeek credential, or an
-authentication failure CCCC recognizes, pauses automatic delivery until an
-explicit launch or restart; pending messages are tried again after a successful
-start. Custom gateways must support DeepSeek streaming Chat Completions and tool
-calls. DeepSeek's URL, model, and key explanations are under **Connection
-help**, collapsed by default.
+commit an open configuration draft. When CCCC recognizes
+a missing DeepSeek credential, an authentication failure, or a context-window
+error, it stops the Agent. Automatic delivery, daemon restore, starting the
+Group and scheduled starts or restarts skip it, and its messages wait. Check the settings, then start or restart
+the Agent: it receives the waiting messages, earliest first, and the message
+that failed is not sent again. The Runtime Dock marks the stopped Agent with an attention ring. Its tooltip and
+the Agent inspector explain the next step. Custom gateways must support
+DeepSeek streaming Chat Completions and tool calls. DeepSeek's URL, model, and
+key explanations are under **Connection help**, collapsed by default.
 
 Switch to **Terminals** for the paged multi-Agent view, or open one Agent's
 inspector from its entry. Runtime restart and session-reset actions have different

@@ -61,7 +61,9 @@ async fn call_scoped(
     context: Option<RequestContext<'_>>,
     via_capability_use: bool,
 ) -> Result<Value, ToolCallError> {
-    if let Some(binding) = context.and_then(|context| context.native_binding) {
+    let native_binding = context.and_then(|context| context.native_binding);
+    let native = native_binding.is_some();
+    if let Some(binding) = native_binding {
         crate::remote_native::authorize(home, binding, name, &arguments)?;
         if name == "cccc_session" && cccc_core::session_nodes::is_remote_source(&binding.source_id)
         {
@@ -128,11 +130,7 @@ async fn call_scoped(
     add_runtime_context(home, name, &mut arguments);
     arguments.remove("_cccc_web_binding");
     arguments.remove("_cccc_native_binding");
-    apply_mcp_identity(
-        name,
-        &mut arguments,
-        context.is_some_and(|context| context.native_binding.is_some()),
-    );
+    apply_mcp_identity(name, &mut arguments, native);
     // Every message write names its recipients up front: a blank or mistyped
     // `to` is refused here, before authorization or dispatch, rather than
     // silently falling through to the daemon default recipient. Replies keep
@@ -145,7 +143,6 @@ async fn call_scoped(
         crate::argument_normalization::check_recipients(&arguments)?;
     }
     if matches!(name, "cccc_message_send" | "cccc_file_send") && !arguments.contains_key("mode") {
-        let native = context.is_some_and(|context| context.native_binding.is_some());
         let mode = crate::argument_normalization::default_new_message_mode(&arguments, native);
         arguments.insert("mode".into(), json!(mode));
     }
@@ -237,7 +234,7 @@ async fn call_scoped(
             return Ok(if message_operation {
                 let (group_id, actor_id, fields) =
                     message_context.as_ref().expect("message context");
-                with_post_message_context(home, result, group_id, actor_id, name, fields)
+                with_post_message_context(home, result, group_id, actor_id, name, fields, context)
             } else {
                 result
             });
@@ -321,7 +318,7 @@ async fn call_scoped(
                         .get("by")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    insert_mail_pending_context(home, &mut result, group_id, actor_id);
+                    insert_mail_pending_context(home, &mut result, group_id, actor_id, context);
                 }
             }
             if name == "cccc_actor_notes" {
@@ -333,7 +330,7 @@ async fn call_scoped(
     let result = tool_result(payload);
     Ok(if message_operation {
         let (group_id, actor_id, fields) = message_context.as_ref().expect("message context");
-        with_post_message_context(home, result, group_id, actor_id, name, fields)
+        with_post_message_context(home, result, group_id, actor_id, name, fields, context)
     } else {
         result
     })
@@ -1166,6 +1163,41 @@ pub(crate) fn is_message_operation(name: &str) -> bool {
     )
 }
 
+const CONTINUATION: &str = "What would the user still have to chase you for? Judge by their goals, choices and corrections. If the goal is met, stop. Imagine your plan succeeds perfectly. Who might still be let down, and why? Compare your next move, even waiting, with a different way to solve the underlying problem. What changed, or what quick test could overturn your choice? Respect holds and ownership. Start the highest-value authorized step now. Wait only if a concrete blocker leaves no useful step.";
+
+fn direct_user_message(name: &str, group_id: &str, payload: &Map<String, Value>) -> bool {
+    if !matches!(name, "cccc_message_send" | "cccc_message_reply")
+        || payload.contains_key("error")
+        || payload.get("partial_failure") == Some(&Value::Bool(true))
+    {
+        return false;
+    }
+    let Some(event) = payload.get("event") else {
+        return false;
+    };
+    let Some(by) = event["by"].as_str() else {
+        return false;
+    };
+    // Replies can infer their recipients. A relay's local copy can also say
+    // "user", including on replay, so check the accepted event's provenance.
+    let data = &event["data"];
+    event["kind"] == "chat.message"
+        && event["group_id"] == group_id
+        && !matches!(
+            by,
+            "" | "user" | "system" | cccc_core::actors::CHET_SERVICE_PRINCIPAL
+        )
+        && data["sender_runtime"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        && data["message_mode"] == "send"
+        && matches!(data["to"].as_array().map(Vec::as_slice), Some([to]) if to == "user")
+        && data["src_group_id"].is_null()
+        && data["dst_group_id"].is_null()
+        && data["connect_message"].is_null()
+        && data["answer"].is_null()
+}
+
 fn with_post_message_context(
     home: &HomeLayout,
     mut result: Value,
@@ -1173,12 +1205,17 @@ fn with_post_message_context(
     actor_id: &str,
     name: &str,
     fields: &crate::response_projection::EchoedFields,
+    context: Option<RequestContext<'_>>,
 ) -> Value {
+    let failed = result["isError"] == true;
     if let Some(payload) = result
         .get_mut("structuredContent")
         .and_then(Value::as_object_mut)
     {
-        insert_mail_pending_context(home, payload, group_id, actor_id);
+        if !failed && direct_user_message(name, group_id, payload) {
+            payload.insert("continuation".into(), json!(CONTINUATION));
+        }
+        insert_mail_pending_context(home, payload, group_id, actor_id, context);
         crate::response_projection::apply(name, payload, fields);
         let text = serde_json::to_string_pretty(payload).unwrap_or_else(|_| "{}".into());
         result["content"] = json!([{"type":"text","text":text}]);
@@ -1191,6 +1228,7 @@ fn insert_mail_pending_context(
     payload: &mut Map<String, Value>,
     group_id: &str,
     actor_id: &str,
+    context: Option<RequestContext<'_>>,
 ) {
     if group_id.is_empty() || matches!(actor_id, "" | "user" | "system") {
         return;
@@ -1201,10 +1239,28 @@ fn insert_mail_pending_context(
     let Ok(group) = store.load(group_id) else {
         return;
     };
-    let Ok(Some(pending)) = cccc_core::inbox::tool_mail_pending_summary(home, &group, actor_id)
+    let Ok(Some(mut pending)) = cccc_core::inbox::tool_mail_pending_summary(home, &group, actor_id)
     else {
         return;
     };
+    // Membership or pairing may have changed while the receipt was in flight
+    // or the inbox was read. Only the optional summary depends on this check.
+    if let Some(binding) = context.and_then(|ctx| ctx.binding)
+        && (binding["group_id"] != group_id
+            || binding["actor_id"] != actor_id
+            || crate::local_tools::revalidate_binding(home, Some(binding)).is_err())
+    {
+        return;
+    }
+    if let Some(binding) = context.and_then(|ctx| ctx.native_binding) {
+        if binding.group_id != group_id
+            || binding.actor_id != actor_id
+            || cccc_core::local_sessions::validate_binding(home, binding).is_err()
+        {
+            return;
+        }
+        crate::bootstrap::name_group_in_mail_read(&mut pending, group_id, Some(&binding.source_id));
+    }
     payload.insert("mail_pending".into(), pending);
 }
 

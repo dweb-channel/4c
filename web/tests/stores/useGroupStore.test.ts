@@ -1444,8 +1444,8 @@ describe("useGroupStore streaming placeholder cleanup", () => {
         ts: "2026-04-03T16:25:01Z",
       },
     ]);
-    expect(bucket.pendingEventIdByStreamId["stream-4"]).toBe("e4");
-    expect(bucket.replySessionsByPendingEventId["e4"]).toMatchObject({
+    expect(bucket.replySessionKeyByStreamId["stream-4"]).toBe("peer-1:e4");
+    expect(bucket.replySessionsByKey["peer-1:e4"]).toMatchObject({
       pendingEventId: "e4",
       actorId: "peer-1",
       currentStreamId: "stream-4",
@@ -1610,7 +1610,7 @@ describe("useGroupStore streaming placeholder cleanup", () => {
         ts: "2026-04-04T14:39:01Z",
       },
     ]);
-    expect(bucket.replySessionsByPendingEventId["evt-1"]).toMatchObject({
+    expect(bucket.replySessionsByKey["peer-1:evt-1"]).toMatchObject({
       pendingEventId: "evt-1",
       actorId: "peer-1",
       currentStreamId: "pending:evt-1:peer-1",

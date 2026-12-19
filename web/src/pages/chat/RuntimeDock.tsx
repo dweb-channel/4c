@@ -1,3 +1,4 @@
+import { manualStartHintShown } from "../../utils/manualStartHint";
 import {
   memo,
   useCallback,
@@ -298,6 +299,7 @@ function RuntimeDockActorButtonView({
     }
     if (item.actor.runtime_confirmation_paused === true)
       return t(`actors:${confirmationKeys.paused}`);
+    if (manualStartHintShown(item.actor, isRunning)) return t("actors:runtimeManualStartRequired");
     const deliveryAttention = webModelDeliveryAttention(item.actor, isRunning);
     if (deliveryAttention) return t(`chat:webModelDelivery.activity.${deliveryAttention}`);
     if (nativeStatusKey) {

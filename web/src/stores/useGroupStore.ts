@@ -87,6 +87,8 @@ const RUNTIME_OBSERVATION_KEYS = [
   "runtime_session_last_resume_error",
   "runtime_session_replaced_at",
   "runtime_session_replaced_reasons",
+  "runtime_session_refused_reason",
+  "runtime_manual_start_required",
   "runtime_confirmation_required",
   "runtime_confirmation_paused",
   "runtime_confirmation_pause_reason",
@@ -434,9 +436,9 @@ export const useGroupStore = create<GroupState>((set, get) => ({
         const pendingEventId = String(data.pending_event_id || data.reply_to || "").trim();
         const actorId = String(event.by || "").trim();
         if (pendingEventId && actorId) {
-          const { replySessionsByPendingEventId, pendingEventIdByStreamId } = upsertReplySession(
-            bucket.replySessionsByPendingEventId,
-            bucket.pendingEventIdByStreamId,
+          const { replySessionsByKey, replySessionKeyByStreamId } = upsertReplySession(
+            bucket.replySessionsByKey,
+            bucket.replySessionKeyByStreamId,
             {
               pendingEventId,
               actorId,
@@ -446,8 +448,8 @@ export const useGroupStore = create<GroupState>((set, get) => ({
               updatedAt: normalizeReplySessionTimestamp(String(event.ts || "")),
             },
           );
-          patch.replySessionsByPendingEventId = replySessionsByPendingEventId;
-          patch.pendingEventIdByStreamId = pendingEventIdByStreamId;
+          patch.replySessionsByKey = replySessionsByKey;
+          patch.replySessionKeyByStreamId = replySessionKeyByStreamId;
         }
       }
       return buildChatBucketPatch(state, gid, patch) ?? state;

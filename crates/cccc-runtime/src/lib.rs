@@ -9,8 +9,6 @@ mod antigravity_models;
 mod codex_models;
 #[cfg(target_os = "macos")]
 pub mod darwin_process;
-pub mod deepseek_acp;
-pub mod deepseek_supervisor;
 mod executable;
 pub mod group_terminal;
 mod history_access;
@@ -82,9 +80,9 @@ pub use history_access::{
 };
 pub use manager::{
     PtyHandoff, PtyHandoffReason, reap, release_startup_input, reset_exited_startup_input, resize,
-    start, start_actor_with_history, start_with_history, start_with_history_isolated_environment,
-    status, status_with_program_report, stop, stop_all, stop_if_started_at, submit,
-    submit_interruptible, submit_sequence_for_new_kilo_viewer,
+    start, start_actor_with_history, start_held_codex_viewer, start_with_history,
+    start_with_history_isolated_environment, status, status_with_program_report, stop, stop_all,
+    stop_if_started_at, submit, submit_interruptible, submit_sequence_for_new_kilo_viewer,
     submit_sequence_for_session_with_evidence_interruptible, submit_sequence_interruptible,
     wait_for_input_ready, wait_for_new_kilo_composer, write, write_to_session_within,
 };

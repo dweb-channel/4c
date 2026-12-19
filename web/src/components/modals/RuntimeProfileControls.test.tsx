@@ -100,9 +100,12 @@ describe("Runtime Profile surface summaries", () => {
       );
     };
     for (const role of ["chet", "secretary"] as const) {
+      expect(picker("kilo", role)).toContain("opencodeManagedModelHint");
+      expect(picker("kilo", role)).not.toContain("kiloManagedModelHint");
       expect(picker("grok", role)).toContain("Grok Build · ACP");
       expect(picker("grok", role)).not.toContain("Grok Build · TUI");
     }
+    expect(picker("kilo")).toContain("kiloManagedModelHint");
     expect(picker("grok")).toContain("Grok Build · TUI");
     // Chet runs Hermes in its terminal, as it runs Codex; the Voice Secretary runs it over ACP.
     expect(picker("hermes", "chet")).toContain("Hermes Agent");

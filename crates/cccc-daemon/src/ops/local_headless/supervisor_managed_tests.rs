@@ -118,6 +118,7 @@ mod structured_admission {
                 ActorRuntime::Qoder => "qoder",
                 ActorRuntime::Vibe => "vibe-acp",
                 ActorRuntime::Copilot => "copilot",
+                ActorRuntime::Auggie => "auggie",
                 ActorRuntime::Droid => "droid",
                 _ => "kiro-cli",
             });
@@ -252,6 +253,11 @@ mod structured_admission {
                 .state_dir(&self.group.group_id)
                 .expect("state")
                 .join("headless/events.jsonl");
+            // Polling can overlap an append. Take the writer's lock in shared
+            // mode so an incomplete event cannot look like corrupt JSON.
+            let lock =
+                std::fs::File::open(path.with_file_name("events.lock")).expect("journal lock");
+            fs2::FileExt::lock_shared(&lock).expect("read journal under lock");
             std::fs::read_to_string(path)
                 .expect("headless journal")
                 .lines()
@@ -331,12 +337,12 @@ mod structured_admission {
         ) {
             return;
         }
-        let upgrades: [(&[&str], bool, bool); 3] = [
-            (&[], false, true),
-            (&["kimi", "--auto"], false, false),
-            (&[], true, false),
+        let upgrades: [(&[&str], bool, Option<&str>); 3] = [
+            (&[], false, None),
+            (&["kimi", "--auto"], false, Some("resume_settings")),
+            (&[], true, Some("resume_storage")),
         ];
-        for (command, change_home, should_resume) in upgrades {
+        for (command, change_home, refusal) in upgrades {
             let (mut fixture, mut actor) =
                 Fixture::unstarted(ActorRuntime::Kimi, RuntimeMode::Acp, &[]);
             // The v0.4.62 supervisor resolved the empty command to this exact argv.
@@ -360,8 +366,17 @@ mod structured_admission {
             let first = fixture.send("BEFORE_KIMI_UPGRADE");
             fixture.wait(|| fixture.outcome(&first).as_deref() == Some("accepted"));
             control(&fixture, "actor_stop");
-            let old = saved();
+            let mut old = saved();
             assert_eq!(old["attempted"], true);
+            if refusal.is_none() {
+                // Reproduce the v0.4.62 receipt as well as its inherited argv.
+                // Explicit changes below start from a current receipt.
+                let fields = old.as_object_mut().expect("record");
+                for key in ["parts", "model", "runtime_mode"] {
+                    fields.remove(key);
+                }
+                cccc_core::fs::write_json(&receipt, &old).expect("legacy receipt");
+            }
 
             let mut patch = json!({"command":command});
             if change_home {
@@ -383,13 +398,25 @@ mod structured_admission {
             );
             assert!(updated.ok, "{:?}", updated.error);
             let at_restart = fixture.requests().len();
-            control(&fixture, "actor_start");
+            if let Some(reason) = refusal {
+                let refused =
+                    fixture.request("actor_start", json!({"actor_id":actor.id,"by":"user"}));
+                let error = refused.error.expect("refuse before loading the session");
+                assert_eq!(error.code, "resume_settings_changed");
+                assert_eq!(error.details["reason"], reason);
+                assert_eq!(saved(), old);
+                assert_eq!(fixture.requests().len(), at_restart);
+                control(&fixture, "actor_new_session");
+            } else {
+                control(&fixture, "actor_start");
+            }
             fixture.group = GroupStore::new(fixture.home.clone())
                 .expect("store")
                 .load(&group_id)
                 .expect("restarted group");
             let new = saved();
             let current_id = &new["provider_session_id"];
+            let should_resume = refusal.is_none();
             assert_eq!(current_id == &old["provider_session_id"], should_resume);
             assert_ne!(new["identity"], old["identity"]);
             let requests = fixture.requests();
@@ -439,6 +466,15 @@ mod structured_admission {
             ActorRuntime::Vibe,
             "vibe_credentials_required",
             "vibe-acp --setup",
+        );
+    }
+
+    #[test]
+    fn auggie_login_refusal_pauses_delivery_until_the_user_retries() {
+        check_authentication_pause_and_retry(
+            ActorRuntime::Auggie,
+            "auggie_login_required",
+            "auggie auth login",
         );
     }
 

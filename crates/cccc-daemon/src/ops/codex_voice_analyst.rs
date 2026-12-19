@@ -12,6 +12,8 @@ pub(crate) use acp::{sanitize_diagnostic, sanitize_multiline as sanitize_multili
 mod antigravity;
 mod claude;
 pub(crate) use claude::capture_host_environment as claude_host_environment;
+pub(super) use claude::config_dir as managed_claude_config_dir;
+pub(super) use claude::validate_model_flag as validate_claude_model_flag;
 pub(crate) use claude::{claude_config_dir, load_claude_settings};
 mod control;
 mod grok;
@@ -33,7 +35,10 @@ pub(crate) use native_acp::{
 mod launch_claude;
 mod launch_codex;
 mod launch_command;
-pub(super) use launch_command::is_bare_runtime_program;
+pub(super) use launch_command::{
+    codex_app_server_command, codex_member_arguments, is_bare_runtime_program,
+};
+mod launch_deepseek;
 mod launch_grok;
 mod launch_native_acp;
 mod launch_opencode;
@@ -42,6 +47,7 @@ mod launch_secretary;
 pub(crate) mod lifecycle_timing;
 mod native_input;
 mod opencode;
+pub(super) use opencode::{matches_opencode_auto_switch, validate_kilo_member_command};
 mod pi_rpc;
 #[cfg(test)]
 pub(crate) use pi_rpc::{
@@ -128,10 +134,11 @@ pub enum AcpAuthenticationRequired {
     KiroSignIn,
     DroidSignIn,
     GrokSignIn,
+    AuggieSignIn,
 }
 
 impl AcpAuthenticationRequired {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::AntigravitySignIn,
         Self::QoderSignIn,
         Self::VibeCredentials,
@@ -140,6 +147,7 @@ impl AcpAuthenticationRequired {
         Self::KiroSignIn,
         Self::DroidSignIn,
         Self::GrokSignIn,
+        Self::AuggieSignIn,
     ];
 
     pub const fn runtime(self) -> ActorRuntime {
@@ -152,6 +160,7 @@ impl AcpAuthenticationRequired {
             Self::KiroSignIn => ActorRuntime::Kiro,
             Self::DroidSignIn => ActorRuntime::Droid,
             Self::GrokSignIn => ActorRuntime::Grok,
+            Self::AuggieSignIn => ActorRuntime::Auggie,
         }
     }
 
@@ -165,13 +174,13 @@ impl AcpAuthenticationRequired {
             Self::KiroSignIn => "kiro_login_required",
             Self::DroidSignIn => "droid_login_required",
             Self::GrokSignIn => "grok_login_required",
+            Self::AuggieSignIn => "auggie_login_required",
         }
     }
 
     pub const fn guidance(self) -> &'static str {
         match self {
-            // For the Antigravity, Copilot, Kimi, Kiro and Grok codes the Web shows the
-            // login command with a copy key (web/src/utils/commandError.ts).
+            // Single-command sign-ins also have a copy button in web/src/utils/commandError.ts.
             Self::AntigravitySignIn => {
                 "Sign in to Antigravity on the CCCC host with `cccc setup --runtime antigravity --runtime-mode acp --login`, then start it again."
             }
@@ -195,6 +204,9 @@ impl AcpAuthenticationRequired {
             }
             Self::GrokSignIn => {
                 "Sign in to Grok on the CCCC host with `grok login`, then start it again."
+            }
+            Self::AuggieSignIn => {
+                "Sign in to Auggie on the CCCC host with `auggie auth login`, then start it again."
             }
         }
     }
@@ -282,10 +294,16 @@ pub(crate) struct ActorLaunchConfig {
     pub(crate) runtime_mode: RuntimeMode,
     pub(crate) command: Vec<String>,
     pub(crate) environment: BTreeMap<String, String>,
+    /// What the member's own configuration sets, before the controller's host
+    /// environment is added. Resume decisions compare only these variables
+    /// and the provider's named ones, so a daemon started from another shell
+    /// still resumes.
+    pub(crate) member_environment: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy)]
 struct ManagedActorLaunch<'a> {
+    member_environment: &'a BTreeMap<String, String>,
     ids: (&'a str, &'a str),
     diagnostic_values: &'a [String],
     preferred_executable: Option<&'a Path>,
@@ -386,6 +404,18 @@ pub(crate) struct AnalystSession {
 pub(crate) struct PendingManagedStartup(Arc<ChildOwner>);
 
 impl PendingManagedStartup {
+    /// A launch whose cleanup failed still owns its process and capacity.
+    fn stop_after_failure(owner: &Arc<ChildOwner>, startup: io::Error) -> io::Error {
+        match owner.stop() {
+            Ok(()) => startup,
+            Err(cleanup) => io::Error::other(StartupCleanupFailure {
+                owner: Self(Arc::clone(owner)),
+                startup,
+                cleanup,
+            }),
+        }
+    }
+
     pub(crate) fn from_error(error: &io::Error) -> Option<Self> {
         error
             .get_ref()?
@@ -648,6 +678,8 @@ struct ConnectConfig {
     remote_tui_prefix: Vec<String>,
     environment: BTreeMap<String, String>,
     resume_thread_id: Option<String>,
+    /// A model or reasoning change the resumed thread must report back.
+    expected: Option<crate::ops::runtime_session::decision::Change>,
     process: Option<Arc<ChildOwner>>,
     delegations: HashMap<String, DelegationState>,
     purpose: SessionPurpose,
