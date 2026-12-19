@@ -54,12 +54,11 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const [name, setName] = useState("");
   const [lifetime, setLifetime] = useState<number>(86400);
   const [uses, setUses] = useState(1);
-  const [keyOutput, setKeyOutput] = useState<{
-    id: string;
-    text: string;
-    copied: boolean;
-    action: "invite" | "copy_key" | "reset_key";
-  } | null>(null);
+  const [keyOutput, setKeyOutput] = useState<
+    | { action: "invite" | "copy_key"; id: string; text: string; copied: boolean }
+    | { action: "reset_key"; id: string }
+    | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const keyField = useRef<HTMLTextAreaElement>(null);
@@ -172,7 +171,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
         return;
       }
       if (retrieving || action === "invite") {
-        const { key, key_id: id } = result.result ?? {};
+        const { key, key_id: id = "" } = result.result ?? {};
         if (
           typeof key !== "string" ||
           !key.trim() ||
@@ -184,12 +183,17 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
           setError(t(reset ? "shared.resetFailed" : "shared.copyFailed"));
           return;
         }
+        if (reset) {
+          // Rotation never writes to the clipboard or keeps the returned secret.
+          setKeyOutput({ id, action: "reset_key" });
+          setKeys((old) => old.filter((item) => item.key_id !== body.key_id));
+          await load();
+          return;
+        }
         const copied = await copyTextToClipboard(key, keyField.current);
         if (request !== revision.current) return;
-        setKeyOutput({ id: id ?? "", text: copied && retrieving ? "" : key, copied, action });
-        if (action === "copy_key") return;
-        if (reset) setKeys((old) => old.filter((item) => item.key_id !== body.key_id));
-        await load();
+        setKeyOutput({ id, text: copied && action === "copy_key" ? "" : key, copied, action });
+        if (action === "invite") await load();
       } else if (action === "stop_sharing") {
         // Never fall back to dissolve: older services would freeze the owner's copy too.
         if (result.result?.group_id !== groupId || result.result.shared !== false) {
@@ -318,7 +322,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
               {t("shared.createKey")}
             </Button>
           </div>
-          {keyOutput && (
+          {keyOutput && keyOutput.action !== "reset_key" && (
             <div className="space-y-1">
               {keyOutput.text && (
                 <Textarea
@@ -354,16 +358,15 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
                   </Button>
                 )}
                 <span role="status" className="text-xs text-[var(--color-text-secondary)]">
-                  {keyOutput.copied
-                    ? t(keyOutput.action === "reset_key" ? "shared.resetCopied" : "shared.copied")
-                    : t(
-                        keyOutput.action === "reset_key"
-                          ? "shared.resetManual"
-                          : "shared.copyManual",
-                      )}
+                  {t(keyOutput.copied ? "shared.copied" : "shared.copyManual")}
                 </span>
               </div>
             </div>
+          )}
+          {keys.some((key) => !key.revoked && key.copy_status === "legacy") && (
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              {t("shared.legacyCopyHint")}
+            </p>
           )}
           {keys.length > 0 && (
             <ul className="space-y-1">
@@ -383,22 +386,37 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
                   {key.revoked || key.copy_status === "revoked" ? (
                     <span className="text-[var(--color-text-muted)]">{t("shared.revoked")}</span>
                   ) : (
-                    <>
+                    <div className="flex flex-wrap items-center gap-1">
                       {key.copy_status === "ready" || key.copy_status === "legacy" ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() => {
-                            if (key.copy_status === "ready") {
-                              void run("copy_key", { key_id: key.key_id });
-                            } else if (window.confirm(t("shared.resetConfirm"))) {
-                              void run("reset_key", { key_id: key.key_id, confirm: true });
-                            }
-                          }}
-                        >
-                          {t(key.copy_status === "ready" ? "shared.copy" : "shared.resetAndCopy")}
-                        </Button>
+                        <>
+                          {keyOutput?.action === "reset_key" && keyOutput.id === key.key_id && (
+                            <span role="status" className="text-[var(--color-text-secondary)]">
+                              {t("shared.resetDone")}
+                            </span>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy || key.copy_status !== "ready"}
+                            onClick={() => void run("copy_key", { key_id: key.key_id })}
+                          >
+                            {t("shared.copy")}
+                          </Button>
+                          {key.copy_status === "legacy" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => {
+                                if (window.confirm(t("shared.resetConfirm"))) {
+                                  void run("reset_key", { key_id: key.key_id, confirm: true });
+                                }
+                              }}
+                            >
+                              {t("shared.reset")}
+                            </Button>
+                          )}
+                        </>
                       ) : (
                         <span className="text-[var(--color-text-muted)]">
                           {t(
@@ -418,7 +436,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
                       >
                         {t("shared.revoke")}
                       </Button>
-                    </>
+                    </div>
                   )}
                 </li>
               ))}

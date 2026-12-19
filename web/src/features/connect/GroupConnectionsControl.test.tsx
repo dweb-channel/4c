@@ -227,15 +227,19 @@ it("copies a ready invitation without rotating it or displaying its secret", asy
   expect(document.body.textContent).toContain("shared.copied");
 });
 
-it("resets a legacy invitation only after confirmation and uses the replacement ID", async () => {
+it("resets a legacy invitation without copying until the owner chooses Copy", async () => {
   const old = invitation("legacy");
   const keys = [old];
   mocks.t.mockImplementation((key) =>
     key === "shared.resetConfirm" ? zhLayout.shared.resetConfirm : key,
   );
   await openShared(true, keys);
+  expect(button("shared.copy").disabled).toBe(true);
+  expect(document.body.textContent).toContain("shared.legacyCopyHint");
+  await act(async () => button("shared.copy").click());
+  expect(window.confirm).not.toHaveBeenCalled();
   vi.mocked(window.confirm).mockReturnValueOnce(false);
-  await act(async () => button("shared.resetAndCopy").click());
+  await act(async () => button("shared.reset").click());
   expect(window.confirm).toHaveBeenCalledWith(zhLayout.shared.resetConfirm);
   expect(zhLayout.shared.resetConfirm).toContain("旧密钥将立即失效");
   expect(zhLayout.shared.resetConfirm).toContain("已加入的成员不受影响");
@@ -247,14 +251,17 @@ it("resets a legacy invitation only after confirmation and uses the replacement 
   keys[0] = replacement;
   const response = { ok: true, result: { key_id: replacement.key_id, key: "fixture-new" } };
   mocks.request.mockResolvedValueOnce(response);
-  await act(async () => button("shared.resetAndCopy").click());
+  await act(async () => button("shared.reset").click());
   expect(keyActions()).toEqual([
     { action: "reset_key", group_id: "a", key_id: old.key_id, confirm: true },
     { action: "keys", group_id: "a" },
   ]);
-  expect(button("shared.resetAndCopy")).toBeUndefined();
-  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-new", null);
-  expect(document.body.textContent).toContain("shared.resetCopied");
+  expect(button("shared.reset")).toBeUndefined();
+  expect(copyTextToClipboard).not.toHaveBeenCalled();
+  expect(document.body.innerHTML).not.toContain("fixture-new");
+  expect(document.body.textContent).toContain("shared.resetDone");
+  expect(document.body.textContent).not.toContain("shared.copied");
+  expect(button("shared.copy").disabled).toBe(false);
   mocks.request.mockResolvedValueOnce(response);
   await act(async () => button("shared.copy").click());
   expect(keyActions().at(-1)).toEqual({
@@ -262,32 +269,29 @@ it("resets a legacy invitation only after confirmation and uses the replacement 
     group_id: "a",
     key_id: replacement.key_id,
   });
+  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-new", null);
+  expect(document.body.textContent).toContain("shared.copied");
 });
 
-it.each(["ready", "legacy"] as const)(
-  "offers manual copy if the clipboard rejects a %s key",
-  async (status) => {
-    const keys = [invitation(status)];
-    await openShared(true, keys);
-    const reset = status === "legacy";
-    keys[0] = invitation("ready");
-    mocks.request.mockResolvedValueOnce({
-      ok: true,
-      result: { key_id: keys[0].key_id, key: "manual-key" },
-    });
-    vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
-    await act(async () => button(reset ? "shared.resetAndCopy" : "shared.copy").click());
-    const field = displayedKey();
-    expect(field?.value).toBe("manual-key");
-    expect(document.body.textContent).toContain(reset ? "shared.resetManual" : "shared.copyManual");
-    mocks.request.mockClear();
-    await act(async () => button("shared.copyKey").click());
-    expect(mocks.request).not.toHaveBeenCalled();
-    expect(copyTextToClipboard).toHaveBeenLastCalledWith("manual-key", field);
-    await act(async () => button("shared.revoke").click());
-    expect(displayedKey()).toBeNull();
-  },
-);
+it("retries a failed clipboard write without retrieving or resetting the key again", async () => {
+  const key = invitation("ready");
+  await openShared(true, [key]);
+  mocks.request.mockResolvedValueOnce({
+    ok: true,
+    result: { key_id: key.key_id, key: "manual-key" },
+  });
+  vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
+  await act(async () => button("shared.copy").click());
+  const field = displayedKey();
+  expect(field?.value).toBe("manual-key");
+  expect(document.body.textContent).toContain("shared.copyManual");
+  mocks.request.mockClear();
+  await act(async () => button("shared.copyKey").click());
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(copyTextToClipboard).toHaveBeenLastCalledWith("manual-key", field);
+  await act(async () => button("shared.revoke").click());
+  expect(displayedKey()).toBeNull();
+});
 
 it("offers neither copy nor reset for invalid invitations and an older service", async () => {
   await openShared(true, [
@@ -297,7 +301,7 @@ it("offers neither copy nor reset for invalid invitations and an older service",
     invitation(),
   ]);
   expect(button("shared.copy")).toBeUndefined();
-  expect(button("shared.resetAndCopy")).toBeUndefined();
+  expect(button("shared.reset")).toBeUndefined();
   for (const label of [
     "shared.expired",
     "shared.exhausted",

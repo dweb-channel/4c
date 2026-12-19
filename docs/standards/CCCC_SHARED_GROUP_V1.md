@@ -132,7 +132,9 @@ use. When the owner address changes, create a new invitation with the
 current addresses.
 
 Older records with only a digest cannot reproduce their random secret.
-**Reset and copy** asks for confirmation before replacing that one invitation.
+For these invitations, **Copy** is disabled. **Reset** asks for confirmation
+before replacing that one invitation. It leaves the clipboard unchanged.
+Select **Copy** on the replacement to copy it.
 The old key stops working. Its replacement keeps the original deadline,
 use limit and existing reservations. Members already admitted stay in the
 Group. Revoked, expired and exhausted invitations cannot be copied or reset.
