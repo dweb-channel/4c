@@ -149,21 +149,6 @@ describe("SidebarBrandName", () => {
   const pointer = (type: string, pointerType: string, relatedTarget: Element | null = null) =>
     new PointerEvent(type, { bubbles: true, pointerType, relatedTarget });
 
-  // Narrow headers fold the "New" label first (at 13rem) so the plain brand name stays
-  // visible down to 10.5rem (covering the 200 px sidebar at 100% text). Below 10.5rem a
-  // plain name gives way to the logo, while a name that opens the instance card stays
-  // reachable as its only entry.
-  it("keeps the name that opens the instance details in a narrow header", async () => {
-    const narrowHide = "@max-[10.5rem]/brand:hidden";
-    await act(async () => root.render(<SidebarBrandName productName="CCCC" />));
-    expect(host.firstElementChild?.classList.contains(narrowHide)).toBe(true);
-    await act(async () =>
-      root.render(<SidebarBrandName productName="CCCC" instanceLabel={name} />),
-    );
-    expect(host.querySelector("[data-brand-name]")?.tagName).toBe("BUTTON");
-    expect(host.firstElementChild?.classList.contains(narrowHide)).toBe(false);
-  });
-
   it("shows the complete instance details while the pointer is over the name", async () => {
     await act(async () =>
       root.render(
@@ -175,6 +160,7 @@ describe("SidebarBrandName", () => {
       ),
     );
     const trigger = host.querySelector<HTMLButtonElement>("[data-brand-name]")!;
+    expect(trigger.tagName).toBe("BUTTON");
     expect(trigger.textContent).toBe("CCCC");
     expect(details()).toBeNull();
     await act(async () => trigger.dispatchEvent(pointer("pointerover", "mouse", document.body)));

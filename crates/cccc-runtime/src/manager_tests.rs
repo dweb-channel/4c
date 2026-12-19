@@ -370,23 +370,7 @@ fn conditional_stop_preserves_a_different_session() {
 }
 
 #[test]
-fn restarts_a_naturally_exited_session_without_reap() {
-    let _guard = test_guard();
-    let temp = tempfile::tempdir().expect("tempdir");
-    start(spec(&temp, "g_restart_exited", "peer1", "exit 0")).expect("first");
-    for _ in 0..100 {
-        if !status("g_restart_exited", "peer1").expect("status").running {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(!status("g_restart_exited", "peer1").expect("status").running);
-    start(spec(&temp, "g_restart_exited", "peer1", "sleep 30")).expect("restart");
-    stop("g_restart_exited", "peer1").expect("cleanup");
-}
-
-#[test]
-fn write_rejects_a_naturally_exited_session_before_reap() {
+fn naturally_exited_session_rejects_writes_and_restarts_without_reap() {
     let _guard = test_guard();
     let temp = tempfile::tempdir().expect("tempdir");
     let group_id = "g_write_exited";
@@ -399,11 +383,13 @@ fn write_rejects_a_naturally_exited_session_before_reap() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
+    assert!(!status(group_id, actor_id).expect("status").running);
     assert!(matches!(
         write(group_id, actor_id, b"must-not-be-reported-as-delivered"),
         Err(RuntimeError::NotFound(group, actor))
             if group == group_id && actor == actor_id
     ));
+    start(spec(&temp, group_id, actor_id, "sleep 30")).expect("restart");
     stop(group_id, actor_id).expect("cleanup");
 }
 

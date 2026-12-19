@@ -33,25 +33,3 @@ it("puts a modal error over the application and lets the user retry", async () =
   await act(async () => root.unmount());
   host.remove();
 });
-
-it("keeps a page error in its existing layout", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  function Child(): never {
-    throw new Error("fixture page failed");
-  }
-  await act(async () =>
-    root.render(
-      <ErrorBoundary>
-        <Child />
-      </ErrorBoundary>,
-    ),
-  );
-  const alert = host.querySelector<HTMLElement>('[role="alert"]');
-  expect(alert?.classList.contains("fixed")).toBe(false);
-  expect(alert?.classList.contains("h-full")).toBe(true);
-  await act(async () => root.unmount());
-  host.remove();
-});

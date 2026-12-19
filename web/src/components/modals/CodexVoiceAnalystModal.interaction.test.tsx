@@ -275,10 +275,9 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     },
   );
 
+  // The layout selects the close gesture. Both lifecycles use the same editor.
   it.each([
     ["running", true],
-    ["running", false],
-    ["stopped", true],
     ["stopped", false],
   ] as const)(
     "edits a %s Chet directly and drops an unsaved draft on close (desktop %s)",

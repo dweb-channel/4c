@@ -12,12 +12,10 @@ def test_rust_builder_places_web_bundle_in_the_packaged_asset_directory() -> Non
     text = DOCKERFILE.read_text(encoding="utf-8")
 
     assert "FROM node:24-bookworm-slim AS web-builder" in text
-    assert "COPY resources/ ./resources/" in text
     assert (
         "COPY --from=web-builder /src/web/dist "
         "./crates/cccc-web/assets/web-dist"
     ) in text
-    assert "cargo build --release --locked -p cccc --bin cccc" in text
     assert text.index("COPY resources/ ./resources/") < text.index(
         "cargo build --release --locked -p cccc --bin cccc"
     )
@@ -36,6 +34,12 @@ def test_default_image_contains_only_the_native_cccc_product() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
 
     assert "COPY --from=rust-builder /src/target/release/cccc /usr/local/bin/cccc" in text
+    final_stage = text.split("FROM debian:bookworm-slim", 1)[1]
+    assert "COPY --from=web-builder /usr/local/bin/node /usr/local/bin/node" in final_stage
+    assert "COPY --from=web-builder /usr/local/lib/node_modules /usr/local/lib/node_modules" in final_stage
+    assert "deb.nodesource.com" not in final_stage
+    for tool in ("npm", "npx"):
+        assert f"ln -sf ../lib/node_modules/npm/bin/{tool}-cli.js /usr/local/bin/{tool}" in final_stage
     assert "pip install" not in text
     assert "COPY src/ ./src/" not in text
     assert "FROM python:" not in text

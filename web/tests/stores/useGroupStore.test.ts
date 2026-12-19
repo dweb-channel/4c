@@ -104,16 +104,7 @@ describe("useGroupStore selection and archive persistence", () => {
     expect(buckets["g-two"].rawHeadlessEventsByActorId["peer-1"]).toHaveLength(1);
   });
 
-  it("initializes composer ownership from persisted selected group before refresh succeeds", async () => {
-    localStorageMock.setItem(SELECTED_GROUP_ID_KEY, "g-2");
-    const mod = await importFreshStore();
-
-    expect(mod.useGroupStore.getState().selectedGroupId).toBe("g-2");
-    expect(useComposerStore.getState().activeGroupId).toBe("g-2");
-    expect(useComposerStore.getState().destGroupId).toBe("g-2");
-  });
-
-  it("refreshGroups synchronizes composer state when it auto-selects a persisted group", async () => {
+  it("keeps the composer on the persisted group before and after refresh", async () => {
     localStorageMock.setItem(SELECTED_GROUP_ID_KEY, "g-2");
     vi.mocked(api.fetchGroups).mockResolvedValue({
       ok: true,
@@ -126,12 +117,15 @@ describe("useGroupStore selection and archive persistence", () => {
     } as Awaited<ReturnType<typeof api.fetchGroups>>);
 
     const mod = await importFreshStore();
+    const expectPersistedGroup = () => {
+      expect(mod.useGroupStore.getState().selectedGroupId).toBe("g-2");
+      expect(useComposerStore.getState().activeGroupId).toBe("g-2");
+      expect(useComposerStore.getState().destGroupId).toBe("g-2");
+    };
+    expectPersistedGroup();
     mod.useGroupStore.setState({ selectedGroupId: "" });
     await mod.useGroupStore.getState().refreshGroups();
-
-    expect(mod.useGroupStore.getState().selectedGroupId).toBe("g-2");
-    expect(useComposerStore.getState().activeGroupId).toBe("g-2");
-    expect(useComposerStore.getState().destGroupId).toBe("g-2");
+    expectPersistedGroup();
   });
 
   it("does not let a stale refresh response switch back after an explicit group change", async () => {

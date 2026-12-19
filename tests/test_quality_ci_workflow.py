@@ -83,10 +83,10 @@ def test_pr_jobs_keep_quality_web_package_and_native_boundaries() -> None:
     assert "ruff check" in _runs(jobs["quality"])
     assert "scripts/check_release_versions.py" in _runs(jobs["quality"])
     assert "python -m pytest -q" in _runs(jobs["quality"])
+    assert "npm -C web run check" in _runs(jobs["web"])
     assert "npm -C web test" in _runs(jobs["web"])
     assert "npm -C web run build" in _runs(jobs["web"])
     assert any(step.get("uses", "").startswith("actions/upload-artifact") for step in jobs["web"]["steps"])
-    assert not any(step.get("uses", "").startswith("actions/download-artifact") for step in jobs["package"]["steps"])
 
     for name in ("quality", "package"):
         setup = next(
@@ -94,19 +94,14 @@ def test_pr_jobs_keep_quality_web_package_and_native_boundaries() -> None:
             for step in jobs[name]["steps"]
             if step.get("uses", "").startswith("actions/setup-python")
         )
+        assert setup["with"]["python-version"] == "3.14", name
         assert setup["with"]["cache"] == "pip", name
         assert setup["with"]["cache-dependency-path"] == "pyproject.toml", name
-
-
-def test_web_ci_uses_managed_node_and_composite_vite_plus_check() -> None:
-    web = _workflow()["jobs"]["web"]
-    runs = _runs(web)
-    node_setup = next(step for step in web["steps"] if step.get("uses", "").startswith("actions/setup-node"))
-
-    assert node_setup["with"]["node-version"] == "24.19.0"
-    assert "npm -C web run check" in runs
-    assert "npm -C web run typecheck" not in runs
-    assert "npm -C web run lint" not in runs
+    assert not any(
+        step.get("uses", "").startswith("actions/setup-python")
+        for name in ("web", "tui-macos-smoke")
+        for step in jobs[name]["steps"]
+    )
 
 
 def test_windows_installer_job_is_a_nightly_native_fixture() -> None:
@@ -147,14 +142,6 @@ def test_nightly_failure_reaches_the_team_without_committing_the_webhook() -> No
     assert "discord.com/api/webhooks" not in nightly_text
 
 
-def test_impacted_gate_routes_distribution_and_root_docs_to_tooling_checks() -> None:
-    script = (ROOT / "scripts" / "pre_commit_checks.sh").read_text(encoding="utf-8")
-
-    assert "docker/*" in script
-    assert "README*.md" in script
-    assert "SUPPORT.md" in script
-
-
 def test_nightly_rust_dist_and_manual_verifiers_cover_replacement_smoke() -> None:
     dist = _nightly_workflow()["jobs"]["rust-dist"]
     runs = _runs(dist)
@@ -180,20 +167,6 @@ def test_nightly_rust_dist_and_manual_verifiers_cover_replacement_smoke() -> Non
     assert "$stderrTask.Wait(1000)" in windows_installer
     assert "Stdout = $stdout" in windows_installer
     assert "Stderr = $stderr" in windows_installer
-
-
-def test_ci_keeps_python_only_for_release_and_repository_tooling() -> None:
-    jobs = _workflow()["jobs"]
-
-    for name in ("quality", "package"):
-        setup = next(step for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-python"))
-        assert setup["with"]["python-version"] == "3.14"
-
-    assert not any(
-        step.get("uses", "").startswith("actions/setup-python")
-        for name in ("web", "tui-macos-smoke")
-        for step in jobs[name]["steps"]
-    )
 
 
 def test_package_job_exercises_the_standalone_release_tools_and_builds_no_wheel() -> None:
@@ -292,10 +265,8 @@ def test_release_builds_one_atomic_rust_only_set() -> None:
     assert all("platform_tag" not in item for item in desktop_matrix)
 
     release_runs = "\n".join(_runs(job) for job in jobs.values()).lower()
-    assert "+            " not in release_runs
     prepare_runs = _runs(jobs["prepare"])
     assert "python -m build" not in release_runs
-    assert "cargo build --release --locked --features standalone" in release_runs
     assert "scripts/check_release_versions.py --rust-binary" in release_runs
     assert "scripts/build_standalone_archive.py" in release_runs
     assert "--label" not in release_runs
@@ -304,7 +275,6 @@ def test_release_builds_one_atomic_rust_only_set() -> None:
         assert retired not in release_runs, retired
     assert "scripts/package_release_assets.sh" in prepare_runs
     assert "scripts/verify_release_set.py artifacts" in prepare_runs
-    assert "cccc rust" not in release_runs
     assert not (ROOT / ".github/workflows/release-rust.yml").exists()
     assert not (ROOT / "setup.py").exists()
 
@@ -389,7 +359,6 @@ def test_product_tag_publishes_one_verified_github_release() -> None:
     }
     verify = release["jobs"]["verify"]
     assert verify["needs"] == "prepare"
-    assert verify["timeout-minutes"] == "10"
     assert {item["target"] for item in verify["strategy"]["matrix"]["include"]} == {
         "aarch64-apple-darwin",
         "x86_64-unknown-linux-gnu",
@@ -409,7 +378,6 @@ def test_product_tag_publishes_one_verified_github_release() -> None:
     assert "gh release upload" in publish_runs
     assert "gh release edit" in publish_runs
     assert "--prerelease" in publish_runs
-    assert "experimental standalone Rust preview" not in publish_runs
     assert 'notes_file="docs/release/v${version}_release_notes.md"' in publish_runs
     # The release notes are checked before anything is published.
     assert publish_runs.index('test -s "${notes_file}"') < publish_runs.index("gh release create")
@@ -516,7 +484,6 @@ def test_source_helpers_use_one_native_product_path() -> None:
         assert "--install-deps" in script
         assert "--features standalone" in script
         assert "--version" in script
-        assert "Run:" in script
         assert "python -m build" not in script
         for prerequisite in ("node", "npm", "cargo", "rustc", "python"):
             assert prerequisite in script

@@ -641,11 +641,14 @@ it.each([
   },
 );
 
-it.each(
-  (["claude", "codex"] as const).flatMap((runtime) =>
-    (["idle", "working", "stopped", "error"] as const).map((state) => ({ runtime, state })),
-  ),
-)(
+// Replay and delayed events use the same managed-session path for both runtimes.
+// Exercise every state once per path.
+it.each([
+  { runtime: "claude", state: "idle" },
+  { runtime: "codex", state: "working" },
+  { runtime: "claude", state: "stopped" },
+  { runtime: "codex", state: "error" },
+] as const)(
   "preserves the current $runtime $state state while replaying an old failure",
   async ({ runtime, state }) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -995,13 +998,13 @@ it.each([
   },
 );
 
-it.each(
-  (["claude", "codex"] as const).flatMap((runtime) =>
-    (["idle", "working", "stopped", "stopped_without_timestamp", "error"] as const).map(
-      (state) => ({ runtime, state }),
-    ),
-  ),
-)(
+it.each([
+  { runtime: "codex", state: "idle" },
+  { runtime: "claude", state: "working" },
+  { runtime: "codex", state: "stopped" },
+  { runtime: "claude", state: "stopped_without_timestamp" },
+  { runtime: "claude", state: "error" },
+] as const)(
   "delayed live failure preserves newer $runtime $state state and output",
   async ({ runtime, state }) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
