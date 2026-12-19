@@ -495,7 +495,10 @@ the same action when older messages remain.
 Open **Waiting for you** at the top of the Group list to find requests from the Groups you
 can access on this instance. On a phone, the sidebar button shows the total and opens the Group
 drawer. Each Group's count is part of its button. Select the button to open the Group.
-Answer in the list or choose **Show in chat** for context. Requests and their answers
+Multiple requests from the same Group start in a stack. Answer the top request to
+bring the next one forward, or choose **Show all** to see the list. Choose **Show less**
+to fold it back. You can also expand the stack by tapping a card edge or tabbing
+to the next card. Choose **Show in chat** for context. Requests and their answers
 also appear in the conversation under **All**.
 
 If **Search Messages** fails to load while you are answering, it closes and
