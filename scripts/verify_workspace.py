@@ -32,6 +32,16 @@ def environment(root):
     env.update(HOME=str(root), USERPROFILE=str(root), CCCC_HOME=str(root / "c"),
                TEMP=str(root), TMP=str(root), TMPDIR=str(root), GIT_CONFIG_NOSYSTEM="1")
 
+    if os.name == "nt":
+        # Windows resolves both known folders during HomeLayout startup,
+        # including when the application's own home is explicitly set.
+        for key, child in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+            folder = root / "AppData" / child
+            folder.mkdir(parents=True, exist_ok=True)
+            env[key] = str(folder)
+        for key in ("USERNAME", "USERDOMAIN", "COMPUTERNAME", "ProgramData", "ProgramW6432"):
+            if key in os.environ:
+                env[key] = os.environ[key]
     return env
 
 
@@ -43,6 +53,11 @@ def instance(root):
     def cli(*args):
         return json.loads(subprocess.check_output([BINARY, *args], env=env, cwd=root, timeout=30))
 
+    home = subprocess.check_output([BINARY, "home"], cwd=root, env=env, timeout=30,
+                                   encoding="utf-8").strip()
+    if Path(home).resolve() != (root / "c").resolve():
+        raise RuntimeError("Test instance selected an unexpected home")
+
     log = root / "server.log"
     with log.open("wb") as output:
         web = subprocess.Popen([BINARY, "web", "--host", "127.0.0.1", "--port", "0"],
@@ -50,7 +65,17 @@ def instance(root):
 
     def ready():
         if web.poll() is not None:
-            raise RuntimeError("Isolated web server exited")
+            # Only before authentication or the first invitation. Never dump
+            # a running instance's logs, environment or credentials.
+            details = []
+            for source in (log, root / "c/daemon/ccccd.log"):
+                if source.is_file():
+                    for line in source.read_text(errors="replace").splitlines()[-12:]:
+                        if re.search(r"error:|panicked|overflow|failed|denied", line, re.I):
+                            if not re.search(r"key|token|secret|password|bearer", line, re.I):
+                                details.append(line[:300])
+            code = web.returncode & 0xffffffff
+            raise RuntimeError(f"Isolated web server exited (0x{code:08x}): {details}")
         return re.search(r"http://127\.0\.0\.1:([1-9]\d*)", log.read_text(errors="replace"))
 
     headers = {"Content-Type": "application/json"}

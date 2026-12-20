@@ -72,6 +72,8 @@ jobs:
           python-version: "3.14"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       # This exercises native Ubuntu. The release job separately checks manylinux.
       - uses: actions/checkout@v7
         if: runner.os == 'Linux'
