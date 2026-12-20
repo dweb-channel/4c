@@ -473,7 +473,8 @@ fn stage(dest: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
         write(tmp.path())?;
     }
     #[cfg(windows)]
-    cccc_windows_process::rename_noreplace(tmp.path(), &parent.join(name))?;
+    cccc_windows_process::rename_noreplace(tmp.path(), &parent.join(name))
+        .context("activate project checkout")?;
     #[cfg(unix)]
     renameat_with(
         &dir,

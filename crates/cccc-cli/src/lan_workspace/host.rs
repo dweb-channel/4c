@@ -175,7 +175,9 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
         fs::create_dir(&seed)?;
         let origin = source.clone();
         let dest = seed.clone();
-        tokio::task::spawn_blocking(move || git::export(&origin, &dest)).await??;
+        tokio::task::spawn_blocking(move || git::export(&origin, &dest))
+            .await?
+            .context("export committed project")?;
         let staged = tmp.path().join("layer");
         fs::create_dir(&staged)?;
         Layer {
@@ -183,11 +185,16 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
             root: staged.clone(),
         }
         .init(&seed)
-        .await?;
+        .await
+        .context("initialize project store")?;
         write_secret_json(&staged.join("source.json"), &source)?;
         group.current()?;
         ensure!(scope(group, id)? == source, "active project changed");
-        fs::rename(staged, &layer)?;
+        #[cfg(windows)]
+        cccc_windows_process::rename_noreplace(&staged, &layer)
+            .context("activate project store")?;
+        #[cfg(not(windows))]
+        fs::rename(staged, &layer).context("activate project store")?;
     } else {
         let origin: PathBuf = read_json(&layer.join("source.json"))
             .context("existing workspace has no verified project source")?;

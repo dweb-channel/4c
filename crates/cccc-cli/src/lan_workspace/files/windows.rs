@@ -9,15 +9,18 @@ use std::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 pub(super) fn directory(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY)
-        .share_mode(FILE_SHARE_READ)
+        // Other handles may create children (including the staged checkout)
+        // while this directory stays pinned against deletion or replacement.
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("pin workspace directory {}: {e}", path.display()))?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
@@ -61,7 +64,8 @@ pub(super) fn open_file(path: &Path) -> Result<File> {
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("read workspace file {}: {e}", path.display()))?;
     let info = winapi_util::file::information(&file)?;
     ensure!(
         file.metadata()?.is_file()

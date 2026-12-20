@@ -118,7 +118,7 @@ impl Layer {
             let _lock = layer.lock()?;
             let temp = tempfile::tempdir_in(&layer.root)?;
             let seed = temp.path().join("seed");
-            files::copy_seed(&source, &seed)?;
+            files::copy_seed(&source, &seed).context("stage initial project")?;
             let repo = layer.repo();
             if !repo.try_exists()? {
                 std::fs::create_dir(&repo)?;
@@ -135,7 +135,9 @@ impl Layer {
                 !layer.branches()?.contains_key("main"),
                 "workspace already initialized"
             );
-            layer.save("main", None, &seed)
+            layer
+                .save("main", None, &seed)
+                .context("commit initial project")
         })
         .await?
     }
@@ -324,14 +326,17 @@ impl Layer {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
     async fn independent_drafts_publish_only_reviewed_descendants() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let layer = Layer {
+            #[cfg(unix)]
             bin: "/usr/bin/git".into(),
+            #[cfg(windows)]
+            bin: host::layerfs_bin()?,
             root: tmp.path().join("private store"),
         };
         let seed = tmp.path().join("seed");

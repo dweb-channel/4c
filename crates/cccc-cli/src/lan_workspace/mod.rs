@@ -34,6 +34,6 @@ pub(crate) fn web_action(home: HomeLayout, body: Value) -> cccc_web::WorkspaceRe
             "workspace_review" | "workspace_publish" => review::handle(home, body).await,
             _ => host::handle(home, body).await,
         };
-        result.map_err(|e| e.to_string())
+        result.map_err(|e| format!("{e:#}"))
     })
 }

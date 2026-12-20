@@ -92,3 +92,6 @@ jobs:
       - name: Verify two isolated instances
         timeout-minutes: 5
         run: python scripts/verify_workspace.py
+      - name: Check native file and Git operations
+        if: always() && runner.os == 'Windows' && !cancelled()
+        run: cargo test --locked -p cccc --bin cccc lan_workspace::
