@@ -180,15 +180,13 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.74
+## What's new in 0.4.75
 
-- **Upstream ChesterRa/cccc v0.4.69–v0.4.74.** Chet runs under the daemon, each Group gets a shell terminal you can invite a member or Chet into, and realtime voice calls reach Chet or a running member.
-- **Choose each agent's model** (and reasoning effort for Codex and Claude Code) in the agent editor or from the toolbar.
-- **Pair another computer from install to connection**, with the device relay on by default for connections across networks.
-- **Direct connections work with Clash Verge's TUN mode on**: the tunnel's 198.18.x address is no longer advertised.
-- **Fixes.** Claude members no longer stay "working" after they finish, other Groups' members show working at once, and every member can read the Group's whole chat history.
+- **Share a Group across computers.** Open **Group connections → Shared** and invite teammates with a key. Each member runs agents locally. Stopping sharing keeps the owner's local Group.
+- **Work on code together over a LAN.** Share a Git commit, give each agent a draft, review the changes and publish a new shared version. Publishing leaves the original Git checkout untouched.
+- **Follow up across Groups.** Replies keep the original recipients. Pending replies from the same Group can be expanded or collapsed together.
 
-**Upgrading from 4c v0.4.68.** Update with `cccc update` or the installer, keep using your existing `CCCC_HOME`, then restart the daemon and Web together. The restart into this version cannot keep Chet's current turn. Details: [0.4.74 release notes](https://dweb-channel.github.io/4c/release/v0.4.74_release_notes).
+Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.75 release notes](https://dweb-channel.github.io/4c/release/v0.4.75_release_notes) for platform requirements and upgrade guidance.
 
 ## CLI cheat sheet
 

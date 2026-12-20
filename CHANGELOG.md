@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.75]
+
+Changes since [4c v0.4.74](https://github.com/dweb-channel/4c/releases/tag/v0.4.74).
+This release includes changes from ChesterRa/cccc v0.4.75 through v0.4.79.
+
+### Added
+
+- Shared Groups with revocable invitations, named recipients and independent local agents.
+- Optional LAN projects with an initial checkout, resumable transfers, per-agent
+  drafts, change notifications and owner review before publication. macOS and
+  Linux releases include LayerFS. Windows owners use Git for Windows.
+- Update hints on workspace changes for watching agents through MCP.
+
+### Changed
+
+- New invitations default to one use within 24 hours. Copying a key and
+  resetting it are separate actions. Stopping sharing keeps the owner's Group
+  and marks other members' saved history read-only.
+- Pending replies can be expanded by Group. Answering a card keeps keyboard
+  focus in the list and respects reduced motion.
+
+### Fixed
+
+- Pre-join history no longer creates unread work or catch-up deliveries for new agents.
+- Connect replies retain their recipients. Interrupted deliveries can recover
+  without publishing duplicate messages.
+- Shared Group replication validates incoming events and bounds out-of-order
+  storage and work per sync round.
+
 ## [0.4.74]
 
 Changes since the [dweb-channel/4c v0.4.68 release](https://github.com/dweb-channel/4c/releases/tag/v0.4.68).
