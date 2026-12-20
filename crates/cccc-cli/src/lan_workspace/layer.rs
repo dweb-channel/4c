@@ -19,6 +19,35 @@ pub struct Layer {
     pub root: PathBuf,
 }
 
+fn stored(branch: &str) -> String {
+    branch
+        .strip_prefix("agent-")
+        .map(cccc_core::shared_group::agents::draft_key)
+        .unwrap_or_else(|| branch.to_owned())
+}
+
+fn visible(branch: &str) -> Result<String> {
+    let Some(value) = branch.strip_prefix("draft-") else {
+        return Ok(branch.to_owned());
+    };
+    let (name, bits) = value.rsplit_once('.').context("invalid draft name")?;
+    ensure!(name.len() <= 32 && name.is_ascii(), "invalid draft name");
+    let mut capitals = u32::from_str_radix(bits, 16)?;
+    let mut id = name.as_bytes().to_owned();
+    for byte in id.iter_mut().rev() {
+        if capitals & 1 != 0 {
+            byte.make_ascii_uppercase();
+        }
+        capitals >>= 1;
+    }
+    let actor = String::from_utf8(id)?;
+    ensure!(
+        cccc_core::shared_group::agents::draft_key(&actor) == branch,
+        "noncanonical draft name"
+    );
+    Ok(format!("agent-{actor}"))
+}
+
 pub fn version(value: &str) -> Result<()> {
     ensure!(
         value.len() == 66 && value.bytes().all(|c| c.is_ascii_hexdigit()),
@@ -107,7 +136,7 @@ impl Layer {
             .iter()
             .map(|row| {
                 Ok((
-                    row["branch"].as_str().context("bad branch")?.to_owned(),
+                    visible(row["branch"].as_str().context("bad branch")?)?,
                     commit(row)?,
                 ))
             })
@@ -124,7 +153,7 @@ impl Layer {
                 PROJECT,
                 dest.to_str().context("invalid export directory")?,
                 "--branch",
-                branch,
+                &stored(branch),
                 "--at",
                 at,
             ],
@@ -136,7 +165,7 @@ impl Layer {
     pub async fn fork(&self, agent: &str, branch: &str) -> Result<String> {
         commit(
             &self
-                .call(agent, &["branch", "fork", PROJECT, branch, "main"])
+                .call(agent, &["branch", "fork", PROJECT, &stored(branch), "main"])
                 .await?,
         )
     }
@@ -163,6 +192,7 @@ impl Layer {
             writes.push((format!("/{name}"), entry.into_path()));
         }
         ensure!(!writes.is_empty(), "empty save");
+        let internal = stored(branch);
         let batch;
         let (mut args, input) = if let [(path, source)] = writes.as_slice() {
             (
@@ -170,7 +200,7 @@ impl Layer {
                     "file",
                     "write",
                     PROJECT,
-                    branch,
+                    &internal,
                     path.as_str(),
                     "--mode",
                     file_mode(source)?,
@@ -180,7 +210,7 @@ impl Layer {
         } else {
             batch = tempfile::NamedTempFile::new_in(&self.root)?;
             write_batch(batch.as_file(), &writes)?;
-            (vec!["file", "apply", PROJECT, branch], batch.path())
+            (vec!["file", "apply", PROJECT, &internal], batch.path())
         };
         args.extend([
             "--from",
@@ -213,7 +243,7 @@ impl Layer {
                         "branch",
                         "publish",
                         PROJECT,
-                        branch,
+                        &stored(branch),
                         "--at",
                         at,
                         "--expected",
@@ -265,4 +295,27 @@ fn write_batch(file: &File, writes: &[(String, PathBuf)]) -> Result<()> {
     out.write_all(b"]")?;
     out.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn draft_names_round_trip_across_case_insensitive_stores() -> Result<()> {
+        for actor in [
+            "a",
+            "A",
+            "Code_",
+            "bob-Agent-",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            let name = format!("agent-{actor}");
+            let key = stored(&name);
+            assert_eq!(visible(&key)?, name);
+            assert!(key.ends_with(|c: char| c.is_ascii_alphanumeric()));
+        }
+        assert_eq!(stored("agent-a"), "agent-a");
+        assert_ne!(stored("agent-a"), stored("agent-A"));
+        Ok(())
+    }
 }

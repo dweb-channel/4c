@@ -1001,7 +1001,10 @@ fn workspace_updates(home: &HomeLayout, group: Option<&str>, actor: Option<&str>
         .root()
         .join("state/lan_workspace")
         .join(store.wire_id())
-        .join(format!("agent-{actor}.updates.json"));
+        .join(format!(
+            "{}.updates.json",
+            cccc_core::shared_group::agents::draft_key(actor)
+        ));
     if !file.is_file() {
         return None;
     }

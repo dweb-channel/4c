@@ -123,7 +123,8 @@ impl Connection {
 
     async fn listen(self, actor: String) {
         let own = format!("agent-{actor}");
-        let recent = self.state_dir().join(format!("{own}.updates.json"));
+        let key = cccc_core::shared_group::agents::draft_key(&actor);
+        let recent = self.state_dir().join(format!("{key}.updates.json"));
         let mut changes = std::collections::VecDeque::new();
         let mut last = super::activity::Activity::default();
         let mut cursor = None;
@@ -520,7 +521,10 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
             let path = match actor {
                 Some(actor) => {
                     group.authorize(&group.identity.public_key_b64, Some(&actor))?;
-                    state.join(format!("agent-{actor}.json"))
+                    state.join(format!(
+                        "{}.json",
+                        cccc_core::shared_group::agents::draft_key(&actor)
+                    ))
                 }
                 None => state.join("main.json"),
             };
@@ -562,7 +566,10 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
         } => {
             group.authorize(&group.identity.public_key_b64, Some(&actor))?;
             std::fs::create_dir_all(&state)?;
-            let path = state.join(format!("agent-{actor}.json"));
+            let path = state.join(format!(
+                "{}.json",
+                cccc_core::shared_group::agents::draft_key(&actor)
+            ));
             let lock = std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)

@@ -278,7 +278,7 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
             group.authorize(&group.identity.public_key_b64, Some(actor))?;
             if !state.watchers.contains_key(actor) {
                 fs::create_dir_all(&local)?;
-                let dest = local.join(format!("agent-{actor}"));
+                let dest = local.join(cccc_core::shared_group::agents::draft_key(actor));
                 let mut cmd = command(&group, id, remote)?;
                 cmd.args(["watch", actor]).arg(&dest);
                 let (mut job, ready) = Job::spawn(&mut cmd, &group.wire, dest).await?;
