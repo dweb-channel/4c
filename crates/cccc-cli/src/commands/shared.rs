@@ -4,8 +4,21 @@ use anyhow::Result;
 use cccc_client::DaemonClient;
 use serde_json::json;
 
-pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
+pub async fn run(
+    client: &DaemonClient,
+    home: cccc_core::HomeLayout,
+    action: SharedAction,
+) -> Result<()> {
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    let _ = home;
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    let mut checkout = None;
     let (op, mut args) = match action {
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        SharedAction::Workspace(args) => {
+            anyhow::ensure!(args.home.is_none(), "set CCCC_HOME instead of --home");
+            return crate::lan_workspace::run(home, args).await;
+        }
         SharedAction::Status { group_id } => ("shared_group_status", json!({"group_id": group_id})),
         SharedAction::Share { group_id, name } => (
             "shared_group_share",
@@ -24,7 +37,12 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
             "shared_group_key_revoke",
             json!({"group_id": group_id, "key_id": key_id}),
         ),
-        SharedAction::Join { name, path } => {
+        SharedAction::Join {
+            name,
+            path,
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            workspace,
+        } => {
             use tokio::io::AsyncReadExt;
             let mut input = String::new();
             tokio::io::stdin()
@@ -32,6 +50,22 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
                 .read_to_string(&mut input)
                 .await?;
             anyhow::ensure!(input.len() <= 4096, "The key is too large");
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            let (input, embedded) = crate::lan_workspace::join::split(input.trim())?;
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            let path = if let Some(owner) = workspace.or(embedded) {
+                let join = crate::lan_workspace::join::WorkspaceJoin::prepare(
+                    &home,
+                    input.trim(),
+                    owner,
+                    path,
+                )?;
+                let directory = join.directory()?;
+                checkout = Some(join);
+                Some(directory)
+            } else {
+                path
+            };
             ("shared_group_join", join_request(input.trim(), name, path)?)
         }
         SharedAction::CancelJoin { group_id } => {
@@ -47,7 +81,19 @@ pub async fn run(client: &DaemonClient, action: SharedAction) -> Result<()> {
         }
     };
     args["by"] = json!("user");
-    print(call(client, op, args).await?)
+    let response = call(client, op, args).await?;
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if response.ok
+        && let Some(join) = checkout
+    {
+        let mut response = response;
+        response
+            .result
+            .insert("workspace".into(), join.fetch(home).await?);
+        response.result.insert("joining".into(), json!(false));
+        return print(response);
+    }
+    print(response)
 }
 
 /// The join request. A relative `--path` names a directory from where the

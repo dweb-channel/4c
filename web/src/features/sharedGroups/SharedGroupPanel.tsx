@@ -8,6 +8,7 @@ import { invalidateGroupsRead } from "../../services/api/base";
 import { hasComposerDraft, useComposerStore } from "../../stores/useComposerStore";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { copyTextToClipboard } from "../../utils/copy";
+import { SharedWorkspace } from "./SharedWorkspace";
 import {
   KEY_LIFETIMES,
   KEY_USES,
@@ -61,6 +62,19 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [projectActive, setProjectActive] = useState(false);
+  const workspaceChanged = useCallback((active: boolean) => {
+    setProjectActive(active);
+    // The invitation suffix is only valid for the currently shared project.
+    setKeyOutput((current) =>
+      current &&
+      "text" in current &&
+      current.text &&
+      current.text.includes("#workspace=") !== active
+        ? null
+        : current,
+    );
+  }, []);
   const keyField = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const invalidateReads = useCallback(() => {
@@ -70,6 +84,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const showLocalGroup = useCallback(() => {
     setSummary({ group_id: groupId, shared: false });
     setKeys([]);
+    setProjectActive(false);
     setKeyOutput(null);
     setLifetime(86400);
     setUses(1);
@@ -290,12 +305,23 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
           ))}
         </ul>
       </section>
+      {!summary.read_only && (
+        <SharedWorkspace
+          groupId={groupId}
+          owner={!!summary.owner}
+          disabled={busy}
+          onActiveChange={workspaceChanged}
+          onBusyChange={setBusy}
+        />
+      )}
       {summary.owner && !summary.read_only && (
         <section aria-labelledby="shared-invite" className="space-y-2">
           <h3 id="shared-invite" className="text-sm font-semibold">
             {t("shared.invite")}
           </h3>
-          <p className="text-xs text-[var(--color-text-secondary)]">{t("shared.inviteHint")}</p>
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            {t(projectActive ? "workspace.inviteHint" : "shared.inviteHint")}
+          </p>
           <div className="flex flex-wrap gap-2">
             <SelectMenu
               value={lifetime}

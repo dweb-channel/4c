@@ -212,6 +212,13 @@ async fn call_scoped(
         }
         "cccc_bootstrap" => {
             let mut payload = crate::bootstrap::build(home, client, arguments).await?;
+            if let Some(changes) = workspace_updates(
+                home,
+                payload["session"]["group_id"].as_str(),
+                payload["session"]["actor_id"].as_str(),
+            ) {
+                payload["workspace_updates"] = changes;
+            }
             if let Some(binding) = context.and_then(|context| context.native_binding)
                 && cccc_core::session_nodes::is_remote_source(&binding.source_id)
             {
@@ -280,6 +287,15 @@ async fn call_scoped(
                 Err(error) => return Err(error.into()),
             };
             let mut result = daemon(client, &op, args).await?;
+            if matches!(op.as_str(), "inbox_read" | "group_show")
+                && let Some(changes) = workspace_updates(
+                    home,
+                    arguments.get("group_id").and_then(Value::as_str),
+                    arguments.get("by").and_then(Value::as_str),
+                )
+            {
+                result.insert("workspace_updates".into(), changes);
+            }
             if reviewed {
                 crate::reviewed_body::verify_receipt(&arguments, &result)?;
             }
@@ -971,6 +987,30 @@ async fn postprocess_actor_notes(
         "notified_actor_ids".into(),
         if notified { json!([target]) } else { json!([]) },
     );
+}
+
+// Read only the authenticated actor's local watch summary for this sharing
+// generation. No repository file contents or paths from another machine.
+fn workspace_updates(home: &HomeLayout, group: Option<&str>, actor: Option<&str>) -> Option<Value> {
+    let actor = actor?;
+    if actor == "user" || cccc_core::actors::validate_actor_id(actor).ok()? != actor {
+        return None;
+    }
+    let store = cccc_core::shared_group::SharedGroupStore::for_local(home, group?).ok()??;
+    let file = home
+        .root()
+        .join("state/lan_workspace")
+        .join(store.wire_id())
+        .join(format!("agent-{actor}.updates.json"));
+    if !file.is_file() {
+        return None;
+    }
+    let roster = store.roster().ok()?;
+    let me = cccc_core::instance_identity::InstanceIdentity::load(home).ok()?;
+    if store.read_only(&roster, roster.member_by_key(&me.public_key_b64)) {
+        return None;
+    }
+    cccc_core::fs::read_json(&file).ok()
 }
 
 pub(crate) async fn daemon(

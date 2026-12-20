@@ -104,6 +104,10 @@ jobs:
         with:
           shared-key: standalone-x86_64-unknown-linux-gnu-manylinux2.28
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Build and verify the bundled LayerFS CLI
+        run: |
+          bash scripts/prepare_layerfs.sh "$RUNNER_TEMP/cccc-layerfs"
+          echo "CCCC_BUNDLED_LAYERFS=$RUNNER_TEMP/cccc-layerfs/layerfs" >> "$GITHUB_ENV"
       - name: Build the release executable once
         env:
           CCCC_RELEASE_ARTIFACT: ${{ needs.web.outputs.release_artifact }}
@@ -162,6 +166,11 @@ jobs:
         with:
           shared-key: ${{ matrix.cache_key }}
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Build and verify the bundled LayerFS CLI
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/prepare_layerfs.sh "$RUNNER_TEMP/cccc-layerfs"
+          echo "CCCC_BUNDLED_LAYERFS=$RUNNER_TEMP/cccc-layerfs/layerfs" >> "$GITHUB_ENV"
       - name: Build the release executable once
         env:
           CCCC_RELEASE_ARTIFACT: ${{ needs.web.outputs.release_artifact }}
@@ -176,6 +185,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           strip "${{ matrix.binary }}"
+          codesign --force --sign - "${{ matrix.binary }}"
+          codesign --verify --strict "${{ matrix.binary }}"
           python scripts/verify_standalone_binary.py \
             --platform macos \
             "${{ matrix.binary }}"

@@ -1185,6 +1185,12 @@
     "directory": "这台电脑上的项目目录",
     "chooseDirectory": "选择项目目录",
     "clearDirectory": "清除",
-    "directoryHint": "你的 Agent 在这里工作。每个人用自己的本地仓库，代码通过 git 交换。可以先留空、以后再关联，但关联之前你的 Agent 无法启动。"
+    "directoryHint": "你的 Agent 在这里工作。每个人用自己的本地仓库，代码通过 git 交换。可以先留空、以后再关联，但关联之前你的 Agent 无法启动。",
+    "workspaceHint": "项目会自动下载。可留空，或选 Git 仓库外的目录。将新建 project 子目录，不覆盖已有文件。",
+    "joinDownload": "加入并下载项目",
+    "downloading": "正在连接群主并下载项目…",
+    "downloadFailed": "已加入工作组，但项目下载失败。",
+    "noDownload": "未能确认项目的保存位置。",
+    "enterGroup": "先进入工作组"
   }
 }

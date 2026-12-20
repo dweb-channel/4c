@@ -1185,6 +1185,12 @@
     "directory": "Project directory on this computer",
     "chooseDirectory": "Choose project folder",
     "clearDirectory": "Clear",
-    "directoryHint": "Your agents work here. Each member uses their own checkout; git is how you exchange code. You can leave it empty and attach one later, but your agents cannot start until you do."
+    "directoryHint": "Your agents work here. Each member uses their own checkout; git is how you exchange code. You can leave it empty and attach one later, but your agents cannot start until you do.",
+    "workspaceHint": "Downloads automatically. Optionally choose a folder outside Git. A new project subfolder is created without replacing files.",
+    "joinDownload": "Join and download project",
+    "downloading": "Connecting to the owner and downloading the project…",
+    "downloadFailed": "You joined the group, but the project download failed.",
+    "noDownload": "Couldn’t confirm where the project was saved.",
+    "enterGroup": "Open group"
   }
 }

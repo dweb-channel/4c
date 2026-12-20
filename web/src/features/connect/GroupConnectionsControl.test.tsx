@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../services/api/base", () => ({
   apiJson: mocks.request,
   invalidateGroupsRead: mocks.invalidate,
+  clearActorsReadOnlyRequest: vi.fn(),
+  clearGroupsReadRequest: vi.fn(),
 }));
 vi.mock("../../utils/copy", () => ({ copyTextToClipboard: vi.fn(async () => true) }));
 vi.mock("react-i18next", () => ({
@@ -650,4 +652,200 @@ it("retains an invitation until administrator access and the Group list are avai
   await render(true, "");
   expect(groupSelect().dataset.value).toBe("a");
   expect(button("groupConnections.accept")).toBeDefined();
+});
+
+async function openWorkspace(owner: boolean) {
+  await render();
+  await openConnections();
+  const branch = "agent-bob";
+  const snapshot = {
+    branch,
+    at: "draft-head",
+    expected: "main-head",
+    files: ["src/a.ts"],
+    diff: "+const x=1",
+    truncated: true,
+  };
+  const state = {
+    owner,
+    available: true,
+    active: true,
+    main: snapshot.expected,
+    branches: { [branch]: snapshot.at },
+    updates: { [branch]: { revision: snapshot.at, files: ["src/mobile.ts"], file_count: 2 } },
+    watching: [],
+  };
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.includes("?group_id="))
+      return { ok: true, result: { groups: [{ ...ownerStatus, owner }] } };
+    if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
+    const { action } = JSON.parse(String(init?.body));
+    if (action === "keys") return { ok: true, result: { keys: [] } };
+    if (action === "workspace_review") return { ok: true, result: { ...state, review: snapshot } };
+    if (action === "workspace_fetch")
+      return { ok: true, result: { ...state, path: "/tmp/downloaded" } };
+    return { ok: true, result: state };
+  });
+  await act(async () => button("shared.tab").click());
+  return snapshot;
+}
+
+it("publishes only the two reviewed revisions after owner confirmation", async () => {
+  const { branch, at, expected, diff } = await openWorkspace(true);
+  expect(button("workspace.publish")).toBeUndefined();
+  await act(async () => button("workspace.review").click());
+  expect(document.body.textContent).toContain(diff);
+  expect(document.body.textContent).toContain("workspace.truncated");
+  await act(async () => button("workspace.publish").click());
+  expect(document.body.textContent).toContain(diff);
+  expect(button("workspace.confirm.publish")).toBeDefined();
+  await act(async () => button("common:cancel").click());
+  expect(keyActions().some((req) => req.action === "workspace_publish")).toBe(false);
+  expect(document.activeElement).toBe(button("workspace.publish"));
+  await act(async () => button("workspace.publish").click());
+  await act(async () => button("workspace.confirm.publish").click());
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(keyActions()).toContainEqual({
+    action: "workspace_publish",
+    group_id: "a",
+    branch,
+    at,
+    expected,
+  });
+  expect(button("workspace.publish")).toBeUndefined();
+});
+
+it("lets members fetch separate copies without project owner controls", async () => {
+  await openWorkspace(false);
+  expect(button("workspace.review")).toBeUndefined();
+  expect(button("workspace.stop")).toBeUndefined();
+  await act(async () => button("workspace.files").click());
+  expect(document.body.textContent).toContain("src/mobile.ts");
+  expect(document.body.textContent).toContain("workspace.omitted");
+  await act(async () => button("workspace.fetch").click());
+  expect(keyActions()).toContainEqual({ action: "workspace_fetch", group_id: "a", branch: "main" });
+  expect(document.body.textContent).toContain("workspace.saved");
+});
+
+it("requires consent before sharing a Git project and can stop just the project", async () => {
+  await render();
+  await openConnections();
+  let active = false;
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.includes("?group_id=")) return { ok: true, result: { groups: [ownerStatus] } };
+    if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
+    const { action } = JSON.parse(String(init?.body));
+    if (action === "keys") return { ok: true, result: { keys: [] } };
+    if (action === "workspace_start") active = true;
+    if (action === "workspace_stop") active = false;
+    return { ok: true, result: { active, owner: true, available: true, source: "/work/project" } };
+  });
+  await act(async () => button("shared.tab").click());
+  expect(document.body.textContent).toContain("/work/project");
+  await act(async () => button("workspace.copyPath").click());
+  expect(copyTextToClipboard).toHaveBeenCalledWith("/work/project");
+  await act(async () => button("workspace.start").click());
+  expect(document.activeElement).toBe(button("common:cancel"));
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(document.activeElement).toBe(button("workspace.start"));
+  expect(keyActions().some((req) => req.action === "workspace_start")).toBe(false);
+  await act(async () => button("workspace.start").click());
+  await act(async () => button("workspace.confirm.start").click());
+  expect(document.body.textContent).toContain("workspace.inviteHint");
+  await act(async () => button("workspace.stop").click());
+  await act(async () => button("workspace.confirm.stop").click());
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(keyActions()).toContainEqual({ action: "workspace_stop", group_id: "a" });
+  expect(button("shared.stopSharing")).toBeDefined();
+  expect(button("workspace.start")).toBeDefined();
+});
+
+it.each(["/work/draft", String.raw`D:\Work\草稿`, String.raw`\\?\C:\Users\Alice\draft`])(
+  "binds the local agent to %s without changing the group directory",
+  async (draft) => {
+    await render();
+    await openConnections();
+    let watching = false;
+    mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.includes("?group_id="))
+        return { ok: true, result: { groups: [{ ...ownerStatus, owner: false }] } };
+      if (path.endsWith("/actors"))
+        return { ok: true, result: { actors: [{ id: "local1", title: "Local agent" }] } };
+      const { action } = JSON.parse(String(init?.body));
+      if (path.endsWith("/attach"))
+        return {
+          ok: true,
+          result: { group_id: "a", scope_key: "d", scope: { scope_key: "d", url: draft } },
+        };
+      if (path.endsWith("/actors/local1"))
+        return { ok: true, result: { actor: { id: "local1", default_scope_key: "d" } } };
+      if (action === "workspace_watch") watching = true;
+      if (action === "workspace_pause") watching = false;
+      return {
+        ok: true,
+        result: {
+          active: true,
+          owner: false,
+          available: true,
+          watching: watching ? ["local1"] : [],
+          paths: watching ? { local1: draft } : {},
+        },
+      };
+    });
+    await act(async () => button("shared.tab").click());
+    await act(async () => button("workspace.watch").click());
+    expect(document.body.textContent).toContain(draft);
+    expect(keyActions()).toContainEqual({
+      action: "workspace_watch",
+      group_id: "a",
+      actor: "local1",
+    });
+    expect(mocks.request.mock.calls.some(([path]) => path.endsWith("/attach"))).toBe(false);
+    await act(async () => button("workspace.bind").click());
+    expect(mocks.request.mock.calls.some(([path]) => path.endsWith("/attach"))).toBe(false);
+    await act(async () => button("workspace.confirm.bind").click());
+    expect(keyActions().filter((req) => !req.action)).toEqual([
+      { path: draft, by: "user", activate: false },
+      { by: "user", default_scope_key: "d" },
+    ]);
+    expect(document.body.textContent).toContain("workspace.bound");
+    await act(async () => button("workspace.pause").click());
+    expect(keyActions()).toContainEqual({
+      action: "workspace_pause",
+      group_id: "a",
+      actor: "local1",
+    });
+    expect(button("workspace.watch")).toBeDefined();
+  },
+);
+
+it("clears project state if the host drops out immediately after starting", async () => {
+  await render();
+  await openConnections();
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.includes("?group_id=")) return { ok: true, result: { groups: [ownerStatus] } };
+    if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
+    const { action } = JSON.parse(String(init?.body));
+    if (action === "keys") return { ok: true, result: { keys: [] } };
+    return {
+      ok: true,
+      result: {
+        active: action === "workspace_start",
+        owner: true,
+        available: true,
+        source: "/work/repo",
+      },
+    };
+  });
+  await act(async () => button("shared.tab").click());
+  await act(async () => button("workspace.start").click());
+  await act(async () => button("workspace.confirm.start").click());
+  expect(button("workspace.start")).toBeDefined();
+  expect(button("workspace.stop")).toBeUndefined();
+  expect(document.body.textContent).not.toContain("workspace.done.start");
+  expect(document.body.textContent).not.toContain("workspace.inviteHint");
 });

@@ -243,6 +243,37 @@ See [CCCC Connect](../guide/connect) for account-based and Direct connection wor
 
 ## Group Commands
 
+### `cccc shared workspace` (LAN preview)
+
+A member on macOS, Linux or Windows can fetch and edit a project with 4C alone.
+Owners on macOS and Linux use LayerFS 2.0, bundled in release builds. With a
+development build, pass the absolute path via `--layerfs` or set `CCCC_LAYERFS_BIN`
+before launching the Web host. Windows owners use a private bare repository
+managed by Git for Windows. Use a standard Git installation or pass the absolute
+path to `git.exe` with `--git`. Choose an NTFS checkout to preserve executable flags.
+Choose a reachable private IPv4 endpoint. Files travel over direct QUIC, without a relay.
+Every admitted member can read the published project and all drafts.
+
+```bash
+# Owner, in separate terminals after initialization
+cccc shared workspace --group "$GROUP" init ./clean-export
+cccc shared workspace --group "$GROUP" serve --allow "$MEMBER_IP"
+
+# Member, with OWNER set to the owner's IPv4 address and UDP port, e.g. 192.168.1.2:19800
+cccc shared join --name bob --path "$HOME/team" --workspace "$OWNER" < "$INVITATION_FILE"
+# Set GROUP to the local Group ID returned above and enable the local bob-dev actor.
+cccc shared workspace --group "$GROUP" --owner "$OWNER" watch bob-dev "$HOME/team/project"
+cccc shared workspace --group "$GROUP" --owner "$OWNER" status bob-dev
+```
+
+Without `--workspace`, joining a Group does not download files. With it, the CLI waits
+for admission and checks out the published revision into a new `project` directory.
+If admission succeeds but the download stops, use `fetch main <destination>` to resume.
+Each `watch` saves to its own branch and emits `workspace.updated` events for other branches.
+Existing checkouts stay untouched when a newer revision is published. Use `list` and
+`fetch <branch> <new-directory>` to review it. Only the owner can run
+`publish <branch> --at <reviewed-revision> --expected <main-revision>`.
+
 ### `cccc attach`
 
 Create a working group with a project scope, or attach a scope to an explicitly

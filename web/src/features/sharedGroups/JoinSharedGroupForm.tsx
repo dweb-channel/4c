@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderIcon } from "../../components/Icons";
 import { CreateGroupDirectoryBrowser } from "../../components/modals/CreateGroupDirectoryBrowser";
@@ -7,7 +7,12 @@ import { useWorkspaceDirectoryPicker } from "../../components/modals/settings/us
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
-import { readSharedStatus, sharedAction } from "./sharedGroupApi";
+import {
+  readSharedStatus,
+  sharedAction,
+  workspaceProblem,
+  type WorkspaceState,
+} from "./sharedGroupApi";
 
 const KEY_PREFIX = "cccc-group:";
 
@@ -33,6 +38,20 @@ export function JoinSharedGroupForm({
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [retryGroup, setRetryGroup] = useState("");
+  const { t: layout } = useTranslation("layout");
+  const problem = workspaceProblem(error);
+  const mounted = useRef(false);
+  // The server finishes accepted downloads even after the user has left this tab.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const trimmed = key.trim();
+  const valid = trimmed.startsWith(KEY_PREFIX) && trimmed.length > KEY_PREFIX.length;
+  const workspace = valid && /#workspace=[^#\s]+:\d+$/.test(trimmed);
 
   useEffect(() => {
     if (!groupId) return;
@@ -63,6 +82,45 @@ export function JoinSharedGroupForm({
       window.clearInterval(timer);
     };
   }, [groupId, onJoined, t]);
+
+  if (retryGroup) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm" role="status">
+          {t(busy ? "joinShared.downloading" : "joinShared.downloadFailed")}
+        </p>
+        {error && (
+          <p role="alert" className="break-words text-sm text-[var(--destructive)]">
+            {(workspace || retryGroup) && problem ? layout(problem) : error}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              const result = await sharedAction<WorkspaceState>("workspace_fetch", {
+                group_id: retryGroup,
+                branch: "main",
+              });
+              if (!mounted.current) return;
+              setBusy(false);
+              if (!result.ok) setError(result.error.message);
+              else if (!result.result.path)
+                setError(result.result.error || t("joinShared.noDownload"));
+              else onJoined?.(retryGroup);
+            }}
+          >
+            {t("common:retry")}
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => onJoined?.(retryGroup)}>
+            {t("joinShared.enterGroup")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (picker.open) {
     return (
@@ -105,8 +163,6 @@ export function JoinSharedGroupForm({
     );
   }
 
-  const trimmed = key.trim();
-  const valid = trimmed.startsWith(KEY_PREFIX) && trimmed.length > KEY_PREFIX.length;
   return (
     <div className="space-y-3">
       <p className="text-sm text-[var(--color-text-secondary)]">{t("joinShared.intro")}</p>
@@ -120,7 +176,7 @@ export function JoinSharedGroupForm({
           autoComplete="off"
           onChange={(event) => setKey(event.target.value)}
           placeholder={t("joinShared.keyPlaceholder")}
-          disabled={Boolean(groupId)}
+          disabled={busy || Boolean(groupId)}
         />
       </label>
       <label className="block text-xs font-medium text-[var(--color-text-muted)]">
@@ -130,7 +186,7 @@ export function JoinSharedGroupForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder={t("joinShared.yourNamePlaceholder")}
-          disabled={Boolean(groupId)}
+          disabled={busy || Boolean(groupId)}
         />
       </label>
       <fieldset
@@ -161,7 +217,7 @@ export function JoinSharedGroupForm({
             </Button>
           )}
         </div>
-        <p>{t("joinShared.directoryHint")}</p>
+        <p>{t(workspace ? "joinShared.workspaceHint" : "joinShared.directoryHint")}</p>
       </fieldset>
       <div className="flex items-center gap-2">
         <Button
@@ -169,22 +225,34 @@ export function JoinSharedGroupForm({
           onClick={async () => {
             setBusy(true);
             setError("");
-            const result = await sharedAction<{ group_id: string }>("join", {
-              key: trimmed,
-              name,
-              path: dir.trim() || undefined,
-            });
+            const result = await sharedAction<{
+              group_id: string;
+              joining?: boolean;
+              workspace?: { path?: string; error?: string };
+            }>("join", { key: trimmed, name, path: dir.trim() || undefined });
+            if (!mounted.current) return;
             setBusy(false);
             if (!result.ok) {
               setError(result.error.message);
               return;
             }
             setKey("");
+            if (workspace && result.result.joining === false) {
+              const { group_id, workspace: download } = result.result;
+              if (download?.error || !download?.path) {
+                setRetryGroup(group_id);
+                setError(download?.error || t("joinShared.noDownload"));
+              } else {
+                setProgress(t("joinShared.joined"));
+                onJoined?.(group_id);
+              }
+              return;
+            }
             setProgress(t("joinShared.waiting"));
             setGroupId(result.result.group_id);
           }}
         >
-          {t("joinShared.join")}
+          {t(workspace ? "joinShared.joinDownload" : "joinShared.join")}
         </Button>
         {groupId && (
           <Button
@@ -199,6 +267,11 @@ export function JoinSharedGroupForm({
           </Button>
         )}
       </div>
+      {busy && workspace && (
+        <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+          {t("joinShared.downloading")}
+        </p>
+      )}
       {progress && (
         <p role="status" className="text-sm text-[var(--color-text-secondary)]">
           {progress}
@@ -206,7 +279,7 @@ export function JoinSharedGroupForm({
       )}
       {error && (
         <p role="alert" className="text-sm text-[var(--destructive)]">
-          {error}
+          {(workspace || retryGroup) && problem ? layout(problem) : error}
         </p>
       )}
     </div>

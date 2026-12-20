@@ -58,8 +58,14 @@ sha2.workspace = true
 [target.'cfg(unix)'.dev-dependencies]
 nix = { workspace = true, features = ["fs", "term"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1.1.4", features = ["event", "process"] }
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+flate2.workspace = true
+tar.workspace = true
+walkdir = "2"
+notify.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1.1.4", features = ["event", "fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 openssl-sys = { version = "0.9", features = ["vendored"], optional = true }
@@ -68,6 +74,8 @@ openssl-sys = { version = "0.9", features = ["vendored"], optional = true }
 nix = { workspace = true, features = ["hostname", "process", "term"] }
 
 [target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 cccc-windows-console = { path = "../cccc-windows-console" }
 cccc-windows-process = { path = "../cccc-windows-process" }
 crossterm_winapi = "0.9"

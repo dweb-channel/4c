@@ -69,3 +69,48 @@ export async function sharedAction<T>(action: string, body: Record<string, unkno
 export const KEY_LIFETIMES = [0, 3600, 86400, 604800] as const;
 /** Instances that may join with a new key; 0 means unlimited. */
 export const KEY_USES = [0, 1, 5, 20] as const;
+
+export type WorkspaceReview = {
+  branch: string;
+  at: string;
+  expected: string;
+  files: string[];
+  diff: string;
+  truncated: boolean;
+};
+
+export type WorkspaceState = {
+  available: boolean;
+  active: boolean;
+  owner: boolean;
+  source?: string;
+  path?: string;
+  main?: string;
+  branches?: Record<string, string>;
+  watching?: string[];
+  paths?: Record<string, string>;
+  update_available?: boolean;
+  updates?: Record<string, { revision: string; files: string[]; file_count: number }>;
+  error?: string;
+  endpoint?: string;
+  review?: WorkspaceReview;
+};
+
+// The standalone CLI also reports transport and disk failures on stderr.
+export function workspaceProblem(message: string) {
+  if (
+    /timed out|timeout|deadline|offline|connection (lost|refused)|unreachable|stream finished early|project is not shared/i.test(
+      message,
+    )
+  )
+    return "workspace.offline" as const;
+  if (/disk full|insufficient space|no space left|storage full/i.test(message))
+    return "workspace.noSpace" as const;
+  if (/branch publish: conflict/i.test(message)) return "workspace.diverged" as const;
+  if (/conflict|stale review|branch moved/i.test(message)) return "workspace.stale" as const;
+  if (/already exists|must not already exist|choose a workspace directory/i.test(message))
+    return "workspace.chooseAnother" as const;
+  if (/workspace command failed|workspace exited|layerfs |request refused/i.test(message))
+    return "workspace.unavailable" as const;
+  return undefined;
+}

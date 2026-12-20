@@ -9,6 +9,8 @@ mod daemon_takeover;
 #[cfg(any(windows, test))]
 mod detached_daemon_owner;
 mod host_state;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod lan_workspace;
 mod periodic_update;
 mod process_recovery;
 mod shutdown;
@@ -61,6 +63,8 @@ async fn run() -> Result<()> {
     // at the single entry point every subcommand shares -- `daemon run` and
     // `mcp` run from this same binary -- so no process reaches TLS without one.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    cccc_web::register_workspace_host(lan_workspace::web_action);
     let cli = Cli::parse();
     if cli.headless && cli.command.is_some() {
         bail!("--headless is a launch option; use cccc --headless without a subcommand");
@@ -196,7 +200,7 @@ async fn run() -> Result<()> {
         Some(CommandKind::Runtime { action }) => runtime(&client, action).await,
         Some(CommandKind::Login) => commands::membership::login(&client).await,
         Some(CommandKind::Direct { action }) => commands::direct::run(&client, action).await,
-        Some(CommandKind::Shared { action }) => commands::shared::run(&client, action).await,
+        Some(CommandKind::Shared { action }) => commands::shared::run(&client, home, action).await,
         Some(CommandKind::Logout) => commands::membership::logout(&client).await,
         Some(CommandKind::Reach { action }) => commands::membership::reach(&client, action).await,
         Some(CommandKind::Status) => commands::status::run(&home, PRODUCT_VERSION).await,

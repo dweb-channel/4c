@@ -48,7 +48,27 @@ async fn action(
     Json(body): Json<serde_json::Value>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     administrator(&state)?;
-    let op = match body["action"].as_str().unwrap_or("") {
+    let headers = [(axum::http::header::CACHE_CONTROL, "no-store")];
+    let action = body["action"].as_str().unwrap_or("");
+    if matches!(
+        action,
+        "workspace_status"
+            | "workspace_start"
+            | "workspace_stop"
+            | "workspace_watch"
+            | "workspace_pause"
+            | "workspace_fetch"
+            | "workspace_review"
+            | "workspace_publish"
+    ) || (action == "join"
+        && body["key"]
+            .as_str()
+            .is_some_and(|s| s.contains("#workspace=")))
+    {
+        let value = crate::workspace_hook::request(&state.home, body).await?;
+        return Ok((headers, crate::api::success(value)));
+    }
+    let op = match action {
         "share" => "shared_group_share",
         "invite" => "shared_group_key_create",
         "keys" => "shared_group_key_list",
@@ -63,9 +83,21 @@ async fn action(
         "dissolve" => "shared_group_dissolve",
         _ => return Err(ApiError::forbidden("Unknown shared Group action")),
     };
+    let group = body["group_id"].clone();
     let mut args = object(body);
     args.remove("action");
     args.insert("by".into(), json!("user"));
-    let result = call(&state, op, args).await?;
-    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+    let mut result = call(&state, op, args).await?;
+    if matches!(
+        op,
+        "shared_group_key_create" | "shared_group_key_copy" | "shared_group_key_reset"
+    ) && let Ok(endpoint) =
+        crate::workspace_hook::request(&state.home, json!({"action":"endpoint","group_id":group}))
+            .await
+        && let Some(addr) = endpoint.as_str()
+        && let Some(key) = result.0["result"]["key"].as_str()
+    {
+        result.0["result"]["key"] = json!(format!("{key}#workspace={addr}"));
+    }
+    Ok((headers, result))
 }

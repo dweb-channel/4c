@@ -234,3 +234,60 @@ it("keeps a group name the user typed when the path changes", async () => {
   expect(inputs().path.value).toBe("/tmp/demo_two");
   expect(inputs().name.value).toBe("My team");
 });
+
+it("retries a failed project download without submitting a second join", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  const group_id = "g_workspace";
+  const key = "cccc-group:test#workspace=192.168.1.5:3111";
+  const onSelectGroup = vi.fn();
+  vi.spyOn(useGroupStore.getState(), "refreshGroups").mockResolvedValue();
+  const action = vi
+    .spyOn(sharedGroups, "sharedAction")
+    .mockResolvedValueOnce({
+      ok: true,
+      result: { group_id, joining: false, workspace: { error: "offline" } },
+    })
+    .mockResolvedValueOnce({ ok: true, result: { path: "/work/project" } });
+  await mount({ onSelectGroup });
+  await act(async () => button(enModals.joinShared.tab).click());
+  await replaceValue(document.querySelector("textarea")!, key);
+  expect(document.body.textContent).toContain(enModals.joinShared.workspaceHint);
+  await act(async () => button(enModals.joinShared.joinDownload).click());
+  expect(action).toHaveBeenCalledWith("join", { key, name: "", path: undefined });
+  expect(document.body.textContent).toContain(enModals.joinShared.downloadFailed);
+  expect(onSelectGroup).not.toHaveBeenCalled();
+  await act(async () => button(enCommon.retry).click());
+  expect(action).toHaveBeenLastCalledWith("workspace_fetch", { group_id, branch: "main" });
+  expect(onSelectGroup).toHaveBeenCalledWith(group_id);
+});
+
+it("does not switch groups when a project finishes downloading after leaving the join tab", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  const onSelectGroup = vi.fn();
+  let finish!: () => void;
+  vi.spyOn(sharedGroups, "sharedAction").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            ok: true,
+            result: {
+              group_id: "g_background",
+              joining: false,
+              workspace: { path: "/work/project" },
+            },
+          });
+      }),
+  );
+  await mount({ onSelectGroup });
+  await act(async () => button(enModals.joinShared.tab).click());
+  await replaceValue(
+    document.querySelector("textarea")!,
+    "cccc-group:test#workspace=192.168.1.5:3000",
+  );
+  await act(async () => button(enModals.joinShared.joinDownload).click());
+  expect(document.body.textContent).toContain(enModals.joinShared.downloading);
+  await act(async () => button(enModals.createGroup.blankStart).click());
+  await act(async () => finish());
+  expect(onSelectGroup).not.toHaveBeenCalled();
+});

@@ -35,8 +35,9 @@ Goals:
 
 Non-goals for v1:
 
-- Syncing working directories. Each computer works on its own checkout; git
-  is the exchange.
+- Replicating working directories through the event ledger. Each computer
+  works on its own checkout. The optional LAN project service uses separate
+  versioned snapshots (§14).
 - Sharing terminals by default, remote control of another member's agents, or
   running another member's tools.
 - Large Groups. v1 is sized for at most 64 member instances and 256 agents
@@ -597,6 +598,49 @@ Attachments are content-addressed: their SHA-256 is in the event. A replica
 fetches the blob on demand from any member that holds it. v1 caps each
 attachment at 14 MiB. An attachment that is unavailable shows as "not fetched"
 and fails explicitly when an agent reads it.
+
+### Optional LAN project
+
+In **Group connections → Shared**, an owner on macOS, Linux or Windows can share the
+current Git commit of the active project. The first share imports regular files
+into a private version store (LayerFS on macOS and Linux, a bare Git repository
+on Windows). Members use the same signed roster and wire protocol regardless
+of the owner's storage engine. Revisions are opaque. Paths on the wire use
+forward slashes. Windows uses a fixed NTFS stream for executable metadata.
+Uncommitted changes, links, submodules, ignored
+build directories and most hidden files are excluded. Resuming the service
+reuses its last shared history. A publication changes the shared main
+revision and leaves the owner's original Git working tree untouched.
+
+While this service is active, the Web can append `#workspace=<IPv4>:<port>`
+to the invitation. The Web and CLI split that hint from the ordinary key
+before calling the daemon. Admission still uses the original key. The
+member downloads the published version into a new `project` subdirectory
+only after admission. A failed download can be retried without spending
+another invitation. An invitation without this hint keeps its existing
+behavior. The CLI can also supply the address with `--workspace`.
+
+The service uses a separate direct QUIC endpoint and the signed membership
+of the current sharing generation. Each active member can read all branches.
+Only the instance that owns an enabled agent may write its draft. Only the
+owner can publish. The owner checks the exact reviewed draft revision and
+expected main revision under the write lock. Stopping the project service
+does not stop Group chat. Downloaded files remain on each machine.
+
+An agent works in its own directory. The member can explicitly select the
+draft as that agent's working directory. This does not restart a process or
+change the Group default. Existing native sessions keep their own working
+directory. Each watcher emits `workspace.updated` JSON for peer saves and
+publications. A watching actor's MCP bootstrap, group details and inbox reads
+can include recent `workspace_updates` metadata. Changes are coalesced by
+branch and do not create messages or overwrite another agent's work.
+
+Snapshots use a fixed revision, compressed chunks, a full archive
+digest and a staged checkout. The service sets no project byte or file-count
+quota. A matching partial download can resume. The owner retains partial
+uploads for a short idle window. An expired upload or a service restart
+requires resending that batch. Local deletes are never propagated automatically.
+See the [CLI reference](../reference/cli) for commands.
 
 ## 15. Leaving, removal and stopping sharing
 

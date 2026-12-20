@@ -20,6 +20,8 @@ mod routes;
 mod security_headers;
 mod shutdown;
 mod update_hook;
+mod workspace_hook;
+pub use workspace_hook::{WorkspaceReply, register_workspace_host};
 mod web_banner;
 mod web_listener;
 mod web_push;

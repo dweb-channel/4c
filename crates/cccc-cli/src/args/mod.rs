@@ -301,6 +301,9 @@ pub enum DirectAction {
 
 #[derive(Debug, Subcommand)]
 pub enum SharedAction {
+    /// Serve, fetch, or work on a shared Group's LAN project.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    Workspace(crate::lan_workspace::Args),
     /// Show shared Groups, their members and any join in progress.
     Status {
         /// Only this Group.
@@ -342,9 +345,13 @@ pub enum SharedAction {
         /// Your name as other members see it (defaults to this computer's name).
         #[arg(long)]
         name: Option<String>,
-        /// The project directory on this computer your agents work in.
+        /// Local working directory. With --workspace, main goes into a new project/ here.
         #[arg(long)]
         path: Option<String>,
+        /// Wait for admission and fetch main from the owner's LAN workspace.
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        #[arg(long, value_name = "OWNER_IP:PORT")]
+        workspace: Option<std::net::SocketAddr>,
     },
     /// Stop trying to join a Group.
     CancelJoin {
