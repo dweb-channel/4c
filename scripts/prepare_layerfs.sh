@@ -21,7 +21,7 @@ case "$(uname -s):$(uname -m)" in
         target=x86_64-unknown-linux-gnu
         # LayerFS's PostgreSQL client always uses native-tls. Build static
         # libraries from the same verified OpenSSL sources as standalone 4C.
-        python - "$root/Cargo.lock" "$work" <<'PY'
+        python3 - "$root/Cargo.lock" "$work" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
@@ -72,8 +72,8 @@ if [[ "$platform" == macos ]]; then
     codesign --force --sign - "$binary"
     codesign --verify --strict "$binary"
 fi
-python "$root/scripts/verify_standalone_binary.py" --platform "$platform" "$binary"
-"$binary" --version --json | python -c '
+python3 "$root/scripts/verify_standalone_binary.py" --platform "$platform" "$binary"
+"$binary" --version --json | python3 -c '
 import json, sys
 info = json.load(sys.stdin)
 if (info["version"], info["commit"], info["dirty"]) != ("2.0.0", sys.argv[1], False):
