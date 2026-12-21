@@ -323,7 +323,7 @@ cccc use <group_id>     # Switch to group
 Manage the current working group.
 
 ```bash
-cccc group create --title "my-group"         # Create group
+cccc group create --title "my-group"         # Create a group and make it current
 cccc group show <group_id>                   # Show group metadata
 cccc group update --group <id> --title "..." # Update title/topic
 cccc group use <group_id> .                  # Set active scope
@@ -377,6 +377,10 @@ cccc actor avatar <actor_id> --initials Fe --color amber   # Initials on a palet
 cccc actor avatar <actor_id> --image ./fe.png              # PNG, JPEG, GIF, WebP, BMP, AVIF or ICO, at most 2 MiB
 cccc actor avatar <actor_id> --reset                       # Back to the runtime icon
 ```
+
+`cccc actor new-session` can interrupt a turn in progress. After an ACP process
+receives a prompt, `cccc actor list` can still show the agent as idle until the
+first response.
 
 `cccc actor avatar` with no option shows the first two characters of the agent's
 title on a color chosen from its ID. The colors are `slate`, `rust`, `amber`,
@@ -535,6 +539,9 @@ cccc im status                     # Check IM bridge status
 cccc im logs                       # View IM bridge logs
 cccc im logs -f                    # Follow IM bridge logs
 ```
+
+`cccc im logs` needs developer mode: in Web **Settings > Developer**, turn on
+**Enable developer mode** and choose **Save Developer Settings**.
 
 ## Product Implementation
 

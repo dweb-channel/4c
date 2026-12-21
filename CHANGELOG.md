@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+- Includes ChesterRa/cccc v0.4.80 through v0.4.83: forwarded-header and
+  presentation-sandbox security fixes, IM replay and terminal draft fixes,
+  task checklist search, and task board fixes. Upstream NotebookLM/Group
+  Space changes are not included; 4c does not ship that provider.
+
 ## [0.4.75]
 
 Changes since [4c v0.4.74](https://github.com/dweb-channel/4c/releases/tag/v0.4.74).

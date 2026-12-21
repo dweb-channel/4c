@@ -699,6 +699,25 @@ it("cancels a keyboard drag with Escape without closing Project Context", async 
   expect(mocks.close).toHaveBeenCalledOnce();
 });
 
+it("closes only the task editor on Escape", async () => {
+  await openParent();
+
+  await escape();
+
+  expect(drawer()).toBeNull();
+  expect(mocks.close).not.toHaveBeenCalled();
+});
+
+it("keeps the selected task and draft when Escape is cancelled", async () => {
+  await openParent();
+  await edit({ title: "Keep editing" });
+  await escape();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(mocks.board?.selectedTaskId).toBe(parent.id);
+  expect(editor().taskDraft?.title).toBe("Keep editing");
+  expect(mocks.close).not.toHaveBeenCalled();
+});
+
 it("asks before other navigation drops unsaved task edits", async () => {
   await openParent();
   expect(useWorkspaceNavigation.getState().owners.size).toBe(0);

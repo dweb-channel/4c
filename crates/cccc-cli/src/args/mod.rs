@@ -213,6 +213,9 @@ pub enum CommandKind {
     /// Prepare or report the MCP integration for an agent runtime.
     Setup(SetupArgs),
     /// Update CCCC through the installer that owns this executable.
+    #[command(
+        after_help = "Checking for updates leaves agents running. Installing an update while the daemon is running stops its agents. To keep agents running on Linux or native arm64 macOS, run these commands in order:\n  cccc daemon stop --keep-agents\n  cccc update\n  cccc daemon start"
+    )]
     Update(UpdateArgs),
     /// Print the CCCC version.
     Version,
@@ -540,6 +543,153 @@ mod tests {
             } else {
                 assert!(parsed.is_err(), "{flags:?}");
             }
+        }
+    }
+
+    #[test]
+    fn update_help_says_when_agents_stop_and_how_to_keep_them() {
+        let error = Cli::try_parse_from(["cccc", "update", "--help"]).expect_err("help exits");
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for sentence in [
+            "Update CCCC through the installer that owns this executable",
+            "Checking for updates leaves agents running.",
+            "Installing an update while the daemon is running stops its agents.",
+            "To keep agents running on Linux or native arm64 macOS, run these commands in order:",
+        ] {
+            assert!(prose.contains(sentence), "missing {sentence:?} in:\n{help}");
+        }
+        let steps: Vec<&str> = help
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("cccc "))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                "cccc daemon stop --keep-agents",
+                "cccc update",
+                "cccc daemon start"
+            ],
+            "each step on its own line in:\n{help}"
+        );
+    }
+
+    #[test]
+    fn bare_and_port_option_launch_without_a_subcommand() {
+        let bare = Cli::try_parse_from(["cccc"]).expect("bare launch");
+        assert!(bare.command.is_none());
+        assert!(!bare.headless);
+        assert_eq!(bare.port, None);
+
+        let port = Cli::try_parse_from(["cccc", "--port", "0"]).expect("port launch");
+        assert!(port.command.is_none());
+        assert!(!port.headless);
+        assert_eq!(port.port, Some(0));
+    }
+
+    #[test]
+    fn parses_membership_verbs() {
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "login"])
+                .expect("login")
+                .command,
+            Some(CommandKind::Login)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "logout"])
+                .expect("logout")
+                .command,
+            Some(CommandKind::Logout)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "reach", "on"])
+                .expect("reach on")
+                .command,
+            Some(CommandKind::Reach {
+                action: ReachAction::On
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "reach", "status"])
+                .expect("reach status")
+                .command,
+            Some(CommandKind::Reach {
+                action: ReachAction::Status
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "reach", "install"])
+                .expect("reach install")
+                .command,
+            Some(CommandKind::Reach {
+                action: ReachAction::Install
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "runtime", "antigravity-hook"])
+                .expect("antigravity hook")
+                .command,
+            Some(CommandKind::Runtime {
+                action: RuntimeAction::AntigravityHook
+            })
+        ));
+    }
+
+    #[test]
+    fn parses_exhibit_web_modes() {
+        let cli = Cli::try_parse_from(["cccc", "web", "--exhibit"]).expect("exhibit");
+        assert!(matches!(
+            cli.command,
+            Some(CommandKind::Web(WebArgs { exhibit: true, .. }))
+        ));
+
+        let cli = Cli::try_parse_from(["cccc", "web", "--mode", "exhibit"]).expect("mode");
+        assert!(matches!(
+            cli.command,
+            Some(CommandKind::Web(WebArgs {
+                mode: Some(WebModeArg::Exhibit),
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn parses_update_check() {
+        let cli = Cli::try_parse_from(["cccc", "update", "--check"]).expect("update check");
+        assert!(matches!(
+            cli.command,
+            Some(CommandKind::Update(UpdateArgs {
+                check: true,
+                channel: None,
+                offline: false,
+                self_check: false,
+                installer_check: false,
+                resume: None,
+                recover: None,
+            }))
+        ));
+    }
+
+    #[test]
+    fn the_installer_check_stands_alone() {
+        let cli =
+            Cli::try_parse_from(["cccc", "update", "--installer-check"]).expect("installer check");
+        assert!(matches!(
+            cli.command,
+            Some(CommandKind::Update(UpdateArgs {
+                installer_check: true,
+                check: false,
+                self_check: false,
+                ..
+            }))
+        ));
+        for other in ["--check", "--self-check"] {
+            assert!(
+                Cli::try_parse_from(["cccc", "update", "--installer-check", other]).is_err(),
+                "{other}"
+            );
         }
     }
 
