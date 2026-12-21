@@ -194,10 +194,15 @@ pub(crate) fn prepare(
     // The same check every other replica makes on import (§7, §9): an event they
     // would reject must not take a seq, or this author's chain stalls there.
     let mut wire = event.clone();
-    // The local ledger accepts untargeted human chat as a broadcast.
-    // Make that choice explicit before signing, never during import.
+    // Direct ledger writers may omit the audience. An ordinary shared chat
+    // reaches the people, never all agents. Only a chosen selector wakes them.
     if wire.kind == "chat.message" && wire.by == "user" && !wire.data.contains_key("to") {
-        wire.data.insert("to".into(), serde_json::json!(["@all"]));
+        let people: Vec<_> = roster
+            .active()
+            .map(|member| user_principal(&member.handle))
+            .collect();
+        wire.data.insert("to".into(), serde_json::json!(people));
+        wire.data.insert("group_chat".into(), Value::Bool(true));
     }
     wire.group_id.clone_from(&roster.group_id);
     to_wire(&mut wire, &author);

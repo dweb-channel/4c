@@ -201,6 +201,12 @@ impl LedgerFollower {
 }
 
 pub fn append(path: &Path, event: &Event) -> io::Result<()> {
+    append_with_seal(path, event).map(drop)
+}
+
+/// Return the stored event when the shared Group assigned a sequence number.
+/// A sender can display delivery progress immediately, before the next ledger read.
+pub fn append_with_seal(path: &Path, event: &Event) -> io::Result<Option<Event>> {
     if event.data.contains_key("sg") {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -230,7 +236,7 @@ pub fn append_connect_local(path: &Path, event: &Event) -> io::Result<()> {
             "invalid Connect projection",
         ));
     }
-    append_with(path, event, true, append_locked)
+    append_with(path, event, true, append_locked).map(drop)
 }
 
 /// A same-instance relay is private to the two local Groups. Only the
@@ -258,12 +264,12 @@ pub fn append_local_relay(path: &Path, event: &Event) -> io::Result<()> {
             "invalid local Group relay",
         ));
     }
-    append_with(path, event, true, append_locked)
+    append_with(path, event, true, append_locked).map(drop)
 }
 
 /// Only the replica importer can supply an already authenticated wire event.
 pub(crate) fn append_imported(path: &Path, event: &Event) -> io::Result<()> {
-    append_with(path, event, false, append_locked)
+    append_with(path, event, false, append_locked).map(drop)
 }
 
 fn append_with(
@@ -271,7 +277,7 @@ fn append_with(
     event: &Event,
     endpoint_local: bool,
     write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Option<Event>> {
     let lock = acquire_writer_lock(path)?;
 
     let mut file = OpenOptions::new()
@@ -280,15 +286,9 @@ fn append_with(
         .read(true)
         .open(path)?;
     let original_len = file.metadata()?.len();
-    let sealed_event;
-    let (event, sealing) =
-        match crate::shared_group::append::prepare(path, event, &mut file, endpoint_local)? {
-            Some((sealed, sealing)) => {
-                sealed_event = sealed;
-                (&sealed_event, Some(sealing))
-            }
-            None => (event, None),
-        };
+    let (sealed_event, sealing) =
+        crate::shared_group::append::prepare(path, event, &mut file, endpoint_local)?.unzip();
+    let event = sealed_event.as_ref().unwrap_or(event);
     // A sealed event's chain position is settled before the lock is released. A
     // failure here leaves the seal pending; the next append resolves it from the
     // ledger's last line, so it never turns a durable append into an error.
@@ -330,7 +330,7 @@ fn append_with(
                 );
                 crate::ledger_index::note_append(path, event, source, original_len, end);
             }
-            return Ok(());
+            return Ok(sealed_event);
         }
         let truncated = file.set_len(original_len);
         // Without the event, the seal is released; if the truncation failed the
@@ -359,7 +359,7 @@ fn append_with(
         crate::inbox::projection::note_append(path, event, source.clone(), original_len, end);
         crate::ledger_index::note_append(path, event, source, original_len, end);
     }
-    Ok(())
+    Ok(sealed_event)
 }
 
 pub(crate) fn acquire_writer_lock(path: &Path) -> io::Result<File> {

@@ -7,6 +7,7 @@ type Listener = (HomeLayout, [u8; 32], Arc<dyn SharedGroupInbound>);
 
 struct MemoryHost {
     inbound: StdMutex<BTreeMap<u16, Listener>>,
+    fetches: StdMutex<BTreeMap<PathBuf, usize>>,
     offline: StdMutex<std::collections::BTreeSet<PathBuf>>,
 }
 
@@ -46,6 +47,17 @@ impl SharedGroupHost for MemoryHost {
         _relays: Vec<String>,
         request: Vec<u8>,
     ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
+        if matches!(
+            serde_json::from_slice::<Request>(&request),
+            Ok(Request::Fetch { .. })
+        ) {
+            *self
+                .fetches
+                .lock()
+                .unwrap()
+                .entry(home.root().to_owned())
+                .or_default() += 1;
+        }
         let all = self.inbound.lock().expect("hosts");
         let (caller, port) = all
             .iter()
@@ -74,6 +86,7 @@ fn memory_host() -> Arc<MemoryHost> {
     HOST.get_or_init(|| {
         let host = Arc::new(MemoryHost {
             inbound: StdMutex::new(BTreeMap::new()),
+            fetches: StdMutex::default(),
             offline: StdMutex::default(),
         });
         register(host.clone());
@@ -770,6 +783,10 @@ async fn owner_compares_equal_length_histories_and_verifies_the_second_event() {
         import_with(&alice, &id, &other, &mut |_| {}).unwrap(),
         ImportOutcome::Appended { .. }
     ));
+    // Bob sees a real event on Alice at his own sequence, but it is a
+    // different event. A bare version vector would wrongly mark it received.
+    round(&bob).await;
+    assert!(group_status(&bob, &id)["members"][0]["received"]["bob"].is_null());
     let owner = store(&alice, &id);
     let peer = key_bytes(&signer.public_key_b64).unwrap();
     let request = conflicts::request(
@@ -978,6 +995,7 @@ async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
     let current = SharedGroupStore::for_local(&owner, &id).unwrap().unwrap();
     let next = current.wire_id().to_owned();
     assert_ne!(next, id);
+    assert_eq!(group_status(&owner, &id)["wire_group"], next);
     assert_eq!(current.local_id().unwrap(), id);
     assert!(create_key(&owner, &id, None, None).is_err());
     let peer = InstanceIdentity::load(&member).unwrap();
@@ -1208,6 +1226,86 @@ fn chat_ids(home: &HomeLayout, group_id: &str) -> Vec<String> {
     .unwrap()
 }
 
+fn group_status(home: &HomeLayout, id: &str) -> serde_json::Value {
+    let response = crate::handle_request(
+        home,
+        &cccc_contracts::DaemonRequest {
+            v: 1,
+            op: "shared_group_status".into(),
+            args: serde_json::json!({"by":"user","group_id":id})
+                .as_object()
+                .unwrap()
+                .clone(),
+        },
+    );
+    assert!(response.ok, "{:?}", response.error);
+    response.result["groups"][0].clone()
+}
+
+#[tokio::test]
+async fn a_receipt_requires_the_peers_ledger_copy_and_survives_an_offline_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "received").await;
+    let local = store(&alice, &id);
+    let remote = store(&bob, &id);
+    let saved = || group_status(&alice, &id)["members"][1]["received"]["alice"].as_u64();
+    assert_eq!(group_status(&alice, &id)["wire_group"], id);
+    let mut message = Event::new("chat.message", &id);
+    message.by = "user".into();
+    message.data = serde_json::json!({"text":"hello","to":["user:bob"],"message_mode":"send"})
+        .as_object()
+        .unwrap()
+        .clone();
+    cccc_core::ledger::append(
+        &GroupStore::new(alice.clone())
+            .unwrap()
+            .ledger_path(&id)
+            .unwrap(),
+        &message,
+    )
+    .unwrap();
+    // Online and even claiming our head is insufficient when Fetch is empty.
+    let initial = remote.state().unwrap();
+    remote.save_state(&local.state().unwrap()).unwrap();
+    round(&alice).await;
+    assert_eq!(saved(), None);
+    remote.save_state(&initial).unwrap();
+    round(&bob).await;
+    assert_eq!(
+        texts(&bob, &id),
+        vec![("user:alice".into(), "hello".into())]
+    );
+    assert_eq!(saved(), None);
+    // The peer is one event behind. Confirm just its earlier head, then
+    // avoid another read until that head advances.
+    send(&alice, &id, "later");
+    let fetches = || memory_host().fetches.lock().unwrap()[alice.root()];
+    let before = fetches();
+    round(&alice).await;
+    assert_eq!(saved(), Some(1));
+    round(&alice).await;
+    assert_eq!(fetches(), before + 1);
+    assert!(
+        group_status(&alice, &id)["members"][0]["received"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+    shutdown(&bob).await;
+    round(&alice).await;
+    assert_eq!(saved(), Some(1));
+    started(&bob).await;
+    round(&bob).await;
+    round(&alice).await;
+    round(&bob).await;
+    assert_eq!(saved(), Some(2));
+    assert_eq!(texts(&bob, &id).len(), 2);
+    owner_change(&alice, &id, |r, _| r.remove("bob", 0)).unwrap();
+    assert_eq!(saved(), None);
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+}
+
 #[tokio::test]
 async fn replicas_recover_after_member_and_owner_outages() {
     let temp = tempfile::tempdir().unwrap();
@@ -1228,6 +1326,10 @@ async fn replicas_recover_after_member_and_owner_outages() {
     round(&alice).await;
     round(&carol).await;
     assert_eq!(chat_ids(&carol, &id).len(), 1);
+    round(&alice).await;
+    let status = group_status(&alice, &id);
+    assert!(status["members"][1]["received"]["alice"].is_null());
+    assert_eq!(status["members"][2]["received"]["alice"], 1);
     assert!(chat_ids(&bob, &id).is_empty());
     started(&bob).await;
     round(&bob).await;

@@ -7502,13 +7502,19 @@ replies or removals.
 Append a `chat.message` event. `message_mode` is required and is the only
 chat-delivery selector.
 
+In a shared Group, a local sender's ordinary `send` with no recipients
+addresses the current people. The server sets `data.group_chat` and returns
+the stored event with its shared sequence. Only explicit agent recipients
+and selectors deliver work to agents. Shared Mail and reply requests need
+explicit recipients. Other Groups keep their configured default.
+
 Args (core):
 ```ts
 {
   group_id: string
   text: string
   by?: string
-  to?: string[]                 // empty/omitted materializes group default_send_to
+  to?: string[]                 // empty/omitted uses the Group rules above
   message_mode: "send" | "request_reply" | "mail"
   path?: string                 // optional filesystem path; sets the event's scope_key once checked against the Group's scopes. scope_key is not an argument
   format?: "plain" | "markdown" // default "plain"

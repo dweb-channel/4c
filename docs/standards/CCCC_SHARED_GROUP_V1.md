@@ -216,10 +216,13 @@ once everyone has joined.
   wire form. The Web shows your own handle as "you". When an agent addresses
   `user`, the stored `user` is that agent's own person, which is
   `user:<its handle>` on the wire.
-  The Web recipient row offers other active people by `user:<handle>` on a
-  writable replica. A reply to a person retains that principal. People and
-  agents are separate audiences, and a mention in the body does not change
-  the audience.
+  An ordinary send with no selected recipient is a Group conversation.
+  The host stores `group_chat: true` with a concrete list of active human
+  principals. No agent is a recipient, including Chet in unattended mode.
+  All members can read replicated messages, including those that address
+  specific agents. Selecting a suggestion or a member sets a recipient for
+  one send. Pasted text alone cannot direct a task. Mail and requests for
+  replies require an explicit recipient in a shared Group.
 - **Self-check.** An instance runs the import checks of §7 and §9 on its own
   event before signing it. An event that other replicas would reject is
   refused locally and takes no `seq`. Otherwise it would stall that author's
@@ -357,8 +360,8 @@ imports a local system notice, read cursor or runtime delivery as a shared
 event. A member's agent card precedes its messages. A cancellation must
 reference a request on the same author's chain and match its sender or the
 sender's local human. A chat envelope must carry explicit recipients with a
-valid audience. The local ledger makes a legacy human broadcast explicit
-before sealing it.
+valid audience. The local ledger expands omitted human audiences to the
+current people before sealing. An explicit `@all` still addresses all agents.
 
 Local cross-Group lifecycle delegation remains limited to the operations
 that resolve the caller's role in the source Group. Updating, deleting,
@@ -517,6 +520,19 @@ therefore cannot win every conflict.
 
 Each instance delivers only to its own agents, through the existing delivery
 path.
+
+For a new agent, an explicit history read can include earlier signed chat
+from the current active share. Revoked events, private periods and earlier
+shares stay outside this extension. Reading that history neither creates
+work nor changes inbox cursors.
+
+An authenticated connection can carry requests in either direction. To
+report device delivery the sender reads back the signed event at the
+peer's advertised position and checks it against its own chain. A peer's
+advertisement alone, or an open connection, is insufficient. The local
+status reports the current `wire_group` and each active peer's verified
+`received[author]` position. The position belongs to this share and this
+peer identity. It proves neither human reading nor agent execution.
 
 History is never pushed into an agent's context. An event reaches an agent only
 if it was appended after that agent joined the Group, and it is addressed to the

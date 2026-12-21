@@ -62,6 +62,29 @@ pub fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }))
 }
 
+/// Only the ledger sealer and authenticated import path can store `sg`.
+/// A re-share keeps the owner's local ledger but changes the wire Group.
+/// Local relays, private intervals and earlier shares are not shared context.
+pub(super) fn current_shared_chat(group: &GroupDoc, event: &Event) -> bool {
+    use cccc_core::shared_group::{SgMeta, store::SHARED_GROUP_KEY};
+    if event.kind != "chat.message"
+        || event.group_id != group.group_id
+        || event.data.contains_key("dst_group_id")
+        || event.data.contains_key("connect_message")
+    {
+        return false;
+    }
+    let Some(shared) = group.extra.get(SHARED_GROUP_KEY) else {
+        return false;
+    };
+    shared["read_only"] == false
+        && SgMeta::of(event).is_some_and(|meta| {
+            meta.seq > 0
+                && !meta.sig.is_empty()
+                && meta.wire_group.as_deref() == shared["wire_group"].as_str()
+        })
+}
+
 pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
     let actor_id = required_arg(request, "actor_id")?;
@@ -124,12 +147,11 @@ pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         } else {
             generations.get(&actor_id).copied().unwrap_or(0)
         };
-        let events = &events[generation..];
-        // Every Group member reads the Group's whole chat history; Mail state
-        // and delivery stay per recipient.
-        // A revoked event in a shared Group is not part of the conversation (§15).
-        let visible = |event: &Event| {
+        // Registration still fences local messages. Earlier chat from the
+        // current share is readable on demand without becoming pending work.
+        let visible = |index: usize, event: &Event| {
             event.kind == "chat.message"
+                && (index >= generation || current_shared_chat(&group, event))
                 && !cccc_core::shared_group::store::revoked_in(&group, event)
         };
         // The anchor is the oldest visible message with that ID, as before. The
@@ -140,7 +162,8 @@ pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         } else {
             events
                 .iter()
-                .position(|event| event.id == before && visible(event))
+                .enumerate()
+                .position(|(index, event)| event.id == before && visible(index, event))
                 .ok_or_else(|| {
                     OpError::new(
                         "event_not_found",
@@ -149,7 +172,10 @@ pub fn history(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 })?
         };
         let mut matches = Vec::new();
-        for event in events[..end].iter().rev().filter(|event| visible(event)) {
+        for (index, event) in events[..end].iter().enumerate().rev() {
+            if !visible(index, event) {
+                continue;
+            }
             let event_mode = event
                 .data
                 .get("message_mode")
@@ -194,31 +220,35 @@ fn history_event(
     let path = crate::dispatch::store(home)?
         .ledger_path(&group.group_id)
         .map_err(OpError::io)?;
-    let event = ledger::inspect_status(&path, |events, positions, generations| {
+    let (event, earlier) = ledger::inspect_status(&path, |events, positions, generations| {
         let generation = if actor_id == "user" {
             0
         } else {
             generations.get(actor_id).copied().unwrap_or(0)
         };
+        let earlier = |event: &Event| {
+            positions
+                .get(&event.id)
+                .is_some_and(|index| *index < generation)
+        };
         let readable = |event: &Event| {
             if cccc_core::shared_group::store::revoked_in(group, event) {
                 return false;
             }
+            if earlier(event) {
+                return current_shared_chat(group, event);
+            }
             event.kind == "chat.message" || super::event_prefix::readable_by(group, event, actor_id)
         };
-        match positions.get(event_id) {
-            Some(index) => Ok(events
-                .get(*index)
-                .filter(|event| *index >= generation && readable(event))
-                .cloned()),
-            // Only an ID that matches no event exactly is read as the short
-            // `(reply:<id>)` hint the delivery header prints.
+        let found = match positions.get(event_id) {
+            Some(index) => events.get(*index).filter(|event| readable(event)),
+            // Only visible matches count when resolving a short reply hint.
             None if super::event_prefix::is_prefix(event_id) => {
-                super::event_prefix::resolve(events, generation, event_id, readable)
-                    .map(|event| event.cloned())
+                super::event_prefix::resolve(events, 0, event_id, readable)?
             }
-            None => Ok(None),
-        }
+            None => None,
+        };
+        Ok::<_, OpError>(found.map(|event| (event.clone(), earlier(event))))
     })
     .map_err(OpError::io)??
     .ok_or_else(|| {
@@ -232,7 +262,10 @@ fn history_event(
     let batch = std::slice::from_ref(&event);
     let mut context = inbox::delivery_context(home, group, actor_id, batch).unwrap_or_default();
     let mut result = json!({"messages":[event],"has_more":false});
-    if with_obligation_status && event.kind == "chat.message" {
+    if earlier {
+        // Reading context does not inherit the former registration's obligations.
+        context.closed_replies.insert(&event.id);
+    } else if with_obligation_status && event.kind == "chat.message" {
         // The text and explicit status must agree even if a cancellation
         // arrived between the Inbox snapshot and this lookup.
         context.closed_replies.clear();
@@ -380,6 +413,107 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(Map::new),
         }
+    }
+
+    #[test]
+    fn a_late_agent_reads_only_the_current_shared_history_without_inheriting_work() {
+        use cccc_core::shared_group::SharedGroupStore;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = HomeLayout::from_path(tmp.path().join("home")).unwrap();
+        let store = GroupStore::new(home.clone()).unwrap();
+        let id = store.create("team", "").unwrap().group_id;
+        let path = store.ledger_path(&id).unwrap();
+        let post = |text: &str, recipient: &str, mode: &str| {
+            let mut event = Event::new("chat.message", &id);
+            event.by = "user".into();
+            event.data = json!({"text":text, "to":[recipient],"message_mode":mode})
+                .as_object()
+                .unwrap()
+                .clone();
+            ledger::append(&path, &event).unwrap();
+            ledger::find_event(&path, &event.id).unwrap().unwrap()
+        };
+        SharedGroupStore::share(&home, &id, "Alice").unwrap();
+        let previous = post("older share", "@all", "send");
+        SharedGroupStore::stop_sharing(&home, &id).unwrap();
+        let private = post("private interval", "@all", "send");
+        SharedGroupStore::share(&home, &id, "Alice").unwrap();
+        let first = post("shared context", "@all", "send");
+        let second = post("past request", "late", "request_reply");
+        let mail = post("earlier mail", "late", "mail");
+        let revoked = post("revoked", "late", "send");
+        let actor = store
+            .mutate(&id, |group| {
+                group.extra.get_mut("shared_group").unwrap()["revoked"] = json!({"alice":3});
+                actors::add(group, Actor::new("late"))
+            })
+            .unwrap();
+        let mut add = Event::new("actor.add", &id);
+        add.by = "user".into();
+        add.data.insert("actor".into(), json!(actor));
+        ledger::append(&path, &add).unwrap();
+        let group = store.load(&id).unwrap();
+        let read = |params: Value| {
+            let mut args = json!({"group_id":id,"by":"late","actor_id":"late"})
+                .as_object()
+                .unwrap()
+                .clone();
+            args.extend(params.as_object().unwrap().clone());
+            history(
+                &home,
+                &DaemonRequest {
+                    v: 1,
+                    op: "message_history".into(),
+                    args,
+                },
+            )
+        };
+        let before = ledger::read_all(&path).unwrap().len();
+        let page = read(json!({"limit":2})).unwrap();
+        assert_eq!(page["messages"][0]["id"], mail.id);
+        assert_eq!(page["messages"][1]["id"], second.id);
+        assert_eq!(page["has_more"], true);
+        let older = read(json!({"before_event_id":second.id})).unwrap();
+        assert_eq!(older["messages"], json!([first]));
+        assert_eq!(
+            read(json!({"query":"context"})).unwrap()["messages"],
+            json!([first])
+        );
+        for parent in [&second.id[..], &second.id[..8]] {
+            let found = read(json!({"event_id":parent,"with_obligation_status":true})).unwrap();
+            assert_eq!(found["messages"][0]["id"], second.id);
+            assert!(
+                !found["delivery_text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("reply_required")
+            );
+            assert!(found.get("obligation_status").is_none());
+        }
+        for hidden in [&previous, &private, &revoked] {
+            for key in ["event_id", "before_event_id"] {
+                assert_eq!(
+                    read(json!({(key):hidden.id})).unwrap_err().code,
+                    "event_not_found"
+                );
+            }
+            assert_eq!(
+                read(json!({"event_id":&hidden.id[..8]})).unwrap_err().code,
+                "event_not_found"
+            );
+        }
+        assert!(read(json!({"actor_id":"user"})).is_err());
+        assert!(
+            inbox::list_unread(&home, &group, "late", 20)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            inbox::pending_deliveries(&home, &group, "late", 20)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(ledger::read_all(&path).unwrap().len(), before);
     }
 
     #[test]

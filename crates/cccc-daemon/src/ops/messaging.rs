@@ -1718,12 +1718,12 @@ fn append_in_scope(
         }
     }
     let path = store(home)?.ledger_path(group_id).map_err(OpError::io)?;
-    if message_origin == MessageOrigin::LocalRelay {
-        cccc_core::ledger::append_local_relay(&path, &event)
+    let stored = if message_origin == MessageOrigin::LocalRelay {
+        cccc_core::ledger::append_local_relay(&path, &event).map(|()| None)
     } else if by.starts_with("connect:") && event.data.contains_key("connect_message_sha256") {
-        cccc_core::ledger::append_connect_local(&path, &event)
+        cccc_core::ledger::append_connect_local(&path, &event).map(|()| None)
     } else {
-        cccc_core::ledger::append(&path, &event)
+        cccc_core::ledger::append_with_seal(&path, &event)
     }
     .map_err(|error| {
         // A shared Group refuses writes it would not replicate (read-only, or
@@ -1734,7 +1734,7 @@ fn append_in_scope(
             OpError::io(error)
         }
     })?;
-    Ok(event)
+    Ok(stored.unwrap_or(event))
 }
 
 /// Fails a message write whose request carries a top-level key its operation

@@ -43,10 +43,41 @@ struct Outbound {
     last_used: Instant,
 }
 
+// The two endpoints may dial each other at the same time. Keep each direction
+// separately: a failed stream or late close must not evict its replacement.
+#[derive(Default)]
+struct Links {
+    outbound: HashMap<PublicKey, Outbound>,
+    incoming: HashMap<PublicKey, Connection>,
+}
+
+impl Links {
+    fn forget(&mut self, connection: &Connection) {
+        let key = connection.remote_id();
+        let id = connection.stable_id();
+        if self
+            .outbound
+            .get(&key)
+            .is_some_and(|v| v.connection.stable_id() == id)
+        {
+            self.outbound.remove(&key);
+        }
+        if self.incoming.get(&key).is_some_and(|v| v.stable_id() == id) {
+            self.incoming.remove(&key);
+        }
+    }
+}
+
+struct Peering {
+    links: Mutex<Links>,
+    inbound: Arc<dyn SharedGroupInbound>,
+    requests: Arc<Semaphore>,
+}
+
 struct Running {
     endpoint: Endpoint,
     accept: JoinHandle<()>,
-    outbound: Arc<Mutex<HashMap<PublicKey, Outbound>>>,
+    peers: Arc<Peering>,
     /// The relay map as last set, with each relay's auth token.
     relays: Arc<Mutex<HashMap<RelayUrl, Option<String>>>>,
 }
@@ -95,13 +126,18 @@ impl SharedGroupHost for SharedGroupEndpoint {
                 .find(SocketAddr::is_ipv4)
                 .context("The shared Group UDP socket is unavailable")?
                 .port();
-            let accept = tokio::spawn(accept(endpoint.clone(), inbound));
+            let peers = Arc::new(Peering {
+                links: Mutex::default(),
+                inbound,
+                requests: Arc::new(Semaphore::new(MAX_INBOUND_REQUESTS)),
+            });
+            let accept = tokio::spawn(accept(endpoint.clone(), peers.clone()));
             all.insert(
                 home.root().to_path_buf(),
                 Running {
                     endpoint,
                     accept,
-                    outbound: Default::default(),
+                    peers,
                     relays: Default::default(),
                 },
             );
@@ -130,20 +166,22 @@ impl SharedGroupHost for SharedGroupEndpoint {
             if request.len() > MAX_REQUEST_BYTES {
                 return Err("shared Group control request exceeds frame limit".into());
             }
-            let (endpoint, outbound) = {
+            let (endpoint, peers) = {
                 let all = running().lock().await;
                 let running = all
                     .get(home.root())
                     .ok_or("the shared Group endpoint is stopped")?;
-                (running.endpoint.clone(), running.outbound.clone())
+                (running.endpoint.clone(), running.peers.clone())
             };
             let key = PublicKey::from_bytes(&peer_key).map_err(|error| error.to_string())?;
+            let relays = relays
+                .iter()
+                .filter_map(|url| url.parse::<RelayUrl>().ok())
+                .collect();
+            let connection = connection(&endpoint, &peers, key, addresses, relays)
+                .await
+                .map_err(|error| error.to_string())?;
             let result = async {
-                let relays = relays
-                    .iter()
-                    .filter_map(|url| url.parse::<RelayUrl>().ok())
-                    .collect();
-                let connection = connection(&endpoint, &outbound, key, addresses, relays).await?;
                 let (mut send, mut recv) =
                     tokio::time::timeout(CONNECT_BUDGET, connection.open_bi()).await??;
                 tokio::time::timeout(REQUEST_BUDGET, async {
@@ -154,8 +192,20 @@ impl SharedGroupHost for SharedGroupEndpoint {
                 .await?
             }
             .await;
+            let mut links = peers.links.lock().await;
             if result.is_err() {
-                outbound.lock().await.remove(&key);
+                links.forget(&connection);
+            } else if links
+                .incoming
+                .get(&key)
+                .is_some_and(|c| c.stable_id() == connection.stable_id())
+            {
+                // A legacy dialer never accepts reverse requests. Cache this
+                // direction only after a reply, and never replace a fresh dial.
+                links.outbound.entry(key).or_insert_with(|| Outbound {
+                    connection,
+                    last_used: Instant::now(),
+                });
             }
             result.map_err(|error: anyhow::Error| error.to_string())
         })
@@ -210,20 +260,55 @@ impl SharedGroupHost for SharedGroupEndpoint {
 
 async fn connection(
     endpoint: &Endpoint,
-    outbound: &Mutex<HashMap<PublicKey, Outbound>>,
+    peers: &Arc<Peering>,
     key: PublicKey,
     addresses: Vec<SocketAddr>,
     relays: Vec<RelayUrl>,
 ) -> Result<Connection> {
-    let mut all = outbound.lock().await;
-    all.retain(|_, entry| {
+    let mut all = peers.links.lock().await;
+    all.outbound.retain(|_, entry| {
         entry.last_used.elapsed() < IDLE_CLOSE && entry.connection.close_reason().is_none()
     });
-    if let Some(entry) = all.get_mut(&key) {
+    if let Some(entry) = all.outbound.get_mut(&key) {
         entry.last_used = Instant::now();
         return Ok(entry.connection.clone());
     }
     drop(all);
+    // Prefer a normal dial: older peers do not serve requests on connections
+    // they initiated. Fall back before writing any bytes, never replay a call.
+    let connection = match dial(endpoint, key, addresses, relays).await {
+        Ok(connection) => {
+            tokio::spawn(serve(connection.clone(), peers.clone(), true));
+            connection
+        }
+        Err(error) => {
+            return peers
+                .links
+                .lock()
+                .await
+                .incoming
+                .get(&key)
+                .filter(|c| c.close_reason().is_none())
+                .cloned()
+                .ok_or(error);
+        }
+    };
+    peers.links.lock().await.outbound.insert(
+        key,
+        Outbound {
+            connection: connection.clone(),
+            last_used: Instant::now(),
+        },
+    );
+    Ok(connection)
+}
+
+async fn dial(
+    endpoint: &Endpoint,
+    key: PublicKey,
+    addresses: Vec<SocketAddr>,
+    relays: Vec<RelayUrl>,
+) -> Result<Connection> {
     ensure!(
         !addresses.is_empty() || !relays.is_empty(),
         "No address for this member"
@@ -247,19 +332,12 @@ async fn connection(
         connection.remote_id() == key,
         "The shared Group peer key does not match"
     );
-    outbound.lock().await.insert(
-        key,
-        Outbound {
-            connection: connection.clone(),
-            last_used: Instant::now(),
-        },
-    );
     Ok(connection)
 }
 
 async fn close(running: Running) {
     running.accept.abort();
-    for (_, entry) in running.outbound.lock().await.drain() {
+    for (_, entry) in running.peers.links.lock().await.outbound.drain() {
         entry
             .connection
             .close(0u32.into(), b"shared Group endpoint stopped");
@@ -267,9 +345,8 @@ async fn close(running: Running) {
     running.endpoint.close().await;
 }
 
-async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
+async fn accept(endpoint: Endpoint, peers: Arc<Peering>) {
     let permits = Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS));
-    let requests = Arc::new(Semaphore::new(MAX_INBOUND_REQUESTS));
     let mut tasks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
@@ -280,14 +357,14 @@ async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
                     incoming.refuse();
                     continue;
                 };
-                let inbound = inbound.clone();
-                let requests = requests.clone();
+                let peers = peers.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
                     let Ok(Ok(connection)) = tokio::time::timeout(CONNECT_BUDGET, incoming).await else {
                         return;
                     };
-                    serve(connection, inbound, requests).await;
+                    peers.links.lock().await.incoming.insert(connection.remote_id(), connection.clone());
+                    serve(connection, peers, false).await;
                 });
             }
         }
@@ -295,11 +372,7 @@ async fn accept(endpoint: Endpoint, inbound: Arc<dyn SharedGroupInbound>) {
     tasks.abort_all();
 }
 
-async fn serve(
-    connection: Connection,
-    inbound: Arc<dyn SharedGroupInbound>,
-    requests: Arc<Semaphore>,
-) {
+async fn serve(connection: Connection, peers: Arc<Peering>, dialed: bool) {
     connection.set_max_concurrent_bi_streams(STREAMS_PER_PEER.into());
     let peer_key = *connection.remote_id().as_bytes();
     let mut streams = tokio::task::JoinSet::new();
@@ -307,9 +380,20 @@ async fn serve(
         tokio::select! {
             Some(_) = streams.join_next(), if !streams.is_empty() => {}
             stream = tokio::time::timeout(IDLE_CLOSE, connection.accept_bi()) => {
-                let Ok(Ok((send, recv))) = stream else { break };
-                let Ok(permit) = requests.clone().try_acquire_owned() else { continue };
-                let inbound = inbound.clone();
+                let Ok(Ok((send, recv))) = stream else {
+                    // On a dialled connection an older peer may never open a
+                    // reverse stream, even while our requests are succeeding.
+                    if stream.is_err() && dialed && peers.links.lock().await.outbound
+                        .get(&connection.remote_id()).is_some_and(|entry| {
+                            entry.connection.stable_id() == connection.stable_id() &&
+                            entry.last_used.elapsed() < IDLE_CLOSE
+                        }) {
+                        continue;
+                    }
+                    break
+                };
+                let Ok(permit) = peers.requests.clone().try_acquire_owned() else { continue };
+                let inbound = peers.inbound.clone();
                 // Only the authenticated connection can supply direct dial-back paths.
                 let paths = connection.paths().iter().filter_map(|path| match path.remote_addr() {
                     TransportAddr::Ip(addr) => Some(addr.to_string()),
@@ -327,6 +411,7 @@ async fn serve(
         }
     }
     streams.abort_all();
+    peers.links.lock().await.forget(&connection);
     connection.close(0u32.into(), b"shared Group idle");
 }
 

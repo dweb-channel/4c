@@ -106,6 +106,10 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         .and_then(|store| store.load(group_id))
         .map_err(OpError::io)?;
     let agents: Vec<_> = cccc_core::actors::shared_agents(&group).collect();
+    let mut received = own
+        .as_ref()
+        .map(|me| shared_group_net::received(home, &roster, &state, me))
+        .unwrap_or_default();
     let members: Vec<Value> = roster
         .members
         .iter()
@@ -120,6 +124,7 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
                 "owner": member.key == roster.owner_key,
                 "removed": member.removed.is_some(),
                 "seq": final_seq.map_or(held, |last| held.min(last)),
+                "received": received.remove(&member.handle).unwrap_or_default(),
                 "revoked": final_seq.map_or(0, |last| held.saturating_sub(last)),
             })
         })
@@ -127,6 +132,7 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
     Ok(json!({
         "group_id": group_id,
         "shared": true,
+        "wire_group": store.wire_id(),
         "owner": own.as_ref().is_some_and(|own| own.key == roster.owner_key),
         "handle": own.as_ref().map(|own| own.handle.clone()),
         "read_only": store.read_only(&roster, own.as_ref()),

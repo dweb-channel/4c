@@ -239,6 +239,10 @@ pub(crate) enum Response {
 struct Peers {
     #[serde(default)]
     addresses: BTreeMap<String, Vec<String>>,
+    // Authenticated peer key -> verified high water mark for our author.
+    // Never forwarded as part of another member's address hints.
+    #[serde(default)]
+    received: BTreeMap<String, VersionVector>,
 }
 
 fn shared_dir(home: &HomeLayout) -> PathBuf {
@@ -252,11 +256,42 @@ fn peers_path(home: &HomeLayout, group_id: &str) -> PathBuf {
 fn load_peers(home: &HomeLayout, group_id: &str) -> Peers {
     let mut peers = read_json::<Peers>(&peers_path(home, group_id)).unwrap_or_default();
     if let Ok(roster) = SharedGroupStore::new(home, group_id).and_then(|store| store.roster()) {
+        peers
+            .received
+            .retain(|key, _| !roster.dissolved && roster.active().any(|m| m.key == *key));
         peers.addresses.retain(|handle, _| {
             !roster.dissolved && roster.member(handle).is_some_and(|m| m.removed.is_none())
         });
     }
     peers
+}
+
+/// Local observations only. No third-party gossip or local ledger position
+/// can certify a recipient, and a conflicting author has no safe prefix here.
+pub(crate) fn received(
+    home: &HomeLayout,
+    roster: &Roster,
+    state: &cccc_core::shared_group::store::ReplicaState,
+    own: &cccc_core::shared_group::RosterMember,
+) -> BTreeMap<String, VersionVector> {
+    if roster.dissolved || own.removed.is_some() || state.conflicts.contains_key(&own.handle) {
+        return BTreeMap::new();
+    }
+    let peers = load_peers(home, &roster.group_id);
+    let last = state.head(&own.handle).seq;
+    roster
+        .active()
+        .filter(|m| m.key != own.key)
+        .filter_map(|m| {
+            let seq = *peers.received.get(&m.key)?.get(&own.handle)?;
+            (seq > 0 && seq <= last).then(|| {
+                (
+                    m.handle.clone(),
+                    VersionVector::from([(own.handle.clone(), seq)]),
+                )
+            })
+        })
+        .collect()
 }
 
 fn note_peer(home: &HomeLayout, group_id: &str, handle: &str, advertised: &[String]) {
@@ -938,9 +973,8 @@ async fn call(
         .filter_map(|raw| relay_url(raw))
         .take(MAX_RELAYS)
         .collect();
-    if targets.is_empty() && relays.is_empty() {
-        return Err("no known address for this member".into());
-    }
+    // The transport may already hold an authenticated inbound connection,
+    // including when no observed address is usable for a fresh dial.
     let bytes = serde_json::to_vec(request).map_err(|error| error.to_string())?;
     let reply = tokio::time::timeout(
         PEER_BUDGET,
@@ -1241,12 +1275,73 @@ fn import_page(
     Ok((head, head > before.head(author).seq))
 }
 
+/// Sync only advertises a sequence. Read the corresponding signed event back
+/// from this peer's ledger before counting the contiguous prefix as received.
+/// Fetch also works on replicas predating device delivery indicators.
+async fn confirm_received(
+    home: &HomeLayout,
+    group_id: &str,
+    peer: [u8; 32],
+    addresses: &[String],
+    author: String,
+    seq: u64,
+    head: cccc_core::shared_group::chain::ChainHead,
+) {
+    let request = Request::Fetch {
+        group_id: group_id.to_owned(),
+        author: author.clone(),
+        from_seq: seq,
+        limit: 1,
+    };
+    let Ok(Response::Events { events }) = call(home, peer, addresses, &request).await else {
+        return;
+    };
+    if !valid_batch(&events, group_id, &author, seq, seq, 1) {
+        return;
+    }
+    let (home, group_id) = (home.clone(), group_id.to_owned());
+    let result = blocking(move || {
+        let matches = if seq == head.seq {
+            cccc_core::shared_group::event_hash(&events[0]) == head.hash
+        } else {
+            export(&home, &group_id, &author, seq, 1)? == events
+        };
+        if !matches {
+            return Ok(());
+        }
+        let store = SharedGroupStore::new(&home, &group_id)?;
+        let key = key_b64(peer);
+        store.locked(|| {
+            if active_member(&store, &key).is_none() {
+                return Ok(());
+            }
+            let mut peers = load_peers(&home, &group_id);
+            let last = peers
+                .received
+                .entry(key)
+                .or_default()
+                .entry(author)
+                .or_default();
+            if seq > *last {
+                *last = seq;
+                write_secret_json(&peers_path(&home, &group_id), &peers)?;
+            }
+            Ok(())
+        })
+    })
+    .await;
+    if let Err(error) = result {
+        tracing::debug!(%error, "could not record shared Group delivery");
+    }
+}
+
 /// Sync with one member: one bounded pass, resumed from durable heads on the next round.
 async fn sync_member(
     home: &HomeLayout,
     group_id: &str,
     peer_key: [u8; 32],
     peer_addresses: Vec<String>,
+    confirmed: u64,
 ) -> bool {
     let deadline = tokio::time::Instant::now() + PEER_BUDGET;
     let snapshot = {
@@ -1283,7 +1378,7 @@ async fn sync_member(
             if store.read_only(&roster, roster.member_by_key(&own.public_key_b64))
                 || !roster.active().any(|m| m.key == key_b64(peer_key))
             {
-                return Ok((Vec::new(), None));
+                return Ok((Vec::new(), None, None));
             }
             // Third-party hints only bootstrap discovery via the owner. A
             // directly authenticated peer always replaces an older hint.
@@ -1314,11 +1409,19 @@ async fn sync_member(
             } else {
                 None
             };
-            Ok((work, audit))
+            let confirmation = roster.member_by_key(&own.public_key_b64).and_then(|me| {
+                let seq = *their_vv.get(&me.handle)?;
+                let head = state.head(&me.handle);
+                if seq == 0 || seq > head.seq || state.conflicts.contains_key(&me.handle) {
+                    return None;
+                }
+                (seq > confirmed).then(|| (me.handle.clone(), seq, head))
+            });
+            Ok((work, audit, confirmation))
         })
         .await
     };
-    let Ok((mut work, audit)) = snapshot else {
+    let Ok((mut work, audit, confirmation)) = snapshot else {
         return false;
     };
     if let Some(request) = audit {
@@ -1328,9 +1431,6 @@ async fn sync_member(
         )
         .await;
     }
-    if work.is_empty() {
-        return true;
-    }
     let peer = (home.root().to_path_buf(), group_id.to_owned(), peer_key);
     if let Some(after) = cursors()
         .lock()
@@ -1339,7 +1439,7 @@ async fn sync_member(
     {
         rotate_authors(&mut work, after);
     }
-    let limit = FETCH_BATCH / work.len().min(MAX_FETCHES);
+    let limit = FETCH_BATCH / work.len().clamp(1, MAX_FETCHES);
     for (author, from_seq, last) in work.into_iter().take(MAX_FETCHES) {
         if tokio::time::Instant::now() >= deadline {
             break;
@@ -1380,6 +1480,16 @@ async fn sync_member(
                 ) => {}
             _ => defer_fetch(home, group_id, peer_key, &author, from_seq),
         }
+    }
+    // Normal imports take priority over optional receipt reads.
+    if let Some((author, seq, head)) = confirmation
+        && tokio::time::Instant::now() < deadline
+    {
+        let _ = tokio::time::timeout_at(
+            deadline,
+            confirm_received(home, group_id, peer_key, &peer_addresses, author, seq, head),
+        )
+        .await;
     }
     true
 }
@@ -1597,8 +1707,10 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
         return;
     };
     let Ok(roster) = store.roster() else { return };
-    let own = roster.member_by_key(own_key);
-    if roster.dissolved || own.is_none_or(|own| own.removed.is_some()) {
+    let Some(own) = roster.member_by_key(own_key) else {
+        return;
+    };
+    if roster.dissolved || own.removed.is_some() {
         return;
     }
     let peers = load_peers(home, &group_id);
@@ -1635,26 +1747,37 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
         ask_to_leave(home, &store, &roster, &peers).await;
         return;
     }
-    let others: Vec<([u8; 32], Vec<String>)> = roster
+    let others = roster
         .active()
         .filter(|member| member.key != own_key)
         .filter_map(|member| {
             Some((
                 key_bytes(&member.key)?,
-                peers.addresses.get(&member.handle).cloned()?,
+                peers
+                    .addresses
+                    .get(&member.handle)
+                    .cloned()
+                    .unwrap_or_default(),
+                peers
+                    .received
+                    .get(&member.key)
+                    .and_then(|vv| vv.get(&own.handle))
+                    .copied()
+                    .unwrap_or_default(),
             ))
-        })
-        .collect();
-    let due: Vec<_> = others
-        .into_iter()
-        .filter(|(key, _)| due(home, *key))
-        .collect();
+        });
+    let due: Vec<_> = others.filter(|(key, _, _)| due(home, *key)).collect();
     futures_util::stream::iter(due)
-        .for_each_concurrent(PARALLEL_PEERS, |(key, addresses)| {
+        .for_each_concurrent(PARALLEL_PEERS, |(key, addresses, confirmed)| {
             let group_id = group_id.clone();
             async move {
-                let reached = sync_member(home, &group_id, key, addresses).await;
-                note_reach(home, key, reached);
+                // A member without hints can still have an incoming stream.
+                // A cache miss alone says nothing about its other Groups.
+                let has_route = !addresses.is_empty();
+                let reached = sync_member(home, &group_id, key, addresses, confirmed).await;
+                if reached || has_route {
+                    note_reach(home, key, reached);
+                }
             }
         })
         .await;

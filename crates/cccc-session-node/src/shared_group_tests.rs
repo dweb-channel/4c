@@ -81,12 +81,68 @@ async fn join_and_sync_over_loopback_quic() {
     net::round(&bob).await;
     assert_eq!(heard(&bob, &group.group_id), vec!["user:alice: hello"]);
 
+    // Bob can dial Alice, but Alice has no dial-back path. Only their
+    // existing authenticated connection can bring his new message home.
+    let state = alice
+        .root()
+        .join("state/shared_groups")
+        .join(&group.group_id);
+    cccc_core::fs::write_secret_json(
+        &state.join("peers.json"),
+        &serde_json::json!({"addresses":{"bob":[]}}),
+    )
+    .unwrap();
     say(&bob, &group.group_id, "hi");
     net::round(&alice).await;
     assert_eq!(
         heard(&alice, &group.group_id),
         vec!["user: hello", "user:bob: hi"]
     );
+    // Alice has just used the stream Bob initiated. A later direct dial
+    // under the same peer key must survive the old connection's late exit.
+    let (endpoint, peers, bob_key) = {
+        let running = super::running().lock().await;
+        let a = &running[alice.root()];
+        (
+            a.endpoint.clone(),
+            a.peers.clone(),
+            running[bob.root()].endpoint.id(),
+        )
+    };
+    let old = {
+        let mut links = peers.links.lock().await;
+        let old = links
+            .outbound
+            .remove(&bob_key)
+            .expect("verified reverse path")
+            .connection;
+        assert_eq!(links.incoming[&bob_key].stable_id(), old.stable_id());
+        old
+    };
+    let port = super::running().lock().await[bob.root()]
+        .endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(std::net::SocketAddr::is_ipv4)
+        .unwrap()
+        .port();
+    let direct = super::connection(
+        &endpoint,
+        &peers,
+        bob_key,
+        vec![([127, 0, 0, 1], port).into()],
+        Vec::new(),
+    )
+    .await
+    .expect("regular dial still preferred for older peers");
+    assert_ne!(old.stable_id(), direct.stable_id());
+    let mut links = peers.links.lock().await;
+    links.forget(&old);
+    assert_eq!(
+        links.outbound[&bob_key].connection.stable_id(),
+        direct.stable_id()
+    );
+    drop(links);
     net::shutdown(&alice).await;
     net::shutdown(&bob).await;
 }

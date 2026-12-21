@@ -67,7 +67,21 @@ pub fn render_batch_with_mail_context(
     events: &[Event],
 ) -> Option<String> {
     let context = inbox::delivery_context(home, group, actor_id, events).unwrap_or_default();
-    render_with_context(group, events, &context)
+    let mut text = render_with_context(group, events, &context)?;
+    if events.iter().any(|event| {
+        event.data.get("group_chat") != Some(&Value::Bool(true))
+            && event
+                .data
+                .get("to")
+                .and_then(Value::as_array)
+                .is_some_and(|to| !to.is_empty())
+            && super::messaging_inbox::current_shared_chat(group, event)
+            && !cccc_core::shared_group::store::revoked_in(group, event)
+            && inbox::is_for_actor(group, event, actor_id)
+    }) {
+        text.push_str("\n\n[cccc] For context, use cccc_message_history. For teammates' files, check cccc_bootstrap().workspace_updates for a read-only preview_path if available.");
+    }
+    Some(text)
 }
 
 pub(super) fn render_with_context(
@@ -338,6 +352,38 @@ fn compact(value: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shared_context_hint_is_once_per_delivered_batch_and_optional() {
+        use cccc_core::{GroupStore, shared_group::SharedGroupStore};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = cccc_core::HomeLayout::from_path(tmp.path().join("home")).unwrap();
+        let store = GroupStore::new(home.clone()).unwrap();
+        let id = store.create("team", "").unwrap().group_id;
+        SharedGroupStore::share(&home, &id, "Alice").unwrap();
+        let group = store.load(&id).unwrap();
+        let path = store.ledger_path(&id).unwrap();
+        let mut event = cccc_contracts::Event::new("chat.message", &id);
+        event.by = "user".into();
+        event.data = serde_json::json!({"to":["peer"],"text":"check files","message_mode":"send"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let render = |actor, batch: &[cccc_contracts::Event]| {
+            super::render_batch_with_mail_context(&home, &group, actor, batch).unwrap()
+        };
+        assert!(!render("peer", std::slice::from_ref(&event)).contains("workspace_updates"));
+        let signed = cccc_core::ledger::append_with_seal(&path, &event)
+            .unwrap()
+            .unwrap();
+        let batch = [signed.clone(), signed];
+        assert!(!render("other", &batch).contains("workspace_updates"));
+        let payload = render("peer", &batch);
+        assert_eq!(payload.matches("workspace_updates").count(), 1);
+        for name in ["cccc_message_history", "cccc_bootstrap", "preview_path"] {
+            assert!(payload.contains(name));
+        }
+    }
 
     #[test]
     fn connect_delivery_names_the_source_and_replies_with_the_local_event_id() {
