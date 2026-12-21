@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as api from "../services/api";
 import { useComposerStore, useGroupStore, useUIStore } from "../stores";
 import { useChatTab } from "./useChatTab";
+import { ChatMembers } from "../pages/chat/ChatMembers";
 import { ComposerRecipientsRow } from "../pages/chat/ComposerRecipientsRow";
 import type { Actor } from "../types";
 
@@ -41,6 +42,7 @@ function Harness({ members = actors }: { members?: Actor[] }) {
       busy=""
       actors={members}
       sharedPeople={chat.sharedPeople}
+      sharedAgents={chat.sharedAgents}
       toTokens={chat.toTokens}
       unavailableRecipients={chat.unavailableRecipients}
       onToggleRecipient={chat.toggleRecipient}
@@ -92,6 +94,82 @@ describe("composer recipient isolation through actual send callbacks", () => {
   };
   const chip = (id: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent === id);
+
+  it("shows only the active shared roster and addresses a member without clearing the draft", async () => {
+    const header = document.createElement("header");
+    const composer = document.createElement("textarea");
+    const roster = (
+      <ChatMembers
+        groupId="g-a"
+        actors={[]}
+        header={header}
+        compact={false}
+        canSelect
+        selected={[]}
+        composer={{ current: composer }}
+      />
+    );
+    const agent = { id: "alice-dev", handle: "alice", title: "Developer", enabled: true };
+    const shared_group = {
+      ...shared,
+      agents: [agent, { ...agent, id: "former-dev", handle: "former" }],
+    };
+    vi.spyOn(window, "matchMedia").mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList);
+    try {
+      await act(async () => {
+        useGroupStore.setState({ groupDoc: { group_id: "g-a" } });
+        root.render(roster);
+      });
+      expect(header.querySelector("button")).toBeNull();
+      await act(async () =>
+        useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group } }),
+      );
+      expect(header.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+      expect(host.textContent).not.toContain("former-dev");
+      const target = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("alice-dev"),
+      );
+      await act(async () => target!.click());
+      expect(useComposerStore.getState().toText).toBe("alice-dev");
+      expect(useComposerStore.getState().composerText).toBe("first message");
+      await act(async () =>
+        useGroupStore.setState({ groupDoc: { group_id: "g-b", shared_group } }),
+      );
+      expect(header.querySelector("button")).toBeNull();
+      expect(host.querySelector("aside")).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("addresses enabled agents of active shared members without adding local runtime controls", async () => {
+    const agent = { handle: "alice", id: "alice-dev", title: "Developer", enabled: true };
+    const agents = [
+      agent,
+      { ...agent, id: "former-dev", handle: "former" },
+      { ...agent, id: "alice-off", enabled: false },
+    ];
+    await act(async () => {
+      root.render(<Harness members={[]} />);
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, agents } },
+      });
+      useComposerStore.getState().setToText("user:alice");
+    });
+    expect(chip("former-dev")).toBeUndefined();
+    expect(chip("alice-off")).toBeUndefined();
+    await act(async () => chip("alice-dev")!.click());
+    expect(chat.toTokens).toEqual(["alice-dev"]);
+    vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.sendMessage).mock.calls[0][2]).toEqual(["alice-dev"]);
+    await act(async () => useComposerStore.getState().setDestGroupId("g-b"));
+    expect(chip("alice-dev")).toBeUndefined();
+  });
 
   it("leaves the default audience unchanged for a typed human mention", async () => {
     await act(async () => {

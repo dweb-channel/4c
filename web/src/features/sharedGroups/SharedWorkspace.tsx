@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, FolderGit2, GitBranch, LoaderCircle } from "lucide-react";
+import { ChevronDown, FolderSync, GitBranch, LoaderCircle } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { SelectMenu } from "../../components/ui/select-menu";
-import { fetchActors, updateActor } from "../../services/api/actors";
-import { attachScope, fetchGroup } from "../../services/api/groups";
 import "../../components/workspace/workspaceDiff.css";
 import { useGroupStore } from "../../stores/useGroupStore";
-import { isWebModelRuntime, type Actor, type GroupDoc } from "../../types";
 import { WorkspaceConfirm, WorkspacePath } from "./WorkspaceControls";
 import {
   sharedAction,
@@ -16,13 +12,9 @@ import {
   type WorkspaceState,
 } from "./sharedGroupApi";
 
-// Paths belong to the host, which may be running a different OS from the browser.
-function isLocalDirectory(path: string) {
-  return path.startsWith("/") || /^(?:\\\\\?\\)?[A-Za-z]:[\\/]/.test(path);
-}
+type Action = "review" | "publish";
 
-type Action = "bind" | "start" | "stop" | "watch" | "pause" | "fetch" | "review" | "publish";
-
+/** 服务端自动同步共享文件夹，这里展示状态并提供审阅和发布操作。 */
 export function SharedWorkspace({
   groupId,
   owner,
@@ -33,27 +25,23 @@ export function SharedWorkspace({
   groupId: string;
   owner: boolean;
   disabled: boolean;
-  onActiveChange: (active: boolean) => void;
+  /** true 已就绪；undefined 准备中或暂时出错；false 当前服务不支持共享文件夹。 */
+  onActiveChange: (active?: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
   const { t } = useTranslation("layout");
   const [state, setState] = useState<WorkspaceState>();
   const [pending, setPending] = useState<Action>();
   const [error, setError] = useState("");
-  const [savedPath, setSavedPath] = useState("");
+  const [statusError, setStatusError] = useState("");
   const [published, setPublished] = useState("");
   const [review, setReview] = useState<WorkspaceReview>();
-  const [actor, setActor] = useState("");
-  const [otherActors, setOtherActors] = useState<Actor[]>([]);
-  const actors = useGroupStore((s) => (s.selectedGroupId === groupId ? s.actors : null));
   const [expandedBranch, setExpandedBranch] = useState("");
-  const [otherScopes, setOtherScopes] = useState<GroupDoc["scopes"]>([]);
-  const localScopes = useGroupStore((s) =>
-    s.groupDoc?.group_id === groupId ? s.groupDoc.scopes : undefined,
-  );
+  const actors = useGroupStore((s) => (s.selectedGroupId === groupId ? s.actors : null));
   const version = useRef(0);
   const [retry, setRetry] = useState(0);
 
+  // 持续读取状态：尚未就绪或暂时出错时，下一轮会自动恢复。
   useEffect(() => {
     if (pending) return;
     let stopped = false;
@@ -63,24 +51,29 @@ export function SharedWorkspace({
       const result = await sharedAction<WorkspaceState>("workspace_status", { group_id: groupId });
       if (stopped || request !== version.current) return;
       if (!result.ok) {
+        // 旧服务没有共享文件夹，不再轮询。
         if (
           result.error.code === "unknown_op" ||
           result.error.message === "Unknown shared Group action"
         )
-          return;
-        setError(result.error.message);
+          return onActiveChange(false);
+        onActiveChange(undefined);
+        setStatusError(result.error.message);
+      } else if (typeof result.result.available !== "boolean") {
+        onActiveChange(false);
         return;
+      } else {
+        const next = result.result;
+        setStatusError("");
+        setState(next);
+        if (!next.active) {
+          setReview(undefined);
+          setPublished("");
+        }
+        if (!next.available) return onActiveChange(false);
+        onActiveChange(next.active || undefined);
       }
-      const next = result.result;
-      if (typeof next.available !== "boolean") return;
-      setState(next);
-      if (!next.active) {
-        setReview(undefined);
-        setPublished("");
-        setSavedPath("");
-      }
-      onActiveChange(next.active);
-      if (next.active) timer = window.setTimeout(refresh, 5000);
+      timer = window.setTimeout(refresh, 5000);
     }
     void refresh();
     return () => {
@@ -89,73 +82,14 @@ export function SharedWorkspace({
     };
   }, [groupId, pending, retry, onActiveChange]);
 
-  useEffect(() => {
-    if (!state?.active || actors) return;
-    const controller = new AbortController();
-    void fetchActors(groupId, false, { signal: controller.signal }).then(async (res) => {
-      if (controller.signal.aborted || !res.ok) return;
-      if (res.result.actors.some((a) => a.default_scope_key)) {
-        const group = await fetchGroup(groupId, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (group.ok && group.result.group?.group_id === groupId)
-          setOtherScopes(group.result.group.scopes);
-      }
-      setOtherActors(res.result.actors);
-    });
-    return () => controller.abort();
-  }, [actors, groupId, state?.active]);
-
-  async function bindDirectory(agent: Actor, path: string) {
-    if (
-      agent.external_session_id ||
-      !isLocalDirectory(path) ||
-      !state?.watching?.includes(agent.id) ||
-      state.paths?.[agent.id] !== path
-    )
-      return;
-    const attached = await attachScope(groupId, path, { activate: false });
-    if (!attached.ok) return setError(attached.error.message);
-    const { scope, scope_key: key, group_id } = attached.result;
-    if (group_id !== groupId || !key || scope?.scope_key !== key || scope.url !== path) {
-      return setError(t("workspace.scopeMismatch"));
-    }
-    const updated = await updateActor(groupId, agent.id, undefined, undefined, undefined, {
-      defaultScopeKey: key,
-    });
-    if (!updated.ok) return setError(updated.error.message);
-    const result = updated.result.actor;
-    if (result && (result.id !== agent.id || result.default_scope_key !== key))
-      return setError(t("workspace.bindFailed"));
-    const addScope = (scopes: GroupDoc["scopes"] = []) => [
-      ...scopes.filter((s) => s.scope_key !== key),
-      scope,
-    ];
-    const update = (list: Actor[]) =>
-      list.map((a) => (a.id === agent.id ? { ...a, default_scope_key: key } : a));
-    const current = useGroupStore.getState();
-    if (current.groupDoc?.group_id === groupId)
-      current.setGroupDoc({ ...current.groupDoc, scopes: addScope(current.groupDoc.scopes) });
-    if (current.selectedGroupId === groupId) current.setActors(update(current.actors));
-    else {
-      setOtherScopes(addScope);
-      setOtherActors(update);
-    }
-  }
-
-  async function run(action: Action, args: Record<string, string> = {}) {
+  async function run(action: Action, args: Record<string, string>) {
     version.current++;
     setError("");
     setPublished("");
-    setSavedPath("");
-    if (action === "pause" || action === "watch") setActor(args.actor);
     if (action === "review") setReview(undefined);
     setPending(action);
     onBusyChange(true);
     try {
-      if (action === "bind") {
-        if (selectedActor && draftPath) await bindDirectory(selectedActor, draftPath);
-        return;
-      }
       const result = await sharedAction<WorkspaceState>("workspace_" + action, {
         group_id: groupId,
         ...args,
@@ -168,9 +102,9 @@ export function SharedWorkspace({
       const next = result.result;
       if (typeof next.active === "boolean") {
         setState(next);
-        onActiveChange(next.active);
+        onActiveChange(next.active || undefined);
       }
-      if (next.error && !(action === "fetch" && next.path)) {
+      if (next.error) {
         setError(next.error);
         if (action === "publish") setReview(undefined);
         return;
@@ -180,12 +114,9 @@ export function SharedWorkspace({
         if (snapshot?.branch === args.branch && snapshot.at && snapshot.expected)
           setReview(snapshot);
         else setError(t("workspace.reviewFailed"));
-      } else if (action === "fetch") {
-        if (next.path) setSavedPath(next.path);
-        else setError(t("workspace.fetchFailed"));
       } else {
         setReview(undefined);
-        if (action === "publish" && next.main) setPublished(next.main);
+        if (next.main) setPublished(next.main);
       }
     } finally {
       setPending(undefined);
@@ -196,16 +127,16 @@ export function SharedWorkspace({
   const canManage = owner && state?.owner;
   const busy = disabled || !!pending;
   const active = !!state?.active;
-  const watching = state?.watching ?? [];
-  const options = (actors ?? otherActors)
-    .filter((a) => !a.internal_kind)
-    .map((a) => ({ value: a.id, label: a.title || a.id }));
-  for (const id of watching)
-    if (!options.some((o) => o.value === id)) options.push({ value: id, label: id });
-  const selected =
-    options.find((o) => o.value === actor)?.value ?? watching[0] ?? options[0]?.value;
-  const selectedActor = (actors ?? otherActors).find((a) => a.id === selected && !a.internal_kind);
-  const syncing = watching.includes(selected);
+  const failure = error || statusError || state?.error;
+  const problem = failure ? workspaceProblem(failure) : undefined;
+  const location = state?.source || state?.path;
+  // 本机 Agent 的草稿目录由服务端自动准备，这里只读展示。
+  const drafts = (state?.watching ?? []).flatMap((id) => {
+    const path = state?.paths?.[id];
+    if (!path) return [];
+    const actor = actors?.find((a) => a.id === id);
+    return [{ id, path, name: actor?.title || id }];
+  });
   const branches = [
     ...new Set([
       "main",
@@ -213,52 +144,38 @@ export function SharedWorkspace({
       ...Object.keys(state?.updates ?? {}),
     ]),
   ];
-  const failure = error || state?.error;
-  const problem = failure ? workspaceProblem(failure) : undefined;
-  const location = state?.source || state?.path;
-  const draftPath = syncing && state?.paths?.[selected];
-  const bound =
-    !!selectedActor?.default_scope_key &&
-    (localScopes ?? otherScopes)?.some(
-      (scope) => scope.scope_key === selectedActor.default_scope_key && scope.url === draftPath,
-    );
   const stale =
     review &&
     ((state?.main && review.expected !== state.main) ||
       (state?.branches && review.at !== state.branches[review.branch]));
-  if (!failure && !active && !(canManage && state?.available)) return null;
+  if (!failure && !state?.available) return null;
+  const preparing = !active && !failure;
 
   return (
     <section
       aria-labelledby="shared-workspace"
-      className="min-w-0 space-y-2 border-t border-[var(--glass-border-subtle)] pt-3 text-sm"
+      className="min-w-0 space-y-2 border-t border-[var(--glass-border-subtle)] pt-4 text-sm"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id="shared-workspace" className="mr-auto flex items-center gap-2 font-semibold">
-          <FolderGit2 aria-hidden="true" size={16} />
-          {t(active ? "workspace.title" : "workspace.project")}
-        </h3>
-        {canManage && (active || state.available) && (
-          <WorkspaceConfirm
-            key={active ? "stop" : state.source || "start"}
-            action={active ? "stop" : "start"}
-            disabled={busy}
-            onConfirm={() => void run(active ? "stop" : "start")}
-          />
-        )}
-      </div>
-      {location && location !== draftPath && location !== savedPath && (
-        <WorkspacePath key={location} path={location} />
-      )}
-      {pending && (
+      <h3 id="shared-workspace" className="flex items-center gap-2 font-semibold">
+        <FolderSync aria-hidden="true" size={16} />
+        {t("workspace.title")}
+      </h3>
+      {(preparing || pending) && (
         <p
           role="status"
           className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"
         >
           <LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />
-          {t(`workspace.busy.${pending}`)}
+          {t(pending ? `workspace.busy.${pending}` : "workspace.preparing")}
         </p>
       )}
+      {active && location && !drafts.some((draft) => draft.path === location) && (
+        <WorkspacePath key={location} path={location} />
+      )}
+      {active &&
+        drafts.map((draft) => (
+          <WorkspacePath key={draft.id} path={draft.path} label={draft.name} />
+        ))}
       {failure && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="min-w-0 flex-1 break-words text-xs text-[var(--destructive)]">
@@ -273,13 +190,8 @@ export function SharedWorkspace({
               setRetry((n) => n + 1);
             }}
           >
-            {t("workspace.refresh")}
+            {t("workspace.retry")}
           </Button>
-        </div>
-      )}
-      {savedPath && (
-        <div role="status">
-          <WorkspacePath key={savedPath} path={savedPath} label={t("workspace.saved")} />
         </div>
       )}
       {active && !failure && published && published === state?.main && (
@@ -287,56 +199,8 @@ export function SharedWorkspace({
           {t("workspace.published")}
         </p>
       )}
-      {active && state?.available && (
+      {active && (
         <>
-          {options.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <SelectMenu
-                ariaLabel={t("workspace.agent")}
-                className="min-w-24 flex-1"
-                value={selected}
-                options={options}
-                disabled={busy}
-                onChange={setActor}
-              />
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || (!syncing && !!failure)}
-                onClick={() => void run(syncing ? "pause" : "watch", { actor: selected })}
-              >
-                {t(syncing ? "workspace.pause" : "workspace.watch")}
-              </Button>
-            </div>
-          )}
-          {draftPath && (
-            <div className="flex flex-wrap items-center gap-x-2">
-              <div className="min-w-0 flex-1 basis-48">
-                <WorkspacePath key={draftPath} path={draftPath} label={t("workspace.syncPath")} />
-              </div>
-              {bound || selectedActor?.external_session_id ? (
-                <span role="status" className="text-xs text-[var(--color-text-muted)]">
-                  {t(bound ? "workspace.bound" : "workspace.external")}
-                </span>
-              ) : (
-                selectedActor &&
-                isLocalDirectory(draftPath) && (
-                  <WorkspaceConfirm
-                    action="bind"
-                    key={selected + draftPath}
-                    disabled={busy}
-                    message={t(
-                      isWebModelRuntime(selectedActor.runtime)
-                        ? "workspace.bindWebConfirm"
-                        : "workspace.bindConfirm",
-                      { name: selectedActor.title || selected },
-                    )}
-                    onConfirm={() => void run("bind")}
-                  />
-                )
-              )}
-            </div>
-          )}
           <ul className="space-y-1">
             {branches.map((branch) => {
               const update = state.updates?.[branch];
@@ -383,14 +247,6 @@ export function SharedWorkspace({
                       />
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => void run("fetch", { branch })}
-                  >
-                    {t("workspace.fetch")}
-                  </Button>
                   {canManage && branch !== "main" && (
                     <Button
                       size="sm"
@@ -461,7 +317,6 @@ export function SharedWorkspace({
                 </p>
               )}
               <WorkspaceConfirm
-                action="publish"
                 key={review.branch + review.at + review.expected}
                 disabled={busy || !!failure || !!stale || !review.files.length}
                 onClose={() => setReview(undefined)}

@@ -52,6 +52,16 @@ export function useCodexVoiceShell(
     // The first send can start the shared Analyst; read it so its status shows.
     onRegistered: () => void controller.refresh(false),
   });
+  // Chet 默认开启：本页一拿到「从未启动」的状态就启动一次（失败不重试）；用户手动停止的不碰。
+  // 管理员页面在后台也读状态，所以不用先打开 Chet；其他页面在打开 Chet 时才读到。
+  const autoStartedRef = useRef(false);
+  const { lifecycle: chetLifecycle, lifecycleAction: chetAction, startChet } = chet;
+  useEffect(() => {
+    if (!enabled || autoStartedRef.current) return;
+    if (chetLifecycle !== "not_started" || chetAction !== null) return;
+    autoStartedRef.current = true;
+    void startChet();
+  }, [chetAction, chetLifecycle, enabled, startChet]);
   // When Chet is started or stopped in the background (e.g., unattended mode), notice on each
   // confirmed `/api/v1/chet/status` tick without adding a new poll timer. Transient refresh
   // failures leave `controller.analyst?.generation` mismatched so the next status tick retries.

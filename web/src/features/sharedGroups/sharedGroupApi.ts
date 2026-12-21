@@ -1,3 +1,4 @@
+import type { SharedGroupAgent } from "../../types";
 import { apiJson } from "../../services/api/base";
 
 /** One person in a shared Group (CCCC_SHARED_GROUP_V1 §4), as this replica sees them. */
@@ -20,6 +21,7 @@ export type SharedGroupSummary = {
   dissolved?: boolean;
   epoch?: number;
   members?: SharedMember[];
+  agents?: SharedGroupAgent[];
 };
 
 export type SharedJoining = { group_id: string; error: string | null; refused: boolean };
@@ -42,6 +44,14 @@ export type SharedKey = {
 };
 
 const PATH = "/api/v1/shared-groups";
+
+export function isInvitation(text: string) {
+  return text.trim().startsWith("cccc-group:");
+}
+
+export function hasSharedFolder(text: string) {
+  return /^cccc-group:[^#\s]+#workspace=[^#\s]+:\d+$/.test(text.trim());
+}
 
 export function readSharedStatus(groupId?: string) {
   return apiJson<SharedStatus>(groupId ? `${PATH}?group_id=${encodeURIComponent(groupId)}` : PATH);

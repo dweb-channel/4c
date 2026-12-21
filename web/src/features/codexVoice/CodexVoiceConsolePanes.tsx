@@ -5,7 +5,13 @@ import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
 import { ChetLifecycleKey, ChetLifecycleNote, ChetStopWorkButton } from "../chet/ChetLifecycleKey";
-import { chetLifecycleNoteKey, type ChetLifecycle } from "../chet/chetLifecycle";
+import { ChetConfirmationTerminal } from "../chet/ChetConfirmationTerminal";
+import {
+  chetConfirmationGeneration,
+  chetLifecycleNoteKey,
+  chetPause,
+  type ChetLifecycle,
+} from "../chet/chetLifecycle";
 import { chetWarningNeedsUser } from "../chet/chetWarnings";
 import { isAutoRecoveringAnalystDisconnect } from "./codexVoiceAttention";
 import type { ChetConversation } from "../chet/useChetConversation";
@@ -40,15 +46,13 @@ export function ChetActivityToggle({
   const { t } = useTranslation("modals");
   const runtime = controller.analyst?.runtime;
   const runtimeLabel = runtime ? structuredVoiceRuntimeLabel(runtime, "chet") : "";
-  const note = chetLifecycleNoteKey(lifecycle);
+  const showSummary = !expanded && !chetPause(lifecycle);
   const phase = controller.analyst?.phase;
   const shortPhase =
     phase === "waiting" || phase === "ready" ? t("codexVoiceReadinessOk") : analystPhase;
-  const summary = note
-    ? t(note)
-    : notReady
-      ? t("codexVoiceAnalystNotReady")
-      : [runtimeLabel, shortPhase].filter(Boolean).join(" · ");
+  const summary = notReady
+    ? t("codexVoiceAnalystNotReady")
+    : [runtimeLabel, shortPhase].filter(Boolean).join(" · ");
   const label = t(expanded ? "codexVoiceHideAnalyst" : "codexVoiceShowAnalyst");
   const attention = attentionCount
     ? t("codexVoiceAnalystNeedsInput", { count: attentionCount })
@@ -66,7 +70,7 @@ export function ChetActivityToggle({
         size="sm"
         data-lcd-key
         className="relative shrink-0 @max-[240px]/chetTitle:!px-1.5"
-        title={expanded ? label : [label, attention, summary].filter(Boolean).join(" · ")}
+        title={showSummary ? [label, attention, summary].filter(Boolean).join(" · ") : label}
         aria-label={label}
         aria-expanded={expanded}
         aria-controls="codex-voice-analyst-pane"
@@ -82,31 +86,22 @@ export function ChetActivityToggle({
           />
         ) : null}
       </Button>
-      {!expanded &&
-        (note ? (
-          <ChetLifecycleNote
-            lifecycle={lifecycle}
-            className="min-w-0 truncate @max-[180px]/chetTitle:sr-only"
-            title={summary}
-          >
-            {summary}
-          </ChetLifecycleNote>
-        ) : (
-          <span
-            className="min-w-0 truncate text-[var(--color-text-muted)] @max-[180px]/chetTitle:sr-only"
-            title={summary}
-          >
-            {attention && (
-              <span
-                data-pending-state
-                className="mr-2 font-semibold text-[var(--color-accent-primary)]"
-              >
-                {attention}
-              </span>
-            )}
-            {summary}
-          </span>
-        ))}
+      {showSummary && (
+        <span
+          className="min-w-0 truncate text-[var(--color-text-muted)] @max-[180px]/chetTitle:sr-only"
+          title={summary}
+        >
+          {attention && (
+            <span
+              data-pending-state
+              className="mr-2 font-semibold text-[var(--color-accent-primary)]"
+            >
+              {attention}
+            </span>
+          )}
+          {summary}
+        </span>
+      )}
     </div>
   );
 }
@@ -137,13 +132,15 @@ export function CodexVoiceAnalystPane({
   const { t } = useTranslation("modals");
   const analyst = controller.analyst;
   const lifecycle = chet?.lifecycle ?? "running";
+  const confirmation = chetConfirmationGeneration(chet?.status);
+  const problem = chet?.status?.start_problem;
   // A Chet that is not running fills the pane, as a member's does, with its one Launch key; a
   // stopped Chet's line goes there rather than in the header. The status and the session read
   // the same host state at different times: while they disagree, the session shown keeps the
   // pane until a later read drops it.
   const idle =
     chet && !analyst && (lifecycle === "not_started" || lifecycle === "stopped") ? chet : null;
-  const noteKey = idle ? "" : chetLifecycleNoteKey(lifecycle);
+  const noteKey = idle || confirmation ? "" : chetLifecycleNoteKey(lifecycle);
   const runtime = analyst?.runtime;
   const runtimeLabel = runtime ? structuredVoiceRuntimeLabel(runtime, "chet") : "";
   // Settings changed after this session started: it takes no new input until a restart, but
@@ -177,7 +174,7 @@ export function CodexVoiceAnalystPane({
             <ChetLifecycleNote lifecycle={lifecycle} className="mt-1 block">
               {t(noteKey)}
             </ChetLifecycleNote>
-          ) : notReady ? (
+          ) : confirmation ? null : notReady ? (
             <p
               className="mt-1 text-xs text-amber-700 dark:text-amber-300"
               data-status-tone="warning"
@@ -189,7 +186,9 @@ export function CodexVoiceAnalystPane({
           ) : null}
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
-          {controller.analystWorking ? (
+          {confirmation && idle ? (
+            <ChetLifecycleKey chet={idle} variant="outline" />
+          ) : controller.analystWorking ? (
             <ChetStopWorkButton controller={controller} className="max-sm:min-h-11" />
           ) : null}
         </div>
@@ -212,7 +211,16 @@ export function CodexVoiceAnalystPane({
       ) : null}
 
       <div className="min-h-0 flex-1">
-        {idle ? (
+        {confirmation ? (
+          <ChetConfirmationTerminal
+            key={confirmation}
+            generation={confirmation}
+            isVisible={visible}
+            workspace={
+              problem?.code === "claude_workspace_untrusted" ? problem.workspace : undefined
+            }
+          />
+        ) : idle ? (
           <PaneEmptyState
             icon={<TerminalIcon size={22} />}
             title={t(

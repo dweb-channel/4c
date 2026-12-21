@@ -41,6 +41,7 @@ import { useNotificationPromptOffer } from "../../features/pushNotifications/use
 import { classNames } from "../../utils/classNames";
 import { buttonVariants } from "../../components/ui/button-variants";
 import { framedTouchTextKey } from "../../components/ui/toolbarKey";
+import { ChatMembers } from "./ChatMembers";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerFailedSends } from "./ComposerFailedSends";
 import { ChatFilterTabs } from "./ChatFilterTabs";
@@ -396,6 +397,7 @@ export function ChatTab({
     setQuotedVoiceDocumentRef,
     clearQuotedVoiceDocumentRef,
     sharedPeople,
+    sharedAgents,
     toTokens,
     unavailableRecipients,
     toggleRecipient,
@@ -477,10 +479,17 @@ export function ChatTab({
   // attachment, reply or quote opens it to show what arrived; a waiting draft marks the key.
   const [composerOpenGroup, setComposerOpenGroup] = useState<string | null>(null);
   const [composerHold, setComposerHold] = useState<{ groupId: string; held: boolean } | null>(null);
-  const terminalComposerOpen = Boolean(selectedGroupId) && composerOpenGroup === selectedGroupId;
+  // 切换视图或群组时收起终端内手动展开的输入框，避免切到终端时底部聊天框残留显示。
+  useEffect(() => {
+    setComposerOpenGroup(null);
+  }, [displayedView, selectedGroupId]);
+  const terminalComposerOpen =
+    displayedView === "terminals" &&
+    Boolean(selectedGroupId) &&
+    composerOpenGroup === selectedGroupId;
   const composerHeld =
     (composerHold?.groupId === selectedGroupId && composerHold.held) ||
-    Boolean(busy) ||
+    busy === "send" ||
     Boolean(sendInFlight) ||
     Boolean(uploadInFlight);
   const groupTerminalAvailable = useGroupTerminalAvailable() && !readOnly && !!selectedGroupId;
@@ -515,8 +524,17 @@ export function ChatTab({
       voice: arrivalKey(quotedVoiceDocumentRef),
     };
     arrivalsRef.current = now;
-    // Showing a Group loads its saved draft: only what arrives once it has settled opens it.
-    if (!before.settled || !now.settled || before.group !== now.group) return;
+    // Showing a Group loads its saved draft: only what arrives once it has settled opens it,
+    // and only while the terminals view is on screen (attachments/replies made in messages view
+    // must not pre-open the composer for a later switch to terminals).
+    if (
+      displayedView !== "terminals" ||
+      !before.settled ||
+      !now.settled ||
+      before.group !== now.group
+    ) {
+      return;
+    }
     const arrived =
       now.files > before.files ||
       (now.reply && now.reply !== before.reply) ||
@@ -524,6 +542,7 @@ export function ChatTab({
       (now.voice && now.voice !== before.voice);
     if (arrived && selectedGroupId) setComposerOpenGroup(selectedGroupId);
   }, [
+    displayedView,
     composerFiles.length,
     replyTarget,
     quotedPresentationRef,
@@ -2223,6 +2242,7 @@ export function ChatTab({
                         onQuoteVoiceDocumentRef={handleQuoteVoiceDocumentReference}
                         onClearQuotedVoiceDocumentRef={clearQuotedVoiceDocumentRef}
                         sharedPeople={sharedPeople}
+                        sharedAgents={sharedAgents}
                         toTokens={toTokens}
                         unavailableRecipients={unavailableRecipients}
                         onToggleRecipient={toggleRecipient}
@@ -2267,6 +2287,31 @@ export function ChatTab({
               )}
             </section>
           ) : null}
+
+          {selectedGroupId &&
+            sidePanelControlsHost &&
+            !historyOnly &&
+            displayedView === "messages" &&
+            !chatCovered && (
+              <ChatMembers
+                key={selectedGroupId}
+                groupId={selectedGroupId}
+                actors={actors}
+                header={sidePanelControlsHost}
+                compact={isSmallScreen || showSplitSurface}
+                canSelect={
+                  !readOnly &&
+                  !sendInFlight &&
+                  busy !== "send" &&
+                  composerGroupSettled &&
+                  !replyTarget &&
+                  (!destGroupId || destGroupId === selectedGroupId) &&
+                  !unavailableRecipients.length
+                }
+                selected={toTokens}
+                composer={composerRef}
+              />
+            )}
 
           {showSplitSurface && columnSurface ? (
             <ResizableSidePanel

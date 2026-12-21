@@ -95,16 +95,8 @@ afterEach(async () => {
 });
 
 it("offers a single-use one-day invitation and explains shared history", async () => {
-  await render();
-  await openConnections();
-  mocks.request.mockImplementation(async (path: string) => ({
-    ok: true,
-    result: path.includes("?")
-      ? { groups: [{ group_id: "a", shared: true, owner: true }] }
-      : { keys: [] },
-  }));
-  await act(async () => button("shared.tab").click());
-  expect(document.body.textContent).toContain("shared.inviteHint");
+  await openShared();
+  expect(document.body.textContent).toContain("workspace.inviteHint");
   await act(async () => button("shared.createKey").click());
   const sent = mocks.request.mock.calls.flatMap(([, options]) =>
     options?.body ? [JSON.parse(options.body)] : [],
@@ -186,10 +178,14 @@ const ownerStatus = {
 async function openShared(owner = true, keys: SharedKey[] = []) {
   await render();
   await openConnections();
-  mocks.request.mockImplementation(async (path: string) => ({
-    ok: true,
-    result: path.includes("?") ? { groups: [{ ...ownerStatus, owner }] } : { keys: [...keys] },
-  }));
+  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.includes("?")) return { ok: true, result: { groups: [{ ...ownerStatus, owner }] } };
+    if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
+    const { action } = JSON.parse(String(init?.body));
+    if (action === "workspace_status" || action === "workspace_start")
+      return { ok: true, result: { active: true, available: true, owner } };
+    return { ok: true, result: { keys: [...keys] } };
+  });
   await act(async () => button("shared.tab").click());
   mocks.request.mockClear();
 }
@@ -206,6 +202,7 @@ function invitation(copy_status?: SharedKey["copy_status"]): SharedKey {
   };
 }
 
+const folderKey = (id: string) => `cccc-group:${id}#workspace=192.168.1.5:3111`;
 const displayedKey = () => document.querySelector<HTMLTextAreaElement>("textarea[readonly]");
 const keyActions = () =>
   mocks.request.mock.calls.flatMap(([, options]) =>
@@ -218,14 +215,14 @@ it("copies a ready invitation without rotating it or displaying its secret", asy
   expect(copyTextToClipboard).not.toHaveBeenCalled();
   mocks.request.mockResolvedValueOnce({
     ok: true,
-    result: { key: "fixture-secret", key_id: key.key_id },
+    result: { key: folderKey("fixture-secret"), key_id: key.key_id },
   });
   await act(async () => button("shared.copy").click());
   expect(keyActions()).toEqual([{ action: "copy_key", group_id: "a", key_id: key.key_id }]);
   expect(window.confirm).not.toHaveBeenCalled();
-  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-secret", null);
+  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith(folderKey("fixture-secret"), null);
   expect(displayedKey()).toBeNull();
-  expect(document.body.innerHTML).not.toContain("fixture-secret");
+  expect(document.body.innerHTML).not.toContain(folderKey("fixture-secret"));
   expect(document.body.textContent).toContain("shared.copied");
 });
 
@@ -251,7 +248,10 @@ it("resets a legacy invitation without copying until the owner chooses Copy", as
 
   const replacement = invitation("ready");
   keys[0] = replacement;
-  const response = { ok: true, result: { key_id: replacement.key_id, key: "fixture-new" } };
+  const response = {
+    ok: true,
+    result: { key_id: replacement.key_id, key: folderKey("fixture-new") },
+  };
   mocks.request.mockResolvedValueOnce(response);
   await act(async () => button("shared.reset").click());
   expect(keyActions()).toEqual([
@@ -260,7 +260,7 @@ it("resets a legacy invitation without copying until the owner chooses Copy", as
   ]);
   expect(button("shared.reset")).toBeUndefined();
   expect(copyTextToClipboard).not.toHaveBeenCalled();
-  expect(document.body.innerHTML).not.toContain("fixture-new");
+  expect(document.body.innerHTML).not.toContain(folderKey("fixture-new"));
   expect(document.body.textContent).toContain("shared.resetDone");
   expect(document.body.textContent).not.toContain("shared.copied");
   expect(button("shared.copy").disabled).toBe(false);
@@ -271,7 +271,7 @@ it("resets a legacy invitation without copying until the owner chooses Copy", as
     group_id: "a",
     key_id: replacement.key_id,
   });
-  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith("fixture-new", null);
+  expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith(folderKey("fixture-new"), null);
   expect(document.body.textContent).toContain("shared.copied");
 });
 
@@ -280,17 +280,17 @@ it("retries a failed clipboard write without retrieving or resetting the key aga
   await openShared(true, [key]);
   mocks.request.mockResolvedValueOnce({
     ok: true,
-    result: { key_id: key.key_id, key: "manual-key" },
+    result: { key_id: key.key_id, key: folderKey("manual-key") },
   });
   vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
   await act(async () => button("shared.copy").click());
   const field = displayedKey();
-  expect(field?.value).toBe("manual-key");
+  expect(field?.value).toBe(folderKey("manual-key"));
   expect(document.body.textContent).toContain("shared.copyManual");
   mocks.request.mockClear();
   await act(async () => button("shared.copyKey").click());
   expect(mocks.request).not.toHaveBeenCalled();
-  expect(copyTextToClipboard).toHaveBeenLastCalledWith("manual-key", field);
+  expect(copyTextToClipboard).toHaveBeenLastCalledWith(folderKey("manual-key"), field);
   await act(async () => button("shared.revoke").click());
   expect(displayedKey()).toBeNull();
 });
@@ -323,11 +323,11 @@ it("discards manual copy text when the invitation runs out", async () => {
     await openShared(true, keys);
     mocks.request.mockResolvedValueOnce({
       ok: true,
-      result: { key_id: keys[0].key_id, key: "temporary-key" },
+      result: { key_id: keys[0].key_id, key: folderKey("temporary-key") },
     });
     vi.mocked(copyTextToClipboard).mockResolvedValueOnce(false);
     await act(async () => button("shared.copy").click());
-    expect(displayedKey()?.value).toBe("temporary-key");
+    expect(displayedKey()?.value).toBe(folderKey("temporary-key"));
     keys[0] = { ...keys[0], copy_status: "exhausted", uses: 5 };
     await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(displayedKey()).toBeNull();
@@ -358,12 +358,12 @@ it("never copies a response that arrives after the panel has closed", async () =
 it("does not echo a failed copy, issue a new invitation, or accept a mismatched key", async () => {
   await openShared(true, [invitation("ready")]);
   for (const response of [
-    { ok: false, error: { code: "permission_denied", message: "fixture-secret" } },
-    { ok: true, result: { key_id: "different", key: "fixture-secret" } },
+    { ok: false, error: { code: "permission_denied", message: folderKey("fixture-secret") } },
+    { ok: true, result: { key_id: "different", key: folderKey("fixture-secret") } },
   ]) {
     mocks.request.mockResolvedValueOnce(response);
     await act(async () => button("shared.copy").click());
-    expect(document.body.textContent).not.toContain("fixture-secret");
+    expect(document.body.textContent).not.toContain(folderKey("fixture-secret"));
     expect(document.body.textContent).toContain("shared.copyFailed");
     expect(document.body.textContent).not.toContain("shared.copied");
     expect(copyTextToClipboard).not.toHaveBeenCalled();
@@ -398,10 +398,10 @@ it("confirms stopping in Chinese, keeps the local Group and never restores stale
   });
   try {
     await openShared();
-    mocks.request.mockResolvedValueOnce({ ok: true, result: { key: "old-invite" } });
+    mocks.request.mockResolvedValueOnce({ ok: true, result: { key: folderKey("old-invite") } });
     await act(async () => button("shared.createKey").click());
     expect(document.querySelector<HTMLTextAreaElement>("textarea[readonly]")?.value).toBe(
-      "old-invite",
+      folderKey("old-invite"),
     );
     mocks.request.mockClear();
     await act(async () => button("停止共享").click());
@@ -423,6 +423,8 @@ it("confirms stopping in Chinese, keeps the local Group and never restores stale
     expect(document.body.textContent).not.toContain("user:bob");
     expect(document.querySelector<HTMLTextAreaElement>("textarea[readonly]")).toBeNull();
     await act(async () => button("shared.share").click());
+    // 共享后由服务端自动开启文件夹，页面不再单独发 workspace_start。
+    expect(keyActions().some((req) => req.action === "workspace_start")).toBe(false);
     expect(button("shared.createKey")).toBeDefined();
     expect(document.querySelector<HTMLTextAreaElement>("textarea[readonly]")).toBeNull();
     expect(document.body.textContent).not.toContain("shared.copied");
@@ -673,6 +675,8 @@ async function openWorkspace(owner: boolean) {
     main: snapshot.expected,
     branches: { [branch]: snapshot.at },
     updates: { [branch]: { revision: snapshot.at, files: ["src/mobile.ts"], file_count: 2 } },
+    path: owner ? undefined : "/work/project",
+    update_available: !owner,
     watching: [],
   };
   mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
@@ -682,8 +686,6 @@ async function openWorkspace(owner: boolean) {
     const { action } = JSON.parse(String(init?.body));
     if (action === "keys") return { ok: true, result: { keys: [] } };
     if (action === "workspace_review") return { ok: true, result: { ...state, review: snapshot } };
-    if (action === "workspace_fetch")
-      return { ok: true, result: { ...state, path: "/tmp/downloaded" } };
     return { ok: true, result: state };
   });
   await act(async () => button("shared.tab").click());
@@ -692,6 +694,7 @@ async function openWorkspace(owner: boolean) {
 
 it("publishes only the two reviewed revisions after owner confirmation", async () => {
   const { branch, at, expected, diff } = await openWorkspace(true);
+  expect(button("workspace.fetch")).toBeUndefined();
   expect(button("workspace.publish")).toBeUndefined();
   await act(async () => button("workspace.review").click());
   expect(document.body.textContent).toContain(diff);
@@ -715,137 +718,101 @@ it("publishes only the two reviewed revisions after owner confirmation", async (
   expect(button("workspace.publish")).toBeUndefined();
 });
 
-it("lets members fetch separate copies without project owner controls", async () => {
+it("shows members the synced folder and changed files without creating another copy", async () => {
   await openWorkspace(false);
+  expect(document.body.textContent).toContain("/work/project");
+  expect(document.body.textContent).toContain("workspace.newVersion");
+  expect(button("workspace.fetch")).toBeUndefined();
   expect(button("workspace.review")).toBeUndefined();
   expect(button("workspace.stop")).toBeUndefined();
   await act(async () => button("workspace.files").click());
   expect(document.body.textContent).toContain("src/mobile.ts");
   expect(document.body.textContent).toContain("workspace.omitted");
-  await act(async () => button("workspace.fetch").click());
-  expect(keyActions()).toContainEqual({ action: "workspace_fetch", group_id: "a", branch: "main" });
-  expect(document.body.textContent).toContain("workspace.saved");
+  expect(keyActions().some((req) => req.action === "workspace_fetch")).toBe(false);
 });
 
-it("requires consent before sharing a Git project and can stop just the project", async () => {
-  await render();
-  await openConnections();
-  let active = false;
+function mockWorkspace(owner: boolean, workspace: (action: string) => unknown) {
   mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path.includes("?group_id=")) return { ok: true, result: { groups: [ownerStatus] } };
+    if (path.includes("?group_id="))
+      return { ok: true, result: { groups: [{ ...ownerStatus, owner }] } };
     if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
     const { action } = JSON.parse(String(init?.body));
     if (action === "keys") return { ok: true, result: { keys: [] } };
-    if (action === "workspace_start") active = true;
-    if (action === "workspace_stop") active = false;
-    return { ok: true, result: { active, owner: true, available: true, source: "/work/project" } };
+    return workspace(action);
   });
+}
+const manualActions = ["workspace_start", "workspace_watch", "workspace_pause", "workspace_stop"];
+
+it("prepares the folder without a switch and holds invitations until it is ready", async () => {
+  await render();
+  await openConnections();
+  mockWorkspace(true, () => ({
+    ok: true,
+    result: { active: false, owner: true, available: true },
+  }));
   await act(async () => button("shared.tab").click());
-  expect(document.body.textContent).toContain("/work/project");
-  await act(async () => button("workspace.copyPath").click());
-  expect(copyTextToClipboard).toHaveBeenCalledWith("/work/project");
-  await act(async () => button("workspace.start").click());
-  expect(document.activeElement).toBe(button("common:cancel"));
-  await act(async () => {
-    document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
-  });
-  expect(document.activeElement).toBe(button("workspace.start"));
-  expect(keyActions().some((req) => req.action === "workspace_start")).toBe(false);
-  await act(async () => button("workspace.start").click());
-  await act(async () => button("workspace.confirm.start").click());
-  expect(document.body.textContent).toContain("workspace.inviteHint");
-  await act(async () => button("workspace.stop").click());
-  await act(async () => button("workspace.confirm.stop").click());
-  expect(window.confirm).not.toHaveBeenCalled();
-  expect(keyActions()).toContainEqual({ action: "workspace_stop", group_id: "a" });
-  expect(button("shared.stopSharing")).toBeDefined();
-  expect(button("workspace.start")).toBeDefined();
+  expect(document.body.textContent).toContain("workspace.preparing");
+  expect(document.body.textContent).toContain("shared.inviteSoon");
+  expect(button("shared.createKey")).toBeUndefined();
+  expect(button("workspace.start")).toBeUndefined();
+  expect(keyActions().some((req) => manualActions.includes(req.action))).toBe(false);
 });
 
-it.each(["/work/draft", String.raw`D:\Work\草稿`, String.raw`\\?\C:\Users\Alice\draft`])(
-  "binds the local agent to %s without changing the group directory",
-  async (draft) => {
-    await render();
-    await openConnections();
-    let watching = false;
-    mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path.includes("?group_id="))
-        return { ok: true, result: { groups: [{ ...ownerStatus, owner: false }] } };
-      if (path.endsWith("/actors"))
-        return { ok: true, result: { actors: [{ id: "local1", title: "Local agent" }] } };
-      const { action } = JSON.parse(String(init?.body));
-      if (path.endsWith("/attach"))
-        return {
+it("retries a failed folder by reading its status only", async () => {
+  await render();
+  await openConnections();
+  let failed = true;
+  mockWorkspace(true, (action) =>
+    action === "workspace_status" && failed
+      ? { ok: false, error: { code: "network_error", message: "timed out" } }
+      : {
           ok: true,
-          result: { group_id: "a", scope_key: "d", scope: { scope_key: "d", url: draft } },
-        };
-      if (path.endsWith("/actors/local1"))
-        return { ok: true, result: { actor: { id: "local1", default_scope_key: "d" } } };
-      if (action === "workspace_watch") watching = true;
-      if (action === "workspace_pause") watching = false;
-      return {
-        ok: true,
-        result: {
-          active: true,
-          owner: false,
-          available: true,
-          watching: watching ? ["local1"] : [],
-          paths: watching ? { local1: draft } : {},
+          result: { active: true, owner: true, available: true, source: "/work/project" },
         },
-      };
-    });
-    await act(async () => button("shared.tab").click());
-    await act(async () => button("workspace.watch").click());
-    expect(document.body.textContent).toContain(draft);
-    expect(keyActions()).toContainEqual({
-      action: "workspace_watch",
-      group_id: "a",
-      actor: "local1",
-    });
-    expect(mocks.request.mock.calls.some(([path]) => path.endsWith("/attach"))).toBe(false);
-    await act(async () => button("workspace.bind").click());
-    expect(mocks.request.mock.calls.some(([path]) => path.endsWith("/attach"))).toBe(false);
-    await act(async () => button("workspace.confirm.bind").click());
-    expect(keyActions().filter((req) => !req.action)).toEqual([
-      { path: draft, by: "user", activate: false },
-      { by: "user", default_scope_key: "d" },
-    ]);
-    expect(document.body.textContent).toContain("workspace.bound");
-    await act(async () => button("workspace.pause").click());
-    expect(keyActions()).toContainEqual({
-      action: "workspace_pause",
-      group_id: "a",
-      actor: "local1",
-    });
-    expect(button("workspace.watch")).toBeDefined();
-  },
-);
+  );
+  await act(async () => button("shared.tab").click());
+  expect(document.body.textContent).toContain("workspace.offline");
+  expect(button("shared.createKey")).toBeUndefined();
+  failed = false;
+  mocks.request.mockClear();
+  await act(async () => button("workspace.retry").click());
+  expect(keyActions().filter((req) => req.action?.startsWith("workspace_"))).toEqual([
+    { action: "workspace_status", group_id: "a" },
+  ]);
+  expect(document.body.textContent).toContain("/work/project");
+  expect(document.body.textContent).toContain("workspace.inviteHint");
+  expect(button("shared.createKey")).toBeDefined();
+});
 
-it("clears project state if the host drops out immediately after starting", async () => {
+it("never offers an invitation without a project on an older service", async () => {
   await render();
   await openConnections();
-  mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path.includes("?group_id=")) return { ok: true, result: { groups: [ownerStatus] } };
-    if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
-    const { action } = JSON.parse(String(init?.body));
-    if (action === "keys") return { ok: true, result: { keys: [] } };
-    return {
-      ok: true,
-      result: {
-        active: action === "workspace_start",
-        owner: true,
-        available: true,
-        source: "/work/repo",
-      },
-    };
-  });
+  mockWorkspace(true, () => ({ ok: false, error: { code: "unknown_op", message: "unknown" } }));
   await act(async () => button("shared.tab").click());
-  await act(async () => button("workspace.start").click());
-  await act(async () => button("workspace.confirm.start").click());
-  expect(button("workspace.start")).toBeDefined();
-  expect(button("workspace.stop")).toBeUndefined();
-  expect(document.body.textContent).not.toContain("workspace.done.start");
-  expect(document.body.textContent).not.toContain("workspace.inviteHint");
+  expect(document.body.textContent).toContain("shared.folderUnavailable");
+  expect(button("shared.createKey")).toBeUndefined();
+  expect(keyActions().some((req) => req.action === "invite")).toBe(false);
+});
+
+it("shows the local agents' drafts read-only without directory controls", async () => {
+  await render();
+  await openConnections();
+  mockWorkspace(false, () => ({
+    ok: true,
+    result: {
+      active: true,
+      owner: false,
+      available: true,
+      path: "/work/draft",
+      watching: ["local1"],
+      paths: { local1: "/work/draft" },
+    },
+  }));
+  await act(async () => button("shared.tab").click());
+  expect(document.querySelectorAll('button[title="/work/draft"]')).toHaveLength(1);
+  expect(document.body.textContent).toContain("local1");
+  for (const key of ["workspace.watch", "workspace.pause", "workspace.bind", "workspace.start"])
+    expect(button(key)).toBeUndefined();
+  expect(mocks.request.mock.calls.some(([path]) => String(path).endsWith("/attach"))).toBe(false);
+  expect(keyActions().some((req) => manualActions.includes(req.action))).toBe(false);
 });

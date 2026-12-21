@@ -4,15 +4,12 @@ import { Check, Copy } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { copyTextToClipboard } from "../../utils/copy";
 
+/** 发布前的原位确认：说明后果，再执行。 */
 export function WorkspaceConfirm({
-  action,
   disabled,
   onConfirm,
   onClose,
-  message,
 }: {
-  action: "start" | "stop" | "publish" | "bind";
-  message?: string;
   disabled: boolean;
   onConfirm: () => void;
   onClose?: () => void;
@@ -68,7 +65,7 @@ export function WorkspaceConfirm({
             id={description}
             className="mr-auto min-w-0 flex-1 basis-56 text-xs leading-relaxed text-[var(--color-text-secondary)] motion-safe:animate-fade-in"
           >
-            {message ?? t(`workspace.${action}Confirm`)}
+            {t("workspace.publishConfirm")}
           </p>
           <div className="flex gap-1">
             <Button
@@ -88,14 +85,14 @@ export function WorkspaceConfirm({
               type="button"
               aria-describedby={description}
               size="sm"
-              variant={action === "stop" ? "destructive" : "default"}
+              variant="default"
               disabled={disabled}
               onClick={() => {
                 setAsking(false);
                 onConfirm();
               }}
             >
-              {t(`workspace.confirm.${action}`)}
+              {t("workspace.confirm.publish")}
             </Button>
           </div>
         </>
@@ -110,11 +107,11 @@ export function WorkspaceConfirm({
             type="button"
             ref={trigger}
             size="sm"
-            variant={action === "start" ? "secondary" : action === "publish" ? "default" : "ghost"}
+            variant="default"
             disabled={disabled}
             onClick={() => setAsking(true)}
           >
-            {t(`workspace.${action}`)}
+            {t("workspace.publish")}
           </Button>
         </>
       )}

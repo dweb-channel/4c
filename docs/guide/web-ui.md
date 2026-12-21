@@ -850,8 +850,8 @@ voice's list is dimmed, with **Not started** in its tip, and **Launch**, or the 
 **Activity**, starts it at once. To keep it from running, stop it as you stop a member: **Stop
 Chet** stops Chet's session, and **Launch**, which takes its place while Chet is stopped, starts it
 again. Stopping does not delete the saved conversation. **Launch** tries to resume it. While Chet
-is stopped, its head is dimmed in the same places, with **Stopped** in its tip, and a line in
-Chet's console says it takes no new requests.
+is stopped, its head is dimmed in the same places, with **Stopped** in its tip.
+Open **Activity** to see the stopped state and launch Chet.
 
 Starting with 0.4.71, the daemon manages Chet. Restarting only the Web service leaves Chet
 running. For a full CCCC restart, see [what a daemon restart keeps](operations.md#what-a-daemon-restart-keeps).
@@ -895,8 +895,8 @@ Chet first send Ctrl+C to ask Hermes to interrupt a turn you typed in Chet's ter
 During a call from the realtime voice, stopping Chet takes it off the call and
 the call goes on; an assistant-mode call from another application ends.
 
-If CCCC cannot confirm that Chet's session ended, Chet still takes no new requests, its tip says
-**Paused**, and **Retry stop** takes the place of **Actions** in its title bar. The bottom bar then
+If CCCC cannot confirm that Chet's session ended, open **Activity** to see the warning.
+Chet pauses new requests. **Retry stop** takes the place of **Actions** in its title bar. The bottom bar then
 holds only **Retry stop** and **Edit**. While Chet is stopping, it holds only that progress and
 **Edit**.
 
@@ -1470,6 +1470,12 @@ create a token-consuming placeholder task. **New session** is the explicit reset
 available only after the call stops. Raw local paths, provider session IDs, loopback endpoints, and
 external terminal commands are deliberately not part of the product surface.
 
+When Claude Code asks for workspace trust or a permissions confirmation during
+Chet startup, **Activity** opens the interactive Claude terminal on the right.
+On narrow screens Chet switches to the **Activity** tab. Review the prompt and
+make your choice there. CCCC never answers it for you. If you previously stopped
+Chet, use **Launch** to retry after confirming.
+
 If Chet fails to resume an existing ACP or Pi conversation, **Launch** retries it.
 When **Start in a new session** appears in the conversation, you can confirm
 that choice to start without the previous context. CCCC keeps its records.
@@ -1688,6 +1694,40 @@ headings use smaller phone sizes, and document content scrolls within the availa
 space. Wider layouts use
 the existing workspace arrangement.
 
+A direct connection lets two Groups exchange messages while keeping their members separate.
+To share a Group, open **Group connections → Shared → Start sharing**.
+The first share includes committed project files. A Group without a committed
+project starts with an empty shared folder. Once it is ready, use **Create and
+copy key** and send the key privately. On the other computer, open **New → Join
+a shared Group**, paste the invitation key and select **Join**. The shared folder
+downloads automatically and becomes the new Group's working directory. For an
+older invitation without a folder address, ask the owner to copy the key again.
+
+The daemon prepares a separate draft for each new managed agent. Saving in
+that draft shares the changes without opening this panel. After a restart,
+agents resume in their existing working directories. Folder synchronization
+reconnects independently. Existing conversations, native sessions and agents
+with an explicit directory keep their original paths.
+In **Shared**, expand a draft's file count to see which files changed.
+The owner can review and publish the draft there without making another copy.
+
+Leaving removes the managed project, draft copies and previews from this
+computer. Chat history and separately downloaded copies remain. Look under
+`CCCC_HOME/workspaces/recovered/<group-id>/` for local changes that had not
+finished syncing. Stopping sharing keeps the owner's original project.
+
+After joining a shared Group, select **Add agent**. Keep the suggested ID or enter
+a name such as `dev`. If your handle is `bob`, CCCC displays `dev` and assigns
+`bob-dev` for addressing messages and keeping your draft separate. Agents added
+by invited members are peers. The Group owner's foreman handles `@foreman`.
+In an active shared Group, the **Members** button in the chat header shows the people
+in this Group and their agents. The list opens on the right by default on wide screens.
+On a phone, tap **Members** to open the drawer. The count includes people only.
+Select a person or an enabled agent to address the current draft to them. Review the
+recipient before sending. Disabled agents remain visible. Each terminal stays on its
+host computer. Ordinary Groups and Groups with only a direct connection have no
+member sidebar. Other Groups’ directories never appear in this list.
+
 In a shared Group, select one or more people such as `user:alice` in the recipient row
 above the message box. This works even when the Group has no agents. Replying to a
 person selects that person. Selecting an agent or `@all` clears the people selection,
@@ -1844,6 +1884,12 @@ recipient leaves, a new cross-Group reply cannot reach a member who later takes
 the same ID. To address someone else, choose **Cancel reply**. Your text and
 attachments stay in the composer so you can check the destination and send a
 new message.
+
+If the other Group is shared, a local cross-Group reply goes to its local
+recipient on this computer. Older versions could show a sent message even
+when the shared Group refused its copy. If the original local recipients
+are still registered, you can reply to that record. Your Group keeps the
+thread. The other Group receives only your new message and any new attachments.
 
 When an agent leaves this Group, their old messages no longer offer
 **Quick reply**. To continue with a different agent, use **Reply** and

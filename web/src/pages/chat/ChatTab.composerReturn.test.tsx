@@ -18,6 +18,7 @@ const captured = vi.hoisted(() => ({
   setQuotedVoiceDocumentRef: vi.fn(),
   setDestGroupId: vi.fn(),
   notificationOffer: vi.fn(() => ({ visible: false, dismiss: vi.fn() })),
+  busy: "",
   composerFiles: [] as File[],
   composerGroupSettled: true,
   keepExpanded: false,
@@ -178,7 +179,7 @@ function createMockUseChatTabResult(): UseChatTabResult {
     hasMoreHistory: false,
     loadMoreHistory: undefined,
     chatEmptyState: "ready",
-    busy: "",
+    busy: captured.busy,
     sendInFlight: false,
     uploadInFlight: false,
     stopUploadWaiting: vi.fn(),
@@ -209,6 +210,7 @@ function createMockUseChatTabResult(): UseChatTabResult {
     setQuotedVoiceDocumentRef: captured.setQuotedVoiceDocumentRef,
     clearQuotedVoiceDocumentRef: vi.fn(),
     sharedPeople: [],
+    sharedAgents: [],
     toTokens: [],
     unavailableRecipients: [],
     toggleRecipient: vi.fn(),
@@ -305,6 +307,7 @@ describe("ChatTab returns from terminals view when external actions populate the
     captured.setQuotedVoiceDocumentRef.mockReset();
     captured.setDestGroupId.mockReset();
     captured.notificationOffer.mockClear();
+    captured.busy = "";
     captured.composerFiles = [];
     captured.composerGroupSettled = true;
 
@@ -459,6 +462,37 @@ describe("ChatTab returns from terminals view when external actions populate the
     expect(slot().dataset.workViewComposerHidden).toBe("true");
     // Once settled, a new attachment opens it.
     captured.composerFiles = [saved, new File(["b"], "new.txt", { type: "text/plain" })];
+    await renderChat(undefined, members);
+    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
+  });
+
+  it("keeps the composer hidden when switching to terminals after attachments, reopening, or non-send busy work", async () => {
+    const slot = () => host.querySelector<HTMLElement>("[data-work-view-composer]")!;
+    const toggle = () => host.querySelector<HTMLButtonElement>("[data-terminal-composer-toggle]")!;
+    const members = [{ id: "actor-2" } as Actor];
+
+    // Adding an attachment in messages view must not pre-open the composer in terminals view.
+    await act(async () => useUIStore.getState().setGroupWorkView("g1", "messages"));
+    await renderChat(undefined, members);
+    captured.composerFiles = [new File(["img"], "shot.png", { type: "image/png" })];
+    await renderChat(undefined, members);
+    await act(async () => useUIStore.getState().setGroupWorkView("g1", "terminals"));
+    expect(slot().dataset.workViewComposerHidden).toBe("true");
+
+    // Opening it in terminals view resets once the user leaves and switches back.
+    await act(async () => toggle().click());
+    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
+    await act(async () => useUIStore.getState().setGroupWorkView("g1", "messages"));
+    await act(async () => useUIStore.getState().setGroupWorkView("g1", "terminals"));
+    expect(slot().dataset.workViewComposerHidden).toBe("true");
+
+    // Non-send busy states (such as starting an actor) must not pop open the composer.
+    captured.busy = "actor-start";
+    await renderChat(undefined, members);
+    expect(slot().dataset.workViewComposerHidden).toBe("true");
+
+    // An active send keeps it visible.
+    captured.busy = "send";
     await renderChat(undefined, members);
     expect(slot().dataset.workViewComposerHidden).toBeUndefined();
   });

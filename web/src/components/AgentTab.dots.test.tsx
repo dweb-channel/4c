@@ -276,8 +276,8 @@ it("shows a terminal's startup wait only after the delay and releases that termi
   });
   const notice = host.querySelector('[data-runtime-confirmation="startup"]')!;
   expect(notice.getAttribute("role")).toBe("status");
-  expect(notice.textContent).toContain("runtimeStartupInputHint");
-  expect(notice.textContent).not.toContain("runtimeStartupInputHintCodex");
+  // 普通终端只给按钮，不加说明文字。
+  expect(notice.textContent).not.toContain("runtimeStartupInputHint");
   expect(host.textContent).toContain("runtimeStartupInputPending");
   const button = notice.querySelector("button")!;
   expect(button.textContent).toBe("runtimeStartupInputRelease");
@@ -339,8 +339,8 @@ it("asks a held Codex terminal to finish sign-in first, judged by the running ru
   await act(async () => {
     vi.advanceTimersByTime(STARTUP_INPUT_WAIT_SHOWN_AFTER_MS);
   });
-  expect(hint()).toContain("runtimeStartupInputHint");
-  expect(hint()).not.toContain("runtimeStartupInputHintCodex");
+  expect(hint()).not.toContain("runtimeStartupInputHint");
+  expect(hint()).toContain("runtimeStartupInputRelease");
 });
 
 it("explains a retired runtime above a stopped ACP member's history", async () => {

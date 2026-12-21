@@ -1,4 +1,11 @@
 {
+  "memberList": {
+    "title": "メンバー",
+    "disabled": "無効",
+    "select": "{{name}} を宛先に指定",
+    "you": "自分",
+    "owner": "オーナー"
+  },
   "notifications": {
     "groupNotFound": "グループが見つかりません：{{groupId}}",
     "groupsUnavailable": "グループを読み込めませんでした。",

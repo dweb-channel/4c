@@ -201,7 +201,11 @@ describe("VoiceCallPanel", () => {
     // Chet's own error belongs to Chet's console.
     expect(panel().textContent).not.toContain("Chet could not stop");
     expect(button("modals:codexVoiceReviewRecoveryRecords")).toBeDefined();
-    await act(async () => button("modals:codexVoiceDismissError")!.click());
+    await act(async () =>
+      panel()
+        .querySelector<HTMLButtonElement>('button[aria-label="modals:codexVoiceDismissError"]')!
+        .click(),
+    );
     expect(controller.clearError).toHaveBeenCalledOnce();
     expect(controller.clearAnalystError).not.toHaveBeenCalled();
   });

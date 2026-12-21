@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
 import { SelectMenu } from "../../components/ui/select-menu";
 import { invalidateGroupsRead } from "../../services/api/base";
 import { hasComposerDraft, useComposerStore } from "../../stores/useComposerStore";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { copyTextToClipboard } from "../../utils/copy";
+import { InviteKeyRow } from "./InviteKeyRow";
+import { SharedGroupIntro } from "./SharedGroupIntro";
+import { SharedMemberList } from "./SharedMemberList";
 import { SharedWorkspace } from "./SharedWorkspace";
 import {
   KEY_LIFETIMES,
   KEY_USES,
+  hasSharedFolder,
   readSharedStatus,
   sharedAction,
   type SharedGroupSummary,
@@ -52,7 +56,6 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const { t } = useTranslation("layout");
   const [summary, setSummary] = useState<SharedGroupSummary | null>(null);
   const [keys, setKeys] = useState<SharedKey[]>([]);
-  const [name, setName] = useState("");
   const [lifetime, setLifetime] = useState<number>(86400);
   const [uses, setUses] = useState(1);
   const [keyOutput, setKeyOutput] = useState<
@@ -62,18 +65,10 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [projectActive, setProjectActive] = useState(false);
-  const workspaceChanged = useCallback((active: boolean) => {
+  const [projectActive, setProjectActive] = useState<boolean>();
+  const workspaceChanged = useCallback((active?: boolean) => {
     setProjectActive(active);
-    // The invitation suffix is only valid for the currently shared project.
-    setKeyOutput((current) =>
-      current &&
-      "text" in current &&
-      current.text &&
-      current.text.includes("#workspace=") !== active
-        ? null
-        : current,
-    );
+    if (!active) setKeyOutput(null);
   }, []);
   const keyField = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
@@ -84,7 +79,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
   const showLocalGroup = useCallback(() => {
     setSummary({ group_id: groupId, shared: false });
     setKeys([]);
-    setProjectActive(false);
+    setProjectActive(undefined);
     setKeyOutput(null);
     setLifetime(86400);
     setUses(1);
@@ -149,7 +144,10 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
     const request = revision.current;
     const reset = action === "reset_key";
     const retrieving = action === "copy_key" || reset;
-    if (retrieving || action === "invite") setKeyOutput(null);
+    if (retrieving || action === "invite") {
+      if (!projectActive) return;
+      setKeyOutput(null);
+    }
     setBusy(true);
     setError("");
     try {
@@ -205,6 +203,11 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
           await load();
           return;
         }
+        if (!hasSharedFolder(key)) {
+          workspaceChanged(undefined);
+          await load();
+          return;
+        }
         const copied = await copyTextToClipboard(key, keyField.current);
         if (request !== revision.current) return;
         setKeyOutput({ id, text: copied && action === "copy_key" ? "" : key, copied, action });
@@ -233,32 +236,12 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
 
   if (!summary.shared) {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-[var(--color-text-secondary)]">{t("shared.intro")}</p>
-        <label className="block text-xs font-medium text-[var(--color-text-muted)]">
-          {t("shared.yourName")}
-          <Input
-            className="mt-1"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t("shared.yourNamePlaceholder")}
-          />
-        </label>
-        <Button disabled={busy} onClick={() => void run("share", { name })}>
-          {t("shared.share")}
-        </Button>
-        {error && (
-          <p role="alert" className="text-sm text-[var(--destructive)]">
-            {error}
-          </p>
-        )}
-      </div>
+      <SharedGroupIntro busy={busy} error={error} onShare={(name) => void run("share", { name })} />
     );
   }
 
-  const members = summary.members ?? [];
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 motion-safe:animate-fade-in">
       {summary.read_only && (
         <p role="status" className="text-sm text-[var(--color-text-secondary)]">
           {t(
@@ -270,41 +253,14 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
           )}
         </p>
       )}
-      <section aria-labelledby="shared-members" className="space-y-2">
-        <h3 id="shared-members" className="text-sm font-semibold">
-          {t("shared.members", { count: members.filter((member) => !member.removed).length })}
-        </h3>
-        <ul className="space-y-1">
-          {members.map((member) => (
-            <li key={member.handle} className="flex items-center gap-2 text-sm">
-              <span className={member.removed ? "line-through opacity-60" : ""}>{member.name}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">user:{member.handle}</span>
-              {member.owner && (
-                <span className="rounded bg-[var(--glass-tab-bg)] px-1.5 text-xs">
-                  {t("shared.owner")}
-                </span>
-              )}
-              {member.handle === summary.handle && (
-                <span className="text-xs text-[var(--color-text-muted)]">{t("shared.you")}</span>
-              )}
-              {summary.owner && !summary.read_only && !member.owner && !member.removed && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="ml-auto"
-                  disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(t("shared.removeConfirm", { name: member.name })))
-                      void run("remove_member", { handle: member.handle });
-                  }}
-                >
-                  {t("shared.remove")}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
+      <SharedMemberList
+        summary={summary}
+        busy={busy}
+        onRemove={(member) => {
+          if (window.confirm(t("shared.removeConfirm", { name: member.name })))
+            void run("remove_member", { handle: member.handle });
+        }}
+      />
       {!summary.read_only && (
         <SharedWorkspace
           groupId={groupId}
@@ -315,166 +271,137 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
         />
       )}
       {summary.owner && !summary.read_only && (
-        <section aria-labelledby="shared-invite" className="space-y-2">
-          <h3 id="shared-invite" className="text-sm font-semibold">
-            {t("shared.invite")}
-          </h3>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            {t(projectActive ? "workspace.inviteHint" : "shared.inviteHint")}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <SelectMenu
-              value={lifetime}
-              options={KEY_LIFETIMES.map((seconds) => ({
-                value: seconds,
-                label: t(`shared.lifetime.${seconds}`),
-              }))}
-              onChange={setLifetime}
-              ariaLabel={t("shared.lifetimeLabel")}
-            />
-            <SelectMenu
-              value={uses}
-              options={KEY_USES.map((count) => ({
-                value: count,
-                label: count ? t("shared.uses", { count }) : t("shared.usesUnlimited"),
-              }))}
-              onChange={setUses}
-              ariaLabel={t("shared.usesLabel")}
-            />
-            <Button
-              disabled={busy}
-              onClick={() => void run("invite", { expires_in_seconds: lifetime, max_uses: uses })}
-            >
-              {t("shared.createKey")}
-            </Button>
-          </div>
-          {keyOutput && keyOutput.action !== "reset_key" && (
-            <div className="space-y-1">
-              {keyOutput.text && (
-                <Textarea
-                  ref={keyField}
-                  readOnly
-                  aria-label={t("shared.copyKey")}
-                  value={keyOutput.text}
-                  onFocus={(event) => event.currentTarget.select()}
-                  rows={3}
-                  className="font-mono text-xs"
+        <section
+          aria-labelledby="shared-invite"
+          className="space-y-3 border-t border-[var(--glass-border-subtle)] pt-4"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id="shared-invite" className="mr-auto text-sm font-semibold">
+              {t("shared.invite")}
+            </h3>
+            {projectActive && (
+              <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                <SelectMenu
+                  className="max-sm:grow"
+                  value={lifetime}
+                  options={KEY_LIFETIMES.map((seconds) => ({
+                    value: seconds,
+                    label: t(`shared.lifetime.${seconds}`),
+                  }))}
+                  onChange={setLifetime}
+                  ariaLabel={t("shared.lifetimeLabel")}
                 />
-              )}
-              <div className="flex items-center gap-2">
-                {keyOutput.text && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={async () => {
-                      const copied = await copyTextToClipboard(keyOutput.text, keyField.current);
-                      setKeyOutput((current) =>
-                        current === keyOutput
-                          ? {
-                              ...current,
-                              copied,
-                              text: copied && current.action !== "invite" ? "" : current.text,
-                            }
-                          : current,
-                      );
-                    }}
-                  >
-                    {t("shared.copyKey")}
-                  </Button>
-                )}
-                <span role="status" className="text-xs text-[var(--color-text-secondary)]">
-                  {t(keyOutput.copied ? "shared.copied" : "shared.copyManual")}
-                </span>
+                <SelectMenu
+                  className="max-sm:grow"
+                  value={uses}
+                  options={KEY_USES.map((count) => ({
+                    value: count,
+                    label: count ? t("shared.uses", { count }) : t("shared.usesUnlimited"),
+                  }))}
+                  onChange={setUses}
+                  ariaLabel={t("shared.usesLabel")}
+                />
+                <Button
+                  size="sm"
+                  className="max-sm:grow"
+                  disabled={busy}
+                  onClick={() =>
+                    void run("invite", { expires_in_seconds: lifetime, max_uses: uses })
+                  }
+                >
+                  {t("shared.createKey")}
+                </Button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            {t(
+              projectActive === undefined
+                ? "shared.inviteSoon"
+                : projectActive
+                  ? "workspace.inviteHint"
+                  : "shared.folderUnavailable",
+            )}
+          </p>
+          {keyOutput &&
+            keyOutput.action !== "reset_key" && (
+              // 新密钥可再次复制。已有密钥只在自动复制失败时显示原文。
+              <div className="space-y-2 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] p-3 motion-safe:animate-fade-in">
+                <div className="flex items-center gap-2">
+                  <span
+                    role="status"
+                    className="mr-auto flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]"
+                  >
+                    {keyOutput.copied && <Check aria-hidden="true" size={14} />}
+                    {t(keyOutput.copied ? "shared.copied" : "shared.copyManual")}
+                  </span>
+                  {keyOutput.text && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={async () => {
+                        const copied = await copyTextToClipboard(keyOutput.text, keyField.current);
+                        setKeyOutput((current) =>
+                          current === keyOutput
+                            ? {
+                                ...current,
+                                copied,
+                                text: copied && current.action !== "invite" ? "" : current.text,
+                              }
+                            : current,
+                        );
+                      }}
+                    >
+                      {t("shared.copyKey")}
+                    </Button>
+                  )}
+                </div>
+                {keyOutput.text && (
+                  <Textarea
+                    ref={keyField}
+                    readOnly
+                    aria-label={t("shared.copyKey")}
+                    value={keyOutput.text}
+                    onFocus={(event) => event.currentTarget.select()}
+                    rows={2}
+                    className="resize-none break-all font-mono text-xs"
+                  />
+                )}
+              </div>
+            )}
           {keys.some((key) => !key.revoked && key.copy_status === "legacy") && (
             <p className="text-xs text-[var(--color-text-secondary)]">
               {t("shared.legacyCopyHint")}
             </p>
           )}
           {keys.length > 0 && (
-            <ul className="space-y-1">
+            <ul className="divide-y divide-[var(--glass-border-subtle)]">
               {keys.map((key) => (
-                <li key={key.key_id} className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono">{key.key_id.slice(4, 12)}</span>
-                  <span>
-                    {key.max_uses
-                      ? t("shared.usedOf", { used: key.uses, count: key.max_uses })
-                      : t("shared.used", { count: key.uses })}
-                  </span>
-                  <span>
-                    {key.expires_at === "never"
-                      ? t("shared.neverExpires")
-                      : t("shared.expires", { at: new Date(key.expires_at).toLocaleString() })}
-                  </span>
-                  {key.revoked || key.copy_status === "revoked" ? (
-                    <span className="text-[var(--color-text-muted)]">{t("shared.revoked")}</span>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-1">
-                      {key.copy_status === "ready" || key.copy_status === "legacy" ? (
-                        <>
-                          {keyOutput?.action === "reset_key" && keyOutput.id === key.key_id && (
-                            <span role="status" className="text-[var(--color-text-secondary)]">
-                              {t("shared.resetDone")}
-                            </span>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy || key.copy_status !== "ready"}
-                            onClick={() => void run("copy_key", { key_id: key.key_id })}
-                          >
-                            {t("shared.copy")}
-                          </Button>
-                          {key.copy_status === "legacy" && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={busy}
-                              onClick={() => {
-                                if (window.confirm(t("shared.resetConfirm"))) {
-                                  void run("reset_key", { key_id: key.key_id, confirm: true });
-                                }
-                              }}
-                            >
-                              {t("shared.reset")}
-                            </Button>
-                          )}
-                        </>
-                      ) : (
-                        <span className="text-[var(--color-text-muted)]">
-                          {t(
-                            key.copy_status === "expired"
-                              ? "shared.expired"
-                              : key.copy_status === "exhausted"
-                                ? "shared.exhausted"
-                                : "shared.updateToCopy",
-                          )}
-                        </span>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => void run("revoke", { key_id: key.key_id })}
-                      >
-                        {t("shared.revoke")}
-                      </Button>
-                    </div>
-                  )}
-                </li>
+                <InviteKeyRow
+                  key={key.key_id}
+                  invite={key}
+                  busy={busy}
+                  canCopy={!!projectActive}
+                  resetDone={keyOutput?.action === "reset_key" && keyOutput.id === key.key_id}
+                  onCopy={() => void run("copy_key", { key_id: key.key_id })}
+                  onReset={() => {
+                    if (window.confirm(t("shared.resetConfirm")))
+                      void run("reset_key", { key_id: key.key_id, confirm: true });
+                  }}
+                  onRevoke={() => void run("revoke", { key_id: key.key_id })}
+                />
               ))}
             </ul>
           )}
         </section>
       )}
       {!summary.read_only && (
-        <section className="border-t border-[var(--glass-border-subtle)] pt-3">
+        <section className="border-t border-[var(--glass-border-subtle)] pt-4">
           <Button
             size="sm"
-            variant="destructive"
+            variant="ghost"
+            className="text-[var(--destructive)] hover:text-[var(--destructive)]"
             disabled={busy}
             onClick={() => {
               const prompt = t(summary.owner ? "shared.stopSharingConfirm" : "shared.leaveConfirm");

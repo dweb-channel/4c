@@ -6,8 +6,6 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import enModals from "../../i18n/locales/en/modals.json";
 import enCommon from "../../i18n/locales/en/common.json";
-import enSettings from "../../i18n/locales/en/settings.json";
-import * as api from "../../services/api";
 import * as sharedGroups from "../../features/sharedGroups/sharedGroupApi";
 import { useGroupStore, useUIStore } from "../../stores";
 import { CreateGroupModal, type CreateGroupModalProps } from "./CreateGroupModal";
@@ -21,7 +19,7 @@ beforeAll(async () => {
     .use(initReactI18next)
     .init({
       lng: "en",
-      resources: { en: { modals: enModals, common: enCommon, settings: enSettings } },
+      resources: { en: { modals: enModals, common: enCommon } },
       defaultNS: "modals",
       interpolation: { escapeValue: false },
     });
@@ -126,6 +124,7 @@ it("selects Join by click and keyboard and only shows the create footer on the b
   expect(join.getAttribute("aria-selected")).toBe("true");
   expect(document.getElementById(join.getAttribute("aria-controls")!)?.hidden).toBe(false);
   expect(button(enModals.joinShared.join).disabled).toBe(true);
+  expect(document.querySelector("fieldset")).toBeNull();
   expect(document.body.textContent).not.toContain(enModals.createGroup.subtitle);
   expect(create.isConnected).toBe(false);
   await act(async () => blank.click());
@@ -142,67 +141,33 @@ it("selects Join by click and keyboard and only shows the create footer on the b
   expect(document.querySelector("textarea")).toBeNull();
 });
 
-it.each([false, true])(
-  "joins with a confirmed directory or none after clearing (clear=%s)",
-  async (clear) => {
-    useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
-    const action = vi
-      .spyOn(sharedGroups, "sharedAction")
-      .mockResolvedValue({ ok: true, result: { group_id: "g_joined" } });
-    vi.spyOn(sharedGroups, "readSharedStatus").mockResolvedValue({
-      ok: true,
-      result: { groups: [], joining: [], addresses: [] },
-    });
-    vi.spyOn(api, "fetchDirSuggestions").mockResolvedValue({
-      ok: true,
-      result: { suggestions: [] },
-    });
-    vi.spyOn(api, "fetchDirContents").mockImplementation(async (path) => ({
-      ok: true,
-      result:
-        path === "/home/project"
-          ? { path, parent: "/home", items: [] }
-          : {
-              path: "/home",
-              parent: "/",
-              items: [{ name: "project", path: "/home/project", is_dir: true }],
-            },
-    }));
-    await mount({ onSelectGroup: vi.fn() });
-    const click = (text: string) => act(async () => button(text).click());
-    await click(enModals.joinShared.tab);
-    await replaceValue(document.querySelector("textarea")!, "cccc-group:test");
-    await click(enModals.joinShared.chooseDirectory);
-    await click("project");
-    await click(enSettings.copyGroups.useFolder);
-    await click("/home/project");
-    await click("..");
-    await click(enCommon.cancel);
-    expect(button("/home/project")).toBeDefined();
-    if (clear) await click(enModals.joinShared.clearDirectory);
-    await click(enModals.joinShared.join);
-    expect(action).toHaveBeenCalledWith("join", {
-      key: "cccc-group:test",
-      name: "",
-      path: clear ? undefined : "/home/project",
-    });
-  },
-);
-
-it("refreshes the sidebar when a shared Group joins", async () => {
+it("joins with just the folder key and refreshes the sidebar without choosing a directory", async () => {
   useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
   const refresh = vi.spyOn(useGroupStore.getState(), "refreshGroups").mockResolvedValue();
   const onSelectGroup = vi.fn();
   const group_id = "g_joined";
-  vi.spyOn(sharedGroups, "sharedAction").mockResolvedValue({ ok: true, result: { group_id } });
-  vi.spyOn(sharedGroups, "readSharedStatus").mockResolvedValue({
-    ok: true,
-    result: { groups: [{ group_id, shared: true }], joining: [], addresses: [] },
-  });
+  const key = "cccc-group:test#workspace=192.168.1.5:3111";
+  const action = vi
+    .spyOn(sharedGroups, "sharedAction")
+    .mockResolvedValue({
+      ok: true,
+      result: { group_id, joining: false, workspace: { path: "/work/project" } },
+    });
   await mount({ onSelectGroup });
   await act(async () => button(enModals.joinShared.tab).click());
-  await replaceValue(document.querySelector("textarea")!, "cccc-group:test");
+  const input = document.querySelector("textarea")!;
+  await replaceValue(input, "cccc-group:legacy");
+  expect(button(enModals.joinShared.join).disabled).toBe(true);
+  expect(document.body.textContent).toContain(enModals.joinShared.needKey);
+  await replaceValue(input, key);
+  const name = document.querySelector<HTMLInputElement>(
+    `input[placeholder="${enModals.joinShared.yourNamePlaceholder}"]`,
+  )!;
+  await replaceValue(name, key);
+  expect(button(enModals.joinShared.join).disabled).toBe(true);
+  await replaceValue(name, "");
   await act(async () => button(enModals.joinShared.join).click());
+  expect(action).toHaveBeenCalledExactlyOnceWith("join", { key, name: "" });
   expect(onSelectGroup).toHaveBeenCalledWith(group_id);
   expect(refresh).toHaveBeenCalledTimes(1);
 });
@@ -251,9 +216,8 @@ it("retries a failed project download without submitting a second join", async (
   await mount({ onSelectGroup });
   await act(async () => button(enModals.joinShared.tab).click());
   await replaceValue(document.querySelector("textarea")!, key);
-  expect(document.body.textContent).toContain(enModals.joinShared.workspaceHint);
-  await act(async () => button(enModals.joinShared.joinDownload).click());
-  expect(action).toHaveBeenCalledWith("join", { key, name: "", path: undefined });
+  await act(async () => button(enModals.joinShared.join).click());
+  expect(action).toHaveBeenCalledWith("join", { key, name: "" });
   expect(document.body.textContent).toContain(enModals.joinShared.downloadFailed);
   expect(onSelectGroup).not.toHaveBeenCalled();
   await act(async () => button(enCommon.retry).click());
@@ -285,7 +249,7 @@ it("does not switch groups when a project finishes downloading after leaving the
     document.querySelector("textarea")!,
     "cccc-group:test#workspace=192.168.1.5:3000",
   );
-  await act(async () => button(enModals.joinShared.joinDownload).click());
+  await act(async () => button(enModals.joinShared.join).click());
   expect(document.body.textContent).toContain(enModals.joinShared.downloading);
   await act(async () => button(enModals.createGroup.blankStart).click());
   await act(async () => finish());

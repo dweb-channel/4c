@@ -15,6 +15,7 @@ import { ChetHead } from "../../features/chet/ChetHead";
 import { ChetImChannelsBadge } from "../../features/chet/ChetImChannelsBadge";
 import { ChetReadinessRows } from "../../features/chet/ChetReadinessRows";
 import type { TerminalInterrupt } from "../../features/voice/NativeSessionTerminal";
+import { chetConfirmationGeneration } from "../../features/chet/chetLifecycle";
 import { ChetConversationPane } from "../../features/chet/ChetConversationPane";
 import type { ChetConversation } from "../../features/chet/useChetConversation";
 import { ChetEditDialog } from "../../features/chet/ChetEditDialog";
@@ -192,6 +193,13 @@ export function CodexVoiceAnalystModal({
   // Only the split layout sits above the sidebar's tool row. Below it, a single pane
   // anchored there would float over the chat without a backdrop, so Chet opens centred.
   const anchor = useToolRowAnchor(isOpen && !isSmallScreen && splitLayout, modalRef);
+  const confirmation = chetConfirmationGeneration(chet.status);
+  // Open once per prompt. Polling must not undo a user's choice to return to chat.
+  useEffect(() => {
+    if (!isOpen || !confirmation) return;
+    if (splitLayout) setAnalystExpanded(true);
+    else setMobilePane("analyst");
+  }, [confirmation, isOpen, splitLayout]);
   const analyst = controller.analyst;
   const autoRecoveringDisconnect = isAutoRecoveringAnalystDisconnect(analyst);
   const analystPhase = analyst
@@ -231,7 +239,11 @@ export function CodexVoiceAnalystModal({
     Boolean(analyst?.last_result || analyst?.manual_tasks?.length) &&
     resultSignature !== seenResultSignature;
   const analystNeedsLook =
-    Boolean(analystProblem) || attentionCount > 0 || Boolean(analystErrorText) || hasNewResult;
+    Boolean(confirmation) ||
+    Boolean(analystProblem) ||
+    attentionCount > 0 ||
+    Boolean(analystErrorText) ||
+    hasNewResult;
   // A message opens in its Group, behind this dialog, so the dialog steps aside.
   const openSource = onOpenSource
     ? (groupId: string, eventId: string) => {
@@ -286,21 +298,17 @@ export function CodexVoiceAnalystModal({
             className="max-[350px]:hidden"
           />
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-            {splitLayout ? (
-              "Chet"
-            ) : (
-              <button
-                type="button"
-                data-chet-edit-key
-                className="flex min-h-8 items-center gap-1 rounded-md hover:bg-[var(--glass-tab-bg)] focus-visible:outline-2 max-sm:min-h-11"
-                title={t("modals:chet.edit.menu")}
-                aria-label={t("modals:chet.edit.menu")}
-                onClick={openEditor}
-              >
-                Chet
-                <EditIcon size={16} aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-chet-edit-key
+              className="flex min-h-8 items-center gap-1 rounded-md hover:bg-[var(--glass-tab-bg)] focus-visible:outline-2 max-sm:min-h-11"
+              title={t("modals:chet.edit.menu")}
+              aria-label={t("modals:chet.edit.menu")}
+              onClick={openEditor}
+            >
+              Chet
+              <EditIcon size={16} aria-hidden="true" />
+            </button>
           </h2>
           <ChetImChannelsBadge
             channels={chet.status?.im_channels || []}
@@ -324,7 +332,9 @@ export function CodexVoiceAnalystModal({
       headerActions={
         <>
           <ChetUnattendedSwitch />
-          {!splitLayout && <ChetHeadActions controller={controller} chet={chet} />}
+          {!splitLayout && !(confirmation && analystVisible) && (
+            <ChetHeadActions controller={controller} chet={chet} />
+          )}
         </>
       }
     >
@@ -519,8 +529,8 @@ export function CodexVoiceAnalystModal({
         <ChetActionBar
           controller={controller}
           chet={chet}
-          onEdit={openEditor}
           interrupt={
+            !confirmation &&
             terminalVisible &&
             interrupt &&
             interrupt.generation === chet.status?.generation &&

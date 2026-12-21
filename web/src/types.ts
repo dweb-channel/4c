@@ -80,10 +80,17 @@ export type WorkspaceFile = {
   sha256: string;
 };
 
-export type SharedGroupPerson = { handle: string; name: string; removed: boolean };
+export type SharedGroupAgent = { id: string; handle: string; title: string; enabled: boolean };
+export type SharedGroupPerson = { handle: string; name: string; removed: boolean; owner?: boolean };
 
 export type GroupDoc = {
-  shared_group?: { handle: string; read_only: boolean; people: SharedGroupPerson[] };
+  shared_group?: {
+    owner?: boolean;
+    handle: string;
+    read_only: boolean;
+    people: SharedGroupPerson[];
+    agents?: SharedGroupAgent[];
+  };
   generation?: string;
   /** Names the generation of a Group created before generations were stored. */
   created_at?: string;

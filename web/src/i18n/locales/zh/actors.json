@@ -63,7 +63,6 @@
   "runtimeSetupPaused": "设置未完成",
   "runtimeSetupPausedHint": "Hermes 的设置在 CCCC 接上之前就结束了，例如没有选好提供方。这次 CCCC 运行期间不会自动重试，发给这个智能体的消息会先等着。点「启动」重试连接；如果仍需设置，会重新打开设置向导。",
   "runtimeStartupInputPending": "等待终端就绪",
-  "runtimeStartupInputHint": "终端里可能有启动提示或引导页，请先在终端里自己处理。终端出现对话输入框后，CCCC 会自动发送待发的消息；只有在看到对话输入框、消息仍没有发出时，才点「已处理，现在发送」。",
   "runtimeStartupInputHintQoder": "Qoder 不会告诉 CCCC 它何时就绪，所以待发的消息只有在你点「已处理，现在发送」后才会发出。请先在终端里登录或处理提示，看到对话输入框后再点它。",
   "runtimeStartupInputHintCodex": "请先在终端里处理登录或确认提示。进入正常对话后，如果消息仍未发出，再点「已处理，现在发送」。",
   "runtimeManualStartRequired": "当前不会自动启动。请先检查设置，再尝试手动启动。",
@@ -250,8 +249,6 @@
   "command": "命令",
   "customCommandOverride": "自定义命令",
   "runtimeChangesNote": "运行时/命令更改在重启后生效。使用\"保存并重启\"立即应用。",
-  "backgroundSessionLabel": "后台会话（--bg）",
-  "backgroundSessionHint": "关闭（默认）：运行在 CCCC 自带终端中，可正常 push/merge，但守护进程重启后会开启新会话。开启：使用 Claude --bg，重启后可保留并恢复会话，但 Claude 会禁止向 main/master 推送或合并。下次启动或重启后生效。",
   "secretManager": {
     "title": "环境变量",
     "configured": "已配置变量",

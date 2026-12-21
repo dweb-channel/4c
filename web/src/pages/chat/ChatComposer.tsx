@@ -18,6 +18,7 @@ import {
   PresentationMessageRef,
   ReplyTarget,
   SharedGroupPerson,
+  SharedGroupAgent,
   Task,
   VoiceDocumentMessageRef,
 } from "../../types";
@@ -183,6 +184,7 @@ export interface ChatComposerProps {
 
   // Recipients
   sharedPeople?: SharedGroupPerson[];
+  sharedAgents?: SharedGroupAgent[];
   toTokens: string[];
   unavailableRecipients?: string[];
   onToggleRecipient: (token: string) => void;
@@ -251,6 +253,7 @@ export function ChatComposer({
   onQuoteVoiceDocumentRef,
   onClearQuotedVoiceDocumentRef,
   sharedPeople,
+  sharedAgents,
   toTokens,
   unavailableRecipients = [],
   onToggleRecipient,
@@ -1195,6 +1198,7 @@ export function ChatComposer({
                 busy={busy}
                 actors={actors}
                 sharedPeople={sharedPeople}
+                sharedAgents={sharedAgents}
                 allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
                 selectedGroupActorsHydrating={selectedGroupActorsHydrating}
                 toTokens={toTokens}

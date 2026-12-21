@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { PlayIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
-import { chetLifecycleHeld, type ChetLifecycle } from "./chetLifecycle";
+import { chetLaunchShown, chetLifecycleHeld, type ChetLifecycle } from "./chetLifecycle";
 import type { ChetConversation } from "./useChetConversation";
 
 type ChetLifecycleView = Pick<
@@ -31,10 +31,7 @@ export function ChetLifecycleKey({
   const held = chetLifecycleHeld(lifecycle);
   const shown = held ? chet.settledLifecycle : lifecycle;
   const usable = !held && lifecycleAction === null;
-  if (
-    lifecycleAction === "start" ||
-    (lifecycleAction === null && (shown === "stopped" || shown === "not_started"))
-  ) {
+  if (chetLaunchShown(chet)) {
     return (
       <Button
         type="button"

@@ -2,7 +2,13 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { CodexVoiceCallLog } from "../../components/layout/CodexVoiceCallLog";
 import { CodexVoiceMessageSources } from "./CodexVoiceMessageSources";
-import { CloseIcon, StopIcon, VoiceWaveformIcon, VolumeIcon } from "../../components/Icons";
+import {
+  AlertIcon,
+  CloseIcon,
+  StopIcon,
+  VoiceWaveformIcon,
+  VolumeIcon,
+} from "../../components/Icons";
 import { ProcessRecoveryDialog } from "../../components/modals/ProcessRecoveryDialog";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
@@ -256,6 +262,42 @@ function PanelBody({
           </IconButton>
         </div>
       ) : null}
+      {/* 失败详情固定在滚动区之上：从「点开看详情」进来时总能直接看到。 */}
+      {controller.error ? (
+        // 一行说清：图标 + 原因 + 可选操作，右侧 × 关闭；淡红底只用来标出这是失败。
+        <div className="flex-none px-4 pt-3" role="alert" data-voice-call-error>
+          <div className="flex items-start gap-2 rounded-lg bg-rose-500/[0.08] py-1.5 pl-3 pr-1 text-[13px] leading-5 text-rose-700 dark:bg-rose-400/10 dark:text-rose-300">
+            <AlertIcon size={15} aria-hidden="true" className="mt-[5px] flex-none" />
+            <p className="scrollbar-subtle max-h-40 min-w-0 flex-1 overflow-y-auto break-words py-[3px]">
+              {controller.error}
+            </p>
+            {controller.recoveryOwners.length > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-lcd-key
+                className="flex-none"
+                onClick={() => onReviewRecovery(controller.recoveryOwners)}
+              >
+                {t("modals:codexVoiceReviewRecoveryRecords")}
+              </Button>
+            ) : null}
+            {/* Before a call the link sits with the start controls below. */}
+            {engaged ? <span className="flex-none self-center">{settingsLink}</span> : null}
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="flex-none text-current hover:bg-rose-500/10"
+              label={t("modals:codexVoiceDismissError")}
+              onClick={controller.clearError}
+            >
+              <CloseIcon size={14} />
+            </IconButton>
+          </div>
+        </div>
+      ) : null}
       <div className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto" data-voice-call-panel-scroll>
         {engaged ? (
           <div
@@ -338,37 +380,7 @@ function PanelBody({
             </Button>
           </div>
         ) : null}
-        {controller.error ? (
-          <div className="mx-4 mt-3 space-y-2" role="alert">
-            <SettingsNotice tone="error" role={null} className="break-words">
-              {controller.error}
-            </SettingsNotice>
-            <div className="flex flex-wrap gap-2">
-              {controller.recoveryOwners.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  data-lcd-key
-                  onClick={() => onReviewRecovery(controller.recoveryOwners)}
-                >
-                  {t("modals:codexVoiceReviewRecoveryRecords")}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-lcd-key
-                onClick={controller.clearError}
-              >
-                {t("modals:codexVoiceDismissError")}
-              </Button>
-              {/* Before a call the link sits with the start controls below. */}
-              {engaged ? settingsLink : null}
-            </div>
-          </div>
-        ) : readinessProblem ? (
+        {!controller.error && readinessProblem ? (
           <div className="mx-4 mt-3 flex items-start gap-2">
             <SettingsNotice tone="warning" className="flex-1 break-words">
               {readinessProblem}

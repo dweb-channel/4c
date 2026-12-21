@@ -12,11 +12,12 @@ import { Button } from "../ui/button";
 const NOTICE_CLASS = "shrink-0 border-b border-[var(--glass-border-subtle)] px-4 py-2";
 
 /** The running terminal decides the advice, not the next-launch setting. Codex can draw a
- *  composer before it asks the user to sign in, so its input box is no sign of readiness. */
-function startupInputHintKey(actor: Actor): string {
+ *  composer before it asks the user to sign in, so its input box is no sign of readiness.
+ *  其余终端不加说明：标题已写明在等终端，按钮本身就是操作。 */
+function startupInputHintKey(actor: Actor): string | null {
   if (actor.runtime_startup_input?.manual_release) return "runtimeStartupInputHintQoder";
   if (actor.effective_runtime === "codex") return "runtimeStartupInputHintCodex";
-  return "runtimeStartupInputHint";
+  return null;
 }
 
 /** What to do while a prompt waits in this terminal, or after the terminal closed before CCCC
@@ -63,15 +64,18 @@ export function ActorRuntimeConfirmationNotice({
         setReleasing(false);
       }
     };
+    const hintKey = startupInputHintKey(actor);
     return (
       <div
         role="status"
         data-runtime-confirmation="startup"
-        className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${NOTICE_CLASS}`}
+        className={`flex flex-wrap items-center justify-end gap-x-3 gap-y-2 ${NOTICE_CLASS}`}
       >
-        <SettingsNotice tone="warning" className="flex-1 basis-64">
-          {t(startupInputHintKey(actor))}
-        </SettingsNotice>
+        {hintKey ? (
+          <SettingsNotice tone="warning" className="flex-1 basis-64">
+            {t(hintKey)}
+          </SettingsNotice>
+        ) : null}
         <Button
           type="button"
           size="sm"

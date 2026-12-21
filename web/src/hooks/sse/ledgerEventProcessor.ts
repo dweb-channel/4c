@@ -125,6 +125,10 @@ export function processLedgerEvent(
     [bucket?.events, bucket?.senderHistory?.events, bucket?.chatWindow?.events].some((events) =>
       events?.some((item) => item.id === eventId),
     );
+  if (event.kind === "x.cccc.shared.agent") {
+    if (!alreadyApplied) deps.onGroupScopeChanged();
+    return;
+  }
   if (isContextSyncEvent(event)) {
     // A backlog write is a file change, not a Context write: it carries no version, and the
     // task board has nothing to read again unless the same event also changed tasks.

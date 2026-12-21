@@ -144,6 +144,85 @@ function buttonByLabel(host: HTMLElement, label: string): HTMLButtonElement {
 }
 
 describe("CodexVoiceAnalystModal settings navigation", () => {
+  it.each([true, false])(
+    "opens Claude confirmation in Activity even when Chet is stopped (desktop %s)",
+    async (desktop) => {
+      vi.stubGlobal("matchMedia", () => ({
+        matches: desktop,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      const voice = { ...controller(), analyst: null };
+      const render = async (generation: string | null) => {
+        const chet = chetConversationStub({
+          lifecycle: "stopped",
+          settledLifecycle: "stopped",
+          status: {
+            generation: null,
+            preparing: [],
+            queued: [],
+            working: [],
+            history_write_failed: false,
+            owner_busy: false,
+            manually_stopped: true,
+            start_problem: generation
+              ? { code: "claude_workspace_untrusted", workspace: "/tmp/chet" }
+              : null,
+            confirmation_terminal: !!generation,
+            confirmation_generation: generation,
+          },
+        });
+        await act(async () =>
+          root.render(
+            <CodexVoiceAnalystModal
+              {...chetPanelSettingsProps()}
+              isOpen
+              isDark={false}
+              isSmallScreen={!desktop}
+              controller={voice}
+              chet={chet}
+              onClose={vi.fn()}
+            />,
+          ),
+        );
+      };
+      await render(null);
+      await render("chet-confirm-1");
+      const terminal = () =>
+        host.querySelector(
+          "#codex-voice-analyst-pane [data-chet-confirmation-terminal] [data-visible]",
+        );
+      expect(terminal()?.getAttribute("data-visible")).toBe("true");
+      expect(host.textContent).not.toContain("chet.lifecycle.stoppedTitle");
+      expect(host.querySelector("#codex-voice-analyst-pane")?.textContent).toContain(
+        "actors:launch",
+      );
+      expect(host.textContent).not.toContain("chet.startUntrusted");
+      expect(
+        [...host.querySelectorAll("button")].filter(
+          (button) => button.textContent === "actors:launch",
+        ),
+      ).toHaveLength(1);
+      const close = host.querySelector<HTMLButtonElement>(
+        desktop
+          ? 'button[aria-controls="codex-voice-analyst-pane"]'
+          : 'button[aria-controls="codex-voice-conversation-pane"]',
+      );
+      expect(close).toBeTruthy();
+      await act(async () => close!.click());
+      await render("chet-confirm-1");
+      expect(terminal()?.getAttribute("data-visible")).toBe("false");
+      await render("chet-confirm-2");
+      expect(terminal()?.getAttribute("data-visible")).toBe("true");
+      await render(null);
+      expect(terminal()).toBeNull();
+      await act(async () => root.unmount());
+    },
+  );
+
   it("disconnects a collapsed desktop terminal even after the Analyst phone tab was selected", async () => {
     let desktop = false;
     let changed = () => {};
@@ -167,7 +246,7 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
           isDark={false}
           isSmallScreen={false}
           controller={controller()}
-          chet={chetConversationStub()}
+          chet={chetConversationStub({ lifecycle: "running" })}
           onClose={vi.fn()}
         />,
       ),
@@ -196,8 +275,9 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     );
     const actions = host.querySelector("[data-chet-actions]");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(actions?.querySelector("[data-chet-edit-key]")).not.toBeNull();
-    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
+    // 编辑固定在标题栏，底栏不再放编辑键。
+    expect(actions?.querySelector("[data-chet-edit-key]")).toBeNull();
+    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).not.toBeNull();
     await clickText("codexVoiceShowAnalyst");
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("#codex-voice-analyst-pane")?.classList.contains("flex")).toBe(true);
@@ -309,8 +389,8 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
         ),
       );
       const edit = buttonByLabel(host, "modals:chet.edit.menu");
-      expect(edit.textContent).toContain(desktop ? "common:edit" : "Chet");
-      expect(edit.closest(desktop ? "[data-chet-actions]" : "[data-modal-header]")).not.toBeNull();
+      expect(edit.textContent).toContain("Chet");
+      expect(edit.closest("[data-modal-header]")).not.toBeNull();
       expect(edit.hasAttribute("data-chet-edit-key")).toBe(true);
       expect(document.querySelector("[data-lcd-menu]")).toBeNull();
       const nextFrame = () =>

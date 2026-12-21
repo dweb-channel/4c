@@ -36,6 +36,8 @@ const chetState = vi.hoisted(() => ({
     manually_stopped: boolean;
   } | null,
   appliedStatusSeq: 0,
+  lifecycle: "not_started" as "not_started" | "stopped" | "running" | "unknown",
+  startChet: vi.fn(async () => undefined),
 }));
 
 vi.mock("./useCodexVoiceSessionController", () => ({
@@ -54,6 +56,8 @@ vi.mock("../chet/useChetConversation", async () => {
       chetConversationStub({
         status: chetState.status,
         appliedStatusSeq: chetState.appliedStatusSeq,
+        lifecycle: chetState.lifecycle,
+        startChet: chetState.startChet,
       }),
   };
 });
@@ -82,6 +86,8 @@ describe("useCodexVoiceShell", () => {
     controller.refresh.mockClear();
     chetState.status = null;
     chetState.appliedStatusSeq = 0;
+    chetState.lifecycle = "not_started";
+    chetState.startChet.mockClear();
     useModalStore.setState({ settingsTarget: null });
     host = document.createElement("div");
     document.body.append(host);
@@ -92,6 +98,26 @@ describe("useCodexVoiceShell", () => {
     await act(async () => root.unmount());
     host.remove();
   });
+
+  it.each([
+    ["not_started", 1],
+    ["stopped", 0],
+    ["running", 0],
+    ["unknown", 0],
+  ] as const)(
+    "starts a %s Chet by default only when it has never started",
+    async (lifecycle, starts) => {
+      chetState.lifecycle = lifecycle;
+      function Probe() {
+        useCodexVoiceShell(true);
+        return null;
+      }
+      await act(async () => root.render(<Probe />));
+      // 重绘不会重复启动。
+      await act(async () => root.render(<Probe />));
+      expect(chetState.startChet).toHaveBeenCalledTimes(starts);
+    },
+  );
 
   it("keeps a call when another Group is shown, and opens its messages only on the page that holds it", async () => {
     try {

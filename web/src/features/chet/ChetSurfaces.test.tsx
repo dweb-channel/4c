@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { ChetGroupContext } from "../../services/api/chet";
 import { ChetComposer } from "./ChetComposer";
+import { CodexVoiceAnalystPane } from "../codexVoice/CodexVoiceConsolePanes";
 import { ChetConversationPane } from "./ChetConversationPane";
 import type { VoiceConversationTurn } from "../codexVoice/codexVoiceProtocol";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
@@ -176,7 +177,7 @@ it("says which folder Claude must trust before Chet can start", () => {
   expect(host.textContent).toContain('chet.startUntrusted:{"workspace":"/home/u/.cccc/chet"}');
 });
 
-it("embeds the confirmation terminal while confirmation_terminal is active and clears it once Chet starts", () => {
+it("shows one confirmation terminal in Activity until Chet starts", () => {
   const makeChet = (open: boolean) =>
     ({
       items: [],
@@ -219,36 +220,43 @@ it("embeds the confirmation terminal while confirmation_terminal is active and c
     analystWorking: false,
   } as unknown as CodexVoiceSessionController;
 
-  act(() =>
-    root.render(
-      <ChetConversationPane
-        controller={controller}
-        chet={makeChet(true)}
-        isDark={false}
-        visible
-        onReviewRecovery={vi.fn()}
-      />,
-    ),
-  );
+  const render = (open: boolean) => {
+    const chet = makeChet(open);
+    act(() =>
+      root.render(
+        <>
+          <ChetConversationPane
+            controller={controller}
+            chet={chet}
+            isDark={false}
+            visible
+            onReviewRecovery={vi.fn()}
+          />
+          <CodexVoiceAnalystPane
+            controller={controller}
+            chet={chet}
+            analystPhase=""
+            visible
+            terminalVisible={false}
+          />
+        </>,
+      ),
+    );
+  };
+  render(true);
+  expect(host.textContent).not.toContain("chet.startUntrusted");
+  expect(
+    host.querySelector("#codex-voice-conversation-pane [data-chet-confirmation-terminal]"),
+  ).toBeNull();
   const card = host.querySelector<HTMLElement>(
-    '[data-chet-confirmation-terminal="chet-confirm-42"]',
+    '#codex-voice-analyst-pane [data-chet-confirmation-terminal="chet-confirm-42"]',
   );
   expect(card).toBeTruthy();
   const term = card?.querySelector<HTMLElement>('[data-mock-native-terminal="chet-confirm-42"]');
   expect(term?.dataset.wsUrl).toContain("/api/v1/codex_voice/analysts/chet-confirm-42/terminal");
   expect(term?.dataset.disconnectedTitle).toContain("chet.confirmationTerminalClosed");
 
-  act(() =>
-    root.render(
-      <ChetConversationPane
-        controller={controller}
-        chet={makeChet(false)}
-        isDark={false}
-        visible
-        onReviewRecovery={vi.fn()}
-      />,
-    ),
-  );
+  render(false);
   expect(host.querySelector("[data-chet-confirmation-terminal]")).toBeNull();
 });
 

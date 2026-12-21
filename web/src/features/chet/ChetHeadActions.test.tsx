@@ -178,13 +178,10 @@ it("keeps the full member order and sends each desktop action only to its own ha
   const voice = controller();
   const chet = chetConversationStub({ lifecycle: "running", status: runningStatus() });
   const interrupt = vi.fn();
-  const edit = vi.fn();
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
   await act(async () =>
-    root.render(
-      <ChetActionBar controller={voice} chet={chet} interrupt={interrupt} onEdit={edit} />,
-    ),
+    root.render(<ChetActionBar controller={voice} chet={chet} interrupt={interrupt} />),
   );
   const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-chet-actions] button")];
   expect(buttons.map((b) => b.textContent)).toEqual([
@@ -192,9 +189,8 @@ it("keeps the full member order and sends each desktop action only to its own ha
     "⌃C",
     "actors:relaunch",
     "actors:newSession",
-    "common:edit",
   ]);
-  const [stop, signal, restart, fresh, settings] = buttons;
+  const [stop, signal, restart, fresh] = buttons;
   await act(async () => signal!.click());
   expect(interrupt).toHaveBeenCalledOnce();
   expect(voice.cancelInvestigation).not.toHaveBeenCalled();
@@ -209,51 +205,42 @@ it("keeps the full member order and sends each desktop action only to its own ha
   await act(async () => {
     restart!.click();
     fresh!.click();
-    settings!.click();
     stop!.click();
   });
   expect(chet.restartChet).toHaveBeenCalledWith(false, expect.any(Function));
   expect(voice.startNewAnalyst).toHaveBeenCalledOnce();
-  expect(edit).toHaveBeenCalledOnce();
   expect(chet.stopChet).toHaveBeenCalledOnce();
   expect(voice.cancelInvestigation).not.toHaveBeenCalled();
 });
 
 it("keeps desktop actions subject to the same busy, call, work and restart restrictions", async () => {
   const render = async (voice: CodexVoiceSessionController, chet: ChetConversation) => {
-    await act(async () =>
-      root.render(<ChetActionBar controller={voice} chet={chet} onEdit={vi.fn()} />),
-    );
+    await act(async () => root.render(<ChetActionBar controller={voice} chet={chet} />));
     return [...host.querySelectorAll<HTMLButtonElement>("button")]
       .filter((b) => !b.disabled)
       .map((b) => b.textContent);
   };
   const running = chetConversationStub({ lifecycle: "running", status: runningStatus() });
-  const edit = "common:edit";
   const stop = "modals:chet.lifecycle.stop";
   expect(
     await render(controller(), { ...running, lifecycle: "busy", settledLifecycle: "running" }),
-  ).toEqual([edit]);
-  expect(await render(controller({ isEngaged: true }), running)).toEqual([stop, edit]);
+  ).toEqual([]);
+  expect(await render(controller({ isEngaged: true }), running)).toEqual([stop]);
   expect(await render(controller({ analystWorking: true }), running)).toEqual([
     stop,
     "actors:relaunch",
-    edit,
   ]);
   expect(await render(controller(), { ...running, status: runningStatus(true) })).toEqual([
     stop,
     "actors:relaunch",
-    edit,
   ]);
+  // 打开即自动启动，停止后由终端空状态重新启动：底栏整条隐藏。
   for (const lifecycle of ["not_started", "stopped"] as const) {
-    expect(await render(controller(), chetConversationStub({ lifecycle }))).toEqual([
-      "actors:launch",
-      edit,
-    ]);
+    await render(controller(), chetConversationStub({ lifecycle }));
+    expect(host.querySelector("[data-chet-actions]")).toBeNull();
   }
   expect(await render(controller(), { ...running, lifecycle: "stop_pending" })).toEqual([
     "modals:chet.lifecycle.retryStop",
-    edit,
   ]);
-  expect(await render(controller(), { ...running, lifecycleAction: "stop" })).toEqual([edit]);
+  expect(await render(controller(), { ...running, lifecycleAction: "stop" })).toEqual([]);
 });

@@ -434,6 +434,13 @@ export function AppModals({
   const [presentationViewerCacheByGroup, setPresentationViewerCacheByGroup] = useState<
     Record<string, string[]>
   >({});
+  const sharedGroup =
+    groupDoc?.group_id === selectedGroupId
+      ? groupDoc.shared_group
+      : groups.find((group) => group.group_id === selectedGroupId)?.shared;
+  const memberHandle = sharedGroup?.owner === false ? sharedGroup.handle : undefined;
+  // Only the owner's instance supplies the shared Group's foreman.
+  const creationRole = memberHandle ? "peer" : newActorRole;
   const {
     actorProfiles,
     actorProfilesBusy,
@@ -456,6 +463,7 @@ export function AppModals({
     handleCancelEditActor,
   } = useAppModalActorActions({
     selectedGroupId,
+    memberHandle,
     actors,
     runtimes,
     runtimeDetectionStatus,
@@ -476,7 +484,7 @@ export function AppModals({
     editActorCapabilityAutoloadText,
     setEditActorNotes,
     newActorId,
-    newActorRole,
+    newActorRole: creationRole,
     newActorRuntime,
     newActorCommand,
     newActorUseDefaultCommand,
@@ -1910,12 +1918,12 @@ export function AppModals({
         isOpen={modals.addActor}
         isDark={isDark}
         busy={busy}
-        hasForeman={hasForeman}
+        hasForeman={!!memberHandle || hasForeman}
         runtimes={runtimes}
         suggestedActorId={suggestedActorId}
         actorId={newActorId}
         onChangeActorId={setNewActorId}
-        role={newActorRole}
+        role={creationRole}
         onChangeRole={setNewActorRole}
         useProfile={newActorUseProfile}
         onChangeUseProfile={setNewActorUseProfile}

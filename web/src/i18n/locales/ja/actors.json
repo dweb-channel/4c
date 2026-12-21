@@ -63,7 +63,6 @@
   "runtimeSetupPaused": "設定が完了していません",
   "runtimeSetupPausedHint": "CCCC が接続する前に Hermes の設定が終了しました（プロバイダーを選ばなかった場合など）。今回の CCCC の実行中は自動で再試行せず、このエージェントへのメッセージは待機します。「起動」で接続を再試行してください。まだ設定が必要な場合は、設定ウィザードがもう一度開きます。",
   "runtimeStartupInputPending": "ターミナルの準備を待っています",
-  "runtimeStartupInputHint": "ターミナルに起動時の確認や案内が表示されているかもしれません。先にターミナルでご自身で対応してください。チャットの入力欄が表示されると、CCCC が待機中のメッセージを自動で送ります。入力欄が表示されているのにメッセージが送られない場合に限り、「対応済み、今すぐ送信」を選んでください。",
   "runtimeStartupInputHintQoder": "Qoder は準備ができたことを CCCC に知らせないため、待機中のメッセージは「対応済み、今すぐ送信」を選んだときにだけ送られます。先にターミナルでサインインや確認を済ませ、チャットの入力欄が表示されたら選んでください。",
   "runtimeStartupInputHintCodex": "まずターミナルでログインや確認を済ませてください。会話が開いてもメッセージが送られない場合に限り、「対応済み、今すぐ送信」を選んでください。",
   "runtimeManualStartRequired": "現在は自動では起動しません。設定を確認してから、手動で起動してみてください。",
@@ -250,8 +249,6 @@
   "command": "コマンド",
   "customCommandOverride": "カスタムコマンド",
   "runtimeChangesNote": "ランタイム/コマンドの変更は再起動後に反映されます。「保存して再起動」で即時適用できます。",
-  "backgroundSessionLabel": "バックグラウンドセッション（--bg）",
-  "backgroundSessionHint": "オフ（既定）：CCCC の端末で実行され、push/merge が可能です（再起動時は新しいセッションになります）。オン：Claude --bg を使い再起動後もセッションを保持・再開できますが、main/master への push/merge が制限されます。次回起動または再起動時に反映されます。",
   "secretManager": {
     "title": "環境変数",
     "configured": "設定済み変数",

@@ -1,4 +1,5 @@
 import type { ChetStatus } from "../../services/api/chet";
+import type { ChetConversation } from "./useChetConversation";
 
 /**
  * Where Chet's session stands, from the two facts the host reports: whether the user stopped
@@ -18,6 +19,11 @@ export type ChetLifecycle =
   | "running"
   /** No session and no stop: the next request starts Chet. */
   | "not_started";
+
+export function chetConfirmationGeneration(status?: ChetStatus | null): string | null {
+  if (!status?.confirmation_terminal || status.generation) return null;
+  return status.confirmation_generation?.trim() || null;
+}
 
 export function chetLifecycle(status: ChetStatus | null): ChetLifecycle {
   if (!status) return "unknown";
@@ -66,4 +72,16 @@ export function chetLifecycleNoteKey(lifecycle: ChetLifecycle): string {
  */
 export function chetLifecycleHeld(lifecycle: ChetLifecycle): boolean {
   return lifecycle === "busy" || lifecycle === "paused_busy" || lifecycle === "unknown";
+}
+
+/** Keep the title bar and bottom bar in sync while Chet starts. */
+export function chetLaunchShown(
+  chet: Pick<ChetConversation, "lifecycle" | "settledLifecycle" | "lifecycleAction">,
+): boolean {
+  const { lifecycle, lifecycleAction } = chet;
+  const shown = chetLifecycleHeld(lifecycle) ? chet.settledLifecycle : lifecycle;
+  return (
+    lifecycleAction === "start" ||
+    (lifecycleAction === null && (shown === "stopped" || shown === "not_started"))
+  );
 }

@@ -1,4 +1,11 @@
 {
+  "memberList": {
+    "title": "Members",
+    "disabled": "Disabled",
+    "select": "Select {{name}} as recipient",
+    "you": "You",
+    "owner": "Owner"
+  },
   "notifications": {
     "groupNotFound": "Group not found: {{groupId}}",
     "groupsUnavailable": "Could not load groups.",

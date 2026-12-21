@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { EditIcon, PlusIcon, RefreshIcon, StopIcon } from "../../components/Icons";
+import { PlusIcon, RefreshIcon, StopIcon } from "../../components/Icons";
 import { ActorMenu, actorMenuItemClass } from "../../components/agentTerminal/ActorMenu";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { ChetLifecycleKey } from "./ChetLifecycleKey";
+import { chetLaunchShown } from "./chetLifecycle";
 import { useChetRestart } from "./useChetRestart";
 import type { ChetConversation } from "./useChetConversation";
 
@@ -139,14 +140,11 @@ export function ChetHeadActions({ controller, chet }: Props) {
 const keyClass = "shrink-0 @max-[620px]/chet:!px-2";
 const labelClass = "@max-[520px]/chet:hidden";
 
-export function ChetActionBar({
-  controller,
-  chet,
-  onEdit,
-  interrupt,
-}: Props & { onEdit(): void; interrupt?: () => void }) {
+export function ChetActionBar({ controller, chet, interrupt }: Props & { interrupt?: () => void }) {
   const { t } = useTranslation(["modals", "actors", "common"]);
   const actions = useSessionActions({ controller, chet });
+  // 没在运行时底栏无事可做，整条隐藏，不留空条。
+  if (chetLaunchShown(chet)) return null;
   return (
     <footer
       data-chet-actions
@@ -209,19 +207,6 @@ export function ChetActionBar({
             </Button>
           ) : null}
         </ChetLifecycleKey>
-        <Button
-          type="button"
-          variant="ghost"
-          className={keyClass}
-          data-lcd-key
-          data-chet-edit-key
-          title={t("modals:chet.edit.menu")}
-          aria-label={t("modals:chet.edit.menu")}
-          onClick={onEdit}
-        >
-          <EditIcon size={16} />
-          <span className={labelClass}>{t("common:edit")}</span>
-        </Button>
       </div>
     </footer>
   );

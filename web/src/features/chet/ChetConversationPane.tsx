@@ -8,9 +8,8 @@ import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSes
 import { useVoiceViewedChetResults } from "../codexVoice/useVoiceViewedMessages";
 import { isAcpAuthenticationCode } from "../../utils/runtimeConfirmationKeys";
 import { ChetComposer } from "./ChetComposer";
-import { ChetConfirmationTerminal } from "./ChetConfirmationTerminal";
-import { ChetLifecycleNote, ChetStopWorkButton } from "./ChetLifecycleKey";
-import { chetLifecycleNoteKey, chetPause } from "./chetLifecycle";
+import { ChetStopWorkButton } from "./ChetLifecycleKey";
+import { chetConfirmationGeneration, chetDimTipKey, chetPause } from "./chetLifecycle";
 import { ChetTimeline } from "./ChetTimelineView";
 import { savedTurnsNotYetLoaded } from "./chetTimeline";
 import type { ChetConversation, ChetLifecycleFailure } from "./useChetConversation";
@@ -83,7 +82,7 @@ export function ChetConversationPane({
     void chet.startNewChet(freshStartToken);
   };
   const notices = [
-    startNotice(chet.status?.start_problem),
+    chetConfirmationGeneration(chet.status) ? "" : startNotice(chet.status?.start_problem),
     activityError,
     freshStartToken ? t("chet.resumeRefused") : "",
     chet.status?.history_write_failed ? t("chet.writeFailed") : "",
@@ -91,15 +90,7 @@ export function ChetConversationPane({
     chet.statusError ? statusFailureText(t, chet.statusError) : "",
     chet.lifecycleError ? lifecycleFailureText(t, chet.lifecycleError) : "",
   ].filter(Boolean);
-  const confirmationGeneration =
-    chet.status?.confirmation_terminal && chet.status.confirmation_generation?.trim()
-      ? chet.status.confirmation_generation.trim()
-      : null;
-  const untrustedWorkspace =
-    chet.status?.start_problem?.code === "claude_workspace_untrusted"
-      ? chet.status.start_problem.workspace
-      : undefined;
-  const lifecycleNote = chetLifecycleNoteKey(chet.lifecycle);
+  const pause = chetPause(chet.lifecycle);
   return (
     <section
       ref={paneRef}
@@ -133,13 +124,6 @@ export function ChetConversationPane({
           </SettingsNotice>
         </div>
       ) : null}
-      {confirmationGeneration ? (
-        <ChetConfirmationTerminal
-          generation={confirmationGeneration}
-          isVisible={visible}
-          workspace={untrustedWorkspace}
-        />
-      ) : null}
       <ChetTimeline
         items={chet.items}
         liveTurns={savedTurnsNotYetLoaded(chet.items, controller.conversation)}
@@ -170,19 +154,7 @@ export function ChetConversationPane({
           onReviewRecovery,
         }}
       />
-      {/* A stop that has not finished comes first: the old work may still run. */}
-      {chetPause(chet.lifecycle) ? (
-        !desktopActivity && (
-          <div
-            className="flex flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-1.5"
-            data-chet-lifecycle={chet.lifecycle}
-          >
-            <ChetLifecycleNote lifecycle={chet.lifecycle} className="min-w-0 flex-1">
-              {t(lifecycleNote)}
-            </ChetLifecycleNote>
-          </div>
-        )
-      ) : controller.analystWorking && desktopActivity !== "open" ? (
+      {!pause && controller.analystWorking && desktopActivity !== "open" ? (
         <div
           className="flex flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-1.5 text-xs text-[var(--color-text-muted)]"
           data-chet-working
@@ -207,8 +179,8 @@ export function ChetConversationPane({
         onDismissProblem={chet.clearComposerProblem}
         onReviewRecovery={onReviewRecovery}
         sendBlocked={
-          chetPause(chet.lifecycle)
-            ? t(lifecycleNote)
+          pause
+            ? t(chetDimTipKey(pause))
             : chet.status?.restart_required
               ? t("chet.restartRequired.composer")
               : ""

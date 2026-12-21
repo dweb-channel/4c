@@ -7,7 +7,15 @@ import * as switchState from "../../features/runtimeSwitch/runtimeSwitchState";
 import { useGroupStore, useModalStore, useUIStore } from "../../stores";
 import i18n, { i18nReady } from "../../i18n";
 import type { Actor } from "../../types";
+import { suggestActorId } from "./actorCreateModel";
 import { useAppModalActorActions } from "./useAppModalActorActions";
+
+it("suggests ordinary names and skips this member's already assigned IDs", () => {
+  const ids = ["bob-antigravity-1", "antigravity-2"];
+  expect(suggestActorId("antigravity", [], "bob")).toBe("antigravity-1");
+  expect(suggestActorId("antigravity", ids, "bob")).toBe("antigravity-3");
+  expect(suggestActorId("antigravity", ids)).toBe("antigravity-1");
+});
 
 describe("useAppModalActorActions confirmation", () => {
   it("preserves the result and confirmation state of each save path", async () => {

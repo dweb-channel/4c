@@ -597,7 +597,8 @@
   border-color: var(--color-border-focus);
 }
 
-:root[data-ui-style="preview"] [data-chet-composer-box] textarea {
+/* 带上 .glass-input，压过对话框内输入框的底色规则，否则框里会再套一层灰底。 */
+:root[data-ui-style="preview"] [data-chet-composer-box] textarea.glass-input {
   min-height: 2.75rem;
   /* Room on the right for the floating Send key. */
   padding: 0.25rem 5.5rem 0.25rem 0.375rem;

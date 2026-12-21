@@ -404,6 +404,13 @@ export function useChatTab({
     return shared.people.filter((person) => !person.removed && person.handle !== shared.handle);
   }, [shared, sendGroupId, selectedGroupId]);
 
+  const sharedAgents = useMemo(() => {
+    const members = new Set(sharedPeople.map((p) => p.handle));
+    return (shared?.agents ?? []).filter(
+      (a) => a.enabled && members.has(a.handle) && !actors.some((local) => local.id === a.id),
+    );
+  }, [shared, sharedPeople, actors]);
+
   // Recipient parsing accepts tokens selected from either the current group or
   // the destination group, because @ suggestions can switch source by cursor
   // position while selected chips still serialize into one toText field.
@@ -417,9 +424,10 @@ export function useChatTab({
       const id = String(a.id || "").trim();
       if (id) out.add(id);
     }
+    for (const agent of sharedAgents) out.add(agent.id);
     for (const person of sharedPeople) out.add(`user:${person.handle}`);
     return out;
-  }, [actors, recipientActors, sharedPeople]);
+  }, [actors, recipientActors, sharedPeople, sharedAgents]);
 
   const crossGroupValidRecipientSet = useMemo(() => {
     // Keep an existing service target visible on a changed route so the
@@ -1714,6 +1722,7 @@ export function useChatTab({
     setQuotedVoiceDocumentRef,
     clearQuotedVoiceDocumentRef: () => setQuotedVoiceDocumentRef(null),
     sharedPeople,
+    sharedAgents,
     toTokens,
     unavailableRecipients,
     toggleRecipient,

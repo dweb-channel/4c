@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { Bot, Check, Crown, UsersRound } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Dialog, DialogSheetContent, DialogTitle } from "../../components/ui/dialog";
+import { IconButton } from "../../components/ui/icon-button";
+import { useChatObscuringView } from "../../hooks/useChatObscuringView";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useComposerStore, useGroupStore } from "../../stores";
+import type { Actor } from "../../types";
+import { classNames } from "../../utils/classNames";
+import { fetchGroup } from "../../services/api/groups";
+import "./chatMembers.css";
+
+type Props = {
+  groupId: string;
+  actors: Actor[];
+  header: HTMLElement;
+  compact: boolean;
+  canSelect: boolean;
+  selected: string[];
+  composer: RefObject<HTMLTextAreaElement | null>;
+};
+
+type Entry = { id: string; title?: string | null; enabled?: boolean };
+
+export function ChatMembers({
+  groupId,
+  actors,
+  header,
+  compact,
+  canSelect,
+  selected,
+  composer,
+}: Props) {
+  const { t } = useTranslation("chat");
+  const shared = useGroupStore((s) =>
+    s.groupDoc?.group_id === groupId ? s.groupDoc.shared_group : undefined,
+  );
+  const wide = useMediaQuery("(min-width: 1100px)") && !compact;
+  const [collapsed, setCollapsed] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const choosing = useRef(false);
+  const available = !!shared && !shared.read_only;
+  const open = available && (wide ? !collapsed : sheet);
+  useChatObscuringView(!wide && open);
+  useEffect(() => {
+    if (wide || !available) setSheet(false);
+  }, [wide, available]);
+  // People can join or leave without sending a message or an agent card.
+  // Reconcile only this active share and never replace a newer Group snapshot.
+  useEffect(() => {
+    if (!available) return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (document.hidden) return;
+      const before = useGroupStore.getState().groupDoc;
+      if (before?.group_id !== groupId) return;
+      const result = await fetchGroup(groupId, { noCache: true, signal: controller.signal });
+      const current = useGroupStore.getState();
+      if (
+        controller.signal.aborted ||
+        !result.ok ||
+        result.result.group.group_id !== groupId ||
+        current.groupDoc?.shared_group !== before.shared_group ||
+        current.groupDoc?.group_id !== groupId
+      )
+        return;
+      const next = result.result.group.shared_group;
+      if (JSON.stringify(next) !== JSON.stringify(before.shared_group)) {
+        current.setGroupDoc({ ...current.groupDoc, shared_group: next });
+      }
+    };
+    const timer = window.setInterval(refresh, 15000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [available, groupId]);
+  if (!available) return null;
+
+  function choose(id: string) {
+    const state = useComposerStore.getState();
+    if (
+      !canSelect ||
+      state.activeGroupId !== groupId ||
+      state.replyTarget ||
+      (state.destGroupId && state.destGroupId !== groupId)
+    )
+      return;
+    state.setToText(id);
+    if (wide) composer.current?.focus();
+    else {
+      choosing.current = true;
+      setSheet(false);
+    }
+  }
+
+  const rowClass =
+    "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm pointer-coarse:min-h-11";
+  function row(entry: Entry, recipient?: string, person?: { owner?: boolean; self?: boolean }) {
+    const label = entry.title?.trim() || entry.id;
+    const active = !!recipient && selected.includes(recipient);
+    const selectable = !!recipient && canSelect && entry.enabled !== false;
+    const content = (
+      <>
+        {person ? (
+          <span
+            aria-hidden
+            className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--glass-tab-bg)] font-medium uppercase"
+          >
+            {Array.from(label)[0]}
+          </span>
+        ) : (
+          <Bot
+            aria-hidden
+            size={17}
+            strokeWidth={1.6}
+            className="shrink-0 text-[var(--color-text-secondary)]"
+          />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className={classNames("block truncate", person && "font-medium")}>{label}</span>
+          {entry.title && label !== entry.id && (
+            <span className="block truncate text-xs text-[var(--color-text-secondary)]">
+              {entry.id}
+            </span>
+          )}
+        </span>
+        {person?.self && (
+          <span className="shrink-0 text-xs text-[var(--color-text-secondary)]">
+            {t("memberList.you")}
+          </span>
+        )}
+        {person?.owner && (
+          <span title={t("memberList.owner")}>
+            <Crown size={15} aria-label={t("memberList.owner")} />
+          </span>
+        )}
+        {entry.enabled === false && (
+          <span className="shrink-0 text-xs">{t("memberList.disabled")}</span>
+        )}
+        {active && <Check aria-hidden size={15} />}
+      </>
+    );
+    const title = label === entry.id ? entry.id : label + " · " + entry.id;
+    return selectable ? (
+      <button
+        key={entry.id}
+        type="button"
+        title={t("memberList.select", { name: title })}
+        className={classNames(
+          rowClass,
+          "hover:bg-[var(--glass-tab-bg-hover)]",
+          active && "bg-[var(--glass-accent-bg)]",
+        )}
+        aria-pressed={active}
+        onClick={() => choose(recipient)}
+      >
+        {content}
+      </button>
+    ) : (
+      <div
+        key={entry.id}
+        title={title}
+        className={classNames(
+          rowClass,
+          entry.enabled === false && "text-[var(--color-text-secondary)]",
+        )}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  const people = (shared.people ?? []).filter((p) => !p.removed && p.handle !== shared.handle);
+  const list = (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 text-[var(--color-text-primary)]">
+      {people.map((person) => {
+        const id = "user:" + person.handle;
+        const agents = shared.agents?.filter((a) => a.handle === person.handle) ?? [];
+        return (
+          <section key={id} className="mb-3">
+            {row({ id, title: person.name || person.handle }, id, person)}
+            {agents.length > 0 && (
+              <div className="ml-5 border-l border-[var(--glass-border-subtle)] pl-1">
+                {agents.map((a) => row(a, a.id))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+      {row({ id: shared.handle }, undefined, { self: true, owner: shared.owner })}
+      {actors.length > 0 && (
+        <div className="ml-5 border-l border-[var(--glass-border-subtle)] pl-1">
+          {actors.map((a) => row(a, a.id))}
+        </div>
+      )}
+    </div>
+  );
+  const label = t("memberList.title");
+  const title = (
+    <>
+      {label}{" "}
+      <span aria-hidden className="ml-1 text-xs tabular-nums text-[var(--color-text-secondary)]">
+        {people.length + 1}
+      </span>
+    </>
+  );
+  return (
+    <>
+      {createPortal(
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="sm"
+          label={label}
+          aria-expanded={open}
+          aria-haspopup={wide ? undefined : "dialog"}
+          className={classNames(
+            "shrink-0 max-md:h-11 max-md:w-11",
+            open
+              ? "bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)]"
+              : "text-[var(--color-text-secondary)]",
+          )}
+          onClick={() => (wide ? setCollapsed(!collapsed) : setSheet(true))}
+        >
+          <UsersRound aria-hidden size={18} strokeWidth={1.5} />
+        </IconButton>,
+        header,
+      )}
+      {wide ? (
+        <aside
+          aria-label={label}
+          inert={!open}
+          aria-hidden={!open}
+          className={classNames(
+            "shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none",
+            open ? "w-60" : "w-0",
+          )}
+        >
+          <div className="flex h-full w-60 flex-col border-l border-[var(--glass-border-subtle)]">
+            <h2 className="px-4 pb-2 pt-4 text-sm font-semibold">{title}</h2>
+            {list}
+          </div>
+        </aside>
+      ) : (
+        <Dialog open={sheet} onOpenChange={setSheet}>
+          <DialogSheetContent
+            className="chat-members-sheet w-[min(88vw,20rem)] p-0 sm:w-80"
+            onCloseAutoFocus={(e) => {
+              if (choosing.current) {
+                e.preventDefault();
+                choosing.current = false;
+                composer.current?.focus();
+              }
+            }}
+          >
+            <DialogTitle className="px-4 py-4 text-base">{title}</DialogTitle>
+            {list}
+          </DialogSheetContent>
+        </Dialog>
+      )}
+    </>
+  );
+}

@@ -1,4 +1,11 @@
 {
+  "memberList": {
+    "title": "成员",
+    "disabled": "已停用",
+    "select": "列为收件人：{{name}}",
+    "you": "我",
+    "owner": "群主"
+  },
   "notifications": {
     "groupNotFound": "找不到工作组：{{groupId}}",
     "groupsUnavailable": "无法加载工作组。",

@@ -1,7 +1,5 @@
-import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { RuntimeModelPicker } from "./RuntimeModelPicker";
 import { isModelRuntime } from "./runtimeModelCommand";
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { RuntimeCategoryPicker } from "../../features/runtimeSwitch/RuntimeCategoryPicker";
 import {
@@ -204,7 +202,6 @@ export interface EditActorSavePayload {
   defaultScopeKey?: string;
   profileId?: string;
   convertToCustom?: boolean;
-  backgroundSession?: boolean;
   grokBotUrl?: string;
   // A later notes/binding/restart failure must not replay committed secret edits.
   onSecretsSaved?: (keys: string[]) => void;
@@ -1326,8 +1323,6 @@ function EditActorConfigModal({
   const [webSetupRuntime, setWebSetupRuntime] = useState("");
   const savedDefaultScopeKey = savedActor?.default_scope_key || "";
   const [defaultScopeKey, setDefaultScopeKey] = useState(savedDefaultScopeKey);
-  const savedBackgroundSession = Boolean(savedActor?.background_session);
-  const [backgroundSession, setBackgroundSession] = useState(savedBackgroundSession);
   const [directoryBusy, setDirectoryBusy] = useState(false);
   const attachedScopes = scopes.filter((scope) => scope.scope_key && scope.url);
   const scopeUnavailable = Boolean(
@@ -1473,14 +1468,6 @@ function EditActorConfigModal({
   );
   const conversationRuntime =
     editMode === "profile" ? selectedProfile?.runtime || runtime : runtime;
-  const isExternalSession =
-    isNativeActor ||
-    savedActor?.runner === "external_session" ||
-    savedActor?.runner_effective === "external_session";
-  const showBackgroundSessionToggle =
-    !isExternalSession && category === "managed" && conversationRuntime === "claude";
-  const backgroundSessionChanged =
-    showBackgroundSessionToggle && backgroundSession !== savedBackgroundSession;
   const stagingGrok =
     conversationRuntime === "grok_web_model" && conversationRuntime !== savedRuntime;
   const grokTargetChanged =
@@ -1505,7 +1492,6 @@ function EditActorConfigModal({
     defaultScopeKey !== savedDefaultScopeKey ||
     capabilityChanged ||
     grokTargetChanged ||
-    backgroundSessionChanged ||
     pendingConvertToCustom ||
     (editMode === "custom" &&
       (linked ||
@@ -1731,7 +1717,6 @@ function EditActorConfigModal({
     setManagedSwitchDone(false);
     setWebSetupRuntime("");
     setDefaultScopeKey(savedDefaultScopeKey);
-    setBackgroundSession(savedBackgroundSession);
     setAdvancedTab(null);
     setAdvancedOpenChoice(null);
     secretFetchSeqRef.current += 1;
@@ -1761,7 +1746,6 @@ function EditActorConfigModal({
     linkedProfileOwner,
     linkedProfileScope,
     savedActor?.runtime_mode,
-    savedBackgroundSession,
     savedDefaultScopeKey,
   ]);
 
@@ -2110,7 +2094,6 @@ function EditActorConfigModal({
           capabilityAutoload,
           defaultScopeKey,
           profileId,
-          ...(backgroundSessionChanged ? { backgroundSession } : {}),
           ...(grokTargetChanged ? { grokBotUrl: grokBotUrl!.trim() } : {}),
         });
       } catch (e) {
@@ -2148,7 +2131,6 @@ function EditActorConfigModal({
         capabilityAutoload,
         defaultScopeKey,
         convertToCustom: linked && pendingConvertToCustom,
-        ...(backgroundSessionChanged ? { backgroundSession } : {}),
         onSecretsSaved: (keys) => {
           if (initializedDraftIdentityRef.current !== identity) return;
           secretFetchSeqRef.current += 1;
@@ -2681,29 +2663,6 @@ function EditActorConfigModal({
                             )}
                           </DeepSeekCommandDetails>
                         </div>
-                      )}
-                      {showBackgroundSessionToggle && (
-                        <Field
-                          data-claude-background-session
-                          className="flex flex-row items-start justify-between gap-4 rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)] px-3.5 py-3"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <FieldLabel className="block text-[13px] font-medium text-[var(--color-text-primary)]">
-                              {t("backgroundSessionLabel")}
-                            </FieldLabel>
-                            <FieldDescription className="text-xs leading-5 text-[var(--color-text-muted)]">
-                              {t("backgroundSessionHint")}
-                            </FieldDescription>
-                          </div>
-                          <Switch
-                            checked={backgroundSession}
-                            onCheckedChange={(next) => setBackgroundSession(next)}
-                            disabled={busy === "actor-update"}
-                            className="mt-0.5 shrink-0"
-                          >
-                            <SwitchThumb />
-                          </Switch>
-                        </Field>
                       )}
                       {stagingGrok && (
                         <div className="space-y-2">
