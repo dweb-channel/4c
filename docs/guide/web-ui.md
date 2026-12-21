@@ -1694,12 +1694,18 @@ headings use smaller phone sizes, and document content scrolls within the availa
 space. Wider layouts use
 the existing workspace arrangement.
 
-A direct connection lets two Groups exchange messages while keeping their members separate.
-To share a Group, open **Group connections → Shared → Start sharing**.
+### Invite people to a group chat
+
+For a conversation that everyone can follow, open **Group connections → Invite
+to Group → Start sharing**. To send messages and files between two independent
+teams, use **Connect another Group**. To bring an existing session into this
+Group from a paired computer, choose **Add existing agent**.
 The first share includes committed project files. A Group without a committed
 project starts with an empty shared folder. Once it is ready, use **Create and
-copy key** and send the key privately. On the other computer, open **New → Join
-a shared Group**, paste the invitation key and select **Join**. The shared folder
+copy key** and send the key privately. The owner can also invite someone from
+the **Members** panel. On the other computer, open **New → Join group chat**,
+paste the invitation key and select **Join**. The shared Group appears in the
+sidebar, separate from any local Group with the same name. The shared folder
 downloads automatically and becomes the new Group's working directory. For an
 older invitation without a folder address, ask the owner to copy the key again.
 
@@ -1708,7 +1714,7 @@ that draft shares the changes without opening this panel. After a restart,
 agents resume in their existing working directories. Folder synchronization
 reconnects independently. Existing conversations, native sessions and agents
 with an explicit directory keep their original paths.
-In **Shared**, expand a draft's file count to see which files changed.
+In **Invite to Group**, expand a draft's file count to see which files changed.
 The owner can review and publish the draft there without making another copy.
 
 Leaving removes the managed project, draft copies and previews from this
@@ -1728,13 +1734,21 @@ recipient before sending. Disabled agents remain visible. Each terminal stays on
 host computer. Ordinary Groups and Groups with only a direct connection have no
 member sidebar. Other Groups’ directories never appear in this list.
 
-In a shared Group, select one or more people such as `user:alice` in the recipient row
-above the message box. This works even when the Group has no agents. Replying to a
-person selects that person. Selecting an agent or `@all` clears the people selection,
-and selecting a person clears agent selections. Mail is available only for agents.
-Typing `@user:alice` in the message body leaves the recipient selection unchanged.
+Members can read the conversation from when sharing began. Sending a message
+with no one selected leaves the agents idle. Type `@` and pick a person or an
+agent, or select them in **Members**. The selection appears above the input.
+Everyone in the Group can still read the discussion. To call every enabled
+agent, choose **Everyone**. The label shows how many agents that includes.
+Send directly, without a confirmation step. The selection clears after a send.
+Pasting text that contains `@all` does not select anyone.
 
-Recipient selections are remembered separately for each Group while the Web page remains open.
+Select the delivery indicator under your own message to check which member
+devices have confirmed receipt and which are still unconfirmed. This indicates
+device synchronization only. It does not tell you who read the message or
+whether an agent completed any work. An agent added later can look up earlier
+messages from the current share without receiving them all as new tasks.
+
+In ordinary Groups, recipient selections are remembered separately for each Group while the Web page remains open.
 Sending a normal message keeps the selection; switching Groups restores that Group's selection
 and unsent draft. Use Clear recipients to return to the Group's default routing.
 Reply recipients are temporary: canceling or sending a reply restores the normal selection.

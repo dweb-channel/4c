@@ -1,4 +1,13 @@
 {
+  "sharedChat": {
+    "placeholder": "Message the group, type @ to mention someone",
+    "all": "Everyone",
+    "count_one": "{{count}} agent",
+    "count_other": "{{count}} agents",
+    "everyone_one": "@Everyone · {{count}} agent",
+    "everyone_other": "@Everyone · {{count}} agents",
+    "remove": "Remove {{name}}"
+  },
   "memberList": {
     "title": "Members",
     "disabled": "Disabled",
@@ -1011,6 +1020,14 @@
     "sentHint": "The target Group received the message. This does not mean an agent has read or answered it.",
     "failedHint": "The message was not delivered. Send a new message after resolving the failure.",
     "unconfirmedHint": "The delivery window ended without a receipt. The target may have received it; check before sending again."
+  },
+  "sharedDelivery": {
+    "deliveredOne": "Delivered to device",
+    "deliveredCount": "Delivered {{delivered}}/{{total}}",
+    "unconfirmed": "Delivery unconfirmed",
+    "showDetails": "View device delivery ({{delivered}}/{{total}})",
+    "receivedHeading": "Received by device · {{count}}",
+    "pendingHeading": "Unconfirmed · {{count}}"
   },
   "connectCancellation": {
     "queued": "Cancellation pending",

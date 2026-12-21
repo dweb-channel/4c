@@ -1,4 +1,13 @@
 {
+  "sharedChat": {
+    "placeholder": "发到群聊，输入 @ 点名",
+    "all": "全体成员",
+    "count_one": "{{count}} 个 Agent",
+    "count_other": "{{count}} 个 Agent",
+    "everyone_one": "@全体成员 · {{count}} 个 Agent",
+    "everyone_other": "@全体成员 · {{count}} 个 Agent",
+    "remove": "取消点名 {{name}}"
+  },
   "memberList": {
     "title": "成员",
     "disabled": "已停用",
@@ -1011,6 +1020,14 @@
     "sentHint": "目标工作组已收到消息，不代表智能体已阅读或回复。",
     "failedHint": "消息未送达。解决故障后可重新发送。",
     "unconfirmedHint": "投递期限内未收到回执。目标可能已收到消息，请先确认再重发。"
+  },
+  "sharedDelivery": {
+    "deliveredOne": "已送达设备",
+    "deliveredCount": "已送达 {{delivered}}/{{total}}",
+    "unconfirmed": "待确认送达",
+    "showDetails": "查看设备送达情况（{{delivered}}/{{total}}）",
+    "receivedHeading": "设备已收到 · {{count}}",
+    "pendingHeading": "未确认 · {{count}}"
   },
   "connectCancellation": {
     "queued": "取消待同步",

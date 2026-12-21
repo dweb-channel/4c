@@ -398,6 +398,7 @@ export function ChatTab({
     clearQuotedVoiceDocumentRef,
     sharedPeople,
     sharedAgents,
+    sharedChat,
     toTokens,
     unavailableRecipients,
     toggleRecipient,
@@ -1351,6 +1352,7 @@ export function ChatTab({
     (hasAnyChatMessages || hasChatFilter || hasWaitingReplies || chatWindowProps?.mode === "go");
   const showSetupNotice =
     !readOnly &&
+    (!sharedChat || needsNativeResume) &&
     (needsScope || needsActors || needsNativeResume) &&
     chatMessages.length > 0 &&
     !(inlineReplyEditor !== null && hideDockForKeyboard);
@@ -2243,6 +2245,7 @@ export function ChatTab({
                         onClearQuotedVoiceDocumentRef={clearQuotedVoiceDocumentRef}
                         sharedPeople={sharedPeople}
                         sharedAgents={sharedAgents}
+                        sharedChat={sharedChat}
                         toTokens={toTokens}
                         unavailableRecipients={unavailableRecipients}
                         onToggleRecipient={toggleRecipient}

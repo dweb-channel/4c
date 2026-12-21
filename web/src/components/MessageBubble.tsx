@@ -67,6 +67,7 @@ import { PinIcon } from "./Icons";
 import { messageBlobAttachments } from "./messageBubble/attachmentPreviewItems";
 import { useGroupStore, useUIStore } from "../stores";
 import { SharedRevokedMark } from "../features/sharedGroups/SharedRevokedMark";
+import { useGroupDelivery } from "../features/sharedGroups/useGroupDelivery";
 import {
   CHET_NAME,
   CHET_PRINCIPAL,
@@ -156,6 +157,7 @@ export const MessageBubble = memo(
     const isChetAnswerMessage = isChetAnswer(ev);
     const isOptimistic = !!(ev.data as Record<string, unknown> | undefined)?._optimistic;
     const isStreaming = !!ev._streaming;
+    const sharedDelivery = useGroupDelivery(ev);
     // A filtered view's way into the whole conversation; a message still being sent or
     // written has no place there yet.
     const showInConversation =
@@ -528,6 +530,7 @@ export const MessageBubble = memo(
     );
     // A spectator of a read-only exhibit is not the Group's user.
     const userRecipientLabel = readOnly ? t("senderUser") : t("messageAuthorYou");
+    const isGroupChat = (msgData as { group_chat?: unknown } | undefined)?.group_chat === true;
     const toLabel = useMemo(() => {
       return buildToLabel({
         hasDestination,
@@ -538,6 +541,7 @@ export const MessageBubble = memo(
         displayNameMap,
         destinationNames,
         userLabel: userRecipientLabel,
+        groupChat: isGroupChat,
       });
     }, [
       destinationNames,
@@ -546,6 +550,7 @@ export const MessageBubble = memo(
       dstTo,
       groupLabelById,
       hasDestination,
+      isGroupChat,
       recipients,
       userRecipientLabel,
     ]);
@@ -834,6 +839,7 @@ export const MessageBubble = memo(
           visibleReadStatusEntries={visibleReadStatusEntries}
           browserRecipientIds={browserGroupRecipientIds(ev, actors)}
           webModelDeliveryStatus={webModelDeliveryStatus}
+          sharedDelivery={isUserMessage && !readOnly && !isOptimistic ? sharedDelivery : null}
           readPreviewEntries={readPreviewEntries}
           readPreviewOverflow={readPreviewOverflow}
           displayNameMap={displayNameMap}

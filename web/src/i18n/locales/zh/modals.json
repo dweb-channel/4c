@@ -1170,8 +1170,8 @@
     "groupMessageFold": "收起"
   },
   "joinShared": {
-    "tab": "加入共享工作组",
-    "intro": "加入后自动下载工作组的共享文件夹。",
+    "tab": "加入群聊",
+    "intro": "粘贴邀请密钥加入群聊，共享文件夹会自动同步。",
     "key": "邀请密钥",
     "keyPlaceholder": "cccc-group:…",
     "yourName": "群内昵称（可选）",

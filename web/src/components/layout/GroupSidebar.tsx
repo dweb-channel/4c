@@ -21,6 +21,10 @@ import {
 } from "../Icons";
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
 import { SidebarBrandName } from "./SidebarBrandName";
+import {
+  findDuplicateGroupTitles,
+  sidebarTitleKey,
+} from "../../features/sharedGroups/useSharedGroupLabel";
 import { GroupSidebarItem } from "./GroupSidebarItem";
 import { GroupSidebarSortableList } from "./GroupSidebarSortableList";
 import { useBrandingStore } from "../../stores";
@@ -174,6 +178,7 @@ export function GroupSidebar({
       ),
     [archivedGroups, selectedGroupId],
   );
+  const duplicateTitles = useMemo(() => findDuplicateGroupTitles(orderedGroups), [orderedGroups]);
   const autoArchivedOpen =
     selectedArchived ||
     (orderedGroups.length > 0 && workingGroups.length === 0 && archivedGroups.length > 0);
@@ -284,6 +289,7 @@ export function GroupSidebar({
         return (
           <GroupSidebarSortableList
             groups={groups}
+            duplicateTitles={duplicateTitles}
             section={section}
             selectedGroupId={selectedGroupId}
             isDark={isDark}
@@ -313,6 +319,7 @@ export function GroupSidebar({
               <GroupSidebarItem
                 key={gid}
                 group={g}
+                ambiguousTitle={duplicateTitles.has(sidebarTitleKey(g))}
                 isActive={gid === selectedGroupId}
                 isCollapsed={isCollapsed}
                 isArchived={isArchivedSection}
@@ -346,6 +353,7 @@ export function GroupSidebar({
       onRestoreGroup,
       onOpenGroupConnections,
       connect?.groupConnections,
+      duplicateTitles,
       onSelectGroup,
       onWarmGroup,
       readOnly,

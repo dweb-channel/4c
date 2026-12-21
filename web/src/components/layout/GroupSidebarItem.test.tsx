@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { GroupMeta } from "../../types";
 
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
+import { GroupSidebar } from "./GroupSidebar";
 import { GroupSidebarItem } from "./GroupSidebarItem";
 import { SortableGroupItem } from "./SortableGroupItem";
+import { findDuplicateGroupTitles } from "../../features/sharedGroups/useSharedGroupLabel";
 
 import { BRAND_CARD_CLOSE_DELAY_MS, SidebarBrandName } from "./SidebarBrandName";
 
@@ -67,6 +69,128 @@ describe("GroupSidebarItem mobile actions", () => {
       expect(newKey.getAttribute("aria-label")).not.toContain("shared.readOnly");
     },
   );
+
+  it.each([GroupSidebarItem, SortableGroupItem])(
+    "shows owner source only when titles collide and falls back to the icon on legacy replicas in %s",
+    async (Row) => {
+      const render = (isCollapsed: boolean) =>
+        act(async () =>
+          root.render(
+            <>
+              <Row
+                group={{
+                  group_id: "g_member",
+                  title: "Alpha",
+                  shared: { owner: false, owner_name: "Alice", read_only: false },
+                }}
+                ambiguousTitle
+                isDark={false}
+                isActive={false}
+                isCollapsed={isCollapsed}
+                onSelect={vi.fn()}
+              />
+              <Row
+                group={{
+                  group_id: "g_owner",
+                  title: "Alpha",
+                  shared: { owner: true, read_only: false },
+                }}
+                ambiguousTitle
+                isDark={false}
+                isActive={false}
+                isCollapsed={isCollapsed}
+                onSelect={vi.fn()}
+              />
+              <Row
+                group={{
+                  group_id: "g_legacy",
+                  title: "Alpha",
+                  shared: { owner: false, read_only: false },
+                }}
+                ambiguousTitle
+                isDark={false}
+                isActive={false}
+                isCollapsed={isCollapsed}
+                onSelect={vi.fn()}
+              />
+            </>,
+          ),
+        );
+      await render(false);
+      const [member, owner, legacy] = host.querySelectorAll("[data-shared-group-badge]");
+      expect(member.textContent).toBe("shared.sourceOwner");
+      expect(owner.textContent).toBe("shared.owner");
+      // 老服务没有 owner_name 且非群主时，回退到原有共享图标。
+      expect(legacy.textContent).toBe("");
+      expect(legacy.querySelector("svg")).not.toBeNull();
+
+      await render(true);
+      const collapsedRows = host.querySelectorAll('[data-sidebar-group-row="collapsed"]');
+      expect(collapsedRows).toHaveLength(3);
+      expect(collapsedRows[0].getAttribute("aria-label")).toContain("shared.badgeMember");
+      expect(collapsedRows[1].getAttribute("aria-label")).toContain("shared.badgeOwner");
+      expect(collapsedRows[2].getAttribute("aria-label")).toContain("shared.badge");
+    },
+  );
+
+  it("keeps a local Group and a same-named shared Group separate in GroupSidebar and marks only the collision", async () => {
+    const groups: GroupMeta[] = [
+      { group_id: "g_local", title: "cccc" },
+      {
+        group_id: "g_shared_same",
+        title: " CCCC ",
+        shared: { owner: false, owner_name: "bob", read_only: false },
+      },
+      {
+        group_id: "g_shared_unique",
+        title: "Design",
+        shared: { owner: false, owner_name: "Alice", read_only: false },
+      },
+    ];
+    expect(findDuplicateGroupTitles(groups).has("cccc")).toBe(true);
+    expect(findDuplicateGroupTitles(groups).has("design")).toBe(false);
+
+    const onSelectGroup = vi.fn();
+    await act(async () =>
+      root.render(
+        <GroupSidebar
+          orderedGroups={groups}
+          archivedGroupIds={[]}
+          selectedGroupId="g_local"
+          isOpen
+          isCollapsed={false}
+          sidebarWidth={248}
+          isDark={false}
+          readOnly={false}
+          onSelectGroup={onSelectGroup}
+          onClose={vi.fn()}
+          onToggleCollapse={vi.fn()}
+          onResizeWidth={vi.fn()}
+          onReorderSection={vi.fn()}
+          onArchiveGroup={vi.fn()}
+          onRestoreGroup={vi.fn()}
+        />,
+      ),
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-sidebar-group-row]")];
+    expect(rows).toHaveLength(3);
+    // 本地同名组无共享徽标，不被覆盖。
+    expect(rows[0].querySelector("[data-shared-group-badge]")).toBeNull();
+    // 同名共享组展开态直接显示来源。
+    expect(rows[1].querySelector("[data-shared-group-badge]")?.textContent).toBe(
+      "shared.sourceOwner",
+    );
+    // 非同名共享组保持简洁图标。
+    expect(rows[2].querySelector("[data-shared-group-badge]")?.textContent).toBe("");
+
+    await act(async () =>
+      rows[0].querySelector<HTMLButtonElement>('button[role="button"]')!.click(),
+    );
+    await act(async () =>
+      rows[1].querySelector<HTMLButtonElement>('button[role="button"]')!.click(),
+    );
+    expect(onSelectGroup.mock.calls).toEqual([["g_local"], ["g_shared_same"]]);
+  });
 
   it("marks the Group a realtime call talks to, beside its name and on its collapsed key", async () => {
     const { useVoiceTargetStore } = await import("../../stores/useVoiceTargetStore");

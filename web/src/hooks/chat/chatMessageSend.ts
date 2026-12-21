@@ -50,6 +50,7 @@ export function buildOptimisticMessage(input: {
   text: string;
   to: string[];
   messageMode: MessageMode;
+  groupChat?: boolean;
   replyTarget: ReplyTarget;
   refs: MessageRef[];
   files: File[];
@@ -71,6 +72,7 @@ export function buildOptimisticMessage(input: {
     data: {
       text: input.text,
       to: input.to,
+      ...(input.groupChat ? { group_chat: true } : {}),
       message_mode: input.replyTarget
         ? normalizeReplyMessageMode(input.messageMode)
         : input.messageMode,

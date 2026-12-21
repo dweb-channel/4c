@@ -1,4 +1,13 @@
 {
+  "sharedChat": {
+    "placeholder": "グループに送信。@ でメンバーを指定",
+    "all": "全員",
+    "count_one": "エージェント {{count}} 件",
+    "count_other": "エージェント {{count}} 件",
+    "everyone_one": "@全員 · エージェント {{count}} 件",
+    "everyone_other": "@全員 · エージェント {{count}} 件",
+    "remove": "{{name}} の指定を解除"
+  },
   "memberList": {
     "title": "メンバー",
     "disabled": "無効",
@@ -1011,6 +1020,14 @@
     "sentHint": "対象グループが受信しました。エージェントの既読や返信を意味するものではありません。",
     "failedHint": "メッセージは配信されませんでした。問題の解決後に再送してください。",
     "unconfirmedHint": "配信期限内に受信確認を取得できませんでした。相手が受信済みの可能性があるため、再送前に確認してください。"
+  },
+  "sharedDelivery": {
+    "deliveredOne": "端末に配信済み",
+    "deliveredCount": "配信済み {{delivered}}/{{total}}",
+    "unconfirmed": "配信未確認",
+    "showDetails": "端末への配信状況を表示（{{delivered}}/{{total}}）",
+    "receivedHeading": "端末が受信 · {{count}}",
+    "pendingHeading": "未確認 · {{count}}"
   },
   "connectCancellation": {
     "queued": "キャンセルを同期中",

@@ -211,6 +211,7 @@ function createMockUseChatTabResult(): UseChatTabResult {
     clearQuotedVoiceDocumentRef: vi.fn(),
     sharedPeople: [],
     sharedAgents: [],
+    sharedChat: false,
     toTokens: [],
     unavailableRecipients: [],
     toggleRecipient: vi.fn(),

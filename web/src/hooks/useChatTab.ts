@@ -7,6 +7,7 @@ import {
   useTaskViewStore,
 } from "../features/taskView/taskViewStore";
 import { chatSetupRequirements, projectScopeRoot } from "./chat/chatSetupRequirements";
+import { useGroupDeliveryTracker } from "../features/sharedGroups/useGroupDelivery";
 import { getSelectedGroupStatus } from "../utils/groupStatus";
 import { clearOpenedMessageFromUrl, shouldShowInConversation } from "./chat/chatTabBasics";
 import { sentMessageShowsInTaskView } from "../features/taskView/taskSendVisibility";
@@ -53,6 +54,7 @@ import {
 import { buildComposerSendPlanTargets } from "./composerSendPlan";
 import {
   buildComposerMentionSuggestions,
+  sharedMentionSuggestions,
   type ComposerMentionKind,
 } from "../pages/chat/chatMentionSuggestions";
 import { useRemoteComposerMention } from "./useRemoteComposerMention";
@@ -399,6 +401,13 @@ export function useChatTab({
   // Shared people belong to this replica's Group, never a cross-Group route.
   const sendGroupId = getEffectiveComposerDestGroupId(destGroupId, activeGroupId, selectedGroupId);
   const shared = groupDoc?.group_id === selectedGroupId ? groupDoc.shared_group : undefined;
+  const sharedChat = !!shared && !shared.read_only && sendGroupId === selectedGroupId;
+  const canReadDelivery = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
+  useGroupDeliveryTracker(
+    selectedGroupId,
+    shared && !shared.read_only && canReadDelivery ? shared.wire_group || selectedGroupId : "",
+    shared?.handle || "",
+  );
   const sharedPeople = useMemo(() => {
     if (!shared?.people || shared.read_only || sendGroupId !== selectedGroupId) return [];
     return shared.people.filter((person) => !person.removed && person.handle !== shared.handle);
@@ -490,8 +499,25 @@ export function useChatTab({
     mentionTriggerIndex,
   );
 
-  // Message-body mentions are text helpers: @ autocompletes names/references, # adds delegation hints.
+  // Only an explicit pick in the shared chat menu addresses a member.
   const mentionSuggestions = useMemo(() => {
+    if (
+      sharedChat &&
+      mentionKind === "agent" &&
+      mentionActorScope === "selected" &&
+      !remoteMention
+    ) {
+      const local = actors.filter((a) => a.enabled !== false && !a.internal_kind);
+      return sharedMentionSuggestions({
+        filter: mentionFilter,
+        local,
+        remote: sharedAgents,
+        people: sharedPeople,
+        allLabel: t("sharedChat.all"),
+        agentCount: t("sharedChat.count", { count: local.length + sharedAgents.length }),
+        chet: canReadDelivery,
+      });
+    }
     const mentionActors = remoteMention
       ? remoteMention.actors
           .filter((actor) => actor.enabled)
@@ -514,6 +540,11 @@ export function useChatTab({
     mentionKind,
     recipientActors,
     remoteMention,
+    sharedChat,
+    sharedAgents,
+    sharedPeople,
+    canReadDelivery,
+    t,
     connectMentions.groups,
   ]);
 
@@ -536,7 +567,7 @@ export function useChatTab({
     needsStart,
     needsNativeResume,
     nativeResumeActorId,
-    showSetupCard,
+    showSetupCard: needsSetup,
   } = chatSetupRequirements(
     selectedGroupId,
     projectRoot,
@@ -761,18 +792,20 @@ export function useChatTab({
       } else {
         // People, agents (including selectors) and Chet are separate audiences.
         const next =
-          t === CHET_SELECTOR
+          t === CHET_SELECTOR || (sharedChat && t === "@all")
             ? [t]
             : cur
                 .filter(
                   (item) =>
-                    item !== CHET_SELECTOR && item.startsWith("user:") === t.startsWith("user:"),
+                    item !== CHET_SELECTOR &&
+                    !(sharedChat && item === "@all") &&
+                    item.startsWith("user:") === t.startsWith("user:"),
                 )
                 .concat(t);
         setToText(next.join(", "));
       }
     },
-    [setToText, setComposerAgentMentionTokens],
+    [setToText, setComposerAgentMentionTokens, sharedChat],
   );
 
   const clearRecipients = useCallback(() => {
@@ -1339,16 +1372,21 @@ export function useChatTab({
             groups: composerRouteGroups,
           }),
         ];
-    const messageModeSnapshot = messageModeForRecipients(
-      replyTargetSnapshot
-        ? normalizeReplyMessageMode(composerStateSnapshot.messageMode)
-        : composerStateSnapshot.messageMode,
-      localToTokensSnapshot,
-      !!replyTargetSnapshot?.toChet,
-    );
+    const ordinaryChat =
+      sharedChat && !isCrossGroup && !replyTargetSnapshot && !localToTokensSnapshot.length;
+    const messageModeSnapshot = ordinaryChat
+      ? "send"
+      : messageModeForRecipients(
+          replyTargetSnapshot
+            ? normalizeReplyMessageMode(composerStateSnapshot.messageMode)
+            : composerStateSnapshot.messageMode,
+          localToTokensSnapshot,
+          !!replyTargetSnapshot?.toChet,
+        );
     const assistantTargets =
       sendsLocal &&
       !sendsCrossGroup &&
+      !ordinaryChat &&
       !replyTargetSnapshot?.connectInstanceId &&
       messageModeSnapshot !== "mail"
         ? resolveAssistantTargets(localToTokensSnapshot)
@@ -1398,7 +1436,7 @@ export function useChatTab({
     const applyImmediateComposerFeedback = (shouldLockBottom: boolean) => {
       // Consume only the draft being sent. Completion may arrive after the
       // user has composed another draft or switched to another Group.
-      const afterClear = clearSendComposerState(originGroupId);
+      const afterClear = clearSendComposerState(originGroupId, sharedChat && !isCrossGroup);
       if (chatAtBottomRef) chatAtBottomRef.current = shouldLockBottom;
       if (selectedGroupId) {
         setShowScrollButton(selectedGroupId, !shouldLockBottom);
@@ -1441,6 +1479,7 @@ export function useChatTab({
             groupId: selectedGroupId,
             text: txt,
             to: localToTokensSnapshot,
+            groupChat: ordinaryChat,
             messageMode: messageModeSnapshot,
             replyTarget: replyTargetSnapshot,
             refs: composedRefs,
@@ -1624,6 +1663,7 @@ export function useChatTab({
     promoteStreamingEventsByPrefix,
     removeStreamingEventsByPrefix,
     resolveAssistantTargets,
+    sharedChat,
     upsertStreamingEvent,
     t,
     composerGroupMentionTokens,
@@ -1697,7 +1737,7 @@ export function useChatTab({
     consumeSendScrollRequest,
 
     // Setup checklist
-    showSetupCard,
+    showSetupCard: needsSetup && (!shared || needsNativeResume),
     needsScope,
     needsActors,
     needsStart,
@@ -1723,6 +1763,7 @@ export function useChatTab({
     clearQuotedVoiceDocumentRef: () => setQuotedVoiceDocumentRef(null),
     sharedPeople,
     sharedAgents,
+    sharedChat,
     toTokens,
     unavailableRecipients,
     toggleRecipient,

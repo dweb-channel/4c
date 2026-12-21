@@ -11,6 +11,7 @@ import {
   GroupDeliveryRecovery,
   WebModelDeliveryRecovery,
 } from "../webModel/WebModelDeliveryRecovery";
+import { SharedDeliveryStatus, type SharedDeliverySummary } from "./SharedDeliveryStatus";
 
 // A framed label in the status tone: no fill, no rounding.
 const STATUS_LABEL_CLASS =
@@ -25,6 +26,7 @@ export function MessageFooter({
   obligationSummary,
   visibleReadStatusEntries,
   webModelDeliveryStatus,
+  sharedDelivery,
   browserRecipientIds = [],
   readPreviewEntries,
   readPreviewOverflow,
@@ -37,6 +39,8 @@ export function MessageFooter({
   obligationSummary: { replied: number; cancelled: number; total: number } | null;
   visibleReadStatusEntries: readonly (readonly [string, boolean])[];
   webModelDeliveryStatus?: WebModelDeliveryStatus;
+  /** 共享群聊本人消息的设备送达摘要；普通组、Connect 与他人消息不传。 */
+  sharedDelivery?: SharedDeliverySummary | null;
   /** The message's browser Web Model recipients in recipient order; from two on, each
    *  Web Model result names its member. */
   browserRecipientIds?: readonly string[];
@@ -195,9 +199,18 @@ export function MessageFooter({
   const allRead =
     visibleReadStatusEntries.length > 0 &&
     visibleReadStatusEntries.every(([_, cleared]) => cleared);
+  // 共享群设备送达仅用于本人发出的非 Connect 群聊消息，避免与普通组或 Connect 状态混用。
+  const effectiveSharedDelivery =
+    event.by === "user" &&
+    !connectDelivery &&
+    sharedDelivery &&
+    sharedDelivery.received.length + sharedDelivery.pending.length > 0
+      ? sharedDelivery
+      : null;
   const hasStatus = Boolean(
     connectDelivery ||
     connectCancellation ||
+    effectiveSharedDelivery ||
     deliveryShown ||
     unverified.length > 0 ||
     undelivered.length > 0 ||
@@ -240,6 +253,14 @@ export function MessageFooter({
           >
             {t(`connectCancellation.${connectCancellation.state}`)}
           </span>
+        ) : null}
+        {effectiveSharedDelivery ? (
+          <SharedDeliveryStatus
+            delivery={effectiveSharedDelivery}
+            readOnly={readOnly}
+            align={event.by === "user" ? "end" : "start"}
+            labelClassName={STATUS_LABEL_CLASS}
+          />
         ) : null}
         {webModelDeliveryStatus && deliveryShown ? (
           <span

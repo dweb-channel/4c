@@ -94,7 +94,7 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
       setError(status.error.message);
       return;
     }
-    const current = status.result.groups.find((group) => group.group_id === groupId);
+    const current = status.result.groups?.find((group) => group.group_id === groupId);
     if (!current) return;
     if (!current.shared) {
       showLocalGroup();
@@ -253,28 +253,8 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
           )}
         </p>
       )}
-      <SharedMemberList
-        summary={summary}
-        busy={busy}
-        onRemove={(member) => {
-          if (window.confirm(t("shared.removeConfirm", { name: member.name })))
-            void run("remove_member", { handle: member.handle });
-        }}
-      />
-      {!summary.read_only && (
-        <SharedWorkspace
-          groupId={groupId}
-          owner={!!summary.owner}
-          disabled={busy}
-          onActiveChange={workspaceChanged}
-          onBusyChange={setBusy}
-        />
-      )}
       {summary.owner && !summary.read_only && (
-        <section
-          aria-labelledby="shared-invite"
-          className="space-y-3 border-t border-[var(--glass-border-subtle)] pt-4"
-        >
+        <section aria-labelledby="shared-invite" className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3 id="shared-invite" className="mr-auto text-sm font-semibold">
               {t("shared.invite")}
@@ -395,6 +375,31 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
             </ul>
           )}
         </section>
+      )}
+      <div
+        className={
+          summary.owner && !summary.read_only
+            ? "border-t border-[var(--glass-border-subtle)] pt-4"
+            : undefined
+        }
+      >
+        <SharedMemberList
+          summary={summary}
+          busy={busy}
+          onRemove={(member) => {
+            if (window.confirm(t("shared.removeConfirm", { name: member.name })))
+              void run("remove_member", { handle: member.handle });
+          }}
+        />
+      </div>
+      {!summary.read_only && (
+        <SharedWorkspace
+          groupId={groupId}
+          owner={!!summary.owner}
+          disabled={busy}
+          onActiveChange={workspaceChanged}
+          onBusyChange={setBusy}
+        />
       )}
       {!summary.read_only && (
         <section className="border-t border-[var(--glass-border-subtle)] pt-4">

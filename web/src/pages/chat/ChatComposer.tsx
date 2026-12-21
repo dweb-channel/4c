@@ -184,6 +184,7 @@ export interface ChatComposerProps {
 
   // Recipients
   sharedPeople?: SharedGroupPerson[];
+  sharedChat?: boolean;
   sharedAgents?: SharedGroupAgent[];
   toTokens: string[];
   unavailableRecipients?: string[];
@@ -253,6 +254,7 @@ export function ChatComposer({
   onQuoteVoiceDocumentRef,
   onClearQuotedVoiceDocumentRef,
   sharedPeople,
+  sharedChat = false,
   sharedAgents,
   toTokens,
   unavailableRecipients = [],
@@ -475,6 +477,12 @@ export function ChatComposer({
     setTargetGroupId: setMentionTargetGroupId,
     setTriggerIndex: setMentionTriggerIndex,
     updateMenuPosition: updateMentionMenuPosition,
+    pickSharedRecipient:
+      sharedChat && !replyTarget?.crossGroup && !replyTarget?.connectInstanceId
+        ? (id) => {
+            if (!toTokens.includes(id)) onToggleRecipient(id);
+          }
+        : undefined,
   });
   const taskFilter =
     showMentionMenu &&
@@ -805,17 +813,22 @@ export function ChatComposer({
     { key: "request_reply", label: t("modeSendReply"), description: t("modeSendReplyDesc") },
     { key: "mail", label: t("modeMail"), description: t("modeMailDesc") },
   ];
-  const canMail = messageModeForRecipients("mail", toTokens, !!replyTarget?.toChet) === "mail";
+  const plainChat = sharedChat && !replyTarget && !toTokens.length;
+  const canMail =
+    !plainChat && messageModeForRecipients("mail", toTokens, !!replyTarget?.toChet) === "mail";
   const modeOptions = allModeOptions.filter(
     (option) =>
-      !(replyTarget && option.key === "request_reply") && (canMail || option.key !== "mail"),
+      !((replyTarget || plainChat) && option.key === "request_reply") &&
+      (canMail || option.key !== "mail"),
   );
 
-  const effectiveMessageMode: ComposerMessageMode = messageModeForRecipients(
-    replyTarget ? normalizeReplyMessageMode(messageMode) : messageMode,
-    toTokens,
-    !!replyTarget?.toChet,
-  );
+  const effectiveMessageMode: ComposerMessageMode = plainChat
+    ? "send"
+    : messageModeForRecipients(
+        replyTarget ? normalizeReplyMessageMode(messageMode) : messageMode,
+        toTokens,
+        !!replyTarget?.toChet,
+      );
   const requestReplyRecipientsReady = hasConcreteReplyRecipients(toTokens);
   const canSend =
     !sendInFlight &&
@@ -935,6 +948,7 @@ export function ChatComposer({
     (!destGroupId || destGroupId === selectedGroupId),
   );
   const showTypingPlaceholder = Boolean(
+    !sharedChat &&
     !compactViewport &&
     selectedGroupId &&
     composerGroupSettled &&
@@ -945,9 +959,11 @@ export function ChatComposer({
   const composerPlaceholder =
     showSuggestedUserMessage || showTypingPlaceholder
       ? ""
-      : compactViewport
-        ? t("messagePlaceholder")
-        : t("messagePlaceholderDesktop");
+      : sharedChat
+        ? t(plainChat ? "sharedChat.placeholder" : "messagePlaceholder")
+        : compactViewport
+          ? t("messagePlaceholder")
+          : t("messagePlaceholderDesktop");
   useLayoutEffect(() => {
     onCompactChange?.({ groupId: selectedGroupId, compact });
   }, [compact, onCompactChange, selectedGroupId]);
@@ -962,7 +978,7 @@ export function ChatComposer({
   // chosen, with the way to switch. With no recipient chosen, the message goes to the Foreman.
   const retiredRecipients = useMemo(() => {
     if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return [];
-    const toForeman = toTokens.length === 0 || toTokens.includes("@foreman");
+    const toForeman = (!sharedChat && toTokens.length === 0) || toTokens.includes("@foreman");
     return actors.filter(
       (actor) =>
         actor.runtime_retired === true &&
@@ -970,7 +986,7 @@ export function ChatComposer({
           toTokens.includes("@all") ||
           (actor.role === "foreman" ? toForeman : toTokens.includes("@peers"))),
     );
-  }, [actors, destGroupId, selectedGroupId, fixedReply, toTokens]);
+  }, [actors, destGroupId, selectedGroupId, fixedReply, toTokens, sharedChat]);
   const recipientTitles = fixedReply
     ? []
     : [
@@ -1190,7 +1206,58 @@ export function ChatComposer({
         {/* Integrated composer */}
         <div className="flex flex-col">
           <div className="relative flex min-w-0 flex-1 flex-col" data-composer-inner>
-            {!fixedReply && (
+            {!fixedReply &&
+              sharedChat &&
+              !!(toTokens.length || visibleUnavailableRecipients.length) && (
+                <div
+                  data-composer-recipient-row
+                  className="flex flex-wrap items-center gap-1 px-3 pb-1"
+                >
+                  {[...toTokens, ...visibleUnavailableRecipients].map((id) => {
+                    const peer = sharedAgents?.find((a) => a.id === id);
+                    const human = sharedPeople?.find((p) => `user:${p.handle}` === id);
+                    const missing = visibleUnavailableRecipients.includes(id);
+                    const name =
+                      id === "@all"
+                        ? t("sharedChat.everyone", {
+                            count:
+                              actors.filter((a) => a.enabled !== false && !a.internal_kind).length +
+                              (sharedAgents?.length ?? 0),
+                          })
+                        : peer
+                          ? `${peer.title || id} · ${peer.handle}`
+                          : human?.name || memberNames.get(id) || id;
+                    const label = missing
+                      ? t("unavailableRecipient", { name: id })
+                      : name.startsWith("@")
+                        ? name
+                        : `@${name}`;
+                    return (
+                      <button
+                        type="button"
+                        key={id}
+                        aria-pressed="true"
+                        disabled={busy === "send"}
+                        onClick={() => {
+                          onToggleRecipient(id);
+                          composerRef.current?.focus();
+                        }}
+                        aria-label={t("sharedChat.remove", { name: label })}
+                        className={classNames(
+                          "inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-[var(--glass-tab-bg-hover)]",
+                          missing
+                            ? "text-[var(--destructive)]"
+                            : "bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)]",
+                        )}
+                      >
+                        <span className="truncate">{label}</span>
+                        <CloseIcon size={12} aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            {!fixedReply && !sharedChat && (
               <ComposerRecipientsRow
                 isDark={isDark}
                 isSmallScreen={isSmallScreen}
@@ -1322,8 +1389,27 @@ export function ChatComposer({
                   onKeyDown={handleKeyDown}
                   onKeyDownCapture={(event) => {
                     // Safari can report an IME confirmation as Enter with keyCode 229.
-                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
                       event.stopPropagation();
+                      return;
+                    }
+                    // A fast filter can leave the popup with a single result
+                    // before its keyboard highlight catches up.
+                    if (
+                      sharedChat &&
+                      showMentionMenu &&
+                      visibleMentions.length === 1 &&
+                      visibleMentions[0].kind === "agent" &&
+                      (event.key === "Enter" || event.key === "Tab") &&
+                      !event.shiftKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.altKey
+                    ) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      selectMention(visibleMentions[0]);
+                    }
                   }}
                   onPointerDown={exitComposerHistory}
                   onSelect={(event) => {
@@ -1412,7 +1498,11 @@ export function ChatComposer({
                       loadMoreLabel={t("slashCommandLoadMore", { defaultValue: "Scroll for more" })}
                     />
                   ) : (
-                    <ChatMentionMenu items={visibleMentions} status={connectMentionStatus} />
+                    <ChatMentionMenu
+                      items={visibleMentions}
+                      status={connectMentionStatus}
+                      onPickRecipient={sharedChat ? selectMention : undefined}
+                    />
                   )}
                 </ComposerSuggestionPopup>
                 {showMentionMenu && !visibleMentions.length && connectMentionStatus && (

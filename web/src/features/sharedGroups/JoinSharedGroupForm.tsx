@@ -72,8 +72,33 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
     );
   }
 
+  const submitJoin = async () => {
+    if (!valid || busy || isInvitation(name)) return;
+    setBusy(true);
+    setError("");
+    const result = await sharedAction<{
+      group_id: string;
+      workspace?: { path?: string; error?: string };
+    }>("join", { key: key.trim(), name });
+    if (!mounted.current) return;
+    setBusy(false);
+    if (!result.ok) return setError(result.error.message);
+    setKey("");
+    const { group_id, workspace } = result.result;
+    if (!workspace?.path || workspace.error) {
+      setRetryGroup(group_id);
+      setError(workspace?.error || t("joinShared.noDownload"));
+    } else onJoined?.(group_id);
+  };
+
   return (
-    <div className="space-y-3">
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submitJoin();
+      }}
+    >
       <p className="text-sm text-[var(--color-text-secondary)]">{t("joinShared.intro")}</p>
       <label className="block text-xs font-medium text-[var(--color-text-secondary)]">
         {t("joinShared.key")}
@@ -111,26 +136,7 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
           {t("joinShared.keyInName")}
         </p>
       )}
-      <Button
-        disabled={!valid || busy || isInvitation(name)}
-        onClick={async () => {
-          setBusy(true);
-          setError("");
-          const result = await sharedAction<{
-            group_id: string;
-            workspace?: { path?: string; error?: string };
-          }>("join", { key: key.trim(), name });
-          if (!mounted.current) return;
-          setBusy(false);
-          if (!result.ok) return setError(result.error.message);
-          setKey("");
-          const { group_id, workspace } = result.result;
-          if (!workspace?.path || workspace.error) {
-            setRetryGroup(group_id);
-            setError(workspace?.error || t("joinShared.noDownload"));
-          } else onJoined?.(group_id);
-        }}
-      >
+      <Button type="submit" disabled={!valid || busy || isInvitation(name)}>
         {t("joinShared.join")}
       </Button>
       {busy && (
@@ -139,6 +145,6 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
         </p>
       )}
       {failure}
-    </div>
+    </form>
   );
 }

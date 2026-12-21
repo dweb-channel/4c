@@ -182,6 +182,38 @@ describe("composer recipient isolation through actual send callbacks", () => {
     expect(vi.mocked(api.sendMessage).mock.calls[0][2]).toEqual([]);
   });
 
+  it("uses a shared broadcast once, never reusing it for the following conversation", async () => {
+    vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () => {
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
+    });
+    await act(async () => chat.toggleRecipient("@all"));
+    expect(chat.toTokens).toEqual(["@all"]);
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.sendMessage).mock.calls[0][2]).toEqual(["@all"]);
+    expect(chat.toTokens).toEqual([]);
+    await act(async () => {
+      useComposerStore.getState().setComposerText("Quoted @all stays in the text");
+      useComposerStore.setState({ messageMode: "mail" });
+    });
+    await act(async () => chat.sendMessage());
+    expect(vi.mocked(api.sendMessage).mock.calls[1].slice(2, 5)).toEqual([[], undefined, "send"]);
+  });
+
+  it("restores a failed shared send with its original recipients and draft", async () => {
+    vi.mocked(api.sendMessage).mockResolvedValue({
+      ok: false,
+      error: { code: "network_error", message: "offline" },
+    });
+    await act(async () => {
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
+      useComposerStore.getState().setToText("user:alice");
+    });
+    await act(async () => chat.sendMessage());
+    expect(chat.toTokens).toEqual(["user:alice"]);
+    expect(useComposerStore.getState().composerText).toBe("first message");
+  });
+
   it("addresses people without agents and keeps body mentions out of routing", async () => {
     expect(chip("user:alice")).toBeUndefined();
     await act(async () => {
@@ -207,8 +239,9 @@ describe("composer recipient isolation through actual send callbacks", () => {
       undefined,
       "send",
     ]);
+    expect(chat.toTokens).toEqual([]);
     await act(async () => chip("user:carol")!.click());
-    expect(chat.toTokens).toEqual(["user:alice", "user:carol"]);
+    expect(chat.toTokens).toEqual(["user:carol"]);
     await act(async () => chip("@all")!.click());
     expect(chat.toTokens).toEqual(["@all"]);
   });

@@ -199,7 +199,9 @@
   },
   "groupConnections": {
     "title": "Group connections",
-    "description": "Connect separate Groups to exchange messages and files, or share this Group so invitees can read the conversation from the start of this sharing session. Terminals stay private.",
+    "description": "Invite people into this Group, or connect another Group to exchange messages and files. Terminals stay private.",
+    "otherGroupTab": "Connect another Group",
+    "otherGroupHint": "Exchange messages and files between two separate Groups without merging members.",
     "localGroup": "Local Group",
     "invitation": "Select the Group you want to connect. Review both sides and confirm on the account website.",
     "unavailable": "Group selection is unavailable. Refresh and try again.",
@@ -223,8 +225,8 @@
     "countUnknown": "Group connections: status unconfirmed",
     "accountRequirement": "Account + remote access",
     "directRequirement": "LAN / VPN",
-    "membersStaySeparate": "To add a session from another computer as a member of this Group, use",
-    "useExistingSessions": "Add Agent → Native session"
+    "membersStaySeparate": "Add a running session as an agent here?",
+    "useExistingSessions": "Add existing agent"
   },
   "workspaceFilesButton": "Workspace files",
   "resourcesButton": "Resources",
@@ -605,7 +607,8 @@
     "retry": "Retry"
   },
   "shared": {
-    "tab": "Shared",
+    "tab": "Invite to Group",
+    "inviteAction": "Invite",
     "loading": "Loading…",
     "intro": "Send someone an invite key. Once they join, you work together here.",
     "yourName": "Your name in this Group",
@@ -656,6 +659,7 @@
     "readOnly": "Read-only",
     "badgeOwner": "Shared Group · you own it",
     "badgeMember": "Shared Group · owned by {{name}}",
+    "sourceOwner": "by {{name}}",
     "leaving": "You asked to leave this Group. You can no longer write here; the history stays on this computer.",
     "remove": "Remove",
     "removeConfirm": "Remove {{name}} from this Group? Their earlier messages stay; they can no longer write or receive new messages.",
@@ -668,7 +672,7 @@
     "revokedMessage": "Revoked: the sender was removed before the owner received this, so other members don't see it.",
     "notDelivered": "Not delivered: you were removed before the owner received this.",
     "folderUnavailable": "This version can’t share folders. Update CCCC before inviting.",
-    "keyInName": "Received an invitation key? Go to New → Join a shared Group.",
+    "keyInName": "Received an invitation key? Go to New → Join group chat.",
     "inviteSoon": "You can invite people once the shared folder is ready.",
     "sharing": "Sharing…",
     "introTitle": "Invite others to this Group",

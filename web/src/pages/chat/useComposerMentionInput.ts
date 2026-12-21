@@ -36,6 +36,7 @@ type Options = {
   setTargetGroupId: Dispatch<SetStateAction<string>>;
   setTriggerIndex?: Dispatch<SetStateAction<number | null>>;
   updateMenuPosition: (textToTrigger: string) => void;
+  pickSharedRecipient?: (id: string) => void;
 };
 
 export function useComposerMentionInput({
@@ -51,6 +52,7 @@ export function useComposerMentionInput({
   setTargetGroupId,
   setTriggerIndex,
   updateMenuPosition,
+  pickSharedRecipient,
 }: Options) {
   const selectionRef = useRef<ComposerInputSelection | null>(null);
   const pendingCaretRef = useRef<{ text: string; caret: number } | null>(null);
@@ -191,6 +193,24 @@ export function useComposerMentionInput({
       setShowMenu(false);
       clearActiveMention();
       return;
+    }
+    if (selected.kind === "agent" && pickSharedRecipient) {
+      const context = resolveControlledComposerMentionContext({
+        text: current.composerText,
+        atIndex: trigger.start,
+        tokens: current.composerGroupMentionTokens,
+      });
+      if (context.scope === "selected") {
+        const text =
+          current.composerText.slice(0, trigger.start) + current.composerText.slice(trigger.end);
+        pendingCaretRef.current = { text, caret: trigger.start };
+        updateText(text, trigger.start, trigger.start);
+        pickSharedRecipient(selected.value);
+        setShowMenu(false);
+        clearActiveMention();
+        input?.focus();
+        return;
+      }
     }
     const label = String(selected.label || selected.value || "").trim();
     const tokenText =

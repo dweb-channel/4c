@@ -26,6 +26,7 @@ import { useSharedGroupLabel } from "../../features/sharedGroups/useSharedGroupL
 
 interface SortableGroupItemProps {
   group: GroupMeta;
+  ambiguousTitle?: boolean;
   isActive: boolean;
   isDark: boolean;
   isCollapsed: boolean;
@@ -49,6 +50,7 @@ interface SortableGroupItemProps {
 
 export function SortableGroupItem({
   group,
+  ambiguousTitle = false,
   isActive,
   isDark: _isDark,
   isCollapsed,
@@ -107,7 +109,7 @@ export function SortableGroupItem({
   const groupTitle = group.title || gid;
   const inVoiceCall = useVoiceCallMarks(gid);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
-  const { sharedLabel, readOnlyLabel } = useSharedGroupLabel(group);
+  const { sharedLabel, readOnlyLabel, sourceLabel } = useSharedGroupLabel(group, ambiguousTitle);
   const rowTitle = [
     formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
     sharedLabel,
@@ -257,7 +259,11 @@ export function SortableGroupItem({
               >
                 {groupTitle}
               </span>
-              <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} />
+              <SharedGroupBadge
+                label={sharedLabel}
+                readOnlyLabel={readOnlyLabel}
+                sourceLabel={sourceLabel}
+              />
               {inVoiceCall && <VoiceCallTargetBadge label={inVoiceCallLabel} />}
             </span>
             {/* One bar per member, as before the status line replaced them. */}

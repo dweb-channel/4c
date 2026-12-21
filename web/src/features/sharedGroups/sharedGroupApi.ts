@@ -8,10 +8,13 @@ export type SharedMember = {
   owner: boolean;
   removed: boolean;
   seq: number;
+  /** Last contiguous event the member's device was verified to hold, by author. */
+  received?: Record<string, number>;
 };
 
 export type SharedGroupSummary = {
   group_id: string;
+  wire_group?: string;
   shared: boolean;
   owner?: boolean;
   handle?: string | null;

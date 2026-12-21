@@ -48,9 +48,13 @@ export function captureSendComposerState(
 }
 
 /** Consume only the draft being sent; later completion must not clear a newer draft. */
-export function clearSendComposerState(originGroupId: string): EmptyComposerRoute {
+export function clearSendComposerState(
+  originGroupId: string,
+  resetRecipients = false,
+): EmptyComposerRoute {
   const state = useComposerStore.getState();
   state.clearComposer();
+  if (resetRecipients && state.activeGroupId === originGroupId) state.setToText("");
   state.clearDraft(originGroupId);
   const { activeGroupId, destGroupId, toText, messageMode } = useComposerStore.getState();
   return { activeGroupId, destGroupId, toText, messageMode };

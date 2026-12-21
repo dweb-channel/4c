@@ -11,6 +11,7 @@ export function buildToLabel({
   displayNameMap,
   destinationNames = NO_NAMES,
   userLabel,
+  groupChat = false,
 }: {
   hasDestination: boolean;
   dstGroupId: string;
@@ -25,11 +26,23 @@ export function buildToLabel({
   destinationNames?: Map<string, string>;
   /** The Group's user, named as the message head names them as an author. */
   userLabel: string;
+  /** 普通共享群聊消息：隐藏冗长的人类成员（user/user:*）收件列表，不回退到 @foreman。 */
+  groupChat?: boolean;
 }): string {
   if (hasDestination) {
     if (!dstTo || dstTo.length === 0) return "";
     return dstTo
       .map((recipient) => getRecipientDisplayName(recipient, destinationNames))
+      .join(", ");
+  }
+  if (groupChat) {
+    const targeted = (recipients ?? []).filter(
+      (recipient) =>
+        recipient !== "user" && recipient !== "@user" && !recipient.startsWith("user:"),
+    );
+    if (targeted.length === 0) return "";
+    return targeted
+      .map((recipient) => getRecipientDisplayName(recipient, displayNameMap))
       .join(", ");
   }
   if (!recipients || recipients.length === 0) return "@foreman";

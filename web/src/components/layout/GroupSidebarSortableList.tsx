@@ -11,12 +11,14 @@ import {
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useCallback } from "react";
 import { GroupMeta } from "../../types";
+import { sidebarTitleKey } from "../../features/sharedGroups/useSharedGroupLabel";
 import { SortableGroupItem } from "./SortableGroupItem";
 import type { GroupMenuActionItem } from "./useGroupMenu";
 import { getSidebarSensorActivationConstraints, groupSidebarListClass } from "./groupSidebarModel";
 
 interface GroupSidebarSortableListProps {
   groups: GroupMeta[];
+  duplicateTitles?: ReadonlySet<string>;
   section: "working" | "archived";
   selectedGroupId: string;
   isDark: boolean;
@@ -40,6 +42,7 @@ interface GroupSidebarSortableListProps {
 
 export function GroupSidebarSortableList({
   groups,
+  duplicateTitles,
   section,
   selectedGroupId,
   isDark,
@@ -107,6 +110,7 @@ export function GroupSidebarSortableList({
               <SortableGroupItem
                 key={gid}
                 group={group}
+                ambiguousTitle={Boolean(duplicateTitles?.has(sidebarTitleKey(group)))}
                 isActive={gid === selectedGroupId}
                 isDark={isDark}
                 isCollapsed={isCollapsed}

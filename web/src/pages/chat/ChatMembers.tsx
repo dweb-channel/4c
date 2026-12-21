@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Check, Crown, UsersRound } from "lucide-react";
+import { Bot, Check, Crown, UserPlus, UsersRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "../../components/ui/button";
 import { Dialog, DialogSheetContent, DialogTitle } from "../../components/ui/dialog";
 import { IconButton } from "../../components/ui/icon-button";
 import { useChatObscuringView } from "../../hooks/useChatObscuringView";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { useComposerStore, useGroupStore } from "../../stores";
+import { useComposerStore, useGroupStore, useModalStore, useUIStore } from "../../stores";
 import type { Actor } from "../../types";
 import { classNames } from "../../utils/classNames";
 import { fetchGroup } from "../../services/api/groups";
@@ -33,15 +34,18 @@ export function ChatMembers({
   selected,
   composer,
 }: Props) {
-  const { t } = useTranslation("chat");
+  const { t } = useTranslation(["chat", "layout"]);
   const shared = useGroupStore((s) =>
     s.groupDoc?.group_id === groupId ? s.groupDoc.shared_group : undefined,
   );
+  // 仅非只读管理员群主可见邀请入口，与 GroupConnectionsControl 权限保持一致。
+  const canManageConnections = useUIStore((s) => s.isWebAdmin === true && !s.webReadOnly);
   const wide = useMediaQuery("(min-width: 1100px)") && !compact;
   const [collapsed, setCollapsed] = useState(false);
   const [sheet, setSheet] = useState(false);
   const choosing = useRef(false);
   const available = !!shared && !shared.read_only;
+  const canInvite = available && shared.owner === true && canManageConnections;
   const open = available && (wide ? !collapsed : sheet);
   useChatObscuringView(!wide && open);
   useEffect(() => {
@@ -207,6 +211,27 @@ export function ChatMembers({
       </span>
     </>
   );
+  // 窄屏先收起抽屉再打开当前组的邀请面板，避免双层弹窗叠加且不串组。
+  const openInvite = () => {
+    if (!canInvite) return;
+    if (!wide) setSheet(false);
+    useModalStore.getState().setGroupConnections(groupId);
+  };
+  const inviteButton = canInvite ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-chat-members-invite
+      aria-label={t("layout:shared.invite")}
+      title={t("layout:shared.invite")}
+      className="h-7 shrink-0 gap-1 px-2 text-xs"
+      onClick={openInvite}
+    >
+      <UserPlus aria-hidden size={14} strokeWidth={1.75} />
+      <span>{t("layout:shared.inviteAction")}</span>
+    </Button>
+  ) : null;
   return (
     <>
       {createPortal(
@@ -240,7 +265,10 @@ export function ChatMembers({
           )}
         >
           <div className="flex h-full w-60 flex-col border-l border-[var(--glass-border-subtle)]">
-            <h2 className="px-4 pb-2 pt-4 text-sm font-semibold">{title}</h2>
+            <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+              <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2>
+              {inviteButton}
+            </div>
             {list}
           </div>
         </aside>
@@ -256,7 +284,10 @@ export function ChatMembers({
               }
             }}
           >
-            <DialogTitle className="px-4 py-4 text-base">{title}</DialogTitle>
+            <div className="flex items-center justify-between gap-2 py-4 pl-4 pr-12">
+              <DialogTitle className="min-w-0 truncate text-base">{title}</DialogTitle>
+              {inviteButton}
+            </div>
             {list}
           </DialogSheetContent>
         </Dialog>

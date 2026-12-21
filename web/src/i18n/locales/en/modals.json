@@ -1170,8 +1170,8 @@
     "groupMessageFold": "Fold"
   },
   "joinShared": {
-    "tab": "Join a shared Group",
-    "intro": "The Group’s shared folder downloads automatically when you join.",
+    "tab": "Join group chat",
+    "intro": "Paste an invitation key to join the group chat. Its shared folder syncs automatically.",
     "key": "Invitation key",
     "keyPlaceholder": "cccc-group:…",
     "yourName": "Display name (optional)",

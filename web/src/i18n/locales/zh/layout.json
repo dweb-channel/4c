@@ -199,7 +199,9 @@
   },
   "groupConnections": {
     "title": "工作组连接",
-    "description": "连接不同工作组以交换消息和文件，或共享当前工作组，让受邀成员查看本次共享开始后的群聊记录。两种方式都不会开放终端。",
+    "description": "邀请成员加入当前群聊，或联系另一个工作组交换消息和文件。终端保持私密。",
+    "otherGroupTab": "联系另一个组",
+    "otherGroupHint": "两个独立工作组互发消息和文件，不合并成员。",
     "localGroup": "本地工作组",
     "invitation": "请选择要连接的工作组。你将在官网核对双方工作组并确认。",
     "unavailable": "暂时无法选择工作组，请刷新后重试。",
@@ -223,8 +225,8 @@
     "countUnknown": "工作组连接：状态待确认",
     "accountRequirement": "需会员与远程访问",
     "directRequirement": "局域网 / VPN",
-    "membersStaySeparate": "想把另一台电脑上的会话直接添加为本组成员？请用",
-    "useExistingSessions": "添加智能体 → 原生会话"
+    "membersStaySeparate": "想把已运行的会话加为本组 Agent？",
+    "useExistingSessions": "添加已有 Agent"
   },
   "workspaceFilesButton": "工作区文件",
   "resourcesButton": "资源",
@@ -605,7 +607,8 @@
     "retry": "重试"
   },
   "shared": {
-    "tab": "共享",
+    "tab": "邀请入群",
+    "inviteAction": "邀请",
     "loading": "加载中…",
     "intro": "生成邀请密钥发给对方，对方加入后就能一起协作。",
     "yourName": "你在这个组里的名字",
@@ -656,6 +659,7 @@
     "readOnly": "只读",
     "badgeOwner": "共享工作组 · 你是群主",
     "badgeMember": "共享工作组 · 群主 {{name}}",
+    "sourceOwner": "群主 {{name}}",
     "leaving": "你已申请退出这个工作组，不能再发言。历史记录仍保留在这台电脑上。",
     "remove": "移出",
     "removeConfirm": "把 {{name}} 移出这个工作组？之前的消息会保留，之后对方不能再发言，也收不到新消息。",
@@ -668,7 +672,7 @@
     "revokedMessage": "已撤销：群主收到这条之前已将发送者移出，其他成员看不到。",
     "notDelivered": "未送达：群主收到这条之前已将你移出。",
     "folderUnavailable": "当前版本不支持共享文件夹。请更新 CCCC 后再邀请。",
-    "keyInName": "收到邀请密钥？请前往「新建 → 加入共享工作组」。",
+    "keyInName": "收到邀请密钥？请前往「新建 → 加入群聊」。",
     "inviteSoon": "共享文件夹准备好后就能邀请。",
     "sharing": "正在共享…",
     "introTitle": "邀请别人一起用这个工作组",

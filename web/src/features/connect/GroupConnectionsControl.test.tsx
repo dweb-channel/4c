@@ -146,8 +146,6 @@ it.each(["a", "b"])(
     const shared = { handle: "bob", read_only: false, people: [] };
     useGroupStore.getState().setGroupDoc({ group_id: groupId, shared_group: shared });
     try {
-      await render();
-      await openConnections();
       mocks.request.mockResolvedValue({
         ok: true,
         result: {
@@ -156,7 +154,8 @@ it.each(["a", "b"])(
           ],
         },
       });
-      await act(async () => button("shared.tab").click());
+      await render();
+      await openConnections();
       expect(document.body.textContent).toContain("shared.dissolved");
       expect(button("shared.stopSharing")).toBeUndefined();
       expect(button("shared.leave")).toBeUndefined();
@@ -176,8 +175,6 @@ const ownerStatus = {
 };
 
 async function openShared(owner = true, keys: SharedKey[] = []) {
-  await render();
-  await openConnections();
   mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path.includes("?")) return { ok: true, result: { groups: [{ ...ownerStatus, owner }] } };
     if (path.endsWith("/actors")) return { ok: true, result: { actors: [] } };
@@ -186,8 +183,13 @@ async function openShared(owner = true, keys: SharedKey[] = []) {
       return { ok: true, result: { active: true, available: true, owner } };
     return { ok: true, result: { keys: [...keys] } };
   });
-  await act(async () => button("shared.tab").click());
+  await render();
+  await openConnections();
   mocks.request.mockClear();
+}
+
+async function openOtherGroup() {
+  await act(async () => button("groupConnections.otherGroupTab").click());
 }
 
 function invitation(copy_status?: SharedKey["copy_status"]): SharedKey {
@@ -552,7 +554,48 @@ it("uses the explicitly selected Group for an incoming invitation and leaves app
   await openConnections();
   expect(groupSelect()).toBeNull();
   expect(document.querySelector("h2")?.textContent).toContain("Local A");
+  // 关闭跨组邀请后重新打开工作组连接，默认回到「邀请入群」，切到「联系另一个组」可发起跨组邀请。
+  expect(button("shared.tab").getAttribute("aria-selected")).toBe("true");
+  await openOtherGroup();
   expect(button("groupConnections.invite")).toBeDefined();
+});
+
+it("defaults to Invite to Group and keeps Account before Direct under Connect another Group", async () => {
+  mocks.request.mockImplementation(async (path: string) => {
+    if (path.startsWith("/api/v1/shared-groups")) {
+      return { ok: true, result: { groups: [{ group_id: "a", shared: false }] } };
+    }
+    if (path.startsWith("/api/v1/connect/direct")) {
+      return {
+        ok: true,
+        result: {
+          relations: [],
+          shared_invitations: [],
+          capabilities: { reusable_invitations: true, invitation_revocation: true },
+        },
+      };
+    }
+    return { ok: true, result: status };
+  });
+  await render();
+  await openConnections();
+  expect(button("shared.tab").getAttribute("aria-selected")).toBe("true");
+  expect(button("shared.share")).toBeDefined();
+
+  await openOtherGroup();
+  const channelButtons = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="group"] button[aria-pressed]'),
+  ];
+  expect(channelButtons.map((item) => item.textContent)).toEqual([
+    expect.stringContaining("direct.account"),
+    expect.stringContaining("direct.title"),
+  ]);
+  expect(channelButtons[0]?.getAttribute("aria-pressed")).toBe("true");
+  expect(button("groupConnections.invite")).toBeDefined();
+
+  await act(async () => channelButtons[1]!.click());
+  expect(channelButtons[1]?.getAttribute("aria-pressed")).toBe("true");
+  expect(document.body.textContent).toContain("direct.startTitle");
 });
 
 it("discards a late Group response and stops accepting selection results after permission loss", async () => {
@@ -588,6 +631,7 @@ it("clears sharing errors only after a successful fresh confirmation", async () 
   });
   await render();
   await openConnections();
+  await openOtherGroup();
   expect(document.body.textContent).toContain("groupConnections.unsupported");
   expect(document.body.textContent).not.toContain("groupConnections.empty");
   mocks.request.mockResolvedValue({ ok: true, result: status });
@@ -599,14 +643,26 @@ it("clears sharing errors only after a successful fresh confirmation", async () 
 it("expires a displayed confirmation even while the next GET is waiting", async () => {
   vi.useFakeTimers();
   try {
-    mocks.request
-      .mockResolvedValueOnce({
-        ok: true,
-        result: { ...status, expires_at: new Date(Date.now() + 100).toISOString() },
-      })
-      .mockImplementation(() => new Promise(() => {}));
+    let accountCalls = 0;
+    mocks.request.mockImplementation((path: string) => {
+      if (path.startsWith("/api/v1/shared-groups")) {
+        return Promise.resolve({
+          ok: true,
+          result: { groups: [{ group_id: "a", shared: false }] },
+        });
+      }
+      accountCalls += 1;
+      if (accountCalls === 1) {
+        return Promise.resolve({
+          ok: true,
+          result: { ...status, expires_at: new Date(Date.now() + 100).toISOString() },
+        });
+      }
+      return new Promise(() => {});
+    });
     await render();
     await openConnections();
+    await openOtherGroup();
     expect(document.body.textContent).toContain("groupConnections.empty");
     await act(async () => vi.advanceTimersByTimeAsync(101));
     expect(document.body.textContent).not.toContain("groupConnections.empty");
@@ -657,8 +713,6 @@ it("retains an invitation until administrator access and the Group list are avai
 });
 
 async function openWorkspace(owner: boolean) {
-  await render();
-  await openConnections();
   const branch = "agent-bob";
   const snapshot = {
     branch,
@@ -688,7 +742,8 @@ async function openWorkspace(owner: boolean) {
     if (action === "workspace_review") return { ok: true, result: { ...state, review: snapshot } };
     return { ok: true, result: state };
   });
-  await act(async () => button("shared.tab").click());
+  await render();
+  await openConnections();
   return snapshot;
 }
 
@@ -744,13 +799,12 @@ function mockWorkspace(owner: boolean, workspace: (action: string) => unknown) {
 const manualActions = ["workspace_start", "workspace_watch", "workspace_pause", "workspace_stop"];
 
 it("prepares the folder without a switch and holds invitations until it is ready", async () => {
-  await render();
-  await openConnections();
   mockWorkspace(true, () => ({
     ok: true,
     result: { active: false, owner: true, available: true },
   }));
-  await act(async () => button("shared.tab").click());
+  await render();
+  await openConnections();
   expect(document.body.textContent).toContain("workspace.preparing");
   expect(document.body.textContent).toContain("shared.inviteSoon");
   expect(button("shared.createKey")).toBeUndefined();
@@ -759,8 +813,6 @@ it("prepares the folder without a switch and holds invitations until it is ready
 });
 
 it("retries a failed folder by reading its status only", async () => {
-  await render();
-  await openConnections();
   let failed = true;
   mockWorkspace(true, (action) =>
     action === "workspace_status" && failed
@@ -770,7 +822,8 @@ it("retries a failed folder by reading its status only", async () => {
           result: { active: true, owner: true, available: true, source: "/work/project" },
         },
   );
-  await act(async () => button("shared.tab").click());
+  await render();
+  await openConnections();
   expect(document.body.textContent).toContain("workspace.offline");
   expect(button("shared.createKey")).toBeUndefined();
   failed = false;
@@ -785,18 +838,15 @@ it("retries a failed folder by reading its status only", async () => {
 });
 
 it("never offers an invitation without a project on an older service", async () => {
+  mockWorkspace(true, () => ({ ok: false, error: { code: "unknown_op", message: "unknown" } }));
   await render();
   await openConnections();
-  mockWorkspace(true, () => ({ ok: false, error: { code: "unknown_op", message: "unknown" } }));
-  await act(async () => button("shared.tab").click());
   expect(document.body.textContent).toContain("shared.folderUnavailable");
   expect(button("shared.createKey")).toBeUndefined();
   expect(keyActions().some((req) => req.action === "invite")).toBe(false);
 });
 
 it("shows the local agents' drafts read-only without directory controls", async () => {
-  await render();
-  await openConnections();
   mockWorkspace(false, () => ({
     ok: true,
     result: {
@@ -808,7 +858,8 @@ it("shows the local agents' drafts read-only without directory controls", async 
       paths: { local1: "/work/draft" },
     },
   }));
-  await act(async () => button("shared.tab").click());
+  await render();
+  await openConnections();
   expect(document.querySelectorAll('button[title="/work/draft"]')).toHaveLength(1);
   expect(document.body.textContent).toContain("local1");
   for (const key of ["workspace.watch", "workspace.pause", "workspace.bind", "workspace.start"])

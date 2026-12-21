@@ -9,6 +9,7 @@ import { MENTION_SELECTORS, type ComposerMentionSuggestion } from "./chatMention
 type ChatMentionMenuProps = {
   items: ComposerMentionSuggestion[];
   status?: "loading" | "incomplete";
+  onPickRecipient?: (item: ComposerMentionSuggestion) => void;
 };
 
 function taskStatusLabelKey(status: string | undefined) {
@@ -22,7 +23,7 @@ function taskStatusLabelKey(status: string | undefined) {
   }
 }
 
-export function ChatMentionMenu({ items, status }: ChatMentionMenuProps) {
+export function ChatMentionMenu({ items, status, onPickRecipient }: ChatMentionMenuProps) {
   const { t } = useTranslation("chat");
   const hasTasks = items.some((item) => item.kind === "task");
 
@@ -39,7 +40,9 @@ export function ChatMentionMenu({ items, status }: ChatMentionMenuProps) {
         const taskStatus = isTask ? taskStatusLabelKey(item.taskStatus) : undefined;
         // The row's mark is already "@", so a selector shows "@ all", like "@ Builder".
         const label =
-          item.kind === "agent" && MENTION_SELECTORS.includes(item.value)
+          item.kind === "agent" &&
+          item.label === item.value &&
+          MENTION_SELECTORS.includes(item.value)
             ? item.value.slice(1)
             : item.label;
         return (
@@ -53,7 +56,20 @@ export function ChatMentionMenu({ items, status }: ChatMentionMenuProps) {
               </div>
             ) : null}
             <TriggerMenuItem
-              render={<button type="button" />}
+              render={
+                <button
+                  type="button"
+                  onClickCapture={
+                    onPickRecipient && item.kind === "agent"
+                      ? (event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onPickRecipient(item);
+                        }
+                      : undefined
+                  }
+                />
+              }
               value={composerSuggestionKey(item)}
               label={item.label}
               className="relative w-full text-left px-4 py-3 text-sm outline-none data-highlighted:bg-[var(--glass-tab-bg)]"

@@ -87,6 +87,7 @@ export type GroupDoc = {
   shared_group?: {
     owner?: boolean;
     handle: string;
+    wire_group?: string;
     read_only: boolean;
     people: SharedGroupPerson[];
     agents?: SharedGroupAgent[];
@@ -252,6 +253,7 @@ export type UserReplyRequestStatus = {
 };
 
 export type ChatMessageData = {
+  group_chat?: boolean;
   connect_message?: ConnectMessageRouting;
   /** Host-written; "voice_relay" marks a user message the Group voice relay composed. */
   origin?: string;
