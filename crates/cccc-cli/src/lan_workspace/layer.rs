@@ -220,7 +220,7 @@ impl Layer {
         ]);
         let _lock = self.write_lock()?;
         let head = commit(&self.call(agent, &args).await?)?;
-        super::activity::record(&self.root, branch, &head, &writes);
+        super::activity::record(&self.root, branch, &head, Some(base), &writes);
         Ok(head)
     }
 
@@ -252,7 +252,7 @@ impl Layer {
                 )
                 .await?,
         )?;
-        super::activity::record(&self.root, "main", &head, &[]);
+        super::activity::record(&self.root, "main", &head, None, &[]);
         Ok(head)
     }
 }

@@ -155,7 +155,7 @@ pub(crate) fn prepare(
     ledger: &Path,
     event: &Event,
     file: &mut File,
-    connect_local: bool,
+    endpoint_local: bool,
 ) -> io::Result<Option<(Event, Sealing)>> {
     if !replicated(&event.kind) || event.data.contains_key("sg") {
         return Ok(None);
@@ -187,7 +187,7 @@ pub(crate) fn prepare(
     if store.read_only(&roster, Some(own)) {
         return refuse("this shared Group is read-only on this instance");
     }
-    if connect_local {
+    if endpoint_local {
         return Ok(None);
     }
     let author = own.handle.clone();

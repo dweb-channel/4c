@@ -62,7 +62,7 @@ impl Job {
             BufReader::new(child.stderr.take().context("missing workspace errors")?).lines();
         let (tx, error) = watch::channel(None);
         let messages = tx.clone();
-        tokio::spawn(async move {
+        let errors = tokio::spawn(async move {
             while let Ok(Some(line)) = err.next_line().await {
                 if !line.starts_with("new main ") {
                     messages.send_replace(Some(line));
@@ -72,6 +72,7 @@ impl Job {
         let mut ready = String::new();
         if out.read_line(&mut ready).await? == 0 {
             let status = child.wait().await?;
+            let _ = errors.await;
             bail!(
                 "{}",
                 error

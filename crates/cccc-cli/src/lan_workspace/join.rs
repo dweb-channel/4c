@@ -1,5 +1,5 @@
 //! Join through the normal daemon, then fetch only after it has installed the replica.
-use super::{client, protocol};
+use super::protocol;
 use anyhow::{Context, Result, bail, ensure};
 use cccc_core::{HomeLayout, shared_group::join_key::JoinKey};
 use cccc_daemon::shared_group_net;
@@ -59,27 +59,25 @@ impl WorkspaceJoin {
             .to_owned())
     }
 
+    pub(crate) fn endpoint(&self) -> SocketAddr {
+        self.owner
+    }
+
     pub(crate) async fn fetch(self, home: HomeLayout) -> Result<Value> {
-        let Self {
-            group,
-            owner,
-            parent,
-        } = self;
-        let dest = parent.join("project");
-        let retry = format!(
-            "cccc shared workspace --group {group} --owner {owner} fetch main {}",
-            shell_words::quote(&dest.to_string_lossy())
-        );
-        admit(&home, &group, &retry).await?;
+        admit(&home, &self.group, "reopen the shared Group").await?;
+        self.checkout(home).await
+    }
+
+    async fn checkout(self, home: HomeLayout) -> Result<Value> {
+        let group = self.group;
         let start = Instant::now();
-        let revision = client::fetch_main(home, &group, owner, &dest)
-            .await
-            .with_context(|| format!("could not fetch main for {group}; check cccc shared status and retry with {retry}"))?;
+        let result =
+            super::request(home, json!({"action":"workspace_joined","group_id":group})).await?;
         Ok(json!({
-            "path": dest,
-            "branch": "main",
-            "revision": revision,
-            "fetch_ms": start.elapsed().as_millis(),
+            "path": result["path"],
+            "branch":"main",
+            "revision":result["main"],
+            "fetch_ms":start.elapsed().as_millis(),
         }))
     }
 }
@@ -133,7 +131,9 @@ pub(super) async fn web(home: HomeLayout, body: Value) -> Result<Value> {
         );
     }
     let join = WorkspaceJoin::prepare(&home, key, addr, path.map(str::to_owned))?;
-    let args = json!({"key":key,"name":body["name"],"path":join.directory()?,"by":"user"});
+    // New Web joins attach the verified checkout, not its parent. Keep the
+    // explicit path for older clients which supplied their own work directory.
+    let args = json!({"key":key,"name":body["name"],"path":path,"workspace":addr,"by":"user"});
     let result = cccc_client::DaemonClient::new(home.clone())
         .call(&cccc_contracts::DaemonRequest {
             v: 1,
@@ -148,18 +148,13 @@ pub(super) async fn web(home: HomeLayout, body: Value) -> Result<Value> {
         result.ok && result.result.get("group_id").and_then(Value::as_str) == Some(&join.group),
         "group admission not confirmed"
     );
-    let group = join.group;
-    let dest = join.parent.join("project");
-    let start = Instant::now();
-    let requested = group.clone();
-    // Finish an accepted join even if the user closes the dialog.
-    tokio::spawn(async move{
-        admit(&home,&group,"reopen the shared group").await?;
-        super::host::joined(&home,&group,addr,&dest).await?;
-        let workspace=match super::host::handle(home,json!({"action":"workspace_fetch","group_id":group,"branch":"main"})).await{
-            Ok(v)=>json!({"path":v["path"],"revision":v["main"],"branch":"main","fetch_ms":start.elapsed().as_millis()}),
-            Err(e)=>json!({"error":e.to_string()}),
-        };
-        Ok::<Value,anyhow::Error>(json!({"group_id":requested,"joining":false,"workspace":workspace}))
-    }).await?
+    let group = join.group.clone();
+    // The daemon persists the binding at admission. A disconnected Web
+    // client need not supervise the checkout.
+    admit(&home, &group, "reopen the shared Group").await?;
+    let workspace = match join.checkout(home).await {
+        Ok(value) => value,
+        Err(error) => json!({"error":error.to_string()}),
+    };
+    Ok(json!({"group_id":group,"joining":false,"workspace":workspace}))
 }

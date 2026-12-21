@@ -207,7 +207,7 @@ impl Layer {
             writeln!(names, "{full}")?;
             writes.push((format!("/{name}"), path));
         }
-        ensure!(!writes.is_empty(), "empty save");
+        ensure!(base.is_none() || !writes.is_empty(), "empty save");
         names.rewind()?;
         let output = run(self
             .git()
@@ -250,7 +250,7 @@ impl Layer {
             .git()
             .args(["update-ref", &reference(branch), &head, base.unwrap_or("")]))?;
         if base.is_some() {
-            activity::record(&self.root, branch, &head, &writes);
+            activity::record(&self.root, branch, &head, base, &writes);
         }
         Ok(head)
     }
@@ -274,7 +274,7 @@ impl Layer {
         run(self
             .git()
             .args(["update-ref", "refs/heads/main", at, expected]))?;
-        activity::record(&self.root, "main", at, &[]);
+        activity::record(&self.root, "main", at, None, &[]);
         Ok(at.into())
     }
 
@@ -329,6 +329,27 @@ impl Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn blank_group_can_publish_its_first_file() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let layer = Layer {
+            #[cfg(unix)]
+            bin: "/usr/bin/git".into(),
+            #[cfg(windows)]
+            bin: host::layerfs_bin()?,
+            root: tmp.path().join("store"),
+        };
+        let seed = tmp.path().join("empty");
+        std::fs::create_dir(&layer.root)?;
+        std::fs::create_dir(&seed)?;
+        let base = layer.init(&seed).await?;
+        layer.fork("a", "agent-a").await?;
+        std::fs::write(seed.join("README.md"), "hello")?;
+        let draft = layer.apply("a", "agent-a", &base, &seed).await?;
+        layer.publish("agent-a", &draft, &base).await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn independent_drafts_publish_only_reviewed_descendants() -> Result<()> {
         let tmp = tempfile::tempdir()?;

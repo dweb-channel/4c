@@ -64,7 +64,10 @@ async fn run() -> Result<()> {
     // `mcp` run from this same binary -- so no process reaches TLS without one.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    cccc_web::register_workspace_host(lan_workspace::web_action);
+    {
+        cccc_daemon::shared_workspace::register(lan_workspace::daemon_action);
+        cccc_web::register_workspace_host(lan_workspace::web_action);
+    }
     let cli = Cli::parse();
     if cli.headless && cli.command.is_some() {
         bail!("--headless is a launch option; use cccc --headless without a subcommand");

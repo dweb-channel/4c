@@ -172,14 +172,17 @@ pub fn effective_role(group: &GroupDoc, actor_id: &str) -> Option<ActorRole> {
 }
 
 pub fn add(group: &mut GroupDoc, mut actor: Actor) -> io::Result<Actor> {
-    if actor.id == "voice-secretary" {
+    let requested = validate_actor_id(&actor.id)?;
+    actor.id = id_for_add(group, &requested)?;
+    if requested == "voice-secretary" || actor.id == "voice-secretary" {
         return Err(io::Error::other(
             "Voice Secretary is an instance service, not a Group Actor",
         ));
     }
 
-    actor.id = validate_actor_id(&actor.id)?;
-    shared_agent_id(group, &actor.id)?;
+    if actor.id != requested && actor.title.trim().is_empty() {
+        actor.title = requested;
+    }
     actor.model_label = validate_model_label(&actor.model_label)?;
     if !actor.external_session_id.is_empty()
         && !matches!(
@@ -449,15 +452,14 @@ pub fn shared_agents(group: &GroupDoc) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-/// Who may name an agent what in a shared Group (CCCC_SHARED_GROUP_V1 §6): a
-/// member's agents are `<handle>-<name>`, and no one else may use that prefix.
-/// Every other replica rejects a violation on import, so it is refused here.
-fn shared_agent_id(group: &GroupDoc, actor_id: &str) -> io::Result<()> {
+/// Resolve a proposed ID at creation only. Other replicas and workspace
+/// writers use the returned ID to verify ownership (CCCC_SHARED_GROUP_V1 §6).
+pub fn id_for_add(group: &GroupDoc, actor_id: &str) -> io::Result<String> {
     let Some(shared) = group
         .extra
         .get(crate::shared_group::store::SHARED_GROUP_KEY)
     else {
-        return Ok(());
+        return Ok(actor_id.to_owned());
     };
     if shared.get("read_only").and_then(Value::as_bool) == Some(true) {
         return Err(io::Error::other(
@@ -475,14 +477,19 @@ fn shared_agent_id(group: &GroupDoc, actor_id: &str) -> io::Result<()> {
             .strip_prefix(handle)
             .is_some_and(|rest| rest.starts_with('-'))
     };
-    let own = shared.get("handle").and_then(Value::as_str).unwrap_or("");
     if shared.get("owner").and_then(Value::as_bool) != Some(true) {
-        if own.is_empty() || !owns(own) {
-            return Err(io::Error::other(format!(
-                "in a shared Group your agents' IDs start with \"{own}-\", for example {own}-dev"
-            )));
+        let own = shared.get("handle").and_then(Value::as_str).unwrap_or("");
+        crate::shared_group::validate_handle(own)?;
+        let prefix = format!("{own}-");
+        let name = actor_id.strip_prefix(&prefix).unwrap_or(actor_id);
+        let id = format!("{prefix}{name}");
+        // Leave existing IDs to the duplicate check, including older Unicode IDs.
+        if (id.is_ascii() && id.len() <= 32) || find(group, &id).is_some() {
+            return Ok(id);
         }
-        return Ok(());
+        // Draft keys need ASCII and peer IDs have a 32-character limit.
+        let digest = crate::shared_group::sha256_hex(name.as_bytes());
+        return Ok(format!("{prefix}{}", &digest[..16]));
     }
     let taken = shared
         .get("people")
@@ -496,7 +503,7 @@ fn shared_agent_id(group: &GroupDoc, actor_id: &str) -> io::Result<()> {
         Some(handle) => Err(io::Error::other(format!(
             "IDs starting with \"{handle}-\" belong to the member {handle} in this shared Group"
         ))),
-        None => Ok(()),
+        None => Ok(actor_id.to_owned()),
     }
 }
 

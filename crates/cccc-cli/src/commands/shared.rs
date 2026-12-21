@@ -80,6 +80,10 @@ pub async fn run(
             ("shared_group_stop_sharing", json!({"group_id": group_id}))
         }
     };
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if let Some(join) = &checkout {
+        args["workspace"] = json!(join.endpoint());
+    }
     args["by"] = json!("user");
     let response = call(client, op, args).await?;
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]

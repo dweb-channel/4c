@@ -369,6 +369,9 @@ fn error_code(error: &anyhow::Error) -> &'static str {
         if codex_voice_analyst::untrusted_claude_workspace(cause).is_some() {
             return "claude_workspace_untrusted";
         }
+        if codex_voice_analyst::claude_confirmation_launch(cause).is_some() {
+            return "claude_disclaimer_required";
+        }
         if cause.kind() == io::ErrorKind::TimedOut {
             return "timeout";
         }

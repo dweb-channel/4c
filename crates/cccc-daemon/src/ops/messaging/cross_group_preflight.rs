@@ -59,13 +59,7 @@ fn check(home: &HomeLayout, request: &DaemonRequest, direct: bool) -> OpResult {
     // The send's own step: a reply to this Group's own outbound record is
     // checked against the destination's delivered copy it will reference.
     if direct {
-        super::map_own_relay_reply(
-            home,
-            request,
-            &source.group_id,
-            &destination.group_id,
-            &mut data,
-        )?;
+        super::map_own_relay_reply(home, request, &source.group_id, &destination, &mut data)?;
     }
     super::message_validation::normalize_cross_group(
         home,
@@ -80,6 +74,7 @@ fn check(home: &HomeLayout, request: &DaemonRequest, direct: bool) -> OpResult {
         &mut data,
         false,
     )?;
+    super::message_validation::check_local_destination(&destination, data.get("to"))?;
     super::message_validation::check_reply_registrations(
         home,
         &destination,
@@ -159,6 +154,7 @@ pub(super) fn accepted_reply(home: &HomeLayout, event: &Event, reply_to: &str) -
 fn pending_relay(home: &HomeLayout, event: &Event, destination: &str) -> OpResult {
     let group = store(home)?.load(destination).map_err(OpError::not_found)?;
     super::message_validation::check_pending_relay(&group, event)?;
+    super::message_validation::check_local_destination(&group, event.data.get("dst_to"))?;
     // The commit resolves these stored IDs again; an accepted relay names them.
     super::message_validation::check_reply_registrations(
         home,

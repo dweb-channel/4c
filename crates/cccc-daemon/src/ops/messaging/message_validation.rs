@@ -49,9 +49,87 @@ fn missing_recipient(id: &str) -> OpError {
     )
 }
 
+// A missing far-side record cannot prove the recipient's registration.
+// Only an explicit local user addressing exactly the original local agents
+// whose current registrations predate the source can continue this way.
+pub(super) fn can_continue_local_record(
+    request: &cccc_contracts::DaemonRequest,
+    group: &GroupDoc,
+    parent: &Event,
+) -> bool {
+    if !group
+        .extra
+        .contains_key(cccc_core::shared_group::store::SHARED_GROUP_KEY)
+        || request.args.get("by").is_some_and(|by| by != "user")
+        || parent.data.contains_key("sg")
+        || parent.data.get("dst_to") != request.args.get("to")
+    {
+        return false;
+    }
+    same_local_recipients(group, parent)
+}
+
+fn same_local_recipients(group: &GroupDoc, parent: &Event) -> bool {
+    let Some(to) = parent.data.get("dst_to").and_then(Value::as_array) else {
+        return false;
+    };
+    let Ok(sent) = chrono::DateTime::parse_from_rfc3339(&parent.ts) else {
+        return false;
+    };
+    !to.is_empty()
+        && to.iter().all(|id| {
+            actors::visible(group).any(|actor| {
+                id == &actor.id
+                    && chrono::DateTime::parse_from_rfc3339(&actor.created_at)
+                        .is_ok_and(|joined| joined < sent)
+            })
+        })
+}
+
+// A qualified sender belongs to the other local Group. Its message never
+// travels over the shared replica chain, so a remote card cannot receive it.
+pub(super) fn check_local_destination(group: &GroupDoc, to: Option<&Value>) -> Result<(), OpError> {
+    let Some(shared) = group
+        .extra
+        .get(cccc_core::shared_group::store::SHARED_GROUP_KEY)
+    else {
+        return Ok(());
+    };
+    if shared["read_only"] == true {
+        return Err(OpError::new(
+            "permission_denied",
+            "this shared Group is read-only on this instance",
+        ));
+    }
+    for id in to
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if id != "user" && !actors::visible(group).any(|actor| actor.id == id) {
+            return Err(OpError::new(
+                "invalid_recipient",
+                "Choose a local member of the shared Group for cross-group delivery",
+            ));
+        }
+    }
+    Ok(())
+}
+
 // A stored destination audience has already been resolved. If delivery
 // was interrupted, retry those IDs only, even for an unthreaded message.
 pub(super) fn check_pending_relay(group: &GroupDoc, source: &Event) -> Result<(), OpError> {
+    // A deliberate null destination parent records a follow-up on a missing
+    // delivery. It has no far-side generation to check on an interrupted retry.
+    if source.data.get("dst_reply_to") == Some(&Value::Null)
+        && !same_local_recipients(group, source)
+    {
+        return Err(OpError::new(
+            "invalid_recipient",
+            "The original local recipient is no longer available",
+        ));
+    }
     if let Some(id) = missing_ids(group, source.data.get("dst_to")).next() {
         return Err(missing_recipient(id));
     }

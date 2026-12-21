@@ -171,6 +171,10 @@ fn host() -> Option<Arc<dyn SharedGroupHost>> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Request {
+    // An older replica can acquire the folder binding without another join.
+    Folder {
+        group_id: String,
+    },
     Join {
         group_id: String,
         key_id: String,
@@ -196,12 +200,18 @@ pub(crate) enum Request {
     },
     /// A member asks the owner to remove it (§15), once the owner holds every
     /// event it wrote, up to `final_seq`.
-    Leave { group_id: String, final_seq: u64 },
+    Leave {
+        group_id: String,
+        final_seq: u64,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Response {
+    Folder {
+        endpoint: SocketAddr,
+    },
     Joined {
         roster: Roster,
         title: String,
@@ -325,6 +335,30 @@ fn refused(reason: impl Into<String>) -> Response {
 pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) -> Response {
     let peer = key_b64(peer_key);
     match request {
+        Request::Folder { group_id } => {
+            let endpoint = (|| {
+                let store = SharedGroupStore::new(home, &group_id).ok()?;
+                active_member(&store, &peer)?;
+                let me = InstanceIdentity::load(home).ok()?;
+                if store.roster().ok()?.owner_key != me.public_key_b64 {
+                    return None;
+                }
+                let port: u16 = read_json(
+                    &home
+                        .root()
+                        .join("state/lan_workspace")
+                        .join(&group_id)
+                        .join("port.json"),
+                )
+                .ok()?;
+                let ip = cccc_core::local_network::detect_lan_ipv4()?;
+                Some(SocketAddr::new(ip.into(), port))
+            })();
+            endpoint.map_or_else(
+                || refused("shared folder unavailable"),
+                |endpoint| Response::Folder { endpoint },
+            )
+        }
         Request::Join {
             group_id,
             key_id,
@@ -761,6 +795,8 @@ pub struct Joining {
     /// The project directory on this computer to attach once the replica exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SocketAddr>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -809,6 +845,16 @@ pub fn begin_join(
     name: &str,
     directory: Option<String>,
 ) -> io::Result<()> {
+    begin_join_with_folder(home, key, name, directory, None)
+}
+
+pub(crate) fn begin_join_with_folder(
+    home: &HomeLayout,
+    key: JoinKey,
+    name: &str,
+    directory: Option<String>,
+    workspace: Option<SocketAddr>,
+) -> io::Result<()> {
     let path = joining_path(home, &key.group_id)?;
     if key_bytes(&key.owner_key).is_none() || name.len() > 256 {
         return Err(io::Error::new(
@@ -836,6 +882,7 @@ pub fn begin_join(
                 key,
                 name: name.to_owned(),
                 path: directory,
+                workspace,
                 error: None,
                 refused: false,
             },
@@ -904,6 +951,32 @@ async fn call(
     serde_json::from_slice(&reply).map_err(|error| error.to_string())
 }
 
+/// Request the workspace address only from the authenticated roster owner.
+/// A failed lookup must not interrupt ordinary message replication.
+pub async fn folder_endpoint(home: &HomeLayout, group_id: &str) -> Option<SocketAddr> {
+    let store = SharedGroupStore::new(home, group_id).ok()?;
+    let roster = store.roster().ok()?;
+    let owner = roster.owner();
+    let peers = load_peers(home, group_id);
+    let direct: Vec<_> = peers
+        .addresses
+        .get(&owner.handle)?
+        .iter()
+        .filter(|a| direct_address(a).is_some())
+        .cloned()
+        .collect();
+    let request = Request::Folder {
+        group_id: group_id.to_owned(),
+    };
+    match call(home, key_bytes(&owner.key)?, &direct, &request)
+        .await
+        .ok()?
+    {
+        Response::Folder { endpoint } => Some(endpoint),
+        _ => None,
+    }
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
@@ -956,7 +1029,19 @@ async fn complete_join(home: &HomeLayout, pending: Joining) {
                         std::fs::remove_file(path)?;
                         return Ok(());
                     }
-                    if let Some(dir) = &pending.path {
+                    if let Some(endpoint) = pending.workspace {
+                        let parent =
+                            pending.path.as_ref().map(PathBuf::from).unwrap_or_else(|| {
+                                home.root().join("workspaces").join(&key.group_id)
+                            });
+                        std::fs::create_dir_all(&parent)?;
+                        let destination = parent.canonicalize()?.join("project");
+                        let state = home.root().join("state/lan_workspace").join(&key.group_id);
+                        write_secret_json(
+                            &state.join("binding.json"),
+                            &serde_json::json!({"endpoint":endpoint,"path":destination}),
+                        )?;
+                    } else if let Some(dir) = &pending.path {
                         attach_directory(&home, &key.group_id, dir);
                     }
                     std::fs::remove_file(path)?;
@@ -1507,6 +1592,7 @@ pub async fn round(home: &HomeLayout) {
 }
 
 async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
+    crate::shared_workspace::reconcile(home, &group_id);
     let Ok(store) = SharedGroupStore::new(home, &group_id) else {
         return;
     };

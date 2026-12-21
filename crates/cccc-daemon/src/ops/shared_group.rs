@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
+        "shared_group_workspace" => Operation::new(Policy::ResourceOwned, workspace),
         "shared_group_status" | "shared_group_key_list" | "shared_group_key_copy" => {
             Operation::new(Policy::Read, read)
         }
@@ -27,6 +28,31 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         }
         _ => return None,
     })
+}
+
+fn workspace(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    if request.args.keys().any(|k| k.starts_with("_cccc_"))
+        || request.args.get("by") != Some(&json!("user"))
+        || !matches!(
+            required_arg(request, "action")?.as_str(),
+            "workspace_status"
+                | "workspace_review"
+                | "workspace_publish"
+                | "workspace_fetch"
+                | "workspace_joined"
+        )
+    {
+        return Err(OpError::new(
+            "permission_denied",
+            "Only local administrators can manage this folder",
+        ));
+    }
+    required_arg(request, "group_id")?;
+    object(crate::shared_workspace::call(
+        home,
+        Value::Object(request.args.clone()),
+    )?)
 }
 
 fn user(request: &DaemonRequest) -> Result<(), OpError> {
@@ -74,6 +100,12 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
     let own = InstanceIdentity::load(home)
         .ok()
         .and_then(|identity| roster.member_by_key(&identity.public_key_b64).cloned());
+    // Use the same filtered remote cards as recipient resolution. The panel
+    // may be showing a different Group from the currently selected chat.
+    let group = GroupStore::new(home.clone())
+        .and_then(|store| store.load(group_id))
+        .map_err(OpError::io)?;
+    let agents: Vec<_> = cccc_core::actors::shared_agents(&group).collect();
     let members: Vec<Value> = roster
         .members
         .iter()
@@ -102,6 +134,7 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         "dissolved": roster.dissolved,
         "epoch": roster.epoch,
         "members": members,
+        "agents": agents,
         "errors": errors(home, &store, store.wire_id(), &state.conflicts),
     }))
 }
@@ -195,6 +228,23 @@ fn read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }))
 }
 
+// Check folder availability before creating a key or invalidating the old one.
+fn invitation_suffix(home: &HomeLayout, group_id: &str) -> Result<String, OpError> {
+    if !crate::shared_workspace::enabled() {
+        return Ok(String::new());
+    }
+    let value =
+        crate::shared_workspace::call(home, json!({"action":"endpoint","group_id":group_id}))?;
+    let addr = value["endpoint"]
+        .as_str()
+        .ok_or_else(|| OpError::invalid("workspace unavailable"))?;
+    Ok(format!("#workspace={addr}"))
+}
+
+fn invitation(key: JoinKey, suffix: &str) -> OpResult {
+    object(json!({"key":format!("{}{suffix}",key.encode()),"key_id":key.key_id}))
+}
+
 fn existing_key(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let reset = request.op == "shared_group_key_reset";
     if reset && request.args.get("confirm") != Some(&Value::Bool(true)) {
@@ -208,8 +258,9 @@ fn existing_key(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let store = SharedGroupStore::for_local(home, &group_id)
         .map_err(OpError::io)?
         .ok_or_else(|| OpError::invalid("this Group is not shared"))?;
+    let suffix = invitation_suffix(home, &group_id)?;
     let key = shared_group_net::existing_key(home, &store, &key_id, reset).map_err(denied)?;
-    object(json!({"key":key.encode(),"key_id":key.key_id}))
+    invitation(key, &suffix)
 }
 
 fn invite_limits(
@@ -249,11 +300,25 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         "shared_group_key_reset" => return existing_key(home, request),
         "shared_group_share" => {
             SharedGroupStore::share(home, &group_id, &person_name(request)).map_err(denied)?;
+            if crate::shared_workspace::enabled() {
+                // The owner has just explicitly requested sharing. A failed
+                // startup is reported by folder status and retried in the background.
+                if let Err(err) = crate::shared_workspace::call(
+                    home,
+                    json!({"action":"share","group_id":group_id}),
+                ) {
+                    tracing::warn!(%group_id,error=%err.message,"folder startup pending");
+                }
+            }
             shared_group_net::wake(home);
             return object(summary(home, &group_id)?);
         }
         "shared_group_stop_sharing" | "shared_group_dissolve" => {
+            let previous = SharedGroupStore::for_local(home, &group_id).map_err(denied)?;
             SharedGroupStore::stop_sharing(home, &group_id).map_err(denied)?;
+            if let Some(store) = previous {
+                crate::shared_workspace::retire(home, store.wire_id());
+            }
             shared_group_net::wake(home);
             return object(summary(home, &group_id)?);
         }
@@ -271,9 +336,10 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                     "The shared Group endpoint is still starting. Try again in a few seconds.",
                 ));
             }
+            let suffix = invitation_suffix(home, &group_id)?;
             let key = shared_group_net::create_key(home, store.wire_id(), expires_at, max_uses)
                 .map_err(denied)?;
-            object(json!({"key": key.encode(), "key_id": key.key_id}))
+            invitation(key, &suffix)
         }
         "shared_group_leave" => {
             let roster = store.roster().map_err(OpError::not_found)?;
@@ -286,6 +352,7 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             if !store.read_only(&roster, roster.member_by_key(&identity.public_key_b64)) {
                 store.set_leaving().map_err(OpError::io)?;
             }
+            crate::shared_workspace::retire(home, store.wire_id());
             shared_group_net::wake(home);
             object(summary(home, &group_id)?)
         }
@@ -322,6 +389,21 @@ fn write(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }
 }
 
+fn workspace_endpoint(request: &DaemonRequest) -> Result<Option<std::net::SocketAddr>, OpError> {
+    let Some(addr) = request.args.get("workspace").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let valid = addr.parse::<std::net::SocketAddr>().ok().filter(|a| {
+        let std::net::IpAddr::V4(ip) = a.ip() else {
+            return false;
+        };
+        a.port() != 0 && (ip.is_private() || ip.is_loopback() || ip.is_link_local())
+    });
+    valid
+        .map(Some)
+        .ok_or_else(|| OpError::invalid("invalid folder endpoint"))
+}
+
 fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     user(request)?;
     if request.op == "shared_group_join_cancel" {
@@ -337,15 +419,17 @@ fn join(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }
     let directory = join_directory(request)?;
     let group_id = key.group_id.clone();
-    shared_group_net::begin_join(home, key, &person_name(request), directory).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            OpError::new("already_exists", error.to_string())
-        } else if error.kind() == std::io::ErrorKind::InvalidInput {
-            OpError::invalid(error.to_string())
-        } else {
-            OpError::io(error)
-        }
-    })?;
+    let endpoint = workspace_endpoint(request)?;
+    shared_group_net::begin_join_with_folder(home, key, &person_name(request), directory, endpoint)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                OpError::new("already_exists", error.to_string())
+            } else if error.kind() == std::io::ErrorKind::InvalidInput {
+                OpError::invalid(error.to_string())
+            } else {
+                OpError::io(error)
+            }
+        })?;
     object(json!({"group_id": group_id, "joining": true}))
 }
 

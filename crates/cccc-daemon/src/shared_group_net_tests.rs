@@ -378,11 +378,8 @@ async fn a_members_agents_are_addressable_from_the_other_replicas() {
                 cccc_core::actors::add(doc, cccc_contracts::Actor::new(id)).map(|_| ())
             })
     };
-    assert!(
-        add(&bob, "helper").is_err(),
-        "bob's agents carry his handle"
-    );
-    add(&bob, "bob-dev").expect("bob-dev");
+    add(&alice, "dev").expect("owner's agent");
+    add(&bob, "dev").expect("member's agent with the same display name");
 
     round(&bob).await; // publishes bob-dev's card
     round(&alice).await; // pulls it
@@ -395,6 +392,7 @@ async fn a_members_agents_are_addressable_from_the_other_replicas() {
         .collect();
     assert_eq!(agents.len(), 1, "{agents:?}");
     assert_eq!(agents[0]["id"], "bob-dev");
+    assert_eq!(agents[0]["title"], "dev");
     assert_eq!(agents[0]["handle"], "bob");
     assert_eq!(
         cccc_core::actors::resolve_recipients(&at_alice, &["bob-dev".into()]).expect("resolves"),

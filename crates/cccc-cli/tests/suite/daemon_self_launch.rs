@@ -64,6 +64,63 @@ fn installed_cli_starts_daemon_without_a_sibling_daemon_binary() {
     assert_daemon_lock_released(&home);
 }
 
+#[cfg(unix)]
+#[test]
+fn shared_group_restores_its_process_in_the_saved_directory_without_the_folder_service()
+-> anyhow::Result<()> {
+    use cccc_contracts::{Actor, ActorRuntime, GroupState, RunnerKind};
+    use cccc_core::{
+        GroupStore, HomeLayout, actors, group_scope, scope, shared_group::SharedGroupStore,
+    };
+
+    let temp = tempfile::tempdir()?;
+    let home = HomeLayout::from_path(temp.path().join("home"))?;
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project)?;
+    let store = GroupStore::new(home.clone())?;
+    let id = store.create("Previously running", "")?.group_id;
+    group_scope::attach(&store, &id, scope::detect(&project)?)?;
+    store.mutate(&id, |doc| {
+        let mut actor = Actor::new("worker");
+        actor.runtime = ActorRuntime::Custom;
+        actor.runner = RunnerKind::Pty;
+        actor.command = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "pwd > restored; exec /bin/cat".into(),
+        ];
+        actors::add(doc, actor)?;
+        doc.running = true;
+        doc.state = GroupState::Active;
+        Ok(())
+    })?;
+    SharedGroupStore::share(&home, &id, "owner")?;
+
+    // Exercise the real restore thread and the binary's registered handler.
+    let cli = Path::new(env!("CARGO_BIN_EXE_cccc"));
+    let start = Command::new(cli)
+        .args(["daemon", "start"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", temp.path())
+        .env("CCCC_HOME", home.root())
+        .env("CCCC_LAYERFS_BIN", temp.path().join("missing"))
+        .output()?;
+    assert!(start.status.success(), "{}", detail(&start));
+    let marker = project.join("restored");
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let stop = run(cli, home.root(), &["daemon", "stop"]);
+    assert!(stop.status.success(), "{}", detail(&stop));
+    wait_for_daemon_exit(home.root());
+    let cwd = std::fs::read_to_string(marker).expect("shared agent did not resume");
+    assert_eq!(Path::new(cwd.trim()), project.canonicalize()?);
+    assert!(store.load(&id)?.actors[0].default_scope_key.is_empty());
+    Ok(())
+}
+
 #[test]
 fn daemon_stop_waits_for_the_combined_web_process_to_exit() {
     let temp = tempfile::tempdir().expect("tempdir");

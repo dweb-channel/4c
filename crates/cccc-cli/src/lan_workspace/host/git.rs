@@ -130,6 +130,16 @@ pub(super) fn export(root: &Path, dest: &Path) -> Result<()> {
     let bin = discover()?;
     #[cfg(unix)]
     let bin = std::path::PathBuf::from("/usr/bin/git");
+    // A new repository with no refs has no committed files to seed.
+    if command(&bin, root)
+        .args(["show-ref", "--head", "--quiet"])
+        .output()?
+        .status
+        .code()
+        == Some(1)
+    {
+        return Ok(());
+    }
     export_revision(&bin, root, "HEAD", dest)
 }
 
@@ -167,7 +177,6 @@ pub(crate) fn export_revision(bin: &Path, root: &Path, revision: &str, dest: &Pa
         files.push((oid, name, mode == "100755"));
     }
     if files.is_empty() {
-        ensure!(revision != "HEAD", "no shareable committed files");
         return Ok(());
     }
     io::Seek::rewind(&mut requests)?;

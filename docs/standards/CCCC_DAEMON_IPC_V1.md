@@ -5087,8 +5087,10 @@ the gate active. A previously onboarded Actor can still encounter a folder
 trust prompt. Automatic release requires both a regular
 `~/.gemini/antigravity-cli/cache/onboarding.json` file in the Actor's effective
 `HOME` with `onboardingComplete` set to `true` and a visible, empty, bordered
-chat input (`>`) with no onboarding wizard or trust prompt detected. The
-lower border may include a context usage indicator. An explicit user release
+chat input with no onboarding wizard or trust prompt detected. The input
+line must contain only `>` or `>` followed by the complete Antigravity CLI
+1.6.1 Auto mode placeholder. The lower border may include a context usage
+indicator. An explicit user release
 applies only to the current PTY generation. Qoder CLI and Mistral Vibe in default
 mode always use the input gate. Qoder waits for explicit user release. Vibe
 can also release when its initialized terminal input region is visible. ACP, external native sessions and other

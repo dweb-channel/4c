@@ -52,14 +52,7 @@ async fn action(
     let action = body["action"].as_str().unwrap_or("");
     if matches!(
         action,
-        "workspace_status"
-            | "workspace_start"
-            | "workspace_stop"
-            | "workspace_watch"
-            | "workspace_pause"
-            | "workspace_fetch"
-            | "workspace_review"
-            | "workspace_publish"
+        "workspace_status" | "workspace_fetch" | "workspace_review" | "workspace_publish"
     ) || (action == "join"
         && body["key"]
             .as_str()
@@ -83,21 +76,9 @@ async fn action(
         "dissolve" => "shared_group_dissolve",
         _ => return Err(ApiError::forbidden("Unknown shared Group action")),
     };
-    let group = body["group_id"].clone();
     let mut args = object(body);
     args.remove("action");
     args.insert("by".into(), json!("user"));
-    let mut result = call(&state, op, args).await?;
-    if matches!(
-        op,
-        "shared_group_key_create" | "shared_group_key_copy" | "shared_group_key_reset"
-    ) && let Ok(endpoint) =
-        crate::workspace_hook::request(&state.home, json!({"action":"endpoint","group_id":group}))
-            .await
-        && let Some(addr) = endpoint.as_str()
-        && let Some(key) = result.0["result"]["key"].as_str()
-    {
-        result.0["result"]["key"] = json!(format!("{key}#workspace={addr}"));
-    }
+    let result = call(&state, op, args).await?;
     Ok((headers, result))
 }

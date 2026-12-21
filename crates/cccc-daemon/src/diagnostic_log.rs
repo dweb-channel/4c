@@ -264,6 +264,8 @@ fn safe_code(value: &str) -> bool {
             | "interrupted"
             | "io_error"
             | "runtime_error"
+            | "workspace_unavailable"
+            | "workspace_error"
             | "other"
     )
 }

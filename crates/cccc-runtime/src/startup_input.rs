@@ -174,11 +174,17 @@ pub(crate) fn antigravity_onboarding_wizard_visible(rows: &[String]) -> bool {
 /// region with no active wizard or trust prompt before releasing automatic
 /// input. Unknown/redesigned screens stay held until explicit user release.
 pub(crate) fn antigravity_screen_ready(rows: &[String]) -> bool {
+    // AGY 1.6.1 paints this placeholder in an empty composer. Match it in
+    // full so a partial redraw or a user's draft cannot pass as empty.
+    const AUTO_MODE_HINT: &str =
+        "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
     let lines = rows.iter().map(|line| line.trim()).collect::<Vec<_>>();
     let compact = compact_rows(rows);
     let has = |text: &str| compact.contains(&strip_whitespace(text));
     let input = lines.windows(3).any(|frame| {
-        horizontal_rule(frame[0]) && frame[1] == ">" && antigravity_bottom_rule(frame[2])
+        horizontal_rule(frame[0])
+            && matches!(frame[1], ">" | AUTO_MODE_HINT)
+            && antigravity_bottom_rule(frame[2])
     });
     input
         && !antigravity_onboarding_wizard_visible(rows)
@@ -759,6 +765,26 @@ mod tests {
             !antigravity_onboarding_complete(&fifo),
             "FIFO must fail closed immediately without blocking"
         );
+    }
+
+    #[test]
+    fn antigravity_auto_mode_hint_does_not_admit_drafts_or_blocking_prompts() {
+        let hint = "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
+        let visible = |banner: &str, input: &str| {
+            antigravity_screen_ready(&[
+                banner.into(),
+                "──────────".into(),
+                input.into(),
+                "──────────".into(),
+                "? for shortcuts".into(),
+            ])
+        };
+        assert!(visible("Antigravity CLI 1.6.1", hint));
+        assert!(!visible("", "> Auto mode: edits & safe commands"));
+        assert!(!visible("", &format!("{hint} more")));
+        assert!(!visible("", "> my pending message"));
+        assert!(!visible("Terms of Service & Data Use", hint));
+        assert!(!visible("Yes, I trust this folder", hint));
     }
 
     #[test]

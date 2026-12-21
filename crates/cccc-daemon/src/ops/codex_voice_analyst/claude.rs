@@ -37,6 +37,23 @@ pub(super) use confirmation::launch as confirmation_launch;
 pub(super) use resume_failure::diagnostic as resume_diagnostic;
 pub(super) use workspace_trust::untrusted_workspace;
 
+pub(crate) fn analyst_confirmation_error(
+    home: &cccc_core::HomeLayout,
+    runtime: &cccc_core::codex_voice_settings::ResolvedAgentRuntime,
+    workspace: &Path,
+    untrusted: bool,
+) -> io::Result<io::Error> {
+    let prepared = command::refused_analyst(home, runtime)?;
+    Ok(if untrusted {
+        workspace_trust::WorkspaceUntrusted::error(
+            workspace,
+            ConfirmationLaunch::from_prepared(&prepared),
+        )
+    } else {
+        confirmation::disclaimer(workspace, &prepared)
+    })
+}
+
 #[cfg(test)]
 pub(super) fn workspace_refusal(detail: &str, workspace: &Path) -> Option<io::Error> {
     workspace_refusal_with(detail, workspace, "claude")

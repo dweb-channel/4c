@@ -127,6 +127,12 @@ const DOWNLOAD: usize = 2 * 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Draft {
+        branch: String,
+        revision: String,
+        after: Option<String>,
+        start: usize,
+    },
     Updates {
         after: Option<String>,
     },
@@ -172,6 +178,9 @@ impl Request {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    Draft {
+        page: super::peers::Page,
+    },
     Changes {
         activity: super::activity::Activity,
     },
@@ -375,6 +384,20 @@ impl Server {
         self.group.authorize(peer, req.actor())?;
         match req {
             Request::Poll { .. } => bail!("unexpected poll"),
+            Request::Draft {
+                branch,
+                revision,
+                after,
+                start,
+            } => {
+                let root = self.layer.root.clone();
+                let page = tokio::task::spawn_blocking(move || {
+                    super::peers::page(&root, &branch, &revision, after.as_deref(), start)
+                })
+                .await??;
+                self.group.authorize(peer, None)?;
+                Ok(Reply::Draft { page })
+            }
             Request::Updates { after } => {
                 let activity = self.feed.updates(after).await?;
                 self.group.authorize(peer, None)?;

@@ -1244,9 +1244,10 @@ receipt. Merely starting an idle agent does not submit a model prompt.
 Antigravity can ask whether you trust a new folder even after you finish
 initial setup. Each time CCCC starts an Antigravity terminal member, it holds
 the first automatic message until setup is complete and it recognizes the
-empty chat input (`>` between two horizontal lines). The lower line can show
-context usage, such as `ctx 42%`. When the input is ready, delivery resumes
-automatically.
+empty chat input between two horizontal lines. Antigravity CLI 1.6.1 can
+show an Auto mode hint after the `>` prompt even when the input is empty.
+The lower line can show context usage, such as `ctx 42%`. When the input
+is ready, delivery resumes automatically.
 
 If a message is waiting, open the member's terminal and handle any sign-in,
 setup or folder trust prompt yourself. CCCC checks `onboardingComplete` in

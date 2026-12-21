@@ -36,7 +36,7 @@ Goals:
 Non-goals for v1:
 
 - Replicating working directories through the event ledger. Each computer
-  works on its own checkout. The optional LAN project service uses separate
+  works on its own checkout. The LAN folder service uses separate
   versioned snapshots (§14).
 - Sharing terminals by default, remote control of another member's agents, or
   running another member's tools.
@@ -112,13 +112,12 @@ interface SharedGroupRosterV1 {
 ## 5. Join keys
 
 In the Web sidebar, the owner opens **Group connections → Shared** from
-the Group's menu, selects **Share this Group** if needed, then chooses
-**Create and copy key**. The other person opens **New → Join a shared Group**
-and pastes the key. To attach a checkout, select **Choose project folder**,
-open the directory on the joining computer and select **Use this folder**.
-Cancel keeps the previous choice. **Clear** lets the member join without a
-directory. On success, the Web selects the Group and refreshes the
-sidebar. A rejected key leaves the dialog open and shows the reason.
+the Group's menu and selects **Start sharing**. Once the folder
+is ready, the owner chooses **Create and copy key**. The other person opens
+**New → Join a shared Group**, pastes the key and selects **Join**. Only
+the display name is optional. The Web downloads the shared folder automatically
+and selects the Group. If an older key lacks the folder address, the owner
+can copy the key again without rotating it.
 
 The default invitation admits one instance within 24 hours. The owner can
 choose more uses or a different expiry without adding an approval step.
@@ -166,11 +165,10 @@ Joining:
    roster, settings and the current version vector (§7).
 4. The joiner creates a local replica with the same `group_id` and fetches the
    history from any member (§8).
-5. The replica starts with no scope. Each computer works on its own checkout
-   (§1). The member names a directory with the join (`path`, checked when the
-   join starts), and its instance attaches it when the replica is created,
-   even if the dialog has closed. The member can also attach one later. Its
-   agents cannot start until a directory is attached.
+5. The Web attaches the verified checkout as the replica's first active
+   scope (§14). A member who selected another scope during the download
+   keeps that selection. An explicit `path` from the CLI or an older client
+   is still checked at join time and attached at admission.
 
 The joiner validates the Group ID before using it as a path component and
 checks for an existing Group again before creating its replica. Joining
@@ -195,11 +193,15 @@ once everyone has joined.
   are its current agents, every sealed event's author and every agent card,
   removed ones included. For example, if an agent `bob-dev` exists, Bob joins
   as `bob2`. A member joining therefore never changes the owner of an earlier
-  event. A member's agents use `<handle>-<name>`, and
-  the whole ID must still satisfy the 32-character actor ID rule. No instance
-  may create an agent ID that begins with another member's `<handle>-`. Each
-  instance refuses such an ID when the agent is added, and every replica
-  enforces the rule on import. A Group holds at most 256 agents across all
+  event. Invited members can supply ordinary IDs when creating agents.
+  The host assigns `<handle>-<name>` once and uses the requested name as the
+  default title. An existing prefix for that member is applied only once.
+  For non-ASCII names or an assigned ID longer than 32 characters, the host
+  uses the first 16 hexadecimal digits of the SHA-256 of the UTF-8 name after
+  the prefix. It checks the final ID for collisions and reserved identities.
+  Existing agents keep their IDs. Messages, agent cards and drafts use the
+  returned `actor.id`. Every replica continues to enforce the member's
+  namespace on import. A Group holds at most 256 agents across all
   members (§19.1), and adding one beyond that is refused.
 - **Agent cards.** Each instance publishes a card for each of its own agents
   as a replicated `x.cccc.shared.agent` event: `actor { id, title, runtime,
@@ -250,6 +252,10 @@ data.sg = {
   Connect messages, Connect replies and cancellation controls stay local to
   the endpoint and consume no shared sequence. They remain subject to the
   replica's read-only check. See [Connect delivery](CCCC_CONNECT_V1.md#durable-message-transport).
+- A verified delivery from another Group on the same instance keeps its
+  qualified sender and stays on the receiving replica. Replies quoting the
+  private relay also stay local. These writes require a writable replica
+  and consume no shared sequence. A local relay cannot address a remote card.
 - `prev` chains each author's events. Every author's stream is
   tamper-evident: an event cannot be altered, dropped or reordered without
   breaking the chain, and every replica verifies it on import.
@@ -599,10 +605,13 @@ fetches the blob on demand from any member that holds it. v1 caps each
 attachment at 14 MiB. An attachment that is unavailable shows as "not fetched"
 and fails explicitly when an agent reads it.
 
-### Optional LAN project
+### Shared folder on the LAN
 
-In **Group connections → Shared**, an owner on macOS, Linux or Windows can share the
-current Git commit of the active project. The first share imports regular files
+In **Group connections → Shared**, the owner's explicit share action also starts
+the folder service. The daemon restores active shares independently of the Web.
+The first explicit share imports
+regular files from the current commit of the active project. Without a repository
+or a commit the folder starts empty. The service puts the files
 into a private version store (LayerFS on macOS and Linux, a bare Git repository
 on Windows). Members use the same signed roster and wire protocol regardless
 of the owner's storage engine. Revisions are opaque. Paths on the wire use
@@ -612,28 +621,47 @@ build directories and most hidden files are excluded. Resuming the service
 reuses its last shared history. A publication changes the shared main
 revision and leaves the owner's original Git working tree untouched.
 
-While this service is active, the Web can append `#workspace=<IPv4>:<port>`
-to the invitation. The Web and CLI split that hint from the ordinary key
-before calling the daemon. Admission still uses the original key. The
-member downloads the published version into a new `project` subdirectory
-only after admission. A failed download can be retried without spending
-another invitation. An invitation without this hint keeps its existing
-behavior. The CLI can also supply the address with `--workspace`.
+The Web only offers invitations with a `#workspace=<IPv4>:<port>` suffix.
+The Web and CLI split that hint from the ordinary key before calling the
+daemon. Admission still uses the original key. After admission, the daemon
+downloads the published version to `CCCC_HOME/workspaces/<wire-group-id>/project`.
+A failed download can be retried without spending another invitation. The
+CLI still accepts keys without this hint and supports `--workspace`. If an older
+replica lacks a binding it can request the LAN endpoint from the authenticated
+owner with a separate `folder` request. Older owners can refuse that request
+without breaking chat. A pre-existing chat-only owner starts with an empty
+store rather than automatically publishing a local source directory.
 
 The service uses a separate direct QUIC endpoint and the signed membership
 of the current sharing generation. Each active member can read all branches.
 Only the instance that owns an enabled agent may write its draft. Only the
 owner can publish. The owner checks the exact reviewed draft revision and
-expected main revision under the write lock. Stopping the project service
-does not stop Group chat. Downloaded files remain on each machine.
+expected main revision under the write lock.
 
-An agent works in its own directory. The member can explicitly select the
-draft as that agent's working directory. This does not restart a process or
-change the Group default. Existing native sessions keep their own working
-directory. Each watcher emits `workspace.updated` JSON for peer saves and
+The daemon reconciles active memberships and enabled local agents, including
+after restart. A member with no local agent already receives draft previews.
+New managed agents without a custom directory get an isolated draft before
+launch. On restart the daemon verifies membership and restores enabled agents
+in their configured directories, even if the folder service is still offline.
+Background draft assignment waits for restoration and respects running
+processes, saved conversations, explicit directory selections and native
+sessions. Missing directories and incompatible conversations still follow
+the normal launch checks. Each watcher emits `workspace.updated` JSON for peer saves and
 publications. A watching actor's MCP bootstrap, group details and inbox reads
 can include recent `workspace_updates` metadata. Changes are coalesced by
 branch and do not create messages or overwrite another agent's work.
+
+The optional `preview` flag on a draft update enables the authenticated
+`draft` request on the same direct connection. An older owner omits this flag.
+Each replica caches the small files saved since preview tracking began, by
+sharing generation and branch. Each page belongs to the requested revision.
+The immediate successor sends just its changes. After a gap, the watcher
+retrieves all current preview files for that branch. A file above 1 MiB
+invalidates its earlier preview and remains available through explicit fetch.
+The watcher verifies content digests before exposing the staged directory as
+`preview_path` in the local event and MCP summary. The current and preceding
+views are transient. Publication and full checkout continue to use the
+authoritative project store.
 
 Snapshots use a fixed revision, compressed chunks, a full archive
 digest and a staged checkout. The service sets no project byte or file-count
@@ -648,6 +676,12 @@ A read-only replica delivers nothing to its agents, as a paused Group does:
 not imported events, not unread messages refilled after a local resume, not
 work already queued. A local resume does not lift it. Work already handed to a
 runtime finishes under the ordinary delivery rules.
+
+Leaving, receiving a removal or receiving a final roster stops folder workers
+and clears the replica's managed checkouts and previews. Only verified copies
+inside the current sharing generation are eligible. A pending or changed
+checkout is moved under `workspaces/recovered/<wire-group-id>/`. Manual
+downloads, user-selected paths, the owner's source tree and history remain.
 
 - **Leave.** A member asks the owner to be removed. Until the owner applies it,
   the member's instance stops writing and delivering and keeps a read-only
@@ -745,10 +779,12 @@ are denied to restricted, anonymous and exhibit sessions.
   the active owner. `shared_group_key_reset { group_id, key_id, confirm: true }`
   replaces only a usable legacy key. The Web actions are `copy_key` and
   `reset_key`. Both return `key` and `key_id` and use `Cache-Control: no-store`.
-- `shared_group_join { key, name?, path? }`: the key is read from the request
-  body only. `path` is the absolute directory to attach (§5 step 5); a relative path is
-  refused, since the daemon's working directory means nothing to the caller.
-  The CLI resolves `--path` against its own working directory first.
+- `shared_group_join { key, name?, path?, workspace? }` receives the key in the
+  body. The daemon persists the private LAN endpoint with the pending join.
+  An explicit CLI `--path` resolves to an absolute path before dispatch.
+- `shared_group_workspace` is a local administrator operation. It provides
+  status, the admitted checkout, manual downloads, review and publication.
+  Worker lifecycle follows membership without start, pause or binding requests.
 - `shared_group_status { group_id }`: roster, online members, version-vector
   lag, relay route, errors.
 - `shared_group_leave` (member) and `shared_group_remove_member` (owner).

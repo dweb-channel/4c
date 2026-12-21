@@ -206,9 +206,10 @@ pub(super) fn map_own_relay_reply(
     home: &HomeLayout,
     request: &DaemonRequest,
     source_id: &str,
-    destination_id: &str,
+    destination: &GroupDoc,
     data: &mut Map<String, Value>,
 ) -> Result<Option<String>, OpError> {
+    let destination_id = destination.group_id.as_str();
     let Some(local_parent) = direct_send_parent(home, request)? else {
         return Ok(None);
     };
@@ -258,7 +259,21 @@ pub(super) fn map_own_relay_reply(
         }),
     };
     let prefix = format!("{source_id}::");
-    let copy = super::message_idempotency::find_relay(home, destination_id, &parent.id)
+    let path = store(home)?
+        .ledger_path(destination_id)
+        .map_err(OpError::io)?;
+    let copy = cccc_core::ledger::find_relay(&path, &parent.id).map_err(OpError::io)?;
+    // Older versions recorded the source before a shared destination refused
+    // the qualified sender. An explicit user follow-up may start the far side
+    // of that thread, but never replay the undelivered message or its files.
+    if copy.is_none()
+        && message_validation::can_continue_local_record(request, destination, &parent)
+    {
+        data.insert("reply_to".into(), Value::Null);
+        data.remove("quote_text");
+        return Ok(Some(parent.id));
+    }
+    let copy = copy
         .filter(|copy| {
             copy.data.get("src_group_id").and_then(Value::as_str) == Some(source_id)
                 && copy.by.strip_prefix(&prefix).unwrap_or(&copy.by) == parent.by
@@ -368,7 +383,7 @@ fn send_cross_group_with_reply(
                 home,
                 request,
                 &source.group_id,
-                &destination.group_id,
+                &destination,
                 &mut delivery_data,
             )?;
         }
@@ -421,6 +436,7 @@ fn send_cross_group_with_reply(
         &mut delivery_data,
         false,
     )?;
+    message_validation::check_local_destination(&destination, delivery_data.get("to"))?;
     message_validation::check_reply_registrations(
         home,
         &destination,
@@ -450,7 +466,20 @@ fn send_cross_group_with_reply(
         {
             source_data.insert("dst_reply_to".into(), remote_parent);
         }
-        append(home, &source.group_id, "chat.message", &by, source_data)?
+        // A reply quotes a private relay. Do not publish that quote to other replicas.
+        if source_reply_to.is_some() {
+            append_in_scope(
+                home,
+                &source.group_id,
+                "chat.message",
+                &by,
+                source_data,
+                String::new(),
+                MessageOrigin::LocalRelay,
+            )?
+        } else {
+            append(home, &source.group_id, "chat.message", &by, source_data)?
+        }
     };
 
     let mut forwarded = request.clone();
@@ -465,7 +494,14 @@ fn send_cross_group_with_reply(
     forwarded
         .args
         .insert("src_event_id".into(), json!(source_event.id));
-    let destination_response = send(home, &forwarded, "chat.message")?;
+    let destination_response = send_with_audience_policy(
+        home,
+        &forwarded,
+        "chat.message",
+        MessageOrigin::LocalRelay,
+        None,
+        false,
+    )?;
     object(json!({
         "source_event":source_event,
         "event":destination_response.get("event"),
@@ -476,7 +512,7 @@ fn send_cross_group_with_reply(
 }
 
 pub(super) fn send(home: &HomeLayout, request: &DaemonRequest, kind: &str) -> OpResult {
-    send_with_audience_policy(home, request, kind, false, None, false)
+    send_with_audience_policy(home, request, kind, MessageOrigin::Group, None, false)
 }
 
 /// Derive the on-ledger author before idempotency checks or wake-up. The
@@ -613,17 +649,24 @@ pub(super) fn send_answer(
         home,
         request,
         "chat.message",
-        false,
+        MessageOrigin::Group,
         Some(answer),
         service_reply,
     )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageOrigin {
+    Group,
+    LocalRelay,
+    ChetAnswer,
 }
 
 fn send_with_audience_policy(
     home: &HomeLayout,
     request: &DaemonRequest,
     kind: &str,
-    allow_sender_only_audience: bool,
+    origin: MessageOrigin,
     in_place: Option<InPlace>,
     service_reply: bool,
 ) -> OpResult {
@@ -673,7 +716,7 @@ fn send_with_audience_policy(
             &group,
             &by,
             &mut data,
-            allow_sender_only_audience,
+            false,
             service_reply,
         )?;
         if asks {
@@ -738,16 +781,12 @@ fn send_with_audience_policy(
         }
     }
     let scope_key = message_scope(kind, &data);
-    let chet_answer = in_place.is_some() && by == cccc_core::actors::CHET_SERVICE_PRINCIPAL;
-    let event = append_in_scope(
-        home,
-        &group.group_id,
-        kind,
-        &by,
-        data,
-        scope_key,
-        chet_answer,
-    )?;
+    let origin = if in_place.is_some() && by == cccc_core::actors::CHET_SERVICE_PRINCIPAL {
+        MessageOrigin::ChetAnswer
+    } else {
+        origin
+    };
+    let event = append_in_scope(home, &group.group_id, kind, &by, data, scope_key, origin)?;
     // Other members pull a shared Group's new message on their next sync; start
     // that round now rather than at the next tick (§8).
     if cccc_core::shared_group::SharedGroupStore::for_local(home, &group.group_id)
@@ -1091,7 +1130,14 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         reject_remote_reply_route(request)?;
         return reply_cross_group(home, &forwarded, &target, &routed);
     }
-    send_with_audience_policy(home, &forwarded, "chat.message", false, None, service_reply)
+    send_with_audience_policy(
+        home,
+        &forwarded,
+        "chat.message",
+        MessageOrigin::Group,
+        None,
+        service_reply,
+    )
 }
 
 fn is_default_service_reply(
@@ -1588,7 +1634,15 @@ pub(super) fn append(
     by: &str,
     data: Map<String, Value>,
 ) -> Result<Event, OpError> {
-    append_in_scope(home, group_id, kind, by, data, String::new(), false)
+    append_in_scope(
+        home,
+        group_id,
+        kind,
+        by,
+        data,
+        String::new(),
+        MessageOrigin::Group,
+    )
 }
 
 fn append_in_scope(
@@ -1598,7 +1652,7 @@ fn append_in_scope(
     by: &str,
     mut data: Map<String, Value>,
     scope_key: String,
-    chet_answer: bool,
+    message_origin: MessageOrigin,
 ) -> Result<Event, OpError> {
     let origin = data.remove(cccc_core::voice_notifications::ORIGIN_ARG);
     reject_host_provenance(&data)?;
@@ -1631,7 +1685,7 @@ fn append_in_scope(
                     cccc_contracts::chet::GROUP_AUTHOR_GENERATION_FIELD.into(),
                     json!(generation),
                 );
-                if chet_answer {
+                if message_origin == MessageOrigin::ChetAnswer {
                     event.data.insert(
                         cccc_core::user_requests::CHET_ANSWER_FOR_FIELD.into(),
                         json!("user"),
@@ -1664,7 +1718,9 @@ fn append_in_scope(
         }
     }
     let path = store(home)?.ledger_path(group_id).map_err(OpError::io)?;
-    if by.starts_with("connect:") && event.data.contains_key("connect_message_sha256") {
+    if message_origin == MessageOrigin::LocalRelay {
+        cccc_core::ledger::append_local_relay(&path, &event)
+    } else if by.starts_with("connect:") && event.data.contains_key("connect_message_sha256") {
         cccc_core::ledger::append_connect_local(&path, &event)
     } else {
         cccc_core::ledger::append(&path, &event)

@@ -4,10 +4,13 @@ macOS、Linux、Windows 共用 `cccc shared workspace`。成员直接用 4C 接�
 macOS 和 Linux 发布包内置 [LayerFS 2.0.0](https://github.com/Ephemeral-AI-Lab/layerfs/tree/v2.0.0)。
 Windows 群主使用 Git for Windows 在 4C 数据目录中管理独立的裸仓库，不用安装 WSL。Windows 上建议用 NTFS，带执行标记的文件需要卷支持备用数据流。
 两端需使用相同版本的 4C。选择能被其他成员直接访问的电脑做群主。
-文件走独立 QUIC 端口，默认 UDP 19800，不经过中继。
+文件走独立的局域网 QUIC 端口，不经过中继。端口由后台选择并在重启时复用。
 
-网页端可从「工作组连接 → 共享」开启项目，复制新邀请。成员加入后，在同一面板选择本机 Agent 开启草稿同步。
-选择「用作工作目录」才会修改所选 Agent 的目录。不会重启运行中的 Agent，也不会修改组默认目录。
+网页端从「工作组连接 → 共享」选择「开始共享」，准备好后复制邀请。首次共享只导入已提交的项目文件，没有仓库或提交时从空文件夹开始。
+成员在「新建 → 加入共享工作组」粘贴密钥，点击「加入」。4C 会自动下载共享文件夹，并将它设为新工作组的工作目录。旧密钥缺少文件夹地址时，请群主重新复制。
+后台自动为新建的本机 Agent 准备独立草稿。保存后自动同步。重启时，原先运行的 Agent 在原工作目录恢复，文件同步在后台独立重连。已有会话、外部会话和手动指定的目录保持原样。
+退出、被移出或收到共享结束通知后，本机托管副本和预览会清理。尚未同步的修改保存在 `CCCC_HOME/workspaces/recovered/<共享组 ID>/`。手动下载的文件、原始项目和聊天记录保留。
+
 ## 从仓库构建
 
 在仓库根目录按项目要求安装 Rust、Node 和原生编译依赖。两台机器都更新到同一提交后运行以下命令。
@@ -20,47 +23,34 @@ cargo build --release --locked -p cccc --bin cccc
 Windows 从 PowerShell 启动 `.\target\release\cccc.exe web`。使用 Git for Windows 的标准安装目录，命令行也可用 `--git` 指定本地 `git.exe` 的绝对路径。
 macOS 和 Linux 从 `./target/release/cccc web` 启动。源码构建要做群主时，可在启动前将 `CCCC_LAYERFS_BIN` 设为 LayerFS 2.0 的绝对路径，或像发布流水线一样在编译时设置 `CCCC_BUNDLED_LAYERFS`。
 
-## 群主准备项目
+## 通过命令行加入
 
-从已经共享的工作组开始。设置 `GROUP` 为本机组 ID，
-`MEMBER_IP` 为获准接入的成员局域网 IPv4。多台电脑可重复传 `--allow`。
-
-用干净目录导入。Git 项目可导出当前提交，这会保留项目说明和构建文件，
-不带工作树修改、提交历史或子模块内容。请先确认提交可与全组共享，特别是测试凭据、脚本和配置。
-文件名过滤无法识别源码里所有秘密。所有成员都能读取所有草稿。
+群主先确认已提交的项目文件适合共享。请将密钥私下交给受邀人。成员无需另开同步进程。
 
 ```sh
-owner() { cccc shared workspace --group "$GROUP" "$@"; }
-project=$(mktemp -d)
-git archive HEAD | tar -xf - -C "$project"
-owner init "$project"
-owner serve --allow "$MEMBER_IP"
+# 群主
+cccc shared share "$GROUP" --name alice
+cccc shared invite "$GROUP"
+
+# 成员
+cccc shared join --name bob < "$INVITATION_FILE"
 ```
-
-## 成员参加
-
-设置 `OWNER` 为群主的局域网 IPv4 和端口。使用本机专用的父目录，放在现有 Git 仓库之外。
-`--workspace` 会等待准入并自动把主版本取到新的 `project` 子目录。省略这个选项，入群行为不变。
-已在组内的成员可直接用 `fetch main`。下例的 `GROUP` 使用本机入群返回的组 ID。
-
-```sh
-cccc shared join --name bob --path "$HOME/team" --workspace "$OWNER" < "$INVITATION_FILE"
-member() { cccc shared workspace --group "$GROUP" --owner "$OWNER" "$@"; }
-member status
-member watch bob-dev "$HOME/team/project"
-```
-
-先在组里启用自己的 Agent，例如 `bob-dev`，再运行 `watch`。让 Agent 在这个目录工作。
-其余 Agent 用各自的空路径首次启动，例如 `member watch bob-review "$HOME/team/review"`。
-一个 Agent 对应一份独立草稿。首次启动后可在原目录用相同命令恢复。
-群主的 Agent 同样可以运行 `owner watch`。
 
 保存时只上传变动的文件，连续编辑会合并。正在运行的 `watch` 会输出其他分支的
 `workspace.updated` 事件，包含分支、版本、最近一次保存的文件数和路径摘要。
-断线期间同一分支的多次变动合并成最近一次提示。需要精确内容时，以取出的版本为准。
+两端都支持自动预览时，事件中的 `preview_path` 指向本机只读目录。例如队友修改了
+`src/api.ts`，收到事件后可直接读取该目录下的 `src/api.ts`。同一台机器上监听这个工作组的
+Agent 共用缓存。预览只包含启用这项功能后保存过、当前不超过 1 MiB 的文件。更大的文件
+仍可用 `fetch` 取回。如果文件变大，新预览不会留下旧内容。
+
+一次保存的改动全部校验后才切换目录。断线期间错过多次保存时，重新获取该分支的预览文件。
+每个分支保留当前和上一份预览，请从最新事件读取路径。需要完整项目或固定目录来运行测试时，
+请取出独立副本并核对版本号。旧服务、公共版本更新及预览不可用时仍会收到变更摘要。
 Agent 读取工作组详情或收件箱时可通过 `workspace_updates` 查看最近的变动。监听进程不会向聊天发消息，也不会启动其他 Agent 或改写它的工作目录。
 
 ```sh
+# 如需检查，GROUP 为本机组 ID，OWNER 为群主共享文件夹的局域网地址和端口。
+member() { cccc shared workspace --group "$GROUP" --owner "$OWNER" "$@"; }
 member status bob-dev
 member list
 member fetch main ./latest
@@ -75,6 +65,7 @@ member fetch agent-alice-dev ./review-alice
 群主另开终端，使用相同的函数和变量审阅。仅当草稿与主版本都没有变化才发布。
 
 ```sh
+owner() { cccc shared workspace --group "$GROUP" "$@"; }
 base=$(owner fetch main ./published)
 draft=$(owner fetch agent-bob-dev ./review)
 diff -ru ./published ./review

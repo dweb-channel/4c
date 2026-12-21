@@ -28,6 +28,7 @@ mod server_terminal_attach;
 pub mod session_node_host;
 pub mod session_owner;
 pub mod shared_group_net;
+pub mod shared_workspace;
 
 pub use dispatch::dispatch as handle_request;
 pub use paths::DaemonPaths;

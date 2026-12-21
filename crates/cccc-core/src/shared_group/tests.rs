@@ -1010,7 +1010,7 @@ fn people_in_a_shared_group_are_addressable_by_handle() {
 }
 
 #[test]
-fn agent_ids_carry_their_members_handle() {
+fn ordinary_names_get_member_owned_ids_without_renaming_existing_ids() {
     let (alice, bob) = (instance(), instance());
     let roster = shared(&alice, &[&bob]);
     let add = |instance: &Instance, id: &str| {
@@ -1033,18 +1033,43 @@ fn agent_ids_carry_their_members_handle() {
             group.group_id
         });
         let actor = cccc_contracts::Actor::new(id);
-        groups.mutate(&group_id, |doc| crate::actors::add(doc, actor).map(|_| ()))
+        groups.mutate(&group_id, |doc| crate::actors::add(doc, actor))
     };
-    assert!(
-        add(&bob, "helper").is_err(),
-        "a member's agent needs its prefix"
-    );
-    add(&bob, "bob-dev").expect("prefixed");
+    let agent = add(&bob, "antigravity-1").expect("ordinary suggested name");
+    assert_eq!(agent.id, "bob-antigravity-1");
+    assert_eq!(agent.title, "antigravity-1");
+    assert!(add(&bob, "bob-antigravity-1").is_err());
+    assert_eq!(add(&bob, "bob-dev").expect("prefixed").id, "bob-dev");
+    assert!(add(&bob, "user").is_err());
+    let name = "x".repeat(32);
+    let long = add(&bob, &name).expect("full-length name");
+    assert_eq!(long.title, name);
+    assert!(long.id.starts_with("bob-") && long.id.len() <= 32);
+    assert!(add(&bob, &name).is_err());
+    let chinese = add(&bob, "开发").expect("non-ASCII name");
+    assert_eq!(chinese.title, "开发");
+    assert!(chinese.id.starts_with("bob-") && chinese.id.is_ascii());
+    assert!(add(&bob, "bob-开发").is_err());
     assert!(
         add(&alice, "bob-x").is_err(),
         "the owner cannot take Bob's prefix"
     );
-    add(&alice, "claude-1").expect("the owner keeps ordinary IDs");
+    assert_eq!(add(&alice, "antigravity-1").unwrap().id, "antigravity-1");
+}
+
+#[test]
+fn assigned_agent_ids_cannot_claim_the_voice_service() {
+    let home = instance();
+    let groups = crate::GroupStore::new(home.home.clone()).unwrap();
+    let mut group = groups.create("Shared", "").unwrap();
+    group.extra.insert(
+        store::SHARED_GROUP_KEY.into(),
+        json!({"handle":"voice", "owner":false}),
+    );
+    for id in ["secretary", "voice-secretary"] {
+        assert!(crate::actors::add(&mut group, cccc_contracts::Actor::new(id)).is_err());
+    }
+    assert!(group.actors.is_empty());
 }
 
 #[test]

@@ -71,6 +71,8 @@ pub(crate) enum Action {
     Status { actor: Option<String> },
     #[command(hide = true)]
     Summary,
+    #[command(hide = true)]
+    Follow,
     /// List shared draft branches and published main, with revision IDs.
     List,
     /// Materialize a branch in a new folder. Never overwrites a working copy.
@@ -121,42 +123,106 @@ impl Connection {
         Ok(activity)
     }
 
+    async fn preview(&self, branch: &str, revision: &str) -> Result<PathBuf> {
+        use super::peers;
+        if matches!(self, Self::Local(_)) {
+            return peers::cached(&self.state_dir().join("layer"), branch, revision)?
+                .context("newer local draft available");
+        }
+        let mut view = peers::View::begin(&self.state_dir(), branch, revision)?;
+        if let Some(path) = view.cached() {
+            return Ok(path);
+        }
+        let after = view.previous();
+        let mut start = 0;
+        let mut incremental = None;
+        loop {
+            let Reply::Draft { page } = self
+                .call(Request::Draft {
+                    branch: branch.into(),
+                    revision: revision.into(),
+                    after: after.clone(),
+                    start,
+                })
+                .await?
+            else {
+                bail!("missing peer files")
+            };
+            ensure!(
+                (!page.incremental || after.is_some())
+                    && *incremental.get_or_insert(page.incremental) == page.incremental,
+                "inconsistent peer preview"
+            );
+            let more = page.more;
+            start += page.files.len();
+            view.append(page)?;
+            if !more {
+                return view.finish(incremental == Some(true));
+            }
+        }
+    }
+
     async fn listen(self, actor: String) {
         let own = format!("agent-{actor}");
         let key = cccc_core::shared_group::agents::draft_key(&actor);
         let recent = self.state_dir().join(format!("{key}.updates.json"));
         let mut changes = std::collections::VecDeque::new();
-        let mut last = super::activity::Activity::default();
+        let mut seen = std::collections::BTreeMap::new();
         let mut cursor = None;
+        let mut delay = Duration::from_millis(150);
         loop {
             let Ok(activity) = self.updates(cursor.clone()).await else {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             };
+            let mut retry = false;
             for (branch, change) in &activity.branches {
-                if branch != &own
-                    && last
-                        .branches
-                        .get(branch)
-                        .is_none_or(|c| c.revision != change.revision)
-                {
-                    println!(
-                        "{}",
-                        serde_json::json!({"event":"workspace.updated","branch":branch,"change":change})
-                    );
-                    // Give the watching actor a compact, read-only context on
-                    // its next MCP read. These are data, never chat messages.
-                    changes.retain(|v: &serde_json::Value| v["branch"] != *branch);
-                    changes.push_front(serde_json::json!({
-                        "branch":branch, "revision":change.revision,
-                        "file_count":change.file_count,"files":change.files.iter().take(5).collect::<Vec<_>>(),
-                    }));
-                    changes.truncate(4);
-                    let _ = write_secret_json(&recent, &changes);
+                if branch == &own || seen.get(branch) == Some(&change.revision) {
+                    continue;
                 }
+                let path = if change.preview {
+                    match self.preview(branch, &change.revision).await {
+                        Ok(path) => Some(path),
+                        // Another local watcher may be fetching this view, or
+                        // the owner may have advanced while we read a page.
+                        Err(_) => {
+                            retry = true;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
+                if actor.is_empty() {
+                    seen.insert(branch.clone(), change.revision.clone());
+                    continue;
+                }
+                changes.retain(|v: &serde_json::Value| v["branch"] != *branch);
+                changes.push_front(serde_json::json!({
+                    "branch":branch, "revision":change.revision, "preview_path":path,
+                    "file_count":change.file_count,"files":change.files.iter().take(5).collect::<Vec<_>>(),
+                }));
+                changes.truncate(4);
+                if write_secret_json(&recent, &changes).is_err() {
+                    retry = true;
+                    continue;
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "event":"workspace.updated","branch":branch,"change":change, "preview_path":path
+                    })
+                );
+                seen.insert(branch.clone(), change.revision.clone());
             }
-            cursor = Some(activity.cursor.clone());
-            last = activity;
+            if retry {
+                cursor = None;
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
+            } else {
+                delay = Duration::from_millis(150);
+                cursor = Some(activity.cursor);
+            }
         }
     }
 
@@ -536,6 +602,10 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
                 serde_json::json!({"updates":updates.branches,"path":status.destination,"revision":status.head,"base":status.base,"main":latest,"update_available":status.base!=latest,"pending":status.pending.is_some()||files::hashes(&status.destination)?!=status.synced})
             );
         }
+        Action::Follow => {
+            println!("following");
+            conn.listen(String::new()).await;
+        }
         Action::Summary => {
             let Reply::Heads { branches } = conn.call(Request::List).await? else {
                 bail!("missing list")
@@ -576,7 +646,21 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
                 .write(true)
                 .open(path.with_extension("lock"))?;
             fs2::FileExt::try_lock_exclusive(&lock).context("already watching this agent")?;
-            let mut progress = Progress::open(&conn, &actor, &destination, &path).await?;
+            // Restore an existing managed checkout even when the owner is
+            // offline. Save still checks the exact base revision, and sync()
+            // reconciles an unconfirmed write before it can send anything.
+            let mut progress =
+                if !once && std::env::var_os("CCCC_WORKSPACE_CHILD").is_some() && path.is_file() {
+                    let saved: Progress = read_json(&path)?;
+                    ensure!(
+                        destination.symlink_metadata()?.is_dir()
+                            && saved.destination == destination.canonicalize()?,
+                        "managed draft directory changed"
+                    );
+                    saved
+                } else {
+                    Progress::open(&conn, &actor, &destination, &path).await?
+                };
             println!("checkout agent-{actor} {}", progress.head);
             if once {
                 return progress.sync(&conn, &actor, &path, None).await;
@@ -663,25 +747,4 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
         _ => bail!("only the active owner can initialize, serve or publish"),
     }
     Ok(())
-}
-
-pub(super) async fn fetch_main(
-    home: HomeLayout,
-    group: &str,
-    owner: SocketAddr,
-    dest: &Path,
-) -> Result<String> {
-    let group = Arc::new(Group::open(home, group)?);
-    ensure!(!group.is_owner(), "omit --owner on the group owner");
-    protocol::start(&group, 0, None).await?;
-    let conn = Connection::Remote(group, owner);
-    let revision = conn.fetch("main".into(), dest).await?;
-    let dir = conn.state_dir();
-    let checked: Progress = read_json(&dir.join("main.json"))?;
-    ensure!(
-        checked.destination == dest.canonicalize()? && checked.head == revision,
-        "checkout changed"
-    );
-    write_secret_json(&dir.join("joined.json"), &checked)?;
-    Ok(revision)
 }

@@ -255,21 +255,33 @@ Choose a reachable private IPv4 endpoint. Files travel over direct QUIC, without
 Every admitted member can read the published project and all drafts.
 
 ```bash
-# Owner, in separate terminals after initialization
-cccc shared workspace --group "$GROUP" init ./clean-export
-cccc shared workspace --group "$GROUP" serve --allow "$MEMBER_IP"
+# Owner
+cccc shared share "$GROUP" --name alice
+cccc shared invite "$GROUP"
 
-# Member, with OWNER set to the owner's IPv4 address and UDP port, e.g. 192.168.1.2:19800
-cccc shared join --name bob --path "$HOME/team" --workspace "$OWNER" < "$INVITATION_FILE"
-# Set GROUP to the local Group ID returned above and enable the local bob-dev actor.
-cccc shared workspace --group "$GROUP" --owner "$OWNER" watch bob-dev "$HOME/team/project"
-cccc shared workspace --group "$GROUP" --owner "$OWNER" status bob-dev
+# Member, using the invitation supplied privately by the owner
+cccc shared join --name bob < "$INVITATION_FILE"
 ```
 
-Without `--workspace`, joining a Group does not download files. With it, the CLI waits
-for admission and checks out the published revision into a new `project` directory.
-If admission succeeds but the download stops, use `fetch main <destination>` to resume.
-Each `watch` saves to its own branch and emits `workspace.updated` events for other branches.
+After joining, you can add an agent with an ordinary name such as `dev`.
+For a member with handle `bob`, `cccc actor add dev --group "$GROUP"` returns
+`bob-dev` in `actor.id`. Use the returned ID for commands, recipients and
+workspace operations. Existing IDs such as `bob-dev` remain valid.
+
+The daemon starts the shared folder when the owner shares the Group. A new
+invitation includes the folder address. Joining checks out the published revision
+into a new `project` directory. The daemon manages each enabled agent's draft
+and resumes synchronization after a restart. A separate `watch` process is
+unnecessary. Explicitly assigned directories and native sessions stay separate.
+Leaving clears managed copies. Look under `workspaces/recovered` in the 4C home
+for any unconfirmed changes. Manual downloads stay where you saved them.
+
+For peer drafts, `preview_path` points to a local read-only directory of changed files
+up to 1 MiB each. Paths inside it are relative to the project root. Read the latest event
+for the current path. All watchers for the same Group share this cache on each machine.
+A missing path means the service provided a notification only. Use `fetch` for larger
+files, a complete tree, or a copy that needs to outlive the preview.
+
 Existing checkouts stay untouched when a newer revision is published. Use `list` and
 `fetch <branch> <new-directory>` to review it. Only the owner can run
 `publish <branch> --at <reviewed-revision> --expected <main-revision>`.

@@ -233,6 +233,34 @@ pub fn append_connect_local(path: &Path, event: &Event) -> io::Result<()> {
     append_with(path, event, true, append_locked)
 }
 
+/// A same-instance relay is private to the two local Groups. Only the
+/// transport calls this after checking the source and the destination.
+/// Shared replicas still enforce membership and read-only state in prepare.
+pub fn append_local_relay(path: &Path, event: &Event) -> io::Result<()> {
+    let field = |key: &str| {
+        event
+            .data
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let incoming = field("src_group_id").is_some_and(|source| {
+        event
+            .by
+            .strip_prefix(source)
+            .is_some_and(|by| by.starts_with("::"))
+            && field("src_event_id").is_some()
+    });
+    let reply = field("dst_group_id").is_some() && field("reply_to").is_some();
+    if event.kind != "chat.message" || event.data.contains_key("sg") || !(incoming || reply) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid local Group relay",
+        ));
+    }
+    append_with(path, event, true, append_locked)
+}
+
 /// Only the replica importer can supply an already authenticated wire event.
 pub(crate) fn append_imported(path: &Path, event: &Event) -> io::Result<()> {
     append_with(path, event, false, append_locked)
@@ -241,7 +269,7 @@ pub(crate) fn append_imported(path: &Path, event: &Event) -> io::Result<()> {
 fn append_with(
     path: &Path,
     event: &Event,
-    connect_local: bool,
+    endpoint_local: bool,
     write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let lock = acquire_writer_lock(path)?;
@@ -254,7 +282,7 @@ fn append_with(
     let original_len = file.metadata()?.len();
     let sealed_event;
     let (event, sealing) =
-        match crate::shared_group::append::prepare(path, event, &mut file, connect_local)? {
+        match crate::shared_group::append::prepare(path, event, &mut file, endpoint_local)? {
             Some((sealed, sealing)) => {
                 sealed_event = sealed;
                 (&sealed_event, Some(sealing))

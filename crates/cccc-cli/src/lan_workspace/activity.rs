@@ -16,6 +16,8 @@ pub struct Update {
     pub revision: String,
     pub files: Vec<String>,
     pub file_count: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -33,7 +35,13 @@ fn read(path: &Path) -> Result<Activity> {
 
 // The caller holds the project write lock. A notification failure must not
 // turn a successful commit into an ambiguous retry.
-pub fn record(root: &Path, branch: &str, head: &str, paths: &[(String, PathBuf)]) {
+pub fn record(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    base: Option<&str>,
+    paths: &[(String, PathBuf)],
+) {
     let target = root.join("activity.json");
     let mut activity = read(&target).unwrap_or_default();
     let mut files = Vec::new();
@@ -45,6 +53,16 @@ pub fn record(root: &Path, branch: &str, head: &str, paths: &[(String, PathBuf)]
         left = rest;
         files.push(name.trim_start_matches('/').into());
     }
+    let preview =
+        base.is_some_and(
+            |parent| match super::peers::record(root, branch, parent, head, paths) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("saved {head}, preview unavailable: {error}");
+                    false
+                }
+            },
+        );
     activity.cursor = uuid::Uuid::new_v4().to_string();
     activity.branches.insert(
         branch.into(),
@@ -52,6 +70,7 @@ pub fn record(root: &Path, branch: &str, head: &str, paths: &[(String, PathBuf)]
             revision: head.into(),
             files,
             file_count: paths.len(),
+            preview,
         },
     );
     if let Err(e) = write_secret_json(&target, &activity) {

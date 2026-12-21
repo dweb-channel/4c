@@ -207,6 +207,21 @@ pub(super) fn apply_resolved(
         return Ok(None);
     }
     validate_start_command(actor, kind)?;
+    // Adding and starting can be a single gesture. Use the same draft for
+    // launch checks, cwd and the saved runtime scope even before the next round.
+    let prepared =
+        crate::shared_workspace::prepare_launch(home, group, actor, kind == "actor.restore")?;
+    let mut resolved;
+    let (group, actor) = if let Some(current) = &prepared {
+        resolved = actor.clone();
+        resolved.default_scope_key = cccc_core::actors::find(current, actor_id)
+            .ok_or_else(|| OpError::invalid("Agent no longer exists"))?
+            .default_scope_key
+            .clone();
+        (current, &resolved)
+    } else {
+        (group, actor)
+    };
     // Every entry, automatic or not, refuses a change the saved conversation
     // cannot take before anything is stopped, written or started.
     if kind != "actor.new_session"
@@ -843,6 +858,16 @@ pub fn start_group(
 pub(super) fn actor_is_running(group: &GroupDoc, actor: &Actor) -> bool {
     super::local_headless::registered_running(&group.group_id, &actor.id)
         .unwrap_or_else(|| status(&group.group_id, &actor.id).is_some_and(|status| status.running))
+}
+
+/// Automatic synchronization must not move a live session or change the
+/// directory against which an existing conversation will be checked.
+pub fn has_workspace_session(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> bool {
+    actor_is_running(group, actor)
+        || !matches!(
+            super::runtime_session::snapshot(home, &group.group_id, &actor.id),
+            Ok(None)
+        )
 }
 
 /// Launch of a running receiver on this machine, including a native session.

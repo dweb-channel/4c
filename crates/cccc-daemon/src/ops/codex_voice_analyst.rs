@@ -11,6 +11,7 @@ mod acp;
 pub(crate) use acp::{sanitize_diagnostic, sanitize_multiline as sanitize_multiline_diagnostic};
 mod antigravity;
 mod claude;
+pub(crate) use claude::analyst_confirmation_error;
 pub(crate) use claude::capture_host_environment as claude_host_environment;
 pub(super) use claude::config_dir as managed_claude_config_dir;
 pub(super) use claude::validate_model_flag as validate_claude_model_flag;

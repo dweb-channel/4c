@@ -6,9 +6,15 @@ use crate::dispatch_concurrency::DispatchLocks;
 use crate::ops::{actor_delivery, actor_runtime};
 
 pub fn spawn(home: HomeLayout, locks: DispatchLocks) {
+    // This is an OS thread, not a Tokio worker. Shared-folder preparation
+    // must use the daemon runtime that owns the long-lived workers.
+    let runtime = tokio::runtime::Handle::current();
+    let restoring = crate::shared_workspace::restoring(&home);
     let result = std::thread::Builder::new()
         .name("cccc-runtime-restore".into())
         .spawn(move || {
+            let _restoring = restoring;
+            let _entered = runtime.enter();
             if let Err(error) = restore_running_serialized(&home, &locks) {
                 tracing::warn!(message = %error.message, "failed to restore running runtimes");
             }
@@ -142,6 +148,7 @@ fn restore_group(home: &HomeLayout, store: &GroupStore, group_id: &str) -> Resul
                 tracing::warn!(
                     group_id = %group.group_id,
                     actor_id = %actor.id,
+                    diagnostic_code = %error.code,
                     message = %error.message,
                     "failed to restore actor runtime"
                 );

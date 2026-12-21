@@ -271,7 +271,9 @@ fn antigravity_onboarded_home_holds_new_folder_trust_modal_until_bordered_input(
         wait_for_file() { while [ ! -f "$1" ]; do sleep 0.01; done; }
         printf 'Use this folder?\r\nYes, I trust this folder\r\n──────────\r\n>\r\n──────────\r\n'
         wait_for_file show_prompt
-        printf '\033[2J\033[HAntigravity CLI 1.5.31\r\n──────────\r\n>\r\n────────── ctx 0%% ──\r\n? for shortcuts\r\n'
+        printf '\033[2J\033[HAntigravity CLI 1.6.1\r\n──────────\r\n'
+        printf '\033[94m>\033[m \033[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\033[m\r\n'
+        printf '────────── ctx 0%% ──\r\n? for shortcuts\r\n'
         while IFS= read -r line; do
             printf '%s\n' "$line" >> received
         done
@@ -309,7 +311,7 @@ fn antigravity_onboarded_home_holds_new_folder_trust_modal_until_bordered_input(
     );
 
     std::fs::write(temp.path().join("show_prompt"), b"").expect("show prompt");
-    wait_for_frame("──────────\n>\n────────── ctx 0% ──\n? for shortcuts\n");
+    wait_for_frame("────────── ctx 0% ──\n? for shortcuts\n");
     wait_until(|| match submit(&expected, "first-real-task") {
         PtyHandoff::Accepted => true,
         PtyHandoff::NotWritten(PtyHandoffReason::StartupInputPending) => false,

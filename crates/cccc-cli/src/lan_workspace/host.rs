@@ -1,9 +1,10 @@
-//! Web owns the CLI children. A session is keyed by Home and the signed
+//! The daemon owns the CLI children. A session is keyed by Home and the signed
 //! sharing generation, so re-sharing a local Group cannot reuse its project.
 #[cfg(all(unix, cccc_bundled_layerfs))]
 mod bundled;
 mod git;
 mod process;
+mod sync;
 
 #[cfg(windows)]
 pub(super) use git::{checked_git_bin, discover as layerfs_bin};
@@ -22,7 +23,7 @@ use cccc_core::{
 };
 pub(super) use process::parent_closed;
 use process::{Job, command, output};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -32,7 +33,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::Mutex;
 
 #[cfg(all(unix, cccc_bundled_layerfs))]
 pub(super) fn layerfs_bin() -> Result<PathBuf> {
@@ -67,6 +68,9 @@ pub(super) fn layerfs_bin() -> Result<PathBuf> {
 #[derive(Default)]
 struct Session {
     server: Option<Job>,
+    follower: Option<Job>,
+    last_discovery: Option<std::time::Instant>,
+    error: Option<String>,
     watchers: BTreeMap<String, Job>,
     endpoint: Option<SocketAddr>,
 }
@@ -77,7 +81,7 @@ struct Checkout {
     head: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Binding {
     endpoint: SocketAddr,
     path: PathBuf,
@@ -91,55 +95,15 @@ fn root(group: &Group) -> PathBuf {
         .join(&group.wire)
 }
 
-async fn session(group: &Group) -> OwnedMutexGuard<Session> {
+async fn session(path: &Path) -> Arc<Mutex<Session>> {
     static SESSIONS: Mutex<BTreeMap<PathBuf, Arc<Mutex<Session>>>> =
         Mutex::const_new(BTreeMap::new());
-    let slot = SESSIONS
+    SESSIONS
         .lock()
         .await
-        .entry(root(group))
+        .entry(path.to_owned())
         .or_default()
-        .clone();
-    let mut state = slot.lock_owned().await;
-    if state.server.as_mut().is_some_and(|s| !s.running()) {
-        state.server = None;
-        state.endpoint = None;
-        state.watchers.clear();
-    }
-    state.watchers.retain(|_, job| job.running());
-    state
-}
-
-pub(super) async fn endpoint(home: &HomeLayout, group: &str) -> Option<SocketAddr> {
-    let group = Group::open(home.clone(), group).ok()?;
-    if !group.is_owner() {
-        return None;
-    }
-    session(&group).await.endpoint
-}
-
-pub(super) async fn joined(
-    home: &HomeLayout,
-    group: &str,
-    endpoint: SocketAddr,
-    path: &Path,
-) -> Result<()> {
-    let group = Group::open(home.clone(), group)?;
-    ensure!(
-        !group.is_owner() && lan(endpoint.ip()) && endpoint.port() != 0 && path.is_absolute(),
-        "invalid joined workspace"
-    );
-    let _guard = session(&group).await;
-    let root = root(&group);
-    fs::create_dir_all(&root)?;
-    write_secret_json(
-        &root.join("binding.json"),
-        &Binding {
-            endpoint,
-            path: path.into(),
-        },
-    )?;
-    Ok(())
+        .clone()
 }
 
 fn checkout_path(path: &Path) -> Result<PathBuf> {
@@ -150,10 +114,13 @@ fn checkout_path(path: &Path) -> Result<PathBuf> {
     Ok(path.canonicalize()?)
 }
 
-fn scope(group: &Group, id: &str) -> Result<PathBuf> {
+fn scope(group: &Group, id: &str) -> Result<Option<PathBuf>> {
     let doc = GroupStore::new(group.home.clone())?.load(id)?;
+    if doc.active_scope_key.is_empty() {
+        return Ok(None);
+    }
     let scope = group_scope::effective_scope(&doc, None).context("select a project first")?;
-    Ok(Path::new(&scope.url).canonicalize()?)
+    Ok(Some(Path::new(&scope.url).canonicalize()?))
 }
 
 async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
@@ -168,16 +135,29 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     let root = root(group);
     fs::create_dir_all(&root)?;
     let layer = root.join("layer");
-    let source = scope(group, id)?;
+    let origin = root.join("origin.json");
+    // A legacy chat-only share has no authorization to import its local
+    // checkout on upgrade. Give it an empty folder. Restarts always use the
+    // stored seed, even if the owner has since switched working directories.
+    let source: Option<PathBuf> = if layer.try_exists()? {
+        read_json(&layer.join("source.json")).context("missing shared folder source")?
+    } else if origin.is_file() {
+        read_json(&origin)?
+    } else {
+        None
+    };
     if !layer.try_exists()? {
         let tmp = tempfile::tempdir_in(&root)?;
         let seed = tmp.path().join("seed");
         fs::create_dir(&seed)?;
-        let origin = source.clone();
-        let dest = seed.clone();
-        tokio::task::spawn_blocking(move || git::export(&origin, &dest))
-            .await?
-            .context("export committed project")?;
+        // A blank Group gets an empty shared folder. Never seed it by
+        // recursively copying an untracked local directory.
+        if let Some(origin) = source.clone().filter(|dir| dir.join(".git").exists()) {
+            let dest = seed.clone();
+            tokio::task::spawn_blocking(move || git::export(&origin, &dest))
+                .await?
+                .context("export committed project")?;
+        }
         let staged = tmp.path().join("layer");
         fs::create_dir(&staged)?;
         Layer {
@@ -189,19 +169,14 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
         .context("initialize project store")?;
         write_secret_json(&staged.join("source.json"), &source)?;
         group.current()?;
-        ensure!(scope(group, id)? == source, "active project changed");
+        if source.is_some() {
+            ensure!(scope(group, id)? == source, "active project changed");
+        }
         #[cfg(windows)]
         cccc_windows_process::rename_noreplace(&staged, &layer)
             .context("activate project store")?;
         #[cfg(not(windows))]
         fs::rename(staged, &layer).context("activate project store")?;
-    } else {
-        let origin: PathBuf = read_json(&layer.join("source.json"))
-            .context("existing workspace has no verified project source")?;
-        ensure!(
-            origin == source,
-            "switch to the previously shared project before restarting"
-        );
     }
     let mut cmd = command(group, id, None)?;
     // Existing invitations contain the bound port. Never silently invalidate
@@ -216,7 +191,7 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
         .arg(previous.to_string());
     let (server, line) = tokio::time::timeout(
         Duration::from_secs(30),
-        Job::spawn(&mut cmd, &group.wire, source),
+        Job::spawn(&mut cmd, &group.wire, source.unwrap_or_default()),
     )
     .await??;
     let port: u16 = line
@@ -238,66 +213,44 @@ fn field<'a>(body: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
+    let action = field(&body, "action")?;
+    if matches!(action, "reconcile" | "retire") {
+        sync::reconcile(&home, field(&body, "wire")?, action == "retire").await?;
+        return Ok(json!({}));
+    }
     let id = field(&body, "group_id")?;
-    let action = body["action"]
-        .as_str()
-        .or_else(|| body["op"].as_str())
-        .context("missing workspace action")?;
     let group = Group::open(home, id)?;
+    // Group::open has validated this sharing generation and membership.
+    // Restore the saved launch directory without waiting on the LAN server;
+    // the background reconciler resumes its watcher independently.
+    if action == "launch" && body["restoring"] == true {
+        return Ok(json!({"managed":false}));
+    }
     let owner = group.is_owner();
     let root = root(&group);
-    let mut state = session(&group).await;
+    let slot = session(&root).await;
+    let mut state = slot.lock().await;
     group.current()?;
-    let binding = root.join("binding.json");
-    let binding: Option<Binding> = if !owner && binding.try_exists()? {
-        Some(read_json(&binding)?)
-    } else {
-        None
-    };
+    state.reap();
+    if action == "share" && owner && !root.join("layer").exists() {
+        write_secret_json(&root.join("origin.json"), &scope(&group, id)?)?;
+    }
+    let binding = sync::read_binding(&group)?;
     let remote = binding.as_ref().map(|b| b.endpoint);
     let mut path = binding.as_ref().map(|b| b.path.clone());
     let local = group.home.root().join("workspaces").join(&group.wire);
+    if owner && action != "launch" {
+        start(&group, id, &mut state).await?;
+    }
     match action {
-        "workspace_start" => start(&group, id, &mut state).await?,
-        "workspace_stop" => {
-            ensure!(owner, "only the owner may stop sharing");
-            state.endpoint = None;
-            if let Some(server) = state.server.take() {
-                server.stop().await;
-            }
-            for (_, job) in std::mem::take(&mut state.watchers) {
-                job.stop().await;
-            }
+        "share" | "endpoint" => return Ok(json!({"endpoint":state.endpoint})),
+        "launch" => return sync::prepare(&group, id, &mut state, remote, &body).await,
+        "workspace_joined" => {
+            let b = binding.as_ref().context("missing folder binding")?;
+            let checkout = sync::checkout(&group, id, b).await?;
+            return Ok(json!({"path":checkout.destination,"main":checkout.head}));
         }
         "workspace_status" => {}
-        "workspace_pause" => {
-            let actor = field(&body, "actor")?;
-            if let Some(job) = state.watchers.remove(actor) {
-                job.stop().await;
-            }
-        }
-        "workspace_watch" => {
-            ensure!(
-                state.server.is_some() || remote.is_some(),
-                "project is not shared"
-            );
-            let actor = field(&body, "actor")?;
-            group.authorize(&group.identity.public_key_b64, Some(actor))?;
-            if !state.watchers.contains_key(actor) {
-                fs::create_dir_all(&local)?;
-                let dest = local.join(cccc_core::shared_group::agents::draft_key(actor));
-                let mut cmd = command(&group, id, remote)?;
-                cmd.args(["watch", actor]).arg(&dest);
-                let (mut job, ready) = Job::spawn(&mut cmd, &group.wire, dest).await?;
-                ensure!(
-                    ready.starts_with(&format!("checkout agent-{actor} ")),
-                    "watch failed to start"
-                );
-                job.path = checkout_path(&job.path)?;
-                state.watchers.insert(actor.into(), job);
-            }
-            path = Some(state.watchers[actor].path.clone());
-        }
         "workspace_fetch" => {
             ensure!(
                 state.server.is_some() || remote.is_some(),
@@ -308,26 +261,22 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
                 let actor = branch.strip_prefix("agent-").context("invalid branch")?;
                 ensure!(actors::validate_actor_id(actor)? == actor, "invalid branch");
             }
-            let first = branch == "main" && path.as_ref().is_some_and(|p| !p.exists());
-            let dest = if first {
-                path.context("missing checkout path")?
+            if let Some(b) = &binding
+                && branch == "main"
+                && !root.join("joined.json").is_file()
+            {
+                path = Some(sync::checkout(&group, id, b).await?.destination);
             } else {
                 fs::create_dir_all(&local)?;
-                local.join(format!("{branch}-{}", uuid::Uuid::new_v4()))
-            };
-            output(
-                command(&group, id, remote)?
-                    .args(["fetch", branch])
-                    .arg(&dest),
-            )
-            .await?;
-            let dest = checkout_path(&dest)?;
-            if first {
-                let progress: Value = read_json(&root.join("main.json"))?;
-                ensure!(progress["destination"] == json!(dest), "checkout changed");
-                write_secret_json(&root.join("joined.json"), &progress)?;
+                let dest = local.join(format!("{branch}-{}", uuid::Uuid::new_v4()));
+                output(
+                    command(&group, id, remote)?
+                        .args(["fetch", branch])
+                        .arg(&dest),
+                )
+                .await?;
+                path = Some(checkout_path(&dest)?);
             }
-            path = Some(dest);
         }
         _ => bail!("unknown workspace action"),
     }
@@ -337,16 +286,12 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
             .server
             .as_ref()
             .map(|s| s.path.clone())
-            .or_else(|| scope(&group, id).ok())
+            .or_else(|| scope(&group, id).ok().flatten())
+            .filter(|dir| dir.is_absolute() && dir.join(".git").exists())
     } else {
         None
     };
-    let available = if owner {
-        source.as_ref().is_some_and(|s| s.join(".git").exists())
-            && (cfg!(all(unix, cccc_bundled_layerfs)) || layerfs_bin().is_ok())
-    } else {
-        binding.is_some()
-    };
+    let available = !owner || cfg!(all(unix, cccc_bundled_layerfs)) || layerfs_bin().is_ok();
     let paths: BTreeMap<_, _> = state
         .watchers
         .iter()
@@ -394,7 +339,11 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
             Err(_) => result["error"] = json!("workspace status timed out"),
         }
     }
-    if let Some(error) = state.watchers.values().find_map(Job::error) {
+    if let Some(error) = state
+        .error
+        .clone()
+        .or_else(|| state.watchers.values().find_map(Job::error))
+    {
         result["error"] = json!(error)
     }
     Ok(result)

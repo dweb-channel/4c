@@ -128,27 +128,56 @@ def run(root):
     with instance(root / "owner") as (owner, host), instance(root / "member") as (member, peer):
         group = owner("attach", project)["group_id"]
         owner("shared", "share", group, "--name", "alice")
-        main = host("workspace_start", group_id=group)["main"]
+        main = host("workspace_status", group_id=group)["main"]
         key = host("invite", group_id=group)["key"]
         if "#workspace=" not in key:
             raise AssertionError("Missing workspace endpoint")
-        joined = peer("join", key=key, name="bob", path=str(root / "joined"))
+        joined = peer("join", key=key, name="bob")
         local = joined["group_id"]
         if joined["workspace"].get("revision") != main or not main:
             raise AssertionError("Joined the wrong revision")
         original = joined["workspace"]["path"]
+        replica = member("group", "show", local)["group"]
+        scope = next(s for s in replica["scopes"] if s["scope_key"] == replica["active_scope_key"])
+        expected = root / "member/c/workspaces" / group / "project"
+        if not expected.samefile(original) or not expected.samefile(scope["url"]):
+            raise AssertionError("The downloaded folder must be the new Group's working directory")
         verify(original, SEED)
         member("actor", "add", "bob-dev", "--group", local, "--runtime", "custom", "--command", "git --version")
 
-        def watch():
-            try:
-                return peer("workspace_watch", group_id=local, actor="bob-dev")["paths"]["bob-dev"]
-            except RuntimeError as error:
-                if "request refused" not in str(error):
-                    raise
-                return None  # The owner's copy of the new actor card is asynchronous.
+        def auto_draft(cli, group_id, actor):
+            def current():
+                doc = cli("group", "show", group_id)["group"]
+                key = next(a for a in doc["actors"] if a["id"] == actor).get("default_scope_key")
+                return next((Path(s["url"]) for s in doc["scopes"] if s["scope_key"] == key), None)
+            return wait_for("automatic draft for " + actor, current)
 
-        draft = Path(wait_for("actor replication", watch))
+        draft = auto_draft(member, local, "bob-dev")
+        verify(draft, SEED)
+        owner("actor", "add", "alice-dev", "--group", group, "--runtime", "custom", "--command", "git --version")
+        own = auto_draft(owner, group, "alice-dev")
+
+        def preview(side, actor, branch, name, expected):
+            def read():
+                for file in (root / side / "c/state/lan_workspace").glob("*/agent-" + actor + ".updates.json"):
+                    for update in json.loads(file.read_text()):
+                        if update["branch"] == branch and update.get("preview_path"):
+                            path = Path(update["preview_path"]) / name
+                            if path.is_file() and path.read_bytes() == expected:
+                                return path
+                return None
+            path = wait_for("automatic preview " + name, read)
+            if path.stat().st_mode & 0o222:
+                raise AssertionError("Writable preview")
+
+        (own / "empty.txt").write_bytes(b"first")
+        preview("member", "bob-dev", "agent-alice-dev", "empty.txt", b"first")
+        (own / "empty.txt").write_bytes(b"updated")
+        wait_for("updated text", lambda: "updated" in host("workspace_review", group_id=group, branch="agent-alice-dev")["review"]["diff"])
+        (own / "second.txt").write_bytes(b"next")
+        wait_for("second file", lambda: "second.txt" in host("workspace_review", group_id=group, branch="agent-alice-dev")["review"]["files"])
+        preview("member", "bob-dev", "agent-alice-dev", "second.txt", b"next")
+        preview("member", "bob-dev", "agent-alice-dev", "empty.txt", b"updated")
         verify(draft, SEED)
 
         def review(text):
@@ -164,6 +193,9 @@ def run(root):
             return dict(group_id=group, branch=BRANCH, at=result["at"], expected=main)
 
         stale = review("draft")
+        preview("owner", "alice-dev", BRANCH, "src/example.txt", b"draft\n")
+        if (own / "src/example.txt").read_bytes() != SEED["src/example.txt"]:
+            raise AssertionError("Local draft overwritten")
         current = review("approved")
         try:
             host("workspace_publish", **stale)
@@ -178,12 +210,16 @@ def run(root):
         latest = peer("workspace_fetch", group_id=local, branch="main")
         verify(latest["path"], {**SEED, "src/example.txt": b"approved\n"})
         verify(original, SEED)
-        peer("workspace_pause", group_id=local, actor="bob-dev")
-        host("workspace_stop", group_id=group)
+        peer("leave", group_id=local)
+        wait_for("managed checkout cleanup", lambda: not draft.exists() and not Path(original).exists())
+        verify(latest["path"], {**SEED, "src/example.txt": b"approved\n"})
+        host("stop_sharing", group_id=group)
+        if not (project / "src/example.txt").is_file():
+            raise AssertionError("Original project was removed")
 
 
 if __name__ == "__main__":
     BINARY = (Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ws-", dir=None if os.name == "nt" else "/tmp") as tmp:
         run(Path(tmp).resolve())
-    print("OK: join, checkout, review, conflict, publication and fresh checkout")
+    print("OK: automatic checkout, agent drafts, peer changes, review, publication and leave cleanup")

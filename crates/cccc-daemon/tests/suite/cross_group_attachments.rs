@@ -725,6 +725,142 @@ fn a_reply_to_an_own_outbound_message_continues_the_destination_thread_once() {
 }
 
 #[test]
+fn local_cross_group_replies_reach_a_shared_group_without_impersonating_its_members() {
+    let f = fixture();
+    cccc_core::shared_group::SharedGroupStore::share(&f.home, &f.receiver, "owner").expect("share");
+    let shared = cccc_core::shared_group::SharedGroupStore::for_local(&f.home, &f.receiver)
+        .expect("shared store")
+        .expect("shared");
+    let sent = call(
+        &f.home,
+        "send_cross_group",
+        json!({
+            "group_id": f.receiver, "dst_group_id": f.origin, "by": "receiver",
+            "to": ["user"], "message_mode": "send", "text": "question"
+        }),
+    );
+    let before = shared.state().expect("state").heads;
+    let reply = json!({
+        "group_id": f.origin, "by": "user", "reply_to": sent.result["dst_event"]["id"],
+        "text": "answer", "client_id": "local-answer"
+    });
+    let returned = call(&f.home, "reply", reply.clone());
+    let copy = &returned.result["dst_event"];
+    assert_eq!(copy["data"]["reply_to"], sent.result["src_event"]["id"]);
+    assert_eq!(copy["by"], format!("{}::user", f.origin));
+    assert!(copy["data"].get("sg").is_none());
+    let retried = call(&f.home, "reply", reply);
+    assert_eq!(retried.result["dst_event"]["id"], copy["id"]);
+    let back = call(
+        &f.home,
+        "reply",
+        json!({
+            "group_id": f.receiver, "by": "receiver", "reply_to": copy["id"],
+            "text": "follow-up"
+        }),
+    );
+    assert_eq!(
+        back.result["dst_event"]["data"]["reply_to"],
+        returned.result["event"]["id"]
+    );
+    assert_eq!(shared.state().expect("state").heads, before);
+    shared.set_leaving().expect("read only");
+    let counts = (f.count(&f.origin), f.count(&f.receiver));
+    let mut blocked = json!({
+        "group_id":f.origin,"dst_group_id":f.receiver,"by":"user","to":["receiver"],
+        "message_mode":"send","text":"no write"
+    });
+    let refused = call_raw(&f.home, "send_cross_group", blocked.clone());
+    assert_eq!(refused.error.expect("read only").code, "permission_denied");
+    blocked["operation"] = json!("send_cross_group");
+    blocked["has_attachments"] = json!(true);
+    let refused = call_raw(&f.home, "message_upload_preflight", blocked);
+    assert_eq!(refused.error.expect("read only").code, "permission_denied");
+    assert_eq!((f.count(&f.origin), f.count(&f.receiver)), counts);
+}
+
+#[test]
+fn a_user_can_follow_up_on_a_failed_shared_delivery_without_resending_it() {
+    let f = fixture();
+    cccc_core::shared_group::SharedGroupStore::share(&f.home, &f.receiver, "owner").expect("share");
+    let mut old = cccc_contracts::Event::new("chat.message", &f.origin);
+    old.by = "reporter".into();
+    old.data = json!({
+        "message_mode":"send","text":"old private report","to":["user"],
+        "dst_group_id":f.receiver,"dst_to":["receiver"],"dst_message_mode":"send"
+    })
+    .as_object()
+    .expect("old source fields")
+    .clone();
+    ledger::append(&f.store.ledger_path(&f.origin).expect("source path"), &old)
+        .expect("source without a copy");
+    let follow = json!({
+        "group_id":f.origin,"dst_group_id":f.receiver,"by":"user","to":["receiver"],
+        "message_mode":"send","text":"please check","reply_to":old.id,
+        "quote_text":"old private report","client_id":"follow-up"
+    });
+    let mut redirected = follow.clone();
+    redirected["to"] = json!(["user"]);
+    let rejected = call_raw(&f.home, "send_cross_group", redirected);
+    assert_eq!(
+        rejected.error.expect("changed recipient").code,
+        "reply_target_unavailable"
+    );
+    let mut upload = follow.clone();
+    upload["operation"] = json!("send_cross_group");
+    upload["has_attachments"] = json!(true);
+    assert_eq!(
+        call(&f.home, "message_upload_preflight", upload).result["ready"],
+        true
+    );
+    let before = f.count(&f.receiver);
+    let sent = call(&f.home, "send_cross_group", follow.clone());
+    assert_eq!(sent.result["src_event"]["data"]["reply_to"], old.id);
+    let data = &sent.result["dst_event"]["data"];
+    assert_eq!(data["text"], "please check");
+    assert!(data["reply_to"].is_null());
+    assert!(data["quote_text"].is_null());
+    assert_eq!(data["to"], json!(["receiver"]));
+    assert_eq!(
+        call(&f.home, "send_cross_group", follow.clone()).result["duplicate"],
+        true
+    );
+    assert_eq!(f.count(&f.receiver), before + 1);
+    // An interrupted follow-up must also recheck registration on retry.
+    let mut interrupted: cccc_contracts::Event =
+        serde_json::from_value(sent.result["src_event"].clone()).expect("source");
+    interrupted.id = cccc_contracts::Event::new("chat.message", &f.origin).id;
+    interrupted
+        .data
+        .insert("client_id".into(), json!("interrupted"));
+    ledger::append(
+        &f.store.ledger_path(&f.origin).expect("source path"),
+        &interrupted,
+    )
+    .expect("interrupted relay");
+    for op in ["actor_remove", "actor_add"] {
+        call(
+            &f.home,
+            op,
+            json!({"group_id":f.receiver,"actor_id":"receiver","by":"user"}),
+        );
+    }
+    let mut changed = follow;
+    changed["client_id"] = json!("interrupted");
+    let denied = call_raw(&f.home, "send_cross_group", changed.clone());
+    assert_eq!(
+        denied.error.expect("interrupted retry").code,
+        "invalid_recipient"
+    );
+    changed["client_id"] = json!("different-follow-up");
+    let denied = call_raw(&f.home, "send_cross_group", changed);
+    assert_eq!(
+        denied.error.expect("new registration").code,
+        "reply_target_unavailable"
+    );
+}
+
+#[test]
 fn a_reply_to_an_own_outbound_message_without_its_delivered_copy_writes_nothing() {
     let f = fixture();
     let mut saved = cccc_contracts::Event::new("chat.message", &f.origin);

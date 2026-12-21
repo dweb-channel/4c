@@ -43,12 +43,14 @@ pub enum LaunchRejection {
     SettingsChanged,
     SettingsUnavailable,
     UntrustedWorkspace(std::path::PathBuf),
+    ClaudeDisclaimer,
 }
 impl std::fmt::Display for LaunchRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::SettingsChanged => "Chet's launch settings changed",
             Self::SettingsUnavailable => "Chet's launch settings are unavailable",
+            Self::ClaudeDisclaimer => "Claude Code requires confirmation",
             Self::UntrustedWorkspace(_) => "Claude Code has not trusted this workspace",
         })
     }
@@ -97,6 +99,9 @@ async fn call(home: &HomeLayout, request: Request) -> Result<Value> {
             if failure.code() == code {
                 return Err(io::Error::other(failure).into());
             }
+        }
+        if code == "claude_disclaimer_required" {
+            return Err(LaunchRejection::ClaudeDisclaimer.into());
         }
         if code == "claude_workspace_untrusted" {
             return Err(
@@ -147,6 +152,30 @@ impl Remote {
         )
         .await;
         match response.and_then(|value| Self::new(home, value)) {
+            Err(error)
+                if resolved.runtime == ActorRuntime::Claude && error.is::<LaunchRejection>() =>
+            {
+                let untrusted = match error.downcast_ref::<LaunchRejection>() {
+                    Some(LaunchRejection::UntrustedWorkspace(_)) => true,
+                    Some(LaunchRejection::ClaudeDisclaimer) => false,
+                    _ => return Err(error),
+                };
+                // The launch may have waited while someone edited its profile.
+                let (_, current) =
+                    resolved_settings(home).map_err(|_| LaunchRejection::SettingsUnavailable)?;
+                if current != resolved {
+                    return Err(LaunchRejection::SettingsChanged.into());
+                }
+                if let Ok(refusal) = codex_voice_analyst::analyst_confirmation_error(
+                    home,
+                    &resolved,
+                    &config.workdir,
+                    untrusted,
+                ) {
+                    return Err(refusal.into());
+                }
+                Err(error)
+            }
             Err(error) if error.is::<OwnerUnavailable>() => {
                 // A reply can be lost after the holder has started the provider.
                 // Never repeat Launch, or attach this request to a different start.
