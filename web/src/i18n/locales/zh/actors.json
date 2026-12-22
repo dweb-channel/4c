@@ -54,8 +54,6 @@
   "runtimeConfirmationOpenTerminal": "打开确认终端",
   "runtimeConfirmationPending": "等待你在终端确认",
   "runtimeConfirmationHint": "请在这个终端里回答 Claude 的提示，并保持终端打开。你确认后 CCCC 会尝试接上；如果拒绝或关闭，点「启动」重试。",
-  "runtimeConfirmationPaused": "确认已关闭",
-  "runtimeConfirmationPausedHint": "Claude 的确认在 CCCC 接上之前就关闭了。这次 CCCC 运行期间不会自动重试，发给这个智能体的消息会先等着。点「启动」重试。",
   "runtimeSetupRequired": "{{label}} 需要你在终端里完成 Hermes 设置。",
   "runtimeSetupOpenTerminal": "打开设置终端",
   "runtimeSetupPending": "等待你在终端完成 Hermes 设置",
@@ -130,7 +128,7 @@
     "retiredOption": "已退役",
     "recheck": "重新检测",
     "scope": "检测运行 CCCC 的机器。检测到组件不代表已登录或可以执行任务。",
-    "deepseekSetup": "首次启动前，请在运行 CCCC 的机器上执行 <0>cccc setup --runtime deepseek</0>。"
+    "deepseekSetup": "请在运行 CCCC 的机器上执行 <0>cccc setup --runtime deepseek</0>。"
   },
   "manualMcpRequired": "需要手动安装 MCP",
   "customCommandHint": "请在 <1>高级选项 → 命令覆盖</1> 中提供运行时命令。",

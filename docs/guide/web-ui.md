@@ -330,7 +330,9 @@ a supported single-line command in an agent's or Chet's reply places it in a bar
 paste it when the shell is waiting for a command, then press Enter yourself.
 
 On Linux, **Keep agents and Group terminals running** preserves the same shell
-while CCCC restarts. Reopen the terminal to reconnect. For the first upgrade
+while CCCC restarts. Select the terminal tile to reconnect. To use the current
+build, finish or save your work, choose **Close the terminal** and confirm,
+then select the terminal tile again and choose **Open terminal**. For the first upgrade
 from a build with daemon-owned Group terminals, finish the work in those shells
 before restarting. See [Keeping agents across a restart](./operations.md#keeping-agents-across-a-restart).
 
@@ -546,13 +548,14 @@ only that task's messages. The filters make way for a bar that names
 the task, counts its messages and offers **Task details** and **Exit**; you can also press
 Escape outside a field, dialog or menu. The
 view holds messages that carry a reference to the task, messages whose text names its ID as a
-whole word (`T98` does not match `T981`), and the replies around them. Messages copied in from
-another Group do not join by ID or by a task reference, since every Group numbers its tasks from
-`T001`; they can still appear as context around the task's messages. It reads the Group's whole
-history, not only the loaded part, and a message that arrives while it is open joins it. A reply
-chain is followed only through messages already found or loaded; when an earlier message in a
-chain is missing, the bar says some context is not loaded. A task named in very many messages
-shows its most recent ones and says so. An empty draft in this view starts with the task's ID
+whole word (`T98` does not match `T981`), and their direct and indirect replies, found across the
+Group's whole history through messages the chat shows. Earlier messages that a task message
+answers appear as context when they are found or loaded; when one is missing, the bar says some
+context is not loaded. A copy from another Group can appear as a reply or as context but does not
+join by task ID or reference, since every Group numbers its tasks from `T001`. While the view is
+open, a new message joins it when it names the task or replies within the task's thread. A very
+long conversation shows its most recent messages and says so; that notice replaces the one about
+missing context. An empty draft in this view starts with the task's ID
 (`Re T98: `), which you can edit or delete; while it holds only that start and no file, it cannot
 be sent. The ID in the text is what ties a message to the task: a message you send without it,
 other than a reply within the task's thread, is not shown in the view, and CCCC says so. The view is not saved: it ends when you exit, switch Groups
@@ -624,7 +627,8 @@ refreshing or closing the page uses the browser's unsaved-changes warning. If th
 workspace changes, drafts stay with their original directory in this page. A tab from another
 directory shows its unsaved text read-only so you can copy it; switch back to that directory
 to edit or save it. A save never writes the draft into the newly selected directory. If the file
-changed on disk since it was opened, saving reports a conflict. **Reload file** reads the latest contents from disk,
+changed on disk since it was opened, saving reports a conflict. Saving into Git metadata (`.git`)
+is refused, including through a symbolic link. **Reload file** reads the latest contents from disk,
 including updated media at the same path. With unsaved edits, it asks before discarding them;
 canceling or a failed read keeps the draft. Edits made while the reload is waiting are also
 retained. Reload is unavailable during a save. This check does not lock out external editors
@@ -1866,8 +1870,10 @@ Markdown link to a file in the workspace. Names may use letters and digits of an
 path in inline code when a name has spaces or symbols other than `.`, `-` and `_`, or when a relative
 path starts with a folder named in letters other than A to Z; otherwise it may be missed or only
 partly marked.
-Paths outside the Group's active scope stay plain text, and so do paths in a relayed message or a message
-from another scope, where the same path would mean a different file.
+Paths outside the Group's active project stay plain text, and so do paths in a relayed message or a message
+from another project, where the same path would mean a different file. For local messages with no project
+recorded, relative file links open in the active project, even if the sender works in a different one.
+Send the file as an attachment to share the copy you reviewed.
 
 ### Message diagrams
 
@@ -1991,11 +1997,14 @@ Enter/Space. Switching sections retains brief and file drafts as well as task fi
   shows them again. A Done card whose checklist still has open items says how
   many remain. While a search or filter is active, the board says how many tasks
   match. The filter buttons count every task, so they leave out their counts
-  while a search or assignee filter narrows the board. While searching, a card
-  whose match is not near the start of its title or summary quotes the matched
-  words from its title, notes, outcome or a handoff the card does not show; the
-  quote can repeat words the card already shows. On phone-width screens, where
-  the columns stack, Active comes first.
+  while a search or assignee filter narrows the board. On phone-width screens,
+  where the columns stack, Active comes first.
+
+  Search matches the title, task ID, outcome, notes, assignee, priority,
+  handoff target and individual checklist items, even completed ones. Each
+  matching task appears once. If the title and ID don't match, the card
+  quotes the first matching field. When only the checklist matches, the
+  excerpt comes from the first matching item.
 
   Opening a task shows its editor: title, status, assignee, priority and waiting
   on first, then the outcome, checklist, notes and subtasks, with **Add subtask**.
@@ -2004,8 +2013,12 @@ Enter/Space. Switching sections retains brief and file drafts as well as task fi
   scrolls with the editor and long items are not cut off. Text taller than
   10,000 pixels scrolls inside its own box instead.
   A checklist item in progress shows as partly ticked, and any other status an
-  agent set is shown beside the item and kept until the item is ticked. Moving a
-  task to Done needs no particular notes; a done task without an outcome only
+  agent set is shown beside the item and kept until the item is ticked.
+  **Hide completed** folds the items already checked. Items you check next
+  stay visible so you can undo a check. **Show all** or reopening the task
+  brings back the full checklist.
+
+  Moving a task to Done needs no particular notes. A done task without an outcome only
   gets a suggestion to add one. Task type requirements describe how complete the
   record is; they never block a change. Escape closes the editor and keeps
   Project Context open.
@@ -2295,9 +2308,14 @@ and do not share `CCCC_HOME` with users you do not trust.
 
 Direct browser access through `localhost`, `127.0.0.1`, or `::1` is passwordless and does not
 create an Access Token. CCCC grants that request an in-memory local administrator principal only
-when the reconstructed browser-facing origin is loopback. Unsafe writes and WebSockets must also
-carry the exact same loopback Origin; non-local proxy client addresses are rejected. This local
-principal is never persisted and is not valid through LAN, Reach, a public URL, or a reverse proxy.
+when the connection comes from this computer, its `Host` is a loopback address, and it carries no
+proxy forwarding header: `Forwarded`, any `X-Forwarded-*` header, `X-Real-IP`, or
+`CF-Connecting-IP`. Writes and WebSocket connections must also come from the same loopback
+origin. This local principal is never persisted. A reverse proxy or tunnel on this computer may
+make a remote connection look local, so do not rely on a public URL alone to turn off
+passwordless access. Send the forwarding headers shown in
+[Reverse proxy headers](#reverse-proxy-headers). A plain TCP tunnel, such as `ssh -R`, cannot add
+them: point it at a reverse proxy that does, not at CCCC directly.
 
 Before exposing the Web UI beyond localhost, first create an **Admin Access Token** in **Settings > This instance > Web Access**. With no administrator token, non-local clients receive only the UI shell and health/session guidance; protected APIs and business WebSockets remain locked, while direct loopback access keeps the passwordless local principal described above. Direct local setup no longer requires copying a bootstrap code. Linking your
 account initializes an administrator Token if needed; completing that flow from
@@ -2368,7 +2386,7 @@ For the default local app flow, prefer restarting from the owning `cccc` session
 
 CCCC keeps the token policy simple:
 
-- localhost-only: direct loopback browser requests are passwordless and use a non-persistent local administrator principal
+- localhost-only: direct loopback browser requests without proxy forwarding headers are passwordless and use a non-persistent local administrator principal
 - LAN/private network and public URL/tunnel/reverse proxy: an Admin Access Token is mandatory before exposure
 
 `CCCC_WEB_ALLOW_UNAUTHENTICATED=1` is only an unsafe listener override; it never grants API authorization or bypasses first-admin bootstrap. Plain HTTP manual LAN exposure is allowed by default for private-network use, but still requires an Admin Access Token before remote APIs can be used. Prefer an HTTPS reverse proxy, tunnel, or encrypted overlay for untrusted networks.
@@ -2459,9 +2477,17 @@ proxy_http_version 1.1;
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-Host $host;
 proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection "upgrade";
 ```
+
+Any one of the `X-Forwarded-*` or `X-Real-IP` lines above makes CCCC withhold the passwordless
+local administrator, even when the proxy runs on this computer. A proxy that sends no forwarding
+header may look like a browser on this computer, so keep these lines; `X-Real-IP` and
+`X-Forwarded-For` also report the browser's address. nginx ignores the `proxy_set_header` lines of an enclosing block in any
+block that sets its own, so keep all of them in the block that proxies to CCCC.
 
 Do not pass through client-supplied `X-Forwarded-*` values. The trusted proxy
 must overwrite them. CCCC also accepts RFC 7239 `Forwarded` with `host` and

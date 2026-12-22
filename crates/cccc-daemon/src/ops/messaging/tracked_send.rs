@@ -70,6 +70,7 @@ pub(super) fn handle(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             &message_by,
             &Map::from_iter([("client_id".into(), json!(client_id))]),
         )
+        .map_err(super::super::message_idempotency::not_checked)?
     {
         return replayed(event);
     }
@@ -82,7 +83,7 @@ pub(super) fn handle(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         .filter(|(key, _)| !matches!(key.as_str(), "group_id" | "by"))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    super::message_validation::normalize(home, &group, &by, &mut data)?;
+    super::message_validation::normalize(home, &group, Some(&by), &mut data)?;
     super::super::messaging_recipients::normalize_chat_data(&group, &message_by, &mut data, false)?;
     let task_assignee = assignee(request, &data, &group);
     authorize_task_create(&group, &by, &task_assignee)?;
@@ -122,11 +123,14 @@ pub(super) fn handle(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 "task.create succeeded but did not return a task_id",
             )
         })?;
-        (
-            task,
-            serde_json::to_value(&result).unwrap_or(Value::Null),
-            true,
-        )
+        let context_result = json!({
+            "task": task,
+            "version": result.version,
+            "changes": result.changes,
+            "dry_run": result.dry_run,
+            "review_due": result.review_due,
+        });
+        (task, context_result, true)
     };
     let task_id = task
         .get("id")

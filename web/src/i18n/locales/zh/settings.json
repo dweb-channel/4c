@@ -1473,6 +1473,7 @@
       "notBack": "没有在运行：{{names}}",
       "unconfirmed": "无法确认：{{names}}",
       "terminalsRetained": "保留了终端的 Group：{{names}}",
+      "terminalsRetainedHint": "从更新前一直开着的终端仍用启动时的程序。要用当前运行的 CCCC，先完成或保存工作，再选「{{close}}」，确认后点成员栏的终端图标，再选「{{open}}」。",
       "terminalsNotBack": "终端没有在运行的 Group：{{names}}",
       "terminalsUnconfirmed": "终端无法确认的 Group：{{names}}",
       "separator": "、"
@@ -1963,6 +1964,7 @@
     "checkPage": "重新检查",
     "configureConnection": "配置连接",
     "checkedAt": "页面检查时间：{{time}}",
+    "waitingWithCheck": "等待自动连接 · {{result}}（上次检查 {{time}}）",
     "immediateHint": "连接操作立即生效；其它智能体修改使用下方按钮保存。",
     "adminManaged": "此智能体的 ChatGPT 连接由实例管理员管理。"
   },

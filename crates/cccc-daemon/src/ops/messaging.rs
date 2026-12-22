@@ -112,6 +112,7 @@ fn send_files(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let by = effective_message_author(home, request, &authority_by)?;
     if let Some(event) =
         super::message_idempotency::find(home, &group.group_id, "chat.message", &by, &request.args)
+            .map_err(super::message_idempotency::not_checked)?
     {
         return duplicate_send(event);
     }
@@ -173,10 +174,14 @@ pub(super) fn reject_changed_parent(
     {
         return Ok(());
     }
-    Err(OpError::new(
+    Err(reply_target_conflict())
+}
+
+fn reply_target_conflict() -> OpError {
+    OpError::new(
         "idempotency_conflict",
         "client_id was already accepted for a different reply target",
-    ))
+    )
 }
 
 /// An accepted cross-group send may complete only toward the local destination
@@ -259,10 +264,8 @@ pub(super) fn map_own_relay_reply(
         }),
     };
     let prefix = format!("{source_id}::");
-    let path = store(home)?
-        .ledger_path(destination_id)
-        .map_err(OpError::io)?;
-    let copy = cccc_core::ledger::find_relay(&path, &parent.id).map_err(OpError::io)?;
+    let copy = super::message_idempotency::find_relay(home, destination_id, &parent.id)
+        .map_err(super::message_idempotency::relation_unconfirmed)?;
     // Older versions recorded the source before a shared destination refused
     // the qualified sender. An explicit user follow-up may start the far side
     // of that thread, but never replay the undelivered message or its files.
@@ -319,7 +322,8 @@ fn send_cross_group_with_reply(
         "chat.message",
         &by,
         &request.args,
-    );
+    )
+    .map_err(super::message_idempotency::not_checked)?;
     // An accepted message replays from its record, so only new content is checked.
     if existing_source.is_none()
         && text.trim().is_empty()
@@ -346,6 +350,7 @@ fn send_cross_group_with_reply(
     if let Some(source_event) = existing_source.as_ref()
         && let Some(event) =
             super::message_idempotency::find_relay(home, &destination.group_id, &source_event.id)
+                .map_err(super::message_idempotency::copy_unconfirmed)?
     {
         return object(json!({
             "source_event":source_event,
@@ -391,7 +396,7 @@ fn send_cross_group_with_reply(
     let source_reply_to = source_reply_to.or(mapped_parent.as_deref());
     if let Some(record) = &existing_source {
         // The accepted source event is authoritative on a relay retry.
-        message_validation::check_pending_relay(&destination, record)?;
+        message_validation::check_pending_relay(home, &source.group_id, &destination, record)?;
         delivery_data.remove("require_peer_insight");
         if let Some(destination_recipients) = delivery_data.remove("dst_to") {
             delivery_data.insert("to".into(), destination_recipients);
@@ -494,6 +499,8 @@ fn send_cross_group_with_reply(
     forwarded
         .args
         .insert("src_event_id".into(), json!(source_event.id));
+    // The source is recorded by now, so an unchecked destination key means the
+    // copy is unconfirmed rather than that nothing was written.
     let destination_response = send_with_audience_policy(
         home,
         &forwarded,
@@ -501,7 +508,8 @@ fn send_cross_group_with_reply(
         MessageOrigin::LocalRelay,
         None,
         false,
-    )?;
+    )
+    .map_err(super::message_idempotency::copy_unconfirmed_after_source)?;
     object(json!({
         "source_event":source_event,
         "event":destination_response.get("event"),
@@ -684,6 +692,7 @@ fn send_with_audience_policy(
     if !asks_question
         && let Some(event) =
             super::message_idempotency::find(home, &group.group_id, kind, &by, &request.args)
+                .map_err(super::message_idempotency::not_checked)?
     {
         return duplicate_send(event);
     }
@@ -711,7 +720,13 @@ fn send_with_audience_policy(
     }
     if kind == "chat.message" {
         let asks = reply_questions::prepare(&mut data)?;
-        message_validation::normalize(home, &group, &authority_by, &mut data)?;
+        // A relay's author belongs to the source Group. Recheck the path
+        // against the destination without looking up a local launch workspace.
+        let local_caller = match origin {
+            MessageOrigin::Group | MessageOrigin::ChetAnswer => Some(authority_by.as_str()),
+            MessageOrigin::LocalRelay => None,
+        };
+        message_validation::normalize(home, &group, local_caller, &mut data)?;
         super::messaging_recipients::normalize_chat_data_for_service_reply(
             &group,
             &by,
@@ -867,7 +882,7 @@ fn preflight_upload_answer(home: &HomeLayout, request: &DaemonRequest) -> OpResu
     let authority_by = string_arg(&forwarded, "by").unwrap_or_else(|| "user".into());
     let by = effective_message_author(home, &forwarded, &authority_by)?;
     let mut data = upload_preflight_data(&forwarded);
-    message_validation::normalize(home, &group, &authority_by, &mut data)?;
+    message_validation::normalize(home, &group, Some(&authority_by), &mut data)?;
     super::messaging_recipients::normalize_chat_preflight_for_service_reply(
         &group,
         &by,
@@ -884,14 +899,40 @@ fn preflight_upload_send(home: &HomeLayout, request: &DaemonRequest) -> OpResult
     let by = effective_message_author(home, request, &authority_by)?;
     if let Some(event) =
         super::message_idempotency::find(home, &group.group_id, "chat.message", &by, &request.args)
+            .map_err(super::message_idempotency::not_checked)?
     {
         return preflight_duplicate(event);
     }
     let mut data = upload_preflight_data(request);
-    message_validation::normalize(home, &group, &authority_by, &mut data)?;
+    message_validation::normalize(home, &group, Some(&authority_by), &mut data)?;
     super::messaging_recipients::normalize_chat_preflight(&group, &by, &mut data, false)?;
     validate_upload_content(request, &data)?;
     object(json!({"ready":true}))
+}
+
+/// Both reply paths resolve short IDs before checking the recorded parent.
+fn find_reply_retry(
+    home: &HomeLayout,
+    group_id: &str,
+    by: &str,
+    request: &DaemonRequest,
+    reply_to: &str,
+) -> Result<Option<Event>, OpError> {
+    let accepted =
+        super::message_idempotency::find(home, group_id, "chat.message", by, &request.args)
+            .map_err(super::message_idempotency::not_checked)?;
+    if let Some(event) = &accepted
+        && !event.data.contains_key("connect_message")
+        && event.data.get("reply_to").and_then(Value::as_str) != Some(reply_to)
+    {
+        // A local relay already checks for conflicts before routing a pending
+        // copy. For other messages, a missing parent keeps its lookup error.
+        if !event.data.contains_key("dst_group_id") {
+            find_event(home, group_id, reply_to)?;
+        }
+        return Err(reply_target_conflict());
+    }
+    Ok(accepted)
 }
 
 fn preflight_upload_reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -920,10 +961,9 @@ fn preflight_upload_reply(home: &HomeLayout, request: &DaemonRequest) -> OpResul
     let group = load(home, request)?;
     let authority_by = string_arg(request, "by").unwrap_or_else(|| "user".into());
     let by = effective_message_author(home, request, &authority_by)?;
-    if let Some(event) =
-        super::message_idempotency::find(home, &group.group_id, "chat.message", &by, &request.args)
-    {
-        if let Some(outcome) = cross_group_preflight::accepted_reply(home, &event, &reply_to) {
+    if let Some(event) = find_reply_retry(home, &group.group_id, &by, request, &reply_to)? {
+        if let Some(outcome) = cross_group_preflight::accepted_reply(home, &group.group_id, &event)
+        {
             return outcome;
         }
         return preflight_duplicate(event);
@@ -970,7 +1010,7 @@ fn preflight_upload_reply(home: &HomeLayout, request: &DaemonRequest) -> OpResul
         return cross_group_preflight::upload_routed_reply(home, &cross_group);
     }
     let mut data = upload_preflight_data(&forwarded);
-    message_validation::normalize(home, &group, &authority_by, &mut data)?;
+    message_validation::normalize(home, &group, Some(&authority_by), &mut data)?;
     super::messaging_recipients::normalize_chat_preflight_for_service_reply(
         &group,
         &by,
@@ -1069,17 +1109,7 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
     let authority_by = string_arg(request, "by").unwrap_or_else(|| "user".into());
     let by = effective_message_author(home, request, &authority_by)?;
-    if let Some(event) =
-        super::message_idempotency::find(home, &group.group_id, "chat.message", &by, &request.args)
-        && event.data.contains_key("dst_group_id")
-        && !event.data.contains_key("connect_message")
-        && event.data.get("reply_to").and_then(Value::as_str) != Some(&reply_to)
-    {
-        return Err(OpError::new(
-            "idempotency_conflict",
-            "client_id was already accepted for a different reply target",
-        ));
-    }
+    find_reply_retry(home, &group.group_id, &by, request, &reply_to)?;
     let target = find_event(home, &group.group_id, &reply_to)?;
     if target.data.contains_key("connect_message") {
         reject_remote_reply_route(request)?;
@@ -1273,11 +1303,15 @@ fn cross_group_reply_request(
         .and_then(Value::as_str)
         .unwrap_or_default();
     // The parent must also be the copy the transport delivered here: a manual
-    // forward naming the same source is this Group's own message.
-    let delivered =
-        find_event(home, &destinations[0], source_event_id).is_ok_and(|source| {
+    // forward naming the same source is this Group's own message. A link that
+    // is read and absent is refused below; a read error proves neither way.
+    let delivered = super::message_idempotency::find_event(home, &destinations[0], source_event_id)
+        .map_err(super::message_idempotency::relation_unconfirmed)?
+        .is_some_and(|source| {
             source.data.get("dst_group_id").and_then(Value::as_str) == Some(&target.group_id)
-        }) && super::message_idempotency::find_relay(home, &target.group_id, source_event_id)
+        })
+        && super::message_idempotency::find_relay(home, &target.group_id, source_event_id)
+            .map_err(super::message_idempotency::relation_unconfirmed)?
             .is_some_and(|copy| copy.id == target.id);
     if !delivered {
         return Err(OpError::new(

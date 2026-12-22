@@ -2394,7 +2394,7 @@
         },
         "query": {
           "type": "string",
-          "description": "List only: text to find in ids, titles, notes and outcomes; also finds done tasks."
+          "description": "List only: find text in id, title, notes, outcome, assignee, checklist; includes done."
         },
         "attention": {
           "type": "string",

@@ -54,8 +54,6 @@
   "runtimeConfirmationOpenTerminal": "確認用ターミナルを開く",
   "runtimeConfirmationPending": "ターミナルでの確認を待っています",
   "runtimeConfirmationHint": "このターミナルで Claude の確認に答え、ターミナルは開いたままにしてください。承認すると CCCC が接続を試みます。拒否または終了した場合は「起動」で再試行してください。",
-  "runtimeConfirmationPaused": "確認が閉じられました",
-  "runtimeConfirmationPausedHint": "CCCC が接続する前に Claude の確認が閉じられました。今回の CCCC の実行中は自動で再試行せず、このエージェントへのメッセージは待機します。「起動」で再試行してください。",
   "runtimeSetupRequired": "{{label}} はターミナルで Hermes の設定が必要です。",
   "runtimeSetupOpenTerminal": "設定用ターミナルを開く",
   "runtimeSetupPending": "ターミナルでの Hermes の設定を待っています",
@@ -130,7 +128,7 @@
     "retiredOption": "廃止",
     "recheck": "再確認",
     "scope": "CCCC が動作するマシンを確認します。検出済みでも、ログインやタスクの実行が保証されるわけではありません。",
-    "deepseekSetup": "初回起動の前に、CCCC を実行しているマシンで <0>cccc setup --runtime deepseek</0> を実行してください。"
+    "deepseekSetup": "CCCC を実行しているマシンで <0>cccc setup --runtime deepseek</0> を実行してください。"
   },
   "manualMcpRequired": "手動 MCP インストールが必要です",
   "customCommandHint": "<1>詳細オプション → コマンドオーバーライド</1> でランタイムのコマンドを指定します。",

@@ -8,7 +8,7 @@ use crate::dispatch::{OpError, store};
 pub(super) fn normalize(
     home: &HomeLayout,
     group: &GroupDoc,
-    by: &str,
+    local_caller: Option<&str>,
     data: &mut Map<String, Value>,
 ) -> Result<(), OpError> {
     // Captured port authority is checked before dispatch, never message content.
@@ -16,8 +16,8 @@ pub(super) fn normalize(
     data.remove("_cccc_native_binding");
     normalize_destination(data)?;
     check_reply_participants(home, group, None, data)?;
-    normalize_scoped_path(group, Some(by), data)?;
-    normalize_attachments(home, group, by, data)?;
+    normalize_scoped_path(group, local_caller, data)?;
+    normalize_attachments(home, group, local_caller, data)?;
     super::install_command::prepare(data);
     Ok(())
 }
@@ -119,7 +119,14 @@ pub(super) fn check_local_destination(group: &GroupDoc, to: Option<&Value>) -> R
 
 // A stored destination audience has already been resolved. If delivery
 // was interrupted, retry those IDs only, even for an unthreaded message.
-pub(super) fn check_pending_relay(group: &GroupDoc, source: &Event) -> Result<(), OpError> {
+/// Before completing the missing copy of an accepted local relay. The source
+/// record decides the mode; a retry's own arguments do not.
+pub(super) fn check_pending_relay(
+    home: &HomeLayout,
+    source_group_id: &str,
+    group: &GroupDoc,
+    source: &Event,
+) -> Result<(), OpError> {
     // A deliberate null destination parent records a follow-up on a missing
     // delivery. It has no far-side generation to check on an interrupted retry.
     if source.data.get("dst_reply_to") == Some(&Value::Null)
@@ -132,6 +139,26 @@ pub(super) fn check_pending_relay(group: &GroupDoc, source: &Event) -> Result<()
     }
     if let Some(id) = missing_ids(group, source.data.get("dst_to")).next() {
         return Err(missing_recipient(id));
+    }
+    let mode = source
+        .data
+        .get("dst_message_mode")
+        .or_else(|| source.data.get("message_mode"))
+        .and_then(Value::as_str);
+    if mode == Some("request_reply") {
+        // A request cancelled at its source is not revived as a pending copy.
+        use crate::ops::message_idempotency::{
+            cancellation_unconfirmed, find_cancellation_validated,
+        };
+        let path = cccc_core::GroupStore::new(home.clone())
+            .and_then(|groups| groups.ledger_path(source_group_id))
+            .map_err(cancellation_unconfirmed)?;
+        if find_cancellation_validated(&path, &source.id)
+            .map_err(cancellation_unconfirmed)?
+            .is_some()
+        {
+            return Err(crate::ops::reply_requests::closed_error("cancelled"));
+        }
     }
     Ok(())
 }
@@ -363,11 +390,25 @@ fn normalize_scoped_path(
         data.insert("scope_key".into(), Value::String(scope.scope_key));
         return Ok(());
     }
-    let scope = group.scopes.iter().find(|scope| {
-        absolute(Path::new(&scope.url))
-            .is_ok_and(|root| requested == root || requested.starts_with(root))
-    });
-    let Some(scope) = scope else {
+    // A nested project owns its subtree even if its parent was attached first.
+    let mut closest = None;
+    let mut depth = 0;
+    for scope in &group.scopes {
+        let Ok(root) = absolute(Path::new(&scope.url)) else {
+            continue;
+        };
+        if requested.starts_with(&root) {
+            let components = root.components().count();
+            if components > depth {
+                closest = Some(scope);
+                depth = components;
+            }
+            if root == requested {
+                break;
+            }
+        }
+    }
+    let Some(scope) = closest else {
         return Err(OpError::new(
             "scope_not_attached",
             "path does not belong to an attached group scope",
@@ -409,7 +450,7 @@ fn shared_attachment_too_large() -> OpError {
 fn normalize_attachments(
     home: &HomeLayout,
     group: &GroupDoc,
-    by: &str,
+    local_caller: Option<&str>,
     data: &mut Map<String, Value>,
 ) -> Result<(), OpError> {
     let Some(raw) = data.get("attachments") else {
@@ -421,7 +462,9 @@ fn normalize_attachments(
     if items.is_empty() {
         return Ok(());
     }
-    if !is_shared_local_message(group, by, data) {
+    // Relayed files already passed admission in the source Group. Still verify
+    // their local paths without treating the remote author as a local sender.
+    if !local_caller.is_some_and(|by| is_shared_local_message(group, by, data)) {
         for item in items {
             let object = item.as_object().ok_or_else(|| {
                 OpError::new("invalid_attachments", "each attachment must be an object")
@@ -506,20 +549,21 @@ mod tests {
 
         // 普通组不受共享 14 MiB 限制。
         let mut plain_over = Map::from_iter([("attachments".into(), json!([{"path": over.path}]))]);
-        normalize(&home, &plain, "user", &mut plain_over).expect("plain group allows >14 MiB");
+        normalize(&home, &plain, Some("user"), &mut plain_over)
+            .expect("plain group allows >14 MiB");
 
         SharedGroupStore::share(&home, &plain.group_id, "owner").expect("share");
         let shared = groups.load(&plain.group_id).expect("reload");
 
         // 空附件列表跳过共享检查；缺字段补齐 path/sha256/bytes 且不插入或改写无关字段。
         let mut empty = Map::from_iter([("attachments".into(), json!([]))]);
-        normalize(&home, &shared, "user", &mut empty).expect("empty ok");
+        normalize(&home, &shared, Some("user"), &mut empty).expect("empty ok");
 
         let mut fill = Map::from_iter([(
             "attachments".into(),
             json!([{"path": small.sha256, "title": "Note.TXT", "custom": 1}]),
         )]);
-        normalize(&home, &shared, "user", &mut fill).expect("fill ok");
+        normalize(&home, &shared, Some("user"), &mut fill).expect("fill ok");
         assert_eq!(
             fill["attachments"][0],
             json!({
@@ -576,7 +620,7 @@ mod tests {
         ];
         for (by, payload, expected_err) in cases {
             let mut data = payload.as_object().expect("obj").clone();
-            let actual = normalize(&home, &shared, by, &mut data)
+            let actual = normalize(&home, &shared, Some(by), &mut data)
                 .err()
                 .map(|e| e.code);
             assert_eq!(
@@ -586,12 +630,23 @@ mod tests {
             );
         }
 
+        // The caller comes from the dispatch origin even if the relay has no source hint.
+        let mut relay = Map::from_iter([("attachments".into(), json!([{"path":over.path}]))]);
+        normalize(&home, &shared, None, &mut relay).expect("relay keeps its source limit");
+        relay.insert("attachments".into(), json!([{"path":"missing"}]));
+        assert_eq!(
+            normalize(&home, &shared, None, &mut relay)
+                .unwrap_err()
+                .code,
+            "invalid_attachments"
+        );
+
         // 停止共享恢复旧私有组后，恢复原有规则。
         SharedGroupStore::stop_sharing(&home, &plain.group_id).expect("stop sharing");
         let restored = groups.load(&plain.group_id).expect("reload");
         let mut restored_over =
             Map::from_iter([("attachments".into(), json!([{"path": over.path}]))]);
-        normalize(&home, &restored, "user", &mut restored_over)
+        normalize(&home, &restored, Some("user"), &mut restored_over)
             .expect("restored private group allows >14 MiB");
     }
 }

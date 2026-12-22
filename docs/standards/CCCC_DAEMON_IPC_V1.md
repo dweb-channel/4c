@@ -6063,7 +6063,13 @@ Existing trusted-local identity is unchanged.
   private and independent of Actor unread state. The observer requires an
   unobscured, foreground, fully visible expanded result or message for
   at least 1.5 seconds of stable viewport exposure. Reading an API response
-  or mounting a virtual row does not count.
+  or mounting a virtual row does not count. A batch of up to 128 ordinary
+  references naming the same valid Group ID takes that Group's read permit
+  when `chet_result_ids` is absent or empty and there are no other arguments.
+  An empty batch with those same restrictions takes a global read permit.
+  Other shapes keep the global write permit. The handler still validates the
+  references and serializes notification updates under the notification file
+  lock, which is shared across Groups.
 - `voice_notifications_get`: recent Group source references with
   `output_status` and optional `suppression_reason`, plus recent
   `chet_reports` keyed by exact terminal record UUID. The snapshot includes
@@ -7166,13 +7172,30 @@ task, conversation or ledger write. Nested values (`refs`, `attachments`,
 `question`, `checklist`, `context`) follow their own rules.
 
 Only the incoming request is checked; stored events are never compared with
-these lists. An accepted request still replays by its `client_id`, and a
-cross-group retry still re-sends from its stored source record. A retry that
-adds a key these lists do not accept fails instead of replaying, including a
-retry of a request accepted before this check existed. Retried without that
-key and with the same `client_id`, it replays, except a question: its replay
-compares the whole normalized message, so a question accepted with that key
-fails with `idempotency_conflict`.
+these lists. A retry uses the accepted request's `client_id`, subject to the
+operation's replay checks below. A cross-group retry still re-sends from its
+stored source record. A retry that adds a key these lists do not accept
+fails instead of replaying, including a retry of a request accepted before
+this check existed. Retried without that key and with the same `client_id`,
+an ordinary send replays. A reply also
+checks its parent as specified under `reply`. A question compares the whole
+normalized message, so a question accepted with that key fails with
+`idempotency_conflict`.
+
+When a retry-key lookup fails, the operation stops before writing a new
+message at that step. The daemon logs the read error locally and reports
+`idempotency_unavailable` without a local path. This applies to ordinary
+sends, Mail, replies, file sends, upload preflight, `tracked_send` and local
+cross-group sends. The lookup requires a nonblank `client_id`, which `tracked_send` derives
+from its own retry key. If the send step fails after the task step succeeds,
+`tracked_send` keeps the task and returns `partial_failure` with `message_error`.
+If the source message is already recorded and checking its destination copy
+fails, the source stands and delivery is unconfirmed. A deleted Group holds
+no copy. This rule covers reported read failures. Ordinary reads may skip
+malformed records, and a segment omitted during file discovery may go
+undetected. Use keys without leading or trailing whitespace. Ordinary sends
+can store that whitespace even though the lookup trims it, so the same
+input can miss an earlier record or match a different key.
 
 #### `ledger_search`
 
@@ -7184,6 +7207,7 @@ Read events from one Group without delivering messages or creating runtime work.
   kind?: "all" | "chat" | "notify" | "messages" // default all
   q?: string                     // keyword terms over displayed text; default empty
   task_id?: string               // a task ID in T<number> format
+  include_task_replies?: boolean // include visible descendants of task messages
   by?: string                    // exact event.by filter; empty means unrestricted
   by_any?: string[]              // OR of concrete event.by identities; empty/omitted means unrestricted
   has_attachments?: boolean      // true: only chat.message events with a nonempty data.attachments array
@@ -7198,7 +7222,7 @@ Read events from one Group without delivering messages or creating runtime work.
 }
 ```
 
-Result: `{ events: CCCSEventV1[], count: number, has_more: boolean }`.
+Result: `{ events: CCCSEventV1[], count: number, has_more: boolean, include_task_replies?: true }`.
 `kind` selects event kinds before any other filter: `chat` is `chat.message`,
 `notify` is `system.notify`, `messages` is both of those, and `all` is every
 event kind, including internal ones. `ledger_window` accepts the same values;
@@ -7227,6 +7251,32 @@ The filter matches eligible chat messages with that exact structured
 `task_ref` or the ID in the message's own `data.text`, ignoring ASCII case
 for text. Text matches must be bounded by the start or end of the text or
 by characters other than ASCII letters, digits and underscore.
+
+With `include_task_replies: true`, `ledger_search` MUST require `kind: "chat"`
+and a valid `task_id`. Active keyword, sender, recipient, attachment or time
+filters are incompatible and return `invalid_args`. Cursors, page size and
+status options still apply. A missing, null or false option keeps exact
+matching. Other non-boolean values return `invalid_args`.
+
+In this mode a page includes visible direct matches and their visible
+replies at any depth. Each step MUST follow `data.reply_to` to an earlier
+chat message in this Group. Resolve parents across page boundaries before
+applying the limit. A missing or hidden parent breaks the chain. A visible
+message can still match directly. An inbound copy can join by replying
+within the task's thread but cannot start a chain by naming a task. An ancestor
+shown as context does not bring in replies from other branches.
+
+For this option, exclude messages with `data.hidden` set to boolean true
+unless a reference in `data.refs` has boolean `hidden: true` and its trimmed
+`control_kind` or `title` is `slash_skill_dispatch`. Always exclude outgoing
+delegation records whose text contains `[cccc-delegation:v1]` and whose
+trimmed `src_group_id` is absent or empty and `dst_group_id` is nonempty.
+
+Each page MUST return `include_task_replies: true` only when this mode was
+applied, even on an empty page, and omit the field otherwise. Only a page
+with that marker confirms task membership for a reply that does not itself
+name the task. Older daemons can ignore unknown search arguments.
+
 Timestamp bounds compare
 instants (including offsets), not timestamp strings. Invalid or blank filter
 values and a lower bound later than the upper bound return `invalid_args`.
@@ -7558,6 +7608,13 @@ Result:
 }
 ```
 
+When validating a nonblank message `path`, the daemon compares its canonical
+location with the canonical roots of attached projects. If several roots
+contain the path, the deepest one determines `scope_key`, regardless of
+attachment order. A running managed caller's verified launch root still takes
+precedence for paths within it. A path outside all applicable roots fails with
+`scope_not_attached`.
+
 When `dst_group_id` is validated, null or a blank string counts as absent;
 another non-string value fails with `invalid_args`. An already accepted ordinary
 send can be returned by its `client_id` lookup before this validation.
@@ -7810,9 +7867,11 @@ The operation MUST perform the deterministic validation used by the eventual
 `send`, `reply`, or `send_cross_group`, including mode, audience, target, scope,
 Insight, and content, without waking actors, changing group state, writing the
 ledger, storing blobs, or starting delivery. `send` and `reply` additionally
-perform successful-idempotency lookup and MUST return a duplicate result before
-an upload is committed. `send_cross_group` returns a duplicate only when the
-destination copy exists. If an accepted cross-group send or reply lacks
+look up the retry key before an upload is committed. A matching completed
+operation MUST return a duplicate result. For `reply`, preflight MUST apply
+the same parent check as the reply operation before returning a duplicate.
+`send_cross_group` returns a duplicate only when the destination copy
+exists. If an accepted cross-group send or reply lacks
 that copy, preflight checks the recorded recipients in `dst_to`. A missing
 recipient fails with `invalid_recipient`. When `dst_reply_to` identifies the
 destination parent, a recorded recipient named by that parent who was
@@ -7850,14 +7909,14 @@ Args:
 {
   group_id: string
   dst_group_id?: string         // another local Group; omitted means same-Group send
-  paths: string[]               // absolute, or relative to the active scope root
+  paths: string[]               // absolute, or relative to the caller's effective workspace
   text?: string                 // defaults to a compact file notice
   by?: string
   to?: string[]
   message_mode: "send" | "request_reply" | "mail"
   insight?: string
   client_id?: string
-  path?: string                 // the message's scope, as for `send`; never carried to another Group
+  path?: string                 // accepted but ignored
   refs?: ReferenceV1[]
   format?: "plain" | "markdown"
   suggested_user_message?: string
@@ -7865,11 +7924,17 @@ Args:
 }
 ```
 
-Every resolved path MUST be a regular file beneath the authenticated caller's
-effective workspace, using the same projection as local tools. A running managed
-caller MAY send from its own verified launch root after detach or a same-key
-rebind; the source event retains that launch scope attribution. This exception
-MUST NOT expand another caller's root or destination-only scope validation.
+For a same-Group send, the daemon uses the caller's effective workspace root
+as the message path, even if a file in `paths` is inside a nested project.
+The message follows the scope rules for `send`. A cross-Group file message
+does not carry that path to the destination.
+
+Every file in `paths` MUST resolve to a regular file beneath the authenticated
+caller's effective workspace, using the same projection as local tools. A
+running managed caller MAY send from its own verified launch root after
+detach or a same-key rebind. The source event retains that launch scope
+attribution. This exception MUST NOT expand another caller's root or
+destination-only scope validation.
 All paths are validated and read before any message is appended. The resulting
 event uses the selected `message_mode` recipient, permission, and delivery rules.
 If `client_id` already identifies an accepted message, the daemon MUST return
@@ -7932,7 +7997,8 @@ An absent ID fails the entire request with `invalid_recipient`, even if
 another member has that display name. The same rule applies to an ID written
 as `@<id>`, a local `send` with `reply_to` and both operations' upload
 preflight. Selectors and unrelated explicit recipients keep their usual
-meaning. An accepted retry returns the recorded event as before.
+meaning. A retry of an accepted local reply to the same parent returns the
+recorded event as before.
 
 Args:
 ```ts
@@ -7961,6 +8027,19 @@ exactly resolves as a short ID with the same rules as an exact read in
 the full ID before any idempotency check, routing decision or ledger write, so
 `reply_to`, `dst_reply_to` and a retry's comparison always use full IDs. Other
 callers must pass the full ID.
+
+For an ordinary `reply` and its upload preflight, if the same sender in this
+Group already used `client_id` for a non-Connect chat message, its recorded
+`reply_to` MUST match the requested parent. A different or absent recorded
+parent MUST fail with `idempotency_conflict` before any write, even when the
+new parent is a Connect message. On a mismatch with a message that stayed
+in this Group, the daemon first checks that the requested parent exists
+and returns `event_not_found` if it does not. A recorded local cross-group
+reply keeps its earlier conflict check, including after partial delivery.
+This check does not compare the body. Editing a reply to the same parent
+under the same key does not send the edit. Use a new key for a new reply.
+It does not change the rules for a stored Connect message or for a `send`
+request that supplies `reply_to`.
 
 `reply`, `send_files`, `send_cross_group` and `connect_send` reject a non-null
 `question` before any write. The user answers a question with
@@ -7992,15 +8071,15 @@ Both ledger copies MUST reference their own Group's parent event:
 `reply_to` in the caller's Group and `dst_reply_to` for the destination parent on
 the source audit record. Retries reuse these persisted identities. Mixed local
 and cross-group audiences, or another destination Group, are rejected before
-writing either ledger. A retry of an accepted local cross-group reply with the
-same `client_id` but a different `reply_to` MUST fail with `idempotency_conflict`
-without writing either ledger, including after partial delivery. Attachments
-follow the `send_cross_group` rules; invalid attachments MUST be rejected
-before recording the reply or settling its reply obligation. A reply routes back only when the
+writing either ledger. The parent check above applies before completing a
+missing destination copy. Attachments follow the `send_cross_group` rules.
+Invalid attachments MUST be rejected before recording the reply or settling
+its reply obligation. A reply routes back only when the
 origin Group's ledger holds the source event named by the parent's
 `src_event_id` with `dst_group_id` equal to the replying Group; provenance
 fields a caller wrote onto a local message grant no route
-(`invalid_recipient`).
+(`invalid_recipient`). When either ledger cannot be read for this check, the
+reply fails with `io_error` before any write instead.
 The returned `event` MUST be the caller's local event;
 `dst_event` identifies the delivered copy. Dispatch ownership MUST cover both
 Groups. For a routed reply, the daemon releases the source Group permit,
@@ -8064,6 +8143,13 @@ Result:
 {
   task_id: string
   task_ref: ReferenceV1          // kind="task_ref"
+  context_result?: {
+    task: Record<string, unknown>
+    version: string
+    changes: Array<Record<string, unknown>>
+    dry_run: false
+    review_due: number | null
+  } | null
   event?: CCCSEventV1            // present when message_sent=true
   event_id?: string
   message_mode?: "send"          // present on a new send, omitted on replay
@@ -8072,6 +8158,8 @@ Result:
   task_created: boolean
   message_sent: boolean
   partial_failure: boolean
+  message_error?: { code: string; message: string; details: Record<string, unknown> }
+  recovered_from_partial_failure?: boolean
   replayed?: boolean
 }
 ```
@@ -8083,7 +8171,18 @@ Notes:
 - `priority`, `message_priority`, and `reply_required` are rejected; callers use
   `task_priority` only for the task-domain field.
 - If task creation fails, no message is sent.
-- If the linked `send` fails after task creation, the response MUST report `partial_failure=true`.
+- When `task_created=true`, `context_result.task` is the full task as stored
+  by this write, including its revision and any resolved assignee. The receipt
+  omits the Group snapshot. Callers that searched `context_result.context.tasks`
+  should read `context_result.task` directly and use `task_list` for other tasks.
+- If the linked `send` fails, the result MUST include `partial_failure=true`,
+  `message_sent=false` and `message_error`. A newly created task remains in
+  `context_result.task` even on this failure.
+- When a retry reuses an existing task and attempts the linked send again,
+  `context_result` is null. Only a successful send on that retry sets
+  `recovered_from_partial_failure=true`. Other send attempts set it to false.
+- Replaying an already accepted message returns `replayed=true` and omits
+  both `context_result` and `recovered_from_partial_failure`.
 - `message_sent=true` confirms ledger acceptance. A newly accepted message
   returns `send_recipient_advisories` and `send_advisory` exactly when and as
   the underlying `send` returns them. These fields are absent on replay.
@@ -8112,6 +8211,8 @@ Notes:
 - Local `user` / `system` principals and registered source actors, including
   peers, may send cross-group messages; unknown source actors are rejected. The
   foreman-only group administration permission does not apply to message delivery.
+- A message `path` selects the deepest matching root attached to the destination
+  Group. The sender's launch workspace in the source Group does not apply.
 - Text or at least one attachment is required. Each attachment `path` MUST
   name a blob in the origin Group. The daemon hashes the stored bytes and
   verifies that their digest matches the blob name's digest prefix, then
@@ -8132,6 +8233,14 @@ Notes:
   `dst_group_id`, or one accepted for a Connect send, MUST fail with
   `idempotency_conflict`; a partial delivery retry
   keeps the accepted message's content, recipients and thread references.
+- If a retry matches a recorded `request_reply` with no destination copy,
+  both upload preflight and the retry check for cancellation after checking
+  the stored recipient IDs.
+  The source record determines the mode (`dst_message_mode`, falling back to
+  `message_mode`). Finding its cancellation returns `reply_request_closed`
+  (`details.state` = `cancelled`). A read error or malformed record encountered
+  during this cancellation check returns `idempotency_unavailable`. Neither
+  outcome allows the missing copy to be sent.
 - A `reply_to` naming the caller Group's own source record for the same
   `dst_group_id` continues the destination's thread. The destination copy's
   `reply_to` is the copy the transport delivered there, found in the
@@ -8142,7 +8251,8 @@ Notes:
   cross-group reply, routed or direct, quotes the parent's text, or the title of
   its first titled attachment when it has no text. Without that
   delivered copy the request fails with `reply_target_unavailable` before any
-  write. Such a reply takes `send` or `mail` (`invalid_message_mode`
+  write; when the destination ledger cannot be read for this check, it fails
+  with `io_error` instead. Such a reply takes `send` or `mail` (`invalid_message_mode`
   otherwise). For local cross-group replies, routed or direct, a recipient the
   parent named as author or audience who has been removed and added again since
   is another registration: `invalid_recipient`, also on upload preflight and when
@@ -8182,6 +8292,13 @@ Result:
 
 Only the source sender or `user` may cancel. The operation is idempotent for an
 already-cancelled source event.
+
+The result also carries `propagation` for the copy of a local cross-group
+request: `sent` with the destination's cancellation event, `not_applicable` when
+the destination holds no copy, or `failed` with `error`. A destination ledger
+that cannot be read is not a missing copy: propagation is `failed` with
+`idempotency_unavailable`, the local cancellation stands, and cancelling the
+same request again retries the propagation.
 
 #### `reply_request_answer`
 
@@ -9188,6 +9305,12 @@ Notes:
   dispatch, including when forwarding to a remote Hub.
 - For MCP task lists, a null or blank `task_id` counts as omitted and list filters
   remain in effect; a non-string, non-null value fails with `invalid_args`.
+- A nonblank `query` matches a case-insensitive substring of the task ID, title,
+  outcome, notes, assignee, priority, handoff target or the text of any one
+  checklist item, including completed items. Trim the query and lowercase both
+  strings for comparison. Item IDs and statuses are excluded. A match cannot
+  span separate items. Each task is listed at most once regardless of how many
+  fields or items match.
 - Filters are applied before pagination. Planned tasks sort newest-created first;
   other columns sort most-recently-updated first, with numeric task id as a stable
   tie-breaker.

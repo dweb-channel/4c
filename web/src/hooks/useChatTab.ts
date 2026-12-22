@@ -122,6 +122,14 @@ interface UseChatTabOptions {
   scrollRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
 
+type TaskMembers = { taskId: string; memberIds: ReadonlySet<string> };
+const NO_TASK_MEMBERS: ReadonlySet<string> = new Set();
+
+/** The members of the task view on screen, or none when that view shows another task. */
+function taskMembersFor(current: TaskMembers, taskId: string): ReadonlySet<string> {
+  return current.taskId === taskId ? current.memberIds : NO_TASK_MEMBERS;
+}
+
 // A waking tab can reload as it becomes visible. A row in its background
 // list is not a landing yet. Let the page keep its message link through that
 // transition, without delaying jumps on a page already in the foreground.
@@ -661,6 +669,7 @@ export function useChatTab({
     taskViewError,
     taskViewTruncated,
     taskViewContextIncomplete,
+    taskViewMemberIds,
     retryTaskView,
   } = useChatMessageView({
     selectedGroupId,
@@ -682,9 +691,14 @@ export function useChatTab({
     actors,
     needsActors,
   });
-  // The list on screen, for judging a send against what the view shows when it completes.
-  const displayedMessagesRef = useRef(chatMessages);
-  displayedMessagesRef.current = chatMessages;
+  // The task view's members as of the last render, kept with their task: a send is judged against
+  // the view shown when it completes, so one that completes after the reader moved to another
+  // task is judged against that task, never the old one.
+  const taskMembersRef = useRef<TaskMembers>({ taskId: "", memberIds: taskViewMemberIds });
+  taskMembersRef.current = {
+    taskId: webReadOnly ? "" : (taskView?.taskId ?? ""),
+    memberIds: taskViewMemberIds,
+  };
   useEffect(() => {
     const hidden = hiddenSendNotice.current;
     if (!hidden) return;
@@ -1499,7 +1513,7 @@ export function useChatTab({
       ? !!optimisticEvent &&
         sentMessageShowsInTaskView(
           optimisticEvent,
-          displayedMessagesRef.current,
+          taskMembersFor(taskMembersRef.current, taskViewAtSend.taskId),
           taskViewAtSend.taskId,
         )
       : matchesChatFilters(
@@ -1612,7 +1626,7 @@ export function useChatTab({
         (taskViewNow
           ? !sentMessageShowsInTaskView(
               sourceEvent,
-              displayedMessagesRef.current,
+              taskMembersFor(taskMembersRef.current, taskViewNow.taskId),
               taskViewNow.taskId,
             )
           : !matchesChatFilters(sourceEvent, currentFilter, currentSession.chatSenderFilter))

@@ -1476,6 +1476,7 @@
       "notBack": "Not running: {{names}}",
       "unconfirmed": "Could not be confirmed: {{names}}",
       "terminalsRetained": "Terminals kept running in: {{names}}",
+      "terminalsRetainedHint": "Terminals left open since the update still use the program they started with. To use the current CCCC build, finish or save your work, choose {{close}}, confirm, then select the terminal icon in the member bar and choose {{open}}.",
       "terminalsNotBack": "Terminals not running in: {{names}}",
       "terminalsUnconfirmed": "Terminals that could not be confirmed in: {{names}}",
       "separator": ", "
@@ -1966,6 +1967,7 @@
     "checkPage": "Check page",
     "configureConnection": "Configure connection",
     "checkedAt": "Page checked {{time}}",
+    "waitingWithCheck": "Waiting to connect · {{result}} (last checked {{time}})",
     "immediateHint": "Connection actions take effect immediately. Save other agent changes using the button below.",
     "adminManaged": "An administrator manages this agent’s ChatGPT connection."
   },

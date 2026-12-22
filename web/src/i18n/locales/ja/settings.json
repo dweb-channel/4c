@@ -1476,6 +1476,7 @@
       "notBack": "動いていない：{{names}}",
       "unconfirmed": "確認できない：{{names}}",
       "terminalsRetained": "ターミナルを維持した Group：{{names}}",
+      "terminalsRetainedHint": "更新前から開いたままのターミナルは、起動時のプログラムを使い続けます。稼働中の CCCC に切り替えるには、作業を終えるか保存し、「{{close}}」を選んで確定してから、メンバー欄のターミナルアイコンから「{{open}}」を選んでください。",
       "terminalsNotBack": "ターミナルが動いていない Group：{{names}}",
       "terminalsUnconfirmed": "ターミナルを確認できない Group：{{names}}",
       "separator": "、"
@@ -1966,6 +1967,7 @@
     "checkPage": "再確認",
     "configureConnection": "接続を設定",
     "checkedAt": "ページ確認日時：{{time}}",
+    "waitingWithCheck": "自動接続を待機中 · {{result}}（前回の確認 {{time}}）",
     "immediateHint": "接続操作はすぐに反映されます。その他のエージェント変更は下のボタンで保存してください。",
     "adminManaged": "このエージェントの ChatGPT 接続はインスタンス管理者が管理します。"
   },
