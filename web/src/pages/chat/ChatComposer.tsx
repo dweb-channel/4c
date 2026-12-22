@@ -1215,71 +1215,31 @@ export function ChatComposer({
 
         {/* Integrated composer */}
         <div className="flex flex-col">
+          {!fixedReply && (
+            <ComposerRecipientsRow
+              isDark={isDark}
+              isSmallScreen={isSmallScreen}
+              selectedGroupId={selectedGroupId}
+              busy={busy}
+              actors={actors}
+              sharedPeople={sharedPeople}
+              sharedAgents={sharedAgents}
+              sharedNames={sharedChat ? memberNames : undefined}
+              allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
+              selectedGroupActorsHydrating={selectedGroupActorsHydrating}
+              toTokens={toTokens}
+              unavailableRecipients={visibleUnavailableRecipients}
+              onToggleRecipient={(id) => {
+                onToggleRecipient(id);
+                if (sharedChat) composerRef.current?.focus();
+              }}
+              onClearRecipients={() => {
+                onClearRecipients();
+                if (sharedChat) composerRef.current?.focus();
+              }}
+            />
+          )}
           <div className="relative flex min-w-0 flex-1 flex-col" data-composer-inner>
-            {!fixedReply &&
-              sharedChat &&
-              !!(toTokens.length || visibleUnavailableRecipients.length) && (
-                <div
-                  data-composer-recipient-row
-                  className="flex flex-wrap items-center gap-1 px-3 pb-1"
-                >
-                  {[...toTokens, ...visibleUnavailableRecipients].map((id) => {
-                    const missing = visibleUnavailableRecipients.includes(id);
-                    const name =
-                      id === "@all"
-                        ? t("sharedChat.everyone", {
-                            count:
-                              actors.filter((a) => a.enabled !== false && !a.internal_kind).length +
-                              (sharedAgents?.length ?? 0),
-                          })
-                        : memberNames.get(id) || id;
-                    const label = missing
-                      ? t("unavailableRecipient", { name: id })
-                      : name.startsWith("@")
-                        ? name
-                        : `@${name}`;
-                    return (
-                      <button
-                        type="button"
-                        key={id}
-                        aria-pressed="true"
-                        disabled={busy === "send"}
-                        onClick={() => {
-                          onToggleRecipient(id);
-                          composerRef.current?.focus();
-                        }}
-                        aria-label={t("sharedChat.remove", { name: label })}
-                        className={classNames(
-                          "inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-[var(--glass-tab-bg-hover)]",
-                          missing
-                            ? "text-[var(--destructive)]"
-                            : "bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)]",
-                        )}
-                      >
-                        <span className="truncate">{label}</span>
-                        <CloseIcon size={12} aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            {!fixedReply && !sharedChat && (
-              <ComposerRecipientsRow
-                isDark={isDark}
-                isSmallScreen={isSmallScreen}
-                selectedGroupId={selectedGroupId}
-                busy={busy}
-                actors={actors}
-                sharedPeople={sharedPeople}
-                sharedAgents={sharedAgents}
-                allowChet={isWebAdmin === true && (!destGroupId || destGroupId === selectedGroupId)}
-                selectedGroupActorsHydrating={selectedGroupActorsHydrating}
-                toTokens={toTokens}
-                unavailableRecipients={visibleUnavailableRecipients}
-                onToggleRecipient={onToggleRecipient}
-                onClearRecipients={onClearRecipients}
-              />
-            )}
             {retiredRecipients.length > 0 ? (
               <p
                 data-composer-retired-recipients
@@ -1314,7 +1274,7 @@ export function ChatComposer({
 
             {/* Row 2 — Textarea */}
             <div className="relative min-w-0 flex-1" data-composer-input>
-              {compact && compactRecipients ? (
+              {compact && !sharedChat && compactRecipients ? (
                 <button
                   type="button"
                   className="compact-composer-recipients"

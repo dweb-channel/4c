@@ -6,7 +6,7 @@
   grid-template-columns: 44px 44px minmax(0, 1fr) 44px;
   align-items: center;
 }
-[data-composer-compact="true"] [data-composer-recipient-row],
+[data-composer-compact="true"] [data-composer-recipient-row]:not([data-shared-chat]),
 [data-composer-compact="true"] [data-voice-mobile-status-slot]:empty,
 [data-composer-compact="true"] [data-composer-send-control],
 [data-composer-compact="true"] [data-composer-voice] .voice-mobile-only,

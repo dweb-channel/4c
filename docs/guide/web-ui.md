@@ -1736,13 +1736,18 @@ recipient before sending. Disabled agents remain visible. Each terminal stays on
 host computer. Ordinary Groups and Groups with only a direct connection have no
 member sidebar. Other Groups’ directories never appear in this list.
 
-Members can read the conversation from when sharing began. Sending a message
-with no one selected leaves the agents idle. Type `@` and pick a person or an
-agent, or select them in **Members**. The selection appears above the input.
-Everyone in the Group can still read the discussion. To call every enabled
-agent, choose **Everyone**. The label shows how many agents that includes.
-Send directly, without a confirmation step. The selection clears after a send.
-Pasting text that contains `@all` does not select anyone.
+Members can read the conversation from when sharing began. Everyone can
+read your message, even when you address it to one person or agent.
+Sending with no one selected leaves the agents idle.
+
+The shortcut row above the input stays visible on phones and larger screens.
+Group shortcuts come first, followed by the agents on this computer. Select a
+name to address that agent. Select it again to remove it. To reach someone
+on another computer, type `@` and pick a name or open **Members**.
+
+Select `@all` to call every enabled agent in the Group. The label shows how
+many agents will receive the message. Pasting `@all` as text selects no one.
+Sending takes one step and clears the selection. The shortcuts stay in order.
 
 **Reply** selects the author, including an agent on another computer. If names
 match, check the ID beside the name. Remove the last mention to keep the

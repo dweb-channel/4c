@@ -418,7 +418,40 @@ it("uses consistent shared-group names in recipient chips and reply headers with
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const previousAdmin = useUIStore.getState().isWebAdmin;
+  useUIStore.setState({ isWebAdmin: true });
   try {
+    const row = "[data-composer-recipient-row][data-shared-chat]";
+    const selected = () =>
+      [...host.querySelectorAll(row + ' button[aria-pressed="true"]')].map((b) => b.textContent);
+    await act(async () =>
+      root.render(
+        <Harness
+          key="empty"
+          sharedChat
+          actors={[
+            { id: "dev", title: "开发", runtime: "codex" },
+            { id: "off", enabled: false, runtime: "custom" },
+            { id: "qa", title: "测试", runtime: "custom" },
+          ]}
+        />,
+      ),
+    );
+    expect(host.querySelector('[data-composer-compact="true"] ' + row)).not.toBeNull();
+    const buttons = () => [
+      ...host.querySelectorAll<HTMLButtonElement>(row + " button[aria-pressed]"),
+    ];
+    const order = ["@all", "@foreman", "@peers", "@chet", "@开发", "@测试"];
+    expect(buttons().map((button) => button.textContent)).toEqual(order);
+    const local = buttons().find((button) => button.textContent === "@开发")!;
+    expect(selected()).toEqual([]);
+    await act(async () => local.click());
+    expect(selected()).toEqual(["@开发"]);
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+    await act(async () => local.click());
+    expect(selected()).toEqual([]);
+    expect(buttons().map((button) => button.textContent)).toEqual(order);
+
     // 无同名时点名「代码审阅」显示简洁的 @代码审阅，不再混出内部 ID。
     await act(async () =>
       root.render(
@@ -433,8 +466,7 @@ it("uses consistent shared-group names in recipient chips and reply headers with
         />,
       ),
     );
-    const chip = host.querySelector("[data-composer-recipient-row] button");
-    expect(chip?.textContent).toBe("@代码审阅");
+    expect(selected()).toEqual(["@代码审阅"]);
 
     // 回复 user:carol 时回复头显示 carol 而非 user:carol；回复已移出旧成员仍保留旧署名。
     await act(async () =>
@@ -483,12 +515,10 @@ it("uses consistent shared-group names in recipient chips and reply headers with
     await act(async () =>
       root.render(<Harness key="dup-agents" sharedChat initialTokens={["carol-r1", "alice-r1"]} />),
     );
-    const chips = [...host.querySelectorAll("[data-composer-recipient-row] button")].map(
-      (b) => b.textContent,
-    );
-    expect(chips).toEqual(["@代码审阅 · carol-r1", "@代码审阅 · alice-r1"]);
+    expect(selected()).toEqual(["@代码审阅 · carol-r1", "@代码审阅 · alice-r1"]);
   } finally {
     await act(async () => root.unmount());
+    useUIStore.setState({ isWebAdmin: previousAdmin });
     useGroupStore.setState(originalGroup, true);
     host.remove();
   }
