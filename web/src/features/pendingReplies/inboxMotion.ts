@@ -7,7 +7,8 @@ import "./inboxMotion.css";
  * 新位置，所以动画随时可以被新的变化接过去，不会跳。系统要求减少动态效果时直接到位。
  */
 
-const DURATION = 280;
+// 与 inboxMotion.css 中的 --motion-duration-slow（300ms）保持一致。
+const DURATION = 300;
 const PEEK = 10; // 每层露出的高度
 const DEPTH = 2; // 最多露出几层
 const SHRINK = 0.04; // 每层缩小的比例

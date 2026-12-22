@@ -1,8 +1,8 @@
 /* 「待你答复」的卡片叠放与补位（inboxMotion.ts）。全部用 transition：中途改变目标时从当前位置
    接着走，所以展开、收起可以随时反向。位置由脚本算好写在行内，这里只管节奏和叠放时的外观。 */
 .inbox-stack {
-  --inbox-motion: 280ms;
-  --inbox-ease: cubic-bezier(0.2, 0, 0, 1);
+  --inbox-motion: var(--motion-duration-slow);
+  --inbox-ease: var(--motion-ease-decelerate);
   position: relative;
 }
 
@@ -20,13 +20,13 @@
   transition:
     transform var(--inbox-motion) var(--inbox-ease),
     clip-path var(--inbox-motion) var(--inbox-ease),
-    opacity 200ms var(--inbox-ease);
+    opacity var(--motion-duration-base) var(--inbox-ease);
 }
 
 /* 压在下面的卡片只露出气泡的底边：头部、操作行和气泡里的内容先淡出。 */
 .inbox-stack > li :is(.lcd-row-head, .preview-message-footer, .lcd-row-content > *) {
   transition:
-    opacity 160ms var(--inbox-ease),
+    opacity var(--motion-duration-fast) var(--inbox-ease),
     transform var(--inbox-motion) var(--inbox-ease);
 }
 
@@ -57,14 +57,15 @@
   margin: 0;
   pointer-events: none;
   transition:
-    opacity 140ms var(--inbox-ease, ease-out),
-    transform 280ms var(--inbox-ease, ease-out);
+    opacity var(--motion-duration-fast) var(--inbox-ease),
+    transform var(--motion-duration-slow) var(--inbox-ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .inbox-stack,
   .inbox-stack > li,
-  .inbox-stack > li :is(.lcd-row-head, .preview-message-footer, .lcd-row-content > *) {
+  .inbox-stack > li :is(.lcd-row-head, .preview-message-footer, .lcd-row-content > *),
+  .inbox-ghost {
     transition: none !important;
   }
 }
