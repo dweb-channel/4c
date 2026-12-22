@@ -1,6 +1,7 @@
 {
   "sharedChat": {
     "placeholder": "Message the group, type @ to mention someone",
+    "placeholderDefault": "Defaults to {{name}}, type @ to switch",
     "all": "Everyone",
     "count_one": "{{count}} agent",
     "count_other": "{{count}} agents",

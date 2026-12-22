@@ -313,7 +313,8 @@ fn message_request(request: &DaemonRequest, client_id: &str) -> DaemonRequest {
     }
     DaemonRequest {
         v: request.v,
-        op: "send".into(),
+        // Keep tracked sends distinct from new unaddressed local chat.
+        op: request.op.clone(),
         args,
     }
 }

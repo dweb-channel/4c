@@ -186,6 +186,7 @@ export interface ChatComposerProps {
   sharedPeople?: SharedGroupPerson[];
   sharedChat?: boolean;
   sharedAgents?: SharedGroupAgent[];
+  sharedDefaultRecipient?: string;
   toTokens: string[];
   unavailableRecipients?: string[];
   onToggleRecipient: (token: string) => void;
@@ -256,6 +257,7 @@ export function ChatComposer({
   sharedPeople,
   sharedChat = false,
   sharedAgents,
+  sharedDefaultRecipient,
   toTokens,
   unavailableRecipients = [],
   onToggleRecipient,
@@ -966,11 +968,24 @@ export function ChatComposer({
     composerText.length === 0 &&
     !showSuggestedUserMessage,
   );
+  const sharedPlainTarget =
+    plainChat &&
+    unavailableRecipients.length === 0 &&
+    (!destGroupId || destGroupId === selectedGroupId) &&
+    liveGroupMentionTokens.length === 0 &&
+    liveAgentMentionTokens.length === 0;
+  const sharedDefaultRecipientId = String(sharedDefaultRecipient || "").trim();
+  const sharedDefaultRecipientName =
+    sharedPlainTarget && sharedDefaultRecipientId
+      ? memberNames.get(sharedDefaultRecipientId) || sharedDefaultRecipientId
+      : "";
   const composerPlaceholder =
     showSuggestedUserMessage || showTypingPlaceholder
       ? ""
       : sharedChat
-        ? t(plainChat ? "sharedChat.placeholder" : "messagePlaceholder")
+        ? sharedDefaultRecipientName
+          ? t("sharedChat.placeholderDefault", { name: sharedDefaultRecipientName })
+          : t(sharedPlainTarget ? "sharedChat.placeholder" : "messagePlaceholder")
         : compactViewport
           ? t("messagePlaceholder")
           : t("messagePlaceholderDesktop");

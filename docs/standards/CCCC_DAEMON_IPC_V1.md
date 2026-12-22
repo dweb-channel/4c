@@ -7552,11 +7552,16 @@ replies or removals.
 Append a `chat.message` event. `message_mode` is required and is the only
 chat-delivery selector.
 
-In a shared Group, a local sender's ordinary `send` with no recipients
-addresses the current people. The server sets `data.group_chat` and returns
-the stored event with its shared sequence. Only explicit agent recipients
-and selectors deliver work to agents. Shared Mail and reply requests need
-explicit recipients. Other Groups keep their configured default.
+In a shared Group, a new local human `send` with no recipients addresses
+the sender's own local lead by exact agent ID. The `group_show` response
+exposes that ID as `group.shared_group.local_foreman_id` or null. This is
+a local routing hint and grants no permissions. The server resolves it at
+send time, including for attachments. Explicit `@foreman` still selects the
+owner's Foreman. If the local lead is unavailable, an unaddressed message
+goes to the current people with `data.group_chat` set. Unaddressed agent
+messages and sends that keep only a reply quote also use that human audience.
+Shared Mail and reply requests need explicit recipients. Other Groups keep
+their configured default.
 
 Args (core):
 ```ts

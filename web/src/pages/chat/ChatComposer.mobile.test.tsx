@@ -39,6 +39,7 @@ function Harness({
   sharedChat = false,
   sharedPeople = [],
   sharedAgents = [],
+  sharedDefaultRecipient,
 }: {
   actors?: Actor[];
   mode?: "send" | "request_reply" | "mail";
@@ -49,6 +50,7 @@ function Harness({
   sharedChat?: boolean;
   sharedPeople?: { handle: string; name: string; removed: boolean; owner?: boolean }[];
   sharedAgents?: { id: string; handle: string; title: string; enabled: boolean }[];
+  sharedDefaultRecipient?: string;
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,6 +65,7 @@ function Harness({
       sharedChat={sharedChat}
       sharedPeople={sharedPeople}
       sharedAgents={sharedAgents}
+      sharedDefaultRecipient={sharedDefaultRecipient}
       destGroupId="g"
       setDestGroupId={noop}
       composerGroupSettled
@@ -422,21 +425,22 @@ it("uses consistent shared-group names in recipient chips and reply headers with
   useUIStore.setState({ isWebAdmin: true });
   try {
     const row = "[data-composer-recipient-row][data-shared-chat]";
+    const placeholder = () => host.querySelector("textarea")?.getAttribute("placeholder");
     const selected = () =>
       [...host.querySelectorAll(row + ' button[aria-pressed="true"]')].map((b) => b.textContent);
+    const localActors: Actor[] = [
+      { id: "dev", title: "开发", runtime: "codex" },
+      { id: "off", enabled: false, runtime: "custom" },
+      { id: "qa", title: "测试", runtime: "custom" },
+    ];
+    await act(async () => root.render(<Harness key="empty" sharedChat actors={localActors} />));
+    expect(placeholder()).toBe("sharedChat.placeholder");
     await act(async () =>
       root.render(
-        <Harness
-          key="empty"
-          sharedChat
-          actors={[
-            { id: "dev", title: "开发", runtime: "codex" },
-            { id: "off", enabled: false, runtime: "custom" },
-            { id: "qa", title: "测试", runtime: "custom" },
-          ]}
-        />,
+        <Harness key="empty" sharedChat actors={localActors} sharedDefaultRecipient="dev" />,
       ),
     );
+    expect(placeholder()).toBe("sharedChat.placeholderDefault");
     expect(host.querySelector('[data-composer-compact="true"] ' + row)).not.toBeNull();
     const buttons = () => [
       ...host.querySelectorAll<HTMLButtonElement>(row + " button[aria-pressed]"),
@@ -447,9 +451,11 @@ it("uses consistent shared-group names in recipient chips and reply headers with
     expect(selected()).toEqual([]);
     await act(async () => local.click());
     expect(selected()).toEqual(["@开发"]);
+    expect(placeholder()).toBe("messagePlaceholder");
     expect(document.activeElement).toBe(host.querySelector("textarea"));
     await act(async () => local.click());
     expect(selected()).toEqual([]);
+    expect(placeholder()).toBe("sharedChat.placeholderDefault");
     expect(buttons().map((button) => button.textContent)).toEqual(order);
 
     // 无同名时点名「代码审阅」显示简洁的 @代码审阅，不再混出内部 ID。
@@ -474,10 +480,12 @@ it("uses consistent shared-group names in recipient chips and reply headers with
         <Harness
           key="reply-carol"
           sharedChat
+          sharedDefaultRecipient="dev"
           replyTarget={{ eventId: "e-carol", by: "user:carol", text: "好的" }}
         />,
       ),
     );
+    expect(placeholder()).toBe("messagePlaceholder");
     expect(host.textContent).toContain("carol");
     expect(host.textContent).not.toContain("user:carol");
 

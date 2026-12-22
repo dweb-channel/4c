@@ -410,6 +410,7 @@ export function useChatTab({
   const sendGroupId = getEffectiveComposerDestGroupId(destGroupId, activeGroupId, selectedGroupId);
   const shared = groupDoc?.group_id === selectedGroupId ? groupDoc.shared_group : undefined;
   const sharedChat = !!shared && !shared.read_only && sendGroupId === selectedGroupId;
+  const sharedDefaultRecipient = sharedChat ? shared.local_foreman_id || undefined : undefined;
   const canReadDelivery = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
   useGroupDeliveryTracker(
     selectedGroupId,
@@ -1403,13 +1404,20 @@ export function useChatTab({
           localToTokensSnapshot,
           !!replyTargetSnapshot?.toChet,
         );
+    // The daemon resolves the default at send time. Preview its exact local ID
+    // without turning it into a selection or carrying it into a quoted reply.
+    const displayRecipients =
+      ordinaryChat && !replyTargetSnapshot && sharedDefaultRecipient
+        ? [sharedDefaultRecipient]
+        : localToTokensSnapshot;
+    const peopleOnlyChat = ordinaryChat && !displayRecipients.length;
     const assistantTargets =
       sendsLocal &&
       !sendsCrossGroup &&
-      !ordinaryChat &&
+      !peopleOnlyChat &&
       !replyTargetSnapshot?.connectInstanceId &&
       messageModeSnapshot !== "mail"
-        ? resolveAssistantTargets(localToTokensSnapshot)
+        ? resolveAssistantTargets(displayRecipients)
         : [];
 
     const retryKey = retrySendKey({
@@ -1498,8 +1506,8 @@ export function useChatTab({
             localId,
             groupId: selectedGroupId,
             text: txt,
-            to: localToTokensSnapshot,
-            groupChat: ordinaryChat,
+            to: displayRecipients,
+            groupChat: peopleOnlyChat,
             messageMode: messageModeSnapshot,
             replyTarget: replyTargetSnapshot,
             refs: composedRefs,
@@ -1686,6 +1694,7 @@ export function useChatTab({
     removeStreamingEventsByPrefix,
     resolveAssistantTargets,
     sharedChat,
+    sharedDefaultRecipient,
     shared?.wire_group,
     upsertStreamingEvent,
     t,
@@ -1798,6 +1807,7 @@ export function useChatTab({
     sharedPeople,
     sharedAgents,
     sharedChat,
+    sharedDefaultRecipient,
     toTokens,
     unavailableRecipients,
     toggleRecipient,

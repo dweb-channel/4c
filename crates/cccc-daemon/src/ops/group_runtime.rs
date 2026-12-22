@@ -34,6 +34,35 @@ fn status_snapshot(home: &cccc_core::HomeLayout, group: &GroupDoc) -> Value {
     })
 }
 
+/// A local default address, independent of the shared Group's owner role.
+/// Never promote the next actor when the first visible one is unavailable.
+pub(super) fn local_foreman_id<'a>(
+    home: &cccc_core::HomeLayout,
+    group: &'a GroupDoc,
+) -> Option<&'a str> {
+    let shared = group
+        .extra
+        .get(cccc_core::shared_group::store::SHARED_GROUP_KEY)?
+        .as_object()?;
+    let actor = actors::visible(group).next()?;
+    if !actor.enabled
+        || shared.get("read_only") == Some(&Value::Bool(true))
+        || shared.get("leaving") == Some(&Value::Bool(true))
+        || shared
+            .get("over_limit")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.iter().any(|id| id == &actor.id))
+        || !actor_runtime_status::resolve(home, group, actor).available
+        || !matches!(
+            super::actor_runtime::retirement(home, &group.group_id, actor),
+            Ok(None)
+        )
+    {
+        return None;
+    }
+    Some(&actor.id)
+}
+
 pub fn group(home: &cccc_core::HomeLayout, group: GroupDoc) -> Value {
     crate::session_owner::read_scope(|| group_snapshot(home, group))
 }
@@ -44,6 +73,15 @@ fn group_snapshot(home: &cccc_core::HomeLayout, group: GroupDoc) -> Value {
     let available = runtime_status["available"].as_bool() != Some(false);
     let mut value = serde_json::to_value(&group).unwrap_or_else(|_| json!({}));
     if let Some(object) = value.as_object_mut() {
+        if let Some(shared) = object
+            .get_mut(cccc_core::shared_group::store::SHARED_GROUP_KEY)
+            .and_then(Value::as_object_mut)
+        {
+            shared.insert(
+                "local_foreman_id".into(),
+                json!(local_foreman_id(home, &group)),
+            );
+        }
         // Provider state belongs to its dedicated configuration or diagnostic view.
         object.remove("im");
         object.remove("im_bridge");

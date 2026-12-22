@@ -399,6 +399,7 @@ export function ChatTab({
     sharedPeople,
     sharedAgents,
     sharedChat,
+    sharedDefaultRecipient,
     toTokens,
     unavailableRecipients,
     toggleRecipient,
@@ -2246,6 +2247,7 @@ export function ChatTab({
                         sharedPeople={sharedPeople}
                         sharedAgents={sharedAgents}
                         sharedChat={sharedChat}
+                        sharedDefaultRecipient={sharedDefaultRecipient}
                         toTokens={toTokens}
                         unavailableRecipients={unavailableRecipients}
                         onToggleRecipient={toggleRecipient}

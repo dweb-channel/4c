@@ -124,6 +124,7 @@ fn send_files(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     message_validation::normalize_destination(&mut preflight)?;
+    apply_local_default(home, &group, &by, &mut preflight);
     super::messaging_recipients::normalize_chat_preflight(&group, &by, &mut preflight, false)?;
 
     let files = files::read(&group, &authority_by, paths, u64::MAX)?;
@@ -519,6 +520,41 @@ fn send_cross_group_with_reply(
     }))
 }
 
+// Only new local sends opt in. An empty audience on a quoted message may
+// reflect a deliberately removed mention, and must remain a quiet group chat.
+fn apply_local_default(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    by: &str,
+    data: &mut Map<String, Value>,
+) {
+    if by == "user"
+        && data
+            .get("message_mode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            == Some("send")
+        && data
+            .get("to")
+            .is_none_or(|to| to.is_null() || to.as_array().is_some_and(Vec::is_empty))
+        && ![
+            "reply_to",
+            "quote_text",
+            "src_group_id",
+            "src_event_id",
+            "dst_group_id",
+            "dst_to",
+            "transport",
+            "question",
+        ]
+        .iter()
+        .any(|key| data.get(*key).is_some_and(|v| !v.is_null() && v != ""))
+        && let Some(id) = super::group_runtime::local_foreman_id(home, group)
+    {
+        data.insert("to".into(), json!([id]));
+    }
+}
+
 pub(super) fn send(home: &HomeLayout, request: &DaemonRequest, kind: &str) -> OpResult {
     send_with_audience_policy(home, request, kind, MessageOrigin::Group, None, false)
 }
@@ -727,6 +763,12 @@ fn send_with_audience_policy(
             MessageOrigin::LocalRelay => None,
         };
         message_validation::normalize(home, &group, local_caller, &mut data)?;
+        if origin == MessageOrigin::Group
+            && !service_reply
+            && matches!(request.op.as_str(), "send" | "message_send" | "send_files")
+        {
+            apply_local_default(home, &group, &by, &mut data);
+        }
         super::messaging_recipients::normalize_chat_data_for_service_reply(
             &group,
             &by,
@@ -905,6 +947,7 @@ fn preflight_upload_send(home: &HomeLayout, request: &DaemonRequest) -> OpResult
     }
     let mut data = upload_preflight_data(request);
     message_validation::normalize(home, &group, Some(&authority_by), &mut data)?;
+    apply_local_default(home, &group, &by, &mut data);
     super::messaging_recipients::normalize_chat_preflight(&group, &by, &mut data, false)?;
     validate_upload_content(request, &data)?;
     object(json!({"ready":true}))

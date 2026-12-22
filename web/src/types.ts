@@ -88,6 +88,8 @@ export type GroupDoc = {
     owner?: boolean;
     handle: string;
     wire_group?: string;
+    /** Local destination for a new, unaddressed human message. Does not grant a role. */
+    local_foreman_id?: string | null;
     read_only: boolean;
     people: SharedGroupPerson[];
     agents?: SharedGroupAgent[];

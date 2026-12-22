@@ -81,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_chat_is_quiet_until_a_recipient_is_chosen() {
+    fn shared_chat_without_a_local_default_stays_quiet() {
         let mut group = group();
         group.actors = (0..100).map(|i| Actor::new(format!("agent-{i}"))).collect();
         group
@@ -116,6 +116,7 @@ mod tests {
                 .filter(|actor| cccc_core::inbox::is_for_actor(&group, event, &actor.id))
                 .count()
         };
+        // The local send path has already applied a default when eligible.
         let chat = normalize(&group, json!([]), "send").unwrap();
         assert_eq!(chat.data["to"], json!(["user", "user:bob"]));
         assert_eq!(chat.data["group_chat"], true);

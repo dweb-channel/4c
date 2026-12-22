@@ -217,9 +217,14 @@ once everyone has joined.
   wire form. The Web shows your own handle as "you". When an agent addresses
   `user`, the stored `user` is that agent's own person, which is
   `user:<its handle>` on the wire.
-  An ordinary send with no selected recipient is a Group conversation.
-  The host stores `group_chat: true` with a concrete list of active human
-  principals. No agent is a recipient, including Chet in unattended mode.
+  A new local human send without a selected recipient addresses the first
+  non-internal agent on that replica, in the Group's stored order. The host
+  writes its exact ID into `to`. The owner uses the same rule as invited
+  members. A local lead on an invited device remains a peer. If the first
+  agent is missing, disabled, retired, over the limit or unavailable, the
+  host does not substitute a different agent. It stores `group_chat: true`
+  with the active human principals. Unaddressed agent messages and quoted
+  sends without a target keep this human-only audience.
   All members can read replicated messages, including those that address
   specific agents. Selecting a suggestion or a member sets a recipient for
   one send. Pasted text alone cannot direct a task. Mail and requests for
@@ -367,8 +372,9 @@ imports a local system notice, read cursor or runtime delivery as a shared
 event. A member's agent card precedes its messages. A cancellation must
 reference a request on the same author's chain and match its sender or the
 sender's local human. A chat envelope must carry explicit recipients with a
-valid audience. The local ledger expands omitted human audiences to the
-current people before sealing. An explicit `@all` still addresses all agents.
+valid audience. The local send path resolves the human sender's default
+before sealing. An omitted audience from a direct ledger writer still expands
+to the current people. An explicit `@all` still addresses all agents.
 
 Local cross-Group lifecycle delegation remains limited to the operations
 that resolve the caller's role in the source Group. Updating, deleting,

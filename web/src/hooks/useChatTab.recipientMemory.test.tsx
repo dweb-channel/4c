@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import * as api from "../services/api";
 import { readSharedStatus } from "../features/sharedGroups/sharedGroupApi";
 import { useComposerStore, useGroupStore, useUIStore } from "../stores";
+import { useChatOutboxStore } from "../stores/chatOutboxStore";
 import { useChatTab } from "./useChatTab";
 import { ChatMembers } from "../pages/chat/ChatMembers";
 import { ComposerRecipientsRow } from "../pages/chat/ComposerRecipientsRow";
@@ -203,6 +204,34 @@ describe("composer recipient isolation through actual send callbacks", () => {
     });
     await act(async () => chat.sendMessage());
     expect(vi.mocked(api.sendMessage).mock.calls[1].slice(2, 5)).toEqual([[], undefined, "send"]);
+  });
+
+  it("previews the server's local default without selecting it or overriding an explicit target", async () => {
+    const pending: unknown[] = [];
+    vi.mocked(api.sendMessage).mockImplementation(async () => {
+      pending.push(useChatOutboxStore.getState().entriesByGroup["g-a"]?.at(-1)?.event.data);
+      return { ok: true, result: {} };
+    });
+    await act(async () => {
+      root.render(<Harness members={actors.map((a) => ({ ...a, enabled: true }))} />);
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, local_foreman_id: "peer-2" } },
+      });
+      useComposerStore.getState().setToText("");
+    });
+    expect(chat.sharedDefaultRecipient).toBe("peer-2");
+    expect(chat.toTokens).toEqual([]);
+    await act(async () => chat.sendMessage());
+    expect(pending[0]).toMatchObject({ to: ["peer-2"] });
+    expect(pending[0]).not.toHaveProperty("group_chat");
+    expect(vi.mocked(api.sendMessage).mock.calls[0][2]).toEqual([]);
+    await act(async () => {
+      useComposerStore.getState().setComposerText("explicit");
+      chat.toggleRecipient("peer-1");
+    });
+    await act(async () => chat.sendMessage());
+    expect(pending[1]).toMatchObject({ to: ["peer-1"] });
+    expect(chat.toTokens).toEqual([]);
   });
 
   it("restores a failed shared send with its original recipients and draft", async () => {

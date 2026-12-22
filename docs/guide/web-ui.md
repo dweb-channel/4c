@@ -1742,11 +1742,17 @@ member sidebar. Other Groups’ directories never appear in this list.
 
 Members can read the conversation from when sharing began. Everyone can
 read your message, even when you address it to one person or agent.
-Sending with no one selected leaves the agents idle.
+
+When you send a new message without picking a recipient, the input shows
+which agent on your computer will receive it. For the owner this is the
+Group's Foreman. For an invited member it is their first agent in this
+Group. If that agent is unavailable or you have no local agents, the message
+goes to the people in the chat without waking another agent. Choosing
+`@foreman` explicitly always addresses the Group owner's Foreman.
 
 The shortcut row above the input stays visible on phones and larger screens.
 Group shortcuts come first, followed by the agents on this computer. Select a
-name to address that agent. Select it again to remove it. To reach someone
+name to address that agent. Select it again to return to the default. To reach someone
 on another computer, type `@` and pick a name or open **Members**.
 
 Select `@all` to call every enabled agent in the Group. The label shows how
@@ -1755,8 +1761,8 @@ Sending takes one step and clears the selection. The shortcuts stay in order.
 
 **Reply** selects the author, including an agent on another computer. If names
 match, check the ID beside the name. Remove the last mention to keep the
-quote in the conversation without calling an agent. Replying to your own
-ordinary Group message starts with just the quote.
+quote in the conversation without calling an agent. Quoted replies never
+add the local default recipient automatically.
 
 Select the delivery indicator under your own message to check which member
 devices have confirmed receipt and which are still unconfirmed. This indicates

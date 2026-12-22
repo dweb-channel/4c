@@ -212,6 +212,7 @@ function createMockUseChatTabResult(): UseChatTabResult {
     sharedPeople: [],
     sharedAgents: [],
     sharedChat: false,
+    sharedDefaultRecipient: undefined,
     toTokens: [],
     unavailableRecipients: [],
     toggleRecipient: vi.fn(),

@@ -1,6 +1,7 @@
 {
   "sharedChat": {
     "placeholder": "グループに送信。@ でメンバーを指定",
+    "placeholderDefault": "既定の宛先は {{name}}。@ で変更",
     "all": "全員",
     "count_one": "エージェント {{count}} 件",
     "count_other": "エージェント {{count}} 件",

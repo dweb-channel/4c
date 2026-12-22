@@ -657,6 +657,108 @@ async fn a_members_agents_are_addressable_from_the_other_replicas() {
 }
 
 #[tokio::test]
+async fn shared_new_user_sends_target_only_the_first_local_agent() {
+    use cccc_contracts::{Actor, ActorRuntime, DaemonRequest};
+    use cccc_core::{actors, blobs};
+    use serde_json::{Value, json};
+
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "local-default").await;
+    for (home, first, role) in [(&alice, "lead", "foreman"), (&bob, "bob-lead", "peer")] {
+        crate::session_owner::initialize(home).unwrap();
+        let store = GroupStore::new(home.clone()).unwrap();
+        let call = |op: &str, mut args: Value| {
+            args["group_id"] = json!(id);
+            let response = crate::handle_request(
+                home,
+                &DaemonRequest {
+                    v: 1,
+                    op: op.into(),
+                    args: args.as_object().unwrap().clone(),
+                },
+            );
+            assert!(response.ok, "{op}: {:?}", response.error);
+            response.result
+        };
+        let show = || call("group_show", json!({}))["group"].clone();
+        let send = |mut args: Value| {
+            args["by"] = json!("user");
+            args["message_mode"] = json!("send");
+            call("send", args)["event"].clone()
+        };
+        assert_eq!(
+            show()["shared_group"].get("local_foreman_id"),
+            Some(&Value::Null)
+        );
+        assert_eq!(send(json!({"text":"quiet"}))["data"]["group_chat"], true);
+        store
+            .mutate(&id, |doc| {
+                for name in ["lead", "second"] {
+                    let mut actor = Actor::new(name);
+                    actor.runtime = ActorRuntime::Custom;
+                    actor.command = vec!["fixture-only".into()];
+                    actors::add(doc, actor)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        if home.root() == alice.root() {
+            // The invited replica needs the owner's active card to resolve @foreman.
+            round(&alice).await;
+            round(&bob).await;
+        }
+        let view = show();
+        assert_eq!(view["shared_group"]["local_foreman_id"], first);
+        assert_eq!(view["actors"][0]["role"], role);
+        assert!(
+            store.load(&id).unwrap().extra["shared_group"]
+                .get("local_foreman_id")
+                .is_none()
+        );
+        let parent = send(json!({"text":"hello"}));
+        assert_eq!(parent["data"]["to"], json!([first]));
+        assert!(parent["data"].get("group_chat").is_none());
+        let preflight = call(
+            "message_upload_preflight",
+            json!({
+                "operation":"send", "by":"user", "message_mode":"send", "to":[], "has_attachments":true
+            }),
+        );
+        assert_eq!(preflight["ready"], true);
+        let file = blobs::store(home, &id, b"notes").unwrap();
+        assert_eq!(
+            send(json!({"attachments":[file],"to":[]}))["data"]["to"],
+            json!([first])
+        );
+        let quoted = send(json!({"reply_to":parent["id"], "to":[], "text":"quiet reply"}));
+        assert_eq!(quoted["data"]["group_chat"], true);
+        let from_agent = call(
+            "send",
+            json!({"by":first,"message_mode":"send","text":"report","to":[]}),
+        );
+        assert_eq!(from_agent["event"]["data"]["group_chat"], true);
+        assert_eq!(
+            send(json!({"text":"explicit", "to":["@foreman"]}))["data"]["to"],
+            json!(["@foreman"])
+        );
+        store
+            .mutate(&id, |doc| {
+                doc.actors[0].enabled = false;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(show()["shared_group"]["local_foreman_id"], Value::Null);
+        assert_eq!(
+            send(json!({"text":"still quiet","to":[]}))["data"]["group_chat"],
+            true
+        );
+        assert!(!store.load(&id).unwrap().actors[0].enabled);
+    }
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+}
+
+#[tokio::test]
 async fn replies_use_the_remote_card_for_a_shared_parent_but_not_a_replacement() {
     use cccc_contracts::{Actor, DaemonRequest, GroupState};
     use cccc_core::{actors, ledger};

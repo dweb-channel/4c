@@ -1,6 +1,7 @@
 {
   "sharedChat": {
     "placeholder": "发到群聊，输入 @ 点名",
+    "placeholderDefault": "默认发给 {{name}}，输入 @ 换人",
     "all": "全体成员",
     "count_one": "{{count}} 个 Agent",
     "count_other": "{{count}} 个 Agent",
