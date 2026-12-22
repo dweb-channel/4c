@@ -4,12 +4,39 @@ use super::super::files;
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 #[cfg(windows)]
-use std::path::{Component, PathBuf, Prefix};
+use std::path::{Component, Prefix};
+
+#[cfg(unix)]
+pub(crate) fn checked_git_bin(path: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    ensure!(path.is_absolute(), "expected an absolute Git path");
+    let resolved = path.canonicalize()?;
+    let meta = resolved.metadata()?;
+    ensure!(
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        "Git is not executable"
+    );
+    Ok(resolved)
+}
+
+#[cfg(unix)]
+pub(crate) fn discover() -> Result<PathBuf> {
+    // Do not search a shared project or its local PATH for an executable.
+    [
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+        "/usr/bin/git",
+        "/bin/git",
+    ]
+    .into_iter()
+    .find_map(|path| checked_git_bin(Path::new(path)).ok())
+    .context("install Git to share a project")
+}
 
 #[cfg(windows)]
 fn local_drive(path: &Path) -> bool {
@@ -126,10 +153,7 @@ pub(super) fn export(root: &Path, dest: &Path) -> Result<()> {
         root.is_absolute() && root.join(".git").exists(),
         "select a Git project root"
     );
-    #[cfg(windows)]
     let bin = discover()?;
-    #[cfg(unix)]
-    let bin = std::path::PathBuf::from("/usr/bin/git");
     // A new repository with no refs has no committed files to seed.
     if command(&bin, root)
         .args(["show-ref", "--head", "--quiet"])

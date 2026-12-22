@@ -659,9 +659,13 @@ the folder service. The daemon restores active shares independently of the Web.
 The first explicit share imports
 regular files from the current commit of the active project. Without a repository
 or a commit the folder starts empty. The service puts the files
-into a private version store (LayerFS on macOS and Linux, a bare Git repository
-on Windows). Members use the same signed roster and wire protocol regardless
-of the owner's storage engine. Revisions are opaque. Paths on the wire use
+into a private bare Git repository on the owner with SHA-256 object IDs.
+Members use the same signed roster and wire protocol across platforms.
+Revisions are opaque. When converting a pre-Git store, the owner preserves
+the previous identifiers for imported heads. Only matching heads accept
+pending edits. Publishing requires the reviewed draft to descend from the
+current main. A missing exporter or failed import leaves the old store intact.
+Paths on the wire use
 forward slashes. Windows uses a fixed NTFS stream for executable metadata.
 Uncommitted changes, links, submodules, ignored
 build directories and most hidden files are excluded. Eligible tracked source

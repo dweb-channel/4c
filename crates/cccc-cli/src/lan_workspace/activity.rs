@@ -1,4 +1,4 @@
-//! The LayerFS branch is authoritative. Keep the most recent save per branch
+//! The Git branch is authoritative. Keep the most recent save per branch
 //! here so a disconnected watcher can discover changes on its next request.
 use anyhow::Result;
 use cccc_core::fs::{read_json, write_secret_json};

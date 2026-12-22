@@ -29,22 +29,9 @@ pub(crate) struct Args {
     pub(crate) home: Option<PathBuf>,
     #[arg(long)]
     pub(crate) group: String,
-    #[cfg_attr(
-        windows,
-        arg(
-            long = "git",
-            help = "Owner only: absolute path to Git for Windows (git.exe)"
-        )
-    )]
-    #[cfg_attr(
-        not(windows),
-        arg(
-            long,
-            help = "Owner only: override the bundled LayerFS 2.0 CLI with an absolute path"
-        )
-    )]
-    #[arg(conflicts_with = "owner")]
-    pub(crate) layerfs: Option<PathBuf>,
+    /// Owner only: absolute path to the Git executable.
+    #[arg(long, conflicts_with = "owner")]
+    pub(crate) git: Option<PathBuf>,
     /// Member only: pinned Group owner's LAN endpoint, e.g. 192.168.1.2:19800.
     #[arg(long)]
     pub(crate) owner: Option<SocketAddr>,
@@ -518,23 +505,22 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
         .root()
         .join("state/lan_workspace")
         .join(&group.wire);
-    let layerfs = match args.layerfs {
-        None if group.is_owner() && args.owner.is_none() => Some(super::host::layerfs_bin()?),
+    let git = match args.git {
+        None if group.is_owner() && args.owner.is_none() => Some(super::host::git_bin()?),
         bin => bin,
     };
-    let conn = if let Some(bin) = layerfs {
+    let conn = if let Some(bin) = git {
         ensure!(
             group.is_owner(),
             "only the active owner can manage project versions"
         );
-        ensure!(bin.is_absolute(), "use an absolute executable path");
-        #[cfg(windows)]
         let bin = super::host::checked_git_bin(&bin)?;
         let layer = Layer {
-            bin: bin.canonicalize()?,
+            bin,
             root: state.join("layer"),
         };
         std::fs::create_dir_all(&layer.root)?;
+        layer.migrate(group.home.root()).await?;
         match args.command {
             Action::Init { source } => {
                 println!("{}", layer.init(&source).await?);

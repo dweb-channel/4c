@@ -228,10 +228,11 @@ print_plan() {
   else
     echo "rust_targets=default,changed-tests"
   fi
-  print_command rust_clippy "${rust_lint_command[@]}"
-  print_command rust_test "${rust_test_command[@]}"
-  print_command rust_runtime_test "${rust_runtime_test_command[@]}"
-  print_command rust_daemon_test "${rust_daemon_test_command[@]}"
+  # Bash 3.2 treats an empty array as unset under nounset.
+  print_command rust_clippy ${rust_lint_command[@]+"${rust_lint_command[@]}"}
+  print_command rust_test ${rust_test_command[@]+"${rust_test_command[@]}"}
+  print_command rust_runtime_test ${rust_runtime_test_command[@]+"${rust_runtime_test_command[@]}"}
+  print_command rust_daemon_test ${rust_daemon_test_command[@]+"${rust_daemon_test_command[@]}"}
   print_command rust_daemon_doc_test ${rust_daemon_doc_test_command[@]+"${rust_daemon_doc_test_command[@]}"}
   if [[ ${#rust_test_specs[@]} -gt 0 ]]; then
     for test_spec in "${rust_test_specs[@]}"; do

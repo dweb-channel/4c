@@ -246,11 +246,12 @@ See [CCCC Connect](../guide/connect) for account-based and Direct connection wor
 ### `cccc shared workspace` (LAN preview)
 
 A member on macOS, Linux or Windows can fetch and edit a project with 4C alone.
-Owners on macOS and Linux use LayerFS 2.0, bundled in release builds. With a
-development build, pass the absolute path via `--layerfs` or set `CCCC_LAYERFS_BIN`
-before launching the Web host. Windows owners use a private bare repository
-managed by Git for Windows. Use a standard Git installation or pass the absolute
-path to `git.exe` with `--git`. Choose an NTFS checkout to preserve executable flags.
+On all platforms the owner needs Git with SHA-256 repository support. 4C
+manages a private bare repository and does not push to a remote. Install Git
+in a standard location or pass an absolute executable path with `--git` for
+manual owner commands. On Windows use Git for Windows and an NTFS checkout
+to preserve executable flags. See the [upgrade notes](https://github.com/dweb-channel/4c/releases/tag/v0.4.84)
+for the one-time import of pre-v0.4.84 macOS and Linux workspaces.
 Choose a reachable private IPv4 endpoint. Files travel over direct QUIC, without a relay.
 Every admitted member can read the published project and all drafts.
 

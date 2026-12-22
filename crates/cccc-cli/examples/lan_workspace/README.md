@@ -1,13 +1,13 @@
 # 局域网共享工作区
 
 macOS、Linux、Windows 共用 `cccc shared workspace`。成员直接用 4C 接收项目、编辑并同步草稿。
-macOS 和 Linux 发布包内置 [LayerFS 2.0.0](https://github.com/Ephemeral-AI-Lab/layerfs/tree/v2.0.0)。
-Windows 群主使用 Git for Windows 在 4C 数据目录中管理独立的裸仓库，不用安装 WSL。Windows 上建议用 NTFS，带执行标记的文件需要卷支持备用数据流。
+群主电脑需要安装支持 SHA-256 仓库的 Git。4C 在自己的数据目录里管理独立的版本库，无需 Git 托管服务。
+Windows 群主请用 Git for Windows。建议使用 NTFS，带执行标记的文件需要卷支持备用数据流。
 两端需使用相同版本的 4C。选择能被其他成员直接访问的电脑做群主。
 文件走独立的局域网 QUIC 端口，不经过中继。端口由后台选择并在重启时复用。
 
-网页端从「工作组连接 → 共享」选择「开始共享」，准备好后复制邀请。首次共享只导入已提交的项目文件，没有仓库或提交时从空文件夹开始。
-成员在「新建 → 加入共享工作组」粘贴密钥，点击「加入」。4C 会自动下载共享文件夹，并将它设为新工作组的工作目录。旧密钥缺少文件夹地址时，请群主重新复制。
+网页端从「邀请入群」选择「开始共享」，准备好后复制邀请。首次共享只导入已提交的项目文件，没有仓库或提交时从空文件夹开始。
+成员在「新建/加入 → 加入群聊」粘贴密钥，点击「加入」。4C 会自动下载共享文件夹，并将它设为新工作组的工作目录。旧密钥缺少文件夹地址时，请群主重新复制。
 后台自动为新建的本机 Agent 准备独立草稿。保存后自动同步。重启时，原先运行的 Agent 在原工作目录恢复，文件同步在后台独立重连。已有会话、外部会话和手动指定的目录保持原样。
 退出、被移出或收到共享结束通知后，本机托管副本和预览会清理。尚未同步的修改保存在 `CCCC_HOME/workspaces/recovered/<共享组 ID>/`。手动下载的文件、原始项目和聊天记录保留。
 
@@ -21,7 +21,9 @@ cargo build --release --locked -p cccc --bin cccc
 ```
 
 Windows 从 PowerShell 启动 `.\target\release\cccc.exe web`。使用 Git for Windows 的标准安装目录，命令行也可用 `--git` 指定本地 `git.exe` 的绝对路径。
-macOS 和 Linux 从 `./target/release/cccc web` 启动。源码构建要做群主时，可在启动前将 `CCCC_LAYERFS_BIN` 设为 LayerFS 2.0 的绝对路径，或像发布流水线一样在编译时设置 `CCCC_BUNDLED_LAYERFS`。
+macOS 和 Linux 从 `./target/release/cccc web` 启动。手动运行群主命令时也可用 `--git` 指定 Git 的绝对路径。
+
+升级前备份 `CCCC_HOME`。旧版 macOS 和 Linux 群主首次打开已有共享时，4C 会调用之前缓存的导出工具，核对主版本、各草稿和文件内容后切换到 Git。旧库保留在原处。缺少导出工具时，恢复原缓存，或在本次启动时用 `CCCC_LAYERFS_BIN` 指向可信的旧版 LayerFS 2.0 可执行文件。转换成功后即可移除该设置。新共享不需要旧工具。
 
 ## 通过命令行加入
 

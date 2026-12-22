@@ -2,13 +2,8 @@ mod activity;
 mod cleanup;
 mod client;
 mod files;
-#[cfg(all(test, not(windows)))]
-mod git_layer;
 mod host;
 pub(crate) mod join;
-#[cfg(not(windows))]
-mod layer;
-#[cfg(windows)]
 #[path = "git_layer.rs"]
 mod layer;
 mod peers;

@@ -50,16 +50,6 @@ def _files(
 ) -> list[tuple[str, bytes, int]]:
     executable = binary.read_bytes()
     license_text = root.joinpath("LICENSE").read_bytes()
-    bundled = os.environ.get("CCCC_BUNDLED_LAYERFS")
-    if executable_name == "cccc" and bundled:
-        engine = Path(bundled)
-        payload = engine.read_bytes()
-        if not payload or payload not in executable:
-            raise ValueError("release binary does not contain the verified LayerFS executable")
-        notice = engine.with_name("layerfs.LICENSE").read_bytes()
-        if not notice.strip():
-            raise ValueError("missing LayerFS license")
-        license_text += b"\n\nLayerFS\n\n" + notice
     return [
         (executable_name, executable, 0o755),
         ("LICENSE", license_text, 0o644),

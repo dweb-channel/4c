@@ -1,4 +1,4 @@
-//! Native Windows storage for the same LAN protocol. Only the owner's private
+//! Shared folder storage on all platforms. Only the owner's private
 //! bare repository changes. No checkout, hooks, filters, remotes or user index.
 use super::{activity, files, host};
 use anyhow::{Context, Result, bail, ensure};
@@ -9,6 +9,10 @@ use std::{
     process::{Command, Stdio},
 };
 use walkdir::WalkDir;
+
+#[cfg(unix)]
+#[path = "migration.rs"]
+mod migration;
 
 #[derive(Clone)]
 pub struct Layer {
@@ -27,6 +31,10 @@ fn reference(branch: &str) -> String {
         let _ = write!(suffix, "{b:02x}");
     }
     format!("refs/heads/d-{suffix}")
+}
+
+fn imported(id: &str) -> bool {
+    id.len() == 66 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn revision(id: &str) -> Result<&str> {
@@ -52,6 +60,11 @@ fn oid(cmd: &mut Command) -> Result<String> {
 }
 
 impl Layer {
+    #[cfg(windows)]
+    pub async fn migrate(&self, _home: &Path) -> Result<()> {
+        Ok(())
+    }
+
     fn repo(&self) -> PathBuf {
         self.root.join("history.git")
     }
@@ -68,15 +81,31 @@ impl Layer {
         cmd
     }
 
+    // Old checkouts and in-flight edits still address their exact original head.
+    fn resolve(&self, id: &str) -> Result<String> {
+        if imported(id) {
+            return oid(self
+                .git()
+                .args(["rev-parse", "--verify", &format!("refs/imported/{id}")]));
+        }
+        Ok(revision(id)?.to_owned())
+    }
+
     fn branches(&self) -> Result<BTreeMap<String, String>> {
         let output = run(self.git().args([
             "for-each-ref",
             "--format=%(refname:strip=2) %(objectname)",
             "refs/heads/",
+            "refs/imported/",
         ]))?;
+        let mut aliases = BTreeMap::new();
         let mut heads = BTreeMap::new();
         for row in std::str::from_utf8(&output)?.lines() {
             let (name, head) = row.split_once(' ').context("invalid branch")?;
+            if imported(name) {
+                aliases.insert(revision(head)?, name);
+                continue;
+            }
             let name = if name == "main" {
                 "main".into()
             } else {
@@ -93,12 +122,34 @@ impl Layer {
             };
             heads.insert(name, revision(head)?.to_owned());
         }
+        for head in heads.values_mut() {
+            if let Some(alias) = aliases.get(head.as_str()) {
+                *head = (*alias).to_owned();
+            }
+        }
         Ok(heads)
     }
 
     pub async fn heads(&self) -> Result<BTreeMap<String, String>> {
         let layer = self.clone();
         tokio::task::spawn_blocking(move || layer.branches()).await?
+    }
+
+    fn create_repo(&self) -> Result<()> {
+        let repo = self.repo();
+        if !repo.try_exists()? {
+            std::fs::create_dir(&repo)?;
+            run(host::git_command(&self.bin, &repo).args([
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                "--object-format=sha256",
+                "--template=",
+                ".",
+            ]))
+            .context("initialize Git workspace with SHA-256 support")?;
+        }
+        Ok(())
     }
 
     pub async fn init(&self, source: &Path) -> Result<String> {
@@ -108,18 +159,7 @@ impl Layer {
             let temp = tempfile::tempdir_in(&layer.root)?;
             let seed = temp.path().join("seed");
             files::copy_seed(&source, &seed).context("stage initial project")?;
-            let repo = layer.repo();
-            if !repo.try_exists()? {
-                std::fs::create_dir(&repo)?;
-                run(host::git_command(&layer.bin, &repo).args([
-                    "init",
-                    "--bare",
-                    "--initial-branch=main",
-                    "--object-format=sha256",
-                    "--template=",
-                    ".",
-                ]))?;
-            }
+            layer.create_repo()?;
             ensure!(
                 !layer.branches()?.contains_key("main"),
                 "workspace already initialized"
@@ -132,10 +172,10 @@ impl Layer {
     }
 
     pub async fn export(&self, _branch: &str, at: &str, dest: &Path) -> Result<()> {
-        let (layer, at, dest) = (self.clone(), revision(at)?.to_owned(), dest.to_owned());
+        let (layer, at, dest) = (self.clone(), at.to_owned(), dest.to_owned());
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir(&dest)?;
-            host::export_revision(&layer.bin, &layer.repo(), &at, &dest)
+            host::export_revision(&layer.bin, &layer.repo(), &layer.resolve(&at)?, &dest)
         })
         .await?
     }
@@ -145,7 +185,7 @@ impl Layer {
         let main = self.branches()?.remove("main").context("missing main")?;
         run(self
             .git()
-            .args(["update-ref", &reference(branch), &main, ""]))?;
+            .args(["update-ref", &reference(branch), &self.resolve(&main)?, ""]))?;
         Ok(main)
     }
 
@@ -159,7 +199,7 @@ impl Layer {
         let (layer, branch, base, changes) = (
             self.clone(),
             branch.to_owned(),
-            revision(base)?.to_owned(),
+            base.to_owned(),
             changes.to_owned(),
         );
         tokio::task::spawn_blocking(move || {
@@ -175,9 +215,13 @@ impl Layer {
 
     // Hash byte-for-byte with one Git invocation for the whole batch. Build a
     // temporary index from the supplied revision, then compare-and-swap its ref.
-    fn save(&self, branch: &str, base: Option<&str>, changes: &Path) -> Result<String> {
+    fn write_tree(
+        &self,
+        base: Option<&str>,
+        changes: &Path,
+        writes: &mut Vec<(String, PathBuf)>,
+    ) -> Result<String> {
         let mut names = tempfile::tempfile_in(&self.root)?;
-        let mut writes = Vec::new();
         for item in WalkDir::new(changes).follow_root_links(false) {
             let item = item?;
             if item.file_type().is_dir() {
@@ -204,7 +248,7 @@ impl Layer {
             .stdin(names))?;
         let mut ids = std::str::from_utf8(&output)?.lines();
         let mut entries = tempfile::tempfile_in(&self.root)?;
-        for (path, file) in &writes {
+        for (path, file) in writes.iter() {
             let id = revision(ids.next().context("missing Git object")?)?;
             let mode = if files::executable(file)? {
                 "100755"
@@ -228,16 +272,29 @@ impl Layer {
         run(indexed()
             .args(["update-index", "-z", "--index-info"])
             .stdin(entries))?;
-        let tree = oid(indexed().arg("write-tree"))?;
+        oid(indexed().arg("write-tree"))
+    }
+
+    fn commit_tree(&self, tree: &str, parent: Option<&str>, message: &str) -> Result<String> {
         let mut commit = self.git();
-        commit.args(["commit-tree", &tree, "-m", "Save workspace"]);
-        if let Some(parent) = base {
+        commit.args(["commit-tree", tree, "-m", message]);
+        if let Some(parent) = parent {
             commit.args(["-p", parent]);
         }
-        let head = oid(&mut commit)?;
-        run(self
-            .git()
-            .args(["update-ref", &reference(branch), &head, base.unwrap_or("")]))?;
+        oid(&mut commit)
+    }
+
+    fn save(&self, branch: &str, base: Option<&str>, changes: &Path) -> Result<String> {
+        let parent = base.map(|id| self.resolve(id)).transpose()?;
+        let mut writes = Vec::new();
+        let tree = self.write_tree(parent.as_deref(), changes, &mut writes)?;
+        let head = self.commit_tree(&tree, parent.as_deref(), "Save workspace")?;
+        run(self.git().args([
+            "update-ref",
+            &reference(branch),
+            &head,
+            parent.as_deref().unwrap_or(""),
+        ]))?;
         if base.is_some() {
             activity::record(&self.root, branch, &head, base, &writes);
         }
@@ -252,9 +309,11 @@ impl Layer {
                 && heads.get("main").is_some_and(|h| h == expected),
             "stale review; refresh the diff"
         );
+        let from = self.resolve(expected)?;
+        let to = self.resolve(at)?;
         if !self
             .git()
-            .args(["merge-base", "--is-ancestor", expected, at])
+            .args(["merge-base", "--is-ancestor", &from, &to])
             .status()?
             .success()
         {
@@ -262,18 +321,16 @@ impl Layer {
         }
         run(self
             .git()
-            .args(["update-ref", "refs/heads/main", at, expected]))?;
+            .args(["update-ref", "refs/heads/main", &to, &from]))?;
         activity::record(&self.root, "main", at, None, &[]);
         Ok(at.into())
     }
 
     pub async fn review(&self, expected: &str, at: &str) -> Result<(Vec<String>, String, bool)> {
-        let (layer, expected, at) = (
-            self.clone(),
-            revision(expected)?.to_owned(),
-            revision(at)?.to_owned(),
-        );
+        let (layer, expected, at) = (self.clone(), expected.to_owned(), at.to_owned());
         tokio::task::spawn_blocking(move || {
+            let expected = layer.resolve(&expected)?;
+            let at = layer.resolve(&at)?;
             let diff = || {
                 let mut cmd = layer.git();
                 cmd.args([
@@ -322,10 +379,7 @@ mod tests {
     async fn blank_group_can_publish_its_first_file() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let layer = Layer {
-            #[cfg(unix)]
-            bin: "/usr/bin/git".into(),
-            #[cfg(windows)]
-            bin: host::layerfs_bin()?,
+            bin: host::git_bin()?,
             root: tmp.path().join("store"),
         };
         let seed = tmp.path().join("empty");
@@ -343,10 +397,7 @@ mod tests {
     async fn independent_drafts_publish_only_reviewed_descendants() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let layer = Layer {
-            #[cfg(unix)]
-            bin: "/usr/bin/git".into(),
-            #[cfg(windows)]
-            bin: host::layerfs_bin()?,
+            bin: host::git_bin()?,
             root: tmp.path().join("private store"),
         };
         let seed = tmp.path().join("seed");

@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-/// Filesystems may fold case, and LayerFS names must start and end with a
-/// lowercase letter or digit. A workspace actor has at most 32 ASCII bytes.
+/// Filesystems may fold case. Keep the original storage keys for existing
+/// checkouts and actor IDs of up to 32 ASCII bytes.
 /// Preserve existing safe names, otherwise store the case bits separately.
 pub fn draft_key(actor: &str) -> String {
     let capitals = actor.bytes().fold(0u32, |bits, byte| {

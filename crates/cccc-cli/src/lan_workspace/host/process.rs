@@ -1,4 +1,4 @@
-use super::{Group, layerfs_bin};
+use super::{Group, git_bin};
 use anyhow::{Context, Result, bail};
 use cccc_core::HomeLayout;
 use std::{env, io::Read, net::SocketAddr, path::PathBuf, process::Stdio, time::Duration};
@@ -24,9 +24,8 @@ pub(super) fn command(group: &Group, id: &str, endpoint: Option<SocketAddr>) -> 
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if group.is_owner() {
-        let bin = layerfs_bin()?;
-        cmd.arg(if cfg!(windows) { "--git" } else { "--layerfs" })
-            .arg(cccc_runtime::compatible_path(&bin));
+        let bin = git_bin()?;
+        cmd.arg("--git").arg(cccc_runtime::compatible_path(&bin));
     } else {
         cmd.arg("--owner")
             .arg(endpoint.context("no joined project")?.to_string());

@@ -17,6 +17,9 @@ Changes since [4c v0.4.75](https://github.com/dweb-channel/4c/releases/tag/v0.4.
   Quoting a person keeps their message in context without assigning an agent.
 - New project snapshots include tracked vendored sources under the same
   file filters. Existing shared workspaces retain their published version.
+- All workspace owners use a private Git store. LayerFS is no longer bundled.
+  [Upgrade notes](docs/release/v0.4.84_release_notes.md#upgrade) cover the
+  one-time import of existing macOS and Linux snapshots and drafts.
 - Voice Secretary now has terminal-style controls, a runtime editor in the
   execution view, per-document task status and in-app document confirmations.
 

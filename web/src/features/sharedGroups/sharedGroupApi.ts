@@ -111,19 +111,32 @@ export type WorkspaceState = {
 
 // The standalone CLI also reports transport and disk failures on stderr.
 export function workspaceProblem(message: string) {
+  if (/disk full|insufficient space|no space left|storage full/i.test(message))
+    return "workspace.noSpace" as const;
+  if (
+    /install Git (?:for Windows )?to share|initialize Git workspace with SHA-256 support|xcrun: error|invalid active developer path/i.test(
+      message,
+    )
+  )
+    return "workspace.gitRequired" as const;
+  if (
+    /legacy workspace exporter|needs the previous exporter|previous workspace exporter failed/i.test(
+      message,
+    )
+  )
+    return "workspace.legacyImport" as const;
+  if (/legacy workspace import/i.test(message)) return "workspace.importFailed" as const;
   if (
     /timed out|timeout|deadline|offline|connection (lost|refused)|unreachable|stream finished early|project is not shared/i.test(
       message,
     )
   )
     return "workspace.offline" as const;
-  if (/disk full|insufficient space|no space left|storage full/i.test(message))
-    return "workspace.noSpace" as const;
   if (/branch publish: conflict/i.test(message)) return "workspace.diverged" as const;
   if (/conflict|stale review|branch moved/i.test(message)) return "workspace.stale" as const;
   if (/already exists|must not already exist|choose a workspace directory/i.test(message))
     return "workspace.chooseAnother" as const;
-  if (/workspace command failed|workspace exited|layerfs |request refused/i.test(message))
+  if (/workspace command failed|workspace exited|request refused/i.test(message))
     return "workspace.unavailable" as const;
   return undefined;
 }

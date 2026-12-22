@@ -1,4 +1,4 @@
-"""Exercise the same workspace contract on native Windows and Linux runners."""
+"""Exercise the shared folder contract on macOS, Linux and Windows."""
 
 import json
 import os
@@ -134,7 +134,14 @@ def run(root):
         group = owner("attach", project)["group_id"]
         owner("shared", "share", group, "--name", "alice")
         main = host("workspace_status", group_id=group)["main"]
-        key = host("invite", group_id=group)["key"]
+        def invite():
+            try:
+                return host("invite", group_id=group)["key"]
+            except RuntimeError as error:
+                if "endpoint is still starting" not in str(error):
+                    raise
+
+        key = wait_for("shared group endpoint", invite)
         if "#workspace=" not in key:
             raise AssertionError("Missing workspace endpoint")
         joined = peer("join", key=key, name="bob")

@@ -1,15 +1,12 @@
 //! The daemon owns the CLI children. A session is keyed by Home and the signed
 //! sharing generation, so re-sharing a local Group cannot reuse its project.
-#[cfg(all(unix, cccc_bundled_layerfs))]
-mod bundled;
 mod git;
 mod process;
 mod sync;
 
-#[cfg(windows)]
-pub(super) use git::{checked_git_bin, discover as layerfs_bin};
-#[cfg(any(windows, test))]
-pub(super) use git::{command as git_command, export_revision};
+pub(super) use git::{
+    checked_git_bin, command as git_command, discover as git_bin, export_revision,
+};
 
 use super::{
     layer::Layer,
@@ -34,36 +31,6 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
-
-#[cfg(all(unix, cccc_bundled_layerfs))]
-pub(super) fn layerfs_bin() -> Result<PathBuf> {
-    bundled::install(HomeLayout::resolve()?.root())
-}
-
-#[cfg(all(unix, not(cccc_bundled_layerfs)))]
-pub(super) fn layerfs_bin() -> Result<PathBuf> {
-    use std::{env, os::unix::fs::PermissionsExt};
-    let candidates = match env::var_os("CCCC_LAYERFS_BIN") {
-        Some(bin) => vec![PathBuf::from(bin)],
-        None => [
-            "/opt/homebrew/bin/layerfs",
-            "/usr/local/bin/layerfs",
-            "/usr/bin/layerfs",
-        ]
-        .map(PathBuf::from)
-        .into(),
-    };
-    candidates
-        .into_iter()
-        .find(|p| {
-            p.is_absolute()
-                && p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
-        .context("set CCCC_LAYERFS_BIN to an absolute LayerFS executable path")?
-        .canonicalize()
-        .map_err(Into::into)
-}
 
 #[derive(Default)]
 struct Session {
@@ -131,7 +98,7 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     let ip = local_network::detect_lan_ipv4()
         .filter(|ip| ip.is_private())
         .context("no private LAN address")?;
-    let bin = layerfs_bin()?;
+    let bin = git_bin()?;
     let root = root(group);
     fs::create_dir_all(&root)?;
     let layer = root.join("layer");
@@ -146,7 +113,15 @@ async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     } else {
         None
     };
-    if !layer.try_exists()? {
+    if layer.try_exists()? {
+        Layer {
+            bin,
+            root: layer.clone(),
+        }
+        .migrate(group.home.root())
+        .await?;
+        group.current()?;
+    } else {
         let tmp = tempfile::tempdir_in(&root)?;
         let seed = tmp.path().join("seed");
         fs::create_dir(&seed)?;
@@ -291,7 +266,7 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
     } else {
         None
     };
-    let available = !owner || cfg!(all(unix, cccc_bundled_layerfs)) || layerfs_bin().is_ok();
+    let available = !owner || git_bin().is_ok();
     let paths: BTreeMap<_, _> = state
         .watchers
         .iter()

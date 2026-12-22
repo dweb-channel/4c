@@ -96,6 +96,8 @@ fn shared_group_restores_its_process_in_the_saved_directory_without_the_folder_s
     })?;
     SharedGroupStore::share(&home, &id, "owner")?;
 
+    // An unavailable workspace must not prevent restoring the saved local scope.
+    std::fs::write(home.root().join("state/lan_workspace"), "not a directory")?;
     // Exercise the real restore thread and the binary's registered handler.
     let cli = Path::new(env!("CARGO_BIN_EXE_cccc"));
     let start = Command::new(cli)
@@ -104,7 +106,6 @@ fn shared_group_restores_its_process_in_the_saved_directory_without_the_folder_s
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", temp.path())
         .env("CCCC_HOME", home.root())
-        .env("CCCC_LAYERFS_BIN", temp.path().join("missing"))
         .output()?;
     assert!(start.status.success(), "{}", detail(&start));
     let marker = project.join("restored");
