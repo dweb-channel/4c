@@ -421,7 +421,8 @@ impl Progress {
                 let revision = conn.fetch(branch, &copy).await?;
                 let synced = files::hashes(&copy)?;
                 ensure!(
-                    previous.pending.as_ref() == Some(&synced) || files::hashes(dest)? == synced,
+                    previous.pending.as_ref() == Some(&synced)
+                        || files::draft_hashes(dest, &previous.synced)? == synced,
                     "branch moved while offline; fetch a new snapshot and review"
                 );
                 previous.head = revision;
@@ -476,7 +477,7 @@ impl Progress {
                 next.extend(files::hashes_for(&self.destination, &names)?);
                 next
             }
-            _ => files::hashes(&self.destination)?,
+            _ => files::draft_hashes(&self.destination, &self.synced)?,
         };
         if next == self.synced {
             if self.pending.take().is_some() {
@@ -599,7 +600,7 @@ pub(crate) async fn run(home: HomeLayout, args: Args) -> Result<()> {
             let updates = conn.updates(None).await?;
             println!(
                 "{}",
-                serde_json::json!({"updates":updates.branches,"path":status.destination,"revision":status.head,"base":status.base,"main":latest,"update_available":status.base!=latest,"pending":status.pending.is_some()||files::hashes(&status.destination)?!=status.synced})
+                serde_json::json!({"updates":updates.branches,"path":status.destination,"revision":status.head,"base":status.base,"main":latest,"update_available":status.base!=latest,"pending":status.pending.is_some()||files::draft_hashes(&status.destination,&status.synced)?!=status.synced})
             );
         }
         Action::Follow => {

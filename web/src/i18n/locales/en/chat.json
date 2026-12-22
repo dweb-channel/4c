@@ -1,6 +1,6 @@
 {
   "sharedChat": {
-    "placeholder": "Message the group, type @ to mention someone",
+    "placeholder": "Message the group, type @ to pick an agent",
     "placeholderDefault": "Defaults to {{name}}, type @ to switch",
     "all": "Everyone",
     "count_one": "{{count}} agent",
@@ -361,7 +361,7 @@
   "builtInAssistantOpenShort": "Open",
   "voiceSecretaryMobileOptions": "Voice options",
   "voiceSecretaryTitle": "Voice Secretary",
-  "voiceSecretaryManualHint": "Use this workspace for recording and this Group’s documents and tasks. Runtime, recognition and processing defaults are in global Voice Secretary settings.",
+  "voiceSecretaryManualHint": "Record and manage group documents and tasks here. Open Execution details to edit the Secretary.",
   "voiceSecretaryWorkspaceHint": "Capture speech, maintain working documents, and ask the secretary to refine or send them.",
   "voiceSecretaryWorkspaceHintInstruction": "Speech is sent to Voice Secretary to handle directly.",
   "voiceSecretaryWorkspaceHintPrompt": "Speech is quickly refined into a ready-to-send prompt in the composer.",
@@ -550,6 +550,7 @@
   "voiceSecretaryActiveDocumentBadge": "Active",
   "voiceSecretaryViewingDocumentBadge": "Viewing",
   "voiceSecretaryCaptureTargetBadge": "Default",
+  "voiceSecretaryDocumentNeedsAttention": "Unfinished document task",
   "voiceSecretarySetCaptureTarget": "Use by default",
   "voiceSecretaryDocumentActions": "Actions for {{title}}",
   "voiceSecretarySettingCaptureTarget": "Setting...",

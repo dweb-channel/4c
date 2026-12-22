@@ -149,7 +149,7 @@ describe("CodexVoiceAnalystModal", () => {
 
     expect(html).toContain("chet.conversation");
     expect(html).toContain("chet.activity");
-    // Editing stays with the title. No session menu is needed before launch.
+    // Editing sits under the Activity PTY pane. No session menu is needed before launch.
     expect(html).toContain('aria-label="modals:chet.edit.menu"');
     expect(html).not.toContain('aria-label="actors:actorControls"');
     expect(html).not.toContain('aria-label="codexVoiceSettings"');

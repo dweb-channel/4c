@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { TerminalIcon } from "../../components/Icons";
+import { EditIcon, TerminalIcon } from "../../components/Icons";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
@@ -115,6 +115,7 @@ export function CodexVoiceAnalystPane({
   isDark,
   notReady = false,
   chet,
+  onEdit,
 }: {
   controller: CodexVoiceSessionController;
   analystPhase: string;
@@ -128,8 +129,10 @@ export function CodexVoiceAnalystPane({
     ChetConversation,
     "lifecycle" | "settledLifecycle" | "lifecycleAction" | "startChet" | "stopChet" | "status"
   >;
+  /** 打开 Chet 运行时/模型编辑弹窗。 */
+  onEdit?: () => void;
 }) {
-  const { t } = useTranslation("modals");
+  const { t } = useTranslation(["modals", "common"]);
   const analyst = controller.analyst;
   const lifecycle = chet?.lifecycle ?? "running";
   const confirmation = chetConfirmationGeneration(chet?.status);
@@ -275,6 +278,35 @@ export function CodexVoiceAnalystPane({
           />
         )}
       </div>
+
+      {onEdit ? (
+        <div
+          data-chet-analyst-footer
+          className="flex flex-none items-center justify-between gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-2 sm:px-5"
+        >
+          {runtimeLabel ? (
+            <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">
+              {runtimeLabel}
+            </span>
+          ) : (
+            <span />
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-lcd-key
+            data-chet-edit-key
+            title={t("modals:chet.edit.menu")}
+            aria-label={t("modals:chet.edit.menu")}
+            className="shrink-0 gap-1.5 max-sm:min-h-11"
+            onClick={onEdit}
+          >
+            <EditIcon size={14} aria-hidden="true" />
+            <span>{t("common:edit")}</span>
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -57,7 +57,7 @@ import { ActorPaneSizeButton, ActorQuickControls } from "./agentTerminal/ActorQu
 import { ActorModelSwitch } from "./agentTerminal/ActorModelSwitch";
 import { canSwitchActorModel } from "./modals/runtimeModelCommand";
 import { SessionReplacedMark } from "./agentTerminal/SessionReplacedMark";
-import { ScrollFade } from "./ScrollFade";
+import { TerminalActionBar, TerminalHeader } from "./agentTerminal/TerminalChrome";
 import { Button } from "./ui/button";
 import { getRuntimeIndicatorState } from "../utils/statusIndicators";
 import { UNOBSERVABLE_WORKING_STATE } from "../utils/terminalWorkingState";
@@ -935,95 +935,67 @@ export function AgentTab({
           />
         </div>
       ) : null}
-      {/* Agent Header */}
-      <div
+      <TerminalHeader
         {...titlePaging}
         style={titleTouchAction}
         data-terminal-expanded-header
-        className={classNames(
-          compact ? "hidden" : "border-b px-4 py-2 sm:px-5",
-          isDark
-            ? "border-white/8 bg-[linear-gradient(180deg,rgba(255,255,255,0.025),rgba(255,255,255,0.01))]"
-            : "border-black/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.96),rgba(248,250,252,0.88))]",
-        )}
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex-shrink-0">
-              <ActorAvatar
-                avatarUrl={actor.avatar_url || undefined}
-                avatarBadge={actor.avatar_badge || undefined}
-                runtime={actor.runtime}
-                title={actor.title || actor.id}
-                isDark={isDark}
-                sizeClassName={isSmallScreen ? "h-8 w-8" : "h-9 w-9"}
-                textClassName="text-xs"
-                className="lcd-tile"
-              />
-            </div>
-
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    id={compact ? undefined : `runtime-inspector-${groupId}-${actor.id}`}
-                    className="min-w-0 truncate font-semibold text-[var(--color-text-primary)]"
-                    title={actorTitle}
-                  >
-                    {actorTitle}
-                  </span>
-                  <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
-                    {actorGroupRole === "foreman"
-                      ? t("groupRoleForeman", { defaultValue: "Foreman" })
-                      : t("groupRolePeer", { defaultValue: "Peer" })}
-                  </span>
-                </div>
-                {/* Only the text is cut short: the mark beside it keeps the area a finger hits. */}
-                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-tertiary)]">
-                  <span
-                    className="min-w-0 truncate"
-                    title={
-                      reportedStartupWait ||
-                      (!isEventActor && actor.runtime_observation_error) ||
-                      undefined
-                    }
-                  >
-                    {rtInfo?.label || t("custom")} •{" "}
-                    <span
-                      className="lcd-group-symbol"
-                      data-lcd-shape={lcdStatusShape}
-                      aria-hidden="true"
-                    >
-                      {lcdStatusText}
-                    </span>{" "}
-                    {runtimeStatusText}
-                  </span>
-                  {sessionReplacedMark}
-                </div>
-                {/* Mobile-only: the usage summary below the name. */}
-                <ActorUsageSummary
-                  usage={actor.usage_limits}
-                  variant="compact"
-                  className="mt-1 sm:hidden"
-                />
-              </div>
-
-              <div
-                className={classNames(
-                  "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
-                  isDark
-                    ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
-                    : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
-                )}
-                aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
-                data-terminal-usage
-              >
-                <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
-              </div>
-            </div>
+        className={compact ? "hidden" : undefined}
+        isDark={isDark}
+        runtime={actor.runtime}
+        avatarUrl={actor.avatar_url}
+        avatarBadge={actor.avatar_badge}
+        name={actorTitle}
+        nameId={compact ? undefined : `runtime-inspector-${groupId}-${actor.id}`}
+        badge={
+          <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
+            {actorGroupRole === "foreman"
+              ? t("groupRoleForeman", { defaultValue: "Foreman" })
+              : t("groupRolePeer", { defaultValue: "Peer" })}
+          </span>
+        }
+        status={
+          <>
+            <span
+              className="min-w-0 truncate"
+              title={
+                reportedStartupWait ||
+                (!isEventActor && actor.runtime_observation_error) ||
+                undefined
+              }
+            >
+              {rtInfo?.label || t("custom")} •{" "}
+              <span className="lcd-group-symbol" data-lcd-shape={lcdStatusShape} aria-hidden="true">
+                {lcdStatusText}
+              </span>{" "}
+              {runtimeStatusText}
+            </span>
+            {sessionReplacedMark}
+          </>
+        }
+        mobileDetails={
+          <ActorUsageSummary
+            usage={actor.usage_limits}
+            variant="compact"
+            className="mt-1 sm:hidden"
+          />
+        }
+        details={
+          <div
+            className={classNames(
+              "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
+              isDark
+                ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
+                : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
+            )}
+            aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
+            data-terminal-usage
+          >
+            <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
           </div>
-          {!compact && (navigation || onMaximize || onRestoreLayout) ? (
-            <div className="flex shrink-0 items-center gap-2">
+        }
+        actions={
+          !compact && (navigation || onMaximize || onRestoreLayout) ? (
+            <>
               {navigation}
               <ActorPaneSizeButton
                 actorTitle={actorTitle}
@@ -1031,10 +1003,10 @@ export function AgentTab({
                 onRestoreLayout={onRestoreLayout}
                 restoreLayout={restoreLayout}
               />
-            </div>
-          ) : null}
-        </div>
-      </div>
+            </>
+          ) : null
+        }
+      />
 
       <ActorRuntimeConfirmationNotice actor={actor} groupId={groupId} readOnly={readOnly} />
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
@@ -1325,15 +1297,7 @@ export function AgentTab({
 
       {/* Action Buttons - Scrollable on mobile with fade edges */}
       {canControl && !compact ? (
-        <ScrollFade
-          className={classNames(
-            "border-t border-t-[var(--glass-border-subtle)] select-none",
-            "glass-header",
-            "terminal-actions",
-          )}
-          innerClassName="flex items-center gap-2 px-4 py-3 sm:px-5"
-          fadeWidth={20}
-        >
+        <TerminalActionBar>
           {lifecycleActive ? (
             <>
               <Button
@@ -1503,7 +1467,7 @@ export function AgentTab({
             <TrashIcon size={16} />
             {!isSmallScreen && t("common:remove")}
           </button>
-        </ScrollFade>
+        </TerminalActionBar>
       ) : null}
     </div>
   );

@@ -4,7 +4,6 @@ use super::{activity, files, host};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeMap,
-    fs::File,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -69,16 +68,6 @@ impl Layer {
         cmd
     }
 
-    fn lock(&self) -> Result<File> {
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.root.join("write.lock"))?;
-        fs2::FileExt::try_lock_exclusive(&file).context("project busy; retry the operation")?;
-        Ok(file)
-    }
-
     fn branches(&self) -> Result<BTreeMap<String, String>> {
         let output = run(self.git().args([
             "for-each-ref",
@@ -115,7 +104,7 @@ impl Layer {
     pub async fn init(&self, source: &Path) -> Result<String> {
         let (layer, source) = (self.clone(), source.to_owned());
         tokio::task::spawn_blocking(move || {
-            let _lock = layer.lock()?;
+            let _lock = files::ProjectWriteLock::acquire(&layer.root)?;
             let temp = tempfile::tempdir_in(&layer.root)?;
             let seed = temp.path().join("seed");
             files::copy_seed(&source, &seed).context("stage initial project")?;
@@ -152,7 +141,7 @@ impl Layer {
     }
 
     pub async fn fork(&self, _agent: &str, branch: &str) -> Result<String> {
-        let _lock = self.lock()?;
+        let _lock = files::ProjectWriteLock::acquire(&self.root)?;
         let main = self.branches()?.remove("main").context("missing main")?;
         run(self
             .git()
@@ -174,7 +163,7 @@ impl Layer {
             changes.to_owned(),
         );
         tokio::task::spawn_blocking(move || {
-            let _lock = layer.lock()?;
+            let _lock = files::ProjectWriteLock::acquire(&layer.root)?;
             ensure!(
                 layer.branches()?.get(&branch) == Some(&base),
                 "branch moved while offline"
@@ -256,7 +245,7 @@ impl Layer {
     }
 
     pub async fn publish(&self, branch: &str, at: &str, expected: &str) -> Result<String> {
-        let _lock = self.lock()?;
+        let _lock = files::ProjectWriteLock::acquire(&self.root)?;
         let heads = self.branches()?;
         ensure!(
             heads.get(branch).is_some_and(|h| h == at)

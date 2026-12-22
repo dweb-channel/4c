@@ -2023,13 +2023,14 @@
     "deliveryHint": "Webhook 通知成功后，仍需等待 Bot 领取任务。"
   },
   "voiceSettings": {
+    "editSecretary": "编辑语音秘书",
     "claudeTrustHint": "首次使用 Claude 前，请用对应的 CLAUDE_CONFIG_DIR 信任一次 $CCCC_HOME/voice-secretary/jobs。后续任务沿用父目录信任；设置时无需发送模型任务。",
     "nativePermissionHint": "一个常驻对话处理各工作组任务，CCCC 固定每项结果的去向。原生文件和网络访问遵循运行时权限。",
     "backlogTitle": "有 {{count}} 条已保存输入待处理",
     "backlogHint": "请选择如何处理积压。处理会启动消耗额度的 Runtime 任务；保留的输入仍为未处理。",
     "processBacklog": "处理已保存输入，然后继续处理新输入",
     "holdBacklog": "保留已保存输入，只处理新输入",
-    "sourcesHeld": "{{count}} 条输入已保留，尚未处理。需要时可在共享语音设置中选择处理。",
+    "sourcesHeld": "{{count}} 条输入尚未处理。可在秘书执行面板点击「编辑」选择处理。",
     "sourcesInvalid": "{{count}} 条已保存输入的任务信息无效，无法处理。原文仍保留，其他有效输入可以继续处理。",
     "refresh": "刷新",
     "title": "语音",
@@ -2086,8 +2087,8 @@
     "forwardProposal": "确认并转交",
     "profileUsage": "整个实例 · 语音秘书",
     "sourcesDeferred": "{{count}} 条输入已保存，正在等待处理空位，将自动进入队列。",
-    "sourcesUnconfigured": "{{count}} 条输入已保存。请在语音设置中配置全局秘书以进行处理。",
-    "sourcesUnprocessed": "{{count}} 条文档输入尚未写入文档：",
+    "sourcesUnconfigured": "{{count}} 条输入已保存。请在秘书执行面板点击「编辑」完成配置。",
+    "sourcesUnprocessed": "{{count}} 条文档输入尚未写入",
     "discardUnprocessed": "废弃",
     "resubmitUnprocessed": "重新整理",
     "discardUnprocessedConfirm": "确定废弃这 {{count}} 条未写入的文档输入吗？它们不会再写入任何文档，对应任务也不能再重试。正在运行或排队中的任务不受影响。",
@@ -2152,7 +2153,8 @@
       "queued": "{{count}} 项任务排队中",
       "pending": "另有 {{count}} 条输入尚未写入",
       "attention": "{{count}} 项任务需要处理",
-      "recent": "最近 {{count}} 项任务"
+      "recent": "最近 {{count}} 项任务",
+      "details": "详情"
     },
     "resident": {
       "title": "语音秘书",
@@ -2164,7 +2166,7 @@
       "terminalHint": "可直接操作秘书终端。文档更新和润色草稿仍按原任务目标处理。",
       "manualTurn": "正在处理终端输入，结束后继续排队任务。",
       "notStartedHint": "秘书在首个任务到来时启动，任务之间保持就绪。",
-      "outputHint": "执行输出显示在这里。当前受控会话没有原生终端。",
+      "outputHint": "任务开始后，执行进度会显示在这里。",
       "phases": {
         "not_started": "尚未启动",
         "starting": "正在启动",
@@ -2183,10 +2185,10 @@
       "invalidConfiguration": "语音秘书配置需要检查",
       "ownerUnavailable": "语音秘书暂不可用",
       "configureHint": "原文已保存。请配置语音秘书后处理。",
-      "configurationHint": "原文已保存。请检查诊断信息与语音设置。",
+      "configurationHint": "原文已保存。请检查诊断信息与秘书配置。",
       "ownerHint": "原文已保存。请查看执行详情中的原因。",
       "runtimeRetired": "语音秘书用的运行时已退役",
-      "runtimeRetiredHint": "原文已保存。Cursor CLI 已并入 Grok Build，请在语音设置里换一个运行时。",
+      "runtimeRetiredHint": "原文已保存。Cursor CLI 已并入 Grok Build，请编辑秘书配置并更换运行时。",
       "askAdminToCheck": "请管理员检查服务状态。"
     },
     "sourcesUnavailable": "{{count}} 条原文已保存，等待语音秘书恢复可用后处理。"

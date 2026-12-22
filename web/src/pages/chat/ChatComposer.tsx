@@ -825,7 +825,7 @@ export function ChatComposer({
     { key: "request_reply", label: t("modeSendReply"), description: t("modeSendReplyDesc") },
     { key: "mail", label: t("modeMail"), description: t("modeMailDesc") },
   ];
-  const plainChat = sharedChat && !replyTarget && !toTokens.length;
+  const plainChat = sharedChat && !fixedReply && !replyTarget?.toChet && !toTokens.length;
   const canMail =
     !plainChat && messageModeForRecipients("mail", toTokens, !!replyTarget?.toChet) === "mail";
   const modeOptions = allModeOptions.filter(
@@ -970,6 +970,7 @@ export function ChatComposer({
   );
   const sharedPlainTarget =
     plainChat &&
+    !replyTarget &&
     unavailableRecipients.length === 0 &&
     (!destGroupId || destGroupId === selectedGroupId) &&
     liveGroupMentionTokens.length === 0 &&

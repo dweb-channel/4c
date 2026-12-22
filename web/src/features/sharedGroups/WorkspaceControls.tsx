@@ -132,14 +132,16 @@ export function WorkspacePath({ path, label }: { path: string; label?: string })
     copied === undefined ? "workspace.copyPath" : copied ? "common:copied" : "common:copyFailed",
   );
   return (
-    <div className="flex min-w-0 items-center gap-1 text-xs text-[var(--color-text-secondary)]">
-      {label && <span className="shrink-0">{label}</span>}
+    <div className="flex min-w-0 items-center gap-2 rounded-lg bg-[var(--glass-tab-bg)]/55 px-2.5 py-1.5 text-xs text-[var(--color-text-secondary)]">
+      {label && (
+        <span className="shrink-0 font-medium text-[var(--color-text-primary)]">{label}</span>
+      )}
       <button
         type="button"
         dir="rtl"
         title={path}
         aria-expanded={expanded}
-        className={`min-w-0 rounded-sm text-left font-mono hover:text-[var(--color-text-primary)] focus-visible:outline-offset-2 ${expanded ? "break-all select-text" : "truncate"}`}
+        className={`min-w-0 flex-1 rounded-sm text-left font-mono hover:text-[var(--color-text-primary)] focus-visible:outline-offset-2 ${expanded ? "break-all select-text" : "truncate"}`}
         onClick={() => setExpanded(!expanded)}
       >
         <bdi dir="ltr">{path}</bdi>
@@ -148,6 +150,7 @@ export function WorkspacePath({ path, label }: { path: string; label?: string })
         type="button"
         size="iconSm"
         variant="ghost"
+        className="shrink-0"
         title={hint}
         aria-label={hint}
         onClick={async () => {

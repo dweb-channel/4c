@@ -443,9 +443,8 @@ export function useChatTab({
       if (id) out.add(id);
     }
     for (const agent of sharedAgents) out.add(agent.id);
-    for (const person of sharedPeople) out.add(`user:${person.handle}`);
     return out;
-  }, [actors, recipientActors, sharedPeople, sharedAgents]);
+  }, [actors, recipientActors, sharedAgents]);
 
   const crossGroupValidRecipientSet = useMemo(() => {
     // Keep an existing service target visible on a changed route so the
@@ -508,7 +507,7 @@ export function useChatTab({
     mentionTriggerIndex,
   );
 
-  // Only an explicit pick in the shared chat menu addresses a member.
+  // People identify the owners of agents, but are not mention targets.
   const mentionSuggestions = useMemo(() => {
     if (
       sharedChat &&
@@ -521,7 +520,6 @@ export function useChatTab({
         filter: mentionFilter,
         local,
         remote: sharedAgents,
-        people: sharedPeople,
         allLabel: t("sharedChat.all"),
         agentCount: t("sharedChat.count", { count: local.length + sharedAgents.length }),
         chet: canReadDelivery,
@@ -551,7 +549,6 @@ export function useChatTab({
     remoteMention,
     sharedChat,
     sharedAgents,
-    sharedPeople,
     canReadDelivery,
     t,
     connectMentions.groups,
@@ -805,7 +802,8 @@ export function useChatTab({
         );
         setToText(next.join(", "));
       } else {
-        // People, agents (including selectors) and Chet are separate audiences.
+        // A legacy person target can be removed from a draft, never added.
+        if (t.startsWith("user:")) return;
         const next =
           t === CHET_SELECTOR || (sharedChat && t === "@all")
             ? [t]
@@ -814,7 +812,7 @@ export function useChatTab({
                   (item) =>
                     item !== CHET_SELECTOR &&
                     !(sharedChat && item === "@all") &&
-                    item.startsWith("user:") === t.startsWith("user:"),
+                    !item.startsWith("user:"),
                 )
                 .concat(t);
         setToText(next.join(", "));

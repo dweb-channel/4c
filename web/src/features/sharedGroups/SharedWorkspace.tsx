@@ -19,12 +19,14 @@ export function SharedWorkspace({
   groupId,
   owner,
   disabled,
+  divided = true,
   onActiveChange,
   onBusyChange,
 }: {
   groupId: string;
   owner: boolean;
   disabled: boolean;
+  divided?: boolean;
   /** true 已就绪；undefined 准备中或暂时出错；false 当前服务不支持共享文件夹。 */
   onActiveChange: (active?: boolean) => void;
   onBusyChange: (busy: boolean) => void;
@@ -154,7 +156,7 @@ export function SharedWorkspace({
   return (
     <section
       aria-labelledby="shared-workspace"
-      className="min-w-0 space-y-2 border-t border-[var(--glass-border-subtle)] pt-4 text-sm"
+      className={`min-w-0 space-y-3 text-sm ${divided ? "border-t border-[var(--glass-border-subtle)] pt-6" : ""}`}
     >
       <h3 id="shared-workspace" className="flex items-center gap-2 font-semibold">
         <FolderSync aria-hidden="true" size={16} />
@@ -169,13 +171,16 @@ export function SharedWorkspace({
           {t(pending ? `workspace.busy.${pending}` : "workspace.preparing")}
         </p>
       )}
-      {active && location && !drafts.some((draft) => draft.path === location) && (
-        <WorkspacePath key={location} path={location} />
+      {active && (location || drafts.length > 0) && (
+        <div className="space-y-1.5">
+          {location && !drafts.some((draft) => draft.path === location) && (
+            <WorkspacePath key={location} path={location} />
+          )}
+          {drafts.map((draft) => (
+            <WorkspacePath key={draft.id} path={draft.path} label={draft.name} />
+          ))}
+        </div>
       )}
-      {active &&
-        drafts.map((draft) => (
-          <WorkspacePath key={draft.id} path={draft.path} label={draft.name} />
-        ))}
       {failure && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="min-w-0 flex-1 break-words text-xs text-[var(--destructive)]">
@@ -201,23 +206,26 @@ export function SharedWorkspace({
       )}
       {active && (
         <>
-          <ul className="space-y-1">
+          <ul className="divide-y divide-[var(--glass-border-subtle)]">
             {branches.map((branch) => {
               const update = state.updates?.[branch];
               const expanded = expandedBranch === branch;
               const revision =
                 branch === "main" ? state.main : (state.branches?.[branch] ?? update?.revision);
               return (
-                <li key={branch} className="flex flex-wrap items-center gap-1">
-                  <div className="mr-auto flex min-w-0 items-center gap-1.5">
+                <li key={branch} className="flex min-h-11 flex-wrap items-center gap-2 py-1.5">
+                  <div className="mr-auto flex min-w-0 items-center gap-2">
                     <GitBranch
                       aria-hidden="true"
                       size={14}
                       className="shrink-0 text-[var(--color-text-muted)]"
                     />
-                    <span className="break-all">{branch}</span>
+                    <span className="break-all font-medium">{branch}</span>
                     {revision && (
-                      <code title={revision} className="text-xs text-[var(--color-text-muted)]">
+                      <code
+                        title={revision}
+                        className="rounded bg-[var(--glass-tab-bg)] px-1.5 py-0.5 font-mono text-xs text-[var(--color-text-secondary)]"
+                      >
                         {revision.slice(0, 8)}
                       </code>
                     )}
@@ -225,7 +233,7 @@ export function SharedWorkspace({
                   {branch === "main" && state.update_available && (
                     <span
                       role="status"
-                      className="text-xs font-medium text-[var(--color-text-secondary)]"
+                      className="rounded-md bg-[var(--glass-tab-bg)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-secondary)]"
                     >
                       {t("workspace.newVersion")}
                     </span>
@@ -235,7 +243,7 @@ export function SharedWorkspace({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="gap-1 px-1.5"
+                      className="gap-1 px-2"
                       aria-expanded={expanded}
                       onClick={() => setExpandedBranch(expanded ? "" : branch)}
                     >
@@ -258,14 +266,14 @@ export function SharedWorkspace({
                     </Button>
                   )}
                   {expanded && update && (
-                    <div className="min-w-0 basis-full pl-5 text-xs text-[var(--color-text-secondary)]">
-                      <ul className="max-h-36 overflow-auto overscroll-contain break-all font-mono">
+                    <div className="min-w-0 basis-full pb-1 pl-6 text-xs text-[var(--color-text-secondary)]">
+                      <ul className="max-h-40 space-y-0.5 overflow-auto overscroll-contain break-all font-mono">
                         {update.files.map((file) => (
                           <li key={file}>{file}</li>
                         ))}
                       </ul>
                       {update.file_count > update.files.length && (
-                        <p>
+                        <p className="mt-1">
                           {t("workspace.omitted", {
                             count: update.file_count - update.files.length,
                           })}
@@ -278,9 +286,11 @@ export function SharedWorkspace({
             })}
           </ul>
           {canManage && review && (
-            <div className="space-y-2 motion-safe:animate-fade-in">
-              <h4 className="break-all font-medium">{review.branch} → main</h4>
-              <ul className="max-h-28 overflow-auto break-all font-mono text-xs text-[var(--color-text-secondary)]">
+            <div className="space-y-3 rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]/30 p-3.5 motion-safe:animate-fade-in">
+              <h4 className="break-all text-xs font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]">
+                {review.branch} → main
+              </h4>
+              <ul className="max-h-32 space-y-0.5 overflow-auto break-all font-mono text-xs text-[var(--color-text-secondary)]">
                 {review.files.map((file) => (
                   <li key={file}>{file}</li>
                 ))}
@@ -288,7 +298,7 @@ export function SharedWorkspace({
               {review.diff && (
                 <pre
                   tabIndex={0}
-                  className="workspace-diff max-h-72 overflow-auto overscroll-contain rounded-lg bg-[var(--diff-background-color)] py-2 text-xs leading-5 text-[var(--diff-text-color)]"
+                  className="workspace-diff max-h-96 overflow-auto overscroll-contain rounded-lg bg-[var(--diff-background-color)] py-2 text-xs leading-5 text-[var(--diff-text-color)]"
                 >
                   <code className="block min-w-max">
                     {review.diff.split("\n").map((line, index) => {

@@ -1,6 +1,6 @@
 {
   "sharedChat": {
-    "placeholder": "グループに送信。@ でメンバーを指定",
+    "placeholder": "グループに送信。@ でエージェントを指定",
     "placeholderDefault": "既定の宛先は {{name}}。@ で変更",
     "all": "全員",
     "count_one": "エージェント {{count}} 件",
@@ -357,7 +357,7 @@
   "builtInAssistantOpenShort": "開く",
   "voiceSecretaryMobileOptions": "音声オプション",
   "voiceSecretaryTitle": "音声秘書",
-  "voiceSecretaryManualHint": "このワークスペースで録音し、グループの文書とタスクを管理します。Runtime、音声認識、整理の既定値はグローバル秘書設定で管理します。",
+  "voiceSecretaryManualHint": "ここで録音し、グループの文書とタスクを管理します。実行画面で秘書の設定を編集できます。",
   "voiceLibraryCount": "{{count}} 件のドキュメント",
   "voiceSecretaryDocumentRenameAction": "名前を変更",
   "voiceSecretaryDocumentRenameTitle": "ドキュメント名を変更",
@@ -550,6 +550,7 @@
   "voiceSecretaryActiveDocumentBadge": "現在",
   "voiceSecretaryViewingDocumentBadge": "表示中",
   "voiceSecretaryCaptureTargetBadge": "既定",
+  "voiceSecretaryDocumentNeedsAttention": "未完了の整理タスクがあります",
   "voiceSecretarySetCaptureTarget": "既定にする",
   "voiceSecretaryDocumentActions": "{{title}} の操作",
   "voiceSecretarySettingCaptureTarget": "設定中…",

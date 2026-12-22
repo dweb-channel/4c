@@ -2026,13 +2026,14 @@
     "deliveryHint": "Webhook 通知の成功後も、Bot によるタスクの取得を待ちます。"
   },
   "voiceSettings": {
+    "editSecretary": "音声秘書を編集",
     "claudeTrustHint": "Claude を初めて使う前に、設定した CLAUDE_CONFIG_DIR で $CCCC_HOME/voice-secretary/jobs を一度信頼してください。以後のタスクは親ディレクトリの信頼を引き継ぎます。設定のためにモデルへ依頼する必要はありません。",
     "nativePermissionHint": "一つの常駐会話で各グループのタスクを処理し、結果の保存先は CCCC が固定します。ファイルとネットワークへのアクセスはランタイムの権限に従います。",
     "backlogTitle": "保存済みの入力 {{count}} 件が未処理です",
     "backlogHint": "保存済み入力の扱いを選んでください。処理すると Runtime の利用枠を消費します。保留した入力は未処理のまま残ります。",
     "processBacklog": "保存済み入力を処理してから、新しい入力も処理する",
     "holdBacklog": "保存済み入力は保留し、新しい入力だけ処理する",
-    "sourcesHeld": "入力 {{count}} 件を未処理で保留しています。必要なときに共有音声設定から処理を選べます。",
+    "sourcesHeld": "入力 {{count}} 件が保留中です。秘書の実行画面の「編集」から処理を選べます。",
     "sourcesInvalid": "保存済み入力 {{count}} 件のタスク情報が無効で、処理できません。原文は保持され、他の有効な入力の処理は続行できます。",
     "refresh": "更新",
     "title": "音声",
@@ -2089,8 +2090,8 @@
     "forwardProposal": "確認して送信",
     "profileUsage": "インスタンス全体 · 音声秘書",
     "sourcesDeferred": "{{count}} 件の入力は保存済みで、処理枠を待っています。空き次第、自動でキューに追加されます。",
-    "sourcesUnconfigured": "{{count}} 件の入力を保存しています。音声設定でグローバル秘書を設定して処理できます。",
-    "sourcesUnprocessed": "{{count}} 件の文書入力はまだ文書に反映されていません：",
+    "sourcesUnconfigured": "入力 {{count}} 件は保存済みです。秘書の実行画面で「編集」を選び、設定してください。",
+    "sourcesUnprocessed": "{{count}} 件の文書入力が未反映です",
     "discardUnprocessed": "破棄",
     "resubmitUnprocessed": "再送信",
     "discardUnprocessedConfirm": "未反映の文書入力 {{count}} 件を破棄しますか？どの文書にも反映されず、該当タスクは再試行できなくなります。実行中・待機中のタスクには影響しません。",
@@ -2163,7 +2164,8 @@
       "queued": "{{count}} 件のタスクが待機中",
       "pending": "未反映の入力 {{count}} 件",
       "attention": "{{count}} 件のタスクに対応が必要",
-      "recent": "最近のタスク {{count}} 件"
+      "recent": "最近のタスク {{count}} 件",
+      "details": "詳細"
     },
     "resident": {
       "title": "音声秘書",
@@ -2175,7 +2177,7 @@
       "terminalHint": "秘書の端末を直接操作できます。文書更新と推敲結果は元のタスクの対象に反映されます。",
       "manualTurn": "端末からの入力を処理中です。終了後に待機中のタスクを続行します。",
       "notStartedHint": "最初のタスクで秘書が起動し、タスクの間も待機します。",
-      "outputHint": "実行内容をここに表示します。この管理セッションにはネイティブ端末がありません。",
+      "outputHint": "タスクが始まると進捗がここに表示されます。",
       "phases": {
         "not_started": "未起動",
         "starting": "起動中",
@@ -2194,10 +2196,10 @@
       "invalidConfiguration": "音声秘書の設定を確認してください",
       "ownerUnavailable": "音声秘書を利用できません",
       "configureHint": "入力は保存されています。秘書を設定すると処理できます。",
-      "configurationHint": "入力は保存されています。診断情報と音声設定を確認してください。",
+      "configurationHint": "入力は保存されています。診断情報と秘書の設定を確認してください。",
       "ownerHint": "入力は保存されています。実行詳細で原因を確認してください。",
       "runtimeRetired": "音声秘書のランタイムは廃止されました",
-      "runtimeRetiredHint": "入力は保存されています。Cursor CLI は Grok Build に統合されました。音声設定で別のランタイムを選んでください。",
+      "runtimeRetiredHint": "入力は保存されています。Cursor CLI は Grok Build に統合されました。秘書の設定で別のランタイムを選んでください。",
       "askAdminToCheck": "管理者にサービスの確認を依頼してください。"
     },
     "sourcesUnavailable": "{{count}} 件の入力は保存されています。音声秘書が利用可能になるまで待機しています。"

@@ -36,13 +36,19 @@ The matching composer acknowledgment determines whether a draft was inserted.
 Opening a terminal never creates a model task; closing the panel only hides it.
 Shared execution/terminal access requires an instance administrator. Recording
 and Dictation do not depend on the terminal or an available model.
-If the global Secretary cannot start, the workspace and Secretary settings show
+If the global Secretary cannot start, the workspace and runtime editor show
 the failed startup stage and affected Group or task. Saved inputs are retained;
 you do not need a terminal log to see this cause. Unrelated old Runtime settings
 do not block the Secretary, and viewing status does not retry failed work.
 
-Open **Settings → This instance → Voice → Voice Secretary** to select a Runtime
-directly or link a Runtime Profile, and manage recognition and document-processing defaults. Secretary supports the same
+In the Voice Secretary workspace, open **Execution details → Edit** to select a
+Runtime or link a Runtime Profile. **Configure** opens the same editor when
+setup is incomplete. The execution panel shares the member terminal's header and
+action bar. A native session accepts terminal input. For ACP and RPC sessions,
+the panel shows the current activity and output as read-only text. Use **Cancel
+task** to stop work or **New session** when the session is idle.
+
+Secretary supports the same
 structured runtimes as Chet except Mistral Vibe: **Codex, Claude Code, OpenCode,
 Kilo and Pi**, and the ACP mode of a runtime that has one, such as **Grok Build,
 Antigravity, GitHub Copilot or Devin**. A Grok Build or Hermes Agent Profile runs in
@@ -56,15 +62,17 @@ Claude installation and `CLAUDE_CONFIG_DIR` before starting Secretary work. Crea
 the directory first if it does not yet exist. This is the shared runtime workspace. This setup does not require
 sending a model prompt. An untrusted directory
 is reported as a startup failure, not silently bypassed or retried.
+A document task queued again after a trust refusal takes a fresh copy before
+the first prompt. Resolve the trust prompt first. For tasks already marked
+failed, retry from the document view.
 Secretary instructions restrict work to the fixed target and its working copy.
 Codex and Claude use dedicated MCP configurations; Copilot disables other configured
 servers and built-in MCPs for the task process. Other providers may still expose
 user-configured services; this is not a filesystem or connected-service sandbox.
-All voice settings use **Settings → This instance → Voice**, with two tabs:
-**Realtime calls** and **Voice Secretary**. Realtime calls has the call's voice service and
+Open **Settings → This instance → Voice** for shared voice preferences. Realtime calls has the call's voice service and
 speaking voice, response detail and speaking style, and call announcements; they apply to every
-call, whoever it talks to. Secretary has Runtime/model, capture and recognition, and
-document-processing sections. In Chet's own panel, select Chet's name to edit its Runtime
+call, whoever it talks to. **Voice Secretary** has two sections, **Capture and recognition** and
+**Document processing**. In Chet's own panel, select **Edit** to edit its Runtime
 or the switch in the header to change Unattended mode. Chet and the Secretary
 have the same direct/Profile choices. Their credentials, contexts and results
 stay separate.
@@ -336,7 +344,8 @@ Right-click a working-document row (or press Shift+F10 with the row focused) to
 select, archive, or delete that exact document. Archive keeps the file and marks
 the document archived. Delete removes it from the active and archived lists,
 clears its quoted references and capture target, and chooses another active
-document. A confirmation names the document before either mutation. Rename changes
+document. Before archiving or deleting, check the document name and path in the
+confirmation dialog. Press Escape to cancel and return to the row. Rename changes
 only the display title; the file keeps its path. During
 recording these menu actions are disabled; the server also rejects deletion while
 the group holds a recording lease.

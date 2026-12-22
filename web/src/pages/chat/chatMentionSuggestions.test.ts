@@ -16,13 +16,13 @@ it("keeps remote agent IDs distinct, and offers the whole group only as an expli
       filter,
       local: [{ id: "dev" }],
       remote: [{ id: "bob-dev", handle: "bob", title: "dev", enabled: true }],
-      people: [{ name: "Bob", handle: "bob", removed: false }],
       allLabel: "全体成员",
       agentCount: "2 个 Agent",
       chet: false,
     });
   expect(matches("dev").map((x) => x.value)).toEqual(["dev", "bob-dev"]);
-  expect(matches("bob")[0].value).toBe("user:bob");
+  expect(matches("bob").map((item) => item.value)).toEqual(["bob-dev"]);
+  expect(matches("user:bob")).toEqual([]);
   expect(matches("bob-dev")[0].description).toBe("bob");
   expect(matches("all")).toMatchObject([
     { value: "@all", label: "全体成员", description: "2 个 Agent" },

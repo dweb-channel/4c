@@ -102,10 +102,10 @@ export function ChatMembers({
 
   const rowClass =
     "flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm pointer-coarse:min-h-11";
-  function row(entry: Entry, recipient?: string, person?: { owner?: boolean; self?: boolean }) {
+  function row(entry: Entry, person?: { owner?: boolean; self?: boolean }) {
     const label = entry.title?.trim() || entry.id;
-    const active = !!recipient && selected.includes(recipient);
-    const selectable = !!recipient && canSelect && entry.enabled !== false;
+    const active = !person && selected.includes(entry.id);
+    const selectable = !person && canSelect && entry.enabled !== false;
     const content = (
       <>
         {person ? (
@@ -159,7 +159,7 @@ export function ChatMembers({
           active && "bg-[var(--glass-accent-bg)]",
         )}
         aria-pressed={active}
-        onClick={() => choose(recipient)}
+        onClick={() => choose(entry.id)}
       >
         {content}
       </button>
@@ -181,23 +181,22 @@ export function ChatMembers({
   const list = (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 text-[var(--color-text-primary)]">
       {people.map((person) => {
-        const id = "user:" + person.handle;
         const agents = shared.agents?.filter((a) => a.handle === person.handle) ?? [];
         return (
-          <section key={id} className="mb-3">
-            {row({ id, title: person.name || person.handle }, id, person)}
+          <section key={person.handle} className="mb-3">
+            {row({ id: person.handle, title: person.name }, person)}
             {agents.length > 0 && (
               <div className="ml-5 border-l border-[var(--glass-border-subtle)] pl-1">
-                {agents.map((a) => row(a, a.id))}
+                {agents.map((a) => row(a))}
               </div>
             )}
           </section>
         );
       })}
-      {row({ id: shared.handle }, undefined, { self: true, owner: shared.owner })}
+      {row({ id: shared.handle }, { self: true, owner: shared.owner })}
       {actors.length > 0 && (
         <div className="ml-5 border-l border-[var(--glass-border-subtle)] pl-1">
-          {actors.map((a) => row(a, a.id))}
+          {actors.map((a) => row(a))}
         </div>
       )}
     </div>
@@ -284,7 +283,7 @@ export function ChatMembers({
               }
             }}
           >
-            <div className="flex items-center justify-between gap-2 py-4 pl-4 pr-12">
+            <div className="flex items-center justify-between gap-2 py-4 pl-4 pr-20">
               <DialogTitle className="min-w-0 truncate text-base">{title}</DialogTitle>
               {inviteButton}
             </div>

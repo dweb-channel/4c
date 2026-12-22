@@ -45,7 +45,6 @@ export function VoiceSettingsTab({
     if (selected && initialFocusRef) initialFocusRef.current = selected;
     selected?.focus({ preventScroll: true });
   }, [isActive, featureRequest, audioRequest, section, initialFocusRef]);
-  const [profileEditing, setProfileEditing] = useState(false);
   const [asrEditing, setAsrEditing] = useState({ dirty: false, busy: false });
   const [modelsBusy, setModelsBusy] = useState(false);
   const [leaveError, setLeaveError] = useState("");
@@ -54,30 +53,14 @@ export function VoiceSettingsTab({
     [],
   );
   const beforeLeave = useCallback(() => {
-    if (
-      form.saving ||
-      form.preferencesSaving ||
-      form.profileSaving ||
-      asrEditing.busy ||
-      modelsBusy ||
-      profileEditing
-    ) {
+    if (form.preferencesSaving || asrEditing.busy || modelsBusy) {
       setLeaveError(t("voiceSettings.waitForSave"));
       return false;
     }
     return (
       !(form.hasChanges || asrEditing.dirty) || window.confirm(t("voiceSettings.discardChanges"))
     );
-  }, [
-    form.saving,
-    form.preferencesSaving,
-    form.profileSaving,
-    form.hasChanges,
-    asrEditing,
-    modelsBusy,
-    profileEditing,
-    t,
-  ]);
+  }, [form.preferencesSaving, form.hasChanges, asrEditing, modelsBusy, t]);
   useEffect(() => {
     onBeforeLeaveChange(beforeLeave);
     return () => onBeforeLeaveChange(() => true);
@@ -118,7 +101,6 @@ export function VoiceSettingsTab({
           visible={section === "secretary"}
           form={form}
           leaveError={leaveError}
-          onProfileEditingChange={setProfileEditing}
           onAsrEditingChange={updateAsrEditing}
           onModelsBusyChange={setModelsBusy}
         />

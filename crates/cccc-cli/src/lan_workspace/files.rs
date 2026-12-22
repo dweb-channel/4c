@@ -41,6 +41,25 @@ const DIRECTORY: OFlags = OFlags::DIRECTORY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+// Serve and publish run in separate processes. Keep the reviewed draft head
+// stable until publication has either completed or failed.
+pub(super) struct ProjectWriteLock(File);
+
+impl ProjectWriteLock {
+    pub(super) fn acquire(root: &Path) -> Result<Self> {
+        let lock = cccc_core::fs::try_exclusive_lock(&root.join("write.lock"))?
+            .context("project busy; retry the operation")?;
+        Ok(Self(lock))
+    }
+}
+
+impl Drop for ProjectWriteLock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a duplicate descriptor until exec.
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 pub fn require_space(path: &Path, bytes: u64) -> Result<()> {
     let available = fs2::available_space(path)?;
     if available < bytes {
@@ -124,7 +143,6 @@ fn allowed_path(name: &str, directory: bool) -> bool {
                 | "target"
                 | "dist"
                 | "build"
-                | "vendor"
                 | "__pycache__"
                 | "id_rsa"
                 | "id_ed25519"
@@ -179,6 +197,7 @@ fn check_name(seen: &mut BTreeMap<String, String>, name: &str) -> Result<()> {
 fn visit(
     root: &Path,
     only: Option<&[String]>,
+    baseline: Option<&Hashes>,
     mut consume: impl FnMut(&str, &mut File, u64, u32) -> Result<()>,
 ) -> Result<()> {
     #[cfg(unix)]
@@ -275,7 +294,14 @@ fn visit(
             }
             continue;
         }
-        if !allowed(&name) {
+        // Git exports carry vendored source. Do not upload a dependency cache
+        // that a build creates later in an agent's writable checkout.
+        if !allowed(&name)
+            || baseline.is_some_and(|known| {
+                name.split('/').any(|p| p.eq_ignore_ascii_case("vendor"))
+                    && !known.contains_key(&name)
+            })
+        {
             continue;
         }
         ensure!(
@@ -293,16 +319,20 @@ fn mode(bits: u32) -> u32 {
 }
 
 pub fn hashes(root: &Path) -> Result<Hashes> {
-    hash_files(root, None)
+    hash_files(root, None, None)
+}
+
+pub fn draft_hashes(root: &Path, baseline: &Hashes) -> Result<Hashes> {
+    hash_files(root, None, Some(baseline))
 }
 
 pub fn hashes_for(root: &Path, names: &[String]) -> Result<Hashes> {
-    hash_files(root, Some(names))
+    hash_files(root, Some(names), None)
 }
 
-fn hash_files(root: &Path, only: Option<&[String]>) -> Result<Hashes> {
+fn hash_files(root: &Path, only: Option<&[String]>, baseline: Option<&Hashes>) -> Result<Hashes> {
     let mut hashes = Hashes::new();
-    visit(root, only, |name, file, size, mode| {
+    visit(root, only, baseline, |name, file, size, mode| {
         let mut hash = Sha256::new();
         hash.update(mode.to_be_bytes());
         ensure!(io::copy(file, &mut hash)? == size, "file changed: {name}");
@@ -349,7 +379,7 @@ fn pack_files(
     dest.set_len(0)?;
     let writer = BufWriter::new(&mut *dest);
     let mut archive = tar::Builder::new(GzEncoder::new(writer, Compression::fast()));
-    visit(root, only, |name, file, size, mode| {
+    visit(root, only, None, |name, file, size, mode| {
         let mut header = tar::Header::new_gnu();
         header.set_size(size);
         header.set_mode(mode);
@@ -421,7 +451,7 @@ pub fn copy_seed(root: &Path, dest: &Path) -> Result<()> {
         "use a clean export without .git"
     );
     stage(dest, |tmp| {
-        visit(root, None, |name, file, size, mode| {
+        visit(root, None, None, |name, file, size, mode| {
             write_file(tmp, name, file, size, mode)
         })
     })
@@ -496,6 +526,17 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn project_lock_releases_even_with_an_inherited_handle() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let first = ProjectWriteLock::acquire(dir.path())?;
+        let _inherited = first.0.try_clone()?;
+        assert!(ProjectWriteLock::acquire(dir.path()).is_err());
+        drop(first);
+        let _second = ProjectWriteLock::acquire(dir.path())?;
+        Ok(())
+    }
+
+    #[test]
     fn portable_names_reject_devices_streams_and_case_collisions() -> Result<()> {
         for path in [
             "NUL.txt",
@@ -515,6 +556,27 @@ mod tests {
         assert!(check_name(&mut seen, "src/tool/other").is_err());
         assert!(check_name(&mut seen, "src/TOOL").is_err());
         assert!(check_name(&mut seen, "src/Tool/RUN").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn drafts_keep_vendored_source_but_skip_new_dependency_caches() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir_all(root.join("vendor/pkg"))?;
+        let source = "vendor/pkg/lib.rs";
+        fs::write(root.join(source), "first")?;
+        fs::write(root.join("vendor/pkg/.env"), "never share")?;
+        fs::write(root.join("vendor/pkg/private.key"), "never share")?;
+        let baseline = hashes(root)?;
+        assert_eq!(baseline.len(), 1);
+        fs::write(root.join(source), "edit")?;
+        fs::write(root.join("vendor/cache.bin"), "local")?;
+        fs::write(root.join("new.rs"), "new")?;
+        let draft = draft_hashes(root, &baseline)?;
+        assert_ne!(draft[source], baseline[source]);
+        assert_eq!(draft.len(), 2);
+        assert!(draft.contains_key("new.rs"));
         Ok(())
     }
 

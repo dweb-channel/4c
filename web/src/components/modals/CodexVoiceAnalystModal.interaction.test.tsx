@@ -261,7 +261,8 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     };
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     expect(host.querySelector("[data-chet-actions]")).toBeNull();
-    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).not.toBeNull();
+    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
+    expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
     await clickText("chet.activity");
     expect(terminal?.getAttribute("data-visible")).toBe("true");
     await act(async () => {
@@ -275,9 +276,10 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     );
     const actions = host.querySelector("[data-chet-actions]");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    // 编辑固定在标题栏，底栏不再放编辑键。
+    // 编辑位于工作过程 PTY 下方，标题栏与底栏不再放编辑键。
     expect(actions?.querySelector("[data-chet-edit-key]")).toBeNull();
-    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).not.toBeNull();
+    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
+    expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
     await clickText("codexVoiceShowAnalyst");
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("#codex-voice-analyst-pane")?.classList.contains("flex")).toBe(true);
@@ -389,8 +391,8 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
         ),
       );
       const edit = buttonByLabel(host, "modals:chet.edit.menu");
-      expect(edit.textContent).toContain("Chet");
-      expect(edit.closest("[data-modal-header]")).not.toBeNull();
+      expect(edit.textContent).toContain("common:edit");
+      expect(edit.closest("[data-chet-analyst-footer]")).not.toBeNull();
       expect(edit.hasAttribute("data-chet-edit-key")).toBe(true);
       expect(document.querySelector("[data-lcd-menu]")).toBeNull();
       const nextFrame = () =>

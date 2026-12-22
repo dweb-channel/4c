@@ -1,7 +1,7 @@
 {
   "sharedChat": {
-    "placeholder": "发到群聊，输入 @ 点名",
-    "placeholderDefault": "默认发给 {{name}}，输入 @ 换人",
+    "placeholder": "发到群聊，输入 @ 选择智能体",
+    "placeholderDefault": "默认发给 {{name}}，输入 @ 选择智能体",
     "all": "全体成员",
     "count_one": "{{count}} 个 Agent",
     "count_other": "{{count}} 个 Agent",
@@ -361,7 +361,7 @@
   "builtInAssistantOpenShort": "打开",
   "voiceSecretaryMobileOptions": "语音选项",
   "voiceSecretaryTitle": "语音秘书",
-  "voiceSecretaryManualHint": "在此录音，并管理本组文档和任务。Runtime、识别与整理默认值在全局语音秘书设置中管理。",
+  "voiceSecretaryManualHint": "在此录音，管理本组的文档和任务。进入「执行详情」可编辑秘书配置。",
   "voiceSecretaryWorkspaceHint": "采集语音、维护工作文档，并请求语音秘书整理或发送内容。",
   "voiceSecretaryWorkspaceHintInstruction": "语音会作为请求交给语音秘书直接处理。",
   "voiceSecretaryWorkspaceHintPrompt": "语音会被快速润色为待发送提示词并回填输入框。",
@@ -550,6 +550,7 @@
   "voiceSecretaryActiveDocumentBadge": "当前",
   "voiceSecretaryViewingDocumentBadge": "正在查看",
   "voiceSecretaryCaptureTargetBadge": "默认",
+  "voiceSecretaryDocumentNeedsAttention": "有未完成的整理任务",
   "voiceSecretarySetCaptureTarget": "设为默认",
   "voiceSecretaryDocumentActions": "{{title}} 的操作",
   "voiceSecretarySettingCaptureTarget": "设置中…",

@@ -13,7 +13,12 @@ from pathlib import Path
 
 DEFAULT = Path("target/debug", "cccc.exe" if os.name == "nt" else "cccc")
 BRANCH = "agent-bob-dev"
-SEED = {"src/example.txt": b"original\n", "empty.txt": b"", "docs/示例.bin": b"\x00\xff\r\n"}
+SEED = {
+    "src/example.txt": b"original\n",
+    "empty.txt": b"",
+    "docs/示例.bin": b"\x00\xff\r\n",
+    "vendor/shared-lib/src/lib.rs": b"pub fn fixture() {}\n",
+}
 
 
 def wait_for(description, check):

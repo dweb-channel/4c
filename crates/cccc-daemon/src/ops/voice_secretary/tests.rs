@@ -663,6 +663,62 @@ fn startup_reconstructs_unclaimed_global_sources_but_never_replays_admitted_work
 }
 
 #[test]
+fn refused_document_launch_recaptures_the_document_only_after_requeue() {
+    let f = Fixture::new();
+    let target = json!({"group_id":f.group, "document_path":"notes.md", "content":"before"});
+    request(&f.home, "assistant_voice_document_save", target).unwrap();
+    let accepted = request(&f.home, "assistant_voice_document_instruction", json!({
+        "group_id":f.group, "document_path":"notes.md", "instruction":"summarize", "input_append_id":"retry"
+    })).unwrap();
+    let store = task_store(&f.home);
+    let id = accepted["secretary_task_id"].as_str().unwrap();
+    let task = store.load(id).unwrap();
+    let file = super::super::assistants::secretary_document_file(&f.home, &task).unwrap();
+    let start = || {
+        store
+            .update(id, |task| {
+                clear_queued_snapshot(task);
+                task.phase = SecretaryTaskPhase::Starting;
+                task.cleanup_confirmed = false;
+                Ok(())
+            })
+            .unwrap()
+    };
+    start();
+    store.prepare_document(id, &file).unwrap();
+    assert!(store.prepare_document(id, &file).is_err());
+    for legacy in [true, false] {
+        store
+            .update(id, |task| {
+                task.phase = SecretaryTaskPhase::Queued;
+                task.cleanup_confirmed = true;
+                if !legacy {
+                    clear_queued_snapshot(task);
+                    assert!(task.base_version.is_empty() && task.document_file.is_none());
+                }
+                Ok(())
+            })
+            .unwrap();
+        let edited = if legacy {
+            "edited while waiting"
+        } else {
+            "edited again"
+        };
+        std::fs::write(&file, edited).unwrap();
+        start();
+        store.prepare_document(id, &file).unwrap();
+        assert_eq!(
+            store.load(id).unwrap().base_version,
+            digest(edited.as_bytes())
+        );
+        assert_eq!(
+            std::fs::read_to_string(store.workspace(id).unwrap().join("document.md")).unwrap(),
+            edited
+        );
+    }
+}
+
+#[test]
 fn unchanged_document_submission_confirms_sources_without_incrementing_revision() {
     let fixture = Fixture::new();
     request(

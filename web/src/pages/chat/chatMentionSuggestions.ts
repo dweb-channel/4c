@@ -1,4 +1,4 @@
-import type { Actor, GroupMeta, SharedGroupAgent, SharedGroupPerson } from "../../types";
+import type { Actor, GroupMeta, SharedGroupAgent } from "../../types";
 import type { ConnectMentionGroup } from "../../hooks/useConnectMentionGroups";
 import type { GroupTaskIndexEntry } from "../../hooks/chat/useGroupTaskIndex";
 
@@ -45,7 +45,6 @@ export function sharedMentionSuggestions({
   filter,
   local,
   remote,
-  people,
   allLabel,
   agentCount,
   chet,
@@ -53,7 +52,6 @@ export function sharedMentionSuggestions({
   filter: string;
   local: Pick<Actor, "id" | "title">[];
   remote: SharedGroupAgent[];
-  people: SharedGroupPerson[];
   allLabel: string;
   agentCount: string;
   chet: boolean;
@@ -64,8 +62,6 @@ export function sharedMentionSuggestions({
   for (const actor of local)
     add(actor.id, actor.title || actor.id, actor.title ? actor.id : undefined);
   for (const agent of remote) add(agent.id, agent.title || agent.id, agent.handle);
-  for (const person of people)
-    add(`user:${person.handle}`, person.name || person.handle, `user:${person.handle}`);
   if (chet) add("@chet", "Chet");
   if (local.length + remote.length) add("@all", allLabel, agentCount);
   const needle = filter.trim().toLowerCase();

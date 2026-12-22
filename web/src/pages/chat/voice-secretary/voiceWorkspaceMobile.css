@@ -27,6 +27,12 @@
   [data-voice-mobile-sheet].glass-modal {
     padding: 12px 8px max(8px, env(safe-area-inset-bottom, 0px));
   }
+  [data-voice-mobile-sheet][data-voice-sheet-mode="execution"].glass-modal {
+    padding: 4px 0 env(safe-area-inset-bottom, 0px);
+  }
+  [data-voice-sheet-mode="execution"] [data-voice-sheet-header] {
+    padding: 0 12px 4px;
+  }
   [data-voice-sheet-close] {
     min-width: 44px;
     min-height: 44px;
@@ -48,7 +54,7 @@
     padding: 8px 0 0;
   }
   [data-voice-workspace-body][data-voice-body-mode="execution"] {
-    padding: 8px;
+    padding: 0;
   }
   [data-voice-input-bar] button,
   [data-voice-ask-item] button,

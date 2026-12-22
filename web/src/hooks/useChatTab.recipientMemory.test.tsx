@@ -101,7 +101,7 @@ describe("composer recipient isolation through actual send callbacks", () => {
   const chip = (id: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent === id);
 
-  it("shows only the active shared roster and addresses a member without clearing the draft", async () => {
+  it("shows people as labels and selects their agents without clearing the draft", async () => {
     const header = document.createElement("header");
     const composer = document.createElement("textarea");
     const roster = (
@@ -136,6 +136,9 @@ describe("composer recipient isolation through actual send callbacks", () => {
       );
       expect(header.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
       expect(host.textContent).not.toContain("former-dev");
+      expect(host.textContent).toContain("Alice");
+      expect(host.textContent).toContain("Carol");
+      expect(host.querySelectorAll("section button")).toHaveLength(1);
       const target = [...host.querySelectorAll("button")].find((b) =>
         b.textContent?.includes("alice-dev"),
       );
@@ -164,7 +167,7 @@ describe("composer recipient isolation through actual send callbacks", () => {
       useGroupStore.setState({
         groupDoc: { group_id: "g-a", shared_group: { ...shared, agents } },
       });
-      useComposerStore.getState().setToText("user:alice");
+      useComposerStore.getState().setToText("");
     });
     expect(chip("former-dev")).toBeUndefined();
     expect(chip("alice-off")).toBeUndefined();
@@ -241,47 +244,35 @@ describe("composer recipient isolation through actual send callbacks", () => {
     });
     await act(async () => {
       useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
-      useComposerStore.getState().setToText("user:alice");
+      useComposerStore.getState().setToText("peer-2");
     });
     await act(async () => chat.sendMessage());
-    expect(chat.toTokens).toEqual(["user:alice"]);
+    expect(chat.toTokens).toEqual(["peer-2"]);
     expect(useComposerStore.getState().composerText).toBe("first message");
   });
 
-  it("addresses people without agents and keeps body mentions out of routing", async () => {
-    expect(chip("user:alice")).toBeUndefined();
+  it("keeps a legacy person draft from silently going to the local lead", async () => {
     await act(async () => {
-      root.render(<Harness members={[]} />);
-      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } });
-      useComposerStore.setState({
-        toText: "@all",
-        messageMode: "mail",
-        composerText: "@user:carol hello",
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, local_foreman_id: "peer-1" } },
       });
+      useComposerStore.getState().setToText("user:alice");
     });
-    expect(chip("user:bob")).toBeUndefined();
-    expect(chip("user:former")).toBeUndefined();
-    await act(async () => chip("user:alice")!.click());
-    expect(chip("user:alice")?.getAttribute("aria-pressed")).toBe("true");
-    expect(chat.toTokens).toEqual(["user:alice"]);
-    vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
-    await act(async () => chat.sendMessage());
-    expect(vi.mocked(api.sendMessage).mock.calls[0].slice(0, 5)).toEqual([
-      "g-a",
-      "@user:carol hello",
-      ["user:alice"],
-      undefined,
-      "send",
-    ]);
+    expect(chip("user:alice")).toBeUndefined();
+    expect(chip("user:carol")).toBeUndefined();
     expect(chat.toTokens).toEqual([]);
-    await act(async () => chip("user:carol")!.click());
-    expect(chat.toTokens).toEqual(["user:carol"]);
-    await act(async () => chip("@all")!.click());
-    expect(chat.toTokens).toEqual(["@all"]);
+    expect(chat.unavailableRecipients).toEqual(["user:alice"]);
+    await act(async () => chat.sendMessage());
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(useComposerStore.getState().composerText).toBe("first message");
+    await act(async () => chat.toggleRecipient("user:alice"));
+    expect(chat.unavailableRecipients).toEqual([]);
+    await act(async () => chat.toggleRecipient("user:alice"));
+    expect(useComposerStore.getState().toText).toBe("");
   });
 
   it.each([
-    ["user:carol", "user:carol"],
+    ["user:carol", ""],
     ["peer-1", "peer-1"],
     ["user", "@all"],
     ["user", ""],
@@ -408,7 +399,6 @@ describe("composer recipient isolation through actual send callbacks", () => {
         data: { to: ["user"], text: "hi" },
       }),
     );
-    await act(async () => chat.toggleRecipient("user:alice"));
     await act(async () => chat.sendMessage());
     expect(api.sendMessage).not.toHaveBeenCalled();
     expect(api.replyMessage).not.toHaveBeenCalled();
@@ -419,34 +409,25 @@ describe("composer recipient isolation through actual send callbacks", () => {
     });
   });
 
-  it("replies to the person and blocks stale or removed targets instead of falling back", async () => {
+  it("quotes human authors and old person-only audiences without selecting anyone", async () => {
     await act(async () =>
-      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } }),
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, local_foreman_id: "peer-1" } },
+      }),
     );
-    const message = {
-      id: "evt_shared",
-      by: "user:alice",
-      kind: "chat.message",
-      data: { to: ["user"], text: "hello" },
-    };
-    await act(async () => chat.startReply(message));
-    expect(chat.toTokens).toEqual(["user:alice"]);
-    vi.mocked(api.replyMessage).mockResolvedValue({ ok: true, result: {} });
-    await act(async () => chat.sendMessage());
-    expect(vi.mocked(api.replyMessage).mock.calls[0].slice(0, 4)).toEqual([
-      "g-a",
-      "first message",
-      ["user:alice"],
-      "evt_shared",
-    ]);
-    await act(async () => {
-      chat.startReply({ ...message, by: "user:former" });
-      useComposerStore.getState().setComposerText("still here");
-    });
-    expect(chat.unavailableRecipients).toEqual(["user:former"]);
-    await act(async () => chat.sendMessage());
-    expect(api.replyMessage).toHaveBeenCalledOnce();
-    expect(useComposerStore.getState().composerText).toBe("still here");
+    for (const by of ["user:alice", "user:former", "user"]) {
+      await act(async () =>
+        chat.startReply({
+          id: "evt_shared",
+          by,
+          kind: "chat.message",
+          data: { to: [by === "user" ? "user:alice" : "peer-1"], text: "hello" },
+        }),
+      );
+      expect(chat.toTokens).toEqual([]);
+      expect(chat.unavailableRecipients).toEqual([]);
+      expect(chat.replyTarget).toMatchObject({ eventId: "evt_shared", text: "hello" });
+    }
   });
 
   it("does not offer people on read-only replicas or in another Group", async () => {

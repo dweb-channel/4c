@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.84]
+
+Changes since [4c v0.4.75](https://github.com/dweb-channel/4c/releases/tag/v0.4.75).
+
+### Changed
+
+- Shared Group chat shows members, agent shortcuts and device receipt. New
+  messages without a recipient use the sender's local lead when available.
+  Quoting a person keeps their message in context without assigning an agent.
+- New project snapshots include tracked vendored sources under the same
+  file filters. Existing shared workspaces retain their published version.
+- Voice Secretary now has terminal-style controls, a runtime editor in the
+  execution view, per-document task status and in-app document confirmations.
+
+### Fixed
+
+- Replies to remote agents in the same active share, on-demand attachment
+  downloads, shared-agent startup and AGY prompt detection.
+- Document snapshot retries after a refused Claude launch, and transcript
+  persistence after external speech recognition recovers.
+
+### Upstream
+
 - Includes ChesterRa/cccc v0.4.80 through v0.4.83: forwarded-header and
   presentation-sandbox security fixes, IM replay and terminal draft fixes,
   task checklist search, and task board fixes. Upstream NotebookLM/Group

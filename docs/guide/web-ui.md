@@ -1704,8 +1704,11 @@ For a conversation that everyone can follow, open **Group connections → Invite
 to Group → Start sharing**. To send messages and files between two independent
 teams, use **Connect another Group**. To bring an existing session into this
 Group from a paired computer, choose **Add existing agent**.
-The first share includes committed project files. A Group without a committed
-project starts with an empty shared folder. Once it is ready, use **Create and
+The first share includes committed project files, including eligible source
+under `vendor/`. Files that a dependency manager adds to that directory in a
+draft stay local. Later commits to the owner's Git checkout do not automatically
+update the shared project. A Group without a committed project starts with an
+empty shared folder. Once it is ready, use **Create and
 copy key** and send the key privately. The owner can also invite someone from
 the **Members** panel. On the other computer, choose **Join group chat** in
 the empty sidebar or **New / Join → Join group chat** if you already have Groups.
@@ -1735,13 +1738,13 @@ by invited members are peers. The Group owner's foreman handles `@foreman`.
 In an active shared Group, the **Members** button in the chat header shows the people
 in this Group and their agents. The list opens on the right by default on wide screens.
 On a phone, tap **Members** to open the drawer. The count includes people only.
-Select a person or an enabled agent to address the current draft to them. Review the
-recipient before sending. Disabled agents remain visible. Each terminal stays on its
+Each person's name groups their agents. Select an enabled agent to address the
+current draft to it. Disabled agents remain visible. Each terminal stays on its
 host computer. Ordinary Groups and Groups with only a direct connection have no
 member sidebar. Other Groups’ directories never appear in this list.
 
 Members can read the conversation from when sharing began. Everyone can
-read your message, even when you address it to one person or agent.
+read your message, even when you address it to one agent.
 
 When you send a new message without picking a recipient, the input shows
 which agent on your computer will receive it. For the owner this is the
@@ -1752,17 +1755,16 @@ goes to the people in the chat without waking another agent. Choosing
 
 The shortcut row above the input stays visible on phones and larger screens.
 Group shortcuts come first, followed by the agents on this computer. Select a
-name to address that agent. Select it again to return to the default. To reach someone
-on another computer, type `@` and pick a name or open **Members**.
+name to address that agent. Select it again to return to the default. To reach an
+agent on another computer, type `@` and pick the agent or open **Members**.
 
 Select `@all` to call every enabled agent in the Group. The label shows how
 many agents will receive the message. Pasting `@all` as text selects no one.
 Sending takes one step and clears the selection. The shortcuts stay in order.
 
-**Reply** selects the author, including an agent on another computer. If names
-match, check the ID beside the name. Remove the last mention to keep the
-quote in the conversation without calling an agent. Quoted replies never
-add the local default recipient automatically.
+**Reply** quotes a person's message without calling an agent. To involve an
+agent, select it before sending. Replying to an agent selects that agent,
+including on another computer. Remove the last mention to keep just the quote.
 
 Select the delivery indicator under your own message to check which member
 devices have confirmed receipt and which are still unconfirmed. This indicates

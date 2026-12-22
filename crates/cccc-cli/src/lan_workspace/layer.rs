@@ -57,18 +57,6 @@ pub fn version(value: &str) -> Result<()> {
 }
 
 impl Layer {
-    // Serve and publish run in separate processes. --at can name history, so
-    // keep the draft head stable from the review check through publication.
-    fn write_lock(&self) -> Result<std::fs::File> {
-        let lock = std::fs::File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.root.join("write.lock"))?;
-        fs2::FileExt::try_lock_exclusive(&lock).context("project busy; retry the operation")?;
-        Ok(lock)
-    }
-
     pub(super) async fn call(&self, actor: &str, args: &[&str]) -> Result<Value> {
         let mut command = cccc_runtime::background_tokio_command(&self.bin);
         command
@@ -218,7 +206,7 @@ impl Layer {
             "--expected",
             base,
         ]);
-        let _lock = self.write_lock()?;
+        let _lock = files::ProjectWriteLock::acquire(&self.root)?;
         let head = commit(&self.call(agent, &args).await?)?;
         super::activity::record(&self.root, branch, &head, Some(base), &writes);
         Ok(head)
@@ -227,7 +215,7 @@ impl Layer {
     pub async fn publish(&self, branch: &str, at: &str, expected: &str) -> Result<String> {
         version(at)?;
         version(expected)?;
-        let _lock = self.write_lock()?;
+        let _lock = files::ProjectWriteLock::acquire(&self.root)?;
         let heads = self.heads().await?;
         ensure!(
             heads.get(branch).is_some_and(|v| v == at)

@@ -480,12 +480,17 @@ it("uses consistent shared-group names in recipient chips and reply headers with
         <Harness
           key="reply-carol"
           sharedChat
+          mode="mail"
           sharedDefaultRecipient="dev"
           replyTarget={{ eventId: "e-carol", by: "user:carol", text: "好的" }}
         />,
       ),
     );
     expect(placeholder()).toBe("messagePlaceholder");
+    expect(selected()).toEqual([]);
+    expect(host.querySelector("[data-composer-send-primary]")?.getAttribute("aria-label")).toBe(
+      "sendMessage",
+    );
     expect(host.textContent).toContain("carol");
     expect(host.textContent).not.toContain("user:carol");
 

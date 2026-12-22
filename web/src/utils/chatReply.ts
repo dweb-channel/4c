@@ -131,7 +131,6 @@ export function buildReplyComposerState(
   )
     return null;
   const sharedChat = Boolean(sharedWire || seal || data?.group_chat);
-  // Preserve the exact human target even after removal, so the composer can flag it.
   const addressAuthor =
     by.startsWith("user:") ||
     (by && by !== "user" && actors.some((actor) => String(actor.id || "") === by));
@@ -149,10 +148,14 @@ export function buildReplyComposerState(
   // user can correct a delegated answer in the same thread with its requester.
   const currentChet = isChetMessage(event, groupGeneration);
   const correctsAnswer = currentChet && isChetAnswer(event);
-  // A shared general post stores its human audience for replication. It is
-  // not a list of explicit mentions to copy back into a reply to ourselves.
-  const ownChat = sharedChat && by === "user" && (data?.group_chat || !originalTo.length);
-  const defaultTo = ownChat
+  // Keep the author on the quote. Never copy a person's address or an old
+  // human audience into the shared composer.
+  const ownChat =
+    by === "user" &&
+    (data?.group_chat ||
+      originalTo.every((id) => id === "user" || id === "@user" || id.startsWith("user:")));
+  const quoteOnly = sharedChat && (by.startsWith("user:") || ownChat);
+  const defaultTo = quoteOnly
     ? []
     : correctsAnswer
       ? originalTo

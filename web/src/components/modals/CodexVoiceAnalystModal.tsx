@@ -28,7 +28,7 @@ import { useChetRestart } from "../../features/chet/useChetRestart";
 import type { useCodexVoiceAnalystSettings } from "../../features/codexVoice/useCodexVoiceAnalystSettings";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { useModalA11y } from "../../hooks/useModalA11y";
-import { ChevronDownIcon, EditIcon } from "../Icons";
+import { ChevronDownIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
 import { ModalFrame, type ModalAnchor } from "./ModalFrame";
@@ -297,18 +297,11 @@ export function CodexVoiceAnalystModal({
             working={chet.working || controller.analystWorking}
             className="max-[350px]:hidden"
           />
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-            <button
-              type="button"
-              data-chet-edit-key
-              className="flex min-h-8 items-center gap-1 rounded-md hover:bg-[var(--glass-tab-bg)] focus-visible:outline-2 max-sm:min-h-11"
-              title={t("modals:chet.edit.menu")}
-              aria-label={t("modals:chet.edit.menu")}
-              onClick={openEditor}
-            >
-              Chet
-              <EditIcon size={16} aria-hidden="true" />
-            </button>
+          <h2
+            id="codex-voice-analyst-title"
+            className="text-base font-semibold text-[var(--color-text-primary)]"
+          >
+            Chet
           </h2>
           <ChetImChannelsBadge
             channels={chet.status?.im_channels || []}
@@ -520,6 +513,7 @@ export function CodexVoiceAnalystModal({
                 isDark={isDark}
                 notReady={Boolean(analystProblem)}
                 chet={chet}
+                onEdit={openEditor}
               />
             }
           />

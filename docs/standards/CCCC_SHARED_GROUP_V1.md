@@ -123,8 +123,7 @@ can copy the key again without rotating it.
 The default invitation admits one instance within 24 hours. The owner can
 choose more uses or a different expiry without adding an approval step.
 The invitation panel tells the owner that a new member can read all shared
-history from the moment sharing began. Addressing a person controls delivery
-and does not create a private conversation.
+history from the moment sharing began. Addressed messages remain visible to the Group.
 
 An owner can select **Copy** on a usable invitation after closing the panel,
 refreshing the page or restarting CCCC. This returns the same invitation,
@@ -226,10 +225,12 @@ once everyone has joined.
   with the active human principals. Unaddressed agent messages and quoted
   sends without a target keep this human-only audience.
   All members can read replicated messages, including those that address
-  specific agents. Selecting a suggestion or a member sets a recipient for
-  one send. Pasted text alone cannot direct a task. Mail and requests for
+  specific agents. The Web composer lists agents and group selectors for
+  one send. People remain visible as authors and agent owners. Pasted text
+  alone cannot direct a task. Mail and requests for
   replies require an explicit recipient in a shared Group.
-- **Replies.** A reply may target a current remote agent in the same share
+- **Replies.** Replying to another person in the Web keeps the quote without
+  selecting a recipient. A reply may target a current remote agent in the same share
   by exact ID. The agent must have an enabled card and an active owner.
   A later withdrawal of that card prevents an old reply from reaching a
   replacement with the same ID. The Web keeps the quote when the user removes
@@ -663,7 +664,9 @@ on Windows). Members use the same signed roster and wire protocol regardless
 of the owner's storage engine. Revisions are opaque. Paths on the wire use
 forward slashes. Windows uses a fixed NTFS stream for executable metadata.
 Uncommitted changes, links, submodules, ignored
-build directories and most hidden files are excluded. Resuming the service
+build directories and most hidden files are excluded. Eligible tracked source
+under `vendor/` is included. A draft sync can edit these files, but skips
+new files under `vendor/` that were absent from its checkout. Resuming the service
 reuses its last shared history. A publication changes the shared main
 revision and leaves the owner's original Git working tree untouched.
 

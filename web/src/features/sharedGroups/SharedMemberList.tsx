@@ -24,24 +24,24 @@ export function SharedMemberList({
   const alone = canRemove && active.length <= 1;
 
   return (
-    <section aria-labelledby="shared-members" className="space-y-2">
+    <section aria-labelledby="shared-members" className="space-y-3">
       <h3 id="shared-members" className="text-sm font-semibold">
         {t("shared.members", { count: active.length })}
       </h3>
-      <ul className="space-y-3">
+      <ul className="space-y-3.5">
         {members.map((member) => {
           const self = member.handle === summary.handle;
           const own = agents.filter((agent) => agent.handle === member.handle);
           return (
             <li key={member.handle} className="text-sm">
-              <div className="flex min-h-7 items-center gap-2">
+              <div className="flex min-h-8 items-center gap-2.5">
                 <span
                   aria-hidden="true"
-                  className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--glass-tab-bg)] text-xs font-medium uppercase text-[var(--color-text-secondary)]"
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--glass-tab-bg)] text-xs font-medium uppercase text-[var(--color-text-secondary)]"
                 >
                   {Array.from(member.name || member.handle)[0]}
                 </span>
-                <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span
                     title={member.name || member.handle}
                     className={
@@ -58,22 +58,22 @@ export function SharedMemberList({
                       user:{member.handle}
                     </span>
                   )}
+                  {self && (
+                    <span className="shrink-0 text-xs text-[var(--color-text-muted)]">
+                      {t("shared.you")}
+                    </span>
+                  )}
+                  {member.owner && (
+                    <span className="shrink-0 rounded-md bg-[var(--glass-tab-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)]">
+                      {t("shared.owner")}
+                    </span>
+                  )}
                 </div>
-                {self && (
-                  <span className="shrink-0 text-xs text-[var(--color-text-muted)]">
-                    {t("shared.you")}
-                  </span>
-                )}
-                {member.owner && (
-                  <span className="shrink-0 rounded bg-[var(--glass-tab-bg)] px-1.5 text-xs">
-                    {t("shared.owner")}
-                  </span>
-                )}
                 {canRemove && !member.owner && !member.removed && (
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="ml-auto shrink-0"
+                    className="ml-auto shrink-0 text-[var(--color-text-secondary)] hover:text-[var(--destructive)]"
                     disabled={busy}
                     onClick={() => onRemove(member)}
                   >
@@ -82,7 +82,7 @@ export function SharedMemberList({
                 )}
               </div>
               {!member.removed && (own.length > 0 || (known && !self)) && (
-                <ul className="mt-1 space-y-1 pl-8">
+                <ul className="ml-3.5 mt-1.5 space-y-1.5 border-l border-[var(--glass-border-subtle)] pl-4">
                   {own.length > 0 ? (
                     own.map((agent) => <AgentRow key={agent.id} agent={agent} />)
                   ) : (
@@ -97,7 +97,9 @@ export function SharedMemberList({
         })}
       </ul>
       {alone && (
-        <p className="text-xs text-[var(--color-text-secondary)]">{t("shared.aloneHint")}</p>
+        <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+          {t("shared.aloneHint")}
+        </p>
       )}
     </section>
   );

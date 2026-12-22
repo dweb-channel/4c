@@ -54,21 +54,23 @@ export function InviteKeyRow({
         });
 
   return (
-    <li className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-sm">
-      <div className="flex min-w-0 items-center gap-2">
+    <li
+      className={`flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-sm ${usable ? "" : "opacity-65"}`}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
         <span
-          className={`flex shrink-0 items-center gap-2 font-mono ${usable ? "" : "text-[var(--color-text-secondary)]"}`}
+          className={`flex shrink-0 items-center gap-1.5 font-mono text-[13px] ${usable ? "font-medium text-[var(--color-text-primary)]" : "text-[var(--color-text-secondary)]"}`}
         >
-          <KeyRound aria-hidden="true" size={14} className="text-[var(--color-text-secondary)]" />
+          <KeyRound aria-hidden="true" size={14} className="text-[var(--color-text-muted)]" />
           {invite.key_id.slice(4, 12)}
         </span>
         <span className="text-xs text-[var(--color-text-secondary)]">
           {usage} · {expiry}
         </span>
       </div>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1.5">
         {reason && (
-          <span className="rounded px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)] bg-[var(--glass-tab-bg)]">
+          <span className="rounded-md bg-[var(--glass-tab-bg)] px-2 py-0.5 text-xs text-[var(--color-text-secondary)]">
             {t(reason)}
           </span>
         )}

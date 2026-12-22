@@ -26,7 +26,7 @@ export function GroupConnectionsPanel(props: {
   const activePurpose: Purpose = props.invitation ? "other" : purpose;
   const activeChannel: OtherChannel = props.invitation ? "account" : otherChannel;
   return (
-    <div className={props.fill ? "flex h-full min-h-0 flex-col gap-3" : "space-y-4"}>
+    <div className={props.fill ? "flex h-full min-h-0 flex-col" : "space-y-4"}>
       {!props.invitation && (
         <div className="shrink-0">
           <UnderlineTabs
@@ -37,12 +37,12 @@ export function GroupConnectionsPanel(props: {
               id: option,
               panelId: `${modeId}-panel`,
               label: (
-                <span className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[13px] sm:gap-2 sm:text-sm">
                   <LcdIcon
                     icon={option === "shared" ? Users : Cable}
                     glyph={option === "shared" ? "user" : "link"}
                     aria-hidden="true"
-                    className="h-4 w-4 shrink-0"
+                    className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4"
                   />
                   {t(option === "shared" ? "shared.tab" : "groupConnections.otherGroupTab")}
                 </span>
@@ -61,18 +61,15 @@ export function GroupConnectionsPanel(props: {
         aria-label={props.invitation ? t("direct.account") : undefined}
         className={classNames(
           "motion-safe:animate-fade-in motion-reduce:animate-none",
-          props.fill ? "scrollbar-hide min-h-0 flex-1 overflow-y-auto" : "",
+          props.fill ? "min-h-0 flex-1 overflow-y-auto py-5 sm:py-6" : "",
         )}
       >
         {activePurpose === "shared" ? (
           <SharedGroupPanel key={props.groupId} groupId={props.groupId} />
         ) : (
-          <div className={props.fill ? "flex min-h-full flex-col gap-3" : "space-y-4"}>
+          <div className={props.fill ? "flex min-h-full flex-col gap-5" : "space-y-4"}>
             {!props.invitation && (
-              <div className="space-y-2">
-                <p className="text-xs text-[var(--color-text-secondary)]">
-                  {t("groupConnections.otherGroupHint")}
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 {/* 联系另一个组：保持会员在先，直接连接次之；保留在切换区外以维持按钮焦点。 */}
                 <div
                   role="group"
@@ -88,7 +85,7 @@ export function GroupConnectionsPanel(props: {
                         aria-pressed={selected}
                         onClick={() => setOtherChannel(channel)}
                         className={classNames(
-                          "inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent-primary)]",
+                          "inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent-primary)]",
                           selected
                             ? "bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] shadow-xs"
                             : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]",
@@ -113,11 +110,14 @@ export function GroupConnectionsPanel(props: {
                     );
                   })}
                 </div>
+                <p className="text-xs text-[var(--color-text-secondary)]">
+                  {t("groupConnections.otherGroupHint")}
+                </p>
               </div>
             )}
             <div
               key={activeChannel}
-              className="motion-safe:animate-fade-in motion-reduce:animate-none"
+              className="flex-1 motion-safe:animate-fade-in motion-reduce:animate-none"
             >
               {activeChannel === "direct" ? (
                 <DirectConnectionsPanel

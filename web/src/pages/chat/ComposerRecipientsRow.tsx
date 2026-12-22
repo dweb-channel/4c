@@ -55,17 +55,19 @@ export function ComposerRecipientsRow({
   ];
   const remoteIds = new Set(sharedAgents.map((agent) => agent.id));
   // Keep this device's shortcuts in reach even when many other people join.
-  // Members picked from the drawer or @ menu stay visible until deselected.
+  // Remote agents picked from the drawer or @ menu stay visible until deselected.
   const otherRecipients = sharedNames
     ? toTokens
-        .filter((id) => !selectors.includes(id) && !local.some((a) => a.id === id))
+        .filter(
+          (id) =>
+            !id.startsWith("user:") && !selectors.includes(id) && !local.some((a) => a.id === id),
+        )
         .map((id) => ({ id, name: sharedNames.get(id) || id }))
-    : sharedPeople.flatMap(({ handle, name }) => [
-        { id: `user:${handle}`, name },
-        ...sharedAgents
+    : sharedPeople.flatMap(({ handle, name }) =>
+        sharedAgents
           .filter((a) => a.handle === handle)
           .map((a) => ({ id: a.id, name: [a.title || a.id, name || handle].join(" · ") })),
-      ]);
+      );
   const popover = useRecipientPopover({ isSmallScreen });
   const row = useRef<HTMLDivElement | null>(null);
   const lastSelected = useRef<HTMLButtonElement | null>(null);

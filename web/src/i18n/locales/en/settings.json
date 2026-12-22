@@ -2026,13 +2026,14 @@
     "deliveryHint": "A successful Webhook notification waits for the Bot to claim the task."
   },
   "voiceSettings": {
+    "editSecretary": "Edit Voice Secretary",
     "claudeTrustHint": "Before using Claude, trust $CCCC_HOME/voice-secretary/jobs once with the configured CLAUDE_CONFIG_DIR. New tasks then share that parent trust; no model prompt is needed for setup.",
     "nativePermissionHint": "One persistent conversation handles tasks across Groups. CCCC fixes each result’s destination. Native file and network access follows the Runtime’s permissions.",
     "backlogTitle": "{{count}} saved inputs await processing",
     "backlogHint": "Choose what to do with saved input. Processing starts paid Runtime tasks; retained input stays unprocessed.",
     "processBacklog": "Process the saved inputs, then continue with new input",
     "holdBacklog": "Retain saved inputs; process only new input",
-    "sourcesHeld": "{{count}} inputs are retained without processing. Release them through shared voice settings when needed.",
+    "sourcesHeld": "{{count}} inputs are on hold. Select Edit in the Secretary execution panel to process them.",
     "sourcesInvalid": "{{count}} saved inputs have invalid task information and cannot be processed. Their original text is retained; other valid input can continue.",
     "refresh": "Refresh",
     "title": "Voice",
@@ -2089,8 +2090,8 @@
     "forwardProposal": "Confirm and forward",
     "profileUsage": "Entire instance · Voice Secretary",
     "sourcesDeferred": "{{count}} saved inputs are waiting for processing capacity. They will be queued automatically.",
-    "sourcesUnconfigured": "{{count}} inputs are saved. Configure the global Secretary in voice settings to process them.",
-    "sourcesUnprocessed": "{{count}} document inputs have not been written to a document yet:",
+    "sourcesUnconfigured": "{{count}} inputs are saved. Open Execution details and select Edit to set up the Secretary.",
+    "sourcesUnprocessed": "{{count}} document inputs not yet written",
     "discardUnprocessed": "Discard",
     "resubmitUnprocessed": "Resubmit",
     "discardUnprocessedConfirm": "Discard {{count}} unwritten document inputs? They will not be written to any document, and their tasks can no longer be retried. Running or queued tasks are not affected.",
@@ -2163,7 +2164,8 @@
       "queued": "Tasks queued: {{count}}",
       "pending": "inputs not yet written: {{count}}",
       "attention": "Need your attention: {{count}}",
-      "recent": "Recent tasks: {{count}}"
+      "recent": "Recent tasks: {{count}}",
+      "details": "Details"
     },
     "resident": {
       "title": "Secretary",
@@ -2175,7 +2177,7 @@
       "terminalHint": "Interact directly with the Secretary. Document updates and prompt drafts use their original task targets.",
       "manualTurn": "Working on terminal input. Queued tasks will follow when it finishes.",
       "notStartedHint": "The Secretary starts with the first task and stays available between tasks.",
-      "outputHint": "Execution output appears here. This controlled session has no native terminal.",
+      "outputHint": "Progress will appear here when a task starts.",
       "phases": {
         "not_started": "Not started",
         "starting": "Starting",
@@ -2194,10 +2196,10 @@
       "invalidConfiguration": "Voice Secretary configuration needs attention",
       "ownerUnavailable": "Voice Secretary is unavailable",
       "configureHint": "Input is saved. Configure the Secretary to process it.",
-      "configurationHint": "Input is saved. Check the diagnostic and voice settings.",
+      "configurationHint": "Input is saved. Check the diagnostic and Secretary configuration.",
       "ownerHint": "Input is saved. Check execution details for the cause.",
       "runtimeRetired": "Voice Secretary’s runtime has been retired",
-      "runtimeRetiredHint": "Input is saved. Cursor CLI merged into Grok Build; choose another runtime in voice settings.",
+      "runtimeRetiredHint": "Input is saved. Cursor CLI merged into Grok Build. Edit the Secretary to choose another runtime.",
       "askAdminToCheck": "Ask an administrator to check the service."
     },
     "sourcesUnavailable": "{{count}} inputs are saved, awaiting an available Secretary."
