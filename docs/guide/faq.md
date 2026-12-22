@@ -111,7 +111,8 @@ installing into that directory.
 
 ### How do I uninstall CCCC without losing my groups?
 
-Run `cccc home` first and stop the running product. Pip installations should be
+Run `cccc home` first. If you enabled login autostart, run
+`cccc service uninstall` before stopping CCCC. Pip installations should be
 removed with `python -m pip uninstall cccc-pair`. For a website-script install,
 verify the complete `.cccc-standalone` ownership marker and remove only the
 owned executable and marker; do not delete a shared command directory. CCCC

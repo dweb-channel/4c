@@ -119,7 +119,7 @@ pub struct Cli {
     #[arg(long, alias = "web-port", global = true)]
     pub port: Option<u16>,
     /// Start the daemon and Web UI without the terminal panel (same as cccc web).
-    #[arg(long)]
+    #[arg(long, alias = "cccc-service-headless")]
     pub headless: bool,
     #[command(subcommand)]
     pub command: Option<CommandKind>,
@@ -179,6 +179,11 @@ pub enum CommandKind {
     Daemon {
         #[command(subcommand)]
         action: DaemonAction,
+    },
+    /// Start CCCC automatically at login (per-user, no admin rights).
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
     },
     /// List agent runtimes and prepare optional ones.
     Runtime {
@@ -297,6 +302,16 @@ pub enum DirectAction {
         /// Connection or approval ID.
         id: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum ServiceAction {
+    /// Register login autostart and request Web startup. Honors --host/--port.
+    Install,
+    /// Remove login autostart. A running daemon is not stopped.
+    Uninstall,
+    /// Check login autostart, the Web listener and the daemon.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]

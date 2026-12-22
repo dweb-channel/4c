@@ -13,6 +13,7 @@ mod host_state;
 mod lan_workspace;
 mod periodic_update;
 mod process_recovery;
+mod service;
 mod shutdown;
 mod tui;
 mod update_checker;
@@ -25,7 +26,9 @@ mod web_launch;
 mod web_voice_recovery;
 
 use anyhow::{Result, bail};
-use args::{Cli, CommandKind, DaemonAction, HermesAction, RuntimeAction, WebModeArg};
+use args::{
+    Cli, CommandKind, DaemonAction, HermesAction, RuntimeAction, ServiceAction, WebModeArg,
+};
 use cccc_client::DaemonClient;
 use cccc_core::{GroupStore, HomeLayout, active};
 use cccc_daemon::{DetachedDaemon, StartOutcome};
@@ -200,6 +203,11 @@ async fn run() -> Result<()> {
         }
         Some(CommandKind::Ledger(args)) => commands::messaging::ledger(&client, &home, args).await,
         Some(CommandKind::Daemon { action }) => daemon(action, home, &client).await,
+        Some(CommandKind::Service { action }) => match action {
+            ServiceAction::Install => service::install(&home, cli.host, cli.port),
+            ServiceAction::Uninstall => service::uninstall(),
+            ServiceAction::Status => service::status(&home, daemon_lifecycle::ping(&client).await),
+        },
         Some(CommandKind::Runtime { action }) => runtime(&client, action).await,
         Some(CommandKind::Login) => commands::membership::login(&client).await,
         Some(CommandKind::Direct { action }) => commands::direct::run(&client, action).await,

@@ -29,6 +29,49 @@ launch started it. To keep CCCC running unattended, run `cccc --headless` under
 a service manager such as systemd or a container runtime instead of detaching
 it. Without a terminal, `cccc` runs headless on its own.
 
+### Start automatically at login
+
+The installed Web UI cannot start anything by itself: if the daemon is not
+running, opening the installed app has nothing to connect to. Register CCCC
+with your operating system's per-user login mechanism so the daemon and Web
+UI are already up:
+
+```bash
+cccc service install     # register autostart and request Web startup
+cccc service status      # check registration, Web listener and daemon
+cccc service uninstall   # remove autostart (a running daemon is not stopped)
+```
+
+This is per-user and needs no admin rights: a LaunchAgent on macOS
+(`~/Library/LaunchAgents/ai.dweb.cccc.plist`), a systemd user unit on Linux
+(`~/.config/systemd/user/cccc.service`, enabled for your login session), and
+a per-user `Run` registry entry on Windows. On macOS and Linux the service
+also restarts after a crash; a clean `cccc daemon stop` stays stopped. The
+Windows `Run` entry cannot restart after a crash, and cannot carry a custom
+`CCCC_HOME` — with a non-default home, `cccc service install` refuses on
+Windows rather than registering an autostart against the wrong home.
+
+Install records the current executable path, `CCCC_HOME`, and any
+`--host`/`--port` you pass (`cccc --port 9000 service install`); without
+overrides the saved Web Access setting applies. On macOS and Linux, output
+goes to `$CCCC_HOME/daemon/autostart.log`. On Windows this log covers the
+immediate launch only.
+
+Use `cccc service status` to check the verified Web listener separately
+from the daemon. If the daemon alone is running, installation still requests
+Web startup. On macOS, an already loaded job is left alone until the next
+login. To open Web sooner when no listener is available, run `cccc web`.
+
+After moving the binary, run `cccc service install` again. CCCC leaves
+unmanaged registrations with the same name untouched. Before removing the
+program, run `cccc service uninstall`. This removes the login registration
+and leaves the running daemon and its agents alone.
+
+On a Linux server where CCCC should also start at boot before anyone logs
+in, additionally run `loginctl enable-linger` for your user. In containers
+or without a systemd user session, keep running `cccc --headless` under the
+container runtime or your own service manager.
+
 ### Health Baseline
 
 ```bash

@@ -76,8 +76,9 @@ ownership is proven only by the complete marker beside that exact executable.
 
 ### Uninstall without removing user data
 
-Before uninstalling, run `cccc home` to record the active data directory and
-`cccc daemon stop` if CCCC is running. A copy left by the retired pip package is
+Before uninstalling, run `cccc home` to record the active data directory.
+If you enabled login autostart, run `cccc service uninstall` before deleting
+the executable. Then run `cccc daemon stop` if CCCC is running. A copy left by the retired pip package is
 removed with pip:
 
 ```bash
