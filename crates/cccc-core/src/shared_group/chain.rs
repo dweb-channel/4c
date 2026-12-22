@@ -177,7 +177,13 @@ pub(super) fn authenticate(roster: &Roster, event: &Event) -> Result<SgMeta, Eve
     if !verify(&author.key, &meta.sig, &material(event)) {
         return Err(EventChainError::BadSignature { author: name, seq });
     }
-    check_authority(roster, event, &meta.author)?;
+    // Older writers sealed inbound relays as part of the local author's chain.
+    // They are history only. New writes still go through strict check_authority.
+    if legacy_external_chat(event) {
+        check_recipients(roster, event, &meta.author)?;
+    } else {
+        check_authority(roster, event, &meta.author)?;
+    }
     Ok(meta)
 }
 
@@ -238,6 +244,20 @@ pub fn check_authority(
         _ => return Err(deny(event.kind.clone())),
     }
     Ok(())
+}
+
+/// A qualified relay principal cannot also be a local actor or shared person.
+pub(crate) fn legacy_external_chat(event: &Event) -> bool {
+    event.kind == "chat.message"
+        && (event.by.strip_prefix("connect:").is_some_and(|peer| {
+            !peer.is_empty()
+                && peer
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }) || event.by.split_once("::").is_some_and(|(group, sender)| {
+            crate::group::validate_group_id(group).is_ok()
+                && (sender == "user" || valid_agent(sender))
+        }))
 }
 
 fn valid_agent(id: &str) -> bool {

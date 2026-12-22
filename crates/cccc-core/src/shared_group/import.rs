@@ -3,7 +3,9 @@
 //! taken before the ledger writer lock; the replica-state lock is only ever held
 //! briefly and never while waiting for the ledger.
 use super::append::{belongs_to, localize, wire_form};
-use super::chain::{EventChainError, SgMeta, authenticate, event_hash, extend, material};
+use super::chain::{
+    EventChainError, SgMeta, authenticate, event_hash, extend, legacy_external_chat, material,
+};
 use super::store::SharedGroupStore;
 use super::{Hlc, VersionVector};
 use crate::HomeLayout;
@@ -18,6 +20,12 @@ pub const MAX_WAITING: usize = 8192;
 const MAX_WAITING_PER_AUTHOR: usize = 1024;
 const MAX_WAITING_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_AUTHOR_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Imported relays are retained to verify the chain, never to re-run work.
+#[must_use]
+pub fn eligible_for_delivery(event: &Event, joined_ms: u64) -> bool {
+    !legacy_external_chat(event) && (joined_ms == 0 || authored_after(event, joined_ms))
+}
 
 /// Use the same §11 boundary for immediate delivery, Inbox reads and catch-up.
 /// Import order is not authorship order: an agent may exist before backfill ends.
@@ -300,6 +308,7 @@ fn import_one(
     }
     if author != roster.owner().handle
         && wire.by != "system"
+        && !legacy_external_chat(wire)
         && wire.by != super::user_principal(&author)
         && store
             .remote_agents()?
@@ -426,7 +435,14 @@ pub fn export(
     })?;
     Ok(batch
         .into_iter()
-        .map(|event| wire_form(&event, &own).0)
-        .filter(|wire| super::append::replicated(&wire.kind) && authenticate(&roster, wire).is_ok())
+        .enumerate()
+        .map_while(|(index, event)| {
+            // Never bridge a hole: the receiver verifies one contiguous prefix.
+            let wire = wire_form(&event, &own).0;
+            let meta = authenticate(&roster, &wire).ok()?;
+            (super::append::replicated(&wire.kind)
+                && meta.seq == from_seq.checked_add(index as u64)?)
+            .then_some(wire)
+        })
         .collect())
 }

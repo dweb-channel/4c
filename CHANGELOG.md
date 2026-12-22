@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+### Fixed
+
+- Shared Group chat no longer stalls on cross-group messages recorded by older
+  versions. Both the sending and receiving instance must update. When history
+  cannot sync, `cccc shared status` names the author, sequence and reason.
+
 ## [0.4.84]
 
 Changes since [4c v0.4.75](https://github.com/dweb-channel/4c/releases/tag/v0.4.75).

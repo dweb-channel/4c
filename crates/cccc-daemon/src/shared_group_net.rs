@@ -7,7 +7,7 @@
 //! request also tells the receiver to pull back, so new events spread quickly.
 use cccc_contracts::Event;
 use cccc_core::instance_identity::InstanceIdentity;
-use cccc_core::shared_group::import::{ImportOutcome, authored_after, export, import_with};
+use cccc_core::shared_group::import::{ImportOutcome, eligible_for_delivery, export, import_with};
 use cccc_core::shared_group::join_key::{
     JoinKey, MAX_ADDRESSES, MAX_RELAYS, OwnerAddr, direct_address, relay_address, validate_group_id,
 };
@@ -532,7 +532,31 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
                 return refused("invalid history range");
             }
             match export(home, &group_id, &author, from_seq, limit.min(FETCH_BATCH)) {
-                Ok(events) => history_page(events, MAX_FRAME),
+                Ok(events) => {
+                    let page = history_page(events, MAX_FRAME);
+                    if let Response::Events { events } = &page {
+                        if let Some(last) =
+                            events.last().and_then(cccc_core::shared_group::SgMeta::of)
+                        {
+                            clear_history_errors(home, &group_id, &author, from_seq, last.seq);
+                        } else if store
+                            .state()
+                            .is_ok_and(|state| state.head(&author).seq >= from_seq)
+                            && store.roster().is_ok_and(|roster| {
+                                !cccc_core::shared_group::store::revoked(&roster, &author, from_seq)
+                            })
+                        {
+                            note_history_error(
+                                home,
+                                &group_id,
+                                &author,
+                                from_seq,
+                                "advertised event missing or failed export validation",
+                            );
+                        }
+                    }
+                    page
+                }
                 Err(error) => refused(error.to_string()),
             }
         }
@@ -1238,24 +1262,35 @@ fn rotate_authors(work: &mut [(String, u64, u64)], after: &str) {
     work.rotate_left(offset);
 }
 
-fn valid_batch(
+fn validate_batch(
     events: &[Event],
     group_id: &str,
     author: &str,
     from: u64,
     last: u64,
     limit: usize,
-) -> bool {
-    !events.is_empty()
-        && events.len() <= limit
-        && events.iter().enumerate().all(|(index, event)| {
-            event.group_id == group_id
-                && cccc_core::shared_group::SgMeta::of(event).is_some_and(|meta| {
-                    meta.author == author
-                        && meta.seq <= last
-                        && from.checked_add(index as u64) == Some(meta.seq)
-                })
-        })
+) -> Result<(), (u64, &'static str)> {
+    if events.is_empty() {
+        return Err((from, "peer returned no events for advertised history"));
+    }
+    if events.len() > limit {
+        return Err((from, "history page exceeds requested size"));
+    }
+    for (index, event) in events.iter().enumerate() {
+        let expected = from
+            .checked_add(index as u64)
+            .ok_or((last, "history sequence overflow"))?;
+        let Some(meta) = cccc_core::shared_group::SgMeta::of(event) else {
+            return Err((expected, "missing shared history metadata"));
+        };
+        if event.group_id != group_id || meta.author != author {
+            return Err((expected, "history group or author mismatch"));
+        }
+        if meta.seq != expected || meta.seq > last {
+            return Err((expected, "missing or out-of-order history event"));
+        }
+    }
+    Ok(())
 }
 
 /// Deliver the accepted prefix even if a later event has to wait or fails.
@@ -1272,7 +1307,7 @@ fn import_page(
     let mut failure = None;
     for event in events {
         match import_with(home, group_id, event, &mut |local| {
-            if authored_after(local, before.joined_ms) {
+            if eligible_for_delivery(local, before.joined_ms) {
                 fresh.push(local.clone());
             }
         }) {
@@ -1286,6 +1321,17 @@ fn import_page(
             Ok(ImportOutcome::Waiting) => break,
             Ok(_) => {}
             Err(error) => {
+                if error.kind() != io::ErrorKind::WouldBlock
+                    && let Some(meta) = cccc_core::shared_group::SgMeta::of(event)
+                {
+                    note_history_error(
+                        home,
+                        group_id,
+                        author,
+                        meta.seq,
+                        "failed to store shared history",
+                    );
+                }
                 failure = Some(error);
                 break;
             }
@@ -1296,6 +1342,7 @@ fn import_page(
         return Err(error);
     }
     let head = store.state()?.head(author).seq;
+    clear_history_errors(home, group_id, author, 1, head);
     Ok((head, head > before.head(author).seq))
 }
 
@@ -1320,7 +1367,7 @@ async fn confirm_received(
     let Ok(Response::Events { events }) = call(home, peer, addresses, &request).await else {
         return;
     };
-    if !valid_batch(&events, group_id, &author, seq, seq, 1) {
+    if validate_batch(&events, group_id, &author, seq, seq, 1).is_err() {
         return;
     }
     let (home, group_id) = (home.clone(), group_id.to_owned());
@@ -1484,10 +1531,27 @@ async fn sync_member(
         let response =
             tokio::time::timeout_at(deadline, call(home, peer_key, &peer_addresses, &fetch)).await;
         let Ok(Ok(Response::Events { events })) = response else {
+            // A time budget or an offline peer says nothing about the ledger.
+            // Do not echo arbitrary text from a peer's refusal into local status.
+            if let Ok(Ok(reply)) = response {
+                let reason = match reply {
+                    Response::Refused { reason }
+                        if reason == "history event exceeds frame limit" =>
+                    {
+                        "history event exceeds frame limit"
+                    }
+                    Response::Refused { .. } => "peer refused advertised history",
+                    _ => "unexpected history response",
+                };
+                note_history_error(home, group_id, &author, from_seq, reason);
+            }
             defer_fetch(home, group_id, peer_key, &author, from_seq);
             continue;
         };
-        if !valid_batch(&events, group_id, &author, from_seq, last, limit) {
+        if let Err((seq, reason)) =
+            validate_batch(&events, group_id, &author, from_seq, last, limit)
+        {
+            note_history_error(home, group_id, &author, seq, reason);
             defer_fetch(home, group_id, peer_key, &author, from_seq);
             continue;
         }
@@ -1615,13 +1679,6 @@ fn note_rejection(
     seq: u64,
     reason: &str,
 ) {
-    tracing::warn!(
-        group_id,
-        author,
-        seq,
-        reason,
-        "rejected a shared Group event from {author} at seq {seq}: {reason}"
-    );
     refusals()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -1634,10 +1691,27 @@ fn note_rejection(
             ),
             (seq, None),
         );
+    note_history_error(home, group_id, author, seq, reason);
+}
+
+fn note_history_error(home: &HomeLayout, group_id: &str, author: &str, seq: u64, reason: &str) {
     let mut all = errors().lock().unwrap_or_else(|poison| poison.into_inner());
     let list = all
         .entry((home.root().to_path_buf(), group_id.to_owned()))
         .or_default();
+    if list
+        .iter()
+        .any(|e| e["author"] == author && e["seq"] == seq)
+    {
+        return;
+    }
+    tracing::warn!(
+        group_id,
+        author,
+        seq,
+        reason,
+        "shared Group history stalled"
+    );
     list.push(serde_json::json!({
         "at": cccc_contracts::utc_now(),
         "author": author,
@@ -1646,6 +1720,18 @@ fn note_rejection(
     }));
     if list.len() > KEPT_ERRORS {
         list.remove(0);
+    }
+}
+
+fn clear_history_errors(home: &HomeLayout, group_id: &str, author: &str, first: u64, last: u64) {
+    let mut all = errors().lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(list) = all.get_mut(&(home.root().to_owned(), group_id.to_owned())) {
+        list.retain(|e| {
+            e["author"] != author
+                || !e["seq"]
+                    .as_u64()
+                    .is_some_and(|seq| (first..=last).contains(&seq))
+        });
     }
 }
 
@@ -1755,7 +1841,10 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
             let mut fresh = Vec::new();
             let count =
                 cccc_core::shared_group::import::release_due(&home, &group_id, &mut |local| {
-                    if authored_after(local, joined_ms) {
+                    if let Some(meta) = cccc_core::shared_group::SgMeta::of(local) {
+                        clear_history_errors(&home, &group_id, &meta.author, 1, meta.seq);
+                    }
+                    if eligible_for_delivery(local, joined_ms) {
                         fresh.push(local.clone());
                     }
                 })?;

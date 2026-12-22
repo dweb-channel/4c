@@ -1151,20 +1151,23 @@ fn fetch_windows_are_contiguous_and_rotate_past_a_stalled_author() {
         );
         event
     };
-    let valid = |batch: &[Event]| valid_batch(batch, "g_batch", "alice", 1, u64::MAX, 2);
+    let valid = |batch: &[Event]| validate_batch(batch, "g_batch", "alice", 1, u64::MAX, 2).is_ok();
     assert!(!valid(&[]));
     assert!(!valid(&[event(2)]));
     assert!(!valid(&[event(1), event(1)]));
     assert!(!valid(&[event(1), event(2), event(3)]));
     assert!(valid(&[event(1), event(2)]));
-    assert!(!valid_batch(
-        &[event(u64::MAX), event(0)],
-        "g_batch",
-        "alice",
-        u64::MAX,
-        u64::MAX,
-        2
-    ));
+    assert!(
+        validate_batch(
+            &[event(u64::MAX), event(0)],
+            "g_batch",
+            "alice",
+            u64::MAX,
+            u64::MAX,
+            2
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1271,6 +1274,193 @@ async fn owner_checks_conflicting_signed_heads_without_accepting_a_peers_claim()
     );
 }
 
+#[tokio::test]
+async fn relayed_history_keeps_the_chain_without_adding_unread_or_deliveries() -> anyhow::Result<()>
+{
+    use cccc_core::{
+        inbox,
+        shared_group::{import::import, seal_event},
+    };
+    let temp = tempfile::tempdir()?;
+    let (alice, bob, id) = alice_and_bob(&temp, "legacy-relay").await;
+    let local = GroupStore::new(bob.clone())?;
+    local.mutate(&id, |group| {
+        group.state = cccc_contracts::GroupState::Paused;
+        cccc_core::actors::add(group, cccc_contracts::Actor::new("bob-reader"))?;
+        Ok(())
+    })?;
+    let owner = GroupStore::new(alice.clone())?;
+    owner.mutate(&id, |group| {
+        group.state = cccc_contracts::GroupState::Paused;
+        cccc_core::actors::add(group, cccc_contracts::Actor::new("reader"))?;
+        Ok(())
+    })?;
+    let source = store(&alice, &id);
+    let path = owner.ledger_path(&id)?;
+    let ordinary = |text: &str| {
+        let mut event = Event::new("chat.message", &id);
+        event.by = "user".into();
+        event.data.insert("message_mode".into(), "send".into());
+        event.data.insert("text".into(), text.into());
+        event.data.insert("to".into(), serde_json::json!(["@all"]));
+        cccc_core::ledger::append(&path, &event)
+    };
+    ordinary("before")?;
+    // Add signed events from an old writer *after* join, so the join-time
+    // filter alone cannot silence them.
+    let relay = |home: &HomeLayout, author: &str| -> anyhow::Result<()> {
+        let identity = InstanceIdentity::load(home)?;
+        for (by, mode) in [("connect:peer", "mail"), ("g_elsewhere::dev", "send")] {
+            let mut wire = Event::new("chat.message", &id);
+            wire.by = by.into();
+            wire.data.insert("message_mode".into(), mode.into());
+            wire.data.insert("to".into(), serde_json::json!(["@all"]));
+            let state = store(home, &id).state()?;
+            seal_event(
+                &identity,
+                &mut wire,
+                author,
+                &state.head(author),
+                state.clock().tick(0),
+            )?;
+            assert!(matches!(
+                import(home, &id, &wire)?,
+                ImportOutcome::Appended { .. }
+            ));
+        }
+        Ok(())
+    };
+    relay(&alice, "alice")?;
+    ordinary("after")?;
+    round(&bob).await;
+    assert_eq!(chat_ids(&bob, &id).len(), 4);
+    assert_eq!(
+        store(&bob, &id).state()?.head("alice"),
+        source.state()?.head("alice")
+    );
+    let doc = local.load(&id)?;
+    let actor = "bob-reader";
+    assert!(inbox::list_unread(&bob, &doc, actor, 10)?.is_empty());
+    assert_eq!(
+        inbox::unread_counts(&bob, &doc, &[actor.into()], 10)?[actor],
+        0
+    );
+    let pending = inbox::pending_deliveries(&bob, &doc, actor, 10)?;
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().all(|event| event.by == "user:alice"));
+    assert_eq!(
+        inbox::unclaimed_or_unsubmitted_deliveries(&bob, &doc, actor, None, 10)?.len(),
+        2
+    );
+
+    // The original endpoint keeps its real audience and delivery history.
+    // Importing a member's relays back to the owner must not add any work.
+    relay(&bob, "bob")?;
+    round(&alice).await;
+    assert_eq!(chat_ids(&alice, &id).len(), 6);
+    let mut owner_doc = owner.load(&id)?;
+    let mail = inbox::list_unread(&alice, &owner_doc, "reader", 10)?;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(
+        cccc_core::shared_group::SgMeta::of(&mail[0])
+            .expect("signed")
+            .author,
+        "alice"
+    );
+    let pending = inbox::pending_deliveries(&alice, &owner_doc, "reader", 10)?;
+    assert_eq!(pending.len(), 3);
+    assert!(pending.iter().all(|event| {
+        cccc_core::shared_group::SgMeta::of(event).is_some_and(|meta| meta.author == "alice")
+    }));
+    assert!(inbox::is_for_actor(&owner_doc, &mail[0], "reader"));
+    owner_doc.extra.get_mut("shared_group").expect("shared")["handle"] = serde_json::Value::Null;
+    assert!(!inbox::is_for_actor(&owner_doc, &mail[0], "reader"));
+    // A warmed projection must also stop matching when the handle is missing.
+    assert!(inbox::list_unread(&alice, &owner_doc, "reader", 10)?.is_empty());
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_history_sequence_is_reported_once_and_clears_on_recovery() {
+    struct Gap(Arc<dyn SharedGroupInbound>);
+    impl SharedGroupInbound for Gap {
+        fn handle(
+            &self,
+            key: [u8; 32],
+            paths: Vec<String>,
+            bytes: Vec<u8>,
+        ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
+            let fetch = matches!(serde_json::from_slice(&bytes), Ok(Request::Fetch { .. }));
+            let response = self.0.handle(key, paths, bytes);
+            Box::pin(async move {
+                let bytes = response.await?;
+                if fetch
+                    && let Response::Events { mut events } =
+                        serde_json::from_slice(&bytes).expect("history response")
+                {
+                    events.remove(1);
+                    return Ok(
+                        serde_json::to_vec(&Response::Events { events }).expect("gap response")
+                    );
+                }
+                Ok(bytes)
+            })
+        }
+    }
+    let temp = tempfile::tempdir().expect("temporary home");
+    let (alice, bob, id) = alice_and_bob(&temp, "history-gap").await;
+    for text in ["first", "middle", "last"] {
+        send(&alice, &id, text);
+    }
+    let peer = key_bytes(
+        &InstanceIdentity::load(&alice)
+            .expect("owner identity")
+            .public_key_b64,
+    )
+    .expect("owner key");
+    let host = memory_host();
+    let replace = |replacement: Option<Arc<dyn SharedGroupInbound>>| {
+        let mut all = host.inbound.lock().expect("memory links");
+        let (_, _, inbound) = all
+            .values_mut()
+            .find(|(root, _, _)| root.root() == alice.root())
+            .expect("owner endpoint");
+        let next = replacement.unwrap_or_else(|| Arc::new(Gap(inbound.clone())));
+        std::mem::replace(inbound, next)
+    };
+    let original = replace(None);
+    for _ in 0..2 {
+        round(&bob).await;
+        assert!(chat_ids(&bob, &id).is_empty());
+        assert!(refused_before(&bob, &id, peer, "alice", 1));
+        refusals().lock().expect("retry map").remove(&(
+            bob.root().to_owned(),
+            id.clone(),
+            peer,
+            "alice".into(),
+        ));
+    }
+    let status = group_status(&bob, &id);
+    let errors = status["errors"].as_array().expect("status errors");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["author"], "alice");
+    assert_eq!(errors[0]["seq"], 2);
+    assert!(
+        errors[0]["reason"]
+            .as_str()
+            .expect("error reason")
+            .contains("missing")
+    );
+    replace(Some(original));
+    round(&bob).await;
+    assert_eq!(chat_ids(&bob, &id).len(), 3);
+    assert_eq!(group_status(&bob, &id)["errors"], serde_json::json!([]));
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stalled_history_does_not_starve_another_group() {
     let temp = tempfile::tempdir().unwrap();
@@ -1302,6 +1492,12 @@ async fn a_stalled_history_does_not_starve_another_group() {
         texts(&bob, &second),
         vec![("user:alice".into(), "healthy".into())]
     );
+    for home in [&alice, &bob] {
+        let errors = recent_errors(home, &id);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["author"], "alice");
+        assert_eq!(errors[0]["seq"], 1);
+    }
     assert!(refused_before(&bob, &id, peer, "alice", 1));
     assert!(!refused_before(&bob, &second, peer, "alice", 1));
     assert_eq!(store(&bob, &id).state().unwrap().head("alice").seq, 0);

@@ -93,6 +93,7 @@ fn cached(path: &Path) -> Option<Entry> {
 fn routing(group: &GroupDoc) -> Value {
     json!((
         super::joined_ms(group),
+        super::shared_handle(group),
         group
             .actors
             .iter()

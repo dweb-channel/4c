@@ -457,6 +457,108 @@ mod replication {
     }
 
     #[test]
+    fn legacy_external_chat_is_history_only_on_either_authors_chain() -> std::io::Result<()> {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        for (from, to, author) in [(&alice, &bob, "alice"), (&bob, &alice, "bob")] {
+            let mut head = ChainHead::default();
+            let ledger = group_ledger(from);
+            let user = user_principal(author);
+            for by in [
+                user.as_str(),
+                "connect:peer-1",
+                "g_other::编程",
+                "g_other::user",
+                user.as_str(),
+            ] {
+                let mut event = message(by, "history");
+                let clock = Hlc::default().tick(head.seq + 1);
+                head = seal_event(&from.identity, &mut event, author, &head, clock)?;
+                // Simulate an old writer, bypassing today's local permission check.
+                super::super::append::to_local(&mut event, author);
+                crate::ledger::append_imported(&ledger, &event)?;
+            }
+            let page = export(&from.home, "g_shared", author, 1, 512)?;
+            assert_eq!(page.len(), 5);
+            for (index, event) in page.iter().enumerate() {
+                assert_eq!(
+                    super::super::import::eligible_for_delivery(event, 0),
+                    index == 0 || index == 4
+                );
+                assert!(matches!(
+                    import(&to.home, "g_shared", event)?,
+                    ImportOutcome::Appended { .. }
+                ));
+            }
+            assert_eq!(
+                SharedGroupStore::new(&to.home, "g_shared")?
+                    .state()?
+                    .head(author),
+                head
+            );
+            assert_eq!(export(&to.home, "g_shared", author, 1, 512)?, page);
+            let mut altered = page[1].clone();
+            altered.data.insert("text".into(), json!("edited"));
+            assert!(matches!(
+                import(&to.home, "g_shared", &altered)?,
+                ImportOutcome::Rejected(EventChainError::BadSignature { .. })
+            ));
+            for by in ["connect:peer-1", "g_other::编程"] {
+                assert!(crate::ledger::append(&ledger, &message(by, "new")).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_relays_cannot_impersonate_members_or_bypass_recipient_checks() -> std::io::Result<()>
+    {
+        let (alice, bob) = (instance(), instance());
+        let roster = shared(&alice, &[&bob]);
+        for (by, kind, to) in [
+            ("user:alice", "chat.message", "@all"),
+            ("alice-dev", "chat.message", "@all"),
+            ("connect:peer", "chat.message", "user:unknown"),
+            ("g_other::agent", "chat.reaction", "@all"),
+            ("g_other::", "chat.message", "@all"),
+            ("connect:", "chat.message", "@all"),
+        ] {
+            let mut event = message(by, "invalid");
+            event.kind = kind.into();
+            event.data.insert("to".into(), json!([to]));
+            let head = ChainHead::default();
+            seal_event(
+                &bob.identity,
+                &mut event,
+                "bob",
+                &head,
+                Hlc::default().tick(1),
+            )?;
+            assert!(matches!(
+                verify_event(&roster, &event, &head),
+                Err(EventChainError::Unauthorized { .. })
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn export_stops_before_invalid_records_instead_of_skipping_a_sequence() -> std::io::Result<()> {
+        let (alice, bob) = (instance(), instance());
+        share(&alice, &[&bob]);
+        let mut head = ChainHead::default();
+        for by in ["user:alice", "user:bob", "user:alice"] {
+            let mut event = message(by, "history");
+            let clock = Hlc::default().tick(head.seq + 1);
+            head = seal_event(&alice.identity, &mut event, "alice", &head, clock)?;
+            crate::ledger::append_imported(&group_ledger(&alice), &event)?;
+        }
+        assert_eq!(export(&alice.home, "g_shared", "alice", 1, 512)?.len(), 1);
+        assert!(export(&alice.home, "g_shared", "alice", 2, 512)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn local_appends_are_sealed_in_order_and_keep_the_local_user() {
         let (alice, bob) = (instance(), instance());
         share(&alice, &[&bob]);

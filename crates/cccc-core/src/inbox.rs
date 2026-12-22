@@ -507,6 +507,15 @@ fn joined_ms(group: &GroupDoc) -> u64 {
         .unwrap_or_default()
 }
 
+fn shared_handle(group: &GroupDoc) -> Option<&str> {
+    group
+        .extra
+        .get(crate::shared_group::store::SHARED_GROUP_KEY)?
+        .get("handle")?
+        .as_str()
+        .filter(|handle| !handle.is_empty())
+}
+
 pub fn is_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     if event.by == actor_id
         || !matches!(event.kind.as_str(), "chat.message" | "system.notify")
@@ -514,7 +523,14 @@ pub fn is_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     {
         return false;
     }
-    if event.data.contains_key("sg") {
+    if let Some(sg) = event.data.get("sg") {
+        // Only the signing replica originally delivered this relay. Its local
+        // audience still matters for receipts and activity after an upgrade.
+        if crate::shared_group::chain::legacy_external_chat(event)
+            && !shared_handle(group).is_some_and(|own| sg["author"] == own)
+        {
+            return false;
+        }
         let joined = joined_ms(group);
         if joined != 0 && !crate::shared_group::import::authored_after(event, joined) {
             return false;
