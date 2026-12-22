@@ -150,11 +150,8 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   // should render that order verbatim instead of maintaining a second,
   // divergent streaming-order cache locally.
   const displayMessages = messages;
-  const { messageTextById, agentStateById, actorById, displayNameMap } = useVirtualMessageMetadata(
-    displayMessages,
-    actors,
-    agentStates,
-  );
+  const { messageTextById, agentStateById, actorById, displayNameMap, sharedNames } =
+    useVirtualMessageMetadata(displayMessages, actors, agentStates, groupId);
   const shouldVirtualize = shouldUseVirtualizedMessageList(displayMessages.length);
   const topInset = Math.max(0, Number(topInsetPx) || 0);
   const bottomInset = Math.max(0, bottomInsetPx);
@@ -1718,6 +1715,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
               actors={actors}
               agentStateById={agentStateById}
               displayNameMap={displayNameMap}
+              sharedNames={sharedNames}
               taskById={taskById}
               isDark={isDark}
               readOnly={readOnly}

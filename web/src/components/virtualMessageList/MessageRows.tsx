@@ -1,6 +1,6 @@
 import type { MutableRefObject } from "react";
 import type { Actor, AgentState, LedgerEvent } from "../../types";
-import { MessageBubble } from "../MessageBubble";
+import { MessageBubble, type MessageBubbleProps } from "../MessageBubble";
 import { getReplyQuoteText, getStableMessageKey } from "../virtualMessageListHelpers";
 import { VirtualMessageRow } from "./VirtualMessageRow";
 import { getMessageRowGrouping } from "./grouping";
@@ -36,6 +36,7 @@ type MessageRowsProps = Pick<
   actorById: Map<string, Actor>;
   agentStateById: Map<string, AgentState>;
   displayNameMap: Map<string, string>;
+  sharedNames?: MessageBubbleProps["sharedNames"];
   effectiveHighlightEventId?: string;
   onOpenReplyTarget: (eventId: string) => void;
   measureElement: (node: Element | null) => void;
@@ -54,6 +55,7 @@ export function MessageRows({
   actors,
   agentStateById,
   displayNameMap,
+  sharedNames,
   taskById,
   isDark,
   readOnly,
@@ -77,6 +79,7 @@ export function MessageRows({
     actorById,
     actors,
     displayNameMap,
+    sharedNames,
     taskById,
     isDark,
     readOnly,

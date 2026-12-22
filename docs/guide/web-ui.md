@@ -1703,8 +1703,10 @@ Group from a paired computer, choose **Add existing agent**.
 The first share includes committed project files. A Group without a committed
 project starts with an empty shared folder. Once it is ready, use **Create and
 copy key** and send the key privately. The owner can also invite someone from
-the **Members** panel. On the other computer, open **New → Join group chat**,
-paste the invitation key and select **Join**. The shared Group appears in the
+the **Members** panel. On the other computer, choose **Join group chat** in
+the empty sidebar or **New / Join → Join group chat** if you already have Groups.
+Paste the invitation key and select **Join**. On a phone, the sidebar closes
+and the conversation opens as soon as you enter. The shared Group appears in the
 sidebar, separate from any local Group with the same name. The shared folder
 downloads automatically and becomes the new Group's working directory. For an
 older invitation without a folder address, ask the owner to copy the key again.
@@ -1742,11 +1744,23 @@ agent, choose **Everyone**. The label shows how many agents that includes.
 Send directly, without a confirmation step. The selection clears after a send.
 Pasting text that contains `@all` does not select anyone.
 
+**Reply** selects the author, including an agent on another computer. If names
+match, check the ID beside the name. Remove the last mention to keep the
+quote in the conversation without calling an agent. Replying to your own
+ordinary Group message starts with just the quote.
+
 Select the delivery indicator under your own message to check which member
 devices have confirmed receipt and which are still unconfirmed. This indicates
 device synchronization only. It does not tell you who read the message or
 whether an agent completed any work. An agent added later can look up earlier
 messages from the current share without receiving them all as new tasks.
+
+Open an attachment to preview it, or select **Download** to save a copy.
+The first time your device needs the file, it gets it from the sender's
+device. This also applies to image previews. Both computers need a version
+that supports shared attachments. If the sender is offline, try again when
+they reconnect. Files already fetched stay available locally. The limit is
+14 MiB per attachment. Use the shared project folder for larger files.
 
 In ordinary Groups, recipient selections are remembered separately for each Group while the Web page remains open.
 Sending a normal message keeps the selection; switching Groups restores that Group's selection

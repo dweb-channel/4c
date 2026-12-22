@@ -24,13 +24,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+mod attachments;
 mod conflicts;
+
+pub use attachments::fetch_attachment;
 
 #[cfg(test)]
 #[path = "shared_group_net_tests.rs"]
 mod tests;
 
 pub const MAX_FRAME: usize = 14 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 14 * 1024 * 1024;
 const ROUND: Duration = Duration::from_secs(3);
 const FETCH_BATCH: usize = 512;
 
@@ -198,6 +202,14 @@ pub(crate) enum Request {
         from_seq: u64,
         limit: usize,
     },
+    /// Read one bounded chunk of a specific signed chat attachment (§14).
+    Attachment {
+        group_id: String,
+        event_id: String,
+        seq: u64,
+        sha256: String,
+        offset: usize,
+    },
     /// A member asks the owner to remove it (§15), once the owner holds every
     /// event it wrote, up to `final_seq`.
     Leave {
@@ -224,6 +236,10 @@ pub(crate) enum Response {
     },
     Events {
         events: Vec<Event>,
+    },
+    Attachment {
+        offset: usize,
+        data: String,
     },
     Left {
         roster: Roster,
@@ -370,6 +386,14 @@ fn refused(reason: impl Into<String>) -> Response {
 pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) -> Response {
     let peer = key_b64(peer_key);
     match request {
+        Request::Attachment {
+            group_id,
+            event_id,
+            seq,
+            sha256,
+            offset,
+        } => attachments::serve(home, &peer, &group_id, &event_id, seq, &sha256, offset)
+            .unwrap_or_else(|_| refused("attachment unavailable")),
         Request::Folder { group_id } => {
             let endpoint = (|| {
                 let store = SharedGroupStore::new(home, &group_id).ok()?;

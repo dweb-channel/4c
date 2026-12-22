@@ -12,6 +12,7 @@ export function buildToLabel({
   destinationNames = NO_NAMES,
   userLabel,
   groupChat = false,
+  sharedAllLabel = "",
 }: {
   hasDestination: boolean;
   dstGroupId: string;
@@ -28,7 +29,13 @@ export function buildToLabel({
   userLabel: string;
   /** 普通共享群聊消息：隐藏冗长的人类成员（user/user:*）收件列表，不回退到 @foreman。 */
   groupChat?: boolean;
+  /** 仅共享组气泡里把 @all 显示为已有本地化「全体成员」（不带实时人数）；普通组保持 @all。 */
+  sharedAllLabel?: string;
 }): string {
+  const formatRecipient = (recipient: string) => {
+    if (recipient === "@all" && sharedAllLabel) return sharedAllLabel;
+    return getRecipientDisplayName(recipient, displayNameMap);
+  };
   if (hasDestination) {
     if (!dstTo || dstTo.length === 0) return "";
     return dstTo
@@ -41,17 +48,13 @@ export function buildToLabel({
         recipient !== "user" && recipient !== "@user" && !recipient.startsWith("user:"),
     );
     if (targeted.length === 0) return "";
-    return targeted
-      .map((recipient) => getRecipientDisplayName(recipient, displayNameMap))
-      .join(", ");
+    return targeted.map(formatRecipient).join(", ");
   }
   if (!recipients || recipients.length === 0) return "@foreman";
   // `@user` names the user too, as elsewhere in the Web; the daemon itself stores `user`.
   return recipients
     .map((recipient) =>
-      recipient === "user" || recipient === "@user"
-        ? userLabel
-        : getRecipientDisplayName(recipient, displayNameMap),
+      recipient === "user" || recipient === "@user" ? userLabel : formatRecipient(recipient),
     )
     .join(", ");
 }
@@ -86,6 +89,8 @@ export function getSenderDisplayName({
   }
   const snapshot = String(senderTitle || "").trim();
   const current = displayNameMap.get(senderId);
+  // Only qualify the exact recorded name. A later rename must not rewrite history.
+  if (snapshot && current === labelWithId(snapshot, senderId)) return current;
   // A local sender can have been renamed or removed. Keep the recorded name and
   // distinguish it from a different member who uses that name today.
   if (!senderId.includes(":") && !senderId.startsWith("@") && senderId !== "system") {

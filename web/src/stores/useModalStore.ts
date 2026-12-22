@@ -52,6 +52,7 @@ interface ModalState {
   contextTaskId: string | null;
   groupConnectionsId: string | null;
   existingSessionsGroupId: string | null;
+  createGroupInitialTab: "blank" | "join";
   /** The Group the capability center was opened for; "" opens it without one, null keeps it closed. */
   capabilityCenterGroupId: string | null;
   presentationViewer: PresentationViewerState | null;
@@ -76,6 +77,7 @@ interface ModalState {
   // Actions
   openModal: (name: keyof ModalState["modals"]) => void;
   closeModal: (name: keyof ModalState["modals"]) => void;
+  openCreateGroup: (tab?: "blank" | "join") => void;
   openExistingSessions: (groupId: string) => void;
   openSettingsTarget: (target: {
     scope?: "group" | "global";
@@ -144,6 +146,7 @@ export const useModalStore = create<ModalState>((set) => ({
   contextTaskId: null,
   groupConnectionsId: null,
   existingSessionsGroupId: null,
+  createGroupInitialTab: "blank",
   capabilityCenterGroupId: null,
   presentationViewer: null,
   presentationPin: null,
@@ -157,6 +160,7 @@ export const useModalStore = create<ModalState>((set) => ({
     set((state) => ({
       modals: { ...state.modals, [name]: true },
       ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
+      ...(name === "createGroup" ? { createGroupInitialTab: "blank" as const } : {}),
     })),
 
   closeModal: (name) =>
@@ -165,6 +169,13 @@ export const useModalStore = create<ModalState>((set) => ({
       ...(name === "context" ? { contextTaskId: null } : {}),
       ...(name === "settings" ? { settingsTarget: null } : {}),
       ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
+      ...(name === "createGroup" ? { createGroupInitialTab: "blank" as const } : {}),
+    })),
+
+  openCreateGroup: (tab = "blank") =>
+    set((state) => ({
+      modals: { ...state.modals, createGroup: true },
+      createGroupInitialTab: tab,
     })),
 
   openExistingSessions: (groupId) =>

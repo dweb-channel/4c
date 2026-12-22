@@ -348,6 +348,7 @@
   "busy": "处理中。",
   "attachFile": "添加附件",
   "attachmentsTooLarge": "附件总大小超出限制，请减少附件后重试。",
+  "sharedAttachmentTooLarge": "群聊中单个附件不能超过 14 MiB。较大的文件请放到共享文件夹。",
   "attachmentDefaultName": "文件",
   "attachmentsExceedLimit": "附件超出 {{maxMb}} MiB 上限：{{names}}",
   "attachmentsFolderNotSupported": "不能把文件夹作为附件：{{names}}。请打开文件夹，选择里面的文件。",
@@ -718,6 +719,7 @@
   "attachmentPosition": "这条消息的第 {{position}} 个附件，共 {{count}} 个",
   "attachmentOpenInPanel": "在资源标签里打开",
   "documentPreviewFailed": "这个文件加载失败，你仍可以下载。",
+  "attachmentNotOnDevice": "暂时无法获取此附件，请稍后重试。",
   "documentPreviewTruncated": "只显示前 1 MiB。",
   "documentHtmlStatic": "静态预览 · 禁用脚本与表单，不加载外部资源。支持内联样式和内嵌图片。",
   "documentHtmlTruncated": "HTML 超出 20 MiB 预览上限，仅显示前 1 MiB 源码。",
@@ -1022,12 +1024,12 @@
     "unconfirmedHint": "投递期限内未收到回执。目标可能已收到消息，请先确认再重发。"
   },
   "sharedDelivery": {
-    "deliveredOne": "已送达设备",
-    "deliveredCount": "已送达 {{delivered}}/{{total}}",
-    "unconfirmed": "待确认送达",
+    "deliveredOne": "已送达 1/1 台设备",
+    "deliveredCount": "已送达 {{delivered}}/{{total}} 台设备",
+    "unconfirmed": "等待设备确认",
     "showDetails": "查看设备送达情况（{{delivered}}/{{total}}）",
     "receivedHeading": "设备已收到 · {{count}}",
-    "pendingHeading": "未确认 · {{count}}"
+    "pendingHeading": "设备未确认 · {{count}}"
   },
   "connectCancellation": {
     "queued": "取消待同步",

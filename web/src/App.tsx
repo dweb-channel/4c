@@ -148,6 +148,7 @@ export default function App({
   const sseStatus = useUIStore((s) => s.sseStatus);
 
   const openModal = useModalStore((s) => s.openModal);
+  const openCreateGroup = useModalStore((s) => s.openCreateGroup);
   const openSettingsTarget = useModalStore((s) => s.openSettingsTarget);
   const groupEditOpen = useModalStore((s) => s.modals.groupEdit);
   const searchOpen = useModalStore((s) => s.modals.search);
@@ -677,6 +678,13 @@ export default function App({
               ? () => {
                   openModal("createGroup");
                   void fetchDirSuggestions();
+                }
+              : undefined
+          }
+          onJoinGroup={
+            !webReadOnly && canManageGroups && isWebAdmin === true
+              ? () => {
+                  openCreateGroup("join");
                 }
               : undefined
           }

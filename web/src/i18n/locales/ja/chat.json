@@ -344,6 +344,7 @@
   "busy": "ビジー。",
   "attachFile": "ファイルを添付",
   "attachmentsTooLarge": "添付ファイルの合計サイズが上限を超えています。サイズを減らして再送してください。",
+  "sharedAttachmentTooLarge": "グループチャットの添付ファイルは 1 件あたり 14 MiB までです。大きなファイルは共有フォルダーに入れてください。",
   "attachmentDefaultName": "ファイル",
   "attachmentsExceedLimit": "添付ファイルが {{maxMb}} MiB の上限を超えています：{{names}}",
   "attachmentsFolderNotSupported": "フォルダーは添付できません：{{names}}。フォルダーを開いて中のファイルを選んでください。",
@@ -718,6 +719,7 @@
   "attachmentPosition": "このメッセージの添付ファイル {{count}} 件中 {{position}} 件目",
   "attachmentOpenInPanel": "リソースのタブで開く",
   "documentPreviewFailed": "このファイルを読み込めませんでした。ダウンロードはできます。",
+  "attachmentNotOnDevice": "この添付ファイルを一時的に取得できません。しばらくしてからもう一度お試しください。",
   "documentPreviewTruncated": "最初の 1 MiB のみ表示しています。",
   "documentHtmlStatic": "静的プレビュー · スクリプトとフォームは無効です。外部リソースは読み込まず、インラインスタイルと埋め込み画像に対応しています。",
   "documentHtmlTruncated": "HTML が 20 MiB のプレビュー上限を超えています。先頭 1 MiB のソースのみを表示します。",
@@ -1022,12 +1024,12 @@
     "unconfirmedHint": "配信期限内に受信確認を取得できませんでした。相手が受信済みの可能性があるため、再送前に確認してください。"
   },
   "sharedDelivery": {
-    "deliveredOne": "端末に配信済み",
-    "deliveredCount": "配信済み {{delivered}}/{{total}}",
-    "unconfirmed": "配信未確認",
+    "deliveredOne": "1台の端末に配信済み",
+    "deliveredCount": "{{delivered}}/{{total}}台の端末に配信済み",
+    "unconfirmed": "端末の確認待ち",
     "showDetails": "端末への配信状況を表示（{{delivered}}/{{total}}）",
-    "receivedHeading": "端末が受信 · {{count}}",
-    "pendingHeading": "未確認 · {{count}}"
+    "receivedHeading": "端末で受信 · {{count}}",
+    "pendingHeading": "端末未確認 · {{count}}"
   },
   "connectCancellation": {
     "queued": "キャンセルを同期中",

@@ -36,6 +36,9 @@ function Harness({
   unavailableRecipients = [],
   sendInFlight = false,
   actors = [],
+  sharedChat = false,
+  sharedPeople = [],
+  sharedAgents = [],
 }: {
   actors?: Actor[];
   mode?: "send" | "request_reply" | "mail";
@@ -43,6 +46,9 @@ function Harness({
   replyTarget?: ReplyTarget;
   unavailableRecipients?: string[];
   sendInFlight?: boolean;
+  sharedChat?: boolean;
+  sharedPeople?: { handle: string; name: string; removed: boolean; owner?: boolean }[];
+  sharedAgents?: { id: string; handle: string; title: string; enabled: boolean }[];
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -54,6 +60,9 @@ function Harness({
       isSmallScreen
       selectedGroupId="g"
       actors={actors}
+      sharedChat={sharedChat}
+      sharedPeople={sharedPeople}
+      sharedAgents={sharedAgents}
       destGroupId="g"
       setDestGroupId={noop}
       composerGroupSettled
@@ -382,6 +391,105 @@ it("names a retired recipient under the recipients and opens its settings", asyn
     await act(async () => root.unmount());
     useGroupStore.setState({ refreshSettings: originalRefreshSettings });
     useModalStore.setState({ openActorEditor: originalOpenEditor });
+    host.remove();
+  }
+});
+
+it("uses consistent shared-group names in recipient chips and reply headers without changing recipient IDs", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  useComposerStore.setState({ composerText: "" });
+  const originalGroup = useGroupStore.getState();
+  useGroupStore.setState({
+    refreshSettings: async () => {},
+    groupDoc: {
+      group_id: "g",
+      shared_group: {
+        handle: "bob",
+        read_only: false,
+        people: [
+          { handle: "alice", name: "alice", removed: false },
+          { handle: "carol", name: "carol", removed: false },
+          { handle: "former", name: "老成员", removed: true },
+        ],
+        agents: [{ id: "reviewer", handle: "alice", title: "代码审阅", enabled: true }],
+      },
+    },
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    // 无同名时点名「代码审阅」显示简洁的 @代码审阅，不再混出内部 ID。
+    await act(async () =>
+      root.render(
+        <Harness
+          sharedChat
+          initialTokens={["reviewer"]}
+          sharedPeople={[
+            { handle: "alice", name: "alice", removed: false },
+            { handle: "carol", name: "carol", removed: false },
+          ]}
+          sharedAgents={[{ id: "reviewer", handle: "alice", title: "代码审阅", enabled: true }]}
+        />,
+      ),
+    );
+    const chip = host.querySelector("[data-composer-recipient-row] button");
+    expect(chip?.textContent).toBe("@代码审阅");
+
+    // 回复 user:carol 时回复头显示 carol 而非 user:carol；回复已移出旧成员仍保留旧署名。
+    await act(async () =>
+      root.render(
+        <Harness
+          key="reply-carol"
+          sharedChat
+          replyTarget={{ eventId: "e-carol", by: "user:carol", text: "好的" }}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("carol");
+    expect(host.textContent).not.toContain("user:carol");
+
+    await act(async () =>
+      root.render(
+        <Harness
+          key="reply-former"
+          sharedChat
+          replyTarget={{ eventId: "e-former", by: "user:former", text: "之前说的" }}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("老成员");
+    expect(host.textContent).not.toContain("user:former");
+
+    // 同名 Agent（不同人和同一人）在点名芯片上与消息列表一致消歧。
+    useGroupStore.setState({
+      groupDoc: {
+        group_id: "g",
+        shared_group: {
+          handle: "bob",
+          read_only: false,
+          people: [
+            { handle: "alice", name: "alice", removed: false },
+            { handle: "carol", name: "carol", removed: false },
+          ],
+          agents: [
+            { id: "alice-r1", handle: "alice", title: "代码审阅", enabled: true },
+            { id: "alice-r2", handle: "alice", title: "代码审阅", enabled: true },
+            { id: "carol-r1", handle: "carol", title: "代码审阅", enabled: true },
+          ],
+        },
+      },
+    });
+    await act(async () =>
+      root.render(<Harness key="dup-agents" sharedChat initialTokens={["carol-r1", "alice-r1"]} />),
+    );
+    const chips = [...host.querySelectorAll("[data-composer-recipient-row] button")].map(
+      (b) => b.textContent,
+    );
+    expect(chips).toEqual(["@代码审阅 · carol-r1", "@代码审阅 · alice-r1"]);
+  } finally {
+    await act(async () => root.unmount());
+    useGroupStore.setState(originalGroup, true);
     host.remove();
   }
 });

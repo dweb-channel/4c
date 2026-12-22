@@ -530,7 +530,17 @@ export function ChatComposer({
     void refreshSettings(selectedGroupId);
   }, [groupSettings, refreshSettings, selectedGroupId]);
 
-  const memberNames = useActorDisplayNameMap(actors);
+  const storeSharedGroup = useGroupStore((s) =>
+    s.groupDoc?.group_id === selectedGroupId ? s.groupDoc.shared_group : undefined,
+  );
+  // 优先复用当前组完整的 shared_group（含已移出成员与全部 Agent），与消息列表 100% 同源并严格跨组隔离；
+  // 独立渲染未挂载 store 时回退到 props。
+  const sharedDisplayGroup = useMemo(() => {
+    if (storeSharedGroup) return storeSharedGroup;
+    if (!sharedChat && !sharedPeople?.length && !sharedAgents?.length) return undefined;
+    return { people: sharedPeople, agents: sharedAgents };
+  }, [sharedAgents, sharedChat, sharedPeople, storeSharedGroup]);
+  const memberNames = useActorDisplayNameMap(actors, sharedDisplayGroup);
   const thread = replyTarget?.crossGroup;
   const fixedReply = !!thread || !!replyTarget?.connectInstanceId;
   // A remote reply can carry a display name rather than a local member ID.
@@ -1214,8 +1224,6 @@ export function ChatComposer({
                   className="flex flex-wrap items-center gap-1 px-3 pb-1"
                 >
                   {[...toTokens, ...visibleUnavailableRecipients].map((id) => {
-                    const peer = sharedAgents?.find((a) => a.id === id);
-                    const human = sharedPeople?.find((p) => `user:${p.handle}` === id);
                     const missing = visibleUnavailableRecipients.includes(id);
                     const name =
                       id === "@all"
@@ -1224,9 +1232,7 @@ export function ChatComposer({
                               actors.filter((a) => a.enabled !== false && !a.internal_kind).length +
                               (sharedAgents?.length ?? 0),
                           })
-                        : peer
-                          ? `${peer.title || id} · ${peer.handle}`
-                          : human?.name || memberNames.get(id) || id;
+                        : memberNames.get(id) || id;
                     const label = missing
                       ? t("unavailableRecipient", { name: id })
                       : name.startsWith("@")

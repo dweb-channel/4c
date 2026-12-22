@@ -85,6 +85,7 @@ type AppShellProps = {
   onSelectGroup: (groupId: string) => void;
   onWarmGroup: (groupId: string) => void;
   onCreateGroup: (() => void) | undefined;
+  onJoinGroup?: () => void;
   onCloseSidebar: () => void;
   onToggleSidebar: () => void;
   onResizeSidebar: (width: number) => void;
@@ -179,6 +180,7 @@ export function AppShell({
   onSelectGroup,
   onWarmGroup,
   onCreateGroup,
+  onJoinGroup,
   onCloseSidebar,
   onToggleSidebar,
   onResizeSidebar,
@@ -301,6 +303,7 @@ export function AppShell({
           }}
           onWarmGroup={onWarmGroup}
           onCreateGroup={onCreateGroup}
+          onJoinGroup={onJoinGroup}
           onClose={onCloseSidebar}
           onToggleCollapse={onToggleSidebar}
           onResizeWidth={onResizeSidebar}

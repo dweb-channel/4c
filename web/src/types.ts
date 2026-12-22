@@ -253,6 +253,7 @@ export type UserReplyRequestStatus = {
 };
 
 export type ChatMessageData = {
+  sg?: { author?: string; seq?: number; wire_group?: string };
   group_chat?: boolean;
   connect_message?: ConnectMessageRouting;
   /** Host-written; "voice_relay" marks a user message the Group voice relay composed. */

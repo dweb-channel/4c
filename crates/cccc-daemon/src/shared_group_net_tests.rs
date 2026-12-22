@@ -205,6 +205,205 @@ async fn a_member_joins_with_a_key_and_both_replicas_converge() {
     );
 }
 
+fn post_attachment(home: &HomeLayout, id: &str, file: serde_json::Value) -> Event {
+    let mut message = Event::new("chat.message", id);
+    message.by = "user".into();
+    message.data = serde_json::json!({"message_mode":"send","to":["@all"],"attachments":[file]})
+        .as_object()
+        .unwrap()
+        .clone();
+    let path = GroupStore::new(home.clone())
+        .unwrap()
+        .ledger_path(id)
+        .unwrap();
+    cccc_core::ledger::append_with_seal(&path, &message)
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn shared_attachments_are_readable_on_demand_including_empty_and_chunked_files() {
+    use cccc_core::blobs;
+    let tmp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&tmp, "files").await;
+    let dir = GroupStore::new(bob.clone())
+        .unwrap()
+        .state_dir(&id)
+        .unwrap()
+        .join("blobs");
+    if dir.exists() {
+        std::fs::remove_dir(&dir).unwrap();
+    }
+    let mut files = Vec::new();
+    for bytes in [
+        vec![],
+        vec![42; 44],
+        vec![8; 79],
+        vec![7; 4 * 1024 * 1024 + 3],
+    ] {
+        let file = blobs::store(&alice, &id, &bytes).unwrap();
+        let mut descriptor = serde_json::to_value(&file).unwrap();
+        descriptor["title"] = serde_json::json!("笔记.txt");
+        post_attachment(&alice, &id, descriptor);
+        files.push((file.sha256, bytes));
+    }
+    round(&bob).await;
+    assert_eq!(chat_ids(&bob, &id).len(), files.len());
+    assert!(blobs::resolve(&bob, &id, &files[1].0).is_err());
+    shutdown(&alice).await;
+    assert!(fetch_attachment(&bob, &id, &files[0].0).await.is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    started(&alice).await;
+    // A valid first chunk followed by damaged bytes must not publish a
+    // partial file. The real endpoint can retry the exact same attachment.
+    struct DamagedTail(Arc<dyn SharedGroupInbound>);
+    impl SharedGroupInbound for DamagedTail {
+        fn handle(
+            &self,
+            key: [u8; 32],
+            paths: Vec<String>,
+            bytes: Vec<u8>,
+        ) -> BoxFuture<'static, Result<Vec<u8>, String>> {
+            if let Ok(Request::Attachment { offset, .. }) = serde_json::from_slice(&bytes)
+                && offset > 0
+            {
+                return Box::pin(async move {
+                    Ok(serde_json::to_vec(&Response::Attachment {
+                        offset,
+                        data: "AAAA".into(),
+                    })
+                    .unwrap())
+                });
+            }
+            self.0.handle(key, paths, bytes)
+        }
+    }
+    let host = memory_host();
+    let replace = |replacement: Option<Arc<dyn SharedGroupInbound>>| {
+        let mut all = host.inbound.lock().unwrap();
+        let (_, _, inbound) = all
+            .values_mut()
+            .find(|(root, _, _)| root.root() == alice.root())
+            .unwrap();
+        let next = replacement.unwrap_or_else(|| Arc::new(DamagedTail(inbound.clone())));
+        std::mem::replace(inbound, next)
+    };
+    let original = replace(None);
+    assert!(fetch_attachment(&bob, &id, &files[3].0).await.is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    replace(Some(original));
+    let requests = files
+        .iter()
+        .chain(files.iter().take(2))
+        .map(|(hash, _)| fetch_attachment(&bob, &id, hash));
+    for result in futures_util::future::join_all(requests).await {
+        result.unwrap();
+    }
+    shutdown(&alice).await;
+    for (hash, expected) in files {
+        fetch_attachment(&bob, &id, &hash)
+            .await
+            .expect("verified local hit while offline");
+        assert_eq!(
+            std::fs::read(blobs::resolve(&bob, &id, &hash).unwrap()).unwrap(),
+            expected
+        );
+    }
+    shutdown(&bob).await;
+}
+
+#[tokio::test]
+async fn shared_attachment_requests_require_the_original_author_and_current_membership() {
+    use cccc_core::{blobs, shared_group::SgMeta};
+    let tmp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&tmp, "file-auth").await;
+    let peer = key_bytes(&InstanceIdentity::load(&bob).unwrap().public_key_b64).unwrap();
+    let private = blobs::store(&alice, &id, b"private").unwrap();
+    let public = blobs::store(&alice, &id, b"shared").unwrap();
+    let sent = post_attachment(&alice, &id, serde_json::to_value(&public).unwrap());
+    let ask = |event: &Event, hash: &str, offset: usize| Request::Attachment {
+        group_id: id.clone(),
+        event_id: event.id.clone(),
+        seq: SgMeta::of(event).unwrap().seq,
+        sha256: hash.to_owned(),
+        offset,
+    };
+    let refused = |req| {
+        assert!(matches!(
+            answer(&alice, peer, req),
+            Response::Refused { .. }
+        ))
+    };
+    let request = || ask(&sent, &public.sha256, 0);
+    assert!(matches!(
+        answer(&alice, [9; 32], request()),
+        Response::Refused { .. }
+    ));
+    assert!(matches!(
+        answer(&alice, peer, request()),
+        Response::Attachment { .. }
+    ));
+    refused(ask(&sent, &private.sha256, 0));
+    refused(ask(&sent, &public.sha256.to_uppercase(), 0));
+    refused(ask(&sent, &public.sha256, 1));
+    // A different member can sign a reference to a private digest, never
+    // permission for Alice to disclose the bytes in her local blob store.
+    let forged = post_attachment(&bob, &id, serde_json::to_value(&private).unwrap());
+    round(&alice).await;
+    assert_eq!(chat_ids(&alice, &id).len(), 2);
+    refused(ask(&forged, &private.sha256, 0));
+    for (field, value) in [
+        ("bytes", serde_json::json!(1)),
+        ("bytes", serde_json::json!(MAX_ATTACHMENT_BYTES + 1)),
+        ("path", serde_json::json!(public.sha256)),
+    ] {
+        let mut desc = serde_json::to_value(&public).unwrap();
+        desc[field] = value;
+        let bad = post_attachment(&alice, &id, desc);
+        refused(ask(&bad, &public.sha256, 0));
+    }
+    let path = blobs::resolve(&alice, &id, &public.sha256).unwrap();
+    std::fs::write(&path, b"broken").unwrap();
+    refused(request());
+    std::fs::write(&path, b"shared").unwrap();
+    owner_change(&alice, &id, |r, _| r.remove("bob", 0)).unwrap();
+    refused(request());
+    SharedGroupStore::stop_sharing(&alice, &id).unwrap();
+    SharedGroupStore::share(&alice, &id, "Alice").unwrap();
+    refused(request());
+    // Even with the same two devices, a new share may only serve its own
+    // files; the owner still uses the old local Group directory.
+    let wire = SharedGroupStore::for_local(&alice, &id)
+        .unwrap()
+        .unwrap()
+        .wire_id()
+        .to_owned();
+    begin_join(
+        &bob,
+        create_key(&alice, &wire, None, None).unwrap(),
+        "Bob",
+        None,
+    )
+    .unwrap();
+    round(&bob).await;
+    let new = blobs::store(&alice, &id, b"new share").unwrap();
+    post_attachment(&alice, &id, serde_json::to_value(&new).unwrap());
+    round(&bob).await;
+    let mut old = request();
+    if let Request::Attachment { group_id, .. } = &mut old {
+        group_id.clone_from(&wire);
+    }
+    refused(old);
+    assert!(fetch_attachment(&bob, &wire, &public.sha256).await.is_err());
+    fetch_attachment(&bob, &wire, &new.sha256).await.unwrap();
+    assert_eq!(
+        std::fs::read(blobs::resolve(&bob, &wire, &new.sha256).unwrap()).unwrap(),
+        b"new share"
+    );
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_members_can_sync_or_fetch() {
     let temp = tempfile::tempdir().expect("temp");
@@ -455,6 +654,112 @@ async fn a_members_agents_are_addressable_from_the_other_replicas() {
         .load(&group_id)
         .expect("group");
     assert_eq!(cccc_core::actors::shared_agents(&at_alice).count(), 0);
+}
+
+#[tokio::test]
+async fn replies_use_the_remote_card_for_a_shared_parent_but_not_a_replacement() {
+    use cccc_contracts::{Actor, DaemonRequest, GroupState};
+    use cccc_core::{actors, ledger};
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&temp, "shared-replies").await;
+    let add = |home: &HomeLayout, name: &str| {
+        GroupStore::new(home.clone())
+            .unwrap()
+            .mutate(&id, |doc| {
+                doc.state = GroupState::Paused;
+                let mut actor = Actor::new(name);
+                actor.runtime = cccc_contracts::ActorRuntime::Custom;
+                actor.command = vec!["fixture-only".into()];
+                if name == "check" {
+                    actor.title = "reviewer".into();
+                }
+                actors::add(doc, actor)
+            })
+            .unwrap()
+    };
+    add(&alice, "reviewer");
+    assert_eq!(add(&bob, "check").id, "bob-check");
+    round(&alice).await;
+    round(&bob).await;
+    round(&alice).await;
+    let post = |home: &HomeLayout, by: &str, to: &str| {
+        let path = GroupStore::new(home.clone())
+            .unwrap()
+            .ledger_path(&id)
+            .unwrap();
+        let mut event = Event::new("chat.message", &id);
+        event.by = by.into();
+        event.data = json!({"to":[to],"message_mode":"send","text":"test"})
+            .as_object()
+            .unwrap()
+            .clone();
+        ledger::append(&path, &event).unwrap();
+        event.id
+    };
+    let question = post(&alice, "reviewer", "user:bob");
+    let answer = post(&bob, "bob-check", "user:alice");
+    round(&bob).await;
+    round(&alice).await;
+    let check = |home: &HomeLayout, parent: &str, target: &str, valid: bool| {
+        for op in ["reply", "send"] {
+            for upload in [true, false] {
+                let mut args = json!({"group_id":id,"by":"user","to":[target],"text":"follow up","reply_to":parent,"message_mode":"send"});
+                let method = if upload {
+                    args["operation"] = json!(op);
+                    args["has_attachments"] = json!(true);
+                    "message_upload_preflight"
+                } else {
+                    op
+                };
+                let response = crate::handle_request(
+                    home,
+                    &DaemonRequest {
+                        v: 1,
+                        op: method.into(),
+                        args: args.as_object().unwrap().clone(),
+                    },
+                );
+                assert_eq!(
+                    response.ok, valid,
+                    "{op}, upload={upload}, target={target}: {:?}",
+                    response.error
+                );
+                if !valid {
+                    assert_eq!(response.error.unwrap().code, "invalid_recipient");
+                } else if !upload {
+                    assert_eq!(response.result["event"]["data"]["to"], json!([target]));
+                }
+            }
+        }
+    };
+    check(&bob, &question, "reviewer", true);
+    check(&alice, &answer, "bob-check", true);
+    let addressed = post(&bob, "user", "reviewer");
+    check(&bob, &addressed, "reviewer", true);
+    let groups = GroupStore::new(alice.clone()).unwrap();
+    groups
+        .mutate(&id, |doc| {
+            doc.actors[0].enabled = false;
+            Ok(())
+        })
+        .unwrap();
+    round(&alice).await;
+    round(&bob).await;
+    check(&bob, &question, "reviewer", false);
+    groups
+        .mutate(&id, |doc| actors::remove(doc, "reviewer").map(|_| ()))
+        .unwrap();
+    round(&alice).await;
+    round(&bob).await;
+    check(&bob, &question, "reviewer", false);
+    add(&alice, "reviewer");
+    round(&alice).await;
+    round(&bob).await;
+    check(&bob, &question, "reviewer", false);
+    check(&bob, &addressed, "reviewer", false);
+    shutdown(&alice).await;
+    shutdown(&bob).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -17,7 +17,7 @@ pub(super) fn normalize(
     normalize_destination(data)?;
     check_reply_participants(home, group, None, data)?;
     normalize_scoped_path(group, Some(by), data)?;
-    normalize_attachments(home, group, data)?;
+    normalize_attachments(home, group, by, data)?;
     super::install_command::prepare(data);
     Ok(())
 }
@@ -207,6 +207,38 @@ pub(super) fn check_reply_registrations(
     }
 }
 
+// A shared author belongs to the host in its signed event. An explicitly
+// named recipient can belong to another host. Only a current, enabled card
+// with that exact ID can establish either route; titles are never evidence.
+fn shared_participant(group: &GroupDoc, parent: &Event, later: &[Event], id: &str) -> bool {
+    use cccc_core::shared_group::store::{SHARED_GROUP_KEY, revoked_in};
+    if !crate::ops::messaging_inbox::current_shared_chat(group, parent)
+        || revoked_in(group, parent)
+        || parent.data.contains_key("src_group_id")
+        // A replacement can publish the same ID. Never deliver a reply
+        // addressed to the registration whose card was withdrawn.
+        || later.iter().any(|event| {
+            event.kind == cccc_core::shared_group::append::AGENT_KIND
+                && event.data.get("removed") == Some(&Value::Bool(true))
+                && event.data.get("actor").is_some_and(|actor| actor["id"] == id)
+                && event.data.get("sg").is_some_and(|sg| sg["wire_group"] == parent.data["sg"]["wire_group"])
+        })
+    {
+        return false;
+    }
+    let shared = &group.extra[SHARED_GROUP_KEY];
+    actors::shared_agents(group).any(|card| {
+        card["id"] == id
+            && card["enabled"] == true
+            && (parent.by != id || card["handle"] == parent.data["sg"]["author"])
+            && shared["people"].as_array().is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|m| m["handle"] == card["handle"] && m["removed"] == false)
+            })
+    })
+}
+
 // Apply the same rule to replies and sends with reply_to, before either
 // upload or delivery. Ordinary sends and exact IDs need no parent lookup.
 fn check_reply_participants(
@@ -228,31 +260,40 @@ fn check_reply_participants(
         return Ok(());
     }
     let groups = store(home)?;
-    let lookup = |group_id: &str| {
-        let path = groups.ledger_path(group_id).map_err(OpError::io)?;
-        ledger::find_event(&path, reply_to).map_err(OpError::io)
+    let path = groups.ledger_path(&group.group_id).map_err(OpError::io)?;
+    let local = source_group_id.is_none()
+        && !data.contains_key("src_group_id")
+        && !data.contains_key("dst_group_id")
+        && !data.contains_key("connect_message");
+    let addressed = |targets: Option<&Value>, id: &str| {
+        targets
+            .and_then(Value::as_array)
+            .is_some_and(|audience| audience.iter().any(|member| member.as_str() == Some(id)))
     };
-    // A reply to an incoming copy has its parent in the destination Group.
-    // Replying to our own outgoing copy instead repeats its saved dst_to.
-    let (author, audience) = if let Some(parent) = lookup(&group.group_id)? {
-        (Some(parent.by), parent.data.get("to").cloned())
-    } else if let Some(source) = source_group_id
-        && let Some(parent) = lookup(source)?
-        && parent.data.get("dst_group_id").and_then(Value::as_str) == Some(group.group_id.as_str())
+    // A reply in this Group may name a remote member of the same share.
+    if let Some(result) = ledger::inspect(&path, |events, positions| {
+        let index = *positions.get(reply_to)?;
+        let parent = events.get(index)?;
+        let missing = missing.find(|id| {
+            (parent.by == *id || addressed(parent.data.get("to"), id))
+                && !(local && shared_participant(group, parent, &events[index + 1..], id))
+        });
+        Some(missing.map_or(Ok(()), |id| Err(missing_recipient(id))))
+    })
+    .map_err(OpError::io)?
     {
-        (None, parent.data.get("dst_to").cloned())
-    } else {
-        return Ok(());
-    };
-    let audience = audience
-        .as_ref()
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if let Some(id) = missing.find(|id| {
-        author.as_deref() == Some(*id) || audience.iter().any(|member| member.as_str() == Some(*id))
-    }) {
-        return Err(missing_recipient(id));
+        return result;
+    }
+    // A cross-Group reply to our own outbound record repeats its saved dst_to.
+    if let Some(source) = source_group_id {
+        let path = groups.ledger_path(source).map_err(OpError::io)?;
+        if let Some(parent) = ledger::find_event(&path, reply_to).map_err(OpError::io)?
+            && parent.data.get("dst_group_id").and_then(Value::as_str)
+                == Some(group.group_id.as_str())
+            && let Some(id) = missing.find(|id| addressed(parent.data.get("dst_to"), id))
+        {
+            return Err(missing_recipient(id));
+        }
     }
     Ok(())
 }
@@ -336,9 +377,39 @@ fn normalize_scoped_path(
     Ok(())
 }
 
+/// 仅有效共享组的本组聊天消息按 §14 校验附件一致性与单件上限；
+/// 普通组、旧私有组、只读共享组、本机跨组和 Connect 保持原有行为。
+fn is_shared_local_message(group: &GroupDoc, by: &str, data: &Map<String, Value>) -> bool {
+    group
+        .extra
+        .get(cccc_core::shared_group::store::SHARED_GROUP_KEY)
+        .is_some_and(|shared| shared["read_only"] != true)
+        && !by.contains("::")
+        && !by.starts_with("connect:")
+        && ![
+            "src_group_id",
+            "dst_group_id",
+            "src_instance_id",
+            "dst_instance_id",
+            "connect_message",
+            "connect_message_sha256",
+            "sg",
+        ]
+        .iter()
+        .any(|key| data.get(*key).is_some_and(|value| !value.is_null()))
+}
+
+fn shared_attachment_too_large() -> OpError {
+    OpError::new(
+        "shared_attachment_too_large",
+        "shared group attachments must be 14 MiB or smaller each",
+    )
+}
+
 fn normalize_attachments(
     home: &HomeLayout,
     group: &GroupDoc,
+    by: &str,
     data: &mut Map<String, Value>,
 ) -> Result<(), OpError> {
     let Some(raw) = data.get("attachments") else {
@@ -347,19 +418,53 @@ fn normalize_attachments(
     let items = raw
         .as_array()
         .ok_or_else(|| OpError::new("invalid_attachments", "attachments must be an array"))?;
+    if items.is_empty() {
+        return Ok(());
+    }
+    if !is_shared_local_message(group, by, data) {
+        for item in items {
+            let object = item.as_object().ok_or_else(|| {
+                OpError::new("invalid_attachments", "each attachment must be an object")
+            })?;
+            let path = object
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    OpError::new("invalid_attachments", "attachment path is required")
+                })?;
+            cccc_core::blobs::resolve(home, &group.group_id, path)
+                .map_err(|error| OpError::new("invalid_attachments", error.to_string()))?;
+        }
+        return Ok(());
+    }
+
+    let limit = crate::shared_group_net::MAX_ATTACHMENT_BYTES as u64;
+    let mut records = Vec::with_capacity(items.len());
     for item in items {
         let object = item.as_object().ok_or_else(|| {
             OpError::new("invalid_attachments", "each attachment must be an object")
         })?;
-        let path = object
-            .get("path")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| OpError::new("invalid_attachments", "attachment path is required"))?;
-        cccc_core::blobs::resolve(home, &group.group_id, path)
-            .map_err(|error| OpError::new("invalid_attachments", error.to_string()))?;
+        let inspected = super::cross_group_attachments::inspect_attachment(
+            home,
+            &group.group_id,
+            object,
+            limit,
+            shared_attachment_too_large,
+            true,
+        )?;
+        // 仅规范化跨端取件所需的 path / sha256 / bytes，不改写其他展示或扩展字段。
+        let mut normalized = object.clone();
+        normalized.insert(
+            "path".into(),
+            Value::String(format!("state/blobs/{}", inspected.sha256)),
+        );
+        normalized.insert("sha256".into(), Value::String(inspected.sha256));
+        normalized.insert("bytes".into(), Value::from(inspected.bytes));
+        records.push(Value::Object(normalized));
     }
+    data.insert("attachments".into(), Value::Array(records));
     Ok(())
 }
 
@@ -370,4 +475,123 @@ fn absolute(path: &Path) -> std::io::Result<PathBuf> {
         std::env::current_dir()?.join(path)
     };
     path.canonicalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cccc_core::shared_group::SharedGroupStore;
+    use cccc_core::{GroupStore, blobs};
+    use serde_json::json;
+
+    #[test]
+    fn shared_attachments_enforce_integrity_and_limit_without_affecting_other_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let groups = GroupStore::new(home.clone()).expect("store");
+        let plain = groups.create("group", "").expect("group");
+        let limit = crate::shared_group_net::MAX_ATTACHMENT_BYTES;
+
+        let small = blobs::store(&home, &plain.group_id, b"hello").expect("small");
+        let exact = blobs::store(&home, &plain.group_id, &vec![b'x'; limit]).expect("exact");
+        let over = blobs::store(&home, &plain.group_id, &vec![b'y'; limit + 1]).expect("over");
+        let blobs_dir = groups
+            .state_dir(&plain.group_id)
+            .expect("state dir")
+            .join("blobs");
+        let legacy_name = format!("{}_legacy.txt", small.sha256);
+        std::fs::write(blobs_dir.join(&legacy_name), b"hello").expect("legacy");
+        let corrupt_name = "a".repeat(64);
+        std::fs::write(blobs_dir.join(&corrupt_name), b"wrong").expect("corrupt");
+
+        // 普通组不受共享 14 MiB 限制。
+        let mut plain_over = Map::from_iter([("attachments".into(), json!([{"path": over.path}]))]);
+        normalize(&home, &plain, "user", &mut plain_over).expect("plain group allows >14 MiB");
+
+        SharedGroupStore::share(&home, &plain.group_id, "owner").expect("share");
+        let shared = groups.load(&plain.group_id).expect("reload");
+
+        // 空附件列表跳过共享检查；缺字段补齐 path/sha256/bytes 且不插入或改写无关字段。
+        let mut empty = Map::from_iter([("attachments".into(), json!([]))]);
+        normalize(&home, &shared, "user", &mut empty).expect("empty ok");
+
+        let mut fill = Map::from_iter([(
+            "attachments".into(),
+            json!([{"path": small.sha256, "title": "Note.TXT", "custom": 1}]),
+        )]);
+        normalize(&home, &shared, "user", &mut fill).expect("fill ok");
+        assert_eq!(
+            fill["attachments"][0],
+            json!({
+                "path": small.path,
+                "sha256": small.sha256,
+                "bytes": small.bytes,
+                "title": "Note.TXT",
+                "custom": 1
+            })
+        );
+
+        // 参数化校验：合法边界、超限、伪造/损坏/legacy，以及跨组与 Connect 豁免。
+        let cases: &[(&str, Value, Option<&str>)] = &[
+            (
+                "user",
+                json!({"attachments": [{"path": exact.path, "sha256": exact.sha256.to_ascii_uppercase(), "bytes": exact.bytes}]}),
+                None,
+            ),
+            (
+                "user",
+                json!({"attachments": [{"path": over.path, "sha256": over.sha256, "bytes": over.bytes}]}),
+                Some("shared_attachment_too_large"),
+            ),
+            (
+                "user",
+                json!({"attachments": [{"path": small.path, "sha256": "0".repeat(64)}]}),
+                Some("invalid_attachments"),
+            ),
+            (
+                "user",
+                json!({"attachments": [{"path": small.path, "bytes": 1}]}),
+                Some("invalid_attachments"),
+            ),
+            (
+                "user",
+                json!({"attachments": [{"path": format!("state/blobs/{legacy_name}")}]}),
+                Some("invalid_attachments"),
+            ),
+            (
+                "user",
+                json!({"attachments": [{"path": format!("state/blobs/{corrupt_name}")}]}),
+                Some("invalid_attachments"),
+            ),
+            (
+                "g_src::worker",
+                json!({"src_group_id": "g_src", "attachments": [{"path": over.path}]}),
+                None,
+            ),
+            (
+                "connect:peer",
+                json!({"connect_message": true, "attachments": [{"path": over.path}]}),
+                None,
+            ),
+        ];
+        for (by, payload, expected_err) in cases {
+            let mut data = payload.as_object().expect("obj").clone();
+            let actual = normalize(&home, &shared, by, &mut data)
+                .err()
+                .map(|e| e.code);
+            assert_eq!(
+                actual.as_deref(),
+                *expected_err,
+                "by={by} payload={payload}"
+            );
+        }
+
+        // 停止共享恢复旧私有组后，恢复原有规则。
+        SharedGroupStore::stop_sharing(&home, &plain.group_id).expect("stop sharing");
+        let restored = groups.load(&plain.group_id).expect("reload");
+        let mut restored_over =
+            Map::from_iter([("attachments".into(), json!([{"path": over.path}]))]);
+        normalize(&home, &restored, "user", &mut restored_over)
+            .expect("restored private group allows >14 MiB");
+    }
 }

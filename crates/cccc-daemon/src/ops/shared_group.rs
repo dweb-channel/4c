@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "shared_group_workspace" => Operation::new(Policy::ResourceOwned, workspace),
+        "shared_group_attachment_fetch" => Operation::new(Policy::ResourceOwned, attachment),
         "shared_group_status" | "shared_group_key_list" | "shared_group_key_copy" => {
             Operation::new(Policy::Read, read)
         }
@@ -28,6 +29,31 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         }
         _ => return None,
     })
+}
+
+// Web and daemon may be separate processes. Only the daemon owns the authenticated
+// peer connection. Never hold a Group dispatch lock while waiting for a file.
+fn attachment(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    let by = required_arg(request, "by")?;
+    let group = super::messaging::load(home, request)?;
+    if by != "user" && !cccc_core::actors::visible(&group).any(|a| a.id == by && a.enabled) {
+        return Err(OpError::new(
+            "permission_denied",
+            "Active Group member required",
+        ));
+    }
+    let sha256 = required_arg(request, "sha256")?;
+    let unavailable = || OpError::new("attachment_not_found", "Attachment unavailable");
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
+    tokio::task::block_in_place(|| {
+        runtime.block_on(shared_group_net::fetch_attachment(
+            home,
+            &group.group_id,
+            &sha256,
+        ))
+    })
+    .map_err(|_| unavailable())?;
+    object(json!({"available": true}))
 }
 
 fn workspace(home: &HomeLayout, request: &DaemonRequest) -> OpResult {

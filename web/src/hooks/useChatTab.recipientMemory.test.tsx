@@ -3,12 +3,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as api from "../services/api";
+import { readSharedStatus } from "../features/sharedGroups/sharedGroupApi";
 import { useComposerStore, useGroupStore, useUIStore } from "../stores";
 import { useChatTab } from "./useChatTab";
 import { ChatMembers } from "../pages/chat/ChatMembers";
 import { ComposerRecipientsRow } from "../pages/chat/ComposerRecipientsRow";
 import type { Actor } from "../types";
 
+vi.mock("../features/sharedGroups/sharedGroupApi", async (original) => ({
+  ...(await original<typeof import("../features/sharedGroups/sharedGroupApi")>()),
+  readSharedStatus: vi.fn(),
+}));
 vi.mock("../services/api", () => ({
   sendMessage: vi.fn(),
   sendCrossGroupMessage: vi.fn(),
@@ -244,6 +249,145 @@ describe("composer recipient isolation through actual send callbacks", () => {
     expect(chat.toTokens).toEqual(["user:carol"]);
     await act(async () => chip("@all")!.click());
     expect(chat.toTokens).toEqual(["@all"]);
+  });
+
+  it.each([
+    ["user:carol", "user:carol"],
+    ["peer-1", "peer-1"],
+    ["user", "@all"],
+    ["user", ""],
+  ])(
+    "keeps the quote without restoring %s / %s after removing the last mention",
+    async (by, target) => {
+      vi.mocked(readSharedStatus).mockResolvedValue({
+        ok: true,
+        result: {
+          groups: [{ group_id: "g-a", shared: true, wire_group: "g-a" }],
+          joining: [],
+          addresses: [],
+        },
+      });
+      vi.mocked(api.sendMessage).mockResolvedValue({ ok: true, result: {} });
+      await act(async () =>
+        useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } }),
+      );
+      await act(async () =>
+        chat.startReply({
+          id: "parent",
+          by,
+          kind: "chat.message",
+          data: {
+            to: !target
+              ? ["user", "user:carol", "user:alice"]
+              : by === "user"
+                ? [target]
+                : ["user"],
+            group_chat: !target,
+            text: "recent",
+            quote_text: "older",
+          },
+        }),
+      );
+      expect(chat.toTokens).toEqual(target ? [target] : []);
+      if (target) await act(async () => chat.toggleRecipient(target));
+      expect(chat.unavailableRecipients).toEqual([]);
+      expect(chat.toTokens).toEqual([]);
+      expect(chat.replyTarget).toMatchObject({
+        by: by === "user" ? "messageAuthorYou" : by,
+        eventId: "parent",
+        text: "recent",
+      });
+      expect(useComposerStore.getState().replyTarget?.by).toBe(by);
+      await act(async () => chat.sendMessage());
+      expect(api.replyMessage).not.toHaveBeenCalled();
+      expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith(
+        "g-a",
+        "first message",
+        [],
+        undefined,
+        "send",
+        expect.any(String),
+        [],
+        undefined,
+        { eventId: "parent", text: "recent" },
+      );
+    },
+  );
+
+  it("uses exact shared Agent IDs and never substitutes the foreman or a previous share", async () => {
+    const agents = [
+      { id: "reviewer", handle: "alice", title: "Review", enabled: true },
+      { id: "carol-check", handle: "carol", title: "Review", enabled: true },
+      { id: "former-dev", handle: "former", title: "Gone", enabled: true },
+      { id: "disabled", handle: "alice", title: "Off", enabled: false },
+    ];
+    await act(async () =>
+      useGroupStore.setState({
+        groupDoc: { group_id: "g-a", shared_group: { ...shared, agents } },
+      }),
+    );
+    const event = (by: string) => ({
+      id: "parent",
+      kind: "chat.message",
+      by,
+      data: { text: "context", to: ["user"] },
+    });
+    vi.mocked(api.replyMessage).mockResolvedValue({ ok: true, result: {} });
+    for (const by of ["reviewer", "carol-check"]) {
+      await act(async () => {
+        useComposerStore.getState().setComposerText("reply");
+        chat.startReply(event(by));
+      });
+      expect(chat.toTokens).toEqual([by]);
+      await act(async () => chat.sendMessage());
+      expect(vi.mocked(api.replyMessage).mock.lastCall?.[2]).toEqual([by]);
+    }
+    for (const by of ["former-dev", "disabled", "unknown"]) {
+      await act(async () => {
+        useComposerStore.getState().setComposerText("stay");
+        chat.startReply(event(by));
+      });
+      expect(chat.unavailableRecipients).toEqual([by]);
+      await act(async () => chat.sendMessage());
+      expect(useComposerStore.getState().composerText).toBe("stay");
+    }
+    await act(async () => chat.cancelReply());
+    await act(async () =>
+      chat.startReply({
+        ...event("reviewer"),
+        data: { text: "old", sg: { wire_group: "previous" } },
+      }),
+    );
+    expect(chat.replyTarget).toBeNull();
+    expect(api.replyMessage).toHaveBeenCalledTimes(2);
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the quoted draft when an older service cannot confirm shared chat", async () => {
+    vi.mocked(readSharedStatus).mockResolvedValue({
+      ok: true,
+      result: { groups: [{ group_id: "g-a", shared: true }], joining: [], addresses: [] },
+    });
+    await act(async () =>
+      useGroupStore.setState({ groupDoc: { group_id: "g-a", shared_group: shared } }),
+    );
+    await act(async () =>
+      chat.startReply({
+        id: "old",
+        kind: "chat.message",
+        by: "user:alice",
+        data: { to: ["user"], text: "hi" },
+      }),
+    );
+    await act(async () => chat.toggleRecipient("user:alice"));
+    await act(async () => chat.sendMessage());
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(api.replyMessage).not.toHaveBeenCalled();
+    expect(useComposerStore.getState()).toMatchObject({
+      composerText: "first message",
+      toText: "",
+      replyTarget: { eventId: "old" },
+    });
   });
 
   it("replies to the person and blocks stale or removed targets instead of falling back", async () => {

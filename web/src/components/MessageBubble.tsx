@@ -94,6 +94,8 @@ export interface MessageBubbleProps {
   actorById: Map<string, Actor>;
   actors: Actor[];
   displayNameMap: Map<string, string>;
+  /** A member handle only identifies someone within one sharing session. */
+  sharedNames?: { wire: string; names: Map<string, string> };
   agentState: AgentState | null;
   taskById: Map<string, Task>;
   isDark: boolean;
@@ -130,7 +132,8 @@ export const MessageBubble = memo(
     event: ev,
     actorById,
     actors,
-    displayNameMap,
+    displayNameMap: localNames,
+    sharedNames,
     agentState,
     taskById,
     isDark,
@@ -530,7 +533,16 @@ export const MessageBubble = memo(
     );
     // A spectator of a read-only exhibit is not the Group's user.
     const userRecipientLabel = readOnly ? t("senderUser") : t("messageAuthorYou");
-    const isGroupChat = (msgData as { group_chat?: unknown } | undefined)?.group_chat === true;
+    const isGroupChat = msgData?.group_chat === true;
+    const fromCurrentShare =
+      sharedNames &&
+      !hasSource &&
+      !hasDestination &&
+      !isRemoteSource &&
+      (isOptimistic ||
+        (msgData?.sg && (msgData.sg.wire_group || ev.group_id || groupId) === sharedNames.wire));
+    const displayNameMap = fromCurrentShare ? sharedNames.names : localNames;
+    const sharedAllLabel = fromCurrentShare ? t("sharedChat.all") : "";
     const toLabel = useMemo(() => {
       return buildToLabel({
         hasDestination,
@@ -542,16 +554,18 @@ export const MessageBubble = memo(
         destinationNames,
         userLabel: userRecipientLabel,
         groupChat: isGroupChat,
+        sharedAllLabel,
       });
     }, [
       destinationNames,
-      displayNameMap,
       dstGroupId,
       dstTo,
+      displayNameMap,
       groupLabelById,
       hasDestination,
       isGroupChat,
       recipients,
+      sharedAllLabel,
       userRecipientLabel,
     ]);
 
@@ -913,7 +927,11 @@ export const MessageBubble = memo(
                   avatarUrl={senderAvatarUrl || undefined}
                   avatarBadge={senderAvatarBadge || undefined}
                   runtime={senderRuntime || undefined}
-                  title={senderDisplayName}
+                  title={
+                    senderDisplayName.startsWith("user:")
+                      ? senderDisplayName.slice(5) || senderDisplayName
+                      : senderDisplayName
+                  }
                   isDark={isDark}
                   sizeClassName="h-5 w-5"
                   textClassName="text-[0.6875rem]"
@@ -975,6 +993,7 @@ export const MessageBubble = memo(
       prevProps.event === nextProps.event &&
       prevProps.actors === nextProps.actors &&
       prevProps.displayNameMap === nextProps.displayNameMap &&
+      prevProps.sharedNames === nextProps.sharedNames &&
       prevProps.agentState === nextProps.agentState &&
       prevProps.taskById === nextProps.taskById &&
       prevProps.isDark === nextProps.isDark &&

@@ -694,7 +694,8 @@ describe("message chrome", () => {
         ),
       );
     try {
-      // Partial delivery opens a popover naming who received on device and who is unconfirmed.
+      // Partial delivery keeps the compact device-count trigger (without repeating pending count)
+      // and opens a popover naming received vs. unconfirmed devices.
       await renderFooter({ received: ["Alice"], pending: ["Bob", "Cara"] });
       const trigger = host.querySelector<HTMLButtonElement>("[data-shared-delivery]")!;
       expect(trigger).not.toBeNull();
@@ -719,14 +720,19 @@ describe("message chrome", () => {
       // Close popover before switching cases.
       await act(async () => trigger.click());
 
-      // Single member delivered uses the compact device label with ok tone.
+      // Single and multiple devices fully received follow the three-branch device labels with ok tone.
       await renderFooter({ received: ["Alice"], pending: [] });
       const one = host.querySelector<HTMLButtonElement>("[data-shared-delivery]")!;
       expect(one.dataset.statusTone).toBe("ok");
       expect(one.textContent).toBe("sharedDelivery.deliveredOne");
 
-      // Zero delivered shows unconfirmed label with muted tone.
-      await renderFooter({ received: [], pending: ["Alice"] });
+      await renderFooter({ received: ["Alice", "Carol"], pending: [] });
+      const allMulti = host.querySelector<HTMLButtonElement>("[data-shared-delivery]")!;
+      expect(allMulti.dataset.statusTone).toBe("ok");
+      expect(allMulti.textContent).toBe("sharedDelivery.deliveredCount");
+
+      // Zero received shows the waiting-for-device-confirmation label with muted tone.
+      await renderFooter({ received: [], pending: ["Alice", "Carol"] });
       const none = host.querySelector<HTMLButtonElement>("[data-shared-delivery]")!;
       expect(none.dataset.statusTone).toBe("muted");
       expect(none.textContent).toBe("sharedDelivery.unconfirmed");

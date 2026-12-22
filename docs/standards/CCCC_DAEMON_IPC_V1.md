@@ -7913,6 +7913,12 @@ extensions. A PDF is served inline under the same CSP as workspace PDFs, without
 sandbox, so the browser's own viewer can show it. Unrecognized content remains
 `application/octet-stream` (plain text may use its display filename).
 
+For an active shared Group, a missing content-addressed attachment may be
+fetched from its author before serving the request. The daemon operation
+`shared_group_attachment_fetch` accepts a local Group ID, a SHA-256 digest
+and the caller identity. The file becomes available locally only after
+verification. See [shared attachment delivery](CCCC_SHARED_GROUP_V1.md#14-attachments-and-files).
+
 #### `reply`
 
 Append a `chat.message` with `reply_to` and `quote_text`. Connect replies derive

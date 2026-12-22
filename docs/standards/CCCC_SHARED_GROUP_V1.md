@@ -2,10 +2,11 @@
 
 Status: draft, partly implemented. Implemented: roster, join keys, signed
 event chains, chat and agent cards, direct-path replication, delivery to
-agents, member-hosted relays, leaving, removal and stopping sharing (§4-§8, §11,
-§12, §15). Not yet: task and context replication and claim convergence (§9, §10); signed
+agents, member-hosted relays, fetching attachments from their authors, leaving,
+removal and stopping sharing (§4-§8, §11, §12, §14, §15).
+Not yet: task and context replication and claim convergence (§9, §10); signed
 Group settings, including Group-wide pause and title (§4, §9); terminal viewing
-(§13); fetching attachments from other members (§14). Until task and context
+(§13). Until task and context
 replication lands, each replica's tasks and context are its own. A task created
 in a shared Group, for example by a tracked send, exists only on the instance
 that created it.
@@ -223,6 +224,12 @@ once everyone has joined.
   specific agents. Selecting a suggestion or a member sets a recipient for
   one send. Pasted text alone cannot direct a task. Mail and requests for
   replies require an explicit recipient in a shared Group.
+- **Replies.** A reply may target a current remote agent in the same share
+  by exact ID. The agent must have an enabled card and an active owner.
+  A later withdrawal of that card prevents an old reply from reaching a
+  replacement with the same ID. The Web keeps the quote when the user removes
+  the last mention. It sends an ordinary Group message with `reply_to` in
+  that case. The default audience of the reply operation remains unchanged.
 - **Self-check.** An instance runs the import checks of §7 and §9 on its own
   event before signing it. An event that other replicas would reject is
   refused locally and takes no `seq`. Otherwise it would stall that author's
@@ -616,14 +623,31 @@ semantics over a dedicated QUIC stream.
 
 ## 14. Attachments and files
 
-Attachments are content-addressed: their SHA-256 is in the event. A replica
-fetches the blob on demand from any member that holds it. v1 caps each
-attachment at 14 MiB. An attachment that is unavailable shows as "not fetched"
-and fails explicitly when an agent reads it.
+Each signed chat event describes its attachments by SHA-256 and byte length.
+The limit is 14 MiB per attachment. Chat history can sync without the file
+contents. On a local miss, Web preview or download and a member's
+`cccc_file` read request the contents from the instance that signed the
+message. The normal local blob route serves the verified file, including
+HEAD and byte ranges. Exhibit mode only serves files already on disk.
+
+The optional `attachment` request uses an authenticated stream. It names
+the wire Group, event ID, author sequence number, digest and chunk offset.
+The sender checks membership, the current share and its own signed event
+before each response. Only the author's own attachment at the canonical
+content-addressed path qualifies. A digest in a third party's message
+cannot authorize access to a local file. Other replicas do not serve
+cached copies on behalf of the author.
+
+Each response carries its offset and at most 4 MiB of file data encoded as
+base64. Even an empty file requires a response. The recipient stages the
+bytes, checks the length and digest and rechecks the source before making
+the file visible. An older or offline sender leaves an uncached file
+unavailable. The reader can retry without resending the message. Leaving
+prevents new fetches and does not recall bytes already downloaded.
 
 ### Shared folder on the LAN
 
-In **Group connections → Shared**, the owner's explicit share action also starts
+In **Group connections → Invite to Group**, the owner's explicit share action also starts
 the folder service. The daemon restores active shares independently of the Web.
 The first explicit share imports
 regular files from the current commit of the active project. Without a repository
@@ -778,7 +802,12 @@ and context stay where an ordinary Group keeps them.
 
 ## 17. Daemon operations
 
-These are user-only operations. The Web endpoints are administrator-only and
+The attachment read `shared_group_attachment_fetch { group_id, sha256, by }`
+materializes a verified attachment for a local user or enabled Group agent.
+It returns `{ available: true }` after success. Web callers need read access
+to the Group. The operation never accepts a file path or a remote target.
+
+The following administration operations are user-only. The Web endpoints are administrator-only and
 are denied to restricted, anonymous and exhibit sessions.
 
 - `shared_group_share { group_id }`: convert a local Group into a shared

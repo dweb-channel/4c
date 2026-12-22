@@ -1,7 +1,13 @@
-import type { Actor } from "../types";
+import type { Actor, SharedGroupAgent, SharedGroupPerson } from "../types";
 import { CHET_NAME, CHET_SELECTOR } from "./chetIdentity";
 
 type Member = Pick<Actor, "id" | "title">;
+
+export type SharedDisplayGroup = {
+  handle?: string;
+  people?: readonly SharedGroupPerson[];
+  agents?: readonly SharedGroupAgent[];
+};
 
 export const CHAT_RESERVED_NAMES = [
   "@all",
@@ -38,4 +44,34 @@ export function memberDisplayNames(
     if ((counts.get(label.toLowerCase()) ?? 0) > 1) labels.set(id, labelWithId(label, id));
   }
   return labels;
+}
+
+/**
+ * 共享群聊统一名称表（仅用于前端显示，不改底层地址）：
+ * 将本机 actors、远端共享 agents 与共享真人成员（含已移出成员以保留旧记录署名）
+ * 按 ID 去重后直接交给现有 memberDisplayNames 统一消歧。
+ */
+export function sharedGroupDisplayNames(
+  actors: readonly Member[],
+  shared: SharedDisplayGroup | null | undefined,
+  reserved: readonly string[],
+): Map<string, string> {
+  if (!shared) return memberDisplayNames(actors, reserved);
+
+  const merged: Member[] = [];
+  const seen = new Set<string>();
+  const push = (id: string, title?: string) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    merged.push({ id, title });
+  };
+
+  for (const actor of actors) push(actor.id, actor.title);
+  for (const agent of shared.agents ?? []) push(agent.id, agent.title);
+  for (const person of shared.people ?? []) {
+    const handle = String(person.handle || "").trim();
+    if (!handle) continue;
+    push(`user:${handle}`, String(person.name || "").trim() || handle);
+  }
+  return memberDisplayNames(merged, reserved);
 }

@@ -342,12 +342,43 @@ async fn file(
                 .into(),
         );
     }
-    let path = if raw.starts_with("state/blobs/") {
+    let path = if let Some(digest) = raw.strip_prefix("state/blobs/") {
         let group_id = args
             .get("group_id")
             .and_then(Value::as_str)
             .ok_or("group_id is required")?;
-        cccc_core::blobs::resolve(home, group_id, raw).map_err(|error| error.to_string())?
+        let resolve = || cccc_core::blobs::resolve(home, group_id, raw);
+        match resolve() {
+            Ok(path) => path,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && cccc_core::shared_group::SharedGroupStore::for_local(home, group_id)
+                        .is_ok_and(|share| share.is_some()) =>
+            {
+                // Never request a peer attachment on behalf of another Group.
+                if cccc_core::home::context_var("CCCC_GROUP_ID")
+                    .is_some_and(|id| !id.is_empty() && id != group_id)
+                {
+                    return Err("attachment belongs to another Group".into());
+                }
+                let mut request = Map::new();
+                for key in [
+                    "group_id",
+                    "by",
+                    "_cccc_web_binding",
+                    "_cccc_native_binding",
+                ] {
+                    if let Some(value) = args.get(key) {
+                        request.insert(key.into(), value.clone());
+                    }
+                }
+                request.insert("sha256".into(), json!(digest));
+                daemon(client, "shared_group_attachment_fetch", request).await?;
+                revalidate(home, args)?;
+                resolve().map_err(|error| error.to_string())?
+            }
+            Err(error) => return Err(error.to_string().into()),
+        }
     } else {
         crate::repo::resolve(root, &scope_relative(root, raw), false)?
     };

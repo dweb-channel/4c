@@ -280,6 +280,7 @@ export function AppModals({
   const editingActorSection = useModalStore((state) => state.editingActorSection);
   const presentationAttention = useModalStore((state) => state.presentationAttention);
   const existingSessionsGroupId = useModalStore((state) => state.existingSessionsGroupId);
+  const createGroupInitialTab = useModalStore((state) => state.createGroupInitialTab);
   const openSettingsTarget = useModalStore((state) => state.openSettingsTarget);
   const contextTaskId = useModalStore((state) => state.contextTaskId);
   const capabilityCenterGroupId = useModalStore((state) => state.capabilityCenterGroupId);
@@ -1869,6 +1870,7 @@ export function AppModals({
 
       <CreateGroupModal
         isOpen={modals.createGroup}
+        initialTab={createGroupInitialTab}
         isDark={isDark}
         busy={busy}
         dirSuggestions={dirSuggestions}

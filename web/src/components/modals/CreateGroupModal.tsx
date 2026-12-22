@@ -17,9 +17,11 @@ import { ActorConfigTabs } from "./ActorConfigTabs";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { JoinSharedGroupForm } from "../../features/sharedGroups/JoinSharedGroupForm";
 import { useGroupStore, useUIStore } from "../../stores";
+import { revealMessageConversation } from "../../stores/chatMessageNavigation";
 
 export interface CreateGroupModalProps {
   isOpen: boolean;
+  initialTab?: "blank" | "join";
   isDark: boolean;
   busy: string;
 
@@ -49,6 +51,7 @@ export interface CreateGroupModalProps {
 
 export function CreateGroupModal({
   isOpen,
+  initialTab = "blank",
   isDark,
   busy,
   dirSuggestions,
@@ -73,7 +76,7 @@ export function CreateGroupModal({
   onCancelAndReset,
 }: CreateGroupModalProps) {
   const { t } = useTranslation("modals");
-  const [entryTab, setEntryTab] = useState("blank");
+  const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [existingBusy, setExistingBusy] = useState(false);
   const [pairing, setPairing] = useState(false);
   const isAdmin = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
@@ -84,20 +87,26 @@ export function CreateGroupModal({
     : creating
       ? t("createGroup.creating")
       : undefined;
+  const entryTab = selectedTab ?? initialTab;
   const activeTab = canSelectGroup && !creating ? entryTab : "blank";
   const existingActive = activeTab === "existing";
+  const joinActive = activeTab === "join";
+  const modalTitle = t(joinActive ? "joinShared.tab" : "createGroup.title");
   const switchingDisabledReason =
     existingActive && existingBusy ? t("createGroup.creating") : undefined;
   useEffect(() => {
     if (!isOpen) {
-      setEntryTab("blank");
+      setSelectedTab(null);
       setExistingBusy(false);
       setPairing(false);
     }
   }, [isOpen]);
   useChatObscuringViewOnPhone(isOpen);
   const pathInputRef = useRef<HTMLInputElement>(null);
-  const { modalRef } = useModalA11y(isOpen, onClose, { initialFocusRef: pathInputRef });
+  // 直达 join 标签时 pathInputRef 位于隐藏面板，不传入以免 focus() 失效导致焦点留在下层，
+  // 同时让 useModalA11y 聚焦弹窗内首个按钮，避免在触屏设备上强弹软键盘。
+  const initialFocusRef = initialTab === "blank" ? pathInputRef : undefined;
+  const { modalRef } = useModalA11y(isOpen, onClose, { initialFocusRef });
   if (!isOpen) return null;
 
   // By the kind the server sends, not the name: the name of home and the current folder is
@@ -130,10 +139,8 @@ export function CreateGroupModal({
       titleId="create-group-title"
       title={
         <div>
-          <div className="text-lg font-semibold text-[var(--color-text-primary)]">
-            {t("createGroup.title")}
-          </div>
-          {activeTab !== "join" && (
+          <div className="text-lg font-semibold text-[var(--color-text-primary)]">{modalTitle}</div>
+          {!joinActive && (
             <div className="text-sm mt-1 text-[var(--color-text-muted)]">
               {t(existingActive ? "createGroup.subtitleExisting" : "createGroup.subtitle")}
             </div>
@@ -169,9 +176,9 @@ export function CreateGroupModal({
       <ActorConfigTabs
         fill
         hideTabs={existingActive && pairing}
-        ariaLabel={t("createGroup.title")}
+        ariaLabel={modalTitle}
         activeId={activeTab}
-        onChange={setEntryTab}
+        onChange={setSelectedTab}
         tabs={[
           {
             id: "blank",
@@ -304,6 +311,7 @@ export function CreateGroupModal({
                   <JoinSharedGroupForm
                     onJoined={(groupId) => {
                       onSelectGroup(groupId);
+                      revealMessageConversation(groupId, false);
                       onClose();
                       void useGroupStore.getState().refreshGroups();
                     }}

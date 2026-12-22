@@ -74,6 +74,7 @@ export interface GroupSidebarProps {
   onSelectGroup: (groupId: string) => void;
   onWarmGroup?: (groupId: string) => void;
   onCreateGroup?: () => void;
+  onJoinGroup?: () => void;
   onClose: () => void;
   onToggleCollapse: () => void;
   onResizeWidth: (width: number) => void;
@@ -106,6 +107,7 @@ export function GroupSidebar({
   onSelectGroup,
   onWarmGroup,
   onCreateGroup,
+  onJoinGroup,
   onClose,
   onToggleCollapse,
   onResizeWidth,
@@ -430,11 +432,12 @@ export function GroupSidebar({
                 onClick={onCreateGroup}
                 title={t("createNewGroup")}
                 aria-label={t("createNewGroup")}
+                data-sidebar-new-group
               >
                 <PlusIcon size={14} aria-hidden="true" />
-                {/* Fold the text label on narrow headers so the full brand name fits at 200 px;
+                {/* Fold the text label on narrow headers so the full brand name stays readable;
                     title and aria-label keep the button named, matching the collapsed rail. */}
-                <span className="@max-[13rem]/brand:hidden">{t("newGroup")}</span>
+                <span className="@max-[15.5rem]/brand:hidden">{t("newGroup")}</span>
               </Button>
             )}
 
@@ -614,18 +617,33 @@ export function GroupSidebar({
               <div className="text-sm mb-2 font-medium text-[var(--color-text-secondary)]">
                 {t("noGroupsYet")}
               </div>
-              <div className="text-xs mb-5 max-w-[200px] mx-auto leading-relaxed text-[var(--color-text-tertiary)]">
+              <div className="hidden md:block text-xs mb-5 max-w-[200px] mx-auto leading-relaxed text-[var(--color-text-tertiary)]">
                 {t("noGroupsDescription")}
               </div>
-              {!readOnly && onCreateGroup && (
-                <Button
-                  type="button"
-                  className="w-full whitespace-normal"
-                  onClick={onCreateGroup}
-                  data-create-first-group
-                >
-                  {t("createFirstGroup")}
-                </Button>
+              {!readOnly && (onCreateGroup || onJoinGroup) && (
+                <div className="mt-4 md:mt-0 space-y-2">
+                  {onCreateGroup && (
+                    <Button
+                      type="button"
+                      className="w-full whitespace-normal"
+                      onClick={onCreateGroup}
+                      data-create-first-group
+                    >
+                      {t("createFirstGroup")}
+                    </Button>
+                  )}
+                  {onJoinGroup && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="w-full whitespace-normal"
+                      onClick={onJoinGroup}
+                      data-join-group-chat
+                    >
+                      {t("joinGroupChat")}
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           )}

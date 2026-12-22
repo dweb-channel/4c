@@ -51,6 +51,7 @@ export function buildReplyComposerState(
   groupSettings: GroupSettings | null | undefined,
   /** The selected Group's generation, which a message Chet wrote in it carries. */
   groupGeneration = "",
+  sharedWire?: string,
 ): ReplyComposerState | null {
   const replyEventId = getReplyEventId(event);
   if (!replyEventId) return null;
@@ -122,6 +123,14 @@ export function buildReplyComposerState(
       },
     };
   }
+  const seal = data?.sg;
+  if (
+    seal &&
+    sharedWire !== undefined &&
+    (seal.wire_group ?? event.group_id ?? selectedGroupId) !== sharedWire
+  )
+    return null;
+  const sharedChat = Boolean(sharedWire || seal || data?.group_chat);
   // Preserve the exact human target even after removal, so the composer can flag it.
   const addressAuthor =
     by.startsWith("user:") ||
@@ -140,27 +149,33 @@ export function buildReplyComposerState(
   // user can correct a delegated answer in the same thread with its requester.
   const currentChet = isChetMessage(event, groupGeneration);
   const correctsAnswer = currentChet && isChetAnswer(event);
-  const defaultTo = correctsAnswer
-    ? originalTo
-    : by === CHET_PRINCIPAL
-      ? []
-      : addressAuthor
-        ? [by]
-        : authorIsUnavailableActor
-          ? originalAgents.length > 0
-            ? originalAgents
-            : policy === "foreman"
-              ? ["@foreman"]
-              : []
-          : originalTo.length > 0
-            ? originalTo
-            : policy === "foreman"
-              ? ["@foreman"]
-              : [];
+  // A shared general post stores its human audience for replication. It is
+  // not a list of explicit mentions to copy back into a reply to ourselves.
+  const ownChat = sharedChat && by === "user" && (data?.group_chat || !originalTo.length);
+  const defaultTo = ownChat
+    ? []
+    : correctsAnswer
+      ? originalTo
+      : by === CHET_PRINCIPAL
+        ? []
+        : addressAuthor || (sharedChat && authorIsUnavailableActor)
+          ? [by]
+          : authorIsUnavailableActor
+            ? originalAgents.length > 0
+              ? originalAgents
+              : policy === "foreman"
+                ? ["@foreman"]
+                : []
+            : originalTo.length > 0
+              ? originalTo
+              : policy === "foreman"
+                ? ["@foreman"]
+                : [];
   // Named Chet only where the message row names it; otherwise the bare principal shows.
+  const body = sharedChat && !currentChet ? messageText : text;
   const replyBy = currentChet
     ? CHET_NAME
-    : by === "user" && defaultTo.length > 0
+    : !sharedChat && by === "user" && defaultTo.length > 0
       ? defaultTo.join(", ")
       : String(event.by || "unknown");
 
@@ -170,7 +185,7 @@ export function buildReplyComposerState(
     replyTarget: {
       eventId: replyEventId,
       by: replyBy,
-      text: text.slice(0, 100) + (text.length > 100 ? "..." : ""),
+      text: body.slice(0, 100) + (body.length > 100 ? "..." : ""),
       ...(by === CHET_PRINCIPAL && !correctsAnswer ? { toChet: true } : {}),
     },
   };

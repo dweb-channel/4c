@@ -2,19 +2,24 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { Actor } from "../types";
 import { CHET_NAME, CHET_PRINCIPAL } from "../utils/chetIdentity";
-import { CHAT_RESERVED_NAMES, memberDisplayNames } from "../utils/memberDisplayNames";
+import {
+  CHAT_RESERVED_NAMES,
+  sharedGroupDisplayNames,
+  type SharedDisplayGroup,
+} from "../utils/memberDisplayNames";
 
 /** Keep labels stable across message updates, and distinct from selectors and the reader. */
 export function useActorDisplayNameMap(
   actors: readonly Pick<Actor, "id" | "title">[],
+  shared?: SharedDisplayGroup | null,
 ): Map<string, string> {
   const { t } = useTranslation("chat");
   const user = t("senderUser");
   const you = t("messageAuthorYou");
   const system = t("searchSenderSystem");
   return useMemo(
-    () => memberDisplayNames(actors, [...CHAT_RESERVED_NAMES, user, you, system]),
-    [actors, user, you, system],
+    () => sharedGroupDisplayNames(actors, shared, [...CHAT_RESERVED_NAMES, user, you, system]),
+    [actors, shared, user, you, system],
   );
 }
 

@@ -8,7 +8,7 @@ import type {
   TaskMessageRef,
 } from "../../types";
 import type { WebModelDeliveryStatus } from "../../utils/webModelDeliveryStatus";
-import { MessageBubble } from "../MessageBubble";
+import { MessageBubble, type MessageBubbleProps } from "../MessageBubble";
 
 type VirtualMessageRowProps = {
   virtualRow: { key: React.Key; index: number; start: number };
@@ -20,6 +20,7 @@ type VirtualMessageRowProps = {
   actorById: Map<string, Actor>;
   actors: Actor[];
   displayNameMap: Map<string, string>;
+  sharedNames?: MessageBubbleProps["sharedNames"];
   agentState: AgentState | null;
   taskById: Map<string, Task>;
   isDark: boolean;

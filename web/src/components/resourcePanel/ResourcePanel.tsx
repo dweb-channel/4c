@@ -762,6 +762,7 @@ export function ResourcePanel({
         <AuthenticatedDownloadLink
           href={attachmentLinks(active).downloadHref}
           download={attachmentLinks(active).downloadName}
+          iconOnly
           className={toolbarIconKey}
           title={t("download", { name: active.title })}
           aria-label={t("download", { name: active.title })}

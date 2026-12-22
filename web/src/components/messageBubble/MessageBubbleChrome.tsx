@@ -259,7 +259,6 @@ export function MessageFooter({
             delivery={effectiveSharedDelivery}
             readOnly={readOnly}
             align={event.by === "user" ? "end" : "start"}
-            labelClassName={STATUS_LABEL_CLASS}
           />
         ) : null}
         {webModelDeliveryStatus && deliveryShown ? (

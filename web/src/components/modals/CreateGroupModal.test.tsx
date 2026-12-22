@@ -142,10 +142,16 @@ it("selects Join by click and keyboard and only shows the create footer on the b
 });
 
 it("joins with just the folder key and refreshes the sidebar without choosing a directory", async () => {
-  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  useUIStore.setState({
+    isWebAdmin: true,
+    webReadOnly: false,
+    isSmallScreen: true,
+    sidebarOpen: true,
+  });
   const refresh = vi.spyOn(useGroupStore.getState(), "refreshGroups").mockResolvedValue();
   const onSelectGroup = vi.fn();
   const group_id = "g_joined";
+  useUIStore.getState().setGroupWorkView(group_id, "terminals");
   const key = "cccc-group:test#workspace=192.168.1.5:3111";
   const action = vi
     .spyOn(sharedGroups, "sharedAction")
@@ -169,6 +175,8 @@ it("joins with just the folder key and refreshes the sidebar without choosing a 
   await act(async () => button(enModals.joinShared.join).click());
   expect(action).toHaveBeenCalledExactlyOnceWith("join", { key, name: "" });
   expect(onSelectGroup).toHaveBeenCalledWith(group_id);
+  expect(useUIStore.getState().sidebarOpen).toBe(false);
+  expect(useUIStore.getState().chatSessions[group_id].workView).toBe("messages");
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 
@@ -201,7 +209,12 @@ it("keeps a group name the user typed when the path changes", async () => {
 });
 
 it("retries a failed project download without submitting a second join", async () => {
-  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  useUIStore.setState({
+    isWebAdmin: true,
+    webReadOnly: false,
+    isSmallScreen: true,
+    sidebarOpen: true,
+  });
   const group_id = "g_workspace";
   const key = "cccc-group:test#workspace=192.168.1.5:3111";
   const onSelectGroup = vi.fn();
@@ -220,9 +233,11 @@ it("retries a failed project download without submitting a second join", async (
   expect(action).toHaveBeenCalledWith("join", { key, name: "" });
   expect(document.body.textContent).toContain(enModals.joinShared.downloadFailed);
   expect(onSelectGroup).not.toHaveBeenCalled();
+  expect(useUIStore.getState().sidebarOpen).toBe(true);
   await act(async () => button(enCommon.retry).click());
   expect(action).toHaveBeenLastCalledWith("workspace_fetch", { group_id, branch: "main" });
   expect(onSelectGroup).toHaveBeenCalledWith(group_id);
+  expect(useUIStore.getState().sidebarOpen).toBe(false);
 });
 
 it("does not switch groups when a project finishes downloading after leaving the join tab", async () => {
@@ -254,4 +269,36 @@ it("does not switch groups when a project finishes downloading after leaving the
   await act(async () => button(enModals.createGroup.blankStart).click());
   await act(async () => finish());
   expect(onSelectGroup).not.toHaveBeenCalled();
+});
+
+it("opens directly on the join tab with a join title, traps focus inside without opening the soft keyboard, and returns focus on close", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  const launcher = document.createElement("button");
+  launcher.textContent = "Join group chat";
+  document.body.appendChild(launcher);
+  launcher.focus();
+  try {
+    await mount({ initialTab: "join", onSelectGroup: vi.fn() });
+    const heading = () => document.getElementById("create-group-title")?.textContent ?? "";
+    expect(button(enModals.joinShared.tab).getAttribute("aria-selected")).toBe("true");
+    expect(heading()).toContain(enModals.joinShared.tab);
+    expect(heading()).not.toContain(enModals.createGroup.title);
+    expect(document.querySelector("textarea")).not.toBeNull();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    // Must not auto-focus the textarea/input so touch devices do not force the soft keyboard open.
+    expect(document.activeElement?.tagName).not.toBe("TEXTAREA");
+    expect(document.activeElement?.tagName).not.toBe("INPUT");
+
+    // Closing returns focus to the launcher, and reopening with default tab restores blank + create title.
+    await mount({ isOpen: false, initialTab: "blank", onSelectGroup: vi.fn() });
+    await vi.waitFor(() => expect(document.activeElement).toBe(launcher));
+
+    await mount({ isOpen: true, initialTab: "blank", onSelectGroup: vi.fn() });
+    expect(button(enModals.createGroup.blankStart).getAttribute("aria-selected")).toBe("true");
+    expect(heading()).toContain(enModals.createGroup.title);
+  } finally {
+    launcher.remove();
+  }
 });

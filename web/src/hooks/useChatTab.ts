@@ -864,6 +864,7 @@ export function useChatTab({
     actors,
     groupSettings,
     groupGeneration: groupDoc?.group_id === selectedGroupId ? chetGeneration(groupDoc) : "",
+    sharedWire: shared && !shared.read_only ? shared.wire_group || selectedGroupId : "",
     composerRef,
     setChatAtBottom,
     hasForeman,
@@ -1373,7 +1374,12 @@ export function useChatTab({
           }),
         ];
     const ordinaryChat =
-      sharedChat && !isCrossGroup && !replyTargetSnapshot && !localToTokensSnapshot.length;
+      sharedChat &&
+      !isCrossGroup &&
+      !sendsCrossGroup &&
+      !fixedReply &&
+      !replyTargetSnapshot?.toChet &&
+      !localToTokensSnapshot.length;
     const messageModeSnapshot = ordinaryChat
       ? "send"
       : messageModeForRecipients(
@@ -1530,6 +1536,8 @@ export function useChatTab({
         localId,
         refs: composedRefs,
         replyTarget: replyTargetSnapshot,
+        sharedReplyWire:
+          ordinaryChat && replyTargetSnapshot ? shared?.wire_group || selectedGroupId : undefined,
         sendPlanTargets,
         sendsCrossGroup,
         uploadSignal: uploadController?.signal,
@@ -1544,7 +1552,7 @@ export function useChatTab({
         if (shouldRestoreComposer) restoreFailedSendComposerState(failedSnapshot, afterClear);
         const sendError = resp.error || { code: "send_failed", message: "send failed" };
         const detail =
-          thread &&
+          (thread || (ordinaryChat && replyTargetSnapshot)) &&
           (sendError.code === "invalid_recipient" || sendError.code === "reply_target_unavailable")
             ? t("crossGroupReplyUnavailable")
             : formatSendMessageError({ code: sendError.code, message: sendError.message, t });
@@ -1664,6 +1672,7 @@ export function useChatTab({
     removeStreamingEventsByPrefix,
     resolveAssistantTargets,
     sharedChat,
+    shared?.wire_group,
     upsertStreamingEvent,
     t,
     composerGroupMentionTokens,
@@ -1673,6 +1682,17 @@ export function useChatTab({
     pinnedTabOffered,
     webReadOnly,
   ]);
+
+  const displayedReplyTarget = useMemo(
+    () =>
+      sharedChat &&
+      replyTarget?.by === "user" &&
+      !replyTarget.crossGroup &&
+      !replyTarget.connectInstanceId
+        ? { ...replyTarget, by: t("messageAuthorYou") }
+        : replyTarget,
+    [replyTarget, sharedChat, t],
+  );
 
   // ============ Return ============
 
@@ -1754,7 +1774,7 @@ export function useChatTab({
     composerFiles,
     setComposerFiles,
     removeComposerFile,
-    replyTarget,
+    replyTarget: displayedReplyTarget,
     quotedPresentationRef,
     quotedVoiceDocumentRef,
     cancelReply,
