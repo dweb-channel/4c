@@ -58,3 +58,27 @@ mod runtime_state_ops;
 mod sdk_compatibility;
 #[path = "suite/team_review.rs"]
 mod team_review;
+
+#[path = "suite/bridge_retirement.rs"]
+mod bridge_retirement;
+#[path = "suite/group_creation.rs"]
+mod group_creation;
+#[cfg(target_os = "linux")]
+#[path = "suite/group_retirement_reap.rs"]
+mod group_retirement_reap;
+#[path = "suite/group_scope_attach.rs"]
+mod group_scope_attach;
+#[path = "suite/python_0435_upgrade_fixture.rs"]
+mod python_0435_upgrade_fixture;
+#[cfg(unix)]
+#[path = "suite/runtime_retirement.rs"]
+mod runtime_retirement;
+#[path = "suite/runtime_state_large_text.rs"]
+mod runtime_state_large_text;
+#[path = "suite/source_control.rs"]
+mod source_control;
+#[cfg(unix)]
+#[path = "suite/source_diagnostics.rs"]
+mod source_diagnostics;
+
+cccc_daemon::session_owner_test_entry!();

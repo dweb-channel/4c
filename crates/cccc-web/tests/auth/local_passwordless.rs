@@ -28,6 +28,7 @@ async fn response_json(response: axum::response::Response) -> Value {
 
 #[tokio::test]
 async fn configured_tokens_do_not_hide_the_local_admin_session_projection() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     AccessTokenStore::new(home.clone())
         .expect("store")
@@ -66,6 +67,7 @@ async fn configured_tokens_do_not_hide_the_local_admin_session_projection() {
 
 #[tokio::test]
 async fn token_sessions_report_which_credential_they_hold() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     let store = AccessTokenStore::new(home.clone()).expect("store");
     let first = store
@@ -118,6 +120,7 @@ async fn token_sessions_report_which_credential_they_hold() {
 
 #[tokio::test]
 async fn configured_tokens_do_not_hide_the_local_admin_ping_projection() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     AccessTokenStore::new(home.clone())
         .expect("store")
@@ -151,6 +154,7 @@ async fn configured_tokens_do_not_hide_the_local_admin_ping_projection() {
 
 #[tokio::test]
 async fn remote_peer_cannot_spoof_a_loopback_host_for_passwordless_access() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     let response = cccc_web::app(home)
         .oneshot(
@@ -168,6 +172,7 @@ async fn remote_peer_cannot_spoof_a_loopback_host_for_passwordless_access() {
 
 #[tokio::test]
 async fn forwarding_headers_withhold_passwordless_admin_when_an_admin_token_exists() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     AccessTokenStore::new(home.clone())
         .expect("store")
@@ -208,6 +213,7 @@ async fn forwarding_headers_withhold_passwordless_admin_when_an_admin_token_exis
 
 #[tokio::test]
 async fn passwordless_local_write_requires_the_exact_loopback_origin() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     let app = cccc_web::app(home);
     let allowed = app
@@ -249,6 +255,7 @@ async fn wait_for_daemon(home: &HomeLayout) {
 
 #[tokio::test]
 async fn local_first_admin_creation_needs_no_copied_bootstrap_code() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     let response = cccc_web::app(home.clone())
         .oneshot(
@@ -277,6 +284,7 @@ async fn local_first_admin_creation_needs_no_copied_bootstrap_code() {
 
 #[tokio::test]
 async fn remote_or_cross_origin_first_admin_creation_still_requires_bootstrap() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     for (origin, peer_address, forwarded) in [
         ("http://attacker.example", "127.0.0.1:42000", None),
         ("http://127.0.0.1:8848", "192.0.2.1:42000", None),
@@ -330,6 +338,7 @@ async fn remote_or_cross_origin_first_admin_creation_still_requires_bootstrap() 
 
 #[tokio::test]
 async fn confirmed_local_account_link_initializes_one_admin_and_binds_browser() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let (_temp, home) = home();
     cccc_core::membership::save(
         &home,

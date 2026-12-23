@@ -457,13 +457,29 @@ pub(super) fn stop_after(side: &mut Side, count: usize) {
     });
 }
 
+/// Catches a panic without printing it. The panic hook belongs to the whole process, so only
+/// this thread goes quiet; other tests still say why they failed.
+fn quietly<T>(run: impl FnOnce() -> T) -> std::thread::Result<T> {
+    thread_local!(static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let print = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.get() {
+                print(info);
+            }
+        }));
+    });
+    QUIET.set(true);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    QUIET.set(false);
+    result
+}
+
 fn interrupt(side: &mut Side, hook: impl FnMut(&std::path::Path) + 'static) {
     tests_hook::set(hook);
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     let base = side.checkout.base_heads.clone();
-    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| side.run(false)));
-    std::panic::set_hook(hook);
+    let run = quietly(|| side.run(false));
     tests_hook::clear();
     assert!(run.is_err(), "the write was not interrupted");
     side.checkout.base_heads = base;
