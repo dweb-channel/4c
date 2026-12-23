@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { chetConversationStub } from "./chetTestSupport";
-import { ChetActionBar, ChetHeadActions } from "./ChetHeadActions";
+import { ChetActionBar, ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import type { ChetConversation } from "./useChetConversation";
 import type { ChetStatus } from "../../services/api/chet";
 
@@ -243,4 +243,10 @@ it("keeps desktop actions subject to the same busy, call, work and restart restr
     "modals:chet.lifecycle.retryStop",
   ]);
   expect(await render(controller(), { ...running, lifecycleAction: "stop" })).toEqual([]);
+});
+
+it("keeps clear spacing between the unattended label and the switch focus ring on narrow headers", async () => {
+  await act(async () => root.render(<ChetUnattendedSwitch />));
+  const label = host.querySelector<HTMLLabelElement>("label[data-unattended]");
+  expect(label?.className).toContain("gap-2");
 });

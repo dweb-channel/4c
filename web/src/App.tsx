@@ -3,9 +3,8 @@ import i18n from "i18next";
 import { reloadPage } from "./features/connect/reloadPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { DropOverlay } from "./components/DropOverlay";
-const AppModals = lazy(() =>
-  import("./components/AppModals").then((m) => ({ default: m.AppModals })),
-);
+const loadAppModals = () =>
+  import("./components/AppModals").then((m) => ({ default: m.AppModals }));
 import { ReleaseUpdateNotice, WebUpdateNotice } from "./components/app/WebUpdateNotice";
 import { AppFeedback } from "./components/app/AppFeedback";
 import { DaemonVersionNotice } from "./components/app/DaemonVersionNotice";
@@ -208,6 +207,32 @@ export default function App({
 
   const [showMentionMenu, setShowMentionMenu] = React.useState(false);
   const [mentionFilter, setMentionFilter] = React.useState("");
+  // React.lazy 会缓存失败的动态 import Promise；通过递增版本号让 ErrorBoundary「重试」真正重新拉取模块。
+  const [appModalsRetryKey, setAppModalsRetryKey] = React.useState(0);
+  const AppModalsComponent = useMemo(() => {
+    void appModalsRetryKey;
+    return lazy(loadAppModals);
+  }, [appModalsRetryKey]);
+  const dismissBrokenAppModals = useCallback(() => {
+    const store = useModalStore.getState();
+    for (const key of [
+      "mobileMenu",
+      "context",
+      "settings",
+      "groupEdit",
+      "createGroup",
+      "addActor",
+      "inbox",
+      "relay",
+    ] as const) {
+      if (store.modals[key]) store.closeModal(key);
+    }
+    store.setRecipientsModal(null);
+    store.setPresentationViewer(null);
+    store.setPresentationPin(null);
+    store.setEditingActor(null);
+    setAppModalsRetryKey((k) => k + 1);
+  }, []);
   const [mentionKind, setMentionKind] = React.useState<ComposerMentionKind>("agent");
   const [mentionActorScope, setMentionActorScope] = React.useState<"selected" | "destination">(
     "selected",
@@ -763,9 +788,13 @@ export default function App({
       />
 
       {shouldRenderAppModals ? (
-        <ErrorBoundary overlay>
+        <ErrorBoundary
+          overlay
+          onReset={() => setAppModalsRetryKey((k) => k + 1)}
+          onDismiss={dismissBrokenAppModals}
+        >
           <Suspense fallback={null}>
-            <AppModals
+            <AppModalsComponent
               codexVoice={codexVoice}
               voiceHeaderKey={voiceAllowed}
               isDark={isDark}

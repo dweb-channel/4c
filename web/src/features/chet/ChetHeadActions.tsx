@@ -22,7 +22,7 @@ export function ChetUnattendedSwitch() {
   const setUnattended = useUnattendedStore((state) => state.setEnabled);
   return (
     <label
-      className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs sm:gap-1.5 text-[var(--color-text-secondary)]"
+      className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-xs text-[var(--color-text-secondary)]"
       title={
         unattendedError
           ? t("modals:chet.unattendedFailed", { error: unattendedError })

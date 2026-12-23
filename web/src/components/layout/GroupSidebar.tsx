@@ -129,6 +129,10 @@ export function GroupSidebar({
     initialFocusRef: drawerCloseRef,
     preventReturnScroll: true,
   });
+  // 离开小屏时主动重置手机抽屉打开态，防止之后缩回手机宽时幽灵抽屉重新入栈劫持上层弹窗的 Esc 与焦点。
+  useEffect(() => {
+    if (!isSmallScreen && isOpen) onClose();
+  }, [isSmallScreen, isOpen, onClose]);
   const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const archivedSet = useMemo(() => new Set(archivedGroupIds), [archivedGroupIds]);
