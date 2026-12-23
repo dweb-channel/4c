@@ -881,3 +881,121 @@ async fn copies_for_an_agent_stay_in_its_folder_and_people_take_over_without_age
         shutdown(&member.home).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_lost_the_request_is_asked_again_with_the_same_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = group_of(&temp, &["owner", "bob"]).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    let agent = with_agent(owner, bob, &group, "owner-dev");
+    let text = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n{last}\n");
+    owner.write("f", text("1", "6"));
+    settle_all(&group, owner, bob).await;
+    owner.write("f", text("owner", "6"));
+    bob.write("f", text("bob", "6"));
+    settle_all(&group, owner, bob).await;
+    settle_all(&group, owner, bob).await;
+
+    let turn = Duration::from_secs(600);
+    let run = || merges::run(&owner.home, &group, turn, Duration::ZERO).unwrap();
+    let state = root(&owner.home, &group).join("merges.json");
+    let earlier = |minutes: u64| {
+        let mut value: serde_json::Value = read_json(&state).unwrap();
+        for merge in value.as_object_mut().unwrap().values_mut() {
+            let back = |v: &mut serde_json::Value| {
+                *v = (v.as_u64().unwrap() - minutes * 60_000).into();
+            };
+            back(&mut merge["since"]);
+            for asked in merge["asked"].as_array_mut().unwrap() {
+                back(&mut asked["at"]);
+            }
+        }
+        write_secret_json(&state, &value).unwrap();
+    };
+    let requests = || {
+        let id = SharedGroupStore::new(&owner.home, &group)
+            .unwrap()
+            .local_id()
+            .unwrap();
+        let store = GroupStore::new(owner.home.clone()).unwrap();
+        cccc_core::ledger::read_all(&store.ledger_path(&id).unwrap())
+            .unwrap()
+            .iter()
+            .filter(|e| e.data.get("kind") == Some(&"shared_folder_merge".into()))
+            .count()
+    };
+    // The other member's agent-less side may come first; its turn passes.
+    run();
+    if requests() == 0 {
+        earlier(11);
+        run();
+    }
+    assert_eq!(requests(), 1);
+    run();
+    assert_eq!(requests(), 1, "not before its time is up");
+    let conflicts = agent.join(".cccc/conflicts");
+    let place = fs::read_dir(&conflicts)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let current = fs::read_to_string(place.join("current")).unwrap();
+
+    // Someone edits another line meanwhile.
+    let now = owner.read("f").unwrap();
+    owner.write("f", now.replace("\n6\n", "\nlater\n"));
+    settle_all(&group, owner, bob).await;
+    earlier(11);
+    run();
+    assert_eq!(requests(), 2, "asked again");
+    assert_eq!(fs::read_to_string(place.join("current")).unwrap(), current);
+    // Copies that are gone come back, and then belong to the newest version.
+    fs::remove_file(place.join("other")).unwrap();
+    earlier(11);
+    run();
+    assert!(place.join("other").is_file());
+    let newer = fs::read_to_string(place.join("current")).unwrap();
+    assert!(newer.ends_with("later\n"), "{newer}");
+    fs::remove_file(place.join("other")).unwrap();
+
+    // The agent is stopped: nobody merges here, and one that takes over is asked at once.
+    let shared = SharedGroupStore::new(&owner.home, &group).unwrap();
+    let id = shared.local_id().unwrap();
+    let groups = GroupStore::new(owner.home.clone()).unwrap();
+    groups
+        .mutate(&id, |doc| {
+            for actor in &mut doc.actors {
+                actor.enabled = false;
+            }
+            cccc_core::actors::add(doc, cccc_contracts::Actor::new("owner-new"))
+        })
+        .unwrap();
+    let merging = || {
+        let status = folder_status(&owner.home, &group).unwrap();
+        status["conflicts"][0]["merging"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    assert_eq!(merging(), None);
+    let folder = owner.home.root().join("agents/owner-new");
+    add_folder(&owner.home, &group, "owner-new", &folder).unwrap();
+    run();
+    assert_eq!(
+        (requests(), merging().as_deref()),
+        (4, Some("owner-new")),
+        "without waiting for the turn of the stopped one"
+    );
+    let place = folder
+        .join(".cccc/conflicts")
+        .join(place.file_name().unwrap());
+    fs::write(place.join("merged"), text("both", "later")).unwrap();
+    assert!(run());
+    settle_all(&group, owner, bob).await;
+    for member in [owner, bob] {
+        assert_eq!(member.read("f").unwrap(), text("both", "later"));
+        shutdown(&member.home).await;
+    }
+}

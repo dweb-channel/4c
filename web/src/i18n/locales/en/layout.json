@@ -663,7 +663,6 @@
     "readOnly": "Read-only",
     "badgeOwner": "Shared Group · you own it",
     "badgeMember": "Shared Group · owned by {{name}}",
-    "sourceOwner": "by {{name}}",
     "leaving": "You asked to leave this Group. You can no longer write here; the history stays on this computer.",
     "remove": "Remove",
     "removeConfirm": "Remove {{name}} from this Group? Their earlier messages stay; they can no longer write or receive new messages.",

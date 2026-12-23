@@ -670,7 +670,8 @@ Members exchange the folder over the same authenticated connection as the chat.
   involved, it can only keep both or leave things as they are. The save names the agent and builds on the version
   the agent got, so later edits merge with it. The member whose change was set aside
   asks first, then the other one, then the rest by handle, each after a further ten
-  minutes. People choose only if no active member has an enabled agent, or after an hour.
+  minutes. When all were asked, they are asked again after 10 minutes with the same copies,
+  and hourly after the first hour. People choose only if no active member has an enabled agent, or after an hour.
 - **Exchange.** Any member can serve all records, including those of others. The owner
   does not have to be online.
 - **Local folders.** A folder is saved after five quiet seconds. A large deletion

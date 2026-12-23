@@ -663,7 +663,6 @@
     "readOnly": "只读",
     "badgeOwner": "共享工作组 · 你是群主",
     "badgeMember": "共享工作组 · 群主 {{name}}",
-    "sourceOwner": "群主 {{name}}",
     "leaving": "你已申请退出这个工作组，不能再发言。历史记录仍保留在这台电脑上。",
     "remove": "移出",
     "removeConfirm": "把 {{name}} 移出这个工作组？之前的消息会保留，之后对方不能再发言，也收不到新消息。",

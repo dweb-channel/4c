@@ -23,7 +23,6 @@ import { useSharedGroupLabel } from "../../features/sharedGroups/useSharedGroupL
 
 interface GroupSidebarItemProps {
   group: GroupMeta;
-  ambiguousTitle?: boolean;
   isActive: boolean;
   isCollapsed: boolean;
   isArchived?: boolean;
@@ -43,7 +42,6 @@ interface GroupSidebarItemProps {
 
 export function GroupSidebarItem({
   group,
-  ambiguousTitle = false,
   isActive,
   isCollapsed,
   isArchived = false,
@@ -89,7 +87,7 @@ export function GroupSidebarItem({
   // The realtime voice is talking to a member of this Group: the same mark as the member's tile.
   const inVoiceCall = useVoiceCallMarks(gid);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
-  const { sharedLabel, readOnlyLabel, sourceLabel } = useSharedGroupLabel(group, ambiguousTitle);
+  const { sharedLabel, readOnlyLabel } = useSharedGroupLabel(group);
   const rowTitle = [
     formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key])),
     sharedLabel,
@@ -180,11 +178,7 @@ export function GroupSidebarItem({
               >
                 {groupTitle}
               </span>
-              <SharedGroupBadge
-                label={sharedLabel}
-                readOnlyLabel={readOnlyLabel}
-                sourceLabel={sourceLabel}
-              />
+              <SharedGroupBadge label={sharedLabel} readOnlyLabel={readOnlyLabel} />
               {inVoiceCall ? <VoiceCallTargetBadge label={inVoiceCallLabel} /> : null}
             </span>
             {/* One bar per member, as before the status line replaced them. */}

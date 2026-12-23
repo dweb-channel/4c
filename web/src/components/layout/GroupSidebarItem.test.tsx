@@ -9,7 +9,6 @@ import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
 import { GroupSidebar } from "./GroupSidebar";
 import { GroupSidebarItem } from "./GroupSidebarItem";
 import { SortableGroupItem } from "./SortableGroupItem";
-import { findDuplicateGroupTitles } from "../../features/sharedGroups/useSharedGroupLabel";
 
 import { BRAND_CARD_CLOSE_DELAY_MS, SidebarBrandName } from "./SidebarBrandName";
 
@@ -71,7 +70,7 @@ describe("GroupSidebarItem mobile actions", () => {
   );
 
   it.each([GroupSidebarItem, SortableGroupItem])(
-    "shows owner source only when titles collide and falls back to the icon on legacy replicas in %s",
+    "marks a shared Group with its icon and names the owner only in the label in %s",
     async (Row) => {
       const render = (isCollapsed: boolean) =>
         act(async () =>
@@ -83,7 +82,6 @@ describe("GroupSidebarItem mobile actions", () => {
                   title: "Alpha",
                   shared: { owner: false, owner_name: "Alice", read_only: false },
                 }}
-                ambiguousTitle
                 isDark={false}
                 isActive={false}
                 isCollapsed={isCollapsed}
@@ -95,7 +93,6 @@ describe("GroupSidebarItem mobile actions", () => {
                   title: "Alpha",
                   shared: { owner: true, read_only: false },
                 }}
-                ambiguousTitle
                 isDark={false}
                 isActive={false}
                 isCollapsed={isCollapsed}
@@ -107,7 +104,6 @@ describe("GroupSidebarItem mobile actions", () => {
                   title: "Alpha",
                   shared: { owner: false, read_only: false },
                 }}
-                ambiguousTitle
                 isDark={false}
                 isActive={false}
                 isCollapsed={isCollapsed}
@@ -117,12 +113,10 @@ describe("GroupSidebarItem mobile actions", () => {
           ),
         );
       await render(false);
-      const [member, owner, legacy] = host.querySelectorAll("[data-shared-group-badge]");
-      expect(member.textContent).toBe("shared.sourceOwner");
-      expect(owner.textContent).toBe("shared.owner");
-      // 老服务没有 owner_name 且非群主时，回退到原有共享图标。
-      expect(legacy.textContent).toBe("");
-      expect(legacy.querySelector("svg")).not.toBeNull();
+      const badges = [...host.querySelectorAll("[data-shared-group-badge]")];
+      expect(badges.map((badge) => badge.textContent)).toEqual(["", "", ""]);
+      expect(badges.every((badge) => badge.querySelector("svg"))).toBe(true);
+      expect(badges[0].getAttribute("aria-label")).toContain("shared.badgeMember");
 
       await render(true);
       const collapsedRows = host.querySelectorAll('[data-sidebar-group-row="collapsed"]');
@@ -133,7 +127,7 @@ describe("GroupSidebarItem mobile actions", () => {
     },
   );
 
-  it("keeps a local Group and a same-named shared Group separate in GroupSidebar and marks only the collision", async () => {
+  it("keeps a local Group and a same-named shared Group separate in GroupSidebar", async () => {
     const groups: GroupMeta[] = [
       { group_id: "g_local", title: "cccc" },
       {
@@ -147,8 +141,6 @@ describe("GroupSidebarItem mobile actions", () => {
         shared: { owner: false, owner_name: "Alice", read_only: false },
       },
     ];
-    expect(findDuplicateGroupTitles(groups).has("cccc")).toBe(true);
-    expect(findDuplicateGroupTitles(groups).has("design")).toBe(false);
 
     const onSelectGroup = vi.fn();
     await act(async () =>
@@ -176,11 +168,8 @@ describe("GroupSidebarItem mobile actions", () => {
     expect(rows).toHaveLength(3);
     // 本地同名组无共享徽标，不被覆盖。
     expect(rows[0].querySelector("[data-shared-group-badge]")).toBeNull();
-    // 同名共享组展开态直接显示来源。
-    expect(rows[1].querySelector("[data-shared-group-badge]")?.textContent).toBe(
-      "shared.sourceOwner",
-    );
-    // 非同名共享组保持简洁图标。
+    // 共享组只显示图标，不挤占名字。
+    expect(rows[1].querySelector("[data-shared-group-badge]")?.textContent).toBe("");
     expect(rows[2].querySelector("[data-shared-group-badge]")?.textContent).toBe("");
 
     await act(async () =>

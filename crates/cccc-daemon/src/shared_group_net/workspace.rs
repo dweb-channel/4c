@@ -520,7 +520,7 @@ pub fn folder_status(home: &HomeLayout, group_id: &str) -> io::Result<serde_json
         Ok((main, resolve::open_conflicts(store).map_err(other)?))
     })?;
     let last = lock(&slot(home, group_id)).last.clone();
-    let merging = merges::merging(home, group_id);
+    let merging = merges::merging(home, group_id)?;
     let choose = merges::left_to_people(home, group_id, &conflicts)?;
     let folders: Vec<_> = list
         .iter()

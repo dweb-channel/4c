@@ -7,13 +7,10 @@ import { LockKeyhole, Users } from "lucide-react";
 export function SharedGroupBadge({
   label,
   readOnlyLabel,
-  sourceLabel = "",
   collapsed = false,
 }: {
   label: string;
   readOnlyLabel: string;
-  /** 同名组展开态下展示的短来源标签；无来源或未重名时为空。 */
-  sourceLabel?: string;
   collapsed?: boolean;
 }) {
   if (!label) return null;
@@ -25,7 +22,6 @@ export function SharedGroupBadge({
       />
     ) : null;
   }
-  const badgeText = [sourceLabel, readOnlyLabel].filter(Boolean).join(" · ");
   return (
     <span
       data-shared-group-badge=""
@@ -34,10 +30,9 @@ export function SharedGroupBadge({
       title={label}
       className="inline-flex min-w-0 shrink-0 items-center text-[var(--color-text-muted)]"
     >
-      {badgeText ? (
+      {readOnlyLabel ? (
         <span className="inline-flex max-w-[8.5rem] items-center gap-1 rounded bg-[var(--glass-tab-bg)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--color-text-secondary)]">
-          {sourceLabel && <Users aria-hidden="true" className="h-3 w-3 shrink-0" />}
-          <span className="truncate">{badgeText}</span>
+          <span className="truncate">{readOnlyLabel}</span>
         </span>
       ) : (
         <Users aria-hidden="true" className="h-3.5 w-3.5" />

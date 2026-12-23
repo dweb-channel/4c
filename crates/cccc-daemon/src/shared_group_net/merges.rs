@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 /// How long an agent has before another one is asked too.
 pub(super) const TURN: Duration = Duration::from_secs(10 * 60);
-/// When every agent was asked, start over after this many turns.
+/// After this many turns people can choose too, and agents are asked again less often.
 const PAUSE: u64 = 6;
 /// Never part of the shared files.
 const PLACE: &str = ".cccc/conflicts";
@@ -23,6 +23,13 @@ const ANSWERS: [&str; 4] = ["merged", "delete", "both", "keep"];
 struct Merge {
     since: u64,
     asked: Vec<Asked>,
+}
+
+impl Merge {
+    /// The latest request to an agent that is still at work here.
+    fn last(&self, agents: &[String]) -> Option<&Asked> {
+        self.asked.iter().rev().find(|a| agents.contains(&a.agent))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -56,12 +63,17 @@ fn millis(time: Duration) -> u64 {
 }
 
 /// Who merges each open conflict here right now.
-pub(super) fn merging(home: &HomeLayout, group_id: &str) -> BTreeMap<String, String> {
-    load(home, group_id)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(id, mut merge)| Some((id, merge.asked.pop()?.agent)))
-        .collect()
+pub(super) fn merging(home: &HomeLayout, group_id: &str) -> io::Result<BTreeMap<String, String>> {
+    let local = SharedGroupStore::new(home, group_id)?.local_id()?;
+    let agents = own_agents(
+        home,
+        group_id,
+        &GroupStore::new(home.clone())?.load(&local)?,
+    )?;
+    let merges = load(home, group_id)?.into_iter();
+    Ok(merges
+        .filter_map(|(id, merge)| Some((id, merge.last(&agents)?.agent.clone())))
+        .collect())
 }
 
 /// Conflicts that agents do not settle, so a person can: without any agent in the Group, or
@@ -260,15 +272,29 @@ pub(super) fn run(
             if answering {
                 continue;
             }
+            // Nobody can work on it while a part is still arriving.
+            let blobs = store.engine().blobs();
+            let arrived = |(_, entry): &(&str, Option<&FileEntry>)| {
+                entry.is_none_or(|e| blobs.load(&e.blob).is_some())
+            };
+            if !versions(conflict).iter().all(arrived) {
+                continue;
+            }
             let Some(agent) = next(merge, &agents, record, &own, turn, time) else {
                 continue;
             };
             let place = place(&folders[&agent], &record.id);
-            let ready = hand_out(store, conflict, &place);
+            // Asked again, it goes on with the copies it has: a result may be based on them.
+            let earlier = merge.asked.iter().position(|a| a.agent == agent);
+            let earlier = earlier.map(|i| merge.asked.remove(i).heads);
+            let (ready, heads) = match earlier {
+                Some(heads) if complete(conflict, &place) => (Ok(()), heads),
+                _ => (hand_out(store, conflict, &place), heads.clone()),
+            };
             merge.asked.push(Asked {
                 agent: agent.clone(),
                 at: time,
-                heads: heads.clone(),
+                heads,
             });
             if let Err(error) = ready {
                 tracing::warn!(group_id, agent, %error, "could not hand out a conflict");
@@ -293,26 +319,30 @@ pub(super) fn run(
 
 /// The agent to ask now, if any.
 fn next(
-    merge: &mut Merge,
+    merge: &Merge,
     agents: &[String],
     record: &cccc_core::shared_workspace_v2::ConflictRecord,
     own: &str,
     turn: u64,
     time: u64,
 ) -> Option<String> {
-    if let Some(last) = merge.asked.last() {
+    if let Some(last) = merge.last(agents) {
         let waited = time.saturating_sub(last.at);
-        if agents.contains(&last.agent) && waited < turn {
+        if waited < turn {
             return None;
         }
         if agents
             .iter()
             .all(|a| merge.asked.iter().any(|x| x.agent == *a))
         {
-            if waited < turn.saturating_mul(PAUSE) {
+            // The agent may have been replaced or restarted since, and know nothing of it.
+            let round = turn.saturating_mul(PAUSE);
+            let early = time.saturating_sub(merge.since) < round;
+            if waited < if early { turn } else { round } {
                 return None;
             }
-            merge.asked.clear();
+            let again = merge.asked.iter().find(|x| agents.contains(&x.agent));
+            return again.map(|x| x.agent.clone());
         }
     }
     let involved = [&record.other.origin, &record.chosen.origin];
@@ -387,6 +417,25 @@ fn finished(place: &Path, quiet: Duration) -> io::Result<Option<Merged>> {
     Ok(None)
 }
 
+/// What an agent gets, by file name.
+fn versions(conflict: &OpenConflict) -> [(&'static str, Option<&FileEntry>); 3] {
+    [
+        ("current", conflict.now.as_ref()),
+        ("other", conflict.record.other.entry.as_ref()),
+        ("base", conflict.record.base.as_ref()),
+    ]
+}
+
+/// Whether the agent still has all of its copies.
+fn complete(conflict: &OpenConflict, place: &Path) -> bool {
+    let there = |name: &str| fs::symlink_metadata(place.join(name)).is_ok_and(|m| m.is_file());
+    matches!(exists(place), Ok(true))
+        && there("README.md")
+        && versions(conflict)
+            .iter()
+            .all(|(name, entry)| entry.is_none() || there(name))
+}
+
 /// Copies of both versions and of what both started from, with what to do.
 fn hand_out(store: &WorkspaceStore, conflict: &OpenConflict, place: &Path) -> io::Result<()> {
     clear(place)?;
@@ -394,7 +443,18 @@ fn hand_out(store: &WorkspaceStore, conflict: &OpenConflict, place: &Path) -> io
     exists(place)?;
     let record = &conflict.record;
     let mut list = String::new();
-    let mut put = |name: &str, entry: Option<&FileEntry>, what: &str| -> io::Result<()> {
+    let who = |side: &cccc_core::shared_workspace_v2::ConflictSide| match side.origin.agent.as_str()
+    {
+        "user" => side.origin.author.clone(),
+        agent => format!("{agent} ({})", side.origin.author),
+    };
+    let (one, two) = (who(&record.chosen), who(&record.other));
+    let what = [
+        format!("the version in everyone's folder now, from {one}"),
+        format!("the version that was set aside, from {two}"),
+        "the version that both started from".to_owned(),
+    ];
+    for ((name, entry), what) in versions(conflict).into_iter().zip(what) {
         if let Some(entry) = entry {
             let data = store
                 .engine()
@@ -406,29 +466,7 @@ fn hand_out(store: &WorkspaceStore, conflict: &OpenConflict, place: &Path) -> io
         } else {
             list.push_str(&format!("- no `{name}`: {what} does not exist\n"));
         }
-        Ok(())
-    };
-    let who = |side: &cccc_core::shared_workspace_v2::ConflictSide| match side.origin.agent.as_str()
-    {
-        "user" => side.origin.author.clone(),
-        agent => format!("{agent} ({})", side.origin.author),
-    };
-    let (one, two) = (who(&record.chosen), who(&record.other));
-    put(
-        "current",
-        conflict.now.as_ref(),
-        &format!("the version in everyone's folder now, from {one}"),
-    )?;
-    put(
-        "other",
-        record.other.entry.as_ref(),
-        &format!("the version that was set aside, from {two}"),
-    )?;
-    put(
-        "base",
-        record.base.as_ref(),
-        "the version that both started from",
-    )?;
+    }
     let path = quoted(&record.chosen.path);
     let about = if conflict.can_merge() {
         format!("{one} and {two} changed this file in the same place.")
