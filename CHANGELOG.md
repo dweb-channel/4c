@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.86]
+
+Changes since [4c v0.4.85](https://github.com/dweb-channel/4c/releases/tag/v0.4.85).
+
+### Added
+
+- Shared folders show their change history. Any change or automatic merge can be
+  compared and undone.
+- Agents can see what other agents in a shared Group are doing, also on other computers.
+- Codex voice calls work through an HTTP or SOCKS proxy when the browser cannot
+  reach OpenAI directly.
+
+### Changed
+
+- The Web UI has a calmer chat view on desktop and phones. Messages between
+  agents fold into one line, active tasks moved to the side panel, and every
+  terminal has its own controls.
+- Merges in shared folders go to an agent that is free instead of waiting a fixed time.
+- Removing a member from a shared Group also ends their part of the shared folder.
+- Switching an agent's runtime no longer asks for confirmation.
+
+### Removed
+
+- The composer's template button, send mode menu and send-key setting, and the
+  voice instruction mode. Enter sends and Shift+Enter starts a new line.
+
 ## [0.4.85]
 
 Changes since [4c v0.4.84](https://github.com/dweb-channel/4c/releases/tag/v0.4.84).

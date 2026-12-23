@@ -156,7 +156,10 @@ def run(root):
             raise AssertionError("The shared folder must be the new Group's working directory")
 
         def agent(cli, group_id, actor):
-            cli("actor", "add", actor, "--group", group_id, "--runtime", "custom", "--command", "git --version")
+            # It waits for input, so it keeps running: a stopped agent is never asked to merge.
+            cli("actor", "add", actor, "--group", group_id, "--runtime", "custom",
+                "--command", "git hash-object --stdin")
+            cli("actor", "start", actor, "--group", group_id)
 
             def current():
                 doc = cli("group", "show", group_id)["group"]

@@ -180,13 +180,13 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.85
+## What's new in 0.4.86
 
-- **Shared folders without a central computer.** Members exchange edits and deletions directly, so the owner's computer can be off. Existing folders switch when their owner selects **Start merging**.
-- **Agents merge conflicts.** When two members change the same lines, an agent merges both versions by the Group's shared goal.
-- **Shared chat history.** Histories that stopped at older cross-group messages sync again once both computers are updated.
+- **A calmer Web UI.** Messages between agents fold into one line, active tasks sit in the side panel, and every terminal has its own controls.
+- **Undo in shared folders.** See who changed what, compare versions, and undo a change or an automatic merge.
+- **Codex voice behind a proxy.** Calls use your HTTP or SOCKS proxy when the browser cannot reach OpenAI directly.
 
-Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.85 release notes](https://dweb-channel.github.io/4c/release/v0.4.85_release_notes) for platform requirements and upgrade guidance.
+Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.86 release notes](https://dweb-channel.github.io/4c/release/v0.4.86_release_notes) for platform requirements and upgrade guidance.
 
 ## CLI cheat sheet
 
