@@ -167,11 +167,6 @@ describe("Web Model effective Actor configuration", () => {
         await act(async () => root.render(<ActorConfigModal {...p} />));
         await act(async () => button("saveAndRestart").click());
         if (switches) {
-          expect(p.onSaveAndRestart).not.toHaveBeenCalled();
-          const confirm = [...document.querySelectorAll("button")].find(
-            (item) => item.textContent === "runtimeSwitch.confirm",
-          )!;
-          await act(async () => confirm.click());
           expect(p.onSaveAndRestart).toHaveBeenCalledWith(
             expect.objectContaining({ runtimeSwitch: expect.objectContaining({ start: true }) }),
           );
@@ -581,11 +576,6 @@ describe("Web Model effective Actor configuration", () => {
       expect(p.onSaveAndRestart).not.toHaveBeenCalled();
 
       await act(async () => button("saveAndRestart").click());
-      expect(document.body.textContent).toContain("runtimeSwitch.managedToWeb");
-      const confirm = [...document.querySelectorAll("button")].find(
-        (item) => item.textContent === "runtimeSwitch.confirm",
-      )!;
-      await act(async () => confirm.click());
       expect(p.onSaveAndRestart).toHaveBeenCalledWith(
         expect.objectContaining({
           grokBotUrl: url,

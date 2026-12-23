@@ -75,9 +75,6 @@ vi.mock("../../components/modals/AcpRuntimeMode", () => ({
     return null;
   },
 }));
-vi.mock("../../hooks/useModalA11y", () => ({
-  useModalA11y: () => ({ modalRef: { current: null } }),
-}));
 
 import { RuntimeSwitchControls } from "./RuntimeSwitchControls";
 import { useGroupStore } from "../../stores";
@@ -147,7 +144,6 @@ const button = (label: string) =>
   )!;
 async function render(
   dirty = false,
-  onSaveCurrentProfile?: () => Promise<boolean>,
   onCurrentSourceDirectory?: (directory: string) => void,
   shownActor = actor,
 ) {
@@ -157,13 +153,11 @@ async function render(
         groupId="g"
         actor={shownActor}
         targetKind="native"
-        isDark={false}
         dirty={dirty}
         disabled={false}
         runtimes={[]}
         profiles={[]}
         profilesBusy={false}
-        onSaveCurrentProfile={onSaveCurrentProfile}
         onCurrentSourceDirectory={onCurrentSourceDirectory}
       />,
     );
@@ -190,7 +184,7 @@ it("disables an occupied source and switches the selected session with confirmed
       to: { runtime: "codex" },
     },
   });
-  await render(false, undefined, onCurrentSourceDirectory);
+  await render(false, onCurrentSourceDirectory);
   expect(onCurrentSourceDirectory).toHaveBeenCalledWith("/fixture");
   expect(host.querySelector<HTMLOptionElement>('option[value="codex:used"]')?.disabled).toBe(true);
   expect(host.querySelector<HTMLOptionElement>('option[value="codex:used"]')?.title).toContain(
@@ -198,8 +192,6 @@ it("disables an occupied source and switches the selected session with confirmed
   );
   await chooseNew();
   await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("workingDirectory: /fixture");
-  await act(async () => button("runtimeSwitch.confirm").click());
   expect(mocks.switchActorRuntime).toHaveBeenCalledWith("g", "old", {
     expected_actor_generation: "generation-1",
     expected_actor_updated_at: "2026-01-01T00:00:00Z",
@@ -228,29 +220,14 @@ it.each([
     message: "changed at commit",
     details: { cause: "local_session_source_changed", old_owner: "native" },
   },
-])("submits the confirmed device and resets a stale selection ($code)", async (error) => {
+])("submits the selected device and resets a stale selection ($code)", async (error) => {
   mocks.fetchDeviceSessionSources.mockResolvedValue({ ok: true, result: { sources: [device] } });
   mocks.switchActorRuntime.mockResolvedValue({ ok: false, error });
   const currentDirectory = vi.fn();
-  await render(false, undefined, currentDirectory);
+  await render(false, currentDirectory);
   expect(currentDirectory).toHaveBeenCalledWith("/fixture");
   await chooseNew(device.source_id);
   await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("Laptop · claude · Device conversation");
-  expect(document.body.textContent).toContain("workingDirectory: /only/on/laptop");
-
-  mocks.fetchDeviceSessionSources.mockResolvedValue({
-    ok: true,
-    result: { sources: [{ ...device, source_revision: "newer", title: "Different conversation" }] },
-  });
-  await render(false, undefined, currentDirectory, {
-    ...actor,
-    external_session_id: "codex:replaced",
-    generation: "next-generation",
-    updated_at: "2026-01-02T00:00:00Z",
-  });
-  expect(document.body.textContent).toContain("Laptop · claude · Device conversation");
-  await act(async () => button("runtimeSwitch.confirm").click());
 
   expect(mocks.switchActorRuntime).toHaveBeenCalledWith("g", "old", {
     expected_actor_generation: "generation-1",
@@ -264,13 +241,17 @@ it.each([
   });
   expect(host.textContent).toContain("runtimeSwitch.reselectDeviceSource");
   expect(button("runtimeSwitch.switch").disabled).toBe(true);
+  mocks.fetchDeviceSessionSources.mockResolvedValue({
+    ok: true,
+    result: { sources: [{ ...device, source_revision: "newer", title: "Different conversation" }] },
+  });
   await act(async () => button("runtimeSwitch.refreshSources").click());
   expect(button("runtimeSwitch.switch").disabled).toBe(true);
   await chooseNew(device.source_id);
   expect(button("runtimeSwitch.switch").disabled).toBe(false);
 });
 
-it("does not open the switch confirmation when existing edits are unsaved", async () => {
+it("does not switch when existing edits are unsaved", async () => {
   await render(true);
   await chooseNew();
   await act(async () => button("runtimeSwitch.switch").click());
@@ -290,7 +271,6 @@ it("blocks another attempt when the outcome is unknown", async () => {
         groupId="g"
         actor={actor}
         targetKind="native"
-        isDark={false}
         dirty={false}
         disabled={false}
         runtimes={[]}
@@ -302,68 +282,9 @@ it("blocks another attempt when the outcome is unknown", async () => {
   });
   await chooseNew();
   await act(async () => button("runtimeSwitch.switch").click());
-  await act(async () => button("runtimeSwitch.confirm").click());
   expect(unknown).toHaveBeenCalledOnce();
   expect(button("runtimeSwitch.switch").disabled).toBe(true);
   expect(host.textContent).toContain("runtimeSwitch.unknown");
-});
-
-it("does not switch after a failed attempt to save the current managed Profile", async () => {
-  const saveProfile = vi.fn().mockResolvedValue(false);
-  const managed = { ...actor, external_session_id: "", runtime: "codex" };
-  await act(async () => {
-    root.render(
-      <RuntimeSwitchControls
-        groupId="g"
-        actor={managed}
-        targetKind="native"
-        isDark={false}
-        dirty={false}
-        disabled={false}
-        runtimes={[]}
-        profiles={[]}
-        profilesBusy={false}
-        onSaveCurrentProfile={saveProfile}
-      />,
-    );
-  });
-  await chooseNew();
-  await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("runtimeSwitch.profileHint");
-  await act(async () => button("runtimeSwitch.saveProfile").click());
-  expect(button("runtimeSwitch.confirm").disabled).toBe(true);
-  expect(document.body.textContent).toContain("runtimeSwitch.profileSaveFailed");
-  expect(mocks.switchActorRuntime).not.toHaveBeenCalled();
-});
-
-it("keeps the linked Profile and does not offer to duplicate it on a native switch", async () => {
-  const saveProfile = vi.fn().mockResolvedValue(true);
-  const managed = { ...actor, external_session_id: "", profile_id: "existing", runtime: "codex" };
-  await act(async () => {
-    root.render(
-      <RuntimeSwitchControls
-        groupId="g"
-        actor={managed}
-        targetKind="native"
-        isDark={false}
-        dirty={false}
-        disabled={false}
-        runtimes={[]}
-        profiles={[]}
-        profilesBusy={false}
-        onSaveCurrentProfile={saveProfile}
-      />,
-    );
-  });
-  await chooseNew();
-  await act(async () => button("runtimeSwitch.switch").click());
-  expect(
-    [...document.querySelectorAll("button")].some(
-      (item) => item.textContent === "runtimeSwitch.saveProfile",
-    ),
-  ).toBe(false);
-  expect(document.body.textContent).toContain("runtimeSwitch.unlinkProfile:existing");
-  expect(saveProfile).not.toHaveBeenCalled();
 });
 
 it.each(["qoder", "vibe"])(
@@ -380,7 +301,6 @@ it.each(["qoder", "vibe"])(
           groupId="g"
           actor={actor}
           targetKind="managed"
-          isDark={false}
           dirty={false}
           disabled={false}
           runtimes={[
@@ -399,7 +319,6 @@ it.each(["qoder", "vibe"])(
     await act(async () => mocks.selectRuntime.mock.lastCall![0](runtime));
     await act(async () => mocks.selectRuntimeMode.mock.lastCall![0]("default"));
     await act(async () => button("runtimeSwitch.switch").click());
-    await act(async () => button("runtimeSwitch.confirm").click());
     expect(mocks.switchActorRuntime).toHaveBeenCalledWith(
       "g",
       "old",
@@ -411,28 +330,6 @@ it.each(["qoder", "vibe"])(
     );
   },
 );
-
-it("warns about a previous Web conversation before switching to native", async () => {
-  await act(async () =>
-    root.render(
-      <RuntimeSwitchControls
-        groupId="g"
-        actor={{ ...actor, external_session_id: "", runtime: "web_model" }}
-        targetKind="native"
-        isDark={false}
-        dirty={false}
-        disabled={false}
-        runtimes={[]}
-        profiles={[]}
-        profilesBusy={false}
-      />,
-    ),
-  );
-  await chooseNew();
-  await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("runtimeSwitch.oldWeb");
-  expect(document.body.textContent).not.toContain("runtimeSwitch.oldManaged");
-});
 
 it("keeps a paused native member stopped when switching to managed", async () => {
   useGroupStore.setState({ runtimeDetectionStatus: "ready" });
@@ -451,7 +348,6 @@ it("keeps a paused native member stopped when switching to managed", async () =>
         groupId="g"
         actor={{ ...actor, enabled: false }}
         targetKind="managed"
-        isDark={false}
         dirty={false}
         disabled={false}
         runtimes={[
@@ -463,11 +359,6 @@ it("keeps a paused native member stopped when switching to managed", async () =>
     );
   });
   await act(async () => button("runtimeSwitch.switch").click());
-  const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  expect(checkbox.checked).toBe(true);
-  expect(checkbox.disabled).toBe(true);
-  expect(document.body.textContent).toContain("runtimeSwitch.pausedNativeToManaged");
-  await act(async () => button("runtimeSwitch.confirm").click());
   expect(mocks.switchActorRuntime).toHaveBeenCalledWith(
     "g",
     "old",
@@ -475,7 +366,7 @@ it("keeps a paused native member stopped when switching to managed", async () =>
   );
 });
 
-it("confirms the custom runtime after switching back from a Profile draft", async () => {
+it("switches to the custom runtime after switching back from a Profile draft", async () => {
   useGroupStore.setState({ runtimeDetectionStatus: "ready" });
   const profile: ActorProfile = {
     id: "other",
@@ -505,7 +396,6 @@ it("confirms the custom runtime after switching back from a Profile draft", asyn
         groupId="g"
         actor={actor}
         targetKind="managed"
-        isDark={false}
         dirty={false}
         disabled={false}
         profiles={[profile]}
@@ -524,9 +414,6 @@ it("confirms the custom runtime after switching back from a Profile draft", asyn
   });
   await act(async () => button("customAgent").click());
   await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("runtimeSwitch.managed · codex");
-  expect(document.body.textContent).not.toContain("runtimeSwitch.managed · Different Profile");
-  await act(async () => button("runtimeSwitch.confirm").click());
   expect(mocks.switchActorRuntime).toHaveBeenCalledWith(
     "g",
     "old",
@@ -537,43 +424,4 @@ it("confirms the custom runtime after switching back from a Profile draft", asyn
       }),
     }),
   );
-});
-
-it("identifies an unnamed Profile by its ID in the switch confirmation", async () => {
-  const profile: ActorProfile = {
-    id: "claude-profile",
-    name: "",
-    runtime: "claude",
-    scope: "global",
-    runner: "pty",
-    command: [],
-    submit: "enter",
-    env: {},
-    created_at: "",
-    updated_at: "",
-    revision: 1,
-  };
-  await act(async () =>
-    root.render(
-      <RuntimeSwitchControls
-        groupId="g"
-        actor={actor}
-        targetKind="managed"
-        isDark={false}
-        dirty={false}
-        disabled={false}
-        profiles={[profile]}
-        profilesBusy={false}
-        runtimes={[]}
-      />,
-    ),
-  );
-  await act(async () => button("fromActorProfile").click());
-  const select = host.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')!;
-  await act(async () => {
-    select.value = actorProfileIdentityKey(profile);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await act(async () => button("runtimeSwitch.switch").click());
-  expect(document.body.textContent).toContain("runtimeSwitch.managed · claude-profile");
 });

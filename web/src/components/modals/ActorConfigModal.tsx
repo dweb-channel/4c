@@ -6,10 +6,7 @@ import {
   actorRuntimeCategory,
   type RuntimeCategory,
 } from "../../features/runtimeSwitch/runtimeCategory";
-import {
-  RuntimeSwitchConfirm,
-  RuntimeSwitchControls,
-} from "../../features/runtimeSwitch/RuntimeSwitchControls";
+import { RuntimeSwitchControls } from "../../features/runtimeSwitch/RuntimeSwitchControls";
 import { RuntimeSwitchPendingNotice } from "../../features/runtimeSwitch/RuntimeSwitchPendingNotice";
 import { joinRuntimeSentences } from "../../features/runtimeSwitch/runtimeSwitchOutcome";
 import {
@@ -32,7 +29,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { BASIC_MCP_CONFIG_SNIPPET } from "../../utils/mcpConfigSnippets";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import * as api from "../../services/api";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { formatCapabilityIdInput, parseCapabilityIdInput } from "../../utils/capabilityAutoload";
@@ -1311,13 +1307,6 @@ function EditActorConfigModal({
   const [secretKeysLoadFailed, setSecretKeysLoadFailed] = useState(false);
   const [attachProfileId, setAttachProfileId] = useState("");
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("default");
-  const [managedSwitchPayload, setManagedSwitchPayload] = useState<EditActorSavePayload | null>(
-    null,
-  );
-  const [managedSwitchNoStart, setManagedSwitchNoStart] = useState(false);
-  const [managedProfileBusy, setManagedProfileBusy] = useState(false);
-  const [managedProfileSaveFailed, setManagedProfileSaveFailed] = useState(false);
-  const [managedProfileMessage, setManagedProfileMessage] = useState("");
   const [managedSwitchBlocked, setManagedSwitchBlocked] = useState(false);
   const [managedSwitchDone, setManagedSwitchDone] = useState(false);
   const [webSetupRuntime, setWebSetupRuntime] = useState("");
@@ -1712,7 +1701,6 @@ function EditActorConfigModal({
     }
     initializedDraftIdentityRef.current = identity;
     setRuntimeMode(savedActor?.runtime_mode || "default");
-    setManagedSwitchPayload(null);
     setManagedSwitchBlocked(false);
     setManagedSwitchDone(false);
     setWebSetupRuntime("");
@@ -2030,19 +2018,19 @@ function EditActorConfigModal({
           setSecretsError(t("runtimeSwitch.dirty"));
           return;
         }
-        if (
-          !linked &&
-          editMode === "custom" &&
-          !isWebModelRuntime(nextRuntime) &&
-          (secretsRefreshing || secretKeysLoadFailed)
-        ) {
-          setSecretsError(t("failedToLoadSecrets"));
-          return;
+        try {
+          await onSaveAndRestart({ ...payload, runtimeSwitch: { start: true } });
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : t("saveFailed");
+          if (
+            message.startsWith("actor_switch_unknown:") ||
+            message.startsWith("actor_switch_conflict:")
+          ) {
+            setManagedSwitchBlocked(true);
+          }
+          setLocalNotice("");
+          setSecretsError(message.replace(/^actor_switch_[a-z_]+:\s*/, ""));
         }
-        setManagedSwitchNoStart(linked && editMode === "custom" && !isWebModelRuntime(nextRuntime));
-        setManagedProfileSaveFailed(false);
-        setManagedProfileMessage("");
-        setManagedSwitchPayload(payload);
         return;
       }
       if (
@@ -2203,7 +2191,6 @@ function EditActorConfigModal({
         groupId={groupId}
         actor={savedActor}
         targetKind={targetKind}
-        isDark={isDark}
         dirty={
           isNativeActor
             ? basicsChanged || actorNotesBusy || actorNotesError || savedActorNotes === undefined
@@ -2227,15 +2214,6 @@ function EditActorConfigModal({
         activeScopeKey={activeScopeKey}
         onRequestProfiles={onRequestActorProfiles}
         onCurrentSourceDirectory={isNativeActor ? setSourceDirectory : undefined}
-        onSaveCurrentProfile={async () =>
-          Boolean(
-            (
-              await onSaveAsProfile(undefined, savedActor.runtime_mode || "default", {
-                savedActor: true,
-              })
-            )?.profileId,
-          )
-        }
       />
     ) : null;
 
@@ -2929,88 +2907,6 @@ function EditActorConfigModal({
           )}
         </fieldset>
       </div>
-      {managedSwitchPayload && savedActor
-        ? createPortal(
-            <RuntimeSwitchConfirm
-              isDark={isDark}
-              actor={savedActor}
-              targetLabel={
-                managedSwitchPayload.mode === "profile"
-                  ? selectedProfile?.name?.trim() || selectedProfile?.id || runtime
-                  : runtime
-              }
-              targetDirectory={
-                isWebModelRuntime(conversationRuntime)
-                  ? undefined
-                  : attachedScopes.find(
-                      (scope) => scope.scope_key === (defaultScopeKey || activeScopeKey),
-                    )?.url
-              }
-              targetKind={isWebModelRuntime(conversationRuntime) ? "web" : "managed"}
-              noStart={managedSwitchNoStart}
-              onNoStart={setManagedSwitchNoStart}
-              busy={secretsBusy || managedProfileBusy || busy === "actor-update"}
-              confirmDisabled={managedProfileSaveFailed}
-              message={managedProfileMessage}
-              onSaveProfile={
-                !linked &&
-                !isWebModelRuntime(savedRuntime) &&
-                isWebModelRuntime(conversationRuntime)
-                  ? async () => {
-                      setManagedProfileBusy(true);
-                      try {
-                        const saved = await onSaveAsProfile(
-                          undefined,
-                          savedActor.runtime_mode || "default",
-                          { savedActor: true },
-                        );
-                        const ok = Boolean(saved?.profileId);
-                        setManagedProfileSaveFailed(!ok);
-                        setManagedProfileMessage(
-                          t(ok ? "runtimeSwitch.profileSaved" : "runtimeSwitch.profileSaveFailed"),
-                        );
-                      } catch {
-                        setManagedProfileSaveFailed(true);
-                        setManagedProfileMessage(t("runtimeSwitch.profileSaveFailed"));
-                      } finally {
-                        setManagedProfileBusy(false);
-                      }
-                    }
-                  : undefined
-              }
-              profileToCustom={linked && managedSwitchPayload.mode === "custom"}
-              keepCustomSecrets={
-                !linked &&
-                managedSwitchPayload.mode === "custom" &&
-                !isWebModelRuntime(conversationRuntime) &&
-                secretKeys.length > 0
-              }
-              secretKeys={secretKeys}
-              onCancel={() => setManagedSwitchPayload(null)}
-              onConfirm={() => {
-                setSecretsBusy(true);
-                setSecretsError("");
-                void onSaveAndRestart({
-                  ...managedSwitchPayload,
-                  runtimeSwitch: { start: !managedSwitchNoStart },
-                })
-                  .then(() => setManagedSwitchPayload(null))
-                  .catch((error: unknown) => {
-                    const message = error instanceof Error ? error.message : t("saveFailed");
-                    if (
-                      message.startsWith("actor_switch_unknown:") ||
-                      message.startsWith("actor_switch_conflict:")
-                    )
-                      setManagedSwitchBlocked(true);
-                    setManagedSwitchPayload(null);
-                    setSecretsError(message.replace(/^actor_switch_[a-z_]+:\s*/, ""));
-                  })
-                  .finally(() => setSecretsBusy(false));
-              }}
-            />,
-            document.body,
-          )
-        : null}
       <PendingJumpNotice />
     </ModalFrame>
   );
