@@ -48,7 +48,7 @@ import { useChatOutboxStore } from "./stores/chatOutboxStore";
 import { requestWorkspaceNavigation } from "./stores/workspaceNavigation";
 import type { LedgerEvent } from "./types";
 import type { ComposerMentionKind } from "./pages/chat/chatMentionSuggestions";
-import { shouldMountAppModals } from "./utils/appLazyMount";
+import { dismissAppModals, shouldMountAppModals } from "./utils/appLazyMount";
 import { publishCapabilityChanged } from "./utils/capabilityEvents";
 import { filterVisibleRuntimeActors } from "./utils/runtimeVisibility";
 import { getEffectiveComposerDestGroupId } from "./stores/useComposerStore";
@@ -214,23 +214,7 @@ export default function App({
     return lazy(loadAppModals);
   }, [appModalsRetryKey]);
   const dismissBrokenAppModals = useCallback(() => {
-    const store = useModalStore.getState();
-    for (const key of [
-      "mobileMenu",
-      "context",
-      "settings",
-      "groupEdit",
-      "createGroup",
-      "addActor",
-      "inbox",
-      "relay",
-    ] as const) {
-      if (store.modals[key]) store.closeModal(key);
-    }
-    store.setRecipientsModal(null);
-    store.setPresentationViewer(null);
-    store.setPresentationPin(null);
-    store.setEditingActor(null);
+    dismissAppModals(useModalStore.getState());
     setAppModalsRetryKey((k) => k + 1);
   }, []);
   const [mentionKind, setMentionKind] = React.useState<ComposerMentionKind>("agent");

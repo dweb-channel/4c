@@ -149,3 +149,29 @@ it("clears mobile drawer open state on widening so returning to phone width does
     host.remove();
   }
 });
+
+it("keeps the initial phone drawer open when isSmallScreen hydrates from false to true on first load", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  useUIStore.setState({ isSmallScreen: false });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onClose = vi.fn();
+
+  try {
+    // 模拟手机打开 /ui/ 无 ?group= 时：初始 isSmallScreen=false、sidebarOpen=true，随后 App effect 更新为 true。
+    await act(async () =>
+      root.render(
+        <PendingSummaryContext.Provider value={context}>
+          <GroupSidebar {...sidebar} isOpen={true} onClose={onClose} />
+        </PendingSummaryContext.Provider>,
+      ),
+    );
+    await act(async () => useUIStore.setState({ isSmallScreen: true }));
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    useUIStore.setState({ isSmallScreen: false });
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
