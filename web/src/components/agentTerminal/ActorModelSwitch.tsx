@@ -23,6 +23,7 @@ export function ActorModelSwitch({
   groupId,
   running,
   disabled,
+  compact = false,
   compactLabel,
   onRestart,
   onSaved,
@@ -31,6 +32,8 @@ export function ActorModelSwitch({
   groupId: string;
   running: boolean;
   disabled?: boolean;
+  /** 多窗格紧凑控制条内使用小号高度与内边距。 */
+  compact?: boolean;
   /** Shows only the icon, as the other toolbar keys do on a small screen. */
   compactLabel?: boolean;
   onRestart: () => void;
@@ -86,13 +89,18 @@ export function ActorModelSwitch({
         <Button
           type="button"
           variant="ghost"
+          size={compact ? "sm" : undefined}
           disabled={disabled}
           data-lcd-key
-          className="max-w-56 flex-shrink-0"
+          className={
+            compact
+              ? "h-7 min-h-7 max-w-40 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+              : "max-w-56 flex-shrink-0"
+          }
           aria-label={t("runtimeModelSwitch", { model: label })}
           title={t("runtimeModelSwitch", { model: label })}
         >
-          <SparklesIcon size={16} />
+          <SparklesIcon size={compact ? 13 : 16} />
           {compactLabel ? null : <span className="truncate">{label}</span>}
         </Button>
       </PopoverTrigger>

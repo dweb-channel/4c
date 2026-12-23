@@ -1386,11 +1386,6 @@
     "empty": "進行中のタスクはありません",
     "noMatch": "一致するタスクはありません"
   },
-  "terminalComposer": {
-    "open": "メッセージ",
-    "close": "閉じる",
-    "waiting": "未送信の下書きや添付があります"
-  },
   "voiceCall": {
     "entry": "リアルタイム音声",
     "entryShort": "音声",

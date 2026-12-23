@@ -418,84 +418,21 @@ describe("ChatTab returns from terminals view when external actions populate the
     expect(composer()).not.toBeNull();
   });
 
-  it("hides the composer in the terminals view until its key opens it", async () => {
+  it("hides the composer and omits any expand toggle in the terminals view", async () => {
     const slot = () => host.querySelector<HTMLElement>("[data-work-view-composer]")!;
-    const toggle = () => host.querySelector<HTMLButtonElement>("[data-terminal-composer-toggle]")!;
-    // Without a member bar there is no key to open it with, so it stays in view.
     expect(host.querySelector("[data-terminal-composer-toggle]")).toBeNull();
-    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
+    expect(slot().dataset.workViewComposerHidden).toBe("true");
     await renderChat(undefined, [{ id: "actor-2" } as Actor]);
-    // Hidden at first; the terminal grid counts a hidden composer as collapsed.
+    expect(host.querySelector("[data-terminal-composer-toggle]")).toBeNull();
     expect(slot().dataset.workViewComposerHidden).toBe("true");
     expect(captured.composerState?.current.compact).toBe(true);
-    expect(toggle().textContent).toBe("terminalComposer.open");
-    expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    // Its key opens it, and the grid sees the expansion that keeps its page.
-    await act(async () => toggle().click());
-    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
-    expect(toggle().textContent).toBe("terminalComposer.close");
-    expect(captured.composerState?.current.compact).toBe(false);
-    // Opened, it stays whole even where an idle composer would shrink (phones).
-    expect(captured.keepExpanded).toBe(true);
-    // Closed with a draft, it hides and the key shows that something waits.
-    await act(async () => useComposerStore.setState({ composerText: "half a message" }));
-    await act(async () => toggle().click());
-    expect(slot().dataset.workViewComposerHidden).toBe("true");
-    expect(toggle().querySelector("[data-terminal-composer-waiting]")).not.toBeNull();
-    expect(captured.keepExpanded).toBe(false);
-    // A new attachment opens it to show what arrived.
-    captured.composerFiles = [new File(["x"], "notes.txt", { type: "text/plain" })];
-    await renderChat(undefined, [{ id: "actor-2" } as Actor]);
-    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
-    await act(async () => useComposerStore.setState({ composerText: "" }));
-  });
-
-  it("loads a Group's saved attachment without opening the composer, and opens it for a new one", async () => {
-    const slot = () => host.querySelector<HTMLElement>("[data-work-view-composer]")!;
-    const members = [{ id: "actor-2" } as Actor];
-    const saved = new File(["a"], "saved.txt", { type: "text/plain" });
-    // The Group's draft is still loading when its saved attachment appears.
-    captured.composerGroupSettled = false;
-    captured.composerFiles = [saved];
-    await renderChat(undefined, members);
-    captured.composerGroupSettled = true;
-    await renderChat(undefined, members);
-    expect(slot().dataset.workViewComposerHidden).toBe("true");
-    // Once settled, a new attachment opens it.
-    captured.composerFiles = [saved, new File(["b"], "new.txt", { type: "text/plain" })];
-    await renderChat(undefined, members);
-    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
-  });
-
-  it("keeps the composer hidden when switching to terminals after attachments, reopening, or non-send busy work", async () => {
-    const slot = () => host.querySelector<HTMLElement>("[data-work-view-composer]")!;
-    const toggle = () => host.querySelector<HTMLButtonElement>("[data-terminal-composer-toggle]")!;
-    const members = [{ id: "actor-2" } as Actor];
-
-    // Adding an attachment in messages view must not pre-open the composer in terminals view.
+    // Switching back to messages shows the composer again.
     await act(async () => useUIStore.getState().setGroupWorkView("g1", "messages"));
-    await renderChat(undefined, members);
-    captured.composerFiles = [new File(["img"], "shot.png", { type: "image/png" })];
-    await renderChat(undefined, members);
-    await act(async () => useUIStore.getState().setGroupWorkView("g1", "terminals"));
-    expect(slot().dataset.workViewComposerHidden).toBe("true");
-
-    // Opening it in terminals view resets once the user leaves and switches back.
-    await act(async () => toggle().click());
     expect(slot().dataset.workViewComposerHidden).toBeUndefined();
-    await act(async () => useUIStore.getState().setGroupWorkView("g1", "messages"));
+    // Switching back to terminals hides it again without showing a toggle.
     await act(async () => useUIStore.getState().setGroupWorkView("g1", "terminals"));
+    expect(host.querySelector("[data-terminal-composer-toggle]")).toBeNull();
     expect(slot().dataset.workViewComposerHidden).toBe("true");
-
-    // Non-send busy states (such as starting an actor) must not pop open the composer.
-    captured.busy = "actor-start";
-    await renderChat(undefined, members);
-    expect(slot().dataset.workViewComposerHidden).toBe("true");
-
-    // An active send keeps it visible.
-    captured.busy = "send";
-    await renderChat(undefined, members);
-    expect(slot().dataset.workViewComposerHidden).toBeUndefined();
   });
 
   it("offers notifications from this Group's pending summary even without a pending filter", async () => {

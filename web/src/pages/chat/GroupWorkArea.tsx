@@ -439,10 +439,12 @@ export function GroupWorkArea({
     size.height / gridRows >= FULL_PANE_MIN_HEIGHT;
   const otherAttention = actors.filter((actor) => !pageIds.has(actor.id) && needsAttention(actor));
   const controlClass =
-    "inline-flex h-8 shrink-0 items-center justify-center rounded-md hover:bg-[var(--glass-tab-bg)] disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)]";
+    "inline-flex h-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--glass-tab-bg)] disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)]";
   const buttonClass = `${controlClass} px-2 ${framedTouchTextKey}`;
-  // Same size as the other header keys, including their touch-screen frame and pad.
-  const pageButtonClass = `${controlClass} w-8 ${framedTouchIconKey}`;
+  // 顶栏居中分段胶囊：桌面 24px 按钮 + 2px 上下轨道 = 28px 总高，在 40px 顶栏中留出均匀上下呼吸感。
+  const segmentButtonClass = `inline-flex h-6 shrink-0 items-center justify-center rounded-full px-3 text-[13px] leading-none transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)] ${framedTouchTextKey}`;
+  // 与顶栏胶囊等高对齐，触屏下仍由 framedTouchIconKey 保证 44px 触控热区。
+  const pageButtonClass = `${controlClass} w-7 ${framedTouchIconKey}`;
 
   const chooseLimit = (next: TerminalPaneLimit) => {
     if (next === paneLimit) return;
@@ -538,7 +540,7 @@ export function GroupWorkArea({
   const unread =
     session.chatUnreadCount > 0 ? (
       <span
-        className="ml-1 text-xs tabular-nums"
+        className="ml-1 text-[11px] font-medium tabular-nums"
         aria-label={t("workView.unread", { count: session.chatUnreadCount })}
       >
         {session.chatUnreadCount > 99 ? "99+" : session.chatUnreadCount}
@@ -562,16 +564,16 @@ export function GroupWorkArea({
         ? createPortal(
             <>
               <div
-                className="relative hidden shrink-0 grid-cols-[1fr_1fr] items-center rounded-lg bg-[var(--glass-tab-bg)] p-0.5 @min-[600px]/group-work-header:inline-grid"
+                className="relative hidden shrink-0 grid-cols-[1fr_1fr] items-center rounded-full bg-[var(--glass-tab-bg)] p-0.5 @min-[600px]/group-work-header:inline-grid"
                 role="group"
                 aria-label={t("workView.label")}
                 data-group-view-switch
               >
-                {/* One lit key slides between the views instead of jumping. */}
+                {/* 选中滑块去硬描边，暗色靠柔和明度差、浅色靠轻浮投影区分层级，平滑滑动切换。 */}
                 <span
                   aria-hidden="true"
                   data-group-view-indicator={shownView}
-                  className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--glass-tab-bg-active)] ring-1 ring-inset ring-[var(--glass-tab-border-active)] transition-transform duration-200 ease-out motion-reduce:transition-none"
+                  className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-[var(--glass-tab-bg-active)] shadow-[0_1px_2px_rgba(17,18,20,0.08)] transition-transform duration-200 ease-out motion-reduce:transition-none dark:shadow-none"
                   style={{ transform: shownView === "terminals" ? "translateX(100%)" : undefined }}
                 />
                 {(["messages", "terminals"] as const).map((view) => (
@@ -579,7 +581,7 @@ export function GroupWorkArea({
                     key={view}
                     type="button"
                     aria-pressed={shownView === view}
-                    className={`${buttonClass} relative text-sm transition-colors duration-200 hover:bg-transparent ${shownView === view ? "font-semibold text-[var(--color-text-primary)]" : "text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]"}`}
+                    className={`${segmentButtonClass} ${shownView === view ? "font-medium text-[var(--color-text-primary)]" : "font-normal text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]"}`}
                     // The lit view stays as it is.
                     onClick={() => {
                       if (view !== shownView) setView(groupId, view);

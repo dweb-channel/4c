@@ -1386,11 +1386,6 @@
     "empty": "No active tasks",
     "noMatch": "No matching tasks"
   },
-  "terminalComposer": {
-    "open": "Message",
-    "close": "Hide",
-    "waiting": "A draft or attachment is waiting"
-  },
   "voiceCall": {
     "entry": "Realtime voice",
     "entryShort": "Voice",

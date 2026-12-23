@@ -78,11 +78,20 @@ export function TerminalHeader({
   );
 }
 
-export function TerminalActionBar({ children }: { children: ReactNode }) {
+export function TerminalActionBar({
+  children,
+  compact = false,
+}: {
+  children: ReactNode;
+  compact?: boolean;
+}) {
   return (
     <ScrollFade
       className="glass-header terminal-actions shrink-0 select-none border-t border-t-[var(--glass-border-subtle)]"
-      innerClassName="flex items-center gap-2 px-4 py-3 sm:px-5"
+      innerClassName={classNames(
+        "flex items-center",
+        compact ? "gap-1.5 px-2.5 py-1.5" : "gap-2 px-4 py-3 sm:px-5",
+      )}
       fadeWidth={20}
     >
       {children}

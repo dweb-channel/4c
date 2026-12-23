@@ -1295,32 +1295,40 @@ export function AgentTab({
         )}
       </div>
 
-      {/* Action Buttons - Scrollable on mobile with fade edges */}
-      {canControl && !compact ? (
-        <TerminalActionBar>
+      {/* Action Buttons - 网格多窗格与单窗格底部统一展示控制条，紧凑态使用轻薄尺寸。 */}
+      {canControl ? (
+        <TerminalActionBar compact={compact}>
           {lifecycleActive ? (
             <>
               <Button
                 type="button"
                 variant="outline"
+                size={compact ? "sm" : undefined}
                 onClick={onQuit}
                 disabled={isBusy}
                 data-lcd-key
-                className="flex-shrink-0"
+                className={
+                  compact
+                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                    : "flex-shrink-0"
+                }
                 aria-label={t(accessOnly ? "dotsPause" : "quitAgent")}
                 title={accessOnly ? t("dotsPauseHint") : undefined}
               >
-                <StopIcon size={16} />
+                <StopIcon size={compact ? 13 : 16} />
                 {!isSmallScreen && t(accessOnly ? "dotsPause" : "quit")}
               </Button>
               {!accessOnly ? (
                 <Button
                   type="button"
                   variant="ghost"
+                  size={compact ? "sm" : undefined}
                   onClick={sendInterrupt}
                   disabled={connectionStatus !== "connected" || !terminalWritable}
                   data-lcd-key
-                  className="flex-shrink-0"
+                  className={
+                    compact ? "h-7 min-h-7 flex-shrink-0 rounded-lg px-2 text-xs" : "flex-shrink-0"
+                  }
                   title={t("sendInterruptTitle")}
                   aria-label={t("sendInterruptLabel")}
                 >
@@ -1331,13 +1339,18 @@ export function AgentTab({
                 <Button
                   type="button"
                   variant="outline"
+                  size={compact ? "sm" : undefined}
                   onClick={onRelaunch}
                   disabled={isBusy}
                   data-lcd-key
-                  className="flex-shrink-0"
+                  className={
+                    compact
+                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                      : "flex-shrink-0"
+                  }
                   aria-label={t("relaunchAgent")}
                 >
-                  <RefreshIcon size={16} />
+                  <RefreshIcon size={compact ? 13 : 16} />
                   {!isSmallScreen && t("relaunch")}
                 </Button>
               ) : null}
@@ -1345,26 +1358,36 @@ export function AgentTab({
                 <Button
                   type="button"
                   variant="outline"
+                  size={compact ? "sm" : undefined}
                   onClick={handleNewSession}
                   disabled={isBusy}
                   data-lcd-key
-                  className="flex-shrink-0"
+                  className={
+                    compact
+                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                      : "flex-shrink-0"
+                  }
                   aria-label={t("newSessionAgent")}
                 >
-                  <PlusIcon size={16} />
+                  <PlusIcon size={compact ? 13 : 16} />
                   {!isSmallScreen && t("newSession")}
                 </Button>
               ) : null}
               <Button
                 type="button"
                 variant="ghost"
+                size={compact ? "sm" : undefined}
                 onClick={onEdit}
                 disabled={isBusy}
                 data-lcd-key
-                className="flex-shrink-0"
+                className={
+                  compact
+                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                    : "flex-shrink-0"
+                }
                 aria-label={t("editAgentConfig")}
               >
-                <EditIcon size={16} />
+                <EditIcon size={compact ? 13 : 16} />
                 {!isSmallScreen && t("common:edit")}
               </Button>
             </>
@@ -1374,13 +1397,18 @@ export function AgentTab({
                 <Button
                   type="button"
                   variant="default"
+                  size={compact ? "sm" : undefined}
                   onClick={onLaunch}
                   disabled={isBusy}
-                  className="flex-shrink-0"
+                  className={
+                    compact
+                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2.5 text-xs"
+                      : "flex-shrink-0"
+                  }
                   aria-label={t(accessOnly ? eventStartKey : "launchAgentLabel")}
                   data-lcd-primary
                 >
-                  <PlayIcon size={16} />
+                  <PlayIcon size={compact ? 13 : 16} />
                   {isBusy ? t("common:loading") : t(accessOnly ? eventStartKey : "launch")}
                 </Button>
               ) : null}
@@ -1388,26 +1416,36 @@ export function AgentTab({
                 <Button
                   type="button"
                   variant="outline"
+                  size={compact ? "sm" : undefined}
                   onClick={handleNewSession}
                   disabled={isBusy}
                   data-lcd-key
-                  className="flex-shrink-0"
+                  className={
+                    compact
+                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                      : "flex-shrink-0"
+                  }
                   aria-label={t("newSessionAgent")}
                 >
-                  <PlusIcon size={16} />
+                  <PlusIcon size={compact ? 13 : 16} />
                   {t("newSession")}
                 </Button>
               ) : null}
               <Button
                 type="button"
                 variant="ghost"
+                size={compact ? "sm" : undefined}
                 onClick={onEdit}
                 disabled={isBusy}
                 data-lcd-key
-                className="flex-shrink-0"
+                className={
+                  compact
+                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
+                    : "flex-shrink-0"
+                }
                 aria-label={t("editAgentConfig")}
               >
-                <EditIcon size={16} />
+                <EditIcon size={compact ? 13 : 16} />
                 {!isSmallScreen && t("common:edit")}
               </Button>
             </>
@@ -1418,6 +1456,7 @@ export function AgentTab({
               groupId={groupId}
               running={lifecycleActive}
               disabled={isBusy}
+              compact={compact}
               compactLabel={isSmallScreen}
               onRestart={onRelaunch}
               onSaved={onStatusChange}
@@ -1428,7 +1467,10 @@ export function AgentTab({
             data-lcd-key
             data-status-tone="neutral"
             className={classNames(
-              "ml-auto flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 transition-colors flex-shrink-0 whitespace-nowrap border",
+              "ml-auto flex items-center transition-colors flex-shrink-0 whitespace-nowrap border",
+              compact
+                ? "h-7 min-h-7 gap-1 rounded-lg px-2 text-xs"
+                : "gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5",
               unreadCount > 0
                 ? isDark
                   ? "border-white/12 bg-white/[0.08] text-white hover:bg-white/[0.12]"
@@ -1439,7 +1481,7 @@ export function AgentTab({
             )}
             aria-label={`${t("openInbox")}${unreadCount > 0 ? t("unreadMessages", { count: unreadCount }) : ""}`}
           >
-            <InboxIcon size={16} />
+            <InboxIcon size={compact ? 13 : 16} />
             {!isSmallScreen && t("inbox")}
             {unreadCount > 0 && (
               <span
@@ -1458,13 +1500,16 @@ export function AgentTab({
             onClick={onRemove}
             disabled={isBusy}
             className={classNames(
-              "flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm disabled:opacity-50 min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 transition-colors flex-shrink-0 whitespace-nowrap",
+              "flex items-center disabled:opacity-50 transition-colors flex-shrink-0 whitespace-nowrap",
+              compact
+                ? "h-7 min-h-7 gap-1 rounded-lg px-2 text-xs"
+                : "gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5",
               "destructive-key text-rose-600 hover:bg-rose-500/10 dark:text-rose-400",
             )}
             title={t("removeAgent")}
             aria-label={t("removeAgent")}
           >
-            <TrashIcon size={16} />
+            <TrashIcon size={compact ? 13 : 16} />
             {!isSmallScreen && t("common:remove")}
           </button>
         </TerminalActionBar>
