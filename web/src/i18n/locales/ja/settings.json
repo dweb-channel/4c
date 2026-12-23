@@ -1316,6 +1316,7 @@
     "expand": "展開",
     "markdown": "マークダウン",
     "discardChanges": "変更の破棄",
+    "discardChangesConfirm": "未保存のガイダンス変更を破棄しますか？",
     "resetHint": "上書きファイルを削除して、組み込み設定へ戻します",
     "editKind": "{{kind}}を編集",
     "failedToLoad": "ガイダンスの読み込みに失敗しました",

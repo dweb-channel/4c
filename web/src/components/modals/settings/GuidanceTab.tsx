@@ -55,7 +55,15 @@ function uniqueChangedBlocks(blocks: HelpChangedBlock[]): HelpChangedBlock[] {
   return out;
 }
 
-export function GuidanceTab({ isDark, groupId }: { isDark: boolean; groupId?: string }) {
+export function GuidanceTab({
+  isDark,
+  groupId,
+  onBeforeLeaveChange,
+}: {
+  isDark: boolean;
+  groupId?: string;
+  onBeforeLeaveChange?: (guard: () => boolean) => void;
+}) {
   const { t } = useTranslation("settings");
   const copyWithFeedback = useCopyFeedback();
   const [busy, setBusy] = useState(false);
@@ -174,6 +182,21 @@ export function GuidanceTab({ isDark, groupId }: { isDark: boolean; groupId?: st
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when group changes.
   }, [groupId]);
+
+  const hasUnsavedPromptChanges = Boolean(
+    prompts &&
+    savedContent &&
+    ((prompts.preamble.content || "") !== savedContent.preamble ||
+      (prompts.help.content || "") !== savedContent.help),
+  );
+  useEffect(() => {
+    onBeforeLeaveChange?.(() => {
+      if (!hasUnsavedPromptChanges) return true;
+      if (busy) return false;
+      return window.confirm(t("guidance.discardChangesConfirm"));
+    });
+    return () => onBeforeLeaveChange?.(() => true);
+  }, [busy, hasUnsavedPromptChanges, onBeforeLeaveChange, t]);
 
   const setPromptContent = (kind: PromptKind, content: string) => {
     setHint("");

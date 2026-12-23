@@ -1316,6 +1316,7 @@
     "expand": "Expand",
     "markdown": "Markdown",
     "discardChanges": "Discard Changes",
+    "discardChangesConfirm": "Discard your unsaved guidance changes?",
     "resetHint": "Delete override file and fall back to built-in",
     "editKind": "Edit {{kind}}",
     "failedToLoad": "Failed to load guidance",

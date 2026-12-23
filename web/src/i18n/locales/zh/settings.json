@@ -1313,6 +1313,7 @@
     "expand": "展开",
     "markdown": "Markdown",
     "discardChanges": "放弃更改",
+    "discardChangesConfirm": "确认放弃未保存的引导更改？",
     "resetHint": "删除覆盖文件并回退到内置版本",
     "editKind": "编辑 {{kind}}",
     "failedToLoad": "加载引导失败",
