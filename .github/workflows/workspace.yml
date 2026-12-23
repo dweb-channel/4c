@@ -16,7 +16,11 @@ on:
       - crates/cccc-cli/src/args/**
       - crates/cccc-core/src/shared_group*
       - crates/cccc-core/src/shared_group/**
+      - crates/cccc-core/src/shared_workspace_v2*
+      - crates/cccc-core/src/shared_workspace_v2/**
       - crates/cccc-daemon/src/shared_group*
+      - crates/cccc-daemon/src/shared_group_net/**
+      - crates/cccc-daemon/src/ops/working_state.rs
       - crates/cccc-daemon/src/ops/shared_group.rs
       - crates/cccc-session-node/src/shared_group.rs
       - crates/cccc-web/src/routes/shared_groups.rs

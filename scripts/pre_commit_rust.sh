@@ -30,7 +30,9 @@ for arg in "$@"; do
   esac
 done
 
-cargo_jobs="${CCCC_CARGO_JOBS:-2}"
+# Half of the cores, so the computer stays usable.
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+cargo_jobs="${CCCC_CARGO_JOBS:-$((cores > 4 ? cores / 2 : 2))}"
 if [[ ! "$cargo_jobs" =~ ^[1-9][0-9]*$ ]]; then
   echo "CCCC_CARGO_JOBS must be a positive integer" >&2
   exit 2

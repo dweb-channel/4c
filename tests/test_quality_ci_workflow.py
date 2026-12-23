@@ -71,6 +71,7 @@ def test_pr_jobs_keep_quality_web_package_and_native_boundaries() -> None:
     jobs = _workflow()["jobs"]
 
     assert set(jobs) == {
+        "changes",
         "quality",
         "web",
         "package",
