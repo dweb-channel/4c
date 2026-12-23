@@ -304,3 +304,36 @@ it("opens directly on the join tab with a join title, traps focus inside without
     launcher.remove();
   }
 });
+
+it("resets via onCancelAndReset when dismissed with Escape", async () => {
+  const onClose = vi.fn();
+  const onCancelAndReset = vi.fn();
+  await mount({ onClose, onCancelAndReset });
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(onCancelAndReset).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("keeps an unfinished join key and name when switching tabs and returning", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  await mount({ onSelectGroup: vi.fn() });
+  await act(async () => button(enModals.joinShared.tab).click());
+  const keyInput = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  const nameInput = document.querySelector<HTMLInputElement>(
+    `input[placeholder="${enModals.joinShared.yourNamePlaceholder}"]`,
+  )!;
+  await replaceValue(keyInput, "cccc-group:draft-key#workspace=192.0.2.10:3000");
+  await replaceValue(nameInput, "Alice");
+  await act(async () => button(enModals.createGroup.blankStart).click());
+  await act(async () => button(enModals.joinShared.tab).click());
+  expect(document.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+    "cccc-group:draft-key#workspace=192.0.2.10:3000",
+  );
+  expect(
+    document.querySelector<HTMLInputElement>(
+      `input[placeholder="${enModals.joinShared.yourNamePlaceholder}"]`,
+    )?.value,
+  ).toBe("Alice");
+});

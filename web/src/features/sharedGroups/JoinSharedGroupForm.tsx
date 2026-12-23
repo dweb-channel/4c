@@ -12,7 +12,13 @@ import {
 } from "./sharedGroupApi";
 
 /** Admission and the first checkout run together on the host, even if this tab closes. */
-export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string) => void }) {
+export function JoinSharedGroupForm({
+  active = true,
+  onJoined,
+}: {
+  active?: boolean;
+  onJoined?: (groupId: string) => void;
+}) {
   const { t } = useTranslation("modals");
   const { t: layout } = useTranslation("layout");
   const [key, setKey] = useState("");
@@ -21,6 +27,8 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
   const [busy, setBusy] = useState(false);
   const [retryGroup, setRetryGroup] = useState("");
   const mounted = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -59,7 +67,7 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
               if (!result.ok) setError(result.error.message);
               else if (!result.result.path)
                 setError(result.result.error || t("joinShared.noDownload"));
-              else onJoined?.(retryGroup);
+              else if (activeRef.current) onJoined?.(retryGroup);
             }}
           >
             {t("common:retry")}
@@ -88,7 +96,9 @@ export function JoinSharedGroupForm({ onJoined }: { onJoined?: (groupId: string)
     if (!workspace?.path || workspace.error) {
       setRetryGroup(group_id);
       setError(workspace?.error || t("joinShared.noDownload"));
-    } else onJoined?.(group_id);
+    } else if (activeRef.current) {
+      onJoined?.(group_id);
+    }
   };
 
   return (

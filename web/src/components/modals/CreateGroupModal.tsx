@@ -77,6 +77,7 @@ export function CreateGroupModal({
 }: CreateGroupModalProps) {
   const { t } = useTranslation("modals");
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
+  const [joinVisited, setJoinVisited] = useState(initialTab === "join");
   const [existingBusy, setExistingBusy] = useState(false);
   const [pairing, setPairing] = useState(false);
   const isAdmin = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
@@ -97,16 +98,19 @@ export function CreateGroupModal({
   useEffect(() => {
     if (!isOpen) {
       setSelectedTab(null);
+      setJoinVisited(false);
       setExistingBusy(false);
       setPairing(false);
+    } else if (joinActive) {
+      setJoinVisited(true);
     }
-  }, [isOpen]);
+  }, [isOpen, joinActive]);
   useChatObscuringViewOnPhone(isOpen);
   const pathInputRef = useRef<HTMLInputElement>(null);
   // 直达 join 标签时 pathInputRef 位于隐藏面板，不传入以免 focus() 失效导致焦点留在下层，
   // 同时让 useModalA11y 聚焦弹窗内首个按钮，避免在触屏设备上强弹软键盘。
   const initialFocusRef = initialTab === "blank" ? pathInputRef : undefined;
-  const { modalRef } = useModalA11y(isOpen, onClose, { initialFocusRef });
+  const { modalRef } = useModalA11y(isOpen, onCancelAndReset, { initialFocusRef });
   if (!isOpen) return null;
 
   // By the kind the server sends, not the name: the name of home and the current folder is
@@ -306,9 +310,10 @@ export function CreateGroupModal({
             label: t("joinShared.tab"),
             disabledReason: entryDisabledReason ?? switchingDisabledReason,
             panel:
-              activeTab === "join" && onSelectGroup ? (
+              (joinActive || joinVisited) && !creating && canSelectGroup && onSelectGroup ? (
                 <div className="min-h-0 flex-1 overflow-y-auto p-6">
                   <JoinSharedGroupForm
+                    active={joinActive}
                     onJoined={(groupId) => {
                       onSelectGroup(groupId);
                       revealMessageConversation(groupId, false);
