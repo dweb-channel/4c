@@ -39,7 +39,7 @@ async fn get(
 
 #[tokio::test]
 async fn ranges_reject_unsatisfiable_requests_and_if_range_restarts_changed_files() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     std::fs::write(fixture.repo.join("clip.mp4"), b"0123456789").expect("video");
     let app = auth_support::authenticated_app(fixture.home.clone());
     let url = content_url(&fixture, "clip.mp4");
@@ -71,7 +71,7 @@ async fn ranges_reject_unsatisfiable_requests_and_if_range_restarts_changed_file
 
 #[tokio::test]
 async fn enforces_group_permissions_exhibit_and_connect_frame_on_every_request() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     let tokens = AccessTokenStore::new(fixture.home.clone()).expect("tokens");
     tokens
@@ -111,7 +111,7 @@ async fn enforces_group_permissions_exhibit_and_connect_frame_on_every_request()
 
 #[tokio::test]
 async fn rejects_stale_scope_and_path_escape_including_later_range_requests() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     for path in ["../secret.txt", "/etc/passwd", "src", "missing.png"] {
         assert!(
@@ -154,7 +154,7 @@ async fn rejects_stale_scope_and_path_escape_including_later_range_requests() {
 #[cfg(unix)]
 #[tokio::test]
 async fn confines_symlinks_and_preserves_literal_posix_filenames() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     std::os::unix::fs::symlink("/etc/passwd", fixture.repo.join("escape.png")).expect("symlink");
     std::fs::write(fixture.repo.join("literal\\name.png"), b"literal").expect("literal");
     std::os::unix::fs::symlink("literal\\name.png", fixture.repo.join("alias.png")).expect("alias");

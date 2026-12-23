@@ -9,6 +9,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn public_session_reads_allowed_text_and_rejects_escape() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(repo.join("docs")).expect("docs");

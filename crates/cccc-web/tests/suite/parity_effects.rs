@@ -9,6 +9,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn scope_root_resolves_git_root_and_returns_complete_receipt() {
+    let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let temp = tempfile::tempdir().expect("tempdir");
     let scope = temp.path().join("scope");
     let nested = scope.join("nested");

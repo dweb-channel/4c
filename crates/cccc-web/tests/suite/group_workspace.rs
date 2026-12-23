@@ -6,7 +6,7 @@ use workspace_support::{fixture, json, listed};
 
 #[tokio::test]
 async fn the_show_ignored_flag_is_accepted_and_reveals_ignored_entries() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     for args in [
         vec!["init", "-q"],
         vec!["add", "."],
@@ -68,7 +68,7 @@ async fn the_show_ignored_flag_is_accepted_and_reveals_ignored_entries() {
 
 #[tokio::test]
 async fn a_stale_digest_is_rejected_over_http_instead_of_overwriting() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     let group = &fixture.group_id;
     let scope = url::form_urlencoded::byte_serialize(fixture.repo.to_string_lossy().as_bytes())
@@ -108,7 +108,7 @@ async fn a_stale_digest_is_rejected_over_http_instead_of_overwriting() {
 
 #[tokio::test]
 async fn every_workspace_entrypoint_refuses_paths_outside_the_scope() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     let group = &fixture.group_id;
     let scope = url::form_urlencoded::byte_serialize(fixture.repo.to_string_lossy().as_bytes())
@@ -164,7 +164,7 @@ async fn every_workspace_entrypoint_refuses_paths_outside_the_scope() {
 
 #[tokio::test]
 async fn exhibit_mode_hides_workspace_files_including_reads() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app =
         auth_support::authenticated_app_with_mode(fixture.home.clone(), cccc_web::WebMode::Exhibit);
     let group = &fixture.group_id;
@@ -190,7 +190,7 @@ async fn exhibit_mode_hides_workspace_files_including_reads() {
 
 #[tokio::test]
 async fn whitespace_in_file_names_survives_http_read_and_save() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     let group = &fixture.group_id;
     let scope = url::form_urlencoded::byte_serialize(fixture.repo.to_string_lossy().as_bytes())
@@ -234,7 +234,7 @@ async fn whitespace_in_file_names_survives_http_read_and_save() {
 #[tokio::test]
 async fn scope_identity_is_required_and_cannot_follow_a_relocated_binding() {
     use cccc_core::{GroupStore, Scope, group_scope};
-    let fixture = fixture();
+    let fixture = fixture().await;
     let app = auth_support::authenticated_app(fixture.home.clone());
     let group = &fixture.group_id;
     let scope = url::form_urlencoded::byte_serialize(fixture.repo.to_string_lossy().as_bytes())
@@ -312,7 +312,7 @@ async fn scope_identity_is_required_and_cannot_follow_a_relocated_binding() {
 
 #[tokio::test]
 async fn workspace_directory_is_not_reported_as_outside_scope() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     std::fs::create_dir_all(fixture.repo.join(".pytest_cache/v/cache")).expect("cache directory");
     let app = auth_support::authenticated_app(fixture.home.clone());
     let scope = url::form_urlencoded::byte_serialize(fixture.repo.to_string_lossy().as_bytes())
@@ -331,7 +331,7 @@ async fn workspace_directory_is_not_reported_as_outside_scope() {
 
 #[tokio::test]
 async fn path_lookup_distinguishes_files_directories_missing_and_escaped_paths() {
-    let fixture = fixture();
+    let fixture = fixture().await;
     std::fs::create_dir_all(fixture.repo.join(".pytest_cache/v/cache")).expect("cache directory");
     std::fs::write(fixture.repo.join("literal\\name.txt"), "literal").expect("literal filename");
     std::os::unix::fs::symlink(".pytest_cache/v/cache", fixture.repo.join("alias"))

@@ -9,7 +9,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn downloads_distinguish_files_internal_links_missing_targets_and_outside_targets() {
-    let fixture = workspace_support::fixture();
+    let fixture = workspace_support::fixture().await;
     let dir = fixture.repo.join(".antigravitycli");
     std::fs::create_dir(&dir).expect("directory");
     std::fs::write(dir.join("normal.json"), b"{\"fixture\":true}").expect("file");

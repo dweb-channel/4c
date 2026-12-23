@@ -10,7 +10,7 @@ use workspace_support::{fixture, json as call};
 
 #[tokio::test]
 async fn scoped_entry_lifecycle_and_streamed_upload_enforce_publication_boundaries() {
-    let f = fixture();
+    let f = fixture().await;
     let app = auth_support::authenticated_app(f.home.clone());
     let base = format!("/api/v1/groups/{}/workspace", f.group_id);
     let scope = f
@@ -115,7 +115,7 @@ async fn scoped_entry_lifecycle_and_streamed_upload_enforce_publication_boundari
 #[tokio::test]
 async fn entry_operations_keep_group_permissions_scope_and_exhibit_boundaries() {
     use cccc_core::access_tokens::AccessTokenStore;
-    let f = fixture();
+    let f = fixture().await;
     let app = auth_support::authenticated_app(f.home.clone());
     let store = AccessTokenStore::new(f.home.clone()).expect("tokens");
     store
@@ -190,7 +190,7 @@ async fn entry_operations_keep_group_permissions_scope_and_exhibit_boundaries() 
 
 #[tokio::test]
 async fn git_inspection_keeps_scope_and_group_boundaries_without_mutations() {
-    let f = fixture();
+    let f = fixture().await;
     let app = auth_support::authenticated_app(f.home.clone());
     let scope = f.repo.to_string_lossy();
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -242,7 +242,7 @@ async fn git_inspection_keeps_scope_and_group_boundaries_without_mutations() {
 async fn an_upload_cleans_up_after_another_request_moves_its_parent() {
     use std::sync::Arc;
     use tokio::sync::Notify;
-    let f = fixture();
+    let f = fixture().await;
     std::fs::create_dir(f.repo.join("parent")).expect("parent");
     let app = auth_support::authenticated_app(f.home.clone());
     let ready = Arc::new(Notify::new());
