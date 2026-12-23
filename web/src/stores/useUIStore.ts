@@ -316,7 +316,7 @@ function sanitizeTerminalPage(value: unknown): number {
 }
 
 function voiceCaptureMode(value: unknown): VoiceSecretaryCaptureMode {
-  return value === "document" || value === "instruction" ? value : "prompt";
+  return value === "document" ? "document" : "prompt";
 }
 
 function voiceRecognitionLanguage(value: unknown): string {

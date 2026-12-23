@@ -5881,11 +5881,7 @@ export function VoiceSecretaryComposerControl({
       ? t("voiceSecretaryPromptModeStartHint", {
           defaultValue: "Click to quickly polish speech into a ready-to-send prompt",
         })
-      : composerCaptureMode === "instruction"
-        ? t("voiceSecretaryInstructionModeStartHint", {
-            defaultValue: "Record a request for Voice Secretary to handle directly",
-          })
-        : t("voiceSecretaryStartDictation", { defaultValue: "Start recording" });
+      : t("voiceSecretaryStartDictation", { defaultValue: "Start recording" });
   const assistantRowModeOptions: Array<{
     key: VoiceSecretaryCaptureMode;
     label: string;
@@ -5903,11 +5899,6 @@ export function VoiceSecretaryComposerControl({
         description: t("voiceSecretaryModeDocumentDesc", {
           defaultValue: "Record into working docs",
         }),
-      },
-      {
-        key: "instruction",
-        label: t("voiceSecretaryModeInstruction", { defaultValue: "Ask" }),
-        description: t("voiceSecretaryModeInstructionDesc", { defaultValue: "Handle directly" }),
       },
     ],
     [t],
@@ -7479,19 +7470,13 @@ export function VoiceSecretaryComposerControl({
                                     ? isDark
                                       ? "bg-slate-700 text-slate-200"
                                       : "bg-gray-100 text-gray-700"
-                                    : option.key === "instruction"
-                                      ? isDark
-                                        ? "bg-emerald-500/20 text-emerald-100"
-                                        : "bg-emerald-50 text-emerald-700"
-                                      : isDark
-                                        ? "bg-indigo-500/25 text-indigo-200"
-                                        : "bg-indigo-100 text-indigo-700",
+                                    : isDark
+                                      ? "bg-indigo-500/25 text-indigo-200"
+                                      : "bg-indigo-100 text-indigo-700",
                                 )}
                               >
                                 {option.key === "document" ? (
                                   <MicrophoneIcon size={13} />
-                                ) : option.key === "instruction" ? (
-                                  <span className="text-[12px] font-black leading-none">?</span>
                                 ) : (
                                   <span className="text-[11px] font-black italic leading-none">
                                     P

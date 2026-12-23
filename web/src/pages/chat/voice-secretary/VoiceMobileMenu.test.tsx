@@ -35,7 +35,6 @@ describe("mobile voice options", () => {
     modes: ComponentProps<typeof VoiceMobileMenu>["modes"] = [
       { key: "prompt", label: "Prompt" },
       { key: "document", label: "Document" },
-      { key: "instruction", label: "Ask" },
     ],
   ) {
     await act(async () => {
@@ -72,8 +71,12 @@ describe("mobile voice options", () => {
       (b) => b.textContent === text,
     )!;
   }
-  it("changes language through the same menu", async () => {
+  it("changes language through the collapsible language section", async () => {
     await open();
+    expect(document.querySelector("[data-voice-language-grid]")).toBeNull();
+    const langToggle = document.querySelector<HTMLButtonElement>("[data-voice-language-toggle]")!;
+    await act(async () => langToggle.click());
+    expect(document.querySelector("[data-voice-language-grid]")).not.toBeNull();
     await act(async () => option("English").click());
     expect(onLanguageChange).toHaveBeenCalledWith("en-US");
   });
