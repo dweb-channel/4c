@@ -917,4 +917,100 @@ describe("Voice startup cancellation", () => {
     expect(f.audio.srcObject).toBeNull();
     expect(f.audio.play).not.toHaveBeenCalled();
   });
+
+  it("reports peer_failed rather than peer_closed when WebRTC fails during startup", async () => {
+    vi.stubGlobal("window", globalThis);
+    const socket = {
+      onmessage: null as ((event: { data: string }) => void) | null,
+      send: vi.fn(),
+      close: vi.fn(),
+      readyState: 1,
+    };
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        static OPEN = 1;
+        constructor() {
+          return socket;
+        }
+      },
+    );
+    const call: CodexVoiceCallInfo = {
+      generation: "startup-peer-fail",
+      analyst_generation: null,
+      connected: false,
+      mode: "assistant",
+      voice: "cove",
+    };
+    mocks.start.mockResolvedValue({
+      ok: true,
+      result: { call, analyst: null, answer_sdp: "fixture-answer" },
+    });
+    const f = fixture();
+    const peer = f.peer as typeof f.peer & {
+      connectionState?: RTCPeerConnectionState;
+      onconnectionstatechange?: (() => void) | null;
+    };
+    peer.setRemoteDescription.mockImplementation(async () => {
+      peer.connectionState = "failed";
+      peer.onconnectionstatechange?.();
+    });
+
+    const starting = f.session.start();
+    await vi.waitFor(() => expect(socket.onmessage).not.toBeNull());
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "ready", call: { ...call, connected: true } }),
+    });
+
+    await expect(starting).rejects.toThrow("peer_failed");
+    expect(f.callbacks.onError).toHaveBeenCalledExactlyOnceWith("peer_failed");
+    expect(mocks.stop).toHaveBeenCalledExactlyOnceWith(call.generation);
+  });
+
+  it("reports peer_closed when WebRTC fails after the call has connected", async () => {
+    vi.stubGlobal("window", globalThis);
+    const socket = {
+      onmessage: null as ((event: { data: string }) => void) | null,
+      send: vi.fn(),
+      close: vi.fn(),
+      readyState: 1,
+    };
+    vi.stubGlobal(
+      "WebSocket",
+      class {
+        static OPEN = 1;
+        constructor() {
+          return socket;
+        }
+      },
+    );
+    const call: CodexVoiceCallInfo = {
+      generation: "active-peer-fail",
+      analyst_generation: null,
+      connected: false,
+      mode: "assistant",
+      voice: "cove",
+    };
+    mocks.start.mockResolvedValue({
+      ok: true,
+      result: { call, analyst: null, answer_sdp: "fixture-answer" },
+    });
+    const f = fixture();
+    const peer = f.peer as typeof f.peer & {
+      connectionState?: RTCPeerConnectionState;
+      onconnectionstatechange?: (() => void) | null;
+    };
+    const starting = f.session.start();
+    await vi.waitFor(() => expect(socket.onmessage).not.toBeNull());
+    f.wire.readyState = "open";
+    socket.onmessage?.({
+      data: JSON.stringify({ type: "ready", call: { ...call, connected: true } }),
+    });
+    await starting;
+
+    peer.connectionState = "failed";
+    peer.onconnectionstatechange?.();
+    await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledExactlyOnceWith(call.generation));
+    expect(f.callbacks.onError).toHaveBeenCalledExactlyOnceWith("peer_closed", undefined);
+  });
 });

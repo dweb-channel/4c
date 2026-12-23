@@ -66,6 +66,16 @@ impl ActiveSession {
         true
     }
 
+    pub(crate) fn bridge(&self) -> Option<&Arc<bridge::Bridge>> {
+        self.bridge.as_ref()
+    }
+
+    pub(super) fn close_bridge(&self) {
+        if let Some(bridge) = &self.bridge {
+            bridge.close();
+        }
+    }
+
     pub(crate) fn realtime(&self) -> Option<&RealtimeTarget> {
         self.realtime.as_ref()
     }
@@ -80,6 +90,7 @@ impl ActiveSession {
                 .map(|analyst| analyst.analyst.generation().to_owned()),
             mode,
             voice: self.voice.clone(),
+            bridged: self.bridge.is_some(),
             connected: self.connection_state.load(Ordering::Acquire) == CONNECTION_ATTACHED,
             target: self
                 .realtime()

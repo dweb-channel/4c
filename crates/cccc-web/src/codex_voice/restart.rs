@@ -494,6 +494,7 @@ mod tests {
             offer_digest: [0; 32],
             answer_sdp: String::new(),
             provider_connection: None,
+            bridge: None,
             voice: "cove".into(),
             connection_state: std::sync::atomic::AtomicU8::new(CONNECTION_UNATTACHED),
             realtime: None,

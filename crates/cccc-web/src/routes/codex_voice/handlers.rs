@@ -130,7 +130,17 @@ pub(super) async fn start(
             .map_err(|_| ApiError::bad("provider must be codex or grok"))?,
     };
     let offer_sdp = body["offer_sdp"].as_str().unwrap_or_default();
-    if provider == VoiceProvider::Codex && offer_sdp.trim().is_empty() {
+    let bridged = match body.get("transport").map(Value::as_str) {
+        None | Some(Some("webrtc")) => false,
+        Some(Some("bridge")) => true,
+        _ => return Err(ApiError::bad("transport must be webrtc or bridge")),
+    };
+    if bridged && (provider != VoiceProvider::Codex || !offer_sdp.is_empty()) {
+        return Err(ApiError::bad(
+            "The bridge transport is for Codex and does not accept offer_sdp",
+        ));
+    }
+    if provider == VoiceProvider::Codex && !bridged && offer_sdp.trim().is_empty() {
         return Err(ApiError::bad("offer_sdp is required for Codex"));
     }
     if provider == VoiceProvider::Grok && !offer_sdp.is_empty() {
@@ -428,7 +438,7 @@ pub(super) async fn upgrade_terminal(
     Ok(ws.on_upgrade(move |socket| terminal::serve(socket, state, session, query, principal)))
 }
 
-fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {
+pub(super) fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {
     if state.web_mode.is_read_only() {
         return Err(ApiError::forbidden_code(
             "read_only",

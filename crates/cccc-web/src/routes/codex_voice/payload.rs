@@ -9,6 +9,7 @@ pub(super) fn info_value(info: SessionInfo) -> Value {
         "mode":info.mode,
         "voice":info.voice,
         "connected":info.connected,
+        "transport":if info.bridged { "bridge" } else { "webrtc" },
     });
     if let Some((target, revision)) = info.target {
         value["target"] = json!(target);

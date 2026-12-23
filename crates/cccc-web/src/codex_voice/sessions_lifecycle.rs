@@ -2,6 +2,20 @@ use super::*;
 use anyhow::{Context, Result, anyhow, bail};
 
 impl CodexVoiceSessions {
+    /// The current call, if it carries media through this process.
+    pub(crate) async fn bridged_call(&self, generation: &str) -> Option<Arc<ActiveSession>> {
+        let state = self.state.lock().await;
+        state
+            .active
+            .as_ref()
+            .filter(|session| {
+                session.call.generation() == generation
+                    && session.bridge.is_some()
+                    && session.connection_state.load(Ordering::Acquire) != CONNECTION_CLOSING
+            })
+            .cloned()
+    }
+
     pub(crate) async fn connected_call(&self, generation: &str) -> Option<Arc<ActiveSession>> {
         let state = self.state.lock().await;
         state
@@ -79,6 +93,7 @@ impl CodexVoiceSessions {
                         .connection_state
                         .store(CONNECTION_CLOSING, Ordering::Release);
                 }
+                session.close_bridge();
                 Arc::clone(session)
             };
             let mut pending = StopRecoveryOnDrop { phase, armed: true };
@@ -238,6 +253,7 @@ impl CodexVoiceSessions {
             session
                 .connection_state
                 .store(CONNECTION_CLOSING, Ordering::Release);
+            session.close_bridge();
             let generation = session.call.generation().to_owned();
             if let Err(error) = session.call.stop_for_web(&generation).await {
                 cccc_runtime::diagnostic(format_args!(

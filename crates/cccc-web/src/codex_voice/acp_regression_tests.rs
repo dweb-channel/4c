@@ -2377,6 +2377,7 @@ async fn chet_voice_socket_records_observed_transcript_with_acknowledgement() {
     let persona_generation = call.generation().to_owned();
     fixture.state.codex_voice.state.lock().await.active = Some(Arc::new(ActiveSession {
         provider_connection: None,
+        bridge: None,
         verbosity: Default::default(),
         notification_paused: tokio::sync::watch::channel(false).0,
         call,
@@ -2803,6 +2804,7 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
         offer_digest: [0; 32],
         answer_sdp: String::new(),
         provider_connection: None,
+        bridge: None,
         voice: "cove".into(),
         connection_state: AtomicU8::new(CONNECTION_UNATTACHED),
         realtime: None,
@@ -3019,6 +3021,7 @@ async fn local_assistant_call(
     );
     let session = Arc::new(ActiveSession {
         provider_connection: None,
+        bridge: None,
         verbosity: Default::default(),
         notification_paused: tokio::sync::watch::channel(false).0,
         call,

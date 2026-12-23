@@ -50,7 +50,13 @@ export function VoiceCallMark({
   return (
     <VoiceWaveformIcon
       size={size}
-      className={state === "idle" ? "flex-none" : "flex-none text-[var(--color-text-muted)]"}
+      className={
+        state === "idle"
+          ? "flex-none"
+          : state === "connecting"
+            ? "flex-none animate-pulse text-[var(--color-text-muted)] motion-reduce:animate-none"
+            : "flex-none text-[var(--color-text-muted)]"
+      }
       aria-hidden="true"
     />
   );

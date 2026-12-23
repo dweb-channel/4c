@@ -22,6 +22,7 @@ mod analyst_runtime;
 mod analyst_settings;
 mod analyst_tasks;
 mod analyst_terminal;
+pub(crate) mod bridge;
 mod chet_confirmation;
 pub(crate) use chet_confirmation::{
     ChetConfirmationTerminal, GENERATION_PREFIX as CHET_CONFIRMATION_PREFIX,
@@ -60,6 +61,8 @@ pub(crate) struct SessionInfo {
     pub mode: cccc_contracts::codex_voice::VoiceCallMode,
     pub voice: String,
     pub connected: bool,
+    /// WebRTC runs in this process; the browser uses the call's media socket.
+    pub bridged: bool,
     pub target: Option<(VoiceTargetView, u64)>,
 }
 
@@ -136,6 +139,7 @@ pub(crate) struct ActiveSession {
     offer_digest: [u8; 32],
     answer_sdp: String,
     provider_connection: Option<GrokRealtimeConnection>,
+    bridge: Option<Arc<bridge::Bridge>>,
     voice: String,
     connection_state: AtomicU8,
     realtime: Option<RealtimeTarget>,

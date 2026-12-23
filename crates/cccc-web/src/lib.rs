@@ -14,6 +14,7 @@ mod im_runtime;
 mod ledger_event_hub;
 mod local_browser_auth;
 mod network;
+mod proxy_tunnel;
 mod readonly;
 mod request_origin;
 mod routes;

@@ -64,6 +64,7 @@ impl Fixture {
             offer_digest: [0; 32],
             answer_sdp: String::new(),
             provider_connection: None,
+            bridge: None,
             voice: "cove".into(),
             connection_state: AtomicU8::new(CONNECTION_UNATTACHED),
             realtime: Some(RealtimeTarget::new(target, principal)),

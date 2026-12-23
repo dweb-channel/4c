@@ -22,6 +22,7 @@ mod relay_copy;
 mod relay_http;
 mod relay_probe;
 mod relay_proxy;
+pub use relay_proxy::{SystemProxy, system_proxy};
 mod relay_proxy_system;
 mod relay_runtime;
 mod shared_group;

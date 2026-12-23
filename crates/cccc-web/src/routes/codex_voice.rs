@@ -13,6 +13,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod turn_binding;
+mod voice_bridge;
 mod voice_relay;
 mod voice_socket;
 
@@ -46,6 +47,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/codex_voice/calls/{generation}/events",
             get(handlers::upgrade),
+        )
+        .route(
+            "/api/v1/codex_voice/calls/{generation}/media",
+            get(voice_bridge::upgrade),
         )
         .route(
             "/api/v1/codex_voice/analysts/{generation}/terminal",

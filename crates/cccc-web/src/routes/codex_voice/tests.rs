@@ -350,6 +350,7 @@ fn public_voice_payloads_do_not_expose_local_paths_or_codex_commands() {
         mode: Default::default(),
         voice: "cove".into(),
         connected: true,
+        bridged: false,
         target: Some((
             cccc_contracts::codex_voice::relay::VoiceTargetView::chet(),
             1,

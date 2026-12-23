@@ -183,7 +183,7 @@ impl CodexVoiceSessions {
             .map(|target| realtime::instructions(&target.current().0.view, &realtime.preferences));
         let call = Arc::new(started.context(StartStage::Recording)?);
         let generation = call.generation().to_owned();
-        let (answer_sdp, provider_connection) = match create_realtime_answer_with_heartbeat(
+        let (answer_sdp, provider_connection, bridge) = match create_realtime_answer_with_heartbeat(
             &call,
             &realtime,
             offer_sdp,
@@ -206,6 +206,7 @@ impl CodexVoiceSessions {
             offer_digest,
             answer_sdp: answer_sdp.clone(),
             provider_connection: provider_connection.clone(),
+            bridge,
             voice: realtime.voice,
             connection_state: AtomicU8::new(CONNECTION_UNATTACHED),
             realtime: target,
@@ -1222,19 +1223,44 @@ fn with_authoritative_busy(mut info: AnalystInfo, busy: bool) -> AnalystInfo {
     info
 }
 
+/// An empty Codex offer asks this process to hold the WebRTC connection itself.
 async fn create_realtime_answer_with_heartbeat(
     call: &Arc<CodexVoiceCall>,
     realtime: &RealtimeCallConfig,
     offer_sdp: &str,
     instructions: Option<&str>,
-) -> Result<(String, Option<GrokRealtimeConnection>)> {
+) -> Result<(
+    String,
+    Option<GrokRealtimeConnection>,
+    Option<Arc<bridge::Bridge>>,
+)> {
     let generation = call.generation().to_owned();
     let answer = async {
         if realtime.provider == cccc_contracts::codex_voice::VoiceProvider::Grok {
-            Ok((String::new(), Some(create_grok_connection(realtime).await?)))
+            Ok((
+                String::new(),
+                Some(create_grok_connection(realtime).await?),
+                None,
+            ))
+        } else if offer_sdp.is_empty() {
+            let offer = bridge::Offer::new()?;
+            let answer =
+                create_realtime_answer_with_instructions(realtime, offer.sdp(), instructions)
+                    .await?;
+            let local = reqwest::Url::parse(&realtime.base_url)
+                .is_ok_and(|url| cccc_core::local_network::is_loopback_url(&url));
+            let bridge = offer.connect(&answer, local, |server| {
+                if local {
+                    crate::proxy_tunnel::Route::Direct
+                } else {
+                    crate::proxy_tunnel::Route::for_target(&server.ip().to_string(), server.port())
+                }
+            })?;
+            Ok((String::new(), None, Some(bridge)))
         } else {
             Ok::<_, anyhow::Error>((
                 create_realtime_answer_with_instructions(realtime, offer_sdp, instructions).await?,
+                None,
                 None,
             ))
         }

@@ -20,6 +20,21 @@ export type CodexVoiceOutputStatus = {
   blocked: "preparing" | "retrying" | "connection" | "backpressure" | null;
 };
 
+/** 供原生 RTCDataChannel 与服务端桥接 WebSocket 文本通道共用的最小通道接口。 */
+export type ProviderDataChannel = {
+  binaryType?: string;
+  readonly readyState: RTCDataChannelState;
+  readonly bufferedAmount: number;
+  bufferedAmountLowThreshold: number;
+  onopen: ((event: Event) => unknown) | null;
+  onmessage: ((event: { data: unknown }) => unknown) | null;
+  onerror: ((event: Event) => unknown) | null;
+  onclose: ((event: Event) => unknown) | null;
+  onbufferedamountlow: ((event: Event) => unknown) | null;
+  send(data: string): void;
+  close(): void;
+};
+
 function contextText(command: unknown): string | null {
   const record = asRecord(command);
   if (
@@ -82,7 +97,7 @@ function audioMs(value: unknown): number | undefined {
 }
 
 export class CodexVoiceProviderChannel {
-  private channel: RTCDataChannel | null = null;
+  private channel: RTCDataChannel | ProviderDataChannel | null = null;
   private pending: unknown[] = [];
   private unconfirmed: { type: string; sentAt: number; switchRequestId?: string }[] = [];
   private contextAck: ContextAck | null = null;
@@ -128,7 +143,7 @@ export class CodexVoiceProviderChannel {
     private readonly onStateChange: () => void = () => {},
   ) {}
 
-  bind(channel: RTCDataChannel): void {
+  bind(channel: RTCDataChannel | ProviderDataChannel): void {
     this.channel = channel;
     // Binary frames decode synchronously, so every frame keeps its arrival order.
     channel.binaryType = "arraybuffer";
@@ -140,7 +155,7 @@ export class CodexVoiceProviderChannel {
       this.scheduleOutput();
       this.onStateChange();
     };
-    channel.onmessage = (event) => this.onMessage(event.data);
+    channel.onmessage = (event: { data: unknown }) => this.onMessage(event.data);
     channel.onerror = () => {
       if (!this.stopping()) this.fail("provider_event_channel_failed");
     };

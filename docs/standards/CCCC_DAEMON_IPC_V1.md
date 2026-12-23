@@ -5805,6 +5805,24 @@ Notes:
   is the separate global target. This snapshot confers no authority to
   start a call or send. Reading it MUST NOT launch a process, open a voice
   session or change settings.
+- `POST /api/v1/codex_voice/calls` accepts `transport`: `webrtc` (default, needs
+  `offer_sdp`) or `bridge` (MUST NOT carry `offer_sdp`). `call.transport` reports
+  it. With `bridge`, the Web process holds the provider's WebRTC connection over
+  ICE-TCP, `answer_sdp` is empty, and the browser also opens
+  `/api/v1/codex_voice/calls/{generation}/media`. Its access rules match
+  `/events`, it accepts one connection, and closing it ends the call.
+  - Binary frames are audio in both directions: 960 bytes, 20 ms of PCM16
+    little-endian mono at 24 kHz. Audio is live; frames are dropped when a side
+    falls behind. Provider audio continues through silence.
+  - Text frames are `oai-events` JSON, except types starting with `cccc.`.
+    The first frame is `{"type":"cccc.bridge_ready"}`, or
+    `{"type":"cccc.bridge_error","code"}` followed by close. The code is
+    `bridge_proxy_failed`, `bridge_connect_failed`, `bridge_timeout` or
+    `bridge_closed`. The state is kept until the browser connects, and provider
+    events that arrived earlier follow `bridge_ready` in order.
+  - The route is chosen again for each call: proxy environment variables, then the system
+    proxy, then direct. HTTP CONNECT and SOCKS5 are supported. A configured
+    proxy that fails MUST NOT be replaced by a direct connection.
 - The formal realtime entry starts one Codex call by sending `target` to
   `POST /api/v1/codex_voice/calls`. The request identifies `{kind:"chet"}` or
   `{kind:"member",group_id,actor_id}`. Selected targets require a current

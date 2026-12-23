@@ -4,6 +4,7 @@ import {
   prepareCodexVoiceNotificationOutput,
   type CodexVoiceAnalystInfo,
   type CodexVoiceCallInfo,
+  type CodexVoiceTransport,
   type VoiceTarget,
   type VoiceTargetView,
 } from "../../services/api";
@@ -45,11 +46,22 @@ import {
 } from "./codexVoiceProtocol";
 import { CodexVoiceProviderChannel } from "./codexVoiceProviderChannel";
 import { CodexVoicePeerMonitor } from "./codexVoicePeerMonitor";
+import { bridgeAudioSupported } from "./codexVoiceBridgeAudio";
+import { CodexVoiceBridgeMedia, offerHasZeroIceCandidates } from "./codexVoiceBridgeMedia";
 import { GrokVoiceTransport } from "./grokVoiceTransport";
 
 // Leave room for JSON escaping of 256-byte managed result IDs inside the
 // server's 128 KiB frame limit, independently of its 1,024-ID observation limit.
 const UNSENT_OUTPUT_REPORT_BATCH_SIZE = 64;
+/** 可自动降级到桥接时，原生 WebRTC 的快速探测上限（4s），避免普通浏览器在代理下白等 15s。 */
+const FALLBACK_WAIT_TIMEOUT_MS = 4_000;
+
+// 降级记忆只存在当前页面内存，刷新后恢复默认优先原生 WebRTC 直连。
+let preferredCodexTransport: CodexVoiceTransport = "webrtc";
+
+export function resetCodexVoiceTransportPreference(): void {
+  preferredCodexTransport = "webrtc";
+}
 
 export {
   eventStreamCloseCode,
@@ -94,15 +106,17 @@ export class CodexVoiceBrowserSession {
   private readonly switchRequests = new Map<string, VoiceTargetView>();
   /** Replies already listed, so a repeated report shows once. */
   private readonly replyIds = new Set<string>();
-  private readonly clientSessionId = createClientSessionId();
+  private clientSessionId = createClientSessionId();
   private stream: MediaStream | null = null;
   private peer: RTCPeerConnection | null = null;
-  private readonly providerChannel: CodexVoiceProviderChannel | GrokVoiceTransport;
+  private bridgeMedia: CodexVoiceBridgeMedia | null = null;
+  private providerChannel: CodexVoiceProviderChannel | GrokVoiceTransport;
   private readonly peerMonitor = new CodexVoicePeerMonitor();
   private eventSocket: CodexVoiceEventSocket | null = null;
   private call: CodexVoiceCallInfo | null = null;
   private analyst: CodexVoiceAnalystInfo | null = null;
   private requestAbort: AbortController | null = null;
+  private starting = false;
   private stopping = false;
   private readonly transcripts = new RealtimeTranscriptAccumulator();
 
@@ -116,7 +130,22 @@ export class CodexVoiceBrowserSession {
     this.preferences = args.preferences;
     this.callbacks = args.callbacks;
     this.entry = args.entry;
-    const channelCallbacks: ConstructorParameters<typeof CodexVoiceProviderChannel> = [
+    this.providerChannel =
+      args.preferences.provider === "grok"
+        ? new GrokVoiceTransport(
+            this.channelCallbacks(),
+            (speaking) => {
+              if (!this.stopping) this.callbacks.onPhase(speaking ? "speaking" : "listening");
+            },
+            (blocked) => {
+              if (!this.stopping) this.callbacks.onPlaybackBlocked(blocked);
+            },
+          )
+        : new CodexVoiceProviderChannel(...this.channelCallbacks());
+  }
+
+  private channelCallbacks(): ConstructorParameters<typeof CodexVoiceProviderChannel> {
+    return [
       (data) => void this.handleProviderMessage(data),
       (code) => {
         console.warn("Codex Voice output failed", { code, ...this.providerChannel.receipt() });
@@ -149,35 +178,26 @@ export class CodexVoiceBrowserSession {
         this.sendServerMessage({ type: "provider_receipt", ...this.providerChannel.receipt() });
       },
     ];
-    this.providerChannel =
-      args.preferences.provider === "grok"
-        ? new GrokVoiceTransport(
-            channelCallbacks,
-            (speaking) => {
-              if (!this.stopping) this.callbacks.onPhase(speaking ? "speaking" : "listening");
-            },
-            (blocked) => {
-              if (!this.stopping) this.callbacks.onPlaybackBlocked(blocked);
-            },
-          )
-        : new CodexVoiceProviderChannel(...channelCallbacks);
   }
 
   async start(): Promise<void> {
+    this.starting = true;
     this.callbacks.onPhase("preparing");
     try {
       if (microphoneNeedsSecureContext()) throw failure("microphone_secure_context_required");
       if (!navigator.mediaDevices?.getUserMedia) {
         throw failure("microphone_unsupported");
       }
-      if (
-        !(this.providerChannel instanceof GrokVoiceTransport) &&
-        typeof RTCPeerConnection === "undefined"
-      ) {
+      const isGrok = this.providerChannel instanceof GrokVoiceTransport;
+      const initialTransport: CodexVoiceTransport = isGrok ? "webrtc" : preferredCodexTransport;
+      if (!isGrok && initialTransport === "webrtc" && typeof RTCPeerConnection === "undefined") {
         throw failure("webrtc_unsupported");
       }
-      if (this.providerChannel instanceof GrokVoiceTransport)
+      if (this.providerChannel instanceof GrokVoiceTransport) {
         this.providerChannel.prepareAudio(this.audio);
+      } else if (initialTransport === "bridge") {
+        this.prepareBridgeMedia();
+      }
       await applyOutputDevice(this.audio, this.preferences.outputDeviceId);
       if (this.stopping) return;
       const stream = await captureMicrophone(this.preferences.inputDeviceId);
@@ -187,93 +207,52 @@ export class CodexVoiceBrowserSession {
       }
       this.stream = stream;
 
-      let offerSdp: string | undefined;
-      if (!(this.providerChannel instanceof GrokVoiceTransport)) {
-        const peer = new RTCPeerConnection();
-        this.peer = peer;
-        this.peerMonitor.bind({
-          peer,
-          audio: this.audio,
-          resumeAudio: () => this.resumeAudio(),
-          onPhase: (phase) => this.callbacks.onPhase(phase),
-          onFailure: (code) => void this.fail(code),
-          isStopping: () => this.stopping,
-        });
-        for (const track of this.stream.getAudioTracks()) peer.addTrack(track, this.stream);
-        const dataChannel = peer.createDataChannel("oai-events");
-        this.providerChannel.bind(dataChannel);
-
-        const offer = await peer.createOffer();
+      if (isGrok) {
+        await this.establishCall("webrtc", stream, undefined);
+      } else if (initialTransport === "bridge") {
+        await this.establishCall("bridge", stream, undefined);
+      } else {
+        const offerSdp = await this.prepareWebRtcOffer(stream);
         if (this.stopping) return;
-        await peer.setLocalDescription(offer);
-        if (this.stopping) return;
-        await waitForIceGathering(peer);
-        if (this.stopping) return;
-        offerSdp = peer.localDescription?.sdp;
-        if (!offerSdp?.trim()) throw failure("webrtc_offer_failed");
-      }
-
-      this.callbacks.onPhase("connecting");
-      const requestAbort = new AbortController();
-      this.requestAbort = requestAbort;
-      const response = await startCodexVoiceCall({
-        clientSessionId: this.clientSessionId,
-        offerSdp,
-        ...(this.preferences.provider ? { provider: this.preferences.provider } : {}),
-        ...(this.entry ? { target: wireTarget(this.entry.target) } : {}),
-        voice: this.preferences.voice,
-        signal: requestAbort.signal,
-      });
-      this.requestAbort = null;
-      if (!response.ok) throw failure(response.error.code, response.error.details);
-      if (this.stopping) {
-        // Abort can lose to a completed HTTP response. Release only this
-        // generation; it must not occupy the lease or stop a newer call.
-        const stopped = await stopCodexVoiceCall(response.result.call.generation);
-        if (!stopped.ok) throw failure(stopped.error.code);
-        return;
-      }
-      this.call = response.result.call;
-      // The voice entry's call must come back as an assistant call with the agent it asked for.
-      if (
-        this.entry &&
-        (this.call.mode !== "assistant" ||
-          !parseConfirmedTarget(this.call.target, this.call.target_revision) ||
-          !sameVoiceTarget(this.call.target!, this.entry.target))
-      )
-        throw failure("invalid_server_event");
-      this.transcripts.bindCall(this.call.generation, this.call.mode === "assistant");
-      this.analyst = response.result.analyst;
-      this.callbacks.onCall(this.call);
-      this.callbacks.onAnalyst(this.analyst);
-
-      const eventSocket = new CodexVoiceEventSocket(
-        this.call,
-        (message) => this.handleServerMessage(message),
-        (code) => void this.fail(code),
-        () => this.stopping,
-        (reason) => {
-          this.callbacks.onEnded?.(reason);
-          void this.stop({ notifyHost: false });
-        },
-      );
-      this.eventSocket = eventSocket;
-      await eventSocket.connect();
-      if (this.stopping) return;
-      if (this.providerChannel instanceof GrokVoiceTransport) {
-        if (!response.result.provider_connection)
-          throw failure("grok_voice_connection_unavailable");
-        await this.providerChannel.connect(response.result.provider_connection, stream);
-      } else if (this.peer) {
-        await this.peer.setRemoteDescription({ type: "answer", sdp: response.result.answer_sdp });
-        if (this.stopping) return;
-        await waitForDataChannelOpen(this.peer, () => this.providerChannel.readyState());
-        // The voice is really connected: the host may now open this agent's notifications.
-        if (this.entry && !this.stopping) this.sendServerMessage({ type: "media_ready" });
+        if (offerSdp === null) {
+          // 0 个 ICE 候选或 ice_timeout：不建注定失败的直连通话，直接走 bridge。
+          await this.establishCall("bridge", stream, undefined);
+          preferredCodexTransport = "bridge";
+        } else {
+          try {
+            await this.establishCall("webrtc", stream, offerSdp);
+          } catch (directError) {
+            const code = failureCode(directError);
+            const canFallback =
+              !this.stopping &&
+              this.call !== null &&
+              bridgeAudioSupported() &&
+              (code === "peer_failed" || code === "peer_timeout");
+            if (!canFallback) throw directError;
+            // 原生 WebRTC 从未接通：先释放已建通话并等待完成，再用新的 client_session_id 降级 bridge 重试一次。
+            await this.teardownFailedDirectCall();
+            if (this.stopping) return;
+            this.clientSessionId = createClientSessionId();
+            this.providerChannel = new CodexVoiceProviderChannel(...this.channelCallbacks());
+            try {
+              await this.establishCall("bridge", stream, undefined);
+            } catch (bridgeError) {
+              const bridgeCode = failureCode(bridgeError);
+              // 旧后端尚不支持 transport="bridge" 返回 400 时，保留原始 WebRTC 失败码而非泛化错误。
+              if (bridgeCode === "bad_request" || bridgeCode === "invalid_request") {
+                throw directError;
+              }
+              throw bridgeError;
+            }
+            preferredCodexTransport = "bridge";
+          }
+        }
       }
       if (this.stopping) return;
+      this.starting = false;
       this.callbacks.onPhase("listening");
     } catch (error) {
+      this.starting = false;
       // A cancelled startup is finished. Rejecting it later would let its
       // controller failure handler interfere with a newly started call.
       if (this.stopping) return;
@@ -284,6 +263,199 @@ export class CodexVoiceBrowserSession {
       this.callbacks.onPhase("failed");
       await this.stop({ notifyPhase: false });
       throw error;
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  /**
+   * 准备原生 WebRTC Offer；遇到 0 候选或 ice_timeout 时清理本地 peer 并返回 null 触发直接降级 bridge。
+   */
+  private async prepareWebRtcOffer(stream: MediaStream): Promise<string | null> {
+    const peer = new RTCPeerConnection();
+    this.peer = peer;
+    this.peerMonitor.bind({
+      peer,
+      audio: this.audio,
+      resumeAudio: () => this.resumeAudio(),
+      onPhase: (phase) => this.callbacks.onPhase(phase),
+      onFailure: (code) => void this.fail(code),
+      isStopping: () => this.stopping,
+      isStarting: () => this.starting,
+    });
+    for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
+    const dataChannel = peer.createDataChannel("oai-events");
+    if (this.providerChannel instanceof CodexVoiceProviderChannel) {
+      this.providerChannel.bind(dataChannel);
+    }
+
+    const offer = await peer.createOffer();
+    if (this.stopping) return "";
+    await peer.setLocalDescription(offer);
+    if (this.stopping) return "";
+    try {
+      await waitForIceGathering(
+        peer,
+        bridgeAudioSupported() ? FALLBACK_WAIT_TIMEOUT_MS : undefined,
+      );
+    } catch (error) {
+      if (!this.stopping && bridgeAudioSupported() && failureCode(error) === "ice_timeout") {
+        this.discardLocalPeer();
+        return null;
+      }
+      throw error;
+    }
+    if (this.stopping) return "";
+    const offerSdp = peer.localDescription?.sdp;
+    if (!offerSdp?.trim()) throw failure("webrtc_offer_failed");
+    if (bridgeAudioSupported() && offerHasZeroIceCandidates(offerSdp)) {
+      this.discardLocalPeer();
+      return null;
+    }
+    return offerSdp;
+  }
+
+  private discardLocalPeer(): void {
+    this.peerMonitor.close();
+    this.providerChannel.close();
+    this.peer?.close();
+    this.peer = null;
+    this.providerChannel = new CodexVoiceProviderChannel(...this.channelCallbacks());
+  }
+
+  private prepareBridgeMedia(): CodexVoiceBridgeMedia {
+    if (!this.bridgeMedia) {
+      const bridge: CodexVoiceBridgeMedia = new CodexVoiceBridgeMedia(
+        (code) => {
+          if (this.bridgeMedia === bridge) void this.fail(code);
+        },
+        () => this.stopping || this.bridgeMedia !== bridge,
+        (blocked) => {
+          if (!this.stopping && this.bridgeMedia === bridge) {
+            this.callbacks.onPlaybackBlocked(blocked);
+          }
+        },
+        (reason) => {
+          if (this.bridgeMedia !== bridge) return;
+          this.callbacks.onEnded?.(reason);
+          void this.stop({ notifyHost: false });
+        },
+      );
+      this.bridgeMedia = bridge;
+    }
+    this.bridgeMedia.prepareAudio(this.audio);
+    return this.bridgeMedia;
+  }
+
+  private async establishCall(
+    transport: CodexVoiceTransport,
+    stream: MediaStream,
+    offerSdp: string | undefined,
+  ): Promise<void> {
+    const isGrok = this.providerChannel instanceof GrokVoiceTransport;
+    if (!isGrok && transport === "bridge") {
+      this.prepareBridgeMedia();
+    }
+    this.callbacks.onPhase("connecting");
+    const requestAbort = new AbortController();
+    this.requestAbort = requestAbort;
+    const response = await startCodexVoiceCall({
+      clientSessionId: this.clientSessionId,
+      ...(transport === "bridge" ? { transport: "bridge" } : { offerSdp }),
+      ...(this.preferences.provider ? { provider: this.preferences.provider } : {}),
+      ...(this.entry ? { target: wireTarget(this.entry.target) } : {}),
+      voice: this.preferences.voice,
+      signal: requestAbort.signal,
+    });
+    this.requestAbort = null;
+    if (!response.ok) throw failure(response.error.code, response.error.details);
+    if (this.stopping) {
+      // Abort can lose to a completed HTTP response. Release only this
+      // generation; it must not occupy the lease or stop a newer call.
+      const stopped = await stopCodexVoiceCall(response.result.call.generation);
+      if (!stopped.ok) throw failure(stopped.error.code);
+      return;
+    }
+    this.call = response.result.call;
+    // The voice entry's call must come back as an assistant call with the agent it asked for.
+    if (
+      this.entry &&
+      (this.call.mode !== "assistant" ||
+        !parseConfirmedTarget(this.call.target, this.call.target_revision) ||
+        !sameVoiceTarget(this.call.target!, this.entry.target))
+    ) {
+      throw failure("invalid_server_event");
+    }
+    this.transcripts.bindCall(this.call.generation, this.call.mode === "assistant");
+    this.analyst = response.result.analyst;
+    this.callbacks.onCall(this.call);
+    this.callbacks.onAnalyst(this.analyst);
+
+    const eventSocket: CodexVoiceEventSocket = new CodexVoiceEventSocket(
+      this.call,
+      (message) => {
+        if (this.eventSocket === eventSocket) this.handleServerMessage(message);
+      },
+      (code) => {
+        if (this.eventSocket === eventSocket) void this.fail(code);
+      },
+      () => this.stopping || this.eventSocket !== eventSocket,
+      (reason) => {
+        if (this.eventSocket !== eventSocket) return;
+        this.callbacks.onEnded?.(reason);
+        void this.stop({ notifyHost: false });
+      },
+    );
+    this.eventSocket = eventSocket;
+    await eventSocket.connect();
+    if (this.stopping) return;
+
+    if (this.providerChannel instanceof GrokVoiceTransport) {
+      if (!response.result.provider_connection) {
+        throw failure("grok_voice_connection_unavailable");
+      }
+      await this.providerChannel.connect(response.result.provider_connection, stream);
+      return;
+    }
+
+    if (transport === "bridge") {
+      const bridge = this.prepareBridgeMedia();
+      this.providerChannel.bind(bridge.channel);
+      await bridge.connect(this.call.generation, stream);
+      // 桥接媒体与 oai-events 都已就绪：通知 /events 打开该成员通知。
+      if (this.entry && !this.stopping) this.sendServerMessage({ type: "media_ready" });
+      return;
+    }
+
+    if (this.peer) {
+      await this.peer.setRemoteDescription({ type: "answer", sdp: response.result.answer_sdp });
+      if (this.stopping) return;
+      await waitForDataChannelOpen(
+        this.peer,
+        () => this.providerChannel.readyState(),
+        bridgeAudioSupported() ? FALLBACK_WAIT_TIMEOUT_MS : undefined,
+      );
+      // The voice is really connected: the host may now open this agent's notifications.
+      if (this.entry && !this.stopping) this.sendServerMessage({ type: "media_ready" });
+    }
+  }
+
+  /**
+   * 原生 WebRTC 从未接通时，在降级重试前彻底关闭并等待服务端释放原通话，避免 codex_voice_busy。
+   */
+  private async teardownFailedDirectCall(): Promise<void> {
+    const failedCall = this.call;
+    this.peerMonitor.close();
+    this.sendServerMessage({ type: "stop" });
+    this.eventSocket?.close();
+    this.eventSocket = null;
+    this.providerChannel.close();
+    this.peer?.close();
+    this.peer = null;
+    this.call = null;
+    if (failedCall) {
+      const stopped = await stopCodexVoiceCall(failedCall.generation);
+      if (!stopped.ok) throw failure(stopped.error.code, stopped.error.details);
     }
   }
 
@@ -327,6 +499,7 @@ export class CodexVoiceBrowserSession {
     if (this.stopping) return false;
     if (this.providerChannel instanceof GrokVoiceTransport)
       return this.providerChannel.resumeAudio();
+    if (this.bridgeMedia) return this.bridgeMedia.resumeAudio();
     try {
       await this.audio.play();
       if (this.stopping) return false;
@@ -363,6 +536,8 @@ export class CodexVoiceBrowserSession {
     if (this.transcripts.abandonOffered())
       this.callbacks.onConversation?.(this.transcripts.history());
     this.providerChannel.close();
+    this.bridgeMedia?.close();
+    this.bridgeMedia = null;
     this.peer?.close();
     this.peer = null;
     for (const track of this.stream?.getTracks() || []) track.stop();
@@ -603,6 +778,17 @@ export class CodexVoiceBrowserSession {
     const turn = this.entry && provider === "codex" ? providerTurnMessage(event) : null;
     if (turn) this.sendServerMessage(turn);
     this.transcripts.observeTurn(event);
+    if (this.bridgeMedia && provider === "codex") {
+      const value = asRecord(event);
+      const eventTurn = asRecord(value?.turn);
+      // 用户开口打断时立刻清空桥接本地残留的少量待播音频，避免继续播旧声音。
+      if (
+        value?.type === "input_audio_buffer.speech_started" ||
+        (value?.type === "turn.created" && eventTurn?.role === "user")
+      ) {
+        this.bridgeMedia.interruptPlayback();
+      }
+    }
     if (provider === "grok") {
       const value = asRecord(event);
       if (value?.type === "response.done") {

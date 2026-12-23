@@ -215,6 +215,7 @@ async fn voice_sockets_revoke_idle_terminals_and_report_notification_failure() {
     let call_generation = call.generation().to_owned();
     let session = Arc::new(ActiveSession {
         provider_connection: None,
+        bridge: None,
         verbosity: Default::default(),
         notification_paused: tokio::sync::watch::channel(false).0,
         call,
@@ -314,6 +315,7 @@ async fn voice_sockets_revoke_idle_terminals_and_report_notification_failure() {
     let pending_generation = pending_call.generation().to_owned();
     let pending = Arc::new(ActiveSession {
         provider_connection: None,
+        bridge: None,
         verbosity: Default::default(),
         notification_paused: tokio::sync::watch::channel(true).0,
         call: pending_call,

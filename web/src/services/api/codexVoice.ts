@@ -94,8 +94,11 @@ export type VoiceTargetRoster = {
   }[];
 };
 
+export type CodexVoiceTransport = "webrtc" | "bridge";
+
 export type CodexVoiceCallInfo = {
   provider?: VoiceProvider;
+  transport?: CodexVoiceTransport;
   generation: string;
   analyst_generation: string | null;
   mode: VoiceCallMode;
@@ -189,6 +192,7 @@ export async function fetchActiveCodexVoiceCall() {
 
 export async function startCodexVoiceCall(args: {
   provider?: VoiceProvider;
+  transport?: CodexVoiceTransport;
   clientSessionId: string;
   offerSdp?: string;
   voice: string;
@@ -203,7 +207,8 @@ export async function startCodexVoiceCall(args: {
     body: JSON.stringify({
       client_session_id: args.clientSessionId,
       ...(args.provider ? { provider: args.provider } : {}),
-      offer_sdp: args.offerSdp,
+      ...(args.transport ? { transport: args.transport } : {}),
+      ...(args.transport === "bridge" ? {} : { offer_sdp: args.offerSdp }),
       voice: args.voice,
       ...(args.applicationContext ? { application_context: args.applicationContext } : {}),
       ...(args.target ? { target: args.target } : {}),
@@ -247,6 +252,13 @@ export function getCodexVoiceWebSocketUrl(generation: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return withAuthToken(
     `${protocol}//${window.location.host}/api/v1/codex_voice/calls/${encodeURIComponent(generation)}/events`,
+  );
+}
+
+export function getCodexVoiceMediaWebSocketUrl(generation: string): string {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return withAuthToken(
+    `${protocol}//${window.location.host}/api/v1/codex_voice/calls/${encodeURIComponent(generation)}/media`,
   );
 }
 
