@@ -275,6 +275,74 @@ impl WorkspaceStore {
         &self.engine
     }
 
+    /// When this save arrived here, in milliseconds. Its file is written once.
+    #[must_use]
+    pub fn received_at(&self, id: &str) -> Option<u64> {
+        let path = self.root.join("records").join(format!("{id}.json"));
+        let time = fs::metadata(path).ok()?.modified().ok()?;
+        let time = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+        u64::try_from(time.as_millis()).ok()
+    }
+
+    /// The files at `heads` as they were while saves after a member's removal still counted.
+    /// `None` if none of `heads` is such a save, or a part of it is missing.
+    pub(super) fn tree_before_removal(&self, heads: &[String]) -> io::Result<Option<Tree>> {
+        let engine = &self.engine;
+        let late = |header: &RecordHeader| {
+            let cutoff = engine.cutoffs()?.cutoff_for(&header.author)?;
+            let paused = engine.paused_authors().get(&header.author);
+            Some(header.seq > cutoff && paused.is_none_or(|proof| header.seq < proof.seq))
+        };
+        let (removed, mut voided): (BTreeMap<_, _>, BTreeMap<_, _>) = engine
+            .voided_headers()
+            .into_iter()
+            .map(|header| (header_record_id(&header), header))
+            .partition(|(_, header)| late(header) == Some(true));
+        if heads.iter().all(|head| !removed.contains_key(head)) {
+            return Ok(None);
+        }
+        let mut records = engine.active_records();
+        let mut cache = BTreeMap::new();
+        for (id, header) in removed {
+            let path = self.root.join("records").join(format!("{id}.json"));
+            let mut tree = Tree::new();
+            let here = path.try_exists()? && {
+                let record: StoredRecord = read_json(&path)?;
+                (record.dir.is_empty()
+                    || read_tree(&self.dirs, &record.dir, "", &mut tree, &mut cache)?)
+                    && tree
+                        .values()
+                        .all(|entry| engine.blobs().contains(&entry.blob))
+            };
+            if here {
+                records.push(with_tree(header, tree));
+            } else {
+                // It never was in the folder here, but later saves still build on it.
+                voided.insert(id, header);
+            }
+        }
+        let snapshot = EngineSnapshot {
+            roster: engine.roster().clone(),
+            cutoffs: None,
+            blobs: BTreeMap::new(),
+            records,
+            waiting: Vec::new(),
+            equivocations: engine.paused_authors().clone(),
+            voided_headers: voided,
+        };
+        let blobs = engine.blobs().clone();
+        let guard = DeleteGuardConfig::default();
+        let earlier = WorkspaceEngine::restore(snapshot, guard, blobs);
+        let tree = earlier.and_then(|mut earlier| {
+            let known = heads.iter().all(|head| earlier.record(head).is_some());
+            known.then(|| earlier.tree_at_heads(heads)).transpose()
+        });
+        Ok(tree.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not look at the files before a member was removed");
+            None
+        }))
+    }
+
     /// Whether no save of this author is waiting to be fetched again.
     #[must_use]
     pub fn is_complete_for(&self, author: &str) -> bool {

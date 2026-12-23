@@ -86,12 +86,20 @@ pub fn step(
     let mut journal =
         Journal::load(store, &checkout.agent, &checkout.base_heads).map_err(io_error)?;
     checkout.base_heads = journal.base().to_vec();
-    if store
+    let Some(heads) = store
         .engine()
         .resolve_effective_parents(&checkout.base_heads)
-        .is_none()
-    {
+    else {
         return Err(WorkspaceError::Incomplete);
+    };
+    // What a removed member shared too late is still in the folder, but nobody edited it here.
+    if let Some(before) = store
+        .tree_before_removal(&checkout.base_heads)
+        .map_err(io_error)?
+    {
+        let base = store.engine_mut().tree_at_heads(&heads)?;
+        journal.rebase(&before, &base, &heads).map_err(io_error)?;
+        checkout.base_heads = heads;
     }
     let mut report = Report {
         step: Step::Current,

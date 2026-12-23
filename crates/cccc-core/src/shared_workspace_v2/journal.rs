@@ -214,6 +214,26 @@ impl Journal {
         }
     }
 
+    /// The history no longer counts a part of what this folder was filled from: `before` is
+    /// what it holds, `base` what is left of it at `heads`. None of that is an edit.
+    pub(super) fn rebase(
+        &mut self,
+        before: &Tree,
+        base: &Tree,
+        heads: &[String],
+    ) -> io::Result<()> {
+        let version = self.add_version(heads);
+        for path in before.keys().chain(base.keys()) {
+            let entry = before.get(path);
+            if entry != base.get(path) {
+                let seen = self.state.seen.entry(path.clone());
+                seen.or_insert_with(|| (entry.cloned(), version));
+            }
+        }
+        self.state.base = Some(heads.to_vec());
+        self.save()
+    }
+
     /// The whole folder now holds `heads`.
     pub(super) fn finish(&mut self, heads: &[String]) -> io::Result<()> {
         self.state.versions.clear();

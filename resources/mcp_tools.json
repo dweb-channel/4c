@@ -1391,7 +1391,7 @@
   },
   {
     "name": "cccc_group",
-    "description": "Group operations: action=info|list|resolve|set_state|activity. Use resolve to turn natural #group/title tokens into a real group_id before cross-group messaging. activity (foreman only) counts the messages you may read, scheduled reminders and open tasks per member for a team review; counts are leads, not verdicts.",
+    "description": "Group operations: action=info|list|resolve|set_state|activity. info includes agent_states: what every agent of the Group does now, also on other computers (free, working, blocked = waits for a person, stopped, unknown). Before you hand work to an agent or when it does not answer, look there, and choose another one if it is blocked or stopped. Use resolve to turn natural #group/title tokens into a real group_id before cross-group messaging. activity (foreman only) counts the messages you may read, scheduled reminders and open tasks per member for a team review; counts are leads, not verdicts.",
     "inputSchema": {
       "type": "object",
       "properties": {

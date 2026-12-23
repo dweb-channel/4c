@@ -6,7 +6,7 @@ use crate::shared_group_net;
 use cccc_contracts::DaemonRequest;
 use cccc_core::shared_group::SharedGroupStore;
 use cccc_core::shared_group::join_key::JoinKey;
-use cccc_core::shared_workspace_v2::{checkout::Deletions, resolve::Keep};
+use cccc_core::shared_workspace_v2::{checkout::Deletions, history::To, resolve::Keep};
 use cccc_core::{GroupStore, HomeLayout, instance_identity::InstanceIdentity};
 use serde_json::{Value, json};
 
@@ -118,6 +118,35 @@ fn folder(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             let seen = request.args.get("now").and_then(Value::as_str);
             let id = required_arg(request, "id")?;
             shared_group_net::resolve_conflict(home, wire, &id, seen, keep).map_err(failed)?;
+        }
+        "history" => {
+            let before = request.args.get("before").and_then(Value::as_str);
+            let merges = request.args.get("kind").and_then(Value::as_str) == Some("merge");
+            let limit = request.args.get("limit").and_then(Value::as_u64);
+            let limit = limit.map_or(20, |n| usize::try_from(n).unwrap_or(usize::MAX));
+            return object(
+                shared_group_net::folder_history(home, wire, before, merges, limit)
+                    .map_err(failed)?,
+            );
+        }
+        "change" => {
+            let (id, path) = (required_arg(request, "id")?, required_arg(request, "path")?);
+            return object(
+                shared_group_net::folder_change(home, wire, &id, &path).map_err(failed)?,
+            );
+        }
+        "restore" => {
+            let text = |name: &str| request.args.get(name).and_then(Value::as_str);
+            let to = match text("to") {
+                None | Some("before") => To::Before,
+                Some("other") => To::Other,
+                _ => return Err(OpError::invalid("unknown version")),
+            };
+            let id = required_arg(request, "id")?;
+            let (path, now) = (text("path"), text("now"));
+            let files =
+                shared_group_net::folder_restore(home, wire, &id, path, to, now).map_err(failed)?;
+            return object(json!({ "files": files }));
         }
         _ => return Err(OpError::invalid("unknown action")),
     }

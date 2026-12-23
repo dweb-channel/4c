@@ -2,6 +2,7 @@
 //! everyone.
 use super::engine::SaveRequest;
 use super::guard::SaveDecision;
+use super::history;
 use super::journal::collide;
 use super::merge::{exceeds_text_merge_limit, is_text};
 use super::store::WorkspaceStore;
@@ -51,9 +52,7 @@ impl OpenConflict {
     /// person saw.
     #[must_use]
     pub fn seen(&self) -> Option<String> {
-        let entry = self.now.as_ref()?;
-        let mode = if entry.executable { ":x" } else { "" };
-        Some(format!("{}{mode}", entry.blob))
+        history::seen(self.now.as_ref())
     }
 
     #[must_use]
@@ -113,14 +112,14 @@ fn find(store: &mut WorkspaceStore, id: &str) -> Result<OpenConflict, WorkspaceE
         .ok_or(WorkspaceError::Changed)
 }
 
-/// What going from the current version to the other one changes. `None` if either is not
-/// text or too long to compare.
-pub fn compare(
-    store: &mut WorkspaceStore,
-    id: &str,
-) -> Result<(OpenConflict, Option<String>), WorkspaceError> {
-    let conflict = find(store, id)?;
-    let text = |entry: &Option<FileEntry>| -> Result<Option<String>, WorkspaceError> {
+/// What going from one version to another changes. `None` if either is not text or too long
+/// to compare.
+pub(super) fn diff(
+    store: &WorkspaceStore,
+    from: Option<&FileEntry>,
+    to: Option<&FileEntry>,
+) -> Result<Option<String>, WorkspaceError> {
+    let text = |entry: Option<&FileEntry>| -> Result<Option<String>, WorkspaceError> {
         let Some(entry) = entry else {
             return Ok(Some(String::new()));
         };
@@ -132,10 +131,22 @@ pub fn compare(
         let fits = is_text(&bytes) && !exceeds_text_merge_limit(&bytes);
         Ok(fits.then(|| String::from_utf8_lossy(&bytes).into_owned()))
     };
-    let (now, other) = (text(&conflict.now)?, text(&conflict.record.other.entry)?);
-    let diff = now
-        .zip(other)
-        .map(|(now, other)| diffy::create_patch(&now, &other).to_string());
+    Ok(text(from)?
+        .zip(text(to)?)
+        .map(|(from, to)| diffy::create_patch(&from, &to).to_string()))
+}
+
+/// What going from the current version to the other one changes.
+pub fn compare(
+    store: &mut WorkspaceStore,
+    id: &str,
+) -> Result<(OpenConflict, Option<String>), WorkspaceError> {
+    let conflict = find(store, id)?;
+    let diff = diff(
+        store,
+        conflict.now.as_ref(),
+        conflict.record.other.entry.as_ref(),
+    )?;
     Ok((conflict, diff))
 }
 

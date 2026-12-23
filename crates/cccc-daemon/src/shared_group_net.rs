@@ -26,13 +26,14 @@ use std::time::Duration;
 
 mod attachments;
 mod conflicts;
+pub(crate) mod presence;
 mod workspace;
 
 pub use attachments::fetch_attachment;
 pub use workspace::{
-    add_folder, compare_conflict, continue_draft, decide_deletions, folder_status,
-    has_agent_folder, has_folder, members_to_update, open_agent_folder, ready as folder_ready,
-    resolve_conflict, start_folder, waiting_decisions,
+    add_folder, compare_conflict, continue_draft, decide_deletions, folder_change, folder_history,
+    folder_restore, folder_status, has_agent_folder, has_folder, members_to_update,
+    open_agent_folder, ready as folder_ready, resolve_conflict, start_folder, waiting_decisions,
 };
 
 #[cfg(test)]
@@ -226,6 +227,10 @@ pub(crate) enum Request {
         group_id: String,
         ask: workspace::Ask,
     },
+    /// What the member's agents do now. Unknown up to version 0.4.85.
+    Presence {
+        group_id: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -256,6 +261,9 @@ pub(crate) enum Response {
     },
     Workspace {
         reply: workspace::Reply,
+    },
+    Presence {
+        presence: presence::Presence,
     },
     Refused {
         reason: String,
@@ -408,6 +416,10 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
         } => attachments::serve(home, &peer, &group_id, &event_id, seq, &sha256, offset)
             .unwrap_or_else(|_| refused("attachment unavailable")),
         Request::Workspace { group_id, ask } => workspace::answer(home, peer_key, &group_id, ask),
+        Request::Presence { group_id } => presence::serve(home, &peer, &group_id).map_or_else(
+            |_| refused("unavailable"),
+            |presence| Response::Presence { presence },
+        ),
         Request::Folder { group_id } => {
             let endpoint = (|| {
                 // Members exchange the folder directly now. The earlier service is gone.
@@ -662,7 +674,7 @@ fn apply_leave(
         return Ok(Some(roster));
     }
     let handle = member.handle.clone();
-    if store.state()?.head(&handle).seq < final_seq {
+    if store.state()?.head(&handle).seq < final_seq || !workspace::may_leave(home, group_id, peer) {
         return Ok(None);
     }
     owner_change(home, group_id, |roster, state| {
@@ -1910,7 +1922,8 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
                 let has_route = !addresses.is_empty();
                 let reached = sync_member(home, &group_id, key, addresses.clone(), confirmed).await;
                 if reached {
-                    workspace::spawn_pull(home, &group_id, key, addresses);
+                    workspace::spawn_pull(home, &group_id, key, addresses.clone());
+                    presence::ask(home, &group_id, key, &addresses).await;
                 }
                 if reached || has_route {
                     note_reach(home, key, reached);

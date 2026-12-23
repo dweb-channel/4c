@@ -4,6 +4,7 @@ import { Check, FolderSync, LoaderCircle } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { useGroupStore } from "../../stores/useGroupStore";
 import { FolderConflictRow } from "./FolderConflictRow";
+import { FolderHistorySection } from "./FolderHistorySection";
 import { Reveal } from "./Reveal";
 import { useLingering } from "./useLingering";
 import { WorkspacePath } from "./WorkspaceControls";
@@ -84,10 +85,17 @@ export function SharedFolder({
     handle === self
       ? t("folder.you")
       : members.find((member) => member.handle === handle)?.name || handle;
+  const actorName = (agent: string) => actors?.find((actor) => actor.id === agent)?.title || agent;
   const place = (folder: LocalFolder) =>
-    folder.agent === "user"
-      ? t("folder.yours")
-      : actors?.find((actor) => actor.id === folder.agent)?.title || folder.agent;
+    folder.agent === "user" ? t("folder.yours") : actorName(folder.agent);
+
+  async function refreshStatus() {
+    const current = ++request.current;
+    const result = await sharedAction<FolderState>("folder_status", { group_id: groupId });
+    if (current !== request.current) return;
+    setOffline(!result.ok);
+    if (result.ok) setState(result.result);
+  }
 
   const busy = disabled || !!pending;
   const held = useLingering(
@@ -210,6 +218,13 @@ export function SharedFolder({
           <WorkspacePath key={folder.agent} path={folder.path} label={place(folder)} />
         ))}
       </div>
+      <FolderHistorySection
+        groupId={groupId}
+        person={person}
+        actorName={actorName}
+        disabled={busy}
+        onRestored={refreshStatus}
+      />
     </section>
   );
 }

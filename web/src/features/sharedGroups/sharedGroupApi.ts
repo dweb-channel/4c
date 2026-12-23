@@ -153,6 +153,67 @@ export type FolderConflict = {
 
 export type FolderComparison = FolderConflict & { diff: string | null; truncated: boolean };
 
+export type FolderChangeKind = "edit" | "merge";
+export type FolderFileChange = "added" | "changed" | "deleted" | "kept";
+
+export type FolderHistoryFile = {
+  path: string;
+  change: FolderFileChange;
+  /** 该文件当前是否仍是这次改动后的样子。 */
+  latest?: boolean;
+};
+
+export type FolderHistoryEntry = {
+  id: string;
+  author: string;
+  agent: string;
+  /** 本机收到这次改动的时间（毫秒），不是对方改动的时间。 */
+  received_at: number;
+  kind: FolderChangeKind;
+  files: FolderHistoryFile[];
+  file_count: number;
+  /** 这次改动之后又被改过的文件数；0 可直接整次退回，大于 0 需提醒。 */
+  changed_since?: number;
+};
+
+export type FolderHistoryResult = {
+  changes: FolderHistoryEntry[];
+  next: string | null;
+  /** 整次恢复时作为 now 传回的文件夹版本。 */
+  version?: string | null;
+};
+
+export type FolderChangeOther = {
+  author: string;
+  agent: string;
+  deleted: boolean;
+  diff: string | null;
+  truncated?: boolean;
+};
+
+export type FolderChangeDetail = {
+  path: string;
+  change: FolderFileChange;
+  diff: string | null;
+  truncated: boolean;
+  /** 单文件恢复时作为 now 传回的当前文件版本。 */
+  now: string | null;
+  /** 当前文件是否仍是这次改动后的样子；false 表示之后又有人改过。 */
+  latest: boolean;
+  /** 仅合并记录才有：未直接采用的那一版与合并结果的对比。 */
+  other: FolderChangeOther | null;
+};
+
+export type FolderRestoreResult = { files: number };
+
+/** 后端在恢复前检测到文件夹或文件已变化时返回该错误，前端不应自动重试。 */
+export function isChangedInMeantime(error: { code?: string; message?: string }) {
+  return (
+    /changed in the meantime/i.test(error.message ?? "") ||
+    /changed_in_the_meantime/i.test(error.code ?? "")
+  );
+}
+
 /** The folder that every member holds in full. */
 export type FolderState = {
   /** 旧版文件夹还没升级时为 false。 */
@@ -164,6 +225,12 @@ export type FolderState = {
   conflict_count?: number;
   paused?: string[];
 };
+
+/** 去掉多余的文件头；只有一处改动时，也不需要行号标记。 */
+export function compactDiff(diff: string) {
+  const body = diff.replace(/^--- .*\n\+\+\+ .*\n/, "").trimEnd();
+  return body.lastIndexOf("\n@@ ") < 0 ? body.replace(/^@@ .*\n/, "") : body;
+}
 
 /** 名字嵌进中文句子时，和相邻汉字之间留一个空格。 */
 export function spaced(text: string) {

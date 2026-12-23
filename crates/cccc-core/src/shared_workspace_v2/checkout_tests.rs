@@ -89,7 +89,7 @@ impl Side {
         }
         store.persist().unwrap();
     }
-    fn reopen(&mut self) {
+    pub(super) fn reopen(&mut self) {
         let roster = self.store.take().unwrap().engine().roster().clone();
         self.store = Some(WorkspaceStore::open(&self.dir.path().join("history"), roster).unwrap());
         self.watch = Watch::default();
@@ -449,7 +449,7 @@ fn a_save_that_was_aside_when_the_process_died_returns() {
 }
 
 /// Stops the write after `count` steps, four for each file, like a killed process, then restarts.
-fn stop_after(side: &mut Side, count: usize) {
+pub(super) fn stop_after(side: &mut Side, count: usize) {
     let mut left = count;
     interrupt(side, move |_| {
         assert!(left > 0, "stopped on purpose");

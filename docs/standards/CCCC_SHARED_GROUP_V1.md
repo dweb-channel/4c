@@ -668,10 +668,21 @@ Members exchange the folder over the same authenticated connection as the chat.
   in `.cccc/conflicts/<id>/` of its own folder, which is never shared, and a notice. It
   writes the result to `merged` there. Where a folder or another spelling of the name is
   involved, it can only keep both or leave things as they are. The save names the agent and builds on the version
-  the agent got, so later edits merge with it. The member whose change was set aside
-  asks first, then the other one, then the rest by handle, each after a further ten
-  minutes. When all were asked, they are asked again after 10 minutes with the same copies,
-  and hourly after the first hour. People choose only if no active member has an enabled agent, or after an hour.
+  the agent got, so later edits merge with it.
+- **Who merges.** Work follows what agents do now (see Presence). A free agent gets at
+  most 20 conflicts and no more until it is done with them. It keeps them as long as it
+  works. The next one is asked at once when it stops, waits for a person, or ends its
+  turn without a result. Busy agents get nothing; whoever becomes free first takes it.
+  The member whose change was set aside comes first, then the other one, then the rest
+  by handle, unless a later one has a free agent and the earlier ones do not. Members tell
+  each other `taken`, `ready` (free, but not its turn), `waiting` or `passed` per conflict.
+  A member that said nothing for 30 seconds, and an agent whose runtime does not report its
+  state, get ten minutes. An agent that gave no
+  result is asked again after 10 minutes with the same copies, and hourly after the first
+  hour. People choose only if no active member has an enabled agent, or after an hour.
+- **History.** Every record stays, so members can look at each change and bring back an
+  earlier version of a file or of all files of a change. Going back is a new save.
+  Records carry no time; the time shown is when the record reached this instance.
 - **Exchange.** Any member can serve all records, including those of others. The owner
   does not have to be online.
 - **Local folders.** A folder is saved after five quiet seconds. A large deletion
@@ -682,7 +693,19 @@ Members exchange the folder over the same authenticated connection as the chat.
   version each draft started from, and signs that list. A member continues a draft
   only after all imported versions arrived. The earlier store is not changed.
 - **Leaving.** The folders stay in place and stop syncing. Copies that others already
-  have cannot be recalled.
+  have cannot be recalled. The owner signs the number of the last save that counts for
+  every removed member, before it accepts anything else, and members pass that on. Later saves count nowhere and disappear
+  from the folders, except where another member already saved a version that builds on
+  them. When a member leaves by itself, the owner first gets its remaining saves, for at
+  most two minutes.
+
+### Presence
+
+In every round a member asks each member it reached for its `presence`: the state of its
+own agents (`free`, `working`, `blocked` when waiting for a person, `stopped` or
+`unknown`) and what it does about open conflicts. It is kept in memory only, never enters the
+ledger, and counts as `unknown` after 30 seconds. A member can only speak for its own agents.
+Instances up to version 0.4.85 refuse the request and stay `unknown`.
 
 ### Shared folder of earlier versions
 
@@ -880,6 +903,13 @@ are denied to restricted, anonymous and exhibit sessions.
   Worker lifecycle follows membership without start, pause or binding requests.
 - `shared_group_status { group_id }`: roster, online members, version-vector
   lag, relay route, errors.
+- `shared_group_folder { group_id, action }` with the following actions, among others.
+  `history { before?, kind?, limit? }` returns `changes` (newest first), `next` for the
+  following page and the current `version`; `kind: "merge"` leaves out all others.
+  `change { id, path }` compares one file before and after, and with the version that a
+  merge did not take. `restore { id, path?, to?, now }` brings back the version `before`
+  the change, or that `other` one, for everyone. `now` is the value from `change`, or
+  `version` without a `path`; if it no longer fits, nothing happens.
 - `shared_group_leave` (member) and `shared_group_remove_member` (owner).
 - `shared_group_stop_sharing { group_id }` (owner). The Web sends
   `stop_sharing` and the CLI offers `cccc shared stop-sharing <GROUP_ID>`.

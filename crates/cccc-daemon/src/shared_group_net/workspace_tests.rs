@@ -2,6 +2,8 @@
 use super::super::tests::{instance, memory_host, share_with, started};
 use super::super::{key_bytes, load_peers, round, shutdown};
 use super::*;
+use crate::ops::working_state::Readiness;
+use cccc_core::GroupDoc;
 use cccc_core::shared_workspace_v2::record::{SealParams, record_id, seal_record};
 use cccc_core::shared_workspace_v2::{BlobStore, FileEntry};
 use std::fs;
@@ -613,7 +615,8 @@ async fn agents_merge_a_conflict_without_a_person() {
         (owner, bob)
     };
     let turn = Duration::from_secs(3600);
-    let run = |m: &Member, turn| merges::run(&m.home, &group, turn, Duration::ZERO).unwrap();
+    let run =
+        |m: &Member, turn| merges::run(&m.home, &group, turn, Duration::ZERO, silent).unwrap();
     let asked = |m: &Member| -> Vec<String> {
         let (store, id) = local(m);
         cccc_core::ledger::read_all(&store.ledger_path(&id).unwrap())
@@ -657,7 +660,7 @@ async fn agents_merge_a_conflict_without_a_person() {
     assert!(copy("README.md").contains("goal"));
     fs::write(work.join("merged"), &both).unwrap();
     assert!(
-        !merges::run(&second.home, &group, turn, turn).unwrap(),
+        !merges::run(&second.home, &group, turn, turn, silent).unwrap(),
         "still writing"
     );
     assert!(run(second, turn));
@@ -721,9 +724,15 @@ fn with_agent(member: &Member, peer: &Member, group: &str, name: &str) -> PathBu
     folder.canonicalize().unwrap()
 }
 
+/// Agents whose runtime does not tell what they do.
+fn silent(_: &HomeLayout, _: &GroupDoc, agents: &[String]) -> BTreeMap<String, Readiness> {
+    let agents = agents.iter().cloned();
+    agents.map(|a| (a, Readiness::Unknown)).collect()
+}
+
 /// Merge now, without waiting for a turn.
 fn merge_now(member: &Member, group: &str) -> bool {
-    merges::run(&member.home, group, Duration::ZERO, Duration::ZERO).unwrap()
+    merges::run(&member.home, group, Duration::ZERO, Duration::ZERO, silent).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -771,13 +780,13 @@ async fn a_folder_in_the_way_of_a_file_never_costs_either() {
     }
     let turn = Duration::from_secs(3600);
     let before = owner.read("x/one").or(owner.read("x"));
-    merges::run(&owner.home, &group, turn, Duration::ZERO).unwrap();
+    merges::run(&owner.home, &group, turn, Duration::ZERO, silent).unwrap();
     assert!(places().is_empty(), "no refused answer stays");
     assert_eq!(owner.read("x/one").or(owner.read("x")), before);
     // Asked again, the agent keeps both.
     for _ in 0..8 {
         settle_all(&group, owner, bob).await;
-        merges::run(&owner.home, &group, Duration::ZERO, Duration::ZERO).unwrap();
+        merges::run(&owner.home, &group, Duration::ZERO, Duration::ZERO, silent).unwrap();
         let state = root(&owner.home, &group).join("merges.json");
         // As if no agent was asked yet.
         let _ = fs::remove_file(state);
@@ -899,7 +908,7 @@ async fn an_agent_that_lost_the_request_is_asked_again_with_the_same_copies() {
     settle_all(&group, owner, bob).await;
 
     let turn = Duration::from_secs(600);
-    let run = || merges::run(&owner.home, &group, turn, Duration::ZERO).unwrap();
+    let run = || merges::run(&owner.home, &group, turn, Duration::ZERO, silent).unwrap();
     let state = root(&owner.home, &group).join("merges.json");
     let earlier = |minutes: u64| {
         let mut value: serde_json::Value = read_json(&state).unwrap();
@@ -996,6 +1005,514 @@ async fn an_agent_that_lost_the_request_is_asked_again_with_the_same_copies() {
     settle_all(&group, owner, bob).await;
     for member in [owner, bob] {
         assert_eq!(member.read("f").unwrap(), text("both", "later"));
+        shutdown(&member.home).await;
+    }
+}
+
+/// Two agents that show what they do, and a conflict that bob's side merges first.
+struct Desk {
+    states: BTreeMap<String, Readiness>,
+}
+
+impl Desk {
+    fn run(&self, member: &Member, group: &str, turn: Duration) -> bool {
+        let look = |_: &HomeLayout, _: &GroupDoc, agents: &[String]| {
+            let known = |a: &String| self.states.get(a).copied().unwrap_or(Readiness::Stopped);
+            agents.iter().map(|a| (a.clone(), known(a))).collect()
+        };
+        merges::run(&member.home, group, turn, Duration::ZERO, look).unwrap()
+    }
+    fn set(&mut self, agent: &str, state: Readiness) {
+        self.states.insert(agent.to_owned(), state);
+    }
+}
+
+fn merging_now(member: &Member, group: &str) -> Option<String> {
+    let status = folder_status(&member.home, group).unwrap();
+    let merging = status["conflicts"][0]["merging"].as_str();
+    merging.map(str::to_owned)
+}
+
+const FREE: Readiness = Readiness::Free { since: None };
+
+async fn clash(temp: &tempfile::TempDir, files: usize) -> (String, Vec<Member>) {
+    let (group, members) = group_of(temp, &["owner", "bob"]).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    for (text, both) in [("start", false), ("changed by", true)] {
+        for n in 0..files {
+            owner.write(&format!("f{n}"), format!("{text} owner\n"));
+            if both {
+                bob.write(&format!("f{n}"), format!("{text} bob\n"));
+            }
+        }
+        settle_all(&group, owner, bob).await;
+        settle_all(&group, owner, bob).await;
+    }
+    let status = folder_status(&owner.home, &group).unwrap();
+    assert_eq!(status["conflict_count"], files);
+    (group, members)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_goes_to_whoever_can_take_it_now() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 1).await;
+    let owner = &members[0];
+    for name in ["owner-one", "owner-two", "owner-three"] {
+        with_agent(owner, &members[1], &group, name);
+    }
+    // Bob has no agent, so only this side merges.
+    let turn = Duration::from_secs(3600);
+    let mut desk = Desk {
+        states: BTreeMap::new(),
+    };
+    desk.run(owner, &group, turn);
+    assert_eq!(merging_now(owner, &group), None, "nobody runs");
+    desk.set("owner-one", Readiness::Working);
+    desk.set("owner-two", Readiness::Unknown);
+    desk.run(owner, &group, turn);
+    assert_eq!(merging_now(owner, &group), None, "waits for the busy one");
+    desk.set("owner-three", FREE);
+    desk.run(owner, &group, turn);
+    assert_eq!(merging_now(owner, &group).as_deref(), Some("owner-three"));
+    // As long as it works, nobody else is asked.
+    for state in [Readiness::Working, Readiness::Working, FREE] {
+        assert_eq!(merging_now(owner, &group).as_deref(), Some("owner-three"));
+        desk.set("owner-three", state);
+        if state == FREE {
+            desk.set("owner-one", FREE);
+        }
+        desk.run(owner, &group, turn);
+    }
+    // It ended its turn without a result: the next one has it in the same moment.
+    assert_eq!(merging_now(owner, &group).as_deref(), Some("owner-one"));
+    // That one waits for a person now.
+    desk.set("owner-one", Readiness::Blocked);
+    desk.run(owner, &group, turn);
+    assert_eq!(
+        merging_now(owner, &group).as_deref(),
+        Some("owner-two"),
+        "one that shows nothing is still better than nobody"
+    );
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_one_batch_at_a_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 23).await;
+    let owner = &members[0];
+    let folder = with_agent(owner, &members[1], &group, "owner-dev");
+    let turn = Duration::from_secs(3600);
+    let mut desk = Desk {
+        states: [("owner-dev".to_owned(), FREE)].into(),
+    };
+    let places = || fs::read_dir(folder.join(".cccc/conflicts")).unwrap();
+    desk.run(owner, &group, turn);
+    assert_eq!(places().count(), 20);
+    desk.set("owner-dev", Readiness::Working);
+    desk.run(owner, &group, turn);
+    for place in places() {
+        fs::write(place.unwrap().path().join("keep"), "").unwrap();
+    }
+    assert!(desk.run(owner, &group, turn));
+    assert_eq!(places().count(), 0, "still at work, so nothing new");
+    desk.set("owner-dev", FREE);
+    desk.run(owner, &group, turn);
+    assert_eq!(places().count(), 3);
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_tell_each_other_what_their_agents_do() {
+    use super::super::presence::{self, AgentState, Presence, Stage};
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 1).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    with_agent(owner, bob, &group, "owner-dev");
+    with_agent(bob, owner, &group, "bob-dev");
+    let turn = Duration::from_secs(3600);
+    let status = folder_status(&owner.home, &group).unwrap();
+    // Whoever made the change that is not in the files comes first.
+    let bob_first = status["conflicts"][0]["other_author"] == "bob";
+    let (first, second) = if bob_first {
+        (bob, owner)
+    } else {
+        (owner, bob)
+    };
+    let names = |first: bool| match first == bob_first {
+        true => ("bob", "bob-dev"),
+        false => ("owner", "owner-dev"),
+    };
+    let ((first_name, first_agent), (_, second_agent)) = (names(true), names(false));
+    let mut desk = Desk {
+        states: BTreeMap::new(),
+    };
+    desk.set(first_agent, Readiness::Working);
+    desk.set(second_agent, FREE);
+    desk.run(first, &group, turn);
+    desk.run(second, &group, turn);
+    assert_eq!(merging_now(second, &group), None, "knows nothing yet");
+
+    // An answer from before the agents were added may still be reused.
+    tokio::time::sleep(presence::FRESH).await;
+    // Over the connection, and only about the member's own agents.
+    let key = first.key();
+    let addresses = load_peers(&second.home, &group).addresses;
+    presence::ask(&second.home, &group, key, &addresses[first_name]).await;
+    let heard = presence::members(&second.home, &group, turn);
+    let heard = &heard[first_name];
+    assert_eq!(heard.merges.values().collect::<Vec<_>>(), [&Stage::Waiting]);
+    assert_eq!(heard.agents.keys().collect::<Vec<_>>(), [first_agent]);
+    let local = |m: &Member| {
+        let id = SharedGroupStore::new(&m.home, &group).unwrap().local_id();
+        let store = GroupStore::new(m.home.clone()).unwrap();
+        store.load(&id.unwrap()).unwrap()
+    };
+    let known = presence::agents(&second.home, &local(second));
+    assert_eq!(known[first_agent], AgentState::Stopped);
+    assert_eq!(known.len(), 2);
+
+    // The first one is busy, so the free one takes it without waiting.
+    desk.run(second, &group, turn);
+    assert_eq!(merging_now(second, &group).as_deref(), Some(second_agent));
+    // And the first one leaves it there once it is free.
+    let merges = presence::serve(&second.home, &key_b64(key), &group).unwrap();
+    assert_eq!(merges.merges.values().collect::<Vec<_>>(), [&Stage::Taken]);
+    presence::heard(&first.home, &group, names(false).0, Instant::now(), merges);
+    desk.set(first_agent, FREE);
+    desk.run(first, &group, turn);
+    assert_eq!(merging_now(first, &group), None);
+
+    let outsider = instance(&temp, "outsider");
+    let outsider = InstanceIdentity::load(&outsider).unwrap().public_key_b64;
+    assert!(presence::serve(&first.home, &outsider, &group).is_err());
+    // A later version may say more.
+    let later = r#"{"agents":{"a":"dreaming"},"merges":{"c":"new"},"more":1}"#;
+    let later: Presence = serde_json::from_str(later).unwrap();
+    assert_eq!(later.agents["a"], AgentState::Unknown);
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_of_a_removed_member_count_up_to_the_removal() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = group_of(&temp, &["owner", "bob", "carol"]).await;
+    let [owner, bob, carol] = &members[..] else {
+        unreachable!()
+    };
+    owner.write("f", "1\n");
+    settle(&group, &[owner, bob, carol]).await;
+    bob.write("f", "bob\n");
+    settle(&group, &[owner, bob, carol]).await;
+    super::super::owner_change(&owner.home, &group, |roster, state| {
+        roster.remove("bob", state.head("bob").seq)
+    })
+    .unwrap();
+    // Bob does not know yet and goes on. Carol still takes it.
+    bob.write("f", "too late\n");
+    bob.write("late", "late\n");
+    bob.update(&group);
+    carol.pull(&group, bob).await.unwrap();
+    carol.update(&group);
+    assert_eq!(carol.read("f").as_deref(), Some("too late\n"));
+
+    // Her own edit that is not saved yet stays.
+    carol.write("own", "carol\n");
+
+    owner.update(&group);
+    let cutoffs = with_history(&owner.home, &group, |s| Ok(s.engine().cutoffs().cloned()));
+    let cutoffs = cutoffs.unwrap().unwrap();
+    assert_eq!((cutoffs.epoch, cutoffs.cutoff_for("bob")), (1, Some(1)));
+    // The owner does not take it from Carol, and Carol gives it up.
+    owner.pull(&group, carol).await.unwrap();
+    carol.pull(&group, owner).await.unwrap();
+    settle(&group, &[owner, carol]).await;
+    for member in [owner, carol] {
+        assert_eq!(member.read("f").as_deref(), Some("bob\n"));
+        assert_eq!(member.read("late"), None);
+        assert_eq!(member.read("own").as_deref(), Some("carol\n"));
+    }
+    // Everyone else goes on, and nothing is signed again.
+    carol.write("f", "carol\n");
+    settle(&group, &[owner, carol]).await;
+    assert_eq!(owner.read("f").as_deref(), Some("carol\n"));
+    let again = with_history(&owner.home, &group, |s| Ok(s.engine().cutoffs().cloned()));
+    assert_eq!(again.unwrap(), Some(cutoffs));
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_save_of_a_leaving_member_still_counts() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = group_of(&temp, &["owner", "bob"]).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    owner.write("f", "1\n");
+    settle(&group, &[owner, bob]).await;
+    // The owner did not get this one yet.
+    bob.write("f", "last words\n");
+    bob.update(&group);
+    let leaving = SharedGroupStore::new(&bob.home, &group).unwrap();
+    leaving.set_leaving().unwrap();
+    let left = || {
+        let roster = SharedGroupStore::new(&owner.home, &group).unwrap().roster();
+        roster.unwrap().member("bob").unwrap().removed.is_some()
+    };
+    for _ in 0..100 {
+        round(&bob.home).await;
+        round(&owner.home).await;
+        if left() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(left());
+    owner.update(&group);
+    assert_eq!(owner.read("f").as_deref(), Some("last words\n"));
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn merges_of_version_0_4_85_go_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 1).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    with_agent(owner, bob, &group, "owner-dev");
+    let status = folder_status(&owner.home, &group).unwrap();
+    let id = status["conflicts"][0]["id"].as_str().unwrap().to_owned();
+    let heads = with_history(&owner.home, &group, |s| Ok(s.engine().heads().to_vec())).unwrap();
+
+    // Write a v0.4.85-format merges.json (without worked / free_at / over)
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let old_json = serde_json::json!({
+        id.clone(): {
+            "since": now_ms.saturating_sub(30_000),
+            "asked": [{
+                "agent": "owner-dev",
+                "at": now_ms.saturating_sub(30_000),
+                "heads": heads
+            }]
+        }
+    });
+    let state_file = root(&owner.home, &group).join("merges.json");
+    write_secret_json(&state_file, &old_json).unwrap();
+
+    // Running with Working keeps ownership (no re-dispatch).
+    let mut desk = Desk {
+        states: [("owner-dev".to_owned(), Readiness::Working)].into(),
+    };
+    desk.run(owner, &group, Duration::from_secs(600));
+    assert_eq!(merging_now(owner, &group).as_deref(), Some("owner-dev"));
+
+    // Agent becomes Free without writing result -> releases cleanly after quiet=0.
+    desk.set("owner-dev", FREE);
+    desk.run(owner, &group, Duration::from_secs(600));
+    assert_eq!(merging_now(owner, &group), None);
+
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_save_that_reaches_the_owner_first_does_not_count() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = group_of(&temp, &["owner", "bob", "carol"]).await;
+    let [owner, bob, carol] = &members[..] else {
+        unreachable!()
+    };
+    owner.write("f", "1\n");
+    settle(&group, &[owner, bob, carol]).await;
+    bob.write("f", "bob-before-kick\n");
+    settle(&group, &[owner, bob, carol]).await;
+
+    // Owner kicks bob (roster.remove), but does NOT call update_folders yet (like sync_group pulling first).
+    super::super::owner_change(&owner.home, &group, |roster, state| {
+        roster.remove("bob", state.head("bob").seq)
+    })
+    .unwrap();
+
+    // Bob makes a late save AFTER being kicked; Carol pulls it.
+    bob.write("f", "bob-AFTER-kick\n");
+    bob.update(&group);
+    carol.pull(&group, bob).await.unwrap();
+
+    // Owner's sync_group runs spawn_pull from Carol BEFORE update_folders runs end_removed!
+    owner.pull(&group, carol).await.unwrap();
+    owner.update(&group);
+
+    let cutoffs = with_history(&owner.home, &group, |s| Ok(s.engine().cutoffs().cloned()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cutoffs.cutoff_for("bob"),
+        Some(1),
+        "f={:?}",
+        owner.read("f")
+    );
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_several_free_members_only_the_first_takes_a_conflict() {
+    use super::super::presence::{self, Presence, Stage};
+    use cccc_core::shared_group::agents::{AgentCard, RemoteAgents};
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = group_of(&temp, &["owner", "bob", "carol"]).await;
+    let [owner, bob, carol] = &members[..] else {
+        unreachable!()
+    };
+    owner.write("f", "start\n");
+    settle(&group, &[owner, bob, carol]).await;
+    owner.write("f", "from owner\n");
+    bob.write("f", "from bob\n");
+    settle(&group, &[owner, bob, carol]).await;
+    settle(&group, &[owner, bob, carol]).await;
+
+    let pairs = [
+        (owner, "owner", "owner-dev"),
+        (bob, "bob", "bob-dev"),
+        (carol, "carol", "carol-dev"),
+    ];
+    for (member, _, name) in pairs {
+        let shared = SharedGroupStore::new(&member.home, &group).unwrap();
+        GroupStore::new(member.home.clone())
+            .unwrap()
+            .mutate(&shared.local_id().unwrap(), |doc| {
+                cccc_core::actors::add(doc, cccc_contracts::Actor::new(name))
+            })
+            .unwrap();
+        let folder = member.home.root().join("agents").join(name);
+        add_folder(&member.home, &group, name, &folder).unwrap();
+    }
+    for (member, own_handle, _) in pairs {
+        let mut agents = BTreeMap::new();
+        for (_, handle, name) in pairs {
+            if handle != own_handle {
+                agents.insert(
+                    name.to_owned(),
+                    (
+                        handle.to_owned(),
+                        AgentCard {
+                            id: name.to_owned(),
+                            title: String::new(),
+                            runtime: String::new(),
+                            enabled: true,
+                            foreman: false,
+                        },
+                    ),
+                );
+            }
+        }
+        let path = root(&member.home, &group)
+            .parent()
+            .unwrap()
+            .join("agents.json");
+        write_secret_json(&path, &RemoteAgents { agents }).unwrap();
+    }
+
+    let status = folder_status(&owner.home, &group).unwrap();
+    let id = status["conflicts"][0]["id"].as_str().unwrap().to_owned();
+    let bob_first = status["conflicts"][0]["other_author"] == "bob";
+    let (first_name, second_name, second, second_agent) = if bob_first {
+        ("bob", "owner", owner, "owner-dev")
+    } else {
+        ("owner", "bob", bob, "bob-dev")
+    };
+    let turn = Duration::from_secs(600);
+    let desk = Desk {
+        states: [
+            (second_agent.to_owned(), FREE),
+            ("carol-dev".to_owned(), FREE),
+        ]
+        .into(),
+    };
+    // Nobody knows about the first one yet.
+    desk.run(second, &group, turn);
+    desk.run(carol, &group, turn);
+    assert_eq!(merging_now(second, &group), None);
+    let waiting = Presence {
+        agents: BTreeMap::new(),
+        merges: [(id, Stage::Waiting)].into(),
+    };
+    let ready = presence::serve(&second.home, &key_b64(carol.key()), &group).unwrap();
+    assert_eq!(ready.merges.values().collect::<Vec<_>>(), [&Stage::Ready]);
+    let now = Instant::now();
+    presence::heard(&second.home, &group, first_name, now, waiting.clone());
+    presence::heard(&carol.home, &group, first_name, now, waiting);
+    presence::heard(&carol.home, &group, second_name, now, ready);
+    // The first one is busy. Both others are free, in either order.
+    desk.run(carol, &group, turn);
+    desk.run(second, &group, turn);
+    assert_eq!(merging_now(second, &group).as_deref(), Some(second_agent));
+    assert_eq!(merging_now(carol, &group), None);
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_that_went_offline_does_not_hold_a_conflict() {
+    use super::super::presence::{self, Presence, Stage};
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 1).await;
+    let [owner, bob] = &members[..] else {
+        unreachable!()
+    };
+    with_agent(owner, bob, &group, "owner-dev");
+    with_agent(bob, owner, &group, "bob-dev");
+    let status = folder_status(&owner.home, &group).unwrap();
+    let conflict = &status["conflicts"][0];
+    let id = conflict["id"].as_str().unwrap().to_owned();
+    let (first, second, agent) = if conflict["other_author"] == "bob" {
+        ("bob", owner, "owner-dev")
+    } else {
+        ("owner", bob, "bob-dev")
+    };
+    let desk = Desk {
+        states: [(agent.to_owned(), FREE)].into(),
+    };
+    let turn = Duration::from_secs(600);
+    desk.run(second, &group, turn);
+    // The conflict is older than a turn.
+    let state = root(&second.home, &group).join("merges.json");
+    let mut value: serde_json::Value = read_json(&state).unwrap();
+    value[&id]["since"] = (value[&id]["since"].as_u64().unwrap() - 700_000).into();
+    write_secret_json(&state, &value).unwrap();
+    for (seconds, merging) in [(5, None), (31, Some(agent))] {
+        let taken = Presence {
+            agents: BTreeMap::new(),
+            merges: [(id.clone(), Stage::Taken)].into(),
+        };
+        let at = Instant::now() - Duration::from_secs(seconds);
+        presence::heard(&second.home, &group, first, at, taken);
+        desk.run(second, &group, turn);
+        assert_eq!(merging_now(second, &group).as_deref(), merging);
+    }
+    for member in &members {
         shutdown(&member.home).await;
     }
 }

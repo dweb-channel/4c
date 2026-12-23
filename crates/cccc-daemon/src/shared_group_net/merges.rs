@@ -1,7 +1,10 @@
 //! Agents merge what two members changed in the same place. One agent at a time gets both
-//! versions in its own folder and writes the result there. If it does not, the next one is
-//! asked, also on another member's computer.
+//! versions in its own folder and writes the result there. Work goes to agents that are free
+//! and moves on as soon as one cannot do it, also to another member's computer. Time only
+//! counts where nobody can tell what an agent or a member is doing.
+use super::super::presence::{self, Stage, Stages};
 use super::*;
+use crate::ops::working_state::{Readiness, readiness};
 use cccc_contracts::{ActorRole, Event};
 use cccc_core::shared_workspace_v2::resolve::Merged;
 use cccc_core::shared_workspace_v2::{FileEntry, WorkspaceError};
@@ -9,13 +12,20 @@ use cccc_core::{GroupDoc, actors};
 use std::fs;
 use std::time::SystemTime;
 
-/// How long an agent has before another one is asked too.
+/// How long to wait for an agent or a member that does not show what it is doing.
 pub(super) const TURN: Duration = Duration::from_secs(10 * 60);
 /// After this many turns people can choose too, and agents are asked again less often.
 const PAUSE: u64 = 6;
 /// Never part of the shared files.
 const PLACE: &str = ".cccc/conflicts";
-const NAMED: usize = 20;
+/// Conflicts that an agent gets at once. It gets more when it is done with these.
+const BATCH: usize = 20;
+/// A free agent that did not start by then never got the request.
+const DELIVERY: Duration = Duration::from_secs(2 * 60);
+/// How long an agent must be free before its turn is over. It may only pause between two files.
+const PAUSED: u32 = 3;
+/// Before an agent that had stopped is asked about the same again.
+const RESTART: Duration = Duration::from_secs(60);
 /// What an agent can put next to its copies.
 const ANSWERS: [&str; 4] = ["merged", "delete", "both", "keep"];
 
@@ -26,9 +36,10 @@ struct Merge {
 }
 
 impl Merge {
-    /// The latest request to an agent that is still at work here.
-    fn last(&self, agents: &[String]) -> Option<&Asked> {
-        self.asked.iter().rev().find(|a| agents.contains(&a.agent))
+    /// The agent that has it now.
+    fn held(&self, agents: &[String]) -> Option<&Asked> {
+        let mut asked = self.asked.iter().rev();
+        asked.find(|a| a.over.is_none() && agents.contains(&a.agent))
     }
 }
 
@@ -38,6 +49,52 @@ struct Asked {
     at: u64,
     /// The version that the agent got, so later edits merge with its result.
     heads: Vec<String>,
+    /// It was seen at work since then.
+    #[serde(default)]
+    worked: bool,
+    /// Since when it is free again.
+    #[serde(default)]
+    free_at: Option<u64>,
+    #[serde(default)]
+    over: Option<Over>,
+}
+
+/// Why an agent no longer has a conflict that it did not settle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Over {
+    /// It stopped, or waits for a person.
+    Gone,
+    /// It finished its turn without a result, or never started.
+    Unanswered,
+}
+
+impl Asked {
+    /// Note what the agent does now, and whether that ends its turn.
+    fn follow(&mut self, look: Option<Readiness>, turn: u64, quiet: u64, time: u64) {
+        let waited = time.saturating_sub(self.at);
+        match look {
+            None | Some(Readiness::Stopped | Readiness::Blocked) => self.over = Some(Over::Gone),
+            Some(Readiness::Working) => {
+                self.worked = true;
+                self.free_at = None;
+            }
+            Some(Readiness::Free { since }) => {
+                self.worked |= since.is_some_and(|since| since > self.at);
+                let free_at = *self.free_at.get_or_insert(time);
+                if self.worked && time.saturating_sub(free_at) >= quiet
+                    || !self.worked && waited >= millis(DELIVERY)
+                {
+                    self.over = Some(Over::Unanswered);
+                }
+            }
+            Some(Readiness::Unknown) => {
+                if waited >= turn {
+                    self.over = Some(Over::Unanswered);
+                }
+            }
+        }
+    }
 }
 
 type Merges = BTreeMap<String, Merge>;
@@ -72,7 +129,7 @@ pub(super) fn merging(home: &HomeLayout, group_id: &str) -> io::Result<BTreeMap<
     )?;
     let merges = load(home, group_id)?.into_iter();
     Ok(merges
-        .filter_map(|(id, merge)| Some((id, merge.last(&agents)?.agent.clone())))
+        .filter_map(|(id, merge)| Some((id, merge.held(&agents)?.agent.clone())))
         .collect())
 }
 
@@ -134,6 +191,19 @@ struct Task {
     place: PathBuf,
 }
 
+/// What each agent does right now.
+pub(super) fn look(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    agents: &[String],
+) -> BTreeMap<String, Readiness> {
+    agents
+        .iter()
+        .filter_map(|id| Some((id.clone(), actors::find(group, id)?)))
+        .map(|(id, actor)| (id, readiness(home, group, actor)))
+        .collect()
+}
+
 /// Take finished results, and ask agents about what is still open. Returns whether
 /// something was merged.
 pub(super) fn run(
@@ -141,6 +211,7 @@ pub(super) fn run(
     group_id: &str,
     turn: Duration,
     quiet: Duration,
+    look: impl FnOnce(&HomeLayout, &GroupDoc, &[String]) -> BTreeMap<String, Readiness>,
 ) -> io::Result<bool> {
     let members = SharedGroupStore::new(home, group_id)?;
     if members.is_leaving() {
@@ -148,6 +219,13 @@ pub(super) fn run(
     }
     let identity = InstanceIdentity::load(home)?;
     let mut merges = load(home, group_id)?;
+    let open = with_store(home, group_id, |store, _| {
+        Ok(!resolve::open_conflicts(store).map_err(other)?.is_empty())
+    })?;
+    if !open && merges.is_empty() {
+        presence::set_merges(home, group_id, Stages::new());
+        return Ok(false);
+    }
     let folders: BTreeMap<String, PathBuf> =
         read_json::<Vec<Checkout>>(&checkouts_path(home, group_id))?
             .into_iter()
@@ -156,8 +234,10 @@ pub(super) fn run(
     let local = GroupStore::new(home.clone())?.load(&members.local_id()?)?;
     let agents = own_agents(home, group_id, &local)?;
     let mut hosts = agent_hosts(&members)?;
+    let looks = look(home, &local, &agents);
+    let told = presence::members(home, group_id, turn.min(presence::VALID));
     let before = serde_json::to_string(&merges)?;
-    let (merged, tasks) = with_store(home, group_id, |store, _| {
+    let (merged, tasks, stages) = with_store(home, group_id, |store, _| {
         let own = own_handle(store, &identity)?;
         hosts.remove(&own);
         if !agents.is_empty() {
@@ -223,6 +303,21 @@ pub(super) fn run(
         merges.retain(|id, _| open.iter().any(|c| c.record.id == *id));
         let heads = store.engine().heads().to_vec();
         let mut tasks: BTreeMap<String, Vec<Task>> = BTreeMap::new();
+        let mut stages = Stages::new();
+        let turn = millis(turn);
+        for asked in merges.values_mut().flat_map(|m| &mut m.asked) {
+            if asked.over.is_none() {
+                let look = looks.get(&asked.agent).copied();
+                asked.follow(look, turn, millis(quiet * PAUSED), now());
+            }
+        }
+        // Whoever still has some gets no more until they are done.
+        let loaded: BTreeSet<String> = merges
+            .values()
+            .flat_map(|m| &m.asked)
+            .filter(|a| a.over.is_none())
+            .map(|a| a.agent.clone())
+            .collect();
         for conflict in &open {
             let record = &conflict.record;
             let time = now();
@@ -240,12 +335,24 @@ pub(super) fn run(
             let Some(position) = order.iter().position(|h| **h == own) else {
                 continue;
             };
-            let turn = millis(turn);
-            let position = u64::try_from(position).unwrap_or(u64::MAX);
-            if time.saturating_sub(merge.since) < turn.saturating_mul(position) {
-                continue;
-            }
+            // Members before this one that say nothing get their time. `able` tells whether
+            // an agent here is known to be free.
+            let since = merge.since;
+            let first = |able: bool| {
+                let stage = |h: &String| told.get(h).and_then(|p| p.merges.get(&record.id));
+                let ahead = order[..position].iter().filter(|h| match stage(h) {
+                    None | Some(Stage::Ready) => true,
+                    Some(Stage::Waiting) => !able,
+                    Some(_) => false,
+                });
+                let ahead = u64::try_from(ahead.count()).unwrap_or(u64::MAX);
+                !order.iter().any(|h| stage(h) == Some(&Stage::Taken))
+                    && time.saturating_sub(since) >= turn.saturating_mul(ahead)
+            };
             if conflict.is_same() {
+                if !first(true) {
+                    continue;
+                }
                 let seen = conflict.seen();
                 let id = &record.id;
                 let keep = Keep::Current;
@@ -270,6 +377,16 @@ pub(super) fn run(
                 })
             });
             if answering {
+                stages.insert(record.id.clone(), Stage::Taken);
+                continue;
+            }
+            if let Some(asked) = merge.held(&agents) {
+                // Nobody knows whether an agent that shows nothing is at work.
+                let stage = match looks.get(&asked.agent) {
+                    Some(Readiness::Unknown) => Stage::Waiting,
+                    _ => Stage::Taken,
+                };
+                stages.insert(record.id.clone(), stage);
                 continue;
             }
             // Nobody can work on it while a part is still arriving.
@@ -280,8 +397,32 @@ pub(super) fn run(
             if !versions(conflict).iter().all(arrived) {
                 continue;
             }
-            let Some(agent) = next(merge, &agents, record, &own, turn, time) else {
-                continue;
+            let state = |agent: &String| {
+                let given = tasks.get(agent).map_or(0, Vec::len);
+                match looks.get(agent) {
+                    Some(Readiness::Free { .. } | Readiness::Unknown)
+                        if loaded.contains(agent) || given >= BATCH =>
+                    {
+                        Readiness::Working
+                    }
+                    Some(look) => *look,
+                    None => Readiness::Stopped,
+                }
+            };
+            let (agent, stage) = match next(merge, &agents, record, &own, turn, time, state) {
+                Ok((agent, able)) if first(able) => {
+                    let stage = if able { Stage::Taken } else { Stage::Waiting };
+                    (agent, stage)
+                }
+                Ok((_, able)) => {
+                    let stage = if able { Stage::Ready } else { Stage::Waiting };
+                    stages.insert(record.id.clone(), stage);
+                    continue;
+                }
+                Err(stage) => {
+                    stages.insert(record.id.clone(), stage);
+                    continue;
+                }
             };
             let place = place(&folders[&agent], &record.id);
             // Asked again, it goes on with the copies it has: a result may be based on them.
@@ -295,18 +436,27 @@ pub(super) fn run(
                 agent: agent.clone(),
                 at: time,
                 heads,
+                worked: false,
+                free_at: None,
+                over: None,
             });
             if let Err(error) = ready {
                 tracing::warn!(group_id, agent, %error, "could not hand out a conflict");
+                if let Some(asked) = merge.asked.last_mut() {
+                    asked.over = Some(Over::Unanswered);
+                }
+                stages.insert(record.id.clone(), Stage::Passed);
                 continue;
             }
+            stages.insert(record.id.clone(), stage);
             tasks.entry(agent).or_default().push(Task {
                 path: record.chosen.path.clone(),
                 place,
             });
         }
-        Ok((merged, tasks))
+        Ok((merged, tasks, stages))
     })?;
+    presence::set_merges(home, group_id, stages);
     // Noted first, so a restart does not ask the same agent again.
     if serde_json::to_string(&merges)? != before {
         write_secret_json(&state_path(home, group_id), &merges)?;
@@ -317,7 +467,7 @@ pub(super) fn run(
     Ok(merged)
 }
 
-/// The agent to ask now, if any.
+/// The agent to ask now, and whether it is known to be free. Otherwise what to tell others.
 fn next(
     merge: &Merge,
     agents: &[String],
@@ -325,36 +475,48 @@ fn next(
     own: &str,
     turn: u64,
     time: u64,
-) -> Option<String> {
-    if let Some(last) = merge.last(agents) {
-        let waited = time.saturating_sub(last.at);
-        if waited < turn {
-            return None;
-        }
-        if agents
-            .iter()
-            .all(|a| merge.asked.iter().any(|x| x.agent == *a))
-        {
-            // The agent may have been replaced or restarted since, and know nothing of it.
-            let round = turn.saturating_mul(PAUSE);
-            let early = time.saturating_sub(merge.since) < round;
-            if waited < if early { turn } else { round } {
-                return None;
-            }
-            let again = merge.asked.iter().find(|x| agents.contains(&x.agent));
-            return again.map(|x| x.agent.clone());
+    state: impl Fn(&String) -> Readiness,
+) -> Result<(String, bool), Stage> {
+    let asked = |agent: &String| merge.asked.iter().find(|x| x.agent == *agent);
+    // Nothing it did shows that a second time would go better, so that has to wait.
+    let round = turn.saturating_mul(PAUSE);
+    let early = time.saturating_sub(merge.since) < round;
+    let due = |agent: &String| {
+        asked(agent).is_none_or(|a| {
+            let pause = match a.over {
+                Some(Over::Gone) => millis(RESTART).min(turn),
+                _ if early => turn,
+                _ => round,
+            };
+            time.saturating_sub(a.at) >= pause
+        })
+    };
+    let involved = [&record.other.origin, &record.chosen.origin];
+    let involved = involved.into_iter().filter(|o| o.author == own);
+    let mut order: Vec<&String> = Vec::new();
+    for agent in involved.map(|o| &o.agent).chain(agents) {
+        if agents.contains(agent) && !order.contains(&agent) && due(agent) {
+            order.push(agent);
         }
     }
-    let involved = [&record.other.origin, &record.chosen.origin];
-    let involved = involved
-        .into_iter()
-        .filter(|o| o.author == own)
-        .map(|o| &o.agent)
-        .filter(|a| agents.contains(a));
-    involved
-        .chain(agents)
-        .find(|a| merge.asked.iter().all(|x| x.agent != **a))
-        .cloned()
+    // Everyone once before anyone twice.
+    order.sort_by_key(|agent| asked(agent).map_or(0, |a| a.at));
+    let mut order: Vec<_> = order.into_iter().map(|a| (a, state(a))).collect();
+    order.retain(|(_, s)| !matches!(s, Readiness::Stopped | Readiness::Blocked));
+    let free = |(_, state): &&(&String, Readiness)| matches!(state, Readiness::Free { .. });
+    if let Some((agent, _)) = order.iter().find(free) {
+        return Ok(((*agent).clone(), true));
+    }
+    // An agent at work becomes free some time. One that shows nothing may not even run.
+    let busy = order.iter().any(|(_, s)| *s == Readiness::Working);
+    let unknown = order.iter().find(|(_, s)| *s == Readiness::Unknown);
+    match unknown {
+        Some((agent, _)) if !busy || time.saturating_sub(merge.since) >= turn => {
+            Ok(((*agent).clone(), false))
+        }
+        _ if order.is_empty() => Err(Stage::Passed),
+        _ => Err(Stage::Waiting),
+    }
 }
 
 fn place(folder: &Path, id: &str) -> PathBuf {
@@ -514,19 +676,11 @@ fn quoted(name: &str) -> String {
 /// Tell the agent, in the same way as any other notice of this Group.
 fn ask(home: &HomeLayout, group: &GroupDoc, agent: &str, tasks: &[Task]) -> io::Result<()> {
     let mut list = String::new();
-    for task in tasks.iter().take(NAMED) {
+    for task in tasks {
         list.push_str(&format!(
             "\n- {}: {}",
             quoted(&task.path),
             task.place.display()
-        ));
-    }
-    if tasks.len() > NAMED {
-        let place = tasks[0].place.parent().unwrap_or(&tasks[0].place);
-        list.push_str(&format!(
-            "\n- {} more in {}",
-            tasks.len() - NAMED,
-            place.display()
         ));
     }
     let message = format!(

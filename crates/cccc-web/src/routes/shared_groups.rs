@@ -69,6 +69,9 @@ async fn action(
         "folder_restore_deletions" => Some("restore_deletions"),
         "folder_compare" => Some("compare"),
         "folder_resolve" => Some("resolve"),
+        "folder_history" => Some("history"),
+        "folder_change" => Some("change"),
+        "folder_restore" => Some("restore"),
         _ => None,
     };
     if let Some(folder) = folder {

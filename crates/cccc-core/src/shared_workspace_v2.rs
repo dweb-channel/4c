@@ -18,6 +18,7 @@ pub mod checkout;
 mod dag;
 pub mod engine;
 pub mod guard;
+pub mod history;
 mod journal;
 pub mod merge;
 mod merge_structural;
@@ -31,6 +32,8 @@ pub mod types;
 mod bench_tests;
 #[cfg(test)]
 mod checkout_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod random_tests;
 #[cfg(test)]

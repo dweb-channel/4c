@@ -131,6 +131,49 @@ pub(crate) fn ready_for_mail_notice(home: &HomeLayout, group_id: &str, actor_id:
         .is_ok_and(|status| pty_idle_for_status(home, group_id, actor_id, &status))
 }
 
+/// Whether an agent can take on work now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Readiness {
+    /// `since` in milliseconds, where its runtime tells.
+    Free {
+        since: Option<u64>,
+    },
+    Working,
+    /// It waits for a person.
+    Blocked,
+    Stopped,
+    /// Its runtime does not tell.
+    Unknown,
+}
+
+pub(crate) fn readiness(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> Readiness {
+    let status = super::actor_runtime_status::resolve(home, group, actor);
+    if !status.available {
+        return Readiness::Unknown;
+    }
+    if !status.running {
+        return Readiness::Stopped;
+    }
+    let fields = runtime_actor_fields(home, actor, group, true);
+    let since = || {
+        let time = fields["effective_working_updated_at"].as_str()?;
+        let time = chrono::DateTime::parse_from_rfc3339(time).ok()?;
+        u64::try_from(time.timestamp_millis()).ok()
+    };
+    let program = fields.get("terminal_program_status");
+    match fields["effective_working_state"].as_str() {
+        Some("idle") => Readiness::Free { since: since() },
+        Some("working") => Readiness::Working,
+        Some("stopped") => Readiness::Stopped,
+        _ => match program.and_then(|p| p["state"].as_str()) {
+            Some("idle" | "done") => Readiness::Free { since: None },
+            Some("working") => Readiness::Working,
+            Some("blocked") => Readiness::Blocked,
+            _ => Readiness::Unknown,
+        },
+    }
+}
+
 fn live_antigravity_hook_state(
     home: &HomeLayout,
     group_id: &str,

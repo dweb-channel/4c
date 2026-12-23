@@ -9,6 +9,7 @@ use cccc_core::shared_group::{Roster, SharedGroupStore, join_key::validate_group
 use cccc_core::shared_workspace_v2::checkout::{
     self, Checkout, Deletions, Options, Report, Step, Watch,
 };
+use cccc_core::shared_workspace_v2::history::{self, To};
 use cccc_core::shared_workspace_v2::resolve::{self, Keep, OpenConflict};
 use cccc_core::shared_workspace_v2::store::WorkspaceStore;
 use cccc_core::shared_workspace_v2::{
@@ -287,6 +288,12 @@ fn open<'a>(home: &HomeLayout, group_id: &str, slot: &'a mut Slot) -> io::Result
     {
         store.engine_mut().apply_roster(roster).map_err(other)?;
     }
+    if let Some(store) = &mut slot.store
+        && let Err(error) = end_removed(home, store)
+    {
+        slot.store = None;
+        return Err(error);
+    }
     Ok(slot)
 }
 
@@ -466,6 +473,42 @@ fn active_agents(home: &HomeLayout, group_id: &str) -> io::Result<BTreeSet<Strin
         .collect())
 }
 
+/// The owner fixes the last save of every removed member that counts, like the last message
+/// in the chat. Members pass this on, so later saves count nowhere. Whoever opens the history
+/// does this first, so nothing that arrives after the removal can still count.
+fn end_removed(home: &HomeLayout, store: &mut WorkspaceStore) -> io::Result<()> {
+    let engine = store.engine();
+    let roster = engine.roster();
+    let ended = |handle: &str| {
+        engine
+            .cutoffs()
+            .and_then(|c| c.cutoff_for(handle))
+            .is_some()
+    };
+    let mut removed = roster.members.iter().filter(|m| m.removed.is_some());
+    if removed.all(|m| ended(&m.handle)) {
+        return Ok(());
+    }
+    let identity = InstanceIdentity::load(home)?;
+    if roster.owner_key != identity.public_key_b64 {
+        return Ok(());
+    }
+    let (epoch, mut last) = engine
+        .cutoffs()
+        .map(|c| (c.epoch, c.final_seqs.clone()))
+        .unwrap_or_default();
+    let seqs = engine.author_seqs();
+    for member in roster.members.iter().filter(|m| m.removed.is_some()) {
+        let seq = seqs.get(&member.handle).copied().unwrap_or(0);
+        last.entry(member.handle.clone()).or_insert(seq);
+    }
+    let mut next = WorkspaceCutoffs::create(roster, epoch + 1, last);
+    next.sign(&identity).map_err(other)?;
+    let engine = store.engine_mut();
+    engine.apply_workspace_cutoffs(next).map_err(other)?;
+    store.persist()
+}
+
 /// Save finished local edits and write other members' changes into every local folder.
 pub(super) fn update_folders(
     home: &HomeLayout,
@@ -642,15 +685,125 @@ pub fn compare_conflict(
         resolve::compare(store, id).map_err(other)
     })?;
     let mut value = conflict_json(&conflict);
-    value["truncated"] = serde_json::json!(diff.as_ref().is_some_and(|d| d.len() > SHOWN_DIFF));
-    value["diff"] = serde_json::json!(diff.map(|mut diff| {
-        diff.truncate(diff.floor_char_boundary(SHOWN_DIFF));
-        diff
-    }));
+    let (diff, truncated) = shown(diff);
+    value["truncated"] = serde_json::json!(truncated);
+    value["diff"] = serde_json::json!(diff);
     Ok(value)
 }
 
+/// A comparison as far as it is shown, and whether something was left out.
+fn shown(diff: Option<String>) -> (Option<String>, bool) {
+    let long = diff.as_ref().is_some_and(|d| d.len() > SHOWN_DIFF);
+    let diff = diff.map(|mut diff| {
+        diff.truncate(diff.floor_char_boundary(SHOWN_DIFF));
+        diff
+    });
+    (diff, long)
+}
+
+fn kind(kind: history::Kind) -> &'static str {
+    match kind {
+        history::Kind::Added => "added",
+        history::Kind::Changed => "changed",
+        history::Kind::Deleted => "deleted",
+        history::Kind::Kept => "kept",
+    }
+}
+
+/// Changes in the shared folder, newest first.
+pub fn folder_history(
+    home: &HomeLayout,
+    group_id: &str,
+    before: Option<&str>,
+    merges: bool,
+    limit: usize,
+) -> io::Result<serde_json::Value> {
+    let page = with_store(home, group_id, |store, _| {
+        history::history(store, before, merges, limit.clamp(1, SHOWN_CHANGES)).map_err(other)
+    })?;
+    let changes: Vec<_> = page
+        .changes
+        .into_iter()
+        .map(|change| {
+            let files: Vec<_> = change
+                .files
+                .iter()
+                .take(SHOWN_FILES)
+                .map(|f| serde_json::json!({"path": f.path, "change": kind(f.kind), "latest": f.latest}))
+                .collect();
+            serde_json::json!({
+                "id": change.id,
+                "author": change.author,
+                "agent": change.agent,
+                "received_at": change.received_at,
+                "kind": if change.merged { "merge" } else { "edit" },
+                "files": files,
+                "file_count": change.files.len(),
+                "changed_since": change.files.iter().filter(|f| !f.latest).count(),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "changes": changes, "next": page.next, "version": page.version,
+    }))
+}
+
+/// One file of one change.
+pub fn folder_change(
+    home: &HomeLayout,
+    group_id: &str,
+    id: &str,
+    path: &str,
+) -> io::Result<serde_json::Value> {
+    let detail = with_store(home, group_id, |store, _| {
+        history::change(store, id, path).map_err(other)
+    })?;
+    let (diff, truncated) = shown(detail.diff);
+    let other = detail.other.map(|other| {
+        let (diff, truncated) = shown(other.diff);
+        serde_json::json!({
+            "author": other.author,
+            "agent": other.agent,
+            "deleted": other.deleted,
+            "diff": diff,
+            "truncated": truncated,
+        })
+    });
+    Ok(serde_json::json!({
+        "path": detail.file.path,
+        "change": kind(detail.file.kind),
+        "latest": detail.file.latest,
+        "diff": diff,
+        "truncated": truncated,
+        "now": detail.now,
+        "other": other,
+    }))
+}
+
+/// Bring back an earlier version for everyone. Returns how many files that changed.
+pub fn folder_restore(
+    home: &HomeLayout,
+    group_id: &str,
+    id: &str,
+    path: Option<&str>,
+    to: To,
+    now: Option<&str>,
+) -> io::Result<usize> {
+    let identity = InstanceIdentity::load(home)?;
+    // Edits that are not saved yet merge with it instead of getting lost.
+    update_folders(home, group_id, QUIET, None)?;
+    let files = with_store(home, group_id, |store, _| {
+        let author = own_handle(store, &identity)?;
+        history::restore(store, &identity, &author, id, path, to, now).map_err(other)
+    })?;
+    update_folders(home, group_id, QUIET, None)?;
+    wake(home);
+    Ok(files)
+}
+
 const SHOWN_DIFF: usize = 128 * 1024;
+const SHOWN_CHANGES: usize = 50;
+const SHOWN_FILES: usize = 20;
 const SHOWN_CONFLICTS: usize = 100;
 
 fn conflict_json(conflict: &OpenConflict) -> serde_json::Value {
@@ -721,7 +874,7 @@ pub(super) fn spawn_update(home: &HomeLayout, group_id: &str) {
                 return;
             }
         }
-        match merges::run(&home, &group_id, merges::TURN, QUIET) {
+        match merges::run(&home, &group_id, merges::TURN, QUIET, merges::look) {
             Ok(false) => {}
             Ok(true) => wake(&home),
             Err(error) => tracing::warn!(%error, group_id, "could not have a conflict merged"),
@@ -827,6 +980,35 @@ pub(super) fn serve(home: &HomeLayout, peer: &str, group_id: &str, ask: Ask) -> 
     })
 }
 
+/// When the latest complete pull from each member began.
+fn pulled() -> &'static Mutex<BTreeMap<Lane, Instant>> {
+    static PULLED: OnceLock<Mutex<BTreeMap<Lane, Instant>>> = OnceLock::new();
+    PULLED.get_or_init(Default::default)
+}
+
+/// Whether the owner has everything a leaving member shared. Its later saves will not count.
+/// A member whose files cannot be reached must still be able to leave.
+pub(super) fn may_leave(home: &HomeLayout, group_id: &str, peer: &str) -> bool {
+    const LONGEST: Duration = Duration::from_secs(2 * 60);
+    static ASKED: OnceLock<Mutex<BTreeMap<Lane, Instant>>> = OnceLock::new();
+    if !has_folder(home, group_id) {
+        return true;
+    }
+    let lane = (
+        home.root().to_path_buf(),
+        group_id.to_owned(),
+        super::key_bytes(peer),
+    );
+    let mut asked = lock(ASKED.get_or_init(Default::default));
+    let since = *asked.entry(lane.clone()).or_insert_with(Instant::now);
+    let complete = lock(pulled()).get(&lane).is_some_and(|at| *at > since);
+    let done = complete || since.elapsed() > LONGEST;
+    if done {
+        asked.remove(&lane);
+    }
+    done
+}
+
 /// Pull from a member in the background, so a large file never delays the chat.
 pub(super) fn spawn_pull(
     home: &HomeLayout,
@@ -846,7 +1028,12 @@ pub(super) fn spawn_pull(
     let (home, group_id) = (home.clone(), group_id.to_owned());
     tokio::spawn(async move {
         let _running = running;
-        match pull(&home, &group_id, peer, &addresses).await {
+        let started = Instant::now();
+        let result = pull(&home, &group_id, peer, &addresses).await;
+        if result.is_ok() {
+            lock(pulled()).insert(lane.clone(), started);
+        }
+        match result {
             Ok(true) => wake(&home),
             Ok(false) if has_folder(&home, &group_id) => {}
             Ok(false) => {
@@ -1097,7 +1284,7 @@ impl Source<'_> {
                 }
                 Some(Next::Fetch(from, prev)) => (from, prev),
             };
-            let records = self.records(author, from, usize::MAX).await?;
+            let mut records = self.records(author, from, usize::MAX).await?;
             if from > 1 && records.first().is_some_and(|r| r.prev != prev) {
                 return self.fork(author, from - 1).await;
             }
@@ -1107,6 +1294,15 @@ impl Source<'_> {
                 .all(|(r, seq)| r.author == author && r.seq == seq);
             if records.is_empty() || !valid {
                 return Err(other("unexpected saves"));
+            }
+            // The member may not know yet that this author was removed.
+            let name = author.to_owned();
+            let end = self
+                .store(move |s| Ok(s.engine().cutoffs().and_then(|c| c.cutoff_for(&name))))
+                .await?;
+            records.retain(|r| end.is_none_or(|end| r.seq <= end));
+            if records.is_empty() {
+                return Ok(moved);
             }
             // Check the signatures before fetching anything they name.
             let (records, missing) = self

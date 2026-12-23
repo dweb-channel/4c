@@ -149,8 +149,12 @@ fn show_snapshot(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
     let by = string_arg(request, "by").unwrap_or_else(|| "user".into());
     let scope = actor_runtime::caller_scope(&group, &by)?;
+    let agent_states = crate::shared_group_net::presence::agents(home, &group);
     object(json!({
         "group": group_runtime::group(home, group),
+        // Every agent here and on other members' computers: free, working, blocked,
+        // stopped or unknown.
+        "agent_states": agent_states,
         // A caller-scoped read projection, outside GroupDoc/Actor persistence.
         "effective_scope": scope
             .map(actor_runtime::displayed_scope)
