@@ -22,7 +22,6 @@ function Harness({
   isSmallScreen = false,
   onCompactChange,
   onHoldChange,
-  mode = "send",
   initialTokens = [],
   replyTarget = null,
   unavailableRecipients = [],
@@ -30,7 +29,6 @@ function Harness({
   actors = [],
 }: {
   actors?: Actor[];
-  mode?: "send" | "request_reply" | "mail";
   initialTokens?: string[];
   replyTarget?: ReplyTarget;
   unavailableRecipients?: string[];
@@ -76,8 +74,6 @@ function Harness({
       composerRef={composerRef}
       setComposerText={useComposerStore.getState().setComposerText}
       prefixOnlyDraft={false}
-      messageMode={mode}
-      setMessageMode={noop}
       onSendMessage={noop}
       showMentionMenu={false}
       setShowMentionMenu={noop}

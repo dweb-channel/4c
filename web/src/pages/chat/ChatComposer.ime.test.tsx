@@ -92,8 +92,6 @@ function Harness({
       composerRef={composerRef}
       setComposerText={useComposerStore.getState().setComposerText}
       prefixOnlyDraft={prefixOnlyDraft}
-      messageMode="send"
-      setMessageMode={noop}
       onSendMessage={spies.send}
       showMentionMenu={mentionMenu}
       setShowMentionMenu={spies.showMentionMenu}
@@ -319,15 +317,14 @@ it("does not send or cancel a reply while composing", async () => {
   expect(spies.send).toHaveBeenCalledOnce();
 });
 
-it("shows an in-flight send without blocking draft editing or message options", async () => {
+it("shows an in-flight send without blocking draft editing", async () => {
   useComposerStore.setState({ composerText: "next draft" });
   await act(async () => root.render(<Harness sendInFlight />));
   const textarea = host.querySelector("textarea")!;
   const primary = host.querySelector<HTMLButtonElement>("[data-composer-send-primary]")!;
-  const options = host.querySelector<HTMLButtonElement>("[data-composer-send-options]")!;
   expect(primary.disabled).toBe(true);
   expect(primary.getAttribute("aria-label")).toBe("sending");
-  expect(options.disabled).toBe(false);
+  expect(host.querySelector("[data-composer-send-options]")).toBeNull();
   expect(textarea.disabled).toBe(false);
   await type(textarea, "updated draft");
   await press(textarea, "Enter", { ctrlKey: true });

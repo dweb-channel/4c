@@ -14,11 +14,9 @@ vi.mock("./LazyVoiceSecretaryComposerControl", () => ({
 function DesktopHarness({
   initialTokens = [],
   unavailableRecipients = [],
-  mode = "send",
 }: {
   initialTokens?: string[];
   unavailableRecipients?: string[];
-  mode?: "send" | "request_reply" | "mail";
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -60,8 +58,6 @@ function DesktopHarness({
       composerRef={composerRef}
       setComposerText={useComposerStore.getState().setComposerText}
       prefixOnlyDraft={false}
-      messageMode={mode}
-      setMessageMode={noop}
       onSendMessage={noop}
       showMentionMenu={false}
       setShowMentionMenu={noop}

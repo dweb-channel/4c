@@ -26,7 +26,6 @@ import {
 import {
   getEffectiveComposerDestGroupId,
   isComposerGroupSettled,
-  normalizeReplyMessageMode,
 } from "../stores/useComposerStore";
 import {
   CHAT_SCROLL_SNAPSHOT_COORDINATE_VERSION,
@@ -38,7 +37,6 @@ import { beginPendingPageWork } from "../stores/usePendingPageWork";
 import type { Actor, GroupRuntimeStatus, LedgerEvent, MessageRef } from "../types";
 import { formatSendMessageError, isFormalChatMessageEvent } from "../utils/chatSend";
 import { CHET_SELECTOR, chetGeneration } from "../utils/chetIdentity";
-import { messageModeForRecipients } from "../stores/composerMessageMode";
 import { parseSlashCommandInput } from "../utils/slashCommands";
 import { useSlashCommands, type SlashDispatchMessageOptions } from "./useSlashCommands";
 import { useSlashSkillDispatch } from "./useSlashSkillDispatch";
@@ -1393,15 +1391,7 @@ export function useChatTab({
       !fixedReply &&
       !replyTargetSnapshot?.toChet &&
       !localToTokensSnapshot.length;
-    const messageModeSnapshot = ordinaryChat
-      ? "send"
-      : messageModeForRecipients(
-          replyTargetSnapshot
-            ? normalizeReplyMessageMode(composerStateSnapshot.messageMode)
-            : composerStateSnapshot.messageMode,
-          localToTokensSnapshot,
-          !!replyTargetSnapshot?.toChet,
-        );
+    const messageModeSnapshot = "send" as const;
     // The daemon resolves the default at send time. Preview its exact local ID
     // without turning it into a selection or carrying it into a quoted reply.
     const displayRecipients =
@@ -1410,11 +1400,7 @@ export function useChatTab({
         : localToTokensSnapshot;
     const peopleOnlyChat = ordinaryChat && !displayRecipients.length;
     const assistantTargets =
-      sendsLocal &&
-      !sendsCrossGroup &&
-      !peopleOnlyChat &&
-      !replyTargetSnapshot?.connectInstanceId &&
-      messageModeSnapshot !== "mail"
+      sendsLocal && !sendsCrossGroup && !peopleOnlyChat && !replyTargetSnapshot?.connectInstanceId
         ? resolveAssistantTargets(displayRecipients)
         : [];
 

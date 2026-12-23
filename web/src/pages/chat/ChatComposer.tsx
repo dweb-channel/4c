@@ -40,7 +40,7 @@ import {
   getVisibleSlashCommandPage,
   type SlashCommandItem,
 } from "../../utils/slashCommands";
-import { getComposerCanSend, hasConcreteReplyRecipients } from "./chatComposerActions";
+import { getComposerCanSend } from "./chatComposerActions";
 import { ComposerFileTray } from "./ComposerFileTray";
 import { ComposerMentionOverlay } from "./ComposerMentionOverlay";
 import { getMentionMenuLeft, getMentionTriggerX } from "./mentionMenuPosition";
@@ -79,7 +79,6 @@ import { useComposerTextareaAutoResize } from "./useComposerTextareaAutoResize";
 import { mergeVoiceComposerDraftText } from "./voice-secretary/voiceComposerDraftRouting";
 import { useShortTouchViewport } from "../../hooks/useShortTouchViewport";
 import { clipboardFiles } from "../../utils/clipboardFiles";
-import { messageModeForRecipients } from "../../stores/composerMessageMode";
 import { isComposerSendKeystroke } from "../../stores/composerSendKey";
 import {
   buildComposerHistoryEntries,
@@ -89,11 +88,7 @@ import {
   startComposerHistory,
   type ComposerHistorySession,
 } from "./chatComposerHistory";
-import {
-  normalizeReplyMessageMode,
-  useComposerStore,
-  type ComposerMessageMode,
-} from "../../stores/useComposerStore";
+import { useComposerStore } from "../../stores/useComposerStore";
 
 const SLASH_COMMAND_PAGE_SIZE = 8;
 const MENTION_MENU_DESKTOP_WIDTH = 320;
@@ -193,8 +188,6 @@ export interface ChatComposerProps {
   composerRef: RefObject<HTMLTextAreaElement | null>;
   setComposerText: Dispatch<SetStateAction<string>>;
   prefixOnlyDraft: boolean;
-  messageMode: ComposerMessageMode;
-  setMessageMode: (mode: ComposerMessageMode) => void;
   onSendMessage: () => void;
 
   // Mention menu
@@ -260,8 +253,6 @@ export function ChatComposer({
   composerRef,
   setComposerText,
   prefixOnlyDraft,
-  messageMode,
-  setMessageMode,
   onSendMessage,
   showMentionMenu,
   setShowMentionMenu,
@@ -286,7 +277,6 @@ export function ChatComposer({
   const composerText = useComposerStore((s) => s.composerText);
   const isWebAdmin = useUIStore((s) => s.isWebAdmin);
   const composerHistoryRef = useRef<ComposerHistorySession | null>(null);
-  const [showModeMenu, setShowModeMenu] = useState(false);
   const [mentionComposing, setMentionComposing] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   // A member key shows its terminal once its click has landed: the composer it took focus
@@ -782,7 +772,6 @@ export function ChatComposer({
       setShowMentionMenu(false);
       clearActiveMention();
       setShowSlashMenu(false);
-      setShowModeMenu(false);
       onCancelReply();
     }
   };
@@ -794,28 +783,7 @@ export function ChatComposer({
     requestAnimationFrame(() => composerRef.current?.focus());
   };
 
-  const allModeOptions: Array<{ key: ComposerMessageMode; label: string; description: string }> = [
-    { key: "send", label: t("modeSend"), description: t("modeSendDesc") },
-    { key: "request_reply", label: t("modeSendReply"), description: t("modeSendReplyDesc") },
-    { key: "mail", label: t("modeMail"), description: t("modeMailDesc") },
-  ];
   const plainChat = sharedChat && !fixedReply && !replyTarget?.toChet && !toTokens.length;
-  const canMail =
-    !plainChat && messageModeForRecipients("mail", toTokens, !!replyTarget?.toChet) === "mail";
-  const modeOptions = allModeOptions.filter(
-    (option) =>
-      !((replyTarget || plainChat) && option.key === "request_reply") &&
-      (canMail || option.key !== "mail"),
-  );
-
-  const effectiveMessageMode: ComposerMessageMode = plainChat
-    ? "send"
-    : messageModeForRecipients(
-        replyTarget ? normalizeReplyMessageMode(messageMode) : messageMode,
-        toTokens,
-        !!replyTarget?.toChet,
-      );
-  const requestReplyRecipientsReady = hasConcreteReplyRecipients(toTokens);
   const canSend =
     !sendInFlight &&
     (!prefixOnlyDraft || composerFiles.length > 0) &&
@@ -823,7 +791,7 @@ export function ChatComposer({
       composerText,
       composerFilesCount: composerFiles.length,
       recipientResolutionBusy: selectedGroupActorsHydrating || recipientActorsBusy,
-      messageMode: effectiveMessageMode,
+      messageMode: "send",
       toTokens,
     });
 
@@ -835,7 +803,7 @@ export function ChatComposer({
   const composerAssistantContext = useMemo<Record<string, unknown>>(
     () => ({
       recipients: thread ? thread.to.map((id) => `${thread.groupId}::${id}`) : toTokens,
-      message_mode: effectiveMessageMode,
+      message_mode: "send",
       reply_target: replyTarget
         ? `${thread ? replyByDisplayName : replyTarget.by || "unknown"}: ${String(replyTarget.text || "").slice(0, 240)}`
         : "",
@@ -847,7 +815,6 @@ export function ChatComposer({
       recent_chat_excerpt: recentChatExcerpt,
     }),
     [
-      effectiveMessageMode,
       quotedPresentationRef,
       quotedVoiceDocumentRef,
       recentChatExcerpt,
@@ -886,15 +853,10 @@ export function ChatComposer({
     return t("attachFile");
   })();
   const sendShortcutLabel = "Enter";
-  // Send + Reply needs concrete recipients; say why Send is off where the recipients are chosen.
-  const replyRecipientsBlocked =
-    effectiveMessageMode === "request_reply" && !requestReplyRecipientsReady;
-  const sendButtonTitle = replyRecipientsBlocked
-    ? t("modeSendReplyRequiresConcrete")
-    : t("sendMessageWithShortcut", {
-        shortcut: sendShortcutLabel,
-        defaultValue: "Send message ({{shortcut}})",
-      });
+  const sendButtonTitle = t("sendMessageWithShortcut", {
+    shortcut: sendShortcutLabel,
+    defaultValue: "Send message ({{shortcut}})",
+  });
   const composerTextLayout = classNames(
     "whitespace-pre-wrap break-words",
     compactViewport ? "py-2" : "py-3",
@@ -913,7 +875,6 @@ export function ChatComposer({
     !quotedPresentationRef &&
     !quotedVoiceDocumentRef &&
     !showSuggestedUserMessage &&
-    !showModeMenu &&
     !showMentionMenu &&
     !showSlashMenu &&
     !voiceBlocksCompact &&
@@ -921,7 +882,6 @@ export function ChatComposer({
     // The compact row has no Send key, so a send in flight keeps its spinner and
     // the stop-upload key in view.
     !sendInFlight &&
-    effectiveMessageMode === "send" &&
     (!destGroupId || destGroupId === selectedGroupId),
   );
   const showTypingPlaceholder = Boolean(
@@ -959,7 +919,7 @@ export function ChatComposer({
     onCompactChange?.({ groupId: selectedGroupId, compact });
   }, [compact, onCompactChange, selectedGroupId]);
   // Recording keeps its stop key in view, and an open menu stays where it is being used.
-  const held = voiceBlocksCompact || showModeMenu || showSlashMenu || showMentionMenu;
+  const held = voiceBlocksCompact || showSlashMenu || showMentionMenu;
   useLayoutEffect(() => {
     onHoldChange?.({ groupId: selectedGroupId, held });
   }, [held, onHoldChange, selectedGroupId]);
@@ -1242,14 +1202,6 @@ export function ChatComposer({
                 </button>
               </p>
             ) : null}
-            {replyRecipientsBlocked ? (
-              <p
-                data-composer-send-blocked
-                className="px-3 pb-1 text-xs text-[var(--color-text-secondary)]"
-              >
-                {t("modeSendReplyRequiresConcrete")}
-              </p>
-            ) : null}
 
             <div ref={setVoiceStatusTarget} data-voice-mobile-status-slot />
 
@@ -1515,17 +1467,10 @@ export function ChatComposer({
               </div>
 
               <ComposerSendControl
-                mode={effectiveMessageMode}
-                options={modeOptions}
-                open={showModeMenu}
-                onOpenChange={setShowModeMenu}
-                onModeChange={setMessageMode}
                 onSend={onSendMessage}
                 busy={busy === "send" || sendInFlight}
                 onStopUploadWaiting={uploadInFlight ? onStopUploadWaiting : undefined}
                 canSend={canSend}
-                modeDisabled={busy === "send" || !selectedGroupId}
-                requestReplyReady={requestReplyRecipientsReady}
                 title={sendButtonTitle}
               />
             </div>

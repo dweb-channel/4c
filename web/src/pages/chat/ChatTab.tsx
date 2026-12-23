@@ -418,8 +418,6 @@ export function ChatTab({
     unavailableRecipients,
     toggleRecipient,
     clearRecipients,
-    messageMode,
-    setMessageMode,
     destGroupId,
     setDestGroupId,
     composerGroupSettled,
@@ -2340,8 +2338,6 @@ export function ChatTab({
                         setComposerGroupMentionTokens={setComposerGroupMentionTokens}
                         composerAgentMentionTokens={composerAgentMentionTokens}
                         setComposerAgentMentionTokens={setComposerAgentMentionTokens}
-                        messageMode={messageMode}
-                        setMessageMode={setMessageMode}
                         onSendMessage={sendMessage}
                         showMentionMenu={showMentionMenu}
                         setShowMentionMenu={setShowMentionMenu}

@@ -30,7 +30,6 @@ async function tapOutside() {
 }
 
 function Harness({
-  mode = "send",
   initialTokens = [],
   replyTarget = null,
   unavailableRecipients = [],
@@ -42,7 +41,6 @@ function Harness({
   sharedDefaultRecipient,
 }: {
   actors?: Actor[];
-  mode?: "send" | "request_reply" | "mail";
   initialTokens?: string[];
   replyTarget?: ReplyTarget;
   unavailableRecipients?: string[];
@@ -91,8 +89,6 @@ function Harness({
       composerRef={composerRef}
       setComposerText={useComposerStore.getState().setComposerText}
       prefixOnlyDraft={false}
-      messageMode={mode}
-      setMessageMode={noop}
       onSendMessage={noop}
       showMentionMenu={false}
       setShowMentionMenu={noop}
@@ -296,70 +292,6 @@ it("stays open when focus returns before the tap settles", async () => {
   }
 });
 
-it("says under the recipients why Send + Reply cannot go to @all, and clears it when fixed", async () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  useComposerStore.setState({ composerText: "check this" });
-  const originalRefreshSettings = useGroupStore.getState().refreshSettings;
-  useGroupStore.setState({ refreshSettings: async () => {} });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const reason = () => host.querySelector("[data-composer-send-blocked]")?.textContent ?? null;
-  try {
-    await act(async () => root.render(<Harness mode="send" initialTokens={["@all"]} />));
-    expect(reason()).toBeNull();
-
-    await act(async () =>
-      root.render(<Harness key="reply" mode="request_reply" initialTokens={["@all"]} />),
-    );
-    expect(reason()).toBe("modeSendReplyRequiresConcrete");
-    const all = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent === "@all",
-    )!;
-    await act(async () => all.click());
-    expect(reason()).toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    useComposerStore.setState({ composerText: "" });
-    useGroupStore.setState({ refreshSettings: originalRefreshSettings });
-    host.remove();
-  }
-});
-
-it("answers Chet's message with Send when Mail is the saved preference", async () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  useComposerStore.setState({ composerText: "hello" });
-  useUIStore.setState({ isWebAdmin: true });
-  const originalRefreshSettings = useGroupStore.getState().refreshSettings;
-  useGroupStore.setState({ refreshSettings: async () => {} });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
-    // A reply to Chet names no recipient; Chet has no Mail, so Mail is neither used nor offered.
-    await act(async () =>
-      root.render(
-        <Harness
-          mode="mail"
-          replyTarget={{ eventId: "chet-event", by: "Chet", text: "Done?", toChet: true }}
-        />,
-      ),
-    );
-    expect(host.querySelector("[data-composer-send-primary]")?.getAttribute("aria-label")).toBe(
-      "sendMessage",
-    );
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>("[data-composer-send-options]")?.click(),
-    );
-    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("modeMail");
-  } finally {
-    await act(async () => root.unmount());
-    useUIStore.setState({ isWebAdmin: null });
-    useGroupStore.setState({ refreshSettings: originalRefreshSettings });
-    host.remove();
-  }
-});
-
 it("names a retired recipient under the recipients and opens its settings", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useComposerStore.setState({ composerText: "" });
@@ -480,7 +412,6 @@ it("uses consistent shared-group names in recipient chips and reply headers with
         <Harness
           key="reply-carol"
           sharedChat
-          mode="mail"
           sharedDefaultRecipient="dev"
           replyTarget={{ eventId: "e-carol", by: "user:carol", text: "好的" }}
         />,
