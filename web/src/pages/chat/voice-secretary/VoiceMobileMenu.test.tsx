@@ -86,4 +86,38 @@ describe("mobile voice options", () => {
     expect(onWorkspace).not.toHaveBeenCalled();
     expect(onModeChange).not.toHaveBeenCalled();
   });
+  it("supports controlled open state and exposes data-voice-menu-open", async () => {
+    const onOpenChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <VoiceMobileMenu
+          disabled={false}
+          settingsLocked={false}
+          open={true}
+          onOpenChange={onOpenChange}
+          promptAutoRefine={false}
+          onPromptAutoRefineChange={onPromptAutoRefineChange}
+          mode="prompt"
+          modes={[{ key: "prompt", label: "Prompt" }]}
+          onModeChange={onModeChange}
+          language="mixed"
+          languageDisabled={false}
+          languages={[{ value: "mixed", label: "Mixed" }]}
+          onLanguageChange={onLanguageChange}
+          optimizeLabel="Optimize"
+          optimizeDisabled={false}
+          onOptimize={onOptimize}
+          workspaceLabel="Workspace"
+          onWorkspace={onWorkspace}
+        />,
+      );
+    });
+    expect(host.querySelector(".voice-mobile-only")?.getAttribute("data-voice-menu-open")).toBe(
+      "true",
+    );
+    expect(option("Workspace")).toBeDefined();
+    await act(async () => option("Workspace").click());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onWorkspace).toHaveBeenCalledTimes(1);
+  });
 });

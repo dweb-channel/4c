@@ -1157,7 +1157,6 @@
     "composer": {
       "inputLabel": "给 Chet 的消息",
       "placeholder": "问 Chet，或交代要做的事…",
-      "sendHint": "Ctrl / ⌘ + Enter 发送",
       "send": "发送",
       "refused": "没有发送：{{error}}",
       "duplicateRisk": "上一条可能已经发出；作为新消息再发送可能重复执行。",

@@ -130,7 +130,9 @@ describe("Voice ACP console in the complete modal", () => {
   });
 
   function button(label: string): HTMLButtonElement {
-    const found = [...host.querySelectorAll("button")].find((item) => item.textContent === label);
+    const found = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent === label || item.getAttribute("aria-label") === label,
+    );
     expect(found, label).toBeDefined();
     return found!;
   }
@@ -155,7 +157,7 @@ describe("Voice ACP console in the complete modal", () => {
       ),
     );
     const show = [...host.querySelectorAll("button")].find(
-      (item) => item.textContent === "codexVoiceShowAnalyst",
+      (item) => item.getAttribute("aria-label") === "codexVoiceShowAnalyst",
     );
     if (expandAnalyst && isOpen && show) await act(async () => show.click());
   }

@@ -146,38 +146,6 @@ export function useComposerMentionInput({
     return caret;
   };
 
-  const insertTextAtSelection = (
-    value: string,
-    applyFallback: (value: string, caret: number) => void,
-  ) => {
-    const input = composerRef.current;
-    if (!input || input.disabled || input.readOnly) return;
-    const before = input.value;
-    const remembered = selectionRef.current;
-    const start = remembered?.text === before ? remembered.start : input.selectionStart;
-    const end = remembered?.text === before ? remembered.end : input.selectionEnd;
-    input.focus();
-    input.setSelectionRange(start, end);
-    rememberSelection(input);
-    // Native insertion keeps the browser's undo history and runs the ordinary
-    // input handler, including mention rebasing. Older engines may lack it.
-    try {
-      if (document.execCommand?.("insertText", false, value)) return;
-    } catch {
-      // Fall back to the same controlled input path when insertion is unsupported.
-    }
-    const next = before.slice(0, start) + value + before.slice(end);
-    const caret = start + value.length;
-    pendingCaretRef.current = { text: next, caret };
-    applyFallback(next, caret);
-    // Replacing text with itself need not cause a render.
-    if (input.value === next) {
-      input.setSelectionRange(caret, caret);
-      rememberSelection(input);
-      pendingCaretRef.current = null;
-    }
-  };
-
   const selectMention = (selected: ComposerMentionSuggestion | undefined) => {
     if (!selected) return;
     const current = useComposerStore.getState();
@@ -269,12 +237,5 @@ export function useComposerMentionInput({
     });
   };
 
-  return {
-    clearActiveMention,
-    rememberSelection,
-    selectMention,
-    updateMenu,
-    updateText,
-    insertTextAtSelection,
-  };
+  return { clearActiveMention, rememberSelection, selectMention, updateMenu, updateText };
 }

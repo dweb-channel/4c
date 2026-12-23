@@ -210,9 +210,7 @@ it("surfaces a new ACP approval while the owned-call Analyst is collapsed", asyn
     );
     expect(
       host
-        .querySelector(
-          '[data-codex-voice-analyst-bar] button[aria-controls="codex-voice-analyst-pane"]',
-        )
+        .querySelector('[data-modal-header] button[aria-controls="codex-voice-analyst-pane"]')
         ?.getAttribute("aria-expanded"),
     ).toBe("false");
     expect(

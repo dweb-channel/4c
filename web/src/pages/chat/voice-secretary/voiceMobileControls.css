@@ -44,12 +44,19 @@
   text-align: left;
 }
 @container composer (min-width: 600px) {
-  .voice-mobile-only,
-  .voice-mobile-status {
+  /* 桌面端平时隐藏语音 ··· 菜单按钮，仅在录音中或右键打开菜单时出现，保持底栏极简。 */
+  [data-voice-assistant-row-control]:not([data-recording]) {
+    height: 2rem;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+  [data-voice-assistant-row-control]:not([data-recording])
+    .voice-mobile-only:not([data-voice-menu-open="true"]) {
     display: none;
   }
-  .voice-desktop-controls {
-    display: contents;
+  .voice-mobile-status {
+    display: none;
   }
   .voice-desktop-status {
     display: contents;

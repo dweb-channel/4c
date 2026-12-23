@@ -1811,7 +1811,7 @@ export function ChatTab({
                       >
                         <div
                           ref={messageFiltersRef}
-                          className="chat-reading-width flex min-h-[44px] md:min-h-9 flex-nowrap md:flex-wrap items-center gap-x-2"
+                          className="chat-reading-width flex min-h-[44px] md:min-h-8 flex-nowrap md:flex-wrap items-center gap-x-2"
                           role="group"
                           aria-label={t("chatFilters")}
                         >

@@ -280,13 +280,13 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     expect(actions?.querySelector("[data-chet-edit-key]")).toBeNull();
     expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
     expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
-    await clickText("codexVoiceShowAnalyst");
+    await act(async () => buttonByLabel(host, "codexVoiceShowAnalyst").click());
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("#codex-voice-analyst-pane")?.classList.contains("flex")).toBe(true);
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     expect(host.querySelector("[data-chet-actions]")).toBe(actions);
     expect(terminal?.getAttribute("data-visible")).toBe("true");
-    await clickText("codexVoiceHideAnalyst");
+    await act(async () => buttonByLabel(host, "codexVoiceHideAnalyst").click());
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector("[data-chet-actions]")).toBe(actions);
     expect(terminal?.getAttribute("data-visible")).toBe("false");

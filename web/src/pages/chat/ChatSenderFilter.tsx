@@ -51,7 +51,7 @@ export function ChatSenderFilter({
 
   return (
     <div
-      className="flex h-[44px] md:h-9 min-w-0 shrink-0 items-center gap-1"
+      className="flex h-[44px] md:h-8 min-w-0 shrink-0 items-center gap-1"
       data-chat-sender-filter
     >
       <Popover open={open} onOpenChange={setOpen} modal={false}>
@@ -61,10 +61,10 @@ export function ChatSenderFilter({
             type="button"
             aria-label={filtered ? `${t("senderFilter")}: ${triggerLabel}` : t("senderFilter")}
             className={classNames(
-              "flex h-[44px] md:h-9 min-w-0 max-w-[35vw] md:max-w-[min(16rem,65vw)] items-center gap-2 rounded-lg px-2 text-[13px] leading-5 focus-visible:outline-2 focus-visible:outline-offset-2",
+              "flex h-[44px] md:h-7 min-w-0 max-w-[35vw] md:max-w-[min(16rem,65vw)] items-center gap-1.5 rounded-md px-2 text-[13px] md:text-xs leading-5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2",
               filtered
-                ? "font-semibold text-[var(--color-text-primary)]"
-                : "font-medium text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]",
+                ? "bg-[var(--glass-tab-bg)] font-medium text-[var(--color-text-primary)]"
+                : "font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
             )}
           >
             {/* On phones the unfiltered control is an icon, so the filter tabs beside it fit

@@ -5,7 +5,6 @@ import { ComposerSendControl } from "./ComposerSendControl";
 import { ComposerTypingPlaceholder } from "./ComposerTypingPlaceholder";
 import { ComposerResizeHandle } from "./ComposerResizeHandle";
 import { ComposerFailedSends } from "./ComposerFailedSends";
-import { ComposerTemplatePicker } from "./ComposerTemplatePicker";
 import { useComposerHeightResize } from "./useComposerHeightResize";
 
 // ChatComposer renders the chat message composer.
@@ -23,7 +22,13 @@ import {
   VoiceDocumentMessageRef,
 } from "../../types";
 import { classNames } from "../../utils/classNames";
-import { AttachmentIcon, ReplyIcon, CloseIcon, SparklesIcon } from "../../components/Icons";
+import {
+  AttachmentIcon,
+  ChevronDownIcon,
+  ReplyIcon,
+  CloseIcon,
+  SparklesIcon,
+} from "../../components/Icons";
 import { getPresentationRefChipLabel } from "../../utils/presentationRefs";
 import { getVoiceDocumentRefLabel } from "../../utils/voiceDocumentRefs";
 import { useTranslation } from "react-i18next";
@@ -44,11 +49,7 @@ import {
 import { getComposerCanSend, hasConcreteReplyRecipients } from "./chatComposerActions";
 import { ComposerFileTray } from "./ComposerFileTray";
 import { ComposerMentionOverlay } from "./ComposerMentionOverlay";
-import {
-  getComposerMenuAnchorRect,
-  getMentionMenuLeft,
-  getMentionTriggerX,
-} from "./mentionMenuPosition";
+import { getMentionMenuLeft, getMentionTriggerX } from "./mentionMenuPosition";
 import { ChatMentionMenu } from "./ChatMentionMenu";
 import { useComposerMentionInput } from "./useComposerMentionInput";
 import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
@@ -85,11 +86,7 @@ import { mergeVoiceComposerDraftText } from "./voice-secretary/voiceComposerDraf
 import { useShortTouchViewport } from "../../hooks/useShortTouchViewport";
 import { clipboardFiles } from "../../utils/clipboardFiles";
 import { messageModeForRecipients } from "../../stores/composerMessageMode";
-import {
-  isComposerSendKeystroke,
-  setComposerSendKey,
-  useComposerSendKey,
-} from "../../stores/composerSendKey";
+import { isComposerSendKeystroke } from "../../stores/composerSendKey";
 import {
   buildComposerHistoryEntries,
   canStartComposerHistory,
@@ -297,7 +294,7 @@ export function ChatComposer({
   const composerHistoryRef = useRef<ComposerHistorySession | null>(null);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [mentionComposing, setMentionComposing] = useState(false);
-  const sendKey = useComposerSendKey();
+  const [recipientsExpandedGroup, setRecipientsExpandedGroup] = useState("");
   const [composerFocused, setComposerFocused] = useState(false);
   // A member key shows its terminal once its click has landed: the composer it took focus
   // from collapses at once instead of after the tap delay, so the terminal view measures
@@ -449,43 +446,27 @@ export function ChatComposer({
     }),
     [composerRef, isSmallScreen, mentionMenuLeft, showSlashMenu],
   );
-  const getTemplateAnchorRect = useCallback(() => {
-    const el = composerRef.current;
-    return el
-      ? getComposerMenuAnchorRect({
-          textarea: el,
-          wide: isSmallScreen,
-          menuWidth: MENTION_MENU_DESKTOP_WIDTH,
-        })
-      : null;
-  }, [composerRef, isSmallScreen]);
-  const {
-    clearActiveMention,
-    rememberSelection,
-    selectMention,
-    updateMenu,
-    updateText,
-    insertTextAtSelection,
-  } = useComposerMentionInput({
-    text: composerText,
-    composerRef,
-    setText: setComposerText,
-    setGroupTokens: setComposerGroupMentionTokens,
-    setAgentTokens: setComposerAgentMentionTokens,
-    setShowMenu: setShowMentionMenu,
-    setFilter: setMentionFilter,
-    setKind: setMentionKind,
-    setActorScope: setMentionActorScope,
-    setTargetGroupId: setMentionTargetGroupId,
-    setTriggerIndex: setMentionTriggerIndex,
-    updateMenuPosition: updateMentionMenuPosition,
-    pickSharedRecipient:
-      sharedChat && !replyTarget?.crossGroup && !replyTarget?.connectInstanceId
-        ? (id) => {
-            if (!toTokens.includes(id)) onToggleRecipient(id);
-          }
-        : undefined,
-  });
+  const { clearActiveMention, rememberSelection, selectMention, updateMenu, updateText } =
+    useComposerMentionInput({
+      text: composerText,
+      composerRef,
+      setText: setComposerText,
+      setGroupTokens: setComposerGroupMentionTokens,
+      setAgentTokens: setComposerAgentMentionTokens,
+      setShowMenu: setShowMentionMenu,
+      setFilter: setMentionFilter,
+      setKind: setMentionKind,
+      setActorScope: setMentionActorScope,
+      setTargetGroupId: setMentionTargetGroupId,
+      setTriggerIndex: setMentionTriggerIndex,
+      updateMenuPosition: updateMentionMenuPosition,
+      pickSharedRecipient:
+        sharedChat && !replyTarget?.crossGroup && !replyTarget?.connectInstanceId
+          ? (id) => {
+              if (!toTokens.includes(id)) onToggleRecipient(id);
+            }
+          : undefined,
+    });
   const taskFilter =
     showMentionMenu &&
     composerGroupSettled &&
@@ -800,7 +781,7 @@ export function ChatComposer({
 
     if (e.key === "Enter" && (!showMentionMenu || visibleMentions.length === 0)) {
       if (showSlashMenu) return;
-      if (isComposerSendKeystroke(sendKey, e)) {
+      if (isComposerSendKeystroke(e)) {
         e.preventDefault();
         if (canSend) onSendMessage();
       }
@@ -911,16 +892,7 @@ export function ChatComposer({
     if (busy === "send") return t("busy");
     return t("attachFile");
   })();
-  const modEnterShortcutLabel = useMemo(() => {
-    if (
-      typeof navigator !== "undefined" &&
-      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "")
-    ) {
-      return "⌘+Enter";
-    }
-    return "Ctrl+Enter";
-  }, []);
-  const sendShortcutLabel = sendKey === "enter" ? "Enter" : modEnterShortcutLabel;
+  const sendShortcutLabel = "Enter";
   // Send + Reply needs concrete recipients; say why Send is off where the recipients are chosen.
   const replyRecipientsBlocked =
     effectiveMessageMode === "request_reply" && !requestReplyRecipientsReady;
@@ -1028,6 +1000,20 @@ export function ChatComposer({
   const compactRecipients = recipientTitles.length
     ? `${firstLabel}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
+  const desktopRecipientsExpanded = recipientsExpandedGroup === selectedGroupId;
+  const showRecipientsRow =
+    !fixedReply &&
+    (isSmallScreen ||
+      desktopRecipientsExpanded ||
+      visibleUnavailableRecipients.length > 0 ||
+      replyRecipientsBlocked);
+  const desktopRecipientPillLabel =
+    compactRecipients ||
+    (sharedDefaultRecipientName
+      ? `@${sharedDefaultRecipientName}`
+      : sharedChat
+        ? "@all"
+        : "@foreman");
   useComposerTextareaAutoResize({
     composerRef,
     value: composerText,
@@ -1095,8 +1081,8 @@ export function ChatComposer({
         }
       }}
       className={classNames(
-        "relative z-40 flex-shrink-0 px-2 pb-[max(0.375rem,env(safe-area-inset-bottom,0px))] sm:px-4 sm:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]",
-        compactMode ? "pt-1" : "pt-2",
+        "relative z-40 flex-shrink-0 px-2 pb-[max(0.375rem,env(safe-area-inset-bottom,0px))] sm:px-4 sm:pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]",
+        compactMode ? "pt-1" : "pt-1.5",
         "bg-[var(--color-chat-bg)]",
       )}
     >
@@ -1110,7 +1096,7 @@ export function ChatComposer({
       ) : null}
       <div
         data-composer-surface
-        className="@container/composer chat-reading-width rounded-2xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] px-1 pt-1 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--color-border-secondary)] motion-reduce:transition-none"
+        className="@container/composer chat-reading-width rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-panel-bg)] px-1.5 pt-1 shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--color-border-secondary)] motion-reduce:transition-none"
       >
         <ComposerFailedSends groupId={selectedGroupId} isDark={isDark} />
 
@@ -1231,7 +1217,7 @@ export function ChatComposer({
 
         {/* Integrated composer */}
         <div className="flex flex-col">
-          {!fixedReply && (
+          {showRecipientsRow && (
             <ComposerRecipientsRow
               isDark={isDark}
               isSmallScreen={isSmallScreen}
@@ -1529,19 +1515,6 @@ export function ChatComposer({
                   <AttachmentIcon size={18} />
                 </button>
 
-                <ComposerTemplatePicker
-                  className={composerToolButtonClassName}
-                  disabled={!selectedGroupId || busy === "send" || sendInFlight}
-                  getAnchorRect={getTemplateAnchorRect}
-                  wide={isSmallScreen}
-                  onRememberSelection={() => {
-                    if (composerRef.current) rememberSelection(composerRef.current);
-                  }}
-                  onInsert={(text) => {
-                    insertTextAtSelection(text, (value, caret) => applyInput(value, caret, caret));
-                  }}
-                />
-
                 <div data-composer-voice className="min-w-0 shrink-0 @min-[600px]/composer:shrink">
                   <LazyVoiceSecretaryComposerControl
                     isDark={isDark}
@@ -1560,6 +1533,38 @@ export function ChatComposer({
                     onCompactBlockChange={setVoiceBlocksCompact}
                   />
                 </div>
+
+                {!isSmallScreen && !fixedReply && (
+                  <button
+                    type="button"
+                    data-composer-recipients-toggle
+                    aria-expanded={showRecipientsRow}
+                    aria-label={`${t("to", "To")}: ${desktopRecipientPillLabel}`}
+                    title={`${t("to", "To")}: ${recipientTitles.length ? recipientTitles.join(", ") : desktopRecipientPillLabel}`}
+                    disabled={!selectedGroupId || busy === "send"}
+                    onClick={() =>
+                      setRecipientsExpandedGroup((current) =>
+                        current === selectedGroupId ? "" : selectedGroupId,
+                      )
+                    }
+                    className={classNames(
+                      "inline-flex h-8 max-w-48 shrink items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                      showRecipientsRow || recipientTitles.length > 0
+                        ? "bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)] hover:bg-[var(--glass-tab-bg-hover)]"
+                        : "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
+                    )}
+                  >
+                    <span className="truncate">{desktopRecipientPillLabel}</span>
+                    <ChevronDownIcon
+                      size={12}
+                      aria-hidden="true"
+                      className={classNames(
+                        "shrink-0 opacity-65 transition-transform duration-150",
+                        showRecipientsRow ? "rotate-180" : "",
+                      )}
+                    />
+                  </button>
+                )}
               </div>
 
               <ComposerSendControl
@@ -1568,9 +1573,6 @@ export function ChatComposer({
                 open={showModeMenu}
                 onOpenChange={setShowModeMenu}
                 onModeChange={setMessageMode}
-                sendKey={sendKey}
-                onSendKeyChange={setComposerSendKey}
-                modEnterShortcutLabel={modEnterShortcutLabel}
                 onSend={onSendMessage}
                 busy={busy === "send" || sendInFlight}
                 onStopUploadWaiting={uploadInFlight ? onStopUploadWaiting : undefined}

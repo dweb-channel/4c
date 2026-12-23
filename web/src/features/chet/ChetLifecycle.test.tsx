@@ -3,7 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { ChetStatus } from "../../services/api/chet";
-import { CodexVoiceAnalystPane, ChetActivityToggle } from "../codexVoice/CodexVoiceConsolePanes";
+import {
+  CodexVoiceAnalystPane,
+  ChetActivitySummary,
+  ChetActivityToggle,
+} from "../codexVoice/CodexVoiceConsolePanes";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetLifecycleKey } from "./ChetLifecycleKey";
@@ -338,26 +342,54 @@ it("fills the Activity pane of a Chet that is not running, with its one Launch k
 });
 
 it("leaves stop details inside Activity and keeps the normal readiness summary", () => {
-  const renderToggle = (lifecycle: ChetLifecycle) =>
+  const renderControls = (lifecycle: ChetLifecycle, expanded = false, attentionCount = 0) =>
     act(() =>
       root.render(
-        <ChetActivityToggle
-          controller={controllerStub()}
-          analystPhase="phase"
-          notReady
-          attentionCount={0}
-          expanded={false}
-          hasNewResult={false}
-          onToggle={vi.fn()}
-          lifecycle={lifecycle}
-        />,
+        <>
+          <ChetActivitySummary
+            controller={controllerStub()}
+            analystPhase="phase"
+            notReady
+            attentionCount={attentionCount}
+            expanded={expanded}
+            hasNewResult={false}
+            lifecycle={lifecycle}
+          />
+          <ChetActivityToggle
+            controller={controllerStub()}
+            analystPhase="phase"
+            notReady
+            attentionCount={attentionCount}
+            expanded={expanded}
+            hasNewResult={false}
+            onToggle={vi.fn()}
+            lifecycle={lifecycle}
+          />
+        </>,
       ),
     );
   for (const lifecycle of ["stopped", "stop_pending", "paused_busy"] as const) {
-    renderToggle(lifecycle);
-    expect(host.textContent).toBe("codexVoiceShowAnalyst");
-    expect(buttonByText("codexVoiceShowAnalyst")?.title).toBe("codexVoiceShowAnalyst");
+    renderControls(lifecycle);
+    expect(host.querySelector("[data-codex-voice-analyst-bar]")).toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>(
+      'button[aria-controls="codex-voice-analyst-pane"]',
+    );
+    expect(toggle?.textContent).toBe("");
+    expect(toggle?.getAttribute("aria-label")).toBe("codexVoiceShowAnalyst");
+    expect(toggle?.title).toBe("codexVoiceShowAnalyst");
   }
-  renderToggle("running");
-  expect(host.textContent).toContain("codexVoiceAnalystNotReady");
+  renderControls("running", false, 1);
+  expect(host.querySelector("[data-codex-voice-analyst-bar]")?.textContent).toContain(
+    "codexVoiceAnalystNotReady",
+  );
+  expect(host.querySelector('[data-status-dot="attention"]')).not.toBeNull();
+  renderControls("running", true, 1);
+  expect(host.querySelector("[data-codex-voice-analyst-bar]")).toBeNull();
+  const expandedToggle = host.querySelector<HTMLButtonElement>(
+    'button[aria-controls="codex-voice-analyst-pane"]',
+  );
+  expect(expandedToggle?.getAttribute("aria-expanded")).toBe("true");
+  expect(expandedToggle?.getAttribute("aria-label")).toBe("codexVoiceHideAnalyst");
+  expect(expandedToggle?.title).toBe("codexVoiceHideAnalyst");
+  expect(host.querySelector('[data-status-dot="attention"]')).toBeNull();
 });

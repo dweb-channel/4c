@@ -81,14 +81,16 @@ function key(init: KeyboardEventInit & { isComposing?: boolean }) {
   });
 }
 
-it("sends with Ctrl or Cmd + Enter only, never while an input method composes", () => {
+it("sends with Enter, but not with Shift+Enter or while an input method composes", () => {
   const props = composer("hello");
-  key({ key: "Enter" });
+  key({ key: "Enter", shiftKey: true });
+  key({ key: "Enter", isComposing: true });
   key({ key: "Enter", ctrlKey: true, isComposing: true });
   expect(props.onSend).not.toHaveBeenCalled();
+  key({ key: "Enter" });
   key({ key: "Enter", ctrlKey: true });
   key({ key: "Enter", metaKey: true });
-  expect(props.onSend).toHaveBeenCalledTimes(2);
+  expect(props.onSend).toHaveBeenCalledTimes(3);
   expect(buttonByText("chet.composer.send")?.disabled).toBe(false);
 });
 

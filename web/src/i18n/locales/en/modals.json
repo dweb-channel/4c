@@ -1157,7 +1157,6 @@
     "composer": {
       "inputLabel": "Message to Chet",
       "placeholder": "Ask Chet, or hand over a task…",
-      "sendHint": "Ctrl / ⌘ + Enter to send",
       "send": "Send",
       "refused": "Not sent: {{error}}",
       "duplicateRisk": "The earlier message may already have been sent; sending this as a new message may run it twice.",

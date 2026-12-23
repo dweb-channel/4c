@@ -13,9 +13,9 @@ import {
 } from "../webModel/WebModelDeliveryRecovery";
 import { SharedDeliveryStatus, type SharedDeliverySummary } from "./SharedDeliveryStatus";
 
-// A framed label in the status tone: no fill, no rounding.
+// 柔和圆角状态标签，具体底色与细边由主题样式控制。
 const STATUS_LABEL_CLASS =
-  "inline-flex min-w-0 max-w-full items-center gap-1.5 border px-2 py-0.5 text-xs font-semibold tracking-tight";
+  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium tracking-tight transition-colors";
 // A reply still owed reads like any status; one cancelled without a reply steps back.
 const OBLIGATION_TONE = { replied: "ok", open: "neutral", closed: "muted" } as const;
 // A label that names members wraps on a narrow row instead of cutting a name off.

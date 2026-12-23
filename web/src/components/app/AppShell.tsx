@@ -4,6 +4,7 @@ import { WorkspaceNavigationDialog } from "../workspace/WorkspaceNavigationDialo
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { AppHeader } from "../layout/AppHeader";
+import { AppStatusBar } from "../layout/AppStatusBar";
 import { GroupConnectionsControl } from "../../features/connect/GroupConnectionsControl";
 import { useModalStore } from "../../stores/useModalStore";
 import { GroupSidebar } from "../layout/GroupSidebar";
@@ -275,196 +276,210 @@ export function AppShell({
     !webReadOnly && canUseVoice && messagesVisible && !workspaceReplaced,
   );
 
-  // The host readings sit at the bottom of the sidebar. A phone's sidebar is a drawer that stays
-  // mounted when closed, so it reads only while the drawer is open.
+  // 桌面端主机读数移入 24px 细状态栏；移动端保持在侧栏抽屉底部且仅打开时轮询。
   const hostStatusEnabled = hostStatusAllowed && (!isSmallScreen || sidebarOpen);
+  const runningActorCount = runtimeActors.filter((actor) => actor.running).length;
+  const sidebarHostFooter = isSmallScreen ? (
+    <HostStatusLine enabled={hostStatusEnabled} />
+  ) : undefined;
 
   return (
-    <div
-      className={`relative h-full min-h-0 ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
-      style={shellStyle}
-    >
+    <div className="relative flex h-full min-h-0 flex-col" style={shellStyle}>
+      <div
+        className={`relative min-h-0 flex-1 ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
+      >
+        {!connectEmbedded ? (
+          <GroupSidebar
+            connect={connect}
+            orderedGroups={orderedGroups}
+            archivedGroupIds={archivedGroupIds}
+            selectedGroupId={workspaceReplaced ? "" : selectedGroupId}
+            isOpen={sidebarOpen}
+            isCollapsed={sidebarCollapsed}
+            sidebarWidth={sidebarWidth}
+            isDark={isDark}
+            readOnly={webReadOnly}
+            codexVoice={canUseVoice ? codexVoice : undefined}
+            footer={sidebarHostFooter}
+            onSelectGroup={(groupId) => {
+              if (!workspaceReplaced && groupId === selectedGroupId) onSelectGroup(groupId);
+              else requestWorkspaceNavigation(() => onSelectGroup(groupId));
+            }}
+            onWarmGroup={onWarmGroup}
+            onCreateGroup={onCreateGroup}
+            onJoinGroup={onJoinGroup}
+            onClose={onCloseSidebar}
+            onToggleCollapse={onToggleSidebar}
+            onResizeWidth={onResizeSidebar}
+            onReorderSection={onReorderGroupsInSection}
+            onArchiveGroup={onArchiveGroup}
+            onRestoreGroup={onRestoreGroup}
+            onControlGroup={webReadOnly ? undefined : onControlGroup}
+            onDeleteGroup={webReadOnly || !canAccessAccount ? undefined : onDeleteGroup}
+            onOpenGroupConnections={
+              !webReadOnly && canAccessAccount ? setGroupConnections : undefined
+            }
+            onOpenGroupAutomation={webReadOnly ? undefined : openGroupAutomation}
+            pendingInbox={
+              onOpenMessage ? { active: inboxShown, onOpen: openPendingInbox } : undefined
+            }
+          />
+        ) : null}
+
+        <main
+          data-group-shell
+          inert={(!connectEmbedded && isSmallScreen && sidebarOpen) || undefined}
+          className="absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden md:relative md:inset-auto bg-transparent md:bg-[var(--color-chat-bg)]"
+        >
+          {remoteWorkspace ||
+            (inboxShown && onOpenMessage ? (
+              <PendingInbox
+                orderedGroups={orderedGroups}
+                archivedGroupIds={archivedGroupIds}
+                isDark={isDark}
+                groupLabelById={groupLabelById}
+                onOpenSidebar={onOpenSidebar}
+                chetAttention={chetAttention}
+                voiceMenuKey={voiceMenuKey}
+                voiceStatusBar={voiceStatusBar}
+                onOpenGroup={openGroupFromInbox}
+                onOpenMessage={onOpenMessage}
+              />
+            ) : (
+              <>
+                <AppHeader
+                  mobileReadingHidden={isSmallScreen && mobileReadingHidden}
+                  mobileReadingOverlay={isSmallScreen && mobileReadingOverlay}
+                  workControlsRef={setWorkControlsHost}
+                  sidePanelControlsRef={setSidePanelControlsHost}
+                  theme={theme}
+                  textScale={textScale}
+                  onThemeChange={onThemeChange}
+                  onTextScaleChange={onTextScaleChange}
+                  webReadOnly={webReadOnly}
+                  selectedGroupId={selectedGroupId}
+                  groupDoc={groupDoc}
+                  selectedGroupRunning={selectedGroupRunning}
+                  selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
+                  sseStatus={sseStatus}
+                  onOpenSidebar={onOpenSidebar}
+                  onOpenGroupEdit={onOpenGroupEdit}
+                  onOpenSearch={onOpenSearch}
+                  searchOpen={searchOpen}
+                  onOpenContext={onOpenContext}
+                  onControlGroup={webReadOnly ? undefined : onControlGroup}
+                  onOpenSettings={onOpenSettings}
+                  canAccessAccount={canAccessAccount}
+                  accountLabel={accountLabel}
+                  onOpenAccount={onOpenAccount}
+                  onOpenMobileMenu={onOpenMobileMenu}
+                  hostStatusAllowed={hostStatusAllowed}
+                  voiceKey={voiceMenuKey}
+                  chetAttention={chetAttention}
+                />
+                {voiceStatusBar && <div className="mt-12 shrink-0 md:hidden">{voiceStatusBar}</div>}
+
+                <div
+                  ref={contentRef}
+                  className={`relative flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ${
+                    isTransitioning ? "opacity-0" : "opacity-100"
+                  }`}
+                  onTouchStart={onTouchStart}
+                  onTouchEnd={onTouchEnd}
+                >
+                  <div className="absolute inset-0 flex min-h-0 flex-col">
+                    <ErrorBoundary>
+                      <ChatTab
+                        onMobileReadingHiddenChange={setMobileReadingHidden}
+                        onMobileReadingOverlayChange={setMobileReadingOverlay}
+                        workControlsHost={workControlsHost}
+                        sidePanelControlsHost={sidePanelControlsHost}
+                        isDark={isDark}
+                        isSmallScreen={isSmallScreen}
+                        readOnly={webReadOnly}
+                        canCreateGroup={!!onCreateGroup}
+                        mobileAppHeaderReserved={!!voiceStatusBar}
+                        voiceHeaderKey={!webReadOnly && canUseVoice}
+                        selectedGroupId={selectedGroupId}
+                        selectedGroupRunning={selectedGroupRunning}
+                        selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
+                        selectedGroupActorsHydrating={selectedGroupActorsHydrating}
+                        selectedGroupActorStatusProvisional={selectedGroupActorStatusProvisional}
+                        groupLabelById={groupLabelById}
+                        actors={actors}
+                        runtimeActors={runtimeActors}
+                        renderRuntimeActor={(actorId, view) => {
+                          const actor = runtimeActors.find((item) => item.id === actorId) || null;
+                          return (
+                            <ActorTab
+                              actor={actor}
+                              groupId={selectedGroupId}
+                              agentState={
+                                (groupContext?.agent_states || []).find(
+                                  (item) => item.id === actorId,
+                                ) || null
+                              }
+                              termEpoch={getTermEpoch(actorId)}
+                              busy={busy}
+                              isDark={isDark}
+                              isSmallScreen={isSmallScreen}
+                              isVisible={view.isVisible}
+                              density={view.density}
+                              onMaximize={view.onMaximize}
+                              onRestoreLayout={view.onRestoreLayout}
+                              restoreLayout={view.restoreLayout}
+                              navigation={view.navigation}
+                              onPage={view.onPage}
+                              readOnly={webReadOnly}
+                              actorStatusProvisional={selectedGroupActorStatusProvisional}
+                              onToggleEnabled={(running) =>
+                                actor && onToggleActorEnabled(actor, running)
+                              }
+                              onRelaunch={() => actor && onRelaunchActor(actor)}
+                              onNewSession={() => actor && onNewActorSession(actor)}
+                              onEdit={() => actor && onEditActor(actor)}
+                              onRemove={() => actor && onRemoveActor(actor)}
+                              onInbox={() => actor && onOpenActorInbox(actor)}
+                              onStatusChange={onRefreshActors}
+                            />
+                          );
+                        }}
+                        recipientActors={recipientActors}
+                        recipientActorsBusy={recipientActorsBusy}
+                        destGroupScopeLabel={destGroupScopeLabel}
+                        mentionFilter={mentionFilter}
+                        mentionKind={mentionKind}
+                        mentionActorScope={mentionActorScope}
+                        scrollRef={eventContainerRef}
+                        composerRef={composerRef}
+                        fileInputRef={fileInputRef}
+                        chatAtBottomRef={chatAtBottomRef}
+                        appendComposerFiles={appendComposerFiles}
+                        onStartGroup={onStartGroup}
+                        showMentionMenu={showMentionMenu}
+                        setShowMentionMenu={setShowMentionMenu}
+                        setMentionFilter={setMentionFilter}
+                        setMentionKind={setMentionKind}
+                        setMentionActorScope={setMentionActorScope}
+                        setMentionTargetGroupId={setMentionTargetGroupId}
+                      />
+                    </ErrorBoundary>
+                  </div>
+                </div>
+              </>
+            ))}
+        </main>
+      </div>
+
       {!connectEmbedded ? (
-        <GroupSidebar
-          connect={connect}
-          orderedGroups={orderedGroups}
-          archivedGroupIds={archivedGroupIds}
-          selectedGroupId={workspaceReplaced ? "" : selectedGroupId}
-          isOpen={sidebarOpen}
-          isCollapsed={sidebarCollapsed}
-          sidebarWidth={sidebarWidth}
-          isDark={isDark}
-          readOnly={webReadOnly}
-          codexVoice={canUseVoice ? codexVoice : undefined}
-          footer={<HostStatusLine enabled={hostStatusEnabled} />}
-          onSelectGroup={(groupId) => {
-            if (!workspaceReplaced && groupId === selectedGroupId) onSelectGroup(groupId);
-            else requestWorkspaceNavigation(() => onSelectGroup(groupId));
-          }}
-          onWarmGroup={onWarmGroup}
-          onCreateGroup={onCreateGroup}
-          onJoinGroup={onJoinGroup}
-          onClose={onCloseSidebar}
-          onToggleCollapse={onToggleSidebar}
-          onResizeWidth={onResizeSidebar}
-          onReorderSection={onReorderGroupsInSection}
-          onArchiveGroup={onArchiveGroup}
-          onRestoreGroup={onRestoreGroup}
-          onControlGroup={webReadOnly ? undefined : onControlGroup}
-          onDeleteGroup={webReadOnly || !canAccessAccount ? undefined : onDeleteGroup}
-          onOpenGroupConnections={
-            !webReadOnly && canAccessAccount ? setGroupConnections : undefined
-          }
-          onOpenGroupAutomation={webReadOnly ? undefined : openGroupAutomation}
-          pendingInbox={
-            onOpenMessage ? { active: inboxShown, onOpen: openPendingInbox } : undefined
-          }
+        <AppStatusBar
+          hostStatusEnabled={hostStatusEnabled}
+          sseStatus={sseStatus}
+          groupTitle={groupDoc?.title || undefined}
+          runningActorCount={runningActorCount}
+          totalActorCount={runtimeActors.length}
         />
       ) : null}
-
-      <main
-        data-group-shell
-        inert={(!connectEmbedded && isSmallScreen && sidebarOpen) || undefined}
-        className="absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden md:relative md:inset-auto bg-transparent md:bg-[var(--color-chat-bg)]"
-      >
-        {remoteWorkspace ||
-          (inboxShown && onOpenMessage ? (
-            <PendingInbox
-              orderedGroups={orderedGroups}
-              archivedGroupIds={archivedGroupIds}
-              isDark={isDark}
-              groupLabelById={groupLabelById}
-              onOpenSidebar={onOpenSidebar}
-              chetAttention={chetAttention}
-              voiceMenuKey={voiceMenuKey}
-              voiceStatusBar={voiceStatusBar}
-              onOpenGroup={openGroupFromInbox}
-              onOpenMessage={onOpenMessage}
-            />
-          ) : (
-            <>
-              <AppHeader
-                mobileReadingHidden={isSmallScreen && mobileReadingHidden}
-                mobileReadingOverlay={isSmallScreen && mobileReadingOverlay}
-                workControlsRef={setWorkControlsHost}
-                sidePanelControlsRef={setSidePanelControlsHost}
-                theme={theme}
-                textScale={textScale}
-                onThemeChange={onThemeChange}
-                onTextScaleChange={onTextScaleChange}
-                webReadOnly={webReadOnly}
-                selectedGroupId={selectedGroupId}
-                groupDoc={groupDoc}
-                selectedGroupRunning={selectedGroupRunning}
-                selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
-                sseStatus={sseStatus}
-                onOpenSidebar={onOpenSidebar}
-                onOpenGroupEdit={onOpenGroupEdit}
-                onOpenSearch={onOpenSearch}
-                searchOpen={searchOpen}
-                onOpenContext={onOpenContext}
-                onControlGroup={webReadOnly ? undefined : onControlGroup}
-                onOpenSettings={onOpenSettings}
-                canAccessAccount={canAccessAccount}
-                accountLabel={accountLabel}
-                onOpenAccount={onOpenAccount}
-                onOpenMobileMenu={onOpenMobileMenu}
-                hostStatusAllowed={hostStatusAllowed}
-                voiceKey={voiceMenuKey}
-                chetAttention={chetAttention}
-              />
-              {voiceStatusBar && <div className="mt-12 shrink-0 md:hidden">{voiceStatusBar}</div>}
-
-              <div
-                ref={contentRef}
-                className={`relative flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ${
-                  isTransitioning ? "opacity-0" : "opacity-100"
-                }`}
-                onTouchStart={onTouchStart}
-                onTouchEnd={onTouchEnd}
-              >
-                <div className="absolute inset-0 flex min-h-0 flex-col">
-                  <ErrorBoundary>
-                    <ChatTab
-                      onMobileReadingHiddenChange={setMobileReadingHidden}
-                      onMobileReadingOverlayChange={setMobileReadingOverlay}
-                      workControlsHost={workControlsHost}
-                      sidePanelControlsHost={sidePanelControlsHost}
-                      isDark={isDark}
-                      isSmallScreen={isSmallScreen}
-                      readOnly={webReadOnly}
-                      canCreateGroup={!!onCreateGroup}
-                      mobileAppHeaderReserved={!!voiceStatusBar}
-                      voiceHeaderKey={!webReadOnly && canUseVoice}
-                      selectedGroupId={selectedGroupId}
-                      selectedGroupRunning={selectedGroupRunning}
-                      selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
-                      selectedGroupActorsHydrating={selectedGroupActorsHydrating}
-                      selectedGroupActorStatusProvisional={selectedGroupActorStatusProvisional}
-                      groupLabelById={groupLabelById}
-                      actors={actors}
-                      runtimeActors={runtimeActors}
-                      renderRuntimeActor={(actorId, view) => {
-                        const actor = runtimeActors.find((item) => item.id === actorId) || null;
-                        return (
-                          <ActorTab
-                            actor={actor}
-                            groupId={selectedGroupId}
-                            agentState={
-                              (groupContext?.agent_states || []).find(
-                                (item) => item.id === actorId,
-                              ) || null
-                            }
-                            termEpoch={getTermEpoch(actorId)}
-                            busy={busy}
-                            isDark={isDark}
-                            isSmallScreen={isSmallScreen}
-                            isVisible={view.isVisible}
-                            density={view.density}
-                            onMaximize={view.onMaximize}
-                            onRestoreLayout={view.onRestoreLayout}
-                            restoreLayout={view.restoreLayout}
-                            navigation={view.navigation}
-                            onPage={view.onPage}
-                            readOnly={webReadOnly}
-                            actorStatusProvisional={selectedGroupActorStatusProvisional}
-                            onToggleEnabled={(running) =>
-                              actor && onToggleActorEnabled(actor, running)
-                            }
-                            onRelaunch={() => actor && onRelaunchActor(actor)}
-                            onNewSession={() => actor && onNewActorSession(actor)}
-                            onEdit={() => actor && onEditActor(actor)}
-                            onRemove={() => actor && onRemoveActor(actor)}
-                            onInbox={() => actor && onOpenActorInbox(actor)}
-                            onStatusChange={onRefreshActors}
-                          />
-                        );
-                      }}
-                      recipientActors={recipientActors}
-                      recipientActorsBusy={recipientActorsBusy}
-                      destGroupScopeLabel={destGroupScopeLabel}
-                      mentionFilter={mentionFilter}
-                      mentionKind={mentionKind}
-                      mentionActorScope={mentionActorScope}
-                      scrollRef={eventContainerRef}
-                      composerRef={composerRef}
-                      fileInputRef={fileInputRef}
-                      chatAtBottomRef={chatAtBottomRef}
-                      appendComposerFiles={appendComposerFiles}
-                      onStartGroup={onStartGroup}
-                      showMentionMenu={showMentionMenu}
-                      setShowMentionMenu={setShowMentionMenu}
-                      setMentionFilter={setMentionFilter}
-                      setMentionKind={setMentionKind}
-                      setMentionActorScope={setMentionActorScope}
-                      setMentionTargetGroupId={setMentionTargetGroupId}
-                    />
-                  </ErrorBoundary>
-                </div>
-              </div>
-            </>
-          ))}
-      </main>
 
       <WorkspaceNavigationDialog />
       <GroupConnectionsControl

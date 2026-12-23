@@ -6,7 +6,7 @@ import { Textarea } from "../../components/ui/textarea";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { chetRefusalText } from "./chetText";
 import type { ChetComposerProblem } from "./useChetConversation";
-import { isComposerSendKeystroke, useComposerSendKey } from "../../stores/composerSendKey";
+import { isComposerSendKeystroke } from "../../stores/composerSendKey";
 
 function Notice({
   tone,
@@ -60,7 +60,6 @@ export function ChetComposer({
   /** Why nothing can be sent now (Chet is stopped); the draft stays editable. */
   sendBlocked?: string;
 }) {
-  const sendKey = useComposerSendKey();
   const { t } = useTranslation("modals");
 
   let notice: ReactNode = null;
@@ -115,17 +114,13 @@ export function ChetComposer({
             rows={2}
             aria-label={t("chet.composer.inputLabel")}
             placeholder={t("chet.composer.placeholder")}
-            title={
-              // The title mirrors the composer's send-key preference: Enter sends only
-              // when that preference is set, and the hint says so.
-              sendKey === "enter" ? t("chat:sendKeyEnter") : t("chet.composer.sendHint")
-            }
+            title={t("chat:sendKeyEnter")}
             onChange={(event) => onText(event.target.value)}
             onKeyDown={(event) => {
               const native = event.nativeEvent as KeyboardEvent & { keyCode?: number };
               if (native.isComposing || native.keyCode === 229) return;
               if (event.key !== "Enter") return;
-              if (!isComposerSendKeystroke(sendKey, event)) return;
+              if (!isComposerSendKeystroke(event)) return;
               event.preventDefault();
               if (!sendBlocked) onSend();
             }}

@@ -126,10 +126,7 @@ export function AppHeader({
       data-group-work-shortcuts-host
     >
       {!webReadOnly && (
-        <div
-          className="flex shrink-0 items-center gap-0.5 border-r border-[var(--glass-border-subtle)] pr-2"
-          data-group-work-shortcuts
-        >
+        <div className="flex shrink-0 items-center gap-0.5" data-group-work-shortcuts>
           <IconButton
             type="button"
             variant="ghost"
@@ -145,7 +142,7 @@ export function AppHeader({
             label={t("searchMessages")}
             data-message-search-trigger
           >
-            <SearchIcon size={18} strokeWidth={1.25} />
+            <SearchIcon size={15} strokeWidth={1.5} />
           </IconButton>
           <IconButton
             type="button"
@@ -156,7 +153,7 @@ export function AppHeader({
             className="text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
             label={t("context")}
           >
-            <ClipboardIcon size={18} strokeWidth={1.25} />
+            <ClipboardIcon size={15} strokeWidth={1.5} />
           </IconButton>
         </div>
       )}
@@ -164,7 +161,7 @@ export function AppHeader({
   );
   return (
     <header
-      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top,0px)] z-20 flex h-[var(--app-mobile-header-height,48px)] shrink-0 items-center px-[12px] pt-[var(--app-mobile-header-inset,0px)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-11 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
+      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top,0px)] z-20 flex h-[var(--app-mobile-header-height,48px)] shrink-0 items-center px-[12px] pt-[var(--app-mobile-header-inset,0px)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-10 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
       inert={mobileReadingHidden || undefined}
       aria-hidden={mobileReadingHidden || undefined}
       data-app-header
@@ -195,7 +192,7 @@ export function AppHeader({
           {!webReadOnly && voiceKey}
           <div className="min-w-0">
             <h1
-              className="min-w-0 truncate text-base font-semibold leading-tight text-[var(--color-text-primary)]"
+              className="min-w-0 truncate text-sm font-semibold leading-tight text-[var(--color-text-primary)]"
               title={groupTitle}
               data-group-title
             >
@@ -213,7 +210,7 @@ export function AppHeader({
               data-group-title-edit
               onClick={onOpenGroupEdit}
             >
-              <EditIcon size={18} strokeWidth={1.25} />
+              <EditIcon size={15} strokeWidth={1.35} />
             </IconButton>
           )}
           {selectedStatus && (
@@ -282,7 +279,7 @@ export function AppHeader({
         )}
       </div>
       <div
-        className="flex shrink-0 items-center justify-end gap-1 md:gap-2 md:min-w-[max(7.5rem,calc(var(--group-side-panel-width,0px)-1rem+4px))]"
+        className="flex shrink-0 items-center justify-end gap-1 md:gap-1.5 md:min-w-[max(7.5rem,calc(var(--group-side-panel-width,0px)-1rem+4px))]"
         data-group-header-resources
       >
         <div
@@ -292,7 +289,11 @@ export function AppHeader({
         />
         {!webReadOnly && (
           <>
-            <div className="hidden shrink-0 border-l border-[var(--glass-border-subtle)] pl-2 @min-[760px]/group-header:block">
+            <span
+              aria-hidden="true"
+              className="hidden h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)] @min-[760px]/group-header:block"
+            />
+            <div className="hidden shrink-0 @min-[760px]/group-header:block">
               <AppSettingsMenu
                 key={selectedGroupId}
                 theme={theme}

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { isAutoRecoveringAnalystDisconnect } from "../../features/codexVoice/codexVoiceAttention";
 import {
   CodexVoiceAnalystPane,
+  ChetActivitySummary,
   ChetActivityToggle,
 } from "../../features/codexVoice/CodexVoiceConsolePanes";
 import { CodexVoiceSplitLayout } from "../../features/codexVoice/CodexVoiceSplitLayout";
@@ -282,7 +283,7 @@ export function CodexVoiceAnalystModal({
       titleId="codex-voice-analyst-title"
       closeAriaLabel={t("chet.minimize")}
       closeIcon={<ChevronDownIcon size={18} aria-hidden="true" />}
-      headerClassName={`!gap-1.5 !py-2 [&>div:first-child]:pr-0 [&>div:last-child]:gap-1 ${splitLayout ? "!px-3" : "!px-2 max-[350px]:!px-1 sm:!px-4"}`}
+      headerClassName={`!gap-1.5 !py-2 [&>div:first-child]:pr-0 [&>div:last-child]:gap-1.5 ${splitLayout ? "!px-3.5" : "!px-2 max-[350px]:!px-1 sm:!px-4"}`}
       panelClassName={
         anchor
           ? "h-[820px] w-[1180px] overflow-hidden"
@@ -291,7 +292,7 @@ export function CodexVoiceAnalystModal({
       anchor={panelAnchor}
       modalRef={modalRef}
       title={
-        <div className="flex items-center gap-1 sm:gap-2 @container/chetTitle">
+        <div className="flex items-center gap-1.5 sm:gap-2 @container/chetTitle">
           <ChetHead
             size={isSmallScreen ? 16 : 32}
             working={chet.working || controller.analystWorking}
@@ -309,14 +310,13 @@ export function CodexVoiceAnalystModal({
             onRetried={() => void controller.refresh()}
           />
           {splitLayout && (
-            <ChetActivityToggle
+            <ChetActivitySummary
               controller={controller}
               analystPhase={analystPhase}
               notReady={Boolean(analystProblem)}
               attentionCount={attentionCount}
               hasNewResult={hasNewResult}
               expanded={analystExpanded}
-              onToggle={() => setAnalystExpanded((expanded) => !expanded)}
               lifecycle={chet.lifecycle}
             />
           )}
@@ -325,6 +325,24 @@ export function CodexVoiceAnalystModal({
       headerActions={
         <>
           <ChetUnattendedSwitch />
+          {splitLayout && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1 h-4 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+              />
+              <ChetActivityToggle
+                controller={controller}
+                analystPhase={analystPhase}
+                notReady={Boolean(analystProblem)}
+                attentionCount={attentionCount}
+                hasNewResult={hasNewResult}
+                expanded={analystExpanded}
+                onToggle={() => setAnalystExpanded((expanded) => !expanded)}
+                lifecycle={chet.lifecycle}
+              />
+            </>
+          )}
           {!splitLayout && !(confirmation && analystVisible) && (
             <ChetHeadActions controller={controller} chet={chet} />
           )}

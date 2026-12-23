@@ -670,6 +670,7 @@ export function VoiceSecretaryComposerControl({
   openRef.current = open;
   const [showAssistantModeMenu, setShowAssistantModeMenu] = useState(false);
   const [showAssistantLanguageMenu, setShowAssistantLanguageMenu] = useState(false);
+  const [showVoiceMobileMenu, setShowVoiceMobileMenu] = useState(false);
   const assistantModeTriggerRef = useRef<HTMLButtonElement>(null);
   const assistantLanguageTriggerRef = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
@@ -7319,7 +7320,7 @@ export function VoiceSecretaryComposerControl({
                 ? isDark
                   ? "border-rose-400/30 bg-rose-500/10"
                   : "border-rose-200 bg-rose-50/70"
-                : "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]",
+                : "border-transparent bg-transparent",
             )}
             role="group"
             aria-label={t("voiceSecretaryTitle", { defaultValue: "Voice Secretary" })}
@@ -7341,6 +7342,11 @@ export function VoiceSecretaryComposerControl({
                       : "text-[var(--color-text-secondary)] hover:bg-black/5 hover:text-gray-900",
               )}
               onClick={(event) => void handleAssistantRowRecordClick(event)}
+              onContextMenu={(event) => {
+                if (controlDisabled) return;
+                event.preventDefault();
+                setShowVoiceMobileMenu(true);
+              }}
               disabled={
                 !!actionBusy ||
                 recordingStarting ||
@@ -7368,6 +7374,8 @@ export function VoiceSecretaryComposerControl({
               key={selectedGroupId}
               disabled={controlDisabled}
               settingsLocked={recording || recordingStarting || recordingFinishing}
+              open={showVoiceMobileMenu}
+              onOpenChange={setShowVoiceMobileMenu}
               promptAutoRefine={promptAutoRefine}
               onPromptAutoRefineChange={updatePromptAutoRefine}
               mode={composerCaptureMode}

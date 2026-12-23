@@ -114,7 +114,7 @@ export function MobileMenuSheet({
           <div className="w-12 h-1.5 rounded-full bg-black/15 dark:bg-white/20" data-sheet-handle />
         </div>
 
-        <div className="px-6 pb-4 md:pt-5 flex items-center justify-between gap-3">
+        <div className="px-5 pb-3 md:pt-5 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div
               className={classNames(
@@ -131,9 +131,10 @@ export function MobileMenuSheet({
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
             className={classNames(
-              "h-11 w-11 rounded-lg transition-colors",
+              "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-[var(--glass-tab-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]",
               "text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
             )}
             aria-label={t("closeMenu")}

@@ -1157,7 +1157,6 @@
     "composer": {
       "inputLabel": "Chet へのメッセージ",
       "placeholder": "Chet に質問、または作業を依頼…",
-      "sendHint": "Ctrl / ⌘ + Enter で送信",
       "send": "送信",
       "refused": "送信されませんでした：{{error}}",
       "duplicateRisk": "前のメッセージはすでに送信されている可能性があります。新しいメッセージとして送ると二重に実行されることがあります。",

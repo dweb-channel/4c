@@ -2,18 +2,13 @@
 import { act, useRef, type Dispatch, type SetStateAction } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import {
-  createComposerAgentMentionToken,
-  createComposerGroupMentionToken,
-} from "../../hooks/composerGroupMentions";
+import { createComposerAgentMentionToken } from "../../hooks/composerGroupMentions";
 import { useComposerStore } from "../../stores/useComposerStore";
 import { useComposerMentionInput } from "./useComposerMentionInput";
 
 const noop = () => {};
-const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-let insert: (text: string) => void;
 
 function setter<T>(read: () => T, write: (value: T) => void): Dispatch<SetStateAction<T>> {
   return (value) => write(typeof value === "function" ? (value as (old: T) => T)(read()) : value);
@@ -44,27 +39,20 @@ function Fixture() {
     setTargetGroupId: noop,
     updateMenuPosition: noop,
   });
-  insert = (value) =>
-    api.insertTextAtSelection(value, (next, caret) => api.updateText(next, caret, caret));
   return (
-    <>
-      <textarea
-        ref={input}
-        value={text}
-        onSelect={(event) => api.rememberSelection(event.currentTarget)}
-        onChange={(event) =>
-          api.updateText(
-            event.target.value,
-            event.target.selectionStart,
-            event.target.selectionEnd,
-            (event.nativeEvent as InputEvent).inputType,
-          )
-        }
-      />
-      <button type="button" onPointerDown={() => api.rememberSelection(input.current!)}>
-        Choose template
-      </button>
-    </>
+    <textarea
+      ref={input}
+      value={text}
+      onSelect={(event) => api.rememberSelection(event.currentTarget)}
+      onChange={(event) =>
+        api.updateText(
+          event.target.value,
+          event.target.selectionStart,
+          event.target.selectionEnd,
+          (event.nativeEvent as InputEvent).inputType,
+        )
+      }
+    />
   );
 }
 
@@ -78,15 +66,12 @@ beforeEach(() => {
     composerGroupMentionTokens: [],
     composerAgentMentionTokens: [],
   });
-  Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
-  if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
-  else Reflect.deleteProperty(document, "execCommand");
 });
 
 async function prepare(text: string, start: number, end = start) {
@@ -96,53 +81,10 @@ async function prepare(text: string, start: number, end = start) {
   input.focus();
   input.setSelectionRange(start, end);
   await act(async () => {
-    host.querySelector("button")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    host.querySelector("button")!.focus();
+    input.dispatchEvent(new Event("select", { bubbles: true }));
   });
   return input;
 }
-
-it("uses native insertText and the normal input event instead of replacing the controlled value", async () => {
-  const input = await prepare("left old right", 5, 8);
-  const fallbackText = "native";
-  vi.mocked(document.execCommand).mockImplementation((command, _showUi, value) => {
-    expect(command).toBe("insertText");
-    expect(document.activeElement).toBe(input);
-    expect(input.selectionStart).toBe(5);
-    expect(input.selectionEnd).toBe(8);
-    const next = input.value.slice(0, 5) + value + input.value.slice(8);
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, next);
-    input.setSelectionRange(5 + value!.length, 5 + value!.length);
-    input.dispatchEvent(
-      new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }),
-    );
-    return true;
-  });
-  await act(async () => insert(fallbackText));
-  expect(document.execCommand).toHaveBeenCalledOnce();
-  expect(useComposerStore.getState().composerText).toBe("left native right");
-  expect(input.selectionStart).toBe(11);
-});
-
-it("drops a replaced mention while preserving an untouched earlier reference", async () => {
-  const text = "#group @worker end";
-  const group = createComposerGroupMentionToken({ groupId: "g", token: "#group", start: 0 })!;
-  const agent = createComposerAgentMentionToken({
-    actorId: "worker",
-    token: "@worker",
-    start: 7,
-    scope: "selected",
-  })!;
-  useComposerStore.setState({
-    composerGroupMentionTokens: [group],
-    composerAgentMentionTokens: [agent],
-  });
-  await prepare(text, 7, 14);
-  await act(async () => insert("text"));
-  expect(useComposerStore.getState().composerText).toBe("#group text end");
-  expect(useComposerStore.getState().composerGroupMentionTokens).toEqual([group]);
-  expect(useComposerStore.getState().composerAgentMentionTokens).toEqual([]);
-});
 
 it("rebases surviving mentions when Undo restores a selected replacement or deletion, then Redo", async () => {
   const agent = createComposerAgentMentionToken({

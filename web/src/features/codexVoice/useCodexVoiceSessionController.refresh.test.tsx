@@ -365,7 +365,7 @@ it("does not let a slow status read replace the ACP queue accepted by a later co
   await mount();
   await act(async () =>
     [...host.querySelectorAll("button")]
-      .find((b) => b.textContent === "codexVoiceShowAnalyst")!
+      .find((b) => b.getAttribute("aria-label") === "codexVoiceShowAnalyst")!
       .click(),
   );
   const pending = deferred<ReturnType<typeof snapshot>>();
@@ -410,7 +410,7 @@ it("recovers the controller's failed read while ordinary ACP snapshots keep arri
   await mount();
   await act(async () =>
     [...host.querySelectorAll("button")]
-      .find((button) => button.textContent === "codexVoiceShowAnalyst")!
+      .find((button) => button.getAttribute("aria-label") === "codexVoiceShowAnalyst")!
       .click(),
   );
   fixture.active.mockResolvedValue(failure);

@@ -23,26 +23,25 @@ import { VoiceAnalystTerminal } from "./VoiceAnalystTerminal";
 
 type InterruptChange = ComponentProps<typeof VoiceAnalystTerminal>["onInterruptChange"];
 
-/** One disclosure stays beside the name while the panel widens to show Activity. */
-export function ChetActivityToggle({
-  controller,
-  analystPhase,
-  notReady,
-  attentionCount,
-  hasNewResult,
-  expanded,
-  onToggle,
-  lifecycle,
-}: {
+type ChetActivityMetaProps = {
   controller: CodexVoiceSessionController;
   analystPhase: string;
   notReady: boolean;
   attentionCount: number;
   hasNewResult: boolean;
   expanded: boolean;
-  onToggle(): void;
   lifecycle: ChetLifecycle;
-}) {
+};
+
+function useChetActivityMeta({
+  controller,
+  analystPhase,
+  notReady,
+  attentionCount,
+  hasNewResult,
+  expanded,
+  lifecycle,
+}: ChetActivityMetaProps) {
   const { t } = useTranslation("modals");
   const runtime = controller.analyst?.runtime;
   const runtimeLabel = runtime ? structuredVoiceRuntimeLabel(runtime, "chet") : "";
@@ -59,50 +58,62 @@ export function ChetActivityToggle({
     : hasNewResult
       ? t("codexVoiceAnalystNewResult")
       : "";
+  return { showSummary, summary, label, attention };
+}
+
+/** 运行态下紧随标题的轻量状态摘要；停机或展开工作过程时收起不占位。 */
+export function ChetActivitySummary(props: ChetActivityMetaProps) {
+  const { showSummary, summary, attention } = useChetActivityMeta(props);
+  if (!showSummary || (!attention && !summary)) return null;
   return (
-    <div
-      className="flex min-w-0 flex-1 items-center gap-2 text-xs"
-      data-codex-voice-analyst-bar={!expanded || undefined}
+    <span
+      data-codex-voice-analyst-bar=""
+      className="min-w-0 truncate text-xs text-[var(--color-text-muted)] @max-[200px]/chetTitle:sr-only"
+      title={summary || undefined}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-lcd-key
-        className="relative shrink-0 @max-[240px]/chetTitle:!px-1.5"
-        title={showSummary ? [label, attention, summary].filter(Boolean).join(" · ") : label}
-        aria-label={label}
-        aria-expanded={expanded}
-        aria-controls="codex-voice-analyst-pane"
-        onClick={onToggle}
-      >
-        <TerminalIcon size={16} className="@min-[240px]/chetTitle:hidden" aria-hidden="true" />
-        <span className="@max-[240px]/chetTitle:hidden">{label}</span>
-        {!expanded && attention ? (
-          <span
-            data-status-dot="attention"
-            className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full bg-amber-500"
-            aria-hidden="true"
-          />
-        ) : null}
-      </Button>
-      {showSummary && (
-        <span
-          className="min-w-0 truncate text-[var(--color-text-muted)] @max-[180px]/chetTitle:sr-only"
-          title={summary}
-        >
-          {attention && (
-            <span
-              data-pending-state
-              className="mr-2 font-semibold text-[var(--color-accent-primary)]"
-            >
-              {attention}
-            </span>
-          )}
-          {summary}
+      {attention ? (
+        <span data-pending-state className="mr-1.5 font-medium text-[var(--color-accent-primary)]">
+          {attention}
         </span>
-      )}
-    </div>
+      ) : null}
+      {summary}
+    </span>
+  );
+}
+
+/** 位于顶栏右侧的轻量工作过程开关图标按钮，展开时高亮，有待处理时带圆点提醒。 */
+export function ChetActivityToggle({
+  onToggle,
+  ...metaProps
+}: ChetActivityMetaProps & { onToggle(): void }) {
+  const { expanded } = metaProps;
+  const { showSummary, summary, label, attention } = useChetActivityMeta(metaProps);
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      data-lcd-key
+      className={`relative rounded-lg ${
+        expanded
+          ? "bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)] hover:bg-[var(--glass-tab-bg-active)]"
+          : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+      }`}
+      title={showSummary ? [label, attention, summary].filter(Boolean).join(" · ") : label}
+      aria-label={label}
+      aria-expanded={expanded}
+      aria-controls="codex-voice-analyst-pane"
+      onClick={onToggle}
+    >
+      <TerminalIcon size={17} strokeWidth={1.6} aria-hidden="true" />
+      {!expanded && attention ? (
+        <span
+          data-status-dot="attention"
+          className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-amber-500"
+          aria-hidden="true"
+        />
+      ) : null}
+    </Button>
   );
 }
 

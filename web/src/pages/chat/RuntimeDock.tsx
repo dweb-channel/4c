@@ -471,8 +471,8 @@ function RuntimeDockActorButtonView({
             type="button"
             {...getReferenceProps({ onClick: handleOpenInspector })}
             className={classNames(
-              "group pointer-events-auto relative flex h-[50px] shrink-0 items-center justify-center rounded-full shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/40 focus-visible:ring-offset-0",
-              "w-[50px] bg-transparent",
+              "group pointer-events-auto relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-[0_10px_24px_-20px_rgba(0,0,0,0.45)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-0",
+              "bg-transparent",
               "hover:scale-[1.05] active:scale-[0.95]",
             )}
             data-lcd-dock-button
@@ -670,10 +670,7 @@ export function RuntimeDock({
       <button
         type="button"
         onClick={onAddAgent}
-        className={classNames(
-          "group/add-agent pointer-events-auto relative flex h-[50px] w-[50px] flex-shrink-0 items-center justify-center rounded-full bg-transparent shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/35",
-          isSmallScreen && "mb-1",
-        )}
+        className="group/add-agent pointer-events-auto relative flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-transparent transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
         aria-label={t("addAgent", { defaultValue: "Add an agent" })}
         title={t("addAgent", { defaultValue: "Add an agent" })}
         data-lcd-dock-add
@@ -681,15 +678,12 @@ export function RuntimeDock({
         <span
           aria-hidden="true"
           className={classNames(
-            "relative z-[1] flex items-center justify-center rounded-full border shadow-[0_18px_34px_-22px_rgba(15,23,42,0.4)] transition-[transform,box-shadow,border-color,background-color,color] duration-200",
+            "relative z-[1] flex items-center justify-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--color-bg-elevated)] text-[var(--color-text-secondary)] shadow-[0_8px_18px_-14px_rgba(0,0,0,0.35)] transition-[transform,box-shadow,border-color,background-color,color] duration-200 group-hover/add-agent:border-[var(--glass-border)] group-hover/add-agent:bg-[var(--glass-bg-hover)] group-hover/add-agent:text-[var(--color-text-primary)]",
             // Add takes the size of the members' tiles.
-            isSmallScreen ? "h-[33px] w-[33px]" : "h-[37px] w-[37px]",
-            isDark
-              ? "border-white/10 bg-slate-900 text-slate-100 group-hover/add-agent:border-white/16 group-hover/add-agent:bg-slate-950"
-              : "border-black/10 bg-white text-[rgb(35,36,37)] group-hover/add-agent:border-black/14 group-hover/add-agent:bg-white/96",
+            isSmallScreen ? "h-[30px] w-[30px]" : "h-8 w-8",
           )}
         >
-          <PlusIcon size={18} strokeWidth={2.1} />
+          <PlusIcon size={15} strokeWidth={2} />
         </span>
       </button>
     ) : null;
@@ -775,7 +769,7 @@ function RuntimeDockTerminalButton({
     <button
       type="button"
       onClick={onOpen}
-      className="pointer-events-auto relative flex h-[50px] w-[50px] shrink-0 items-center justify-center bg-transparent"
+      className="pointer-events-auto relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-transparent text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)]"
       data-lcd-dock-button
       {...state}
     >

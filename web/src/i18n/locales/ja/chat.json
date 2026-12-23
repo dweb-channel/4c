@@ -335,11 +335,7 @@
   "modeMailDesc": "今は中断せず受信箱に追加",
   "messageType": "メッセージモード",
   "messageTypeOptions": "メッセージモードのオプション",
-  "sendKeyOptions": "送信キー",
   "sendKeyEnter": "Enter で送信、Shift+Enter で改行",
-  "sendKeyModEnter": "{{shortcut}} で送信、Enter で改行",
-  "sendKeyEnterHint": "Shift+Enter で改行",
-  "sendKeyModEnterHint": "Enter で改行",
   "messageMode": "メッセージモード： {{mode}}",
   "selectGroupFirst": "先にグループを選択してください。",
   "busy": "ビジー。",
@@ -692,13 +688,7 @@
     "unknown": "クイック返信が送信されたか確認できませんでした。先にメッセージを確認してください。再試行すると重複して送信される場合があります。",
     "retry": "再試行"
   },
-  "replyTemplates": {
-    "button": "テンプレートを挿入",
-    "filter": "名前で絞り込み",
-    "none": "一致するテンプレートはありません",
-    "manage": "テンプレートを管理",
-    "unavailable": "クイック返信を読み込めませんでした"
-  },
+  "replyTemplates": { "unavailable": "クイック返信を読み込めませんでした" },
   "download": "{{name}} をダウンロード",
   "openImagePreview": "画像プレビューを開く: {{name}}",
   "imagePreviewDialog": "画像プレビュー",

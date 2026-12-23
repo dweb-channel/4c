@@ -13,6 +13,8 @@ type Choice = { value: string; label: string };
 type Props = {
   disabled: boolean;
   settingsLocked: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   promptAutoRefine: boolean;
   onPromptAutoRefineChange: (enabled: boolean) => void;
   mode: VoiceSecretaryCaptureMode;
@@ -30,22 +32,34 @@ type Props = {
 };
 
 export function VoiceMobileMenu(props: Props) {
+  const { open: controlledOpen, onOpenChange, disabled } = props;
   const { t } = useTranslation("chat");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
+  const setOpen = (value: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(value);
+    onOpenChange?.(value);
+  };
   const triggerRef = useRef<HTMLButtonElement>(null);
   const choosingAction = useRef(false);
   useEffect(() => {
-    if (props.disabled) setOpen(false);
-  }, [props.disabled]);
+    if (disabled) {
+      if (controlledOpen === undefined) setUncontrolledOpen(false);
+      onOpenChange?.(false);
+    }
+  }, [disabled, controlledOpen, onOpenChange]);
   useEffect(() => {
     const trigger = triggerRef.current;
     if (!open || !trigger) return;
     const observer = new ResizeObserver(() => {
-      if (!trigger.getClientRects().length) setOpen(false);
+      if (!trigger.getClientRects().length) {
+        if (controlledOpen === undefined) setUncontrolledOpen(false);
+        onOpenChange?.(false);
+      }
     });
     observer.observe(trigger);
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, controlledOpen, onOpenChange]);
   const label = t("voiceSecretaryMobileOptions", { defaultValue: "Voice options" });
   const choose = (action: () => void) => {
     if (props.disabled) return;
@@ -57,7 +71,10 @@ export function VoiceMobileMenu(props: Props) {
     action();
   };
   return (
-    <div className="voice-mobile-only">
+    <div
+      className="voice-mobile-only"
+      data-voice-menu-open={open && !props.disabled ? "true" : undefined}
+    >
       <Popover
         open={open && !props.disabled}
         onOpenChange={(value) => {
@@ -70,11 +87,11 @@ export function VoiceMobileMenu(props: Props) {
             ref={triggerRef}
             variant="ghost"
             size="iconTouch"
-            className="h-[44px] w-[44px]"
+            className="h-[44px] w-9 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] @min-[600px]/composer:h-8 @min-[600px]/composer:w-7"
             disabled={props.disabled}
             aria-label={label}
           >
-            <VoiceMoreIcon size={18} aria-hidden="true" />
+            <VoiceMoreIcon size={15} aria-hidden="true" />
           </Button>
         </PopoverTrigger>
         <PopoverContent
