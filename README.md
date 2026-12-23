@@ -180,13 +180,13 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.84
+## What's new in 0.4.85
 
-- **Shared chat.** Invite a teammate with a key, see their agents and check which devices received a message. New messages default to your own local lead. Reply to a person to quote them without calling an agent.
-- **LAN projects.** Review agent drafts and preview teammate changes. New shares include committed source under `vendor/` subject to the project filters.
-- **Voice Secretary.** Use **Execution details → Edit** to configure the runtime. Follow progress and manage document tasks without leaving the workspace.
+- **Shared folders without a central computer.** Members exchange edits and deletions directly, so the owner's computer can be off. Existing folders switch when their owner selects **Start merging**.
+- **Agents merge conflicts.** When two members change the same lines, an agent merges both versions by the Group's shared goal.
+- **Shared chat history.** Histories that stopped at older cross-group messages sync again once both computers are updated.
 
-Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.84 release notes](https://dweb-channel.github.io/4c/release/v0.4.84_release_notes) for platform requirements and upgrade guidance.
+Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.85 release notes](https://dweb-channel.github.io/4c/release/v0.4.85_release_notes) for platform requirements and upgrade guidance.
 
 ## CLI cheat sheet
 

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.85]
+
+Changes since [4c v0.4.84](https://github.com/dweb-channel/4c/releases/tag/v0.4.84).
+
 ### Changed
 
 - Shared folders merge edits and deletions on all members' computers. Members
@@ -20,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Shared Group chat no longer stalls on cross-group messages recorded by older
   versions. Both the sending and receiving instance must update. When history
   cannot sync, `cccc shared status` names the author, sequence and reason.
+- An agent that was replaced or restarted during a merge is asked again after ten minutes.
+- Same-named shared Groups no longer show the owner beside the name in the sidebar.
 
 ## [0.4.84]
 
