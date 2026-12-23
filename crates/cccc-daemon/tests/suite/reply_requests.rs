@@ -1549,3 +1549,71 @@ fn summary_unattended_breakdown_classifies_waiting_handed_back_rebuilt_and_corru
     );
     assert!(answer["event"]["id"].is_string());
 }
+
+#[test]
+fn a_bare_option_letter_from_a_chat_answers_only_the_question_it_plainly_means() {
+    let f = Fixture::new();
+    let write = |text: &str, message_id: &str| {
+        let sent = f.ok(
+            "send",
+            json!({
+                "by": "user", "text": text, "to": ["@foreman"], "message_mode": "send",
+                "transport": "im", "im_platform": "dingtalk", "im_chat_id": "chat-1",
+                "source_platform": "dingtalk", "source_user_id": "staff-1",
+                "source_message_id": message_id,
+                "client_id": format!("im:dingtalk:chat-1:{message_id}"),
+            }),
+        );
+        sent["event"].clone()
+    };
+    let say = |to: &str| {
+        f.ok(
+            "send",
+            json!({"by": "lead", "to": [to], "message_mode": "send", "text": "Working on it"}),
+        )
+    };
+
+    f.add_actor("helper");
+    let id = f.ask(choice());
+    // What Actors say to each other is not in the chat and changes nothing.
+    say("helper");
+    f.ok("group_set_state", json!({"state": "paused", "by": "user"}));
+    let answer = write(" b。", "m1");
+    // As with any message from the chat, the Group goes on.
+    assert_eq!(f.ok("group_show", json!({}))["group"]["state"], "active");
+    assert_eq!(answer["data"]["reply_to"], json!(id));
+    assert_eq!(answer["data"]["answer"], json!({"v": 1, "option_id": "B"}));
+    assert_eq!(answer["data"]["text"], "Selected B: Add a column");
+    assert_eq!(answer["data"]["to"], json!(["lead"]));
+    // The bridge still sees the chat message it came from.
+    assert_eq!(answer["data"]["transport"], "im");
+    assert_eq!(answer["data"]["source_message_id"], "m1");
+    // A redelivered chat message is the same answer; the next letter is no answer.
+    assert_eq!(write(" b。", "m1")["id"], answer["id"]);
+    assert!(write("A", "m2")["data"].get("reply_to").is_none());
+
+    // The last message was not the question.
+    let earlier = f.ask(choice());
+    say("user");
+    assert!(write("A", "m3")["data"].get("answer").is_none());
+    // Two choices are waiting, so the letter could mean either.
+    let first = f.ask(choice());
+    let second = f.ask(choice());
+    assert!(write("A", "m4")["data"].get("answer").is_none());
+    // A letter that was not offered, and words.
+    let last = f.ask(choice());
+    assert!(write("D", "m5")["data"].get("answer").is_none());
+    let words = f.ask(choice());
+    assert!(write("A 但先别发", "m6")["data"].get("answer").is_none());
+    let pending = f.ok("user_reply_requests", json!({"by": "user"}));
+    let pending = pending["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|event| event["id"].as_str().expect("id").to_owned())
+        .collect::<Vec<_>>();
+    assert!(!pending.contains(&id));
+    for id in [earlier, first, second, last, words] {
+        assert!(pending.contains(&id), "{id} must stay open");
+    }
+}

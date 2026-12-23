@@ -31,6 +31,9 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "send" | "message_send" => Operation::new(Write, |home, request| {
             accept_arguments(request, MessageWrite::Send)?;
+            if let Some(answered) = super::reply_requests::answer_from_im(home, request)? {
+                return answered;
+            }
             send(home, request, "chat.message")
         }),
         "send_files" => Operation::new(Write, |home, request| {
@@ -682,7 +685,8 @@ pub(super) enum InPlace {
 /// Unlike an ordinary message to an Actor, an answer leaves the Group's state
 /// and its Actors' enabled flags as they are: answering never resumes a paused
 /// or stopped Group, or re-enables an Actor. The answer is delivered as any
-/// message is, once the user does that.
+/// message is, once the user does that. An answer from an IM chat is the
+/// exception: it wakes its Actor as every message from that chat does.
 pub(super) fn send_answer(
     home: &HomeLayout,
     request: &DaemonRequest,
@@ -788,7 +792,9 @@ fn send_with_audience_policy(
         if by == cccc_core::actors::CHET_SERVICE_PRINCIPAL {
             verify_chet_reply_recipient(home, &group, &data)?;
         }
-        if in_place.is_none() && data.get("message_mode").and_then(Value::as_str) != Some("mail") {
+        let wakes =
+            in_place.is_none() || data.get("transport").and_then(Value::as_str) == Some("im");
+        if wakes && data.get("message_mode").and_then(Value::as_str) != Some("mail") {
             group = message_wake::wake_message_targets(home, group, &authority_by, &data)?;
         }
     } else if data.get("question").is_some_and(|value| !value.is_null()) {
