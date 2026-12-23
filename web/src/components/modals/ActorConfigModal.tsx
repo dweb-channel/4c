@@ -6,6 +6,7 @@ import {
   actorRuntimeCategory,
   type RuntimeCategory,
 } from "../../features/runtimeSwitch/runtimeCategory";
+import { secretsDeletedBySwitch } from "../../features/runtimeSwitch/switchedAwaySecrets";
 import { RuntimeSwitchControls } from "../../features/runtimeSwitch/RuntimeSwitchControls";
 import { RuntimeSwitchPendingNotice } from "../../features/runtimeSwitch/RuntimeSwitchPendingNotice";
 import { joinRuntimeSentences } from "../../features/runtimeSwitch/runtimeSwitchOutcome";
@@ -2017,6 +2018,18 @@ function EditActorConfigModal({
         ) {
           setSecretsError(t("runtimeSwitch.dirty"));
           return;
+        }
+        if (linked && editMode === "custom" && savedActor) {
+          const keys = await secretsDeletedBySwitch(groupId, savedActor, {
+            kind: "managed",
+            patch: { runtime: nextRuntime },
+          });
+          const warning = !keys
+            ? t("runtimeSwitch.mayDeleteSecrets")
+            : keys.length
+              ? t("runtimeSwitch.deletesSecrets", { keys: keys.join(", ") })
+              : "";
+          if (warning && !window.confirm(warning)) return;
         }
         try {
           await onSaveAndRestart({ ...payload, runtimeSwitch: { start: true } });

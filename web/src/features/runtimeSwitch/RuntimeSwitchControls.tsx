@@ -38,6 +38,7 @@ import { actorGenerationIdentity } from "../../utils/actorIdentity";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
 import { commandChangesWithMode, initialRuntimeMode } from "../../utils/runtimeModes";
+import { secretsDeletedBySwitch } from "./switchedAwaySecrets";
 import { runtimeSwitchErrorMessage, runtimeSwitchStartError } from "./runtimeSwitchOutcome";
 import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
 
@@ -98,6 +99,8 @@ export function RuntimeSwitchControls({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [blocked, setBlocked] = useState(false);
+  // The switch waiting for a yes, with the secrets it deletes (undefined: could not be read).
+  const [asking, setAsking] = useState<{ target: string; keys?: string[] } | null>(null);
   const [result, setResult] = useState<api.ActorRuntimeSwitchResult | null>(null);
   const runtimeDetectionStatus = useGroupStore((state) => state.runtimeDetectionStatus);
 
@@ -260,11 +263,22 @@ export function RuntimeSwitchControls({
           target,
         }
       : undefined;
-  const submit = async () => {
+  const requestKey = JSON.stringify(request);
+  const confirming = !busy && asking?.target === requestKey ? asking : null;
+  const submit = async (confirmed = false) => {
     const args = request;
     if (!args || busy || blocked) return;
     setBusy(true);
     setError("");
+    if (!confirmed) {
+      const keys = await secretsDeletedBySwitch(groupId, actor, args.target);
+      if (!keys || keys.length) {
+        setAsking({ target: requestKey, keys });
+        setBusy(false);
+        return;
+      }
+    }
+    setAsking(null);
     let setupRuntime = "";
     try {
       const response = await api.switchActorRuntime(groupId, actor.id, args);
@@ -463,6 +477,27 @@ export function RuntimeSwitchControls({
           result.from.runtime !== result.to.runtime ? (
             <p>{t("runtimeSwitch.webConnectionRequired")}</p>
           ) : null}
+        </div>
+      ) : confirming ? (
+        <div role="alert" className="space-y-3">
+          <p className="break-words text-xs text-[var(--color-text-primary)]">
+            {confirming.keys
+              ? t("runtimeSwitch.deletesSecrets", { keys: confirming.keys.join(", ") })
+              : t("runtimeSwitch.mayDeleteSecrets")}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={disabled || dirty || directoryBusy || scopeUnavailable || blocked}
+              onClick={() => void submit(true)}
+            >
+              {t("runtimeSwitch.deleteAndSwitch")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setAsking(null)}>
+              {t("common:cancel")}
+            </Button>
+          </div>
         </div>
       ) : (
         <Button

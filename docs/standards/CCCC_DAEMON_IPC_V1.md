@@ -6644,10 +6644,11 @@ Notes:
 - Intended for secrets like API keys/tokens that may vary per actor.
 - Effective env at process start is: `daemon_env` (inherited) → `actor.env` → `private_env` → injected `CCCC_GROUP_ID`/`CCCC_ACTOR_ID`.
 - This operation is restricted to `by="user"` (agents should not be able to read/inspect secrets metadata).
+- An actor linked to a Profile is refused with `actor_profile_linked_readonly`. With `dormant: true` it returns the names of the actor's own variables kept from before the link, which leaving the Profile deletes.
 
 Args:
 ```ts
-{ group_id: string; actor_id: string; by?: string }
+{ group_id: string; actor_id: string; by?: string; dormant?: boolean }
 ```
 
 Result:

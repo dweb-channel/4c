@@ -531,7 +531,7 @@ async function editActor(
         start: savedActor.external_session_id ? "started" : "native",
       });
     }
-    if (path.endsWith("/env_private?by=user")) return respond({ keys: requests.privateKeys || [] });
+    if (path.includes("/env_private?by=user")) return respond({ keys: requests.privateKeys || [] });
     if (path.endsWith("/prompts/help") && method === "PUT") {
       if (failNotesOnce) {
         failNotesOnce = false;

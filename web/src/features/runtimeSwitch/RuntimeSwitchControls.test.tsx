@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   fetchDeviceSessionSources: vi.fn(),
   fetchActors: vi.fn(),
   switchActorRuntime: vi.fn(),
+  fetchActorPrivateEnvKeys: vi.fn(),
   selectRuntime: vi.fn(),
   selectRuntimeMode: vi.fn(),
   refresh: vi.fn(),
@@ -17,12 +18,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("react-i18next", async (original) => ({
   ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({
-    t: (key: string, options?: { name?: string; from?: string; to?: string }) =>
-      options?.from && options.to
-        ? `${options.from} → ${options.to}`
-        : options?.name
-          ? `${key}:${options.name}`
-          : key,
+    t: (key: string, options?: { name?: string; from?: string; to?: string; keys?: string }) =>
+      options?.keys
+        ? `${key}:${options.keys}`
+        : options?.from && options.to
+          ? `${options.from} → ${options.to}`
+          : options?.name
+            ? `${key}:${options.name}`
+            : key,
   }),
 }));
 vi.mock("../../services/api/localSessions", () => ({
@@ -34,6 +37,7 @@ vi.mock("../../services/api/sessionNodes", () => ({
 vi.mock("../../services/api", () => ({
   fetchActors: mocks.fetchActors,
   switchActorRuntime: mocks.switchActorRuntime,
+  fetchActorPrivateEnvKeys: mocks.fetchActorPrivateEnvKeys,
 }));
 vi.mock("./runtimeSwitchState", () => ({ refreshRuntimeSwitchGroup: mocks.refresh }));
 vi.mock("../../components/SelectCombobox", () => ({
@@ -424,4 +428,78 @@ it("switches to the custom runtime after switching back from a Profile draft", a
       }),
     }),
   );
+});
+
+const switched = {
+  ok: true,
+  result: {
+    completion: "done",
+    start: "stopped",
+    from: { runtime: "claude" },
+    to: { runtime: "codex" },
+  },
+};
+const renderFrom = (current: Actor, targetKind: "native" | "managed") =>
+  act(async () =>
+    root.render(
+      <RuntimeSwitchControls
+        groupId="g"
+        actor={current}
+        targetKind={targetKind}
+        dirty={false}
+        disabled={false}
+        profiles={[]}
+        profilesBusy={false}
+        runtimes={[
+          { name: "codex", display_name: "Codex", available: true, recommended_command: "codex" },
+        ]}
+      />,
+    ),
+  );
+const managed: Actor = { ...actor, external_session_id: "" };
+
+it("asks before a switch deletes the member's secrets, and does nothing on cancel", async () => {
+  mocks.fetchActorPrivateEnvKeys.mockResolvedValue({ ok: true, result: { keys: ["A_KEY"] } });
+  mocks.switchActorRuntime.mockResolvedValue(switched);
+  await renderFrom(managed, "native");
+  await chooseNew();
+  await act(async () => button("runtimeSwitch.switch").click());
+  expect(host.textContent).toContain("runtimeSwitch.deletesSecrets:A_KEY");
+  expect(mocks.switchActorRuntime).not.toHaveBeenCalled();
+
+  await act(async () => button("common:cancel").click());
+  expect(host.textContent).not.toContain("runtimeSwitch.deletesSecrets");
+  await act(async () => button("runtimeSwitch.switch").click());
+  await act(async () => button("runtimeSwitch.deleteAndSwitch").click());
+  expect(mocks.switchActorRuntime).toHaveBeenCalledOnce();
+});
+
+it("asks when it cannot tell whether secrets would be deleted", async () => {
+  mocks.fetchActorPrivateEnvKeys.mockRejectedValue(new Error("offline"));
+  await renderFrom(managed, "native");
+  await chooseNew();
+  await act(async () => button("runtimeSwitch.switch").click());
+  expect(host.textContent).toContain("runtimeSwitch.mayDeleteSecrets");
+  expect(mocks.switchActorRuntime).not.toHaveBeenCalled();
+});
+
+it("switches at once when no secret is lost", async () => {
+  useGroupStore.setState({ runtimeDetectionStatus: "ready" });
+  mocks.switchActorRuntime.mockResolvedValue(switched);
+  // Custom to custom keeps the secrets, so they are not even looked up.
+  await renderFrom(managed, "managed");
+  await act(async () => button("runtimeSwitch.switch").click());
+  expect(mocks.fetchActorPrivateEnvKeys).not.toHaveBeenCalled();
+  expect(mocks.switchActorRuntime).toHaveBeenCalledOnce();
+});
+
+it("asks when leaving a Profile deletes secrets kept from before it", async () => {
+  useGroupStore.setState({ runtimeDetectionStatus: "ready" });
+  mocks.fetchActorPrivateEnvKeys.mockResolvedValue({ ok: true, result: { keys: ["OLD_KEY"] } });
+  await renderFrom({ ...managed, profile_id: "p" }, "managed");
+  await act(async () => button("runtimeSwitch.switch").click());
+  expect(host.textContent).toContain("runtimeSwitch.deletesSecrets:OLD_KEY");
+  // Without it the daemon refuses to name the secrets of a linked member.
+  expect(mocks.fetchActorPrivateEnvKeys).toHaveBeenCalledWith("g", "old", { dormant: true });
+  expect(mocks.switchActorRuntime).not.toHaveBeenCalled();
 });
