@@ -35,6 +35,8 @@ export function PresentationTrigger({
     );
   }, [presentation]);
   const hasAttention = Object.keys(attentionSlots).length > 0;
+  // 按需显示：平时无展示卡片且无提醒、面板未展开时不在顶栏占位。
+  if (!isOpen && !highlightedSlot && !hasAttention) return null;
   const title = String(highlightedSlot?.card?.title || "").trim();
   const accessibleLabel = isOpen
     ? t("presentationCloseDockAction")

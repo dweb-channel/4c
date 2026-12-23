@@ -99,23 +99,13 @@ describe("ChatComposer desktop slim layout", () => {
     useGroupStore.setState({ refreshSettings: originalRefreshSettings });
   });
 
-  it("桌面端默认收起整排收件人栏，点击底栏收件人胶囊按需展开与收起", async () => {
+  it("桌面端默认展示顶部收件人栏，且底部不渲染收件人展开切换按钮", async () => {
     await act(async () => root.render(<DesktopHarness />));
-    expect(host.querySelector("[data-composer-recipient-row]")).toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>("[data-composer-recipients-toggle]")!;
-    expect(toggle).not.toBeNull();
-    expect(toggle.textContent).toContain("@foreman");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-
-    await act(async () => toggle.click());
     expect(host.querySelector("[data-composer-recipient-row]")).not.toBeNull();
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
-    await act(async () => toggle.click());
-    expect(host.querySelector("[data-composer-recipient-row]")).toBeNull();
+    expect(host.querySelector("[data-composer-recipients-toggle]")).toBeNull();
   });
 
-  it("存在不可用收件人时自动展开收件人栏以便用户处理", async () => {
+  it("存在不可用收件人时在收件人栏中正常展示", async () => {
     await act(async () => root.render(<DesktopHarness unavailableRecipients={["gone-agent"]} />));
     expect(host.querySelector("[data-composer-recipient-row]")).not.toBeNull();
     expect(host.querySelector("[data-unavailable-recipient]")).not.toBeNull();

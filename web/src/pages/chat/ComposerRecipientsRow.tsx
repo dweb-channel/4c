@@ -116,7 +116,7 @@ export function ComposerRecipientsRow({
   const chipBaseClass =
     "touch-target-sm flex h-6 flex-shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-2 text-xs font-medium leading-none transition-all sm:px-2.5 sm:text-xs";
   const chipActiveClass =
-    "border-[var(--glass-accent-border)] bg-[var(--glass-accent-bg)] text-[var(--color-text-primary)] shadow-none";
+    "border-[var(--preview-selected-border)] bg-[var(--preview-selected-bg)] text-[var(--color-text-primary)] shadow-none";
   const chipInactiveClass =
     "border-transparent bg-transparent text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]";
   function toggle(token: string, button: HTMLButtonElement, active: boolean) {

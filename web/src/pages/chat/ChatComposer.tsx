@@ -22,13 +22,7 @@ import {
   VoiceDocumentMessageRef,
 } from "../../types";
 import { classNames } from "../../utils/classNames";
-import {
-  AttachmentIcon,
-  ChevronDownIcon,
-  ReplyIcon,
-  CloseIcon,
-  SparklesIcon,
-} from "../../components/Icons";
+import { AttachmentIcon, ReplyIcon, CloseIcon, SparklesIcon } from "../../components/Icons";
 import { getPresentationRefChipLabel } from "../../utils/presentationRefs";
 import { getVoiceDocumentRefLabel } from "../../utils/voiceDocumentRefs";
 import { useTranslation } from "react-i18next";
@@ -294,7 +288,6 @@ export function ChatComposer({
   const composerHistoryRef = useRef<ComposerHistorySession | null>(null);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [mentionComposing, setMentionComposing] = useState(false);
-  const [recipientsExpandedGroup, setRecipientsExpandedGroup] = useState("");
   const [composerFocused, setComposerFocused] = useState(false);
   // A member key shows its terminal once its click has landed: the composer it took focus
   // from collapses at once instead of after the tap delay, so the terminal view measures
@@ -1000,20 +993,6 @@ export function ChatComposer({
   const compactRecipients = recipientTitles.length
     ? `${firstLabel}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
-  const desktopRecipientsExpanded = recipientsExpandedGroup === selectedGroupId;
-  const showRecipientsRow =
-    !fixedReply &&
-    (isSmallScreen ||
-      desktopRecipientsExpanded ||
-      visibleUnavailableRecipients.length > 0 ||
-      replyRecipientsBlocked);
-  const desktopRecipientPillLabel =
-    compactRecipients ||
-    (sharedDefaultRecipientName
-      ? `@${sharedDefaultRecipientName}`
-      : sharedChat
-        ? "@all"
-        : "@foreman");
   useComposerTextareaAutoResize({
     composerRef,
     value: composerText,
@@ -1217,7 +1196,7 @@ export function ChatComposer({
 
         {/* Integrated composer */}
         <div className="flex flex-col">
-          {showRecipientsRow && (
+          {!fixedReply && (
             <ComposerRecipientsRow
               isDark={isDark}
               isSmallScreen={isSmallScreen}
@@ -1533,38 +1512,6 @@ export function ChatComposer({
                     onCompactBlockChange={setVoiceBlocksCompact}
                   />
                 </div>
-
-                {!isSmallScreen && !fixedReply && (
-                  <button
-                    type="button"
-                    data-composer-recipients-toggle
-                    aria-expanded={showRecipientsRow}
-                    aria-label={`${t("to", "To")}: ${desktopRecipientPillLabel}`}
-                    title={`${t("to", "To")}: ${recipientTitles.length ? recipientTitles.join(", ") : desktopRecipientPillLabel}`}
-                    disabled={!selectedGroupId || busy === "send"}
-                    onClick={() =>
-                      setRecipientsExpandedGroup((current) =>
-                        current === selectedGroupId ? "" : selectedGroupId,
-                      )
-                    }
-                    className={classNames(
-                      "inline-flex h-8 max-w-48 shrink items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                      showRecipientsRow || recipientTitles.length > 0
-                        ? "bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)] hover:bg-[var(--glass-tab-bg-hover)]"
-                        : "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
-                    )}
-                  >
-                    <span className="truncate">{desktopRecipientPillLabel}</span>
-                    <ChevronDownIcon
-                      size={12}
-                      aria-hidden="true"
-                      className={classNames(
-                        "shrink-0 opacity-65 transition-transform duration-150",
-                        showRecipientsRow ? "rotate-180" : "",
-                      )}
-                    />
-                  </button>
-                )}
               </div>
 
               <ComposerSendControl
