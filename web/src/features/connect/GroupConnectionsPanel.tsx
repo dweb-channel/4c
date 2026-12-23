@@ -61,13 +61,15 @@ export function GroupConnectionsPanel(props: {
         aria-label={props.invitation ? t("direct.account") : undefined}
         className={classNames(
           "motion-safe:animate-fade-in motion-reduce:animate-none",
-          props.fill ? "min-h-0 flex-1 overflow-y-auto py-5 sm:py-6" : "",
+          props.fill
+            ? "flex min-h-0 flex-1 flex-col overflow-y-auto pt-5 pb-3.5 sm:pt-6 sm:pb-4"
+            : "",
         )}
       >
         {activePurpose === "shared" ? (
           <SharedGroupPanel key={props.groupId} groupId={props.groupId} />
         ) : (
-          <div className={props.fill ? "flex min-h-full flex-col gap-5" : "space-y-4"}>
+          <div className={props.fill ? "flex min-h-full flex-col gap-6" : "space-y-4"}>
             {!props.invitation && (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {/* 联系另一个组：保持会员在先，直接连接次之；保留在切换区外以维持按钮焦点。 */}
@@ -110,14 +112,14 @@ export function GroupConnectionsPanel(props: {
                     );
                   })}
                 </div>
-                <p className="text-xs text-[var(--color-text-secondary)]">
+                <p className="text-xs text-[var(--color-text-tertiary)]">
                   {t("groupConnections.otherGroupHint")}
                 </p>
               </div>
             )}
             <div
               key={activeChannel}
-              className="flex-1 motion-safe:animate-fade-in motion-reduce:animate-none"
+              className="flex min-h-0 flex-1 flex-col motion-safe:animate-fade-in motion-reduce:animate-none"
             >
               {activeChannel === "direct" ? (
                 <DirectConnectionsPanel

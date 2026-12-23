@@ -9,6 +9,7 @@ export function DirectSharedInvitations({
   currentAddress,
   values,
   busy,
+  divided = false,
   onCopy,
   onDelete,
   deleteAllowed,
@@ -17,6 +18,7 @@ export function DirectSharedInvitations({
   currentAddress?: string;
   values: Record<string, string>;
   busy: boolean;
+  divided?: boolean;
   onCopy: (id: string) => Promise<string | null>;
   onDelete: (id: string) => Promise<boolean>;
   deleteAllowed: boolean;
@@ -25,16 +27,26 @@ export function DirectSharedInvitations({
   const [deleting, setDeleting] = useState<string | null>(null);
   if (!invitations.length) return null;
   return (
-    <section className="space-y-2" aria-label={t("direct.sharedInvitations")}>
-      <h3 className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
+    <section
+      className={
+        divided ? "space-y-2.5 border-t border-[var(--glass-border-subtle)] pt-5" : "space-y-2.5"
+      }
+      aria-label={t("direct.sharedInvitations")}
+    >
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text-primary)]">
         <span>{t("direct.sharedInvitations")}</span>
-        <span aria-hidden="true">·</span>
-        <span className="tabular-nums">{invitations.length}</span>
+        <span aria-hidden="true" className="text-[var(--color-text-tertiary)]">
+          ·
+        </span>
+        <span className="tabular-nums text-[var(--color-text-secondary)]">
+          {invitations.length}
+        </span>
       </h3>
-      <ul className="space-y-2">
+      <ul className="divide-y divide-[var(--glass-border-subtle)]">
         {invitations.map((invitation) => (
-          <li key={invitation.id}>
+          <li key={invitation.id} className="py-3 first:pt-1">
             <DirectInvitationCard
+              framed={false}
               invitation={{ ...invitation, reusable: true }}
               cachedText={values[invitation.id]}
               currentAddress={currentAddress}

@@ -15,10 +15,10 @@ export function DirectConnectionStart({
   const { t } = useTranslation("layout");
   if (!empty) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-medium text-[var(--color-text-secondary)]">
-          {t("groupConnections.directRequirement")}
-        </p>
+      <section aria-label={t("direct.startTitle")} className="space-y-2.5">
+        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
+          {t("direct.startTitle")}
+        </h3>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             data-direct-start="invite"
@@ -49,13 +49,13 @@ export function DirectConnectionStart({
             {t("direct.useInvite")}
           </Button>
         </div>
-      </div>
+      </section>
     );
   }
   return (
     <section
       aria-label={t("direct.startTitle")}
-      className="flex flex-col items-center justify-center gap-4 py-4 text-center"
+      className="flex flex-col items-center justify-center gap-4 py-6 text-center"
     >
       <div
         aria-hidden="true"
@@ -63,11 +63,12 @@ export function DirectConnectionStart({
       >
         <LcdIcon icon={Cable} glyph="link" className="h-6 w-6" />
       </div>
-      <div className="space-y-1">
-        <h3 className="text-base font-semibold">{t("direct.startTitle")}</h3>
-        <p className="text-sm text-[var(--color-text-secondary)]">{t("direct.startHint")}</p>
-        <p className="text-xs text-[var(--color-text-tertiary)]">
-          {t("groupConnections.directRequirement")}
+      <div className="space-y-1.5">
+        <h3 className="text-lg font-semibold tracking-[-0.015em] text-[var(--color-text-primary)]">
+          {t("direct.startTitle")}
+        </h3>
+        <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">
+          {t("direct.startHint")}
         </p>
       </div>
       <div className="grid w-full gap-3 sm:grid-cols-2">

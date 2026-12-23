@@ -35,13 +35,15 @@ export function DirectConnectionsList({
   const showPagination = total > DIRECT_CONNECTIONS_PAGE_SIZE;
 
   return (
-    <section className="space-y-2" aria-label={t("direct.connectedGroups")}>
-      <h3 className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
+    <section className="space-y-2.5" aria-label={t("direct.connectedGroups")}>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-text-primary)]">
         <span>{t("direct.connectedGroups")}</span>
-        <span aria-hidden="true">·</span>
-        <span className="tabular-nums">{total}</span>
+        <span aria-hidden="true" className="text-[var(--color-text-tertiary)]">
+          ·
+        </span>
+        <span className="tabular-nums text-[var(--color-text-secondary)]">{total}</span>
       </h3>
-      <div className="overflow-hidden rounded-xl border border-[var(--glass-border-subtle)]">
+      <div className="overflow-hidden">
         <ul className="min-w-0 divide-y divide-[var(--glass-border-subtle)]">
           {visible.map((relation) => (
             <DirectConnectionRow

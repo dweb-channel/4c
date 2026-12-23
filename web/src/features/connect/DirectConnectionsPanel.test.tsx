@@ -588,3 +588,21 @@ it("sorts high-priority relations first, paginates at 5 items, preserves page ac
   expect(host.querySelectorAll("li")).toHaveLength(5);
   expect(button("direct.nextPage")).toBeUndefined();
 });
+
+it("keeps a form as it is being filled in when the first connection arrives", async () => {
+  vi.useFakeTimers();
+  await render();
+  await act(async () => button("direct.inviteGroup").click());
+  const permanent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => permanent.click());
+  permanent.focus();
+
+  value.relations = [relation({ state: "active", online: true, error: null })];
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  expect(host.querySelectorAll("li")).toHaveLength(1);
+  expect(host.querySelector('input[type="checkbox"]')).toBe(permanent);
+  expect(permanent.checked).toBe(true);
+  expect(document.activeElement).toBe(permanent);
+});

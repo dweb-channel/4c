@@ -49,10 +49,10 @@ export function DirectConnectionRow({
   const sharing = state === "invited" && !!invitation;
   const hint = "text-xs leading-relaxed text-[var(--color-text-secondary)]";
   return (
-    <li className="space-y-2 px-3.5 py-2.5">
+    <li className="space-y-2 py-2.5">
       {!sharing && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="flex min-w-0 flex-1 basis-52 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 basis-36 items-center gap-2.5">
             <span
               aria-hidden="true"
               className={`h-2 w-2 shrink-0 rounded-full ${stateDot(state, closed)}`}

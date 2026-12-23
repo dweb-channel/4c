@@ -30,74 +30,86 @@ export function SharedGroupIntro({
   };
 
   return (
-    <div className="max-w-3xl space-y-6 py-2 motion-safe:animate-fade-in">
-      <div className="flex items-start gap-3">
-        <span
-          aria-hidden="true"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)]"
-        >
-          <Users size={20} />
-        </span>
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-base font-semibold">{t("shared.introTitle")}</h3>
-          <p className="text-sm text-[var(--color-text-secondary)]">{t("shared.intro")}</p>
-        </div>
-      </div>
-
-      <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
-        {POINTS.map(({ key, icon: Icon }) => (
-          <li key={key} className="flex gap-2.5 sm:flex-col sm:gap-1.5">
-            <Icon
+    <div className="@container flex min-h-full flex-1 flex-col pt-2 pb-8 motion-safe:animate-fade-in">
+      {/* 宽画布下采用左右均衡引导：左侧为主操作表单，右侧列出共享后的三项协作边界；my-auto 避免矮屏溢出时顶部裁切 */}
+      <div className="mx-auto my-auto grid w-full max-w-5xl items-center gap-8 @[46rem]:grid-cols-[minmax(0,1.05fr)_minmax(18rem,0.95fr)] @[46rem]:gap-12">
+        <div className="min-w-0 space-y-6">
+          <div className="space-y-3">
+            <span
               aria-hidden="true"
-              size={16}
-              className="mt-0.5 shrink-0 text-[var(--color-text-muted)] sm:mt-0"
-            />
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{t(`shared.point.${key}`)}</p>
-              <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
-                {t(`shared.point.${key}Hint`)}
+              className="grid h-11 w-11 place-items-center rounded-2xl bg-[var(--glass-tab-bg)] text-[var(--color-text-primary)]"
+            >
+              <Users size={21} />
+            </span>
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--color-text-primary)]">
+                {t("shared.introTitle")}
+              </h3>
+              <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">
+                {t("shared.intro")}
               </p>
             </div>
-          </li>
-        ))}
-      </ul>
+          </div>
 
-      <form
-        className="space-y-2 border-t border-[var(--glass-border-subtle)] pt-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          share();
-        }}
-      >
-        <label
-          htmlFor={nameId}
-          className="block text-xs font-medium text-[var(--color-text-muted)]"
-        >
-          {t("shared.yourName")}
-        </label>
-        <div className="flex max-w-lg flex-col gap-2 sm:flex-row">
-          <Input
-            id={nameId}
-            className="sm:flex-1"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t("shared.yourNamePlaceholder")}
-          />
-          <Button type="submit" className="shrink-0" disabled={busy || pastedKey}>
-            {t(busy ? "shared.sharing" : "shared.share")}
-          </Button>
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              share();
+            }}
+          >
+            <label
+              htmlFor={nameId}
+              className="block text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              {t("shared.yourName")}
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                id={nameId}
+                className="sm:flex-1"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={t("shared.yourNamePlaceholder")}
+              />
+              <Button type="submit" className="shrink-0 px-5" disabled={busy || pastedKey}>
+                {t(busy ? "shared.sharing" : "shared.share")}
+              </Button>
+            </div>
+            {pastedKey && (
+              <p role="alert" className="text-sm text-[var(--destructive)]">
+                {t("shared.keyInName")}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="text-sm text-[var(--destructive)]">
+                {error}
+              </p>
+            )}
+          </form>
         </div>
-        {pastedKey && (
-          <p role="alert" className="text-sm text-[var(--destructive)]">
-            {t("shared.keyInName")}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-[var(--destructive)]">
-            {error}
-          </p>
-        )}
-      </form>
+
+        <ul className="space-y-5 border-t border-[var(--glass-border-subtle)] pt-6 @[46rem]:border-l @[46rem]:border-t-0 @[46rem]:pl-10 @[46rem]:pt-0">
+          {POINTS.map(({ key, icon: Icon }) => (
+            <li key={key} className="flex items-start gap-3.5">
+              <span
+                aria-hidden="true"
+                className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]"
+              >
+                <Icon size={16} />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-sm font-medium text-[var(--color-text-primary)]">
+                  {t(`shared.point.${key}`)}
+                </p>
+                <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                  {t(`shared.point.${key}Hint`)}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
