@@ -12,7 +12,6 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 DEFAULT = Path("target/debug", "cccc.exe" if os.name == "nt" else "cccc")
-BRANCH = "agent-bob-dev"
 SEED = {
     "src/example.txt": b"original\n",
     "empty.txt": b"",
@@ -113,11 +112,9 @@ def instance(root):
                 web.wait()
 
 
-def verify(path, files):
-    folder = Path(path)
-    actual = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
-    if actual != files:
-        raise AssertionError(f"Checkout differs from fixture in {folder.name}")
+def contents(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
+            if p.is_file() and ".cccc" not in p.parts}
 
 
 def run(root):
@@ -133,7 +130,7 @@ def run(root):
     with instance(root / "owner") as (owner, host), instance(root / "member") as (member, peer):
         group = owner("attach", project)["group_id"]
         owner("shared", "share", group, "--name", "alice")
-        main = host("workspace_status", group_id=group)["main"]
+
         def invite():
             try:
                 return host("invite", group_id=group)["key"]
@@ -142,96 +139,91 @@ def run(root):
                     raise
 
         key = wait_for("shared group endpoint", invite)
-        if "#workspace=" not in key:
-            raise AssertionError("Missing workspace endpoint")
-        joined = peer("join", key=key, name="bob")
-        local = joined["group_id"]
-        if joined["workspace"].get("revision") != main or not main:
-            raise AssertionError("Joined the wrong revision")
-        original = joined["workspace"]["path"]
+        local = peer("join", key=key, name="bob")["group_id"]
+
+        def status(side):
+            return side("folder_status", group_id=group if side is host else local)
+
+        def person(side):
+            return next((Path(f["path"]) for f in status(side)["folders"] if f["agent"] == "user"), None)
+
+        ours = wait_for("owner's folder", lambda: person(host))
+        theirs = wait_for("member's folder", lambda: person(peer))
+        wait_for("project on the member's computer", lambda: contents(theirs) == SEED)
         replica = member("group", "show", local)["group"]
         scope = next(s for s in replica["scopes"] if s["scope_key"] == replica["active_scope_key"])
-        expected = root / "member/c/workspaces" / group / "project"
-        if not expected.samefile(original) or not expected.samefile(scope["url"]):
-            raise AssertionError("The downloaded folder must be the new Group's working directory")
-        verify(original, SEED)
-        member("actor", "add", "bob-dev", "--group", local, "--runtime", "custom", "--command", "git --version")
+        if not theirs.samefile(scope["url"]):
+            raise AssertionError("The shared folder must be the new Group's working directory")
 
-        def auto_draft(cli, group_id, actor):
+        def agent(cli, group_id, actor):
+            cli("actor", "add", actor, "--group", group_id, "--runtime", "custom", "--command", "git --version")
+
             def current():
                 doc = cli("group", "show", group_id)["group"]
                 key = next(a for a in doc["actors"] if a["id"] == actor).get("default_scope_key")
                 return next((Path(s["url"]) for s in doc["scopes"] if s["scope_key"] == key), None)
-            return wait_for("automatic draft for " + actor, current)
+            return wait_for("folder for " + actor, current)
 
-        draft = auto_draft(member, local, "bob-dev")
-        verify(draft, SEED)
-        owner("actor", "add", "alice-dev", "--group", group, "--runtime", "custom", "--command", "git --version")
-        own = auto_draft(owner, group, "alice-dev")
+        alice, bob = agent(owner, group, "alice-dev"), agent(member, local, "bob-dev")
+        everyone = [ours, theirs, alice, bob]
+        expected = dict(SEED)
 
-        def preview(side, actor, branch, name, expected):
-            def read():
-                for file in (root / side / "c/state/lan_workspace").glob("*/agent-" + actor + ".updates.json"):
-                    for update in json.loads(file.read_text()):
-                        if update["branch"] == branch and update.get("preview_path"):
-                            path = Path(update["preview_path"]) / name
-                            if path.is_file() and path.read_bytes() == expected:
-                                return path
-                return None
-            path = wait_for("automatic preview " + name, read)
-            if path.stat().st_mode & 0o222:
-                raise AssertionError("Writable preview")
+        def agree(description):
+            wait_for(description, lambda: all(contents(folder) == expected for folder in everyone))
 
-        (own / "empty.txt").write_bytes(b"first")
-        preview("member", "bob-dev", "agent-alice-dev", "empty.txt", b"first")
-        (own / "empty.txt").write_bytes(b"updated")
-        wait_for("updated text", lambda: "updated" in host("workspace_review", group_id=group, branch="agent-alice-dev")["review"]["diff"])
-        (own / "second.txt").write_bytes(b"next")
-        wait_for("second file", lambda: "second.txt" in host("workspace_review", group_id=group, branch="agent-alice-dev")["review"]["files"])
-        preview("member", "bob-dev", "agent-alice-dev", "second.txt", b"next")
-        preview("member", "bob-dev", "agent-alice-dev", "empty.txt", b"updated")
-        verify(draft, SEED)
+        agree("same files in all folders")
 
-        def review(text):
-            (draft / "src/example.txt").write_bytes(text.encode() + b"\n")
+        # Edits on both computers at once, in different places
+        (alice / "empty.txt").write_bytes(b"from alice\n")
+        (bob / "src/new.txt").write_bytes(b"from bob\n")
+        expected.update({"empty.txt": b"from alice\n", "src/new.txt": b"from bob\n"})
+        agree("edits of both members")
+        (bob / "src/new.txt").unlink()
+        del expected["src/new.txt"]
+        agree("a deletion")
 
-            def changed():
-                result = host("workspace_review", group_id=group, branch=BRANCH)["review"]
-                return result if "+" + text in result["diff"] else None
+        # The same line on both computers: one conflict, and the same files everywhere
+        (alice / "src/example.txt").write_bytes(b"alice\n")
+        (bob / "src/example.txt").write_bytes(b"bob\n")
+        wait_for("one conflict on both sides", lambda: all(len(status(s)["conflicts"]) == 1 for s in (host, peer)))
+        wait_for("equal folders during a conflict",
+                 lambda: len({(f / "src/example.txt").read_bytes() for f in everyone}) == 1)
 
-            result = wait_for("review of " + text, changed)
-            if result["expected"] != main or result["truncated"] or result["files"] != ["src/example.txt"]:
-                raise AssertionError("Wrong reviewed changes")
-            return dict(group_id=group, branch=BRANCH, at=result["at"], expected=main)
+        # An agent gets both versions, and its result reaches everyone
+        def copies():
+            return next((p.parent for f in (alice, bob) for p in f.glob(".cccc/conflicts/*/README.md")), None)
 
-        stale = review("draft")
-        preview("owner", "alice-dev", BRANCH, "src/example.txt", b"draft\n")
-        if (own / "src/example.txt").read_bytes() != SEED["src/example.txt"]:
-            raise AssertionError("Local draft overwritten")
-        current = review("approved")
-        try:
-            host("workspace_publish", **stale)
-        except RuntimeError as error:
-            if "stale review" not in str(error):
-                raise
-        else:
-            raise AssertionError("Published a superseded revision")
-        published = host("workspace_publish", **current)
-        if not published["main"] or published["main"] == main:
-            raise AssertionError("Publication did not change main")
-        latest = peer("workspace_fetch", group_id=local, branch="main")
-        verify(latest["path"], {**SEED, "src/example.txt": b"approved\n"})
-        verify(original, SEED)
+        work = wait_for("copies for an agent", copies)
+        result = b"".join(sorted((work / name).read_bytes() for name in ("current", "other")))
+        if result != b"alice\nbob\n" or (work / "base").read_bytes() != SEED["src/example.txt"]:
+            raise AssertionError("The agent did not get both versions")
+        (work / "merged").write_bytes(result)
+        expected["src/example.txt"] = result
+        agree("the agent's merged file")
+        wait_for("no conflict left", lambda: not any(status(s)["conflicts"] for s in (host, peer)))
+
+        # Private files stay on their computer
+        (theirs / ".env").write_bytes(b"private\n")
+        (theirs / "marker.txt").write_bytes(b"later\n")
+        expected["marker.txt"] = b"later\n"
+        everyone.remove(theirs)
+        agree("the save after a private file, without that file")
+        everyone.append(theirs)
+
+        kept = {folder: contents(folder) for folder in everyone}
         peer("leave", group_id=local)
-        wait_for("managed checkout cleanup", lambda: not draft.exists() and not Path(original).exists())
-        verify(latest["path"], {**SEED, "src/example.txt": b"approved\n"})
         host("stop_sharing", group_id=group)
-        if not (project / "src/example.txt").is_file():
-            raise AssertionError("Original project was removed")
+        time.sleep(5)
+        for folder, files in kept.items():
+            changed = {name for name, _ in contents(folder).items() ^ files.items()}
+            if changed:
+                raise AssertionError(f"Leaving changed {folder.name}: {sorted(changed)}")
+        if any((project / name).read_bytes() != content for name, content in SEED.items()):
+            raise AssertionError("Original project was changed")
 
 
 if __name__ == "__main__":
     BINARY = (Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ws-", dir=None if os.name == "nt" else "/tmp") as tmp:
         run(Path(tmp).resolve())
-    print("OK: automatic checkout, agent drafts, peer changes, review, publication and leave cleanup")
+    print("OK: automatic merge, deletions, conflicts, private files and folders kept after leaving")

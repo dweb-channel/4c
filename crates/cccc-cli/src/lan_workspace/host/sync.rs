@@ -7,6 +7,7 @@ use cccc_core::{
     instance_identity::InstanceIdentity,
     shared_group::{SharedGroupStore, agents::draft_key},
 };
+use cccc_daemon::shared_group_net;
 
 impl Session {
     pub(super) fn reap(&mut self) {
@@ -20,7 +21,7 @@ impl Session {
         self.watchers.retain(|_, job| job.running());
     }
 
-    async fn stop(&mut self) {
+    pub(super) async fn stop(&mut self) {
         let old = std::mem::take(self);
         for job in old
             .watchers
@@ -108,19 +109,17 @@ fn managed(group: &Group, doc: &GroupDoc, actor: &Actor) -> bool {
     })
 }
 
-async fn watch(
+async fn watched(
     group: &Group,
-    doc: &GroupDoc,
     actor: &Actor,
     state: &mut Session,
     remote: Option<SocketAddr>,
 ) -> Result<PathBuf> {
-    let id = &doc.group_id;
     if !state.watchers.contains_key(&actor.id) {
         group.authorize(&group.identity.public_key_b64, Some(&actor.id))?;
         let dest = draft(group, actor);
         fs::create_dir_all(dest.parent().context("missing draft parent")?)?;
-        let mut cmd = command(group, id, remote)?;
+        let mut cmd = command(group, &group_id(group)?, remote)?;
         cmd.args(["watch", &actor.id]).arg(&dest);
         let (mut job, ready) = Job::spawn(&mut cmd, &group.wire, dest).await?;
         ensure!(
@@ -130,7 +129,81 @@ async fn watch(
         job.path = checkout_path(&job.path)?;
         state.watchers.insert(actor.id.clone(), job);
     }
-    let path = state.watchers[&actor.id].path.clone();
+    Ok(state.watchers[&actor.id].path.clone())
+}
+
+fn group_id(group: &Group) -> Result<String> {
+    Ok(SharedGroupStore::new(&group.home, &group.wire)?.local_id()?)
+}
+
+/// Empty folders and what the Finder leaves behind do not count.
+fn holds_files(dir: &Path) -> Result<bool> {
+    if !dir.try_exists()? {
+        return Ok(false);
+    }
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let found = if entry.file_type()?.is_dir() {
+            holds_files(&entry.path())?
+        } else {
+            entry.file_name() != ".DS_Store"
+        };
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What the earlier version last uploaded from this folder. Empty if that is not certain.
+fn uploaded(group: &Group, agent: &str, folder: &Path) -> Result<String> {
+    let path = root(group).join(format!("{}.json", draft_key(agent)));
+    if !path.is_file() {
+        return Ok(String::new());
+    }
+    let saved: Checkout = read_json(&path)?;
+    Ok(if saved.destination == checkout_path(folder)? {
+        saved.head
+    } else {
+        String::new()
+    })
+}
+
+async fn watch(
+    group: &Group,
+    doc: &GroupDoc,
+    actor: &Actor,
+    state: &mut Session,
+    remote: Option<SocketAddr>,
+    starting: bool,
+) -> Result<PathBuf> {
+    let id = &doc.group_id;
+    let path = if shared_group_net::has_folder(&group.home, &group.wire) {
+        let dest = draft(group, actor);
+        let known = shared_group_net::has_agent_folder(&group.home, &group.wire, &actor.id);
+        let earlier = !known && holds_files(&dest)?;
+        if earlier {
+            let head = uploaded(group, &actor.id, &dest)?;
+            let (home, wire, agent) = (group.home.clone(), group.wire.clone(), actor.id.clone());
+            let folder = dest.clone();
+            tokio::task::spawn_blocking(move || {
+                shared_group_net::continue_draft(&home, &wire, &agent, &folder, &head)
+            })
+            .await??;
+        }
+        // Later updates run in the background.
+        if starting || !known && !earlier {
+            let (home, wire, agent) = (group.home.clone(), group.wire.clone(), actor.id.clone());
+            let folder = dest.clone();
+            tokio::task::spawn_blocking(move || {
+                shared_group_net::open_agent_folder(&home, &wire, &agent, &folder)
+            })
+            .await??;
+        }
+        checkout_path(&dest)?
+    } else {
+        watched(group, actor, state, remote).await?
+    };
     if actor.default_scope_key.is_empty() {
         let scope = cccc_core::scope::detect(&path)?;
         ensure!(Path::new(&scope.url) == path, "invalid draft root");
@@ -185,17 +258,22 @@ pub(super) async fn prepare(
         actors::generation_identity(actor) == field(body, "generation")?,
         "actor replaced"
     );
-    if (!group.is_owner() && remote.is_none()) || !managed(group, &doc, actor) {
+    let direct = shared_group_net::has_folder(&group.home, &group.wire);
+    if (!group.is_owner() && remote.is_none() && !direct) || !managed(group, &doc, actor) {
         return Ok(json!({"managed":false}));
     }
-    if group.is_owner() {
+    if direct {
+        // The earlier version must not watch the same folder.
+        state.stop().await;
+    }
+    if group.is_owner() && !direct {
         start(group, id, state).await?;
     }
     // During a start immediately following add, the owner's replica may
     // still be receiving the signed agent card.
     let start = std::time::Instant::now();
     loop {
-        match watch(group, &doc, actor, state, remote).await {
+        match watch(group, &doc, actor, state, remote, true).await {
             Ok(path) => return Ok(json!({"managed":true,"path":path})),
             Err(e)
                 if remote.is_some()
@@ -209,7 +287,47 @@ pub(super) async fn prepare(
     }
 }
 
+/// The person's own copy of the shared files. Being listed is the last step, so a stopped
+/// attempt starts over.
+async fn open_project(group: &Group, id: &str) -> Result<()> {
+    let (home, wire) = (group.home.clone(), group.wire.clone());
+    if shared_group_net::has_agent_folder(&home, &wire, "user") {
+        return Ok(());
+    }
+    group.current()?;
+    let dest = upgrade::project(group)?;
+    let attach = (!group.is_owner()).then(|| id.to_owned());
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        shared_group_net::folder_ready(&home, &wire)?;
+        super::super::cleanup::replace_project(&home, &wire)?;
+        fs::create_dir_all(&dest)?;
+        if let Some(id) = attach {
+            let scope = cccc_core::scope::detect(&dest)?;
+            ensure!(Path::new(&scope.url) == dest, "invalid project root");
+            group_scope::attach_initial(&GroupStore::new(home.clone())?, &id, scope)?;
+        }
+        shared_group_net::open_agent_folder(&home, &wire, "user", &dest)?;
+        Ok(())
+    })
+    .await?
+}
+
 async fn maintain(group: &Group, id: &str, state: &mut Session) -> Result<()> {
+    if shared_group_net::has_folder(&group.home, &group.wire) {
+        // Members exchange this folder directly. Nothing of the earlier version runs.
+        state.stop().await;
+        let doc = GroupStore::new(group.home.clone())?.load(id)?;
+        let mut failure = open_project(group, id).await.err();
+        for actor in actors::visible(&doc).filter(|a| managed(group, &doc, a)) {
+            if let Err(error) = watch(group, &doc, actor, state, None, false).await {
+                failure = Some(error);
+            }
+        }
+        return failure.map_or(Ok(()), Err);
+    }
+    if group.is_owner() && !root(group).join("layer").exists() {
+        return upgrade::create(group).await;
+    }
     let mut binding = read_binding(group)?;
     if !group.is_owner() && binding.is_none() {
         if state
@@ -269,7 +387,7 @@ async fn maintain(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     }
     let mut failure = None;
     for actor in active {
-        if let Err(error) = watch(group, &doc, actor, state, remote).await {
+        if let Err(error) = watch(group, &doc, actor, state, remote, false).await {
             failure = Some(error);
         }
     }
@@ -304,7 +422,9 @@ pub(super) async fn reconcile(home: &HomeLayout, wire: &str, retiring: bool) -> 
     let identity = InstanceIdentity::load(home)?;
     let own = roster.member_by_key(&identity.public_key_b64);
     if store.read_only(&roster, own) {
+        let direct = shared_group_net::has_folder(home, wire);
         if !dir.exists()
+            && !direct
             && state.watchers.is_empty()
             && state.server.is_none()
             && state.follower.is_none()
@@ -318,7 +438,7 @@ pub(super) async fn reconcile(home: &HomeLayout, wire: &str, retiring: bool) -> 
         );
         state.stop().await;
         let owner = roster.owner_key == identity.public_key_b64;
-        detach(home, &id, wire, owner)?;
+        detach(home, &id, wire, owner || direct)?;
         if !owner {
             let home = home.clone();
             let wire = wire.to_owned();
@@ -339,7 +459,8 @@ pub(super) async fn reconcile(home: &HomeLayout, wire: &str, retiring: bool) -> 
     Ok(())
 }
 
-fn detach(home: &HomeLayout, id: &str, wire: &str, owner: bool) -> Result<()> {
+/// Agents go back to the Group's own project. `keep` leaves the project folder attached.
+fn detach(home: &HomeLayout, id: &str, wire: &str, keep: bool) -> Result<()> {
     let store = GroupStore::new(home.clone())?;
     let doc = store.load(id)?;
     let local = home.root().canonicalize()?.join("workspaces").join(wire);
@@ -349,7 +470,7 @@ fn detach(home: &HomeLayout, id: &str, wire: &str, owner: bool) -> Result<()> {
         if path.parent() != Some(local.as_path()) {
             continue;
         }
-        let managed = (!owner && path == local.join("project"))
+        let managed = (!keep && path == local.join("project"))
             || actors::visible(&doc)
                 .any(|a| a.id.is_ascii() && path == local.join(draft_key(&a.id)));
         if managed {

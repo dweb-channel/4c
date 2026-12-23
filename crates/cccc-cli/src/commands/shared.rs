@@ -20,6 +20,28 @@ pub async fn run(
             return crate::lan_workspace::run(home, args).await;
         }
         SharedAction::Status { group_id } => ("shared_group_status", json!({"group_id": group_id})),
+        SharedAction::Folder {
+            group_id,
+            path,
+            agent,
+            confirm_deletions,
+            upgrade,
+        } => {
+            let action = if path.is_some() {
+                "add"
+            } else if confirm_deletions {
+                "confirm_deletions"
+            } else if upgrade {
+                "upgrade"
+            } else {
+                "status"
+            };
+            let path = path.map(std::path::absolute).transpose()?;
+            (
+                "shared_group_folder",
+                json!({"group_id": group_id, "action": action, "path": path, "agent": agent}),
+            )
+        }
         SharedAction::Share { group_id, name } => (
             "shared_group_share",
             json!({"group_id": group_id, "name": name}),

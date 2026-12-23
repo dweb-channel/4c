@@ -26,8 +26,14 @@ use std::time::Duration;
 
 mod attachments;
 mod conflicts;
+mod workspace;
 
 pub use attachments::fetch_attachment;
+pub use workspace::{
+    add_folder, compare_conflict, continue_draft, decide_deletions, folder_status,
+    has_agent_folder, has_folder, members_to_update, open_agent_folder, ready as folder_ready,
+    resolve_conflict, start_folder, waiting_decisions,
+};
 
 #[cfg(test)]
 #[path = "shared_group_net_tests.rs"]
@@ -216,6 +222,10 @@ pub(crate) enum Request {
         group_id: String,
         final_seq: u64,
     },
+    Workspace {
+        group_id: String,
+        ask: workspace::Ask,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -243,6 +253,9 @@ pub(crate) enum Response {
     },
     Left {
         roster: Roster,
+    },
+    Workspace {
+        reply: workspace::Reply,
     },
     Refused {
         reason: String,
@@ -394,8 +407,13 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
             offset,
         } => attachments::serve(home, &peer, &group_id, &event_id, seq, &sha256, offset)
             .unwrap_or_else(|_| refused("attachment unavailable")),
+        Request::Workspace { group_id, ask } => workspace::answer(home, peer_key, &group_id, ask),
         Request::Folder { group_id } => {
             let endpoint = (|| {
+                // Members exchange the folder directly now. The earlier service is gone.
+                if has_folder(home, &group_id) {
+                    return None;
+                }
                 let store = SharedGroupStore::new(home, &group_id).ok()?;
                 active_member(&store, &peer)?;
                 let me = InstanceIdentity::load(home).ok()?;
@@ -1824,6 +1842,9 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
         return;
     }
     let peers = load_peers(home, &group_id);
+    if !store.is_leaving() {
+        workspace::spawn_update(home, &group_id);
+    }
     {
         let (home, group_id) = (home.clone(), group_id.clone());
         if let Err(error) =
@@ -1887,7 +1908,10 @@ async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
                 // A member without hints can still have an incoming stream.
                 // A cache miss alone says nothing about its other Groups.
                 let has_route = !addresses.is_empty();
-                let reached = sync_member(home, &group_id, key, addresses, confirmed).await;
+                let reached = sync_member(home, &group_id, key, addresses.clone(), confirmed).await;
+                if reached {
+                    workspace::spawn_pull(home, &group_id, key, addresses);
+                }
                 if reached || has_route {
                     note_reach(home, key, reached);
                 }
@@ -2081,6 +2105,7 @@ pub async fn shutdown(home: &HomeLayout) {
     if let Some(host) = host() {
         host.stop(home.clone()).await;
     }
+    workspace::close(home);
     bound_port()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())

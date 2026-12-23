@@ -1180,7 +1180,7 @@
     "yourName": "群内昵称（可选）",
     "yourNamePlaceholder": "默认用这台电脑的名字",
     "join": "加入",
-    "needKey": "请让群主开启共享文件夹，重新复制邀请密钥。",
+    "needKey": "邀请密钥不完整，请重新复制。",
     "keyInName": "请把邀请密钥粘贴到上方的密钥框。",
     "downloading": "正在加入并下载共享文件夹…",
     "downloadFailed": "已加入工作组，共享文件夹下载失败。",

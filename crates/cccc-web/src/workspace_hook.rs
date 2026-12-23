@@ -12,6 +12,10 @@ pub fn register_workspace_host(handler: Handler) {
     let _ = HANDLER.set(handler);
 }
 
+pub(crate) fn available() -> bool {
+    HANDLER.get().is_some()
+}
+
 pub(crate) async fn request(home: &HomeLayout, body: Value) -> Result<Value, crate::api::ApiError> {
     let Some(handler) = HANDLER.get() else {
         if body["action"] == "workspace_status" {

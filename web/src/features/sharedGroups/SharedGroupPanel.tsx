@@ -11,7 +11,7 @@ import { copyTextToClipboard } from "../../utils/copy";
 import { InviteKeyRow } from "./InviteKeyRow";
 import { SharedGroupIntro } from "./SharedGroupIntro";
 import { SharedMemberList } from "./SharedMemberList";
-import { SharedWorkspace } from "./SharedWorkspace";
+import { SharedProject } from "./SharedProject";
 import {
   KEY_LIFETIMES,
   KEY_USES,
@@ -401,8 +401,10 @@ export function SharedGroupPanel({ groupId }: { groupId: string }) {
               </section>
             )}
             {!summary.read_only && (
-              <SharedWorkspace
+              <SharedProject
                 groupId={groupId}
+                members={summary.members ?? []}
+                self={summary.handle}
                 owner={!!summary.owner}
                 disabled={busy}
                 divided={canInvite}

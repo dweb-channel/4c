@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+### Changed
+
+- Shared folders merge edits and deletions on all members' computers. Members
+  exchange changes directly, so the owner's computer can be off. When two members
+  change the same lines, an agent merges both versions by the Group's shared goal.
+- Owners convert an existing shared folder with **Start merging**. This
+  merges all drafts, and members with an earlier version stop syncing until they update.
+- Leaving a shared Group keeps its folders on your computer.
+
 ### Fixed
 
 - Shared Group chat no longer stalls on cross-group messages recorded by older

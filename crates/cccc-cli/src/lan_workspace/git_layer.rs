@@ -14,6 +14,8 @@ use walkdir::WalkDir;
 #[path = "migration.rs"]
 mod migration;
 
+pub type Versions = (Vec<PathBuf>, BTreeMap<String, (String, usize)>);
+
 #[derive(Clone)]
 pub struct Layer {
     pub bin: PathBuf,
@@ -133,6 +135,56 @@ impl Layer {
     pub async fn heads(&self) -> Result<BTreeMap<String, String>> {
         let layer = self.clone();
         tokio::task::spawn_blocking(move || layer.branches()).await?
+    }
+
+    /// Export the main version and each earlier one that a draft builds on, oldest first,
+    /// with the last version and the base of every draft. Drafts themselves stay with
+    /// their authors.
+    pub fn versions(&self, dest: &Path) -> Result<Versions> {
+        let _lock = files::ProjectWriteLock::acquire(&self.root)?;
+        let mut heads = self.branches()?;
+        let main = self.resolve(&heads.remove("main").context("missing main")?)?;
+        let mut bases = BTreeMap::new();
+        for (branch, head) in heads {
+            let Some(agent) = branch.strip_prefix("agent-") else {
+                continue;
+            };
+            let found = self
+                .git()
+                .args(["merge-base", &main, &self.resolve(&head)?])
+                .output()?;
+            // Without a common version the author's files count as new.
+            if found.status.success() {
+                let base = revision(std::str::from_utf8(&found.stdout)?.trim())?.to_owned();
+                bases.insert(agent.to_owned(), (head, base));
+            }
+        }
+        // Every base is an ancestor of the main version, which has one line of history.
+        let mut order = Vec::new();
+        for id in bases.values().map(|(_, base)| base).chain([&main]) {
+            let count = run(self.git().args(["rev-list", "--count", id]))?;
+            order.push((
+                std::str::from_utf8(&count)?.trim().parse::<u64>()?,
+                id.clone(),
+            ));
+        }
+        order.sort();
+        order.dedup();
+        let mut folders = Vec::new();
+        for (at, (_, id)) in order.iter().enumerate() {
+            let folder = dest.join(at.to_string());
+            std::fs::create_dir(&folder)?;
+            host::export_revision(&self.bin, &self.repo(), id, &folder)?;
+            folders.push(folder);
+        }
+        let drafts = bases
+            .into_iter()
+            .filter_map(|(agent, (head, base))| {
+                let at = order.iter().position(|(_, id)| *id == base)?;
+                Some((agent, (head, at)))
+            })
+            .collect();
+        Ok((folders, drafts))
     }
 
     fn create_repo(&self) -> Result<()> {
@@ -425,6 +477,40 @@ mod tests {
         layer.export("main", &main, &dest).await?;
         assert_eq!(std::fs::read(dest.join("示例 file.txt"))?, b"approved\n");
         assert_eq!(std::fs::read(dest.join("data.bin"))?, [0, 255, 13, 10]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn versions_come_with_the_base_of_every_draft() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let layer = Layer {
+            bin: host::git_bin()?,
+            root: tmp.path().to_owned(),
+        };
+        let write = |text: &str| -> Result<tempfile::TempDir> {
+            let dir = tempfile::tempdir()?;
+            std::fs::write(dir.path().join("a"), text)?;
+            Ok(dir)
+        };
+        let first = layer.init(write("1")?.path()).await?;
+        layer.fork("old", "agent-old").await?;
+        layer.fork("bob", "agent-bob").await?;
+        let next = layer
+            .apply("bob", "agent-bob", &first, write("2")?.path())
+            .await?;
+        layer.publish("agent-bob", &next, &first).await?;
+        let last = layer
+            .apply("bob", "agent-bob", &next, write("3")?.path())
+            .await?;
+        let out = tempfile::tempdir()?;
+        let (folders, drafts) = layer.versions(out.path())?;
+        let texts: Vec<_> = folders
+            .iter()
+            .map(|dir| std::fs::read_to_string(dir.join("a")))
+            .collect::<std::io::Result<_>>()?;
+        assert_eq!(texts, ["1", "2"]);
+        assert_eq!(drafts["old"], (first, 0));
+        assert_eq!(drafts["bob"], (last, 1));
         Ok(())
     }
 }

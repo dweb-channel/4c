@@ -5,7 +5,7 @@ use std::sync::Mutex as StdMutex;
 
 type Listener = (HomeLayout, [u8; 32], Arc<dyn SharedGroupInbound>);
 
-struct MemoryHost {
+pub(super) struct MemoryHost {
     inbound: StdMutex<BTreeMap<u16, Listener>>,
     fetches: StdMutex<BTreeMap<PathBuf, usize>>,
     offline: StdMutex<std::collections::BTreeSet<PathBuf>>,
@@ -81,7 +81,7 @@ impl SharedGroupHost for MemoryHost {
     }
 }
 
-fn memory_host() -> Arc<MemoryHost> {
+pub(super) fn memory_host() -> Arc<MemoryHost> {
     static HOST: OnceLock<Arc<MemoryHost>> = OnceLock::new();
     HOST.get_or_init(|| {
         let host = Arc::new(MemoryHost {
@@ -95,14 +95,14 @@ fn memory_host() -> Arc<MemoryHost> {
     .clone()
 }
 
-fn instance(temp: &tempfile::TempDir, name: &str) -> HomeLayout {
+pub(super) fn instance(temp: &tempfile::TempDir, name: &str) -> HomeLayout {
     let home = HomeLayout::from_path(temp.path().join(name)).expect("home");
     home.initialize().expect("initialize");
     InstanceIdentity::load_or_create(&home).expect("identity");
     home
 }
 
-async fn started(home: &HomeLayout) {
+pub(super) async fn started(home: &HomeLayout) {
     let host: Arc<dyn SharedGroupHost> = memory_host();
     assert!(start(&host, home).await);
 }
@@ -458,6 +458,32 @@ fn try_send(home: &HomeLayout, group_id: &str, text: &str) -> io::Result<()> {
 }
 
 /// Alice owns a shared Group that Bob has joined; both replicas are in step.
+/// The first home owns a new shared Group that the others join by name.
+pub(super) async fn share_with(homes: &[HomeLayout]) -> String {
+    let name = |home: &HomeLayout| {
+        home.root()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let owner = &homes[0];
+    let groups = GroupStore::new(owner.clone()).unwrap();
+    let id = groups.create("Team", "").unwrap().group_id;
+    let identity = InstanceIdentity::load(owner).unwrap();
+    let mut roster = Roster::create(&id, &identity.public_key_b64, &name(owner), "");
+    roster.sign(&identity).unwrap();
+    store(owner, &id).save_roster(&roster).unwrap();
+    for home in &homes[1..] {
+        let key = create_key(owner, &id, None, None).unwrap();
+        begin_join(home, key, &name(home), None).unwrap();
+        round(home).await;
+        assert!(joining(home).is_empty(), "{:?}", joining(home));
+    }
+    id
+}
+
 async fn alice_and_bob(temp: &tempfile::TempDir, tag: &str) -> (HomeLayout, HomeLayout, String) {
     let (alice, bob) = (
         instance(temp, &format!("alice-{tag}")),

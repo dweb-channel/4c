@@ -688,5 +688,57 @@
       "files": "プロジェクトファイル",
       "filesHint": "コミット済みの版から始まり、エージェントの変更は下書きとして自動で同期されます"
     }
+  },
+  "folder": {
+    "you": "あなた",
+    "yours": "あなたのフォルダー",
+    "synced": "同期済み",
+    "syncing": "同期中…",
+    "offline": "状態を取得できません",
+    "changed": "ファイルがまた変更されました。もう一度選んでください。",
+    "blocked": "{{name}}の「{{path}}」は共有されておらず、同じ名前の場所を使っています。移動するか名前を変えると同期が続きます。",
+    "failed": "{{name}}を同期できません：{{reason}}",
+    "paused": "{{name}}の変更履歴に問題があるため、同期を停止しました。",
+    "conflicts_one": "{{count}} 件のファイルを選んでください",
+    "conflicts_other": "{{count}} 件のファイルを選んでください",
+    "bothChanged": "{{mine}}と{{other}}が変更しました",
+    "deletedOne": "{{deleted}}が削除し、{{edited}}が変更しました",
+    "sameName": "{{mine}}と{{other}}が同じ名前を使いました",
+    "now": "現在の版",
+    "version": "{{name}}の版",
+    "noPreview": "このファイルはプレビューできません。",
+    "compareFailed": "開けませんでした。もう一度お試しください。",
+    "keepBoth": "両方残す",
+    "useOther": "{{name}}の版にする",
+    "delete": "削除する",
+    "keepDeleted": "削除のまま",
+    "keepCurrent": "現在の版を残す",
+    "held": {
+      "title": "ファイルの削除",
+      "missing": "{{name}}が見つかりません",
+      "deleted_one": "{{name}}から {{count}} 個のファイルがなくなりました",
+      "deleted_other": "{{name}}から {{count}} 個のファイルがなくなりました",
+      "safe": "ほかの人のファイルは残っています。",
+      "more_one": "ほか {{count}} 個",
+      "more_other": "ほか {{count}} 個",
+      "confirm": "全員から削除",
+      "restore": "ファイルを戻す"
+    },
+    "waiting": "共有フォルダーで確認が必要です",
+    "view": "表示",
+    "same": "内容は同じになりました",
+    "onlyMode": "内容は同じで、実行権限だけが違います。",
+    "arriving": "共有フォルダーを受信中です。届くと自動で表示されます。",
+    "upgrade": {
+      "title": "自動マージに切り替える",
+      "effect": "全員の下書きをまとめ、以後の変更は自動で同期します。あなたのパソコンがオフでも続きます。",
+      "waiting": "{{names}}は先にオンラインにして 4C を更新してください。更新するまで同期が止まります。",
+      "action": "自動マージを始める",
+      "busy": "マージ中…"
+    },
+    "merges_one": "{{count}} 件のファイルを統合中",
+    "merges_other": "{{count}} 件のファイルを統合中",
+    "merging": "{{name}}が統合中",
+    "toMerge": "エージェントの統合待ち"
   }
 }

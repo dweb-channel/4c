@@ -307,6 +307,23 @@ pub enum SharedAction {
     /// Serve, fetch, or work on a shared Group's LAN project.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     Workspace(crate::lan_workspace::Args),
+    /// Keep a folder in step with every member of the Group.
+    Folder {
+        /// Target Group ID.
+        group_id: String,
+        /// Sync this folder from now on.
+        #[arg(long)]
+        path: Option<std::path::PathBuf>,
+        /// The agent that works in the folder. Without it, the folder is yours.
+        #[arg(long, default_value = "user")]
+        agent: String,
+        /// Also delete the missing files for everyone, after a large deletion was held.
+        #[arg(long, conflicts_with = "path")]
+        confirm_deletions: bool,
+        /// Let members exchange the folder directly from now on (owner only).
+        #[arg(long, conflicts_with_all = ["path", "confirm_deletions"])]
+        upgrade: bool,
+    },
     /// Show shared Groups, their members and any join in progress.
     Status {
         /// Only this Group.

@@ -8,6 +8,8 @@ type Progress = {
   wire: string;
   author: string;
   peers: { handle: string; name: string; seq: number }[];
+  /** 共享文件夹里等人决定的事。 */
+  waiting: number;
 };
 
 const useProgress = create<{ current: Progress | null }>(() => ({ current: null }));
@@ -28,7 +30,13 @@ function progressOf(group: SharedGroupSummary): Progress | null {
         seq: Number.isSafeInteger(seq) && seq > 0 ? seq : 0,
       };
     });
-  return { groupId: group.group_id, wire: group.wire_group ?? group.group_id, author, peers };
+  return {
+    groupId: group.group_id,
+    wire: group.wire_group ?? group.group_id,
+    author,
+    peers,
+    waiting: group.folder_waiting ?? -1,
+  };
 }
 
 /** One status request for the active group, shared by every visible message. */
@@ -49,6 +57,9 @@ export function useGroupDeliveryTracker(groupId: string, wire: string, author: s
         const group = result.ok && result.result.groups.find((entry) => entry.group_id === groupId);
         const next = group ? progressOf(group) : null;
         const current = next?.wire === wire && next.author === author ? next : null;
+        // 同步繁忙时没有数字，沿用上一次的，提示不会闪。
+        if (current && current.waiting < 0)
+          current.waiting = useProgress.getState().current?.waiting ?? 0;
         if (JSON.stringify(current) !== JSON.stringify(useProgress.getState().current))
           useProgress.setState({ current });
       } finally {
@@ -65,6 +76,10 @@ export function useGroupDeliveryTracker(groupId: string, wire: string, author: s
       useProgress.setState({ current: null });
     };
   }, [groupId, wire, author]);
+}
+
+export function useFolderWaiting(groupId: string) {
+  return useProgress((s) => (s.current?.groupId === groupId ? s.current.waiting : 0));
 }
 
 export function groupDelivery(event: LedgerEvent, current: Progress | null) {

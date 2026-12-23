@@ -1,6 +1,7 @@
 // ChatTab is the main chat page component.
 // Refactored to use useChatTab hook for business logic, reducing prop drilling.
 
+import { FolderWaitingNotice } from "../../features/sharedGroups/FolderWaitingNotice";
 import {
   lazy,
   Suspense,
@@ -1770,6 +1771,18 @@ export function ChatTab({
                   {/* What search lies over leaves the Tab order: the filters under the search row
                     in either state, the rest while results are shown. The composer is outside. */}
                   <div className="contents" inert={(showSearch && searchResultsShown) || undefined}>
+                    {!showMessageFilters && (
+                      <div
+                        className="shrink-0 px-4"
+                        style={
+                          overlayMobileChrome
+                            ? { paddingTop: MOBILE_APP_HEADER_HEIGHT_PX }
+                            : undefined
+                        }
+                      >
+                        <FolderWaitingNotice groupId={selectedGroupId} />
+                      </div>
+                    )}
                     {showMessageFilters && (
                       <div
                         className={classNames(
@@ -1831,6 +1844,7 @@ export function ChatTab({
                             </>
                           )}
                         </div>
+                        <FolderWaitingNotice groupId={selectedGroupId} />
                         {senderHistoryError ? (
                           <div
                             role="status"

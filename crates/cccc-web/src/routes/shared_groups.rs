@@ -54,12 +54,28 @@ async fn action(
         action,
         "workspace_status" | "workspace_fetch" | "workspace_review" | "workspace_publish"
     ) || (action == "join"
-        && body["key"]
-            .as_str()
-            .is_some_and(|s| s.contains("#workspace=")))
+        && (crate::workspace_hook::available()
+            || body["key"]
+                .as_str()
+                .is_some_and(|s| s.contains("#workspace="))))
     {
         let value = crate::workspace_hook::request(&state.home, body).await?;
         return Ok((headers, crate::api::success(value)));
+    }
+    let folder = match action {
+        "folder_status" => Some("status"),
+        "folder_upgrade" => Some("upgrade"),
+        "folder_confirm_deletions" => Some("confirm_deletions"),
+        "folder_restore_deletions" => Some("restore_deletions"),
+        "folder_compare" => Some("compare"),
+        "folder_resolve" => Some("resolve"),
+        _ => None,
+    };
+    if let Some(folder) = folder {
+        let mut args = object(body);
+        args.insert("action".into(), json!(folder));
+        args.insert("by".into(), json!("user"));
+        return Ok((headers, call(&state, "shared_group_folder", args).await?));
     }
     let op = match action {
         "share" => "shared_group_share",

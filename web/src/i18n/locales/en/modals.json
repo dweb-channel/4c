@@ -1180,7 +1180,7 @@
     "yourName": "Display name (optional)",
     "yourNamePlaceholder": "Defaults to this computer's name",
     "join": "Join",
-    "needKey": "Ask the owner to enable the shared folder and copy the invitation key again.",
+    "needKey": "This invitation key is incomplete. Copy it again.",
     "keyInName": "Paste the invitation key in the key field above.",
     "downloading": "Joining and downloading the shared folder…",
     "downloadFailed": "You joined the Group, but the folder download failed.",

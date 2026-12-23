@@ -652,7 +652,41 @@ the file visible. An older or offline sender leaves an uncached file
 unavailable. The reader can retry without resending the message. Leaving
 prevents new fetches and does not recall bytes already downloaded.
 
-### Shared folder on the LAN
+### Shared folder
+
+Members exchange the folder over the same authenticated connection as the chat.
+
+- **Saves.** Each save is a signed record: author, number in the author's own chain,
+  the saves it builds on, and the complete list of paths with their content hashes.
+  Records and file contents never change. A member accepts a record only if the
+  author's signature and the content hashes match.
+- **One result.** Every member computes the current version from the records alone, so
+  equal records always give equal files. Changes in different places merge. For
+  the same lines, all members show the same choice and keep the other one as an
+  open conflict. Settling it is another signed save.
+- **Merging.** One agent at a time gets copies of both versions and their common base
+  in `.cccc/conflicts/<id>/` of its own folder, which is never shared, and a notice. It
+  writes the result to `merged` there. Where a folder or another spelling of the name is
+  involved, it can only keep both or leave things as they are. The save names the agent and builds on the version
+  the agent got, so later edits merge with it. The member whose change was set aside
+  asks first, then the other one, then the rest by handle, each after a further ten
+  minutes. People choose only if no active member has an enabled agent, or after an hour.
+- **Exchange.** Any member can serve all records, including those of others. The owner
+  does not have to be online.
+- **Local folders.** A folder is saved after five quiet seconds. A large deletion
+  waits for confirmation. Files that `.gitignore` excludes, credentials, build output
+  and new files under `vendor/` stay local. Files that the project already tracked
+  at the first import are shared even if `.gitignore` or the `vendor/` rule matches them.
+- **Upgrade.** The owner imports the published version of the earlier store and the
+  version each draft started from, and signs that list. A member continues a draft
+  only after all imported versions arrived. The earlier store is not changed.
+- **Leaving.** The folders stay in place and stop syncing. Copies that others already
+  have cannot be recalled.
+
+### Shared folder of earlier versions
+
+This applies to Groups whose owner has not converted the folder yet.
+
 
 In **Group connections → Invite to Group**, the owner's explicit share action also starts
 the folder service. The daemon restores active shares independently of the Web.

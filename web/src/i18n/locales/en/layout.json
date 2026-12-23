@@ -688,5 +688,57 @@
       "files": "Project files",
       "filesHint": "Starts from the committed version; agents’ changes sync as drafts automatically"
     }
+  },
+  "folder": {
+    "you": "You",
+    "yours": "Your folder",
+    "synced": "Synced",
+    "syncing": "Syncing…",
+    "offline": "Status unavailable",
+    "changed": "The file just changed again. Choose once more.",
+    "blocked": "“{{path}}” in {{name}} isn’t shared and is in the way of a shared file. Move or rename it to continue.",
+    "failed": "{{name}} can’t sync right now: {{reason}}",
+    "paused": "Changes from {{name}} are paused because their history doesn’t add up.",
+    "conflicts_one": "{{count}} file needs a choice",
+    "conflicts_other": "{{count}} files need a choice",
+    "bothChanged": "{{mine}} and {{other}} both changed it",
+    "deletedOne": "{{deleted}} deleted it, {{edited}} changed it",
+    "sameName": "{{mine}} and {{other}} used the same name",
+    "now": "Current",
+    "version": "From {{name}}",
+    "noPreview": "This file can’t be previewed.",
+    "compareFailed": "Couldn’t open it. Try again.",
+    "keepBoth": "Keep both",
+    "useOther": "Use version from {{name}}",
+    "delete": "Delete file",
+    "keepDeleted": "Keep deleted",
+    "keepCurrent": "Keep current",
+    "held": {
+      "title": "Files deleted",
+      "missing": "{{name}} is missing",
+      "deleted_one": "{{count}} file is gone from {{name}}",
+      "deleted_other": "{{count}} files are gone from {{name}}",
+      "safe": "Everyone else still has them.",
+      "more_one": "{{count}} more",
+      "more_other": "{{count}} more",
+      "confirm": "Delete for everyone",
+      "restore": "Restore files"
+    },
+    "waiting": "The shared folder needs your decision",
+    "view": "View",
+    "same": "Both versions are now the same",
+    "onlyMode": "Same content. Only the permission to run it differs.",
+    "arriving": "The shared folder is still arriving and will appear by itself.",
+    "upgrade": {
+      "title": "Switch to automatic merging",
+      "effect": "Everyone's drafts are merged, and later edits sync by themselves, even while your computer is off.",
+      "waiting": "{{names}} must be online with an updated 4C first. Otherwise their sync pauses.",
+      "action": "Start merging",
+      "busy": "Merging…"
+    },
+    "merges_one": "Merging {{count}} file",
+    "merges_other": "Merging {{count}} files",
+    "merging": "{{name}} is merging",
+    "toMerge": "waiting for an agent"
   }
 }

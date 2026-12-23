@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, FolderSync, GitBranch, LoaderCircle } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import "../../components/workspace/workspaceDiff.css";
 import { useGroupStore } from "../../stores/useGroupStore";
+import { WorkspaceDiff } from "./WorkspaceDiff";
 import { WorkspaceConfirm, WorkspacePath } from "./WorkspaceControls";
 import {
   sharedAction,
@@ -295,30 +295,7 @@ export function SharedWorkspace({
                   <li key={file}>{file}</li>
                 ))}
               </ul>
-              {review.diff && (
-                <pre
-                  tabIndex={0}
-                  className="workspace-diff max-h-96 overflow-auto overscroll-contain rounded-lg bg-[var(--diff-background-color)] py-2 text-xs leading-5 text-[var(--diff-text-color)]"
-                >
-                  <code className="block min-w-max">
-                    {review.diff.split("\n").map((line, index) => {
-                      const style =
-                        line.startsWith("+++ ") || line.startsWith("--- ")
-                          ? "font-semibold"
-                          : line.startsWith("+")
-                            ? "bg-[var(--diff-code-insert-background-color)]"
-                            : line.startsWith("-")
-                              ? "bg-[var(--diff-code-delete-background-color)]"
-                              : "";
-                      return (
-                        <span className={`block px-3 ${style}`} key={index}>
-                          {line || " "}
-                        </span>
-                      );
-                    })}
-                  </code>
-                </pre>
-              )}
+              {review.diff && <WorkspaceDiff diff={review.diff} />}
               {review.truncated && <p className="text-xs">{t("workspace.truncated")}</p>}
               {!review.files.length && <p className="text-xs">{t("workspace.empty")}</p>}
               {stale && (

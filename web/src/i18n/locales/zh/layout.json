@@ -688,5 +688,57 @@
       "files": "项目文件",
       "filesHint": "从已提交的版本开始，Agent 的修改自动同步为草稿"
     }
+  },
+  "folder": {
+    "you": "你",
+    "yours": "你的文件夹",
+    "synced": "已同步",
+    "syncing": "正在同步…",
+    "offline": "暂时读不到状态",
+    "changed": "文件刚刚又变了，请重新选择。",
+    "blocked": "{{name}}里的“{{path}}”没有共享，占用了同名位置。移走或改名后会继续同步。",
+    "failed": "{{name}}暂时无法同步：{{reason}}",
+    "paused": "{{name}}的改动记录有问题，已暂停同步。",
+    "conflicts_one": "{{count}} 个文件需要选择",
+    "conflicts_other": "{{count}} 个文件需要选择",
+    "bothChanged": "{{mine}}和{{other}}都改过",
+    "deletedOne": "{{deleted}}删除了，{{edited}}又改过",
+    "sameName": "{{mine}}和{{other}}用了同一个名字",
+    "now": "现在的",
+    "version": "{{name}}的",
+    "noPreview": "这类文件无法预览。",
+    "compareFailed": "暂时打不开，请重试。",
+    "keepBoth": "两份都留",
+    "useOther": "换成{{name}}的",
+    "delete": "删除文件",
+    "keepDeleted": "保持删除",
+    "keepCurrent": "保留现在的",
+    "held": {
+      "title": "文件被删除",
+      "missing": "找不到{{name}}",
+      "deleted_one": "{{name}}少了 {{count}} 个文件",
+      "deleted_other": "{{name}}少了 {{count}} 个文件",
+      "safe": "其他人的文件都还在。",
+      "more_one": "还有 {{count}} 个",
+      "more_other": "还有 {{count}} 个",
+      "confirm": "为所有人删除",
+      "restore": "恢复文件"
+    },
+    "waiting": "共享文件夹有事等你决定",
+    "view": "查看",
+    "same": "两份内容已经一样",
+    "onlyMode": "内容一样，只有可执行权限不同。",
+    "arriving": "共享文件夹还没到齐，稍后会自动出现。",
+    "upgrade": {
+      "title": "改为自动合并",
+      "effect": "所有人的草稿会合并到一起，之后的修改自动同步。你的电脑关机也不影响其他人。",
+      "waiting": "{{names}}需要先上线并更新 4C，否则会暂停同步。",
+      "action": "开始自动合并",
+      "busy": "正在合并…"
+    },
+    "merges_one": "{{count}} 个文件正在合并",
+    "merges_other": "{{count}} 个文件正在合并",
+    "merging": "{{name}}正在合并",
+    "toMerge": "等 Agent 合并"
   }
 }

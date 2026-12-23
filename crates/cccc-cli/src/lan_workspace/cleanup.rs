@@ -154,6 +154,59 @@ fn discard(root: &Path, synced: Option<&files::Hashes>) -> Result<()> {
     Ok(())
 }
 
+/// Move a checkout out of the way, and drop it if it only holds what `synced` names.
+fn retire(workspaces: &Path, wire: &str, name: &str, synced: Option<&files::Hashes>) -> Result<()> {
+    let recovered = workspaces.join("recovered");
+    directory(&recovered, true)?;
+    let generation = recovered.join(wire);
+    directory(&generation, true)?;
+    // Detach first. A crash, failed comparison or pending upload leaves
+    // the complete checkout somewhere the user can retrieve it.
+    let slot = tempfile::Builder::new()
+        .prefix("checkout-")
+        .tempdir_in(&generation)?
+        .keep();
+    let moved = slot.join(name);
+    fs::rename(workspaces.join(wire).join(name), &moved)?;
+    if let Some(synced) = synced {
+        discard(&moved, Some(synced))?;
+    }
+    remove_empty(&slot)?;
+    remove_empty(&generation)?;
+    remove_empty(&recovered)
+}
+
+/// The earlier version never shared edits in the project folder. Make room for the new one,
+/// and keep the old one if it holds anything else than what was received.
+pub(super) fn replace_project(home: &HomeLayout, wire: &str) -> Result<()> {
+    join_key::validate_group_id(wire)?;
+    let root = home.root().canonicalize()?;
+    let workspaces = root.join("workspaces");
+    let project = workspaces.join(wire).join("project");
+    if !directory(&workspaces, false)?
+        || !directory(&workspaces.join(wire), false)?
+        || !directory(&project, false)?
+    {
+        return Ok(());
+    }
+    let joined = root
+        .join("state/lan_workspace")
+        .join(wire)
+        .join("joined.json");
+    let synced = match metadata(&joined)? {
+        Some(_) => Some(read_json::<Checkout>(&joined)?),
+        None => None,
+    }
+    .filter(|saved| saved.destination == project && saved.pending.is_none())
+    .map(|saved| saved.synced);
+    retire(&workspaces, wire, "project", synced.as_ref())?;
+    // It says nothing about the folder that comes next.
+    if metadata(&joined)?.is_some() {
+        unlink(&joined)?;
+    }
+    Ok(())
+}
+
 pub(super) fn remove(home: &HomeLayout, wire: &str) -> Result<()> {
     join_key::validate_group_id(wire)?;
     if !directory(home.root(), false)? {
@@ -173,7 +226,10 @@ pub(super) fn remove(home: &HomeLayout, wire: &str) -> Result<()> {
 
     let workspaces = root.join("workspaces");
     let local = workspaces.join(wire);
-    let present = directory(&workspaces, false)? && directory(&local, false)?;
+    // Members exchange these folders directly now. They stay where they are, and only the
+    // records of the earlier version go.
+    let direct = cccc_daemon::shared_group_net::has_folder(home, wire);
+    let present = !direct && directory(&workspaces, false)? && directory(&local, false)?;
     let mut binding = None;
     let mut checkouts = Vec::new();
     let mut cleanup = Vec::new();
@@ -226,29 +282,17 @@ pub(super) fn remove(home: &HomeLayout, wire: &str) -> Result<()> {
             {
                 continue;
             }
-            let recovered = workspaces.join("recovered");
-            directory(&recovered, true)?;
-            let generation = recovered.join(wire);
-            directory(&generation, true)?;
-            // Detach first. A crash, failed comparison or pending upload leaves
-            // the complete checkout somewhere the user can retrieve it.
-            let slot = tempfile::Builder::new()
-                .prefix("checkout-")
-                .tempdir_in(&generation)?
-                .keep();
-            let moved = slot.join(name);
-            fs::rename(&source, &moved)?;
             // The CLI can also watch the joined project in place. Any pending
             // save for the same directory rules out deletion.
-            if !checkouts
+            let pending = checkouts
                 .iter()
-                .any(|(_, other)| other.destination == source && other.pending.is_some())
-            {
-                discard(&moved, Some(&progress.synced))?;
-            }
-            remove_empty(&slot)?;
-            remove_empty(&generation)?;
-            remove_empty(&recovered)?;
+                .any(|(_, other)| other.destination == source && other.pending.is_some());
+            retire(
+                &workspaces,
+                wire,
+                name,
+                Some(&progress.synced).filter(|_| !pending),
+            )?;
         }
         remove_empty(&local)?;
     }
@@ -330,6 +374,23 @@ mod tests {
             .collect::<std::io::Result<Vec<_>>>()?;
         data.sort();
         assert_eq!(data, ["changed", "private", "saved", "saved"]);
+        Ok(())
+    }
+
+    #[test]
+    fn folders_that_members_exchange_directly_stay_in_place() -> Result<()> {
+        let (_tmp, home, state, local) = fixture()?;
+        checkout(&state, "joined", &local.join("project"), false)?;
+        checkout(&state, "agent-dev", &local.join("agent-dev"), false)?;
+        let folder = home.root().join("state/shared_groups").join(WIRE);
+        fs::create_dir_all(folder.join("folder"))?;
+        write_json(&folder.join("folder/checkouts.json"), &json!([]))?;
+        fs::write(local.join("agent-dev/new"), "new")?;
+        remove(&home, WIRE)?;
+        assert!(!state.exists());
+        assert_eq!(fs::read(local.join("project/code"))?, b"saved");
+        assert_eq!(fs::read(local.join("agent-dev/new"))?, b"new");
+        assert!(!home.root().join("workspaces/recovered").exists());
         Ok(())
     }
 

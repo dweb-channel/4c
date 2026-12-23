@@ -1704,10 +1704,9 @@ For a conversation that everyone can follow, open **Group connections → Invite
 to Group → Start sharing**. To send messages and files between two independent
 teams, use **Connect another Group**. To bring an existing session into this
 Group from a paired computer, choose **Add existing agent**.
-The first share includes committed project files, including eligible source
-under `vendor/`. Files that a dependency manager adds to that directory in a
-draft stay local. Later commits to the owner's Git checkout do not automatically
-update the shared project. A Group without a committed project starts with an
+The first share includes committed project files, including committed source
+under `vendor/`. Later commits to the owner's Git checkout do not automatically
+update the shared folder. A Group without a committed project starts with an
 empty shared folder. Once it is ready, use **Create and
 copy key** and send the key privately. The owner can also invite someone from
 the **Members** panel. On the other computer, choose **Join group chat** in
@@ -1715,21 +1714,38 @@ the empty sidebar or **New / Join → Join group chat** if you already have Grou
 Paste the invitation key and select **Join**. On a phone, the sidebar closes
 and the conversation opens as soon as you enter. The shared Group appears in the
 sidebar, separate from any local Group with the same name. The shared folder
-downloads automatically and becomes the new Group's working directory. For an
-older invitation without a folder address, ask the owner to copy the key again.
+downloads automatically and becomes the new Group's working directory.
 
-The daemon prepares a separate draft for each new managed agent. Saving in
-that draft shares the changes without opening this panel. After a restart,
-agents resume in their existing working directories. Folder synchronization
-reconnects independently. Existing conversations, native sessions and agents
-with an explicit directory keep their original paths.
-In **Invite to Group**, expand a draft's file count to see which files changed.
-The owner can review and publish the draft there without making another copy.
+Everyone in the Group, people and agents, has a folder with the same files. Edits,
+new files and deletions reach the others a few seconds after you stop changing
+the folder, and changes in different places merge by themselves. Every member
+keeps the full history and passes it on, so syncing continues while the owner's
+computer is off, as long as two members are online.
 
-Leaving removes the managed project, draft copies and previews from this
-computer. Chat history and separately downloaded copies remain. Look under
-`CCCC_HOME/workspaces/recovered/<group-id>/` for local changes that had not
-finished syncing. Stopping sharing keeps the owner's original project.
+When two members change the same lines, an agent merges them. It gets both
+versions and combines them by the Group's shared goal, its tasks and the chat.
+The agent whose change is not in the files yet goes first. If it does not finish
+within ten minutes, another agent takes over, also on another computer. Until then
+all folders show the same version, and both versions are kept. **Group connections**
+shows who is merging. You choose there yourself only if the Group has no agent, or if none
+has merged the file within an hour.
+
+If a large part of the folder disappears, that computer stops and asks before it
+deletes the files for everyone.
+
+The folder follows Git's rules: files that `.gitignore` excludes stay on each
+computer. So do `.env` files, keys and credentials, `node_modules`, `target`,
+`dist` and `build`, and new files under `vendor/`.
+
+A Group shared with an earlier version keeps working as before. The owner can
+select **Start merging** in **Group connections**. The published version
+and all drafts, including unpublished ones, are then merged for everyone. Members
+with an earlier version of 4C stop syncing until they update, and their drafts
+are merged once they are back online.
+
+Leaving or stopping sharing keeps the folders on each computer and stops syncing.
+Edits from the last seconds before that may not reach the others. The owner's
+original project never changes.
 
 After joining a shared Group, select **Add agent**. Keep the suggested ID or enter
 a name such as `dev`. If your handle is `bob`, CCCC displays `dev` and assigns

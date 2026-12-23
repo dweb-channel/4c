@@ -6,12 +6,14 @@ use crate::shared_group_net;
 use cccc_contracts::DaemonRequest;
 use cccc_core::shared_group::SharedGroupStore;
 use cccc_core::shared_group::join_key::JoinKey;
+use cccc_core::shared_workspace_v2::{checkout::Deletions, resolve::Keep};
 use cccc_core::{GroupStore, HomeLayout, instance_identity::InstanceIdentity};
 use serde_json::{Value, json};
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "shared_group_workspace" => Operation::new(Policy::ResourceOwned, workspace),
+        "shared_group_folder" => Operation::new(Policy::ResourceOwned, folder),
         "shared_group_attachment_fetch" => Operation::new(Policy::ResourceOwned, attachment),
         "shared_group_status" | "shared_group_key_list" | "shared_group_key_copy" => {
             Operation::new(Policy::Read, read)
@@ -54,6 +56,72 @@ fn attachment(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     })
     .map_err(|_| unavailable())?;
     object(json!({"available": true}))
+}
+
+/// The folder every member holds in full and changes directly.
+fn folder(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    user(request)?;
+    let group = super::messaging::load(home, request)?;
+    let store = SharedGroupStore::for_local(home, &group.group_id)
+        .map_err(OpError::io)?
+        .ok_or_else(|| OpError::invalid("This Group is not shared"))?;
+    let wire = store.wire_id();
+    let agent = request
+        .args
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("user");
+    let failed = |error: std::io::Error| OpError::invalid(error.to_string());
+    match required_arg(request, "action")?.as_str() {
+        "status" => {}
+        "add" => {
+            let path = std::path::PathBuf::from(required_arg(request, "path")?);
+            if !path.is_absolute() {
+                return Err(OpError::invalid("path must be absolute"));
+            }
+            if agent != "user" && cccc_core::actors::find(&group, agent).is_none() {
+                return Err(OpError::invalid("unknown agent"));
+            }
+            if !shared_group_net::has_folder(home, wire) {
+                return Err(OpError::invalid("the shared folder is still arriving"));
+            }
+            shared_group_net::add_folder(home, wire, agent, &path).map_err(failed)?;
+            shared_group_net::wake(home);
+        }
+        "upgrade" => {
+            crate::shared_workspace::call(
+                home,
+                json!({"action":"workspace_upgrade","group_id":group.group_id}),
+            )?;
+        }
+        "confirm_deletions" => {
+            // Without it the person agrees to whatever is gone now.
+            let seen = request.args.get("missing").and_then(Value::as_str);
+            shared_group_net::decide_deletions(home, wire, agent, Deletions::Confirm(seen))
+                .map_err(failed)?;
+        }
+        "restore_deletions" => {
+            shared_group_net::decide_deletions(home, wire, agent, Deletions::Restore)
+                .map_err(failed)?;
+        }
+        "compare" => {
+            let id = required_arg(request, "id")?;
+            return object(shared_group_net::compare_conflict(home, wire, &id).map_err(failed)?);
+        }
+        "resolve" => {
+            let keep = match required_arg(request, "keep")?.as_str() {
+                "current" => Keep::Current,
+                "other" => Keep::Other,
+                "both" => Keep::Both,
+                _ => return Err(OpError::invalid("unknown choice")),
+            };
+            let seen = request.args.get("now").and_then(Value::as_str);
+            let id = required_arg(request, "id")?;
+            shared_group_net::resolve_conflict(home, wire, &id, seen, keep).map_err(failed)?;
+        }
+        _ => return Err(OpError::invalid("unknown action")),
+    }
+    object(shared_group_net::folder_status(home, wire).map_err(OpError::io)?)
 }
 
 fn workspace(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -167,6 +235,11 @@ fn summary(home: &HomeLayout, group_id: &str) -> Result<Value, OpError> {
         "epoch": roster.epoch,
         "members": members,
         "agents": agents,
+        "folder_waiting": if store.read_only(&roster, own.as_ref()) {
+            Some(0)
+        } else {
+            shared_group_net::waiting_decisions(home, store.wire_id())
+        },
         "errors": errors(home, &store, store.wire_id(), &state.conflicts),
     }))
 }
@@ -267,6 +340,10 @@ fn invitation_suffix(home: &HomeLayout, group_id: &str) -> Result<String, OpErro
     }
     let value =
         crate::shared_workspace::call(home, json!({"action":"endpoint","group_id":group_id}))?;
+    if value["direct"] == true {
+        // Any member can pass this folder on, so no address is needed.
+        return Ok(String::new());
+    }
     let addr = value["endpoint"]
         .as_str()
         .ok_or_else(|| OpError::invalid("workspace unavailable"))?;

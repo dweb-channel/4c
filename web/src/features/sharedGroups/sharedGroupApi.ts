@@ -25,6 +25,8 @@ export type SharedGroupSummary = {
   epoch?: number;
   members?: SharedMember[];
   agents?: SharedGroupAgent[];
+  /** Choices about the shared folder that wait for this person; absent while it is busy. */
+  folder_waiting?: number;
 };
 
 export type SharedJoining = { group_id: string; error: string | null; refused: boolean };
@@ -52,8 +54,9 @@ export function isInvitation(text: string) {
   return text.trim().startsWith("cccc-group:");
 }
 
+/** 旧版邀请带群主地址，新版不需要。 */
 export function hasSharedFolder(text: string) {
-  return /^cccc-group:[^#\s]+#workspace=[^#\s]+:\d+$/.test(text.trim());
+  return /^cccc-group:[^#\s]+(#workspace=[^#\s]+:\d+)?$/.test(text.trim());
 }
 
 export function readSharedStatus(groupId?: string) {
@@ -109,6 +112,66 @@ export type WorkspaceState = {
   review?: WorkspaceReview;
 };
 
+/** Too much disappeared from one folder at once, so nothing is deleted until someone decides. */
+export type HeldDeletions = {
+  /** Names the missing files, sent back with a confirmation. */
+  id?: string | null;
+  missing?: boolean;
+  deleted?: number;
+  examples?: string[];
+};
+
+export type LocalFolder = {
+  agent: string;
+  path: string;
+  state: "starting" | "current" | "editing" | "held" | "blocked" | "error";
+  detail: string | HeldDeletions | null;
+  up_to_date: boolean;
+};
+
+export type FolderConflict = {
+  id: string;
+  path: string;
+  other_path: string;
+  kind: string;
+  /** The version in the folder now, null if it is deleted. Sent back with the choice. */
+  now: string | null;
+  author: string;
+  agent: string;
+  other_author: string;
+  other_agent: string;
+  other_deleted: boolean;
+  /** The file already equals the other version. */
+  same: boolean;
+  can_swap: boolean;
+  can_keep_both: boolean;
+  /** 正在合并的本机 Agent。 */
+  merging?: string | null;
+  /** 没有 Agent 合并，由人来选。 */
+  choose?: boolean;
+};
+
+export type FolderComparison = FolderConflict & { diff: string | null; truncated: boolean };
+
+/** The folder that every member holds in full. */
+export type FolderState = {
+  /** 旧版文件夹还没升级时为 false。 */
+  started?: boolean;
+  /** 还没确认支持新版的成员。 */
+  to_update?: string[];
+  folders: LocalFolder[];
+  conflicts?: FolderConflict[];
+  conflict_count?: number;
+  paused?: string[];
+};
+
+/** 名字嵌进中文句子时，和相邻汉字之间留一个空格。 */
+export function spaced(text: string) {
+  return text
+    .replace(/(\p{Script=Han})([\w@])/gu, "$1 $2")
+    .replace(/([\w)])(\p{Script=Han})/gu, "$1 $2");
+}
+
 // The standalone CLI also reports transport and disk failures on stderr.
 export function workspaceProblem(message: string) {
   if (/disk full|insufficient space|no space left|storage full/i.test(message))
@@ -125,6 +188,7 @@ export function workspaceProblem(message: string) {
     )
   )
     return "workspace.legacyImport" as const;
+  if (/still arriving|is not ready/i.test(message)) return "folder.arriving" as const;
   if (/legacy workspace import/i.test(message)) return "workspace.importFailed" as const;
   if (
     /timed out|timeout|deadline|offline|connection (lost|refused)|unreachable|stream finished early|project is not shared/i.test(

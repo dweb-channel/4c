@@ -162,9 +162,11 @@ it("joins with just the folder key and refreshes the sidebar without choosing a 
   await mount({ onSelectGroup });
   await act(async () => button(enModals.joinShared.tab).click());
   const input = document.querySelector("textarea")!;
-  await replaceValue(input, "cccc-group:legacy");
+  await replaceValue(input, "cccc-group:test#work");
   expect(button(enModals.joinShared.join).disabled).toBe(true);
   expect(document.body.textContent).toContain(enModals.joinShared.needKey);
+  await replaceValue(input, "cccc-group:any-member-can-send-the-folder");
+  expect(button(enModals.joinShared.join).disabled).toBe(false);
   await replaceValue(input, key);
   const name = document.querySelector<HTMLInputElement>(
     `input[placeholder="${enModals.joinShared.yourNamePlaceholder}"]`,

@@ -243,17 +243,12 @@ See [CCCC Connect](../guide/connect) for account-based and Direct connection wor
 
 ## Group Commands
 
-### `cccc shared workspace` (LAN preview)
+### Shared folder
 
-A member on macOS, Linux or Windows can fetch and edit a project with 4C alone.
-On all platforms the owner needs Git with SHA-256 repository support. 4C
-manages a private bare repository and does not push to a remote. Install Git
-in a standard location or pass an absolute executable path with `--git` for
-manual owner commands. On Windows use Git for Windows and an NTFS checkout
-to preserve executable flags. See the [upgrade notes](https://github.com/dweb-channel/4c/releases/tag/v0.4.84)
-for the one-time import of pre-v0.4.84 macOS and Linux workspaces.
-Choose a reachable private IPv4 endpoint. Files travel over direct QUIC, without a relay.
-Every admitted member can read the published project and all drafts.
+A Group chat that you share carries a folder whose edits and deletions merge
+automatically on every member's computer, on macOS, Linux and Windows. Members
+exchange changes directly, so the owner does not have to be online. The
+[Web guide](../guide/web-ui#invite-people-to-a-group-chat) describes what is shared.
 
 ```bash
 # Owner
@@ -269,23 +264,18 @@ For a member with handle `bob`, `cccc actor add dev --group "$GROUP"` returns
 `bob-dev` in `actor.id`. Use the returned ID for commands, recipients and
 workspace operations. Existing IDs such as `bob-dev` remain valid.
 
-The daemon starts the shared folder when the owner shares the Group. A new
-invitation includes the folder address. Joining checks out the published revision
-into a new `project` directory. The daemon manages each enabled agent's draft
-and resumes synchronization after a restart. A separate `watch` process is
-unnecessary. Explicitly assigned directories and native sessions stay separate.
-Leaving clears managed copies. Look under `workspaces/recovered` in the 4C home
-for any unconfirmed changes. Manual downloads stay where you saved them.
+The files appear in `workspaces/<group-id>` in the 4C home: `project` for the person
+and one folder for each enabled agent. Explicitly assigned directories and native
+sessions stay separate. Leaving keeps the folders.
 
-For peer drafts, `preview_path` points to a local read-only directory of changed files
-up to 1 MiB each. Paths inside it are relative to the project root. Read the latest event
-for the current path. All watchers for the same Group share this cache on each machine.
-A missing path means the service provided a notification only. Use `fetch` for larger
-files, a complete tree, or a copy that needs to outlive the preview.
+```bash
+cccc shared folder "$GROUP"            # Folders, members to update and open conflicts
+cccc shared folder "$GROUP" --upgrade  # Owner: convert a Group of an earlier version
+```
 
-Existing checkouts stay untouched when a newer revision is published. Use `list` and
-`fetch <branch> <new-directory>` to review it. Only the owner can run
-`publish <branch> --at <reviewed-revision> --expected <main-revision>`.
+`cccc shared workspace` manages Groups that still use the earlier version, where the
+owner's computer serves the files and publishes drafts. It needs Git with SHA-256
+repository support on the owner's computer.
 
 ### `cccc attach`
 

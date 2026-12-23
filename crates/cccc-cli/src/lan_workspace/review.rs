@@ -19,6 +19,10 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
         group.is_owner(),
         "only the group owner can review or publish"
     );
+    ensure!(
+        !cccc_daemon::shared_group_net::has_folder(&home, &group.wire),
+        "members exchange this folder directly"
+    );
     let status = json!({"action":"workspace_status","group_id":group_id});
     let mut state = host::handle(home.clone(), status.clone()).await?;
     ensure!(

@@ -3,6 +3,7 @@
 mod git;
 mod process;
 mod sync;
+mod upgrade;
 
 pub(super) use git::{
     checked_git_bin, command as git_command, discover as git_bin, export_revision,
@@ -18,6 +19,7 @@ use cccc_core::{
     fs::{read_json, write_secret_json},
     group_scope, local_network,
 };
+use cccc_daemon::shared_group_net;
 pub(super) use process::parent_closed;
 use process::{Job, command, output};
 use serde::Deserialize;
@@ -92,6 +94,10 @@ fn scope(group: &Group, id: &str) -> Result<Option<PathBuf>> {
 
 async fn start(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     ensure!(group.is_owner(), "only the owner can share a project");
+    ensure!(
+        !shared_group_net::has_folder(&group.home, &group.wire),
+        "members exchange this folder directly"
+    );
     if state.server.is_some() {
         return Ok(());
     }
@@ -214,6 +220,16 @@ pub(super) async fn handle(home: HomeLayout, body: Value) -> Result<Value> {
     let remote = binding.as_ref().map(|b| b.endpoint);
     let mut path = binding.as_ref().map(|b| b.path.clone());
     let local = group.home.root().join("workspaces").join(&group.wire);
+    if owner && action != "launch" {
+        if !root.join("layer").exists() {
+            upgrade::create(&group).await?;
+        } else if action == "workspace_upgrade" {
+            upgrade::run(&group, &mut state).await?;
+        }
+    }
+    if shared_group_net::has_folder(&group.home, &group.wire) && action != "launch" {
+        return upgrade::handle(&group, action);
+    }
     if owner && action != "launch" {
         start(&group, id, &mut state).await?;
     }

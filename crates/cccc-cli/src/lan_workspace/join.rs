@@ -117,9 +117,41 @@ pub(crate) fn split(text: &str) -> Result<(&str, Option<SocketAddr>)> {
     }
 }
 
+/// The folder comes from whichever member is online, so the invitation has no address.
+async fn direct(home: HomeLayout, key: &str, name: &Value) -> Result<Value> {
+    let group = JoinKey::decode(key)?.group_id;
+    let args = json!({"key":key,"name":name,"by":"user"});
+    let result = cccc_client::DaemonClient::new(home.clone())
+        .call(&cccc_contracts::DaemonRequest {
+            v: 1,
+            op: "shared_group_join".into(),
+            args: args.as_object().cloned().context("invalid invitation")?,
+        })
+        .await?;
+    if let Some(error) = result.error {
+        bail!("{}", error.message)
+    }
+    admit(&home, &group, "reopen the shared Group").await?;
+    // The daemon goes on by itself. This only tells the person when the files are here.
+    let start = Instant::now();
+    let workspace = loop {
+        let body = json!({"action":"workspace_joined","group_id":group});
+        match super::request(home.clone(), body).await {
+            Ok(result) => break json!({"path": result["path"]}),
+            Err(error) if start.elapsed() >= Duration::from_secs(60) => {
+                break json!({"error": error.to_string()});
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    Ok(json!({"group_id":group,"joining":false,"workspace":workspace}))
+}
+
 pub(super) async fn web(home: HomeLayout, body: Value) -> Result<Value> {
     let (key, addr) = split(body["key"].as_str().context("missing invitation")?.trim())?;
-    let addr = addr.context("missing project endpoint")?;
+    let Some(addr) = addr else {
+        return direct(home, key, &body["name"]).await;
+    };
     let path = body["path"]
         .as_str()
         .map(str::trim)
