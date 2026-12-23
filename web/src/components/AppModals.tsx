@@ -1529,7 +1529,14 @@ export function AppModals({
         }
         onThemeChange={onThemeChange}
         onTextScaleChange={onTextScaleChange}
-        onOpenSearch={() => openModal("search")}
+        onOpenSearch={() => {
+          // 从终端视图或手机全屏覆盖面板进入搜索时先切回消息视图，避免搜索被隐藏导致点击无反应。
+          if (selectedGroupId) {
+            setChatMobileSurface(selectedGroupId, "messages");
+            setGroupWorkView(selectedGroupId, "messages");
+          }
+          openModal("search");
+        }}
         onOpenContext={() => {
           openModal("context");
         }}

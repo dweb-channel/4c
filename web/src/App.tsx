@@ -711,9 +711,17 @@ export default function App({
           searchOpen={searchOpen && !isSmallScreen}
           onOpenSearch={() => {
             // Search is a mode of the message area; the header button opens and closes it.
-            if (useModalStore.getState().modals.search)
+            if (useModalStore.getState().modals.search) {
               useModalStore.getState().closeModal("search");
-            else openModal("search");
+              return;
+            }
+            // 从终端视图或手机全屏覆盖面板（任务/文件/演示）进入搜索时，先切回消息视图，避免点了无反应。
+            if (selectedGroupId) {
+              const ui = useUIStore.getState();
+              ui.setGroupWorkView(selectedGroupId, "messages");
+              ui.setChatMobileSurface(selectedGroupId, "messages");
+            }
+            openModal("search");
           }}
           onOpenContext={() => {
             if (selectedGroupId && !groupContext) void fetchContext(selectedGroupId);

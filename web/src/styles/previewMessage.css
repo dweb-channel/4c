@@ -310,4 +310,18 @@
     position: absolute;
     inset: -0.5rem;
   }
+
+  /* 触屏下保持任务关联标签与「定位到聊天位置」胶囊的精致视觉高度，并用透明伪元素保证 44px 触控热区，避免撑成大胖方砖。 */
+  :root[data-ui-style="preview"] :is([data-clickable-ref], .lcd-row-jump) {
+    position: relative;
+    min-height: 1.625rem;
+    height: auto;
+    padding-block: 0.125rem;
+  }
+
+  :root[data-ui-style="preview"] :is([data-clickable-ref], .lcd-row-jump)::after {
+    content: "";
+    position: absolute;
+    inset: -0.5625rem -0.25rem;
+  }
 }

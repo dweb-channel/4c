@@ -487,9 +487,14 @@ export function ChatTab({
   const displayedView = useUIStore((state) =>
     selectedGroupId ? getChatSession(selectedGroupId, state.chatSessions).workView : "messages",
   );
+  const searchOpen = useModalStore((state) => state.modals.search);
+  const closeModal = useModalStore((state) => state.closeModal);
   const groupTerminalAvailable = useGroupTerminalAvailable() && !readOnly && !!selectedGroupId;
-  // 终端视图不提供底部聊天输入框，避免遮挡终端操作区。
-  const composerHidden = displayedView === "terminals";
+  // 终端视图以及手机端展开搜索结果时隐藏底部聊天输入框，把垂直空间让给当前任务。
+  const [searchResultsShown, setSearchResultsShown] = useState(false);
+  const searchCoversMobileComposer =
+    isSmallScreen && searchOpen && !!selectedGroupId && searchResultsShown;
+  const composerHidden = displayedView === "terminals" || searchCoversMobileComposer;
   // The composer reports whether it is the collapsed row; the work area reads it while it
   // measures, so typing keeps the terminal layout instead of re-paging it. A hidden composer
   // counts as collapsed: opening it is then the expansion that keeps the terminal page.
@@ -625,8 +630,6 @@ export function ChatTab({
       : null;
   // One right-hand column, two surfaces. The activity rail selects which one occupies it.
   const { activeSidePanel, selectSidePanel } = useSidePanelSelection(selectedGroupId);
-  const searchOpen = useModalStore((state) => state.modals.search);
-  const closeModal = useModalStore((state) => state.closeModal);
   // Search is a mode of the message area, on a phone as on a desktop.
   const showSearch = searchOpen && !!selectedGroupId;
   const workspaceFilesTriggerRef = useRef<HTMLButtonElement>(null);
@@ -1345,7 +1348,6 @@ export function ChatTab({
   // Where the reader was when search opened, so closing it after opening results returns
   // there, whichever control closed it (the header key, the close key or Escape): the place
   // saved in the view they were reading, or the context they had open.
-  const [searchResultsShown, setSearchResultsShown] = useState(false);
   const captureListPlace = useRef<(() => ChatScrollSnapshot | null) | null>(null);
   const searchEntry = useRef<{
     groupId: string;
@@ -1379,28 +1381,27 @@ export function ChatTab({
         entry.navigation !== externalMessageNavigationCount()
       )
         return;
-      if (entry.jumped) {
-        const store = useGroupStore.getState();
-        if (entry.requestId !== undefined)
-          store.settleChatWindowPending(selectedGroupId, entry.requestId);
-        // A message asked for elsewhere while search was open is where the reader goes next;
-        // otherwise the context search was opened over may still be the one shown.
-        const bucket = selectChatBucketState(useGroupStore.getState(), selectedGroupId);
-        const shown = bucket.chatWindow;
-        if (!bucket.chatWindowPending) {
-          if (!entry.windowCenterId) restoreChatPlace(entry.place);
-          else if (
-            shown?.centerEventId !== entry.windowCenterId ||
-            (shown.mode ?? "peek") !== entry.windowMode
-          ) {
-            const gid = selectedGroupId;
-            void store
-              .openChatWindow(gid, entry.windowCenterId, { mode: entry.windowMode, restore: true })
-              .then((opened) => {
-                if (!opened && useGroupStore.getState().selectedGroupId === gid)
-                  showError(t("messageWindowFailed"));
-              });
-          }
+      const store = useGroupStore.getState();
+      if (entry.jumped && entry.requestId !== undefined)
+        store.settleChatWindowPending(selectedGroupId, entry.requestId);
+      // 无论是否点过搜索结果，关闭搜索后都恢复进入搜索前的阅读位置，避免手机端退回聊天时丢位跳底。
+      const bucket = selectChatBucketState(useGroupStore.getState(), selectedGroupId);
+      const shown = bucket.chatWindow;
+      if (!bucket.chatWindowPending) {
+        if (!entry.windowCenterId) {
+          if (entry.place) restoreChatPlace(entry.place);
+        } else if (
+          entry.jumped &&
+          (shown?.centerEventId !== entry.windowCenterId ||
+            (shown.mode ?? "peek") !== entry.windowMode)
+        ) {
+          const gid = selectedGroupId;
+          void store
+            .openChatWindow(gid, entry.windowCenterId, { mode: entry.windowMode, restore: true })
+            .then((opened) => {
+              if (!opened && useGroupStore.getState().selectedGroupId === gid)
+                showError(t("messageWindowFailed"));
+            });
         }
       }
       const header = workControlsHost?.closest("header");
@@ -2149,7 +2150,9 @@ export function ChatTab({
                   {showAppPermissionNotice ? (
                     <ChatGptAppPermissionNotice onDismiss={dismissAppPermissionNotice} />
                   ) : null}
-                  {notificationOffer.visible && !hideDockForKeyboard ? (
+                  {notificationOffer.visible &&
+                  !hideDockForKeyboard &&
+                  !searchCoversMobileComposer ? (
                     <NotificationPrompt
                       onDismiss={notificationOffer.dismiss}
                       restoreFocus={focusActiveFilter}
