@@ -1,32 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { ChevronDownIcon, ChevronUpIcon } from "../Icons";
-import type {
-  InternalChatterExpandedHeader,
-  InternalChatterGroupMeta,
+import {
+  formatInternalChatterParticipants,
+  formatInternalChatterTooltip,
+  type InternalChatterExpandedHeader,
+  type InternalChatterGroupMeta,
 } from "../../hooks/chat/chatInternalChatter";
-
-function formatActorLabel(id: string, displayNameMap: Map<string, string>): string {
-  const clean = String(id || "").trim();
-  if (!clean) return "";
-  return displayNameMap.get(clean) || clean;
-}
-
-function formatParticipantSummary(
-  senders: readonly string[],
-  recipients: readonly string[],
-  count: number,
-  displayNameMap: Map<string, string>,
-): string {
-  const senderLabels = senders.map((id) => formatActorLabel(id, displayNameMap)).filter(Boolean);
-  if (count === 1 && senderLabels.length === 1 && recipients.length === 1) {
-    const target = formatActorLabel(recipients[0], displayNameMap);
-    if (target) return `${senderLabels[0]} → ${target}`;
-  }
-  if (senderLabels.length <= 3) {
-    return senderLabels.join("、");
-  }
-  return `${senderLabels.slice(0, 3).join("、")} +${senderLabels.length - 3}`;
-}
 
 /** 折叠态：将连续的 Agent 内部协作收成一行极轻的横条，点击即可原地展开。 */
 export function InternalChatterCollapsedRow({
@@ -38,13 +17,10 @@ export function InternalChatterCollapsedRow({
   displayNameMap: Map<string, string>;
   onExpand: (groupId: string) => void;
 }) {
-  const { t } = useTranslation("chat");
-  const participants = formatParticipantSummary(
-    group.senders,
-    group.recipients,
-    group.events.length,
-    displayNameMap,
-  );
+  const { t, i18n } = useTranslation("chat");
+  const separator = /^(zh|ja)/i.test(i18n.language || "") ? "、" : ", ";
+  const participants = formatInternalChatterParticipants(group, displayNameMap, separator);
+  const tooltip = formatInternalChatterTooltip(group, displayNameMap, separator);
   const summary = t("internalChatter.collapsed", { participants, count: group.events.length });
 
   return (
@@ -54,6 +30,7 @@ export function InternalChatterCollapsedRow({
         type="button"
         data-internal-chatter-expand={group.groupId}
         onClick={() => onExpand(group.groupId)}
+        title={tooltip}
         className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-3 py-1 text-xs text-[var(--color-text-tertiary)] transition-colors hover:border-[var(--color-border-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-border-focus)]"
         aria-expanded="false"
       >

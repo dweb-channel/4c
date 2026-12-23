@@ -4,6 +4,8 @@ import {
   collapseInternalAgentChatter,
   countInternalAgentChatter,
   findChatterGroupIdForEvent,
+  formatInternalChatterParticipants,
+  formatInternalChatterTooltip,
   isInternalAgentChatter,
 } from "./chatInternalChatter";
 
@@ -44,6 +46,39 @@ describe("chatInternalChatter", () => {
     expect(
       isInternalAgentChatter(
         msg("10", "claude-1", ["design"], { dataExtra: { dst_group_id: "g2" } }),
+      ),
+    ).toBe(false);
+    // 跨组收进、跨设备 Connect、共享工作组及外部桥接消息必须原样正常显示，不得折叠。
+    expect(
+      isInternalAgentChatter(
+        msg("11", "connect:12D3KooWJ88grhDGasQ6CHSBhYzzz", ["waterbang"], {
+          dataExtra: { src_instance_id: "inst-2", src_group_id: "g_dispatch" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("12", "group_bridge:g_other", ["waterbang"], {
+          dataExtra: { src_group_id: "g_other" },
+        }),
+      ),
+    ).toBe(false);
+    expect(isInternalAgentChatter(msg("13", "g2::worker", ["claude-1"]))).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("14", "claude-1", ["design"], { dataExtra: { dst_instance_id: "inst-remote" } }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("15", "peer-a", ["waterbang"], {
+          dataExtra: { sg: { author: "peer-a", seq: 3, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("16", "remote-user", ["claude-1"], { dataExtra: { source_platform: "dingtalk" } }),
       ),
     ).toBe(false);
   });
@@ -106,5 +141,59 @@ describe("chatInternalChatter", () => {
     expect(findChatterGroupIdForEvent(events, "e3")).toBe("chatter:e2");
     expect(findChatterGroupIdForEvent(events, "e5")).toBe("chatter:e5");
     expect(findChatterGroupIdForEvent(events, "e1")).toBeNull();
+  });
+
+  it("formats sender-to-recipient directions clearly for single, multi-recipient, fan-in, and two-way chatter", () => {
+    const names = new Map([
+      ["claude-1", "dev"],
+      ["agy", "AGY CLI"],
+    ]);
+
+    // 单个发件人发给多个收件人（单条或多条）
+    expect(
+      formatInternalChatterParticipants(
+        { senders: ["design"], recipients: ["claude-1", "agy"] },
+        names,
+      ),
+    ).toBe("design → dev、AGY CLI");
+
+    expect(
+      formatInternalChatterParticipants(
+        { senders: ["design"], recipients: ["claude-1", "agy", "testagy"] },
+        names,
+      ),
+    ).toBe("design → dev、AGY CLI +1");
+
+    // 两人互相来回协作
+    expect(
+      formatInternalChatterParticipants(
+        { senders: ["claude-1", "design"], recipients: ["design", "claude-1"] },
+        names,
+      ),
+    ).toBe("dev ↔ design");
+
+    // 多人发给同一位收件人
+    expect(
+      formatInternalChatterParticipants(
+        { senders: ["design", "agy"], recipients: ["claude-1"] },
+        names,
+      ),
+    ).toBe("design、AGY CLI → dev");
+
+    // 三人及以上多向互发汇总全部参与方
+    expect(
+      formatInternalChatterParticipants(
+        { senders: ["claude-1", "design"], recipients: ["design", "agy"] },
+        names,
+      ),
+    ).toBe("dev、design、AGY CLI");
+
+    // 悬停明细按顺序列出每条收发方向
+    expect(
+      formatInternalChatterTooltip(
+        { events: [msg("e1", "design", ["claude-1", "agy"]), msg("e2", "claude-1", ["design"])] },
+        names,
+      ),
+    ).toBe("design → dev、AGY CLI\ndev → design");
   });
 });

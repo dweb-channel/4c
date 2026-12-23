@@ -1,4 +1,6 @@
 import type { ChatMessageData, LedgerEvent } from "../../types";
+import { isConnectMessage, isCrossInstanceInboundMessage } from "../../utils/crossInstanceMessages";
+import { isInboundCopy } from "../../utils/inboundCopy";
 
 export interface InternalChatterGroupMeta {
   /** 基于组内首条消息 ID 生成的稳定标识，用于单组展开/收起状态追踪。 */
@@ -32,9 +34,22 @@ function normalizeTarget(raw: unknown): string {
     .toLowerCase();
 }
 
+function isCrossGroupOrRemoteMessage(event: LedgerEvent, data: ChatMessageData): boolean {
+  const sender = String(event.by || "").trim();
+  if (sender.includes("::")) return true;
+  if (isInboundCopy(event)) return true;
+  if (isCrossInstanceInboundMessage(sender, data)) return true;
+  if (isConnectMessage(data)) return true;
+  if (String(data.dst_group_id || "").trim()) return true;
+  if (String(data.source_platform || "").trim()) return true;
+  if (data.connect_message || data.sg) return true;
+  return false;
+}
+
 /**
- * 判断消息是否属于纯 Agent 内部协作（不含用户收发、不含广播、不含待用户拍板的决策卡片）。
- * 宁漏勿误：任何可能面向用户的消息都保持原样展开。
+ * 判断消息是否属于纯 Agent 内部协作（不含用户收发、不含广播、不含待用户拍板的决策卡片，
+ * 也不含跨组、跨设备 Connect、共享工作组及外部平台桥接消息）。
+ * 宁漏勿误：任何可能面向用户或来自/发往远端的消息都保持原样展开。
  */
 export function isInternalAgentChatter(event: LedgerEvent): boolean {
   if (!event || event.kind !== "chat.message") return false;
@@ -44,8 +59,7 @@ export function isInternalAgentChatter(event: LedgerEvent): boolean {
   const data = event.data as (ChatMessageData & { _optimistic?: unknown }) | undefined;
   if (!data || data._optimistic) return false;
   if (data.question) return false;
-  // 跨群发送（dst_group_id）不属于当前群内部协作，保留原样显示。
-  if (String(data.dst_group_id || "").trim()) return false;
+  if (isCrossGroupOrRemoteMessage(event, data)) return false;
   const to = Array.isArray(data.to) ? data.to : [];
   if (to.length === 0) return false;
   return to.every((target) => {
@@ -200,4 +214,101 @@ export function findChatterGroupIdForEvent(
     }
   }
   return null;
+}
+
+function resolveActorLabel(id: string, displayNameMap: ReadonlyMap<string, string>): string {
+  const clean = String(id || "").trim();
+  if (!clean) return "";
+  return displayNameMap.get(clean) || clean;
+}
+
+function uniqueLabels(
+  ids: readonly string[],
+  displayNameMap: ReadonlyMap<string, string>,
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const label = resolveActorLabel(id, displayNameMap);
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      result.push(label);
+    }
+  }
+  return result;
+}
+
+function formatNameList(names: readonly string[], maxVisible: number, separator: string): string {
+  if (names.length <= maxVisible) return names.join(separator);
+  return `${names.slice(0, maxVisible).join(separator)} +${names.length - maxVisible}`;
+}
+
+/**
+ * 格式化折叠横条上的「谁发给谁」摘要：
+ * - 单发信人发给一个或多个收件人：`A → B` / `A → B、C`
+ * - 多人发给同一收件人：`A、B → C`
+ * - 两人互发：`A ↔ B`
+ * - 多人多向协作：汇总全部参与的发/收件人（含仅收未回者）。
+ */
+export function formatInternalChatterParticipants(
+  group: Pick<InternalChatterGroupMeta, "senders" | "recipients">,
+  displayNameMap: ReadonlyMap<string, string>,
+  separator = "、",
+): string {
+  const senderLabels = uniqueLabels(group.senders, displayNameMap);
+  const recipientLabels = uniqueLabels(group.recipients, displayNameMap);
+
+  if (senderLabels.length === 1 && recipientLabels.length >= 1) {
+    return `${senderLabels[0]} → ${formatNameList(recipientLabels, 2, separator)}`;
+  }
+
+  if (
+    recipientLabels.length === 1 &&
+    senderLabels.length >= 2 &&
+    !senderLabels.includes(recipientLabels[0])
+  ) {
+    return `${formatNameList(senderLabels, 2, separator)} → ${recipientLabels[0]}`;
+  }
+
+  const allLabels: string[] = [];
+  const seen = new Set<string>();
+  for (const label of [...senderLabels, ...recipientLabels]) {
+    if (!seen.has(label)) {
+      seen.add(label);
+      allLabels.push(label);
+    }
+  }
+
+  if (allLabels.length === 2) {
+    const bidirectional = senderLabels.length >= 2;
+    return `${allLabels[0]} ${bidirectional ? "↔" : "→"} ${allLabels[1]}`;
+  }
+
+  return formatNameList(allLabels, 3, separator);
+}
+
+/** 构造悬停提示，按顺序列出每条折叠消息的「发件人 → 收件人」明细。 */
+export function formatInternalChatterTooltip(
+  group: Pick<InternalChatterGroupMeta, "events">,
+  displayNameMap: ReadonlyMap<string, string>,
+  separator = "、",
+): string | undefined {
+  const lines: string[] = [];
+  const maxLines = 6;
+  for (const event of group.events.slice(0, maxLines)) {
+    const by = resolveActorLabel(String(event.by || ""), displayNameMap);
+    const rawTo = Array.isArray((event.data as ChatMessageData | undefined)?.to)
+      ? ((event.data as ChatMessageData).to as string[])
+      : [];
+    const targets = uniqueLabels(rawTo, displayNameMap);
+    if (by && targets.length > 0) {
+      lines.push(`${by} → ${targets.join(separator)}`);
+    } else if (by) {
+      lines.push(by);
+    }
+  }
+  if (group.events.length > maxLines) {
+    lines.push(`+${group.events.length - maxLines}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : undefined;
 }
