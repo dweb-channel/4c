@@ -45,7 +45,7 @@ import { framedTouchTextKey } from "../../components/ui/toolbarKey";
 import { ChatMembers } from "./ChatMembers";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerFailedSends } from "./ComposerFailedSends";
-import { ChatFilterTabs } from "./ChatFilterTabs";
+import { ActiveFilterBanner } from "./ActiveFilterBanner";
 import { ChatAttachmentList } from "./ChatAttachmentList";
 import { forgetAttachmentListReturns } from "../../hooks/chat/useAttachmentMessages";
 import { TaskViewBanner } from "../../features/taskView/TaskViewBanner";
@@ -58,7 +58,6 @@ import {
 } from "./GroupWorkArea";
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
 import { RuntimeDock } from "./RuntimeDock";
-import { ChatSenderFilter } from "./ChatSenderFilter";
 import { pinnedEmptyKey } from "../../hooks/chat/chatMessageFilters";
 import { useChatTab } from "../../hooks/useChatTab";
 import { useTranslation } from "react-i18next";
@@ -73,6 +72,8 @@ import { buildPresentationRefForSlot } from "../../utils/presentationRefs";
 import { clearPresentationSlot } from "../../services/api";
 import { formatDaemonError } from "../../utils/daemonErrorText";
 import { ResizableSidePanel } from "../../components/layout/ResizableSidePanel";
+import { GroupTasksTrigger } from "../../components/layout/GroupTasksTrigger";
+import { GroupTasksSidePanel } from "../../components/layout/GroupTasksSidePanel";
 import { MOBILE_APP_HEADER_HEIGHT_PX } from "../../utils/responsiveLayout";
 import { useShortTouchViewport } from "../../hooks/useShortTouchViewport";
 import { useMobileReadingChrome } from "../../hooks/useMobileReadingChrome";
@@ -112,6 +113,19 @@ import {
 } from "../../features/groupTerminal/groupTerminalStore";
 
 // The filter's 44px content row has a 1px bottom border.
+const INTERNAL_CHATTER_STORAGE_KEY = "cccc.chat.collapseInternalChatter";
+
+function loadCollapseInternalChatter(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = window.localStorage.getItem(INTERNAL_CHATTER_STORAGE_KEY);
+    if (raw === "false") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 const MOBILE_READING_CHROME_HEIGHT_PX = MOBILE_APP_HEADER_HEIGHT_PX + 45;
 
 const PresentationRail = lazy(() =>
@@ -326,7 +340,6 @@ export function ChatTab({
     chatMessages,
     suggestionSourceMessages,
     liveWorkEvents,
-    hasAnyChatMessages,
     chatFilter,
     setChatFilter,
     chatSenderFilter,
@@ -703,6 +716,7 @@ export function ChatTab({
   // Search is a mode of the message area, on a phone as on a desktop.
   const showSearch = searchOpen && !!selectedGroupId;
   const workspaceFilesTriggerRef = useRef<HTMLButtonElement>(null);
+  const groupTasksTriggerRef = useRef<HTMLButtonElement>(null);
   const resourcePanelTriggerRef = useRef<HTMLButtonElement>(null);
   const presentationTriggerRef = useRef<HTMLButtonElement>(null);
   const resourceDock = useResourcePanelStore((state) => state.dock);
@@ -726,16 +740,23 @@ export function ChatTab({
     displayedView !== "terminals" &&
     (resourcePanelDock === "left" || resourcePanel.maximized);
   const showSplitFiles = !isSmallScreen && activeSidePanel === "files" && !resourcePanelInColumn;
+  const showSplitTasks =
+    !isSmallScreen && !readOnly && activeSidePanel === "tasks" && !resourcePanelInColumn;
   const showSplitPresentation =
     !isSmallScreen && activeSidePanel === "presentation" && !resourcePanelInColumn;
-  const showSplitSurface = showSplitPresentation || showSplitFiles || resourcePanelInColumn;
-  const columnSurface = resourcePanelInColumn ? "resources" : activeSidePanel;
+  const showSplitSurface =
+    showSplitPresentation || showSplitFiles || showSplitTasks || resourcePanelInColumn;
+  const columnSurface = resourcePanelInColumn
+    ? "resources"
+    : readOnly && activeSidePanel === "tasks"
+      ? null
+      : activeSidePanel;
   const [chatWorkSurface, setChatWorkSurface] = useState<HTMLDivElement | null>(null);
   const [resourceColumnSlot, setResourceColumnSlot] = useState<HTMLDivElement | null>(null);
-  // Files and Presentation share the column with the docked panel: choosing one of them while
-  // the panel covers the column shows it instead of toggling it away unseen.
+  // Files, Tasks and Presentation share the column with the docked panel: choosing one of them
+  // while the panel covers the column shows it instead of toggling it away unseen.
   const selectColumnSurface = useCallback(
-    (surface: "files" | "presentation") => {
+    (surface: "files" | "presentation" | "tasks") => {
       if (resourcePanelInColumn) {
         setResourcePanelOpen(selectedGroupId, false);
         if (activeSidePanel !== surface) selectSidePanel(surface);
@@ -753,6 +774,8 @@ export function ChatTab({
   );
   // A phone has no room for a side column, so the tree becomes its own full-screen surface.
   const showMobileFiles = isSmallScreen && mobileSurface === "files" && !!selectedGroupId;
+  const showMobileTasks =
+    isSmallScreen && !readOnly && mobileSurface === "tasks" && !!selectedGroupId;
   // The tree lives in the right column while the opened file takes the main area, so the
   // controller is owned here rather than inside the panel.
   const workspaceScope = useGroupStore((state) =>
@@ -1347,11 +1370,32 @@ export function ChatTab({
   // A message opened from outside sits in All with its filters in reach, the way back to a
   // filtered view; a context opened from a filtered view keeps its banner instead.
   const peekWindow = chatWindowProps?.mode === "peek" ? chatWindowProps : null;
-  // The notification offer can arrive before history. Keep its focus return target available.
+  // 平时不渲染常驻筛选条；仅在激活任务视图、特定筛选（已固定/附件/发言者）或出现筛选错误时按需出现。
   const showMessageFilters =
     !readOnly &&
     !peekWindow &&
-    (hasAnyChatMessages || hasChatFilter || hasWaitingReplies || chatWindowProps?.mode === "go");
+    (hasChatFilter || Boolean(senderHistoryError) || Boolean(pinnedError));
+  const mobileReadingChromeHeightPx = showMessageFilters
+    ? MOBILE_READING_CHROME_HEIGHT_PX
+    : MOBILE_APP_HEADER_HEIGHT_PX;
+  const [collapseInternalChatter, setCollapseInternalChatter] = useState(
+    loadCollapseInternalChatter,
+  );
+  const toggleCollapseInternalChatter = useCallback(() => {
+    setCollapseInternalChatter((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(INTERNAL_CHATTER_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write errors in restricted browsers.
+      }
+      return next;
+    });
+  }, []);
+  const clearActiveChatFilters = useCallback(() => {
+    setChatFilter("all");
+    if (chatSenderFilter.length > 0) setChatSenderFilter([]);
+  }, [chatSenderFilter.length, setChatFilter, setChatSenderFilter]);
   const showSetupNotice =
     !readOnly &&
     (!sharedChat || needsNativeResume) &&
@@ -1378,8 +1422,12 @@ export function ChatTab({
   const notificationOffer = useNotificationPromptOffer(hasWaitingReplies);
   const messageFiltersRef = useRef<HTMLDivElement | null>(null);
   const focusActiveFilter = useCallback(() => {
-    messageFiltersRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
-  }, []);
+    const activeControl = messageFiltersRef.current?.querySelector<HTMLElement>(
+      "[data-active-filter-exit], button",
+    );
+    if (activeControl) activeControl.focus();
+    else composerRef.current?.focus();
+  }, [composerRef]);
   // Where the reader was when search opened, so closing it after opening results returns
   // there, whichever control closed it (the header key, the close key or Escape): the place
   // saved in the view they were reading, or the context they had open.
@@ -1561,7 +1609,7 @@ export function ChatTab({
   useKeepInlineReplyVisible(
     scrollRef,
     (isSmallScreen || shortTouchViewport) && inlineReplyEditor !== null,
-    overlayMobileChrome ? MOBILE_READING_CHROME_HEIGHT_PX : 0,
+    overlayMobileChrome ? mobileReadingChromeHeightPx : 0,
   );
   useLayoutEffect(() => {
     if (reading.hidden || !reachedLatestWhileHidden.current) return;
@@ -1716,6 +1764,14 @@ export function ChatTab({
                           active={columnSurface === "files"}
                           onToggle={() => selectColumnSurface("files")}
                         />
+                        {!readOnly ? (
+                          <GroupTasksTrigger
+                            ref={groupTasksTriggerRef}
+                            active={columnSurface === "tasks"}
+                            hasActiveTaskView={taskView !== null}
+                            onToggle={() => selectColumnSurface("tasks")}
+                          />
+                        ) : null}
                         <PresentationTrigger
                           ref={presentationTriggerRef}
                           presentation={groupPresentation}
@@ -1749,6 +1805,13 @@ export function ChatTab({
                         groupId={selectedGroupId}
                         actors={actors}
                         groupLabelById={messageGroupLabelById}
+                        onOpenPinned={pinnedTabOffered ? () => setChatFilter("pinned") : undefined}
+                        pinnedCount={pinnedCount}
+                        onOpenAttachments={
+                          !readOnly ? () => setChatFilter("attachments") : undefined
+                        }
+                        collapseInternalChatter={collapseInternalChatter}
+                        onToggleCollapseInternalChatter={toggleCollapseInternalChatter}
                         // The body already pads the safe area, so only the header height is cleared.
                         top={overlayMobileChrome ? MOBILE_APP_HEADER_HEIGHT_PX : 0}
                         barInFlow={!showMessageFilters}
@@ -1796,7 +1859,7 @@ export function ChatTab({
                             ? {
                                 top: MOBILE_APP_HEADER_HEIGHT_PX,
                                 transform: reading.hidden
-                                  ? `translateY(-${MOBILE_READING_CHROME_HEIGHT_PX}px)`
+                                  ? `translateY(-${mobileReadingChromeHeightPx}px)`
                                   : undefined,
                                 backgroundColor: "var(--color-bg-primary)",
                                 backgroundImage:
@@ -1828,21 +1891,15 @@ export function ChatTab({
                               onRetry={retryTaskView}
                               onExit={closeTaskView}
                             />
-                          ) : (
-                            <>
-                              <ChatFilterTabs
-                                filter={chatFilter}
-                                onChange={setChatFilter}
-                                pinned={pinnedTabOffered ? { count: pinnedCount } : null}
-                                isSmallScreen={isSmallScreen}
-                              />
-                              <ChatSenderFilter
-                                value={chatSenderFilter}
-                                actors={actors}
-                                onChange={setChatSenderFilter}
-                              />
-                            </>
-                          )}
+                          ) : hasChatFilter ? (
+                            <ActiveFilterBanner
+                              filter={chatFilter}
+                              senders={chatSenderFilter}
+                              actors={actors}
+                              pinnedCount={pinnedCount}
+                              onClear={clearActiveChatFilters}
+                            />
+                          ) : null}
                         </div>
                         <FolderWaitingNotice groupId={selectedGroupId} />
                         {senderHistoryError ? (
@@ -1972,8 +2029,15 @@ export function ChatTab({
                               groupLabelById={messageGroupLabelById}
                               webModelDeliveryStatusByEventId={webModelDeliveryStatuses.rows}
                               viewKey={chatViewKey}
-                              topInsetPx={overlayMobileChrome ? MOBILE_READING_CHROME_HEIGHT_PX : 0}
+                              topInsetPx={overlayMobileChrome ? mobileReadingChromeHeightPx : 0}
                               bottomInsetPx={memberDockHeight}
+                              collapseInternalChatter={
+                                collapseInternalChatter &&
+                                !hasChatFilter &&
+                                !chatWindowProps &&
+                                !pinnedActive &&
+                                !attachmentsActive
+                              }
                               followOnViewChangeKey={pinnedActive ? undefined : chatViewKey}
                               initialScrollTargetId={
                                 pinnedActive ? undefined : chatInitialScrollTargetId
@@ -1988,7 +2052,7 @@ export function ChatTab({
                               initialScrollAnchorOffsetPx={
                                 chatInitialScrollAnchorOffsetPx ??
                                 getReadingTopAnchorOffset(
-                                  overlayMobileChrome ? MOBILE_READING_CHROME_HEIGHT_PX : 0,
+                                  overlayMobileChrome ? mobileReadingChromeHeightPx : 0,
                                 )
                               }
                               initialScrollOffsetPx={chatInitialScrollOffsetPx}
@@ -2376,6 +2440,17 @@ export function ChatTab({
                         />
                       </Suspense>
                     </div>
+                  ) : columnSurface === "tasks" ? (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                      <GroupTasksSidePanel
+                        groupId={selectedGroupId}
+                        onClose={() => {
+                          groupTasksTriggerRef.current?.focus({ preventScroll: true });
+                          selectSidePanel("tasks");
+                        }}
+                        onOpenBoard={() => useModalStore.getState().openModal("context")}
+                      />
+                    </div>
                   ) : columnSurface === "presentation" ? (
                     // Presentation: the slot list that phones already use; a slot opens as a tab.
                     <Suspense fallback={<ChatLazyFallback className="flex-1" />}>
@@ -2494,6 +2569,26 @@ export function ChatTab({
                 )}
               </div>
             </Suspense>
+          </MobilePresentationSurface>
+
+          <MobilePresentationSurface
+            isOpen={showMobileTasks && !resourcePanelExpanded}
+            keepMounted={showMobileTasks}
+            isDark={isDark}
+            surface="tasks"
+            label={t("tasksPanel.title")}
+            onClose={closeMobileFiles}
+          >
+            <div className="flex min-h-0 flex-1 flex-col">
+              <GroupTasksSidePanel
+                groupId={selectedGroupId}
+                onClose={closeMobileFiles}
+                onOpenBoard={() => {
+                  closeMobileFiles();
+                  useModalStore.getState().openModal("context");
+                }}
+              />
+            </div>
           </MobilePresentationSurface>
 
           <MobilePresentationSurface

@@ -1,5 +1,6 @@
 {
   "sidebarInstanceInfo": "本机实例信息",
+  "tasksPanelButton": "活跃任务",
   "resizeComposer": "调整输入区高度（双击或按回车恢复自动高度）",
   "openSidebar": "打开侧边栏",
   "pendingRepliesCount": "待你答复：{{value}}",

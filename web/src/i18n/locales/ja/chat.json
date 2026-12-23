@@ -87,7 +87,6 @@
   "senderShowAll": "すべて表示",
   "senderForeman": "フォアマン",
   "senderUser": "ユーザー",
-  "clearSenderFilter": "送信者の絞り込みを解除",
   "sentOutsideChatFilter": "送信しました。現在の絞り込みでは表示されません。",
   "sentOutsideTaskView": "送信しました。このタスクの表示には含まれません。",
   "taskViewPrefill": "{{taskId}} について：",
@@ -1379,6 +1378,24 @@
     "error": "このタスクのメッセージを読み込めませんでした。",
     "truncated": "最近のメッセージのみ表示しています。",
     "contextIncomplete": "以前の文脈の一部は読み込まれていません。"
+  },
+  "internalChatter": {
+    "collapsed": "{{participants}} · 内部連携 {{count}} 件",
+    "collapse": "内部連携 {{count}} 件を折りたたむ",
+    "modeFolded": "内部連携を折りたたみ中",
+    "modeAll": "内部連携を折りたたむ"
+  },
+  "tasksPanel": {
+    "title": "進行中のタスク",
+    "show": "進行中のタスクを表示",
+    "hide": "進行中のタスクを閉じる",
+    "activeCount": "{{count}} 件進行中",
+    "allMessages": "すべてのメッセージ",
+    "backToAll": "戻る",
+    "openBoard": "タスクボードを開く",
+    "filterPlaceholder": "タスクIDやタイトルで絞り込み…",
+    "empty": "進行中のタスクはありません",
+    "noMatch": "一致するタスクはありません"
   },
   "terminalComposer": {
     "open": "メッセージ",

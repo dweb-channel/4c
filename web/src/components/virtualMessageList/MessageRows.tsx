@@ -1,7 +1,9 @@
 import type { MutableRefObject } from "react";
+import type { ChatDisplayEvent } from "../../hooks/chat/chatInternalChatter";
 import type { Actor, AgentState, LedgerEvent } from "../../types";
 import { MessageBubble, type MessageBubbleProps } from "../MessageBubble";
 import { getReplyQuoteText, getStableMessageKey } from "../virtualMessageListHelpers";
+import { InternalChatterCollapseBar, InternalChatterCollapsedRow } from "./InternalChatterRow";
 import { VirtualMessageRow } from "./VirtualMessageRow";
 import { getMessageRowGrouping } from "./grouping";
 import type { VirtualMessageListProps } from "./types";
@@ -25,7 +27,7 @@ type MessageRowsProps = Pick<
   | "onOpenPresentationRef"
   | "onOpenTaskRef"
 > & {
-  messages: LedgerEvent[];
+  messages: ChatDisplayEvent[];
   shouldVirtualize: boolean;
   virtualItems: { key: React.Key; index: number; start: number }[];
   totalVirtualSize: number;
@@ -39,6 +41,8 @@ type MessageRowsProps = Pick<
   sharedNames?: MessageBubbleProps["sharedNames"];
   effectiveHighlightEventId?: string;
   onOpenReplyTarget: (eventId: string) => void;
+  onExpandChatterGroup?: (groupId: string) => void;
+  onCollapseChatterGroup?: (groupId: string) => void;
   measureElement: (node: Element | null) => void;
 };
 
@@ -73,6 +77,8 @@ export function MessageRows({
   onOpenPresentationRef,
   onOpenTaskRef,
   onOpenReplyTarget,
+  onExpandChatterGroup,
+  onCollapseChatterGroup,
   measureElement,
 }: MessageRowsProps) {
   const common = {
@@ -132,6 +138,8 @@ export function MessageRows({
               highlightEventId={effectiveHighlightEventId}
               onReply={onReply}
               onShowRecipients={onShowRecipients}
+              onExpandChatterGroup={onExpandChatterGroup}
+              onCollapseChatterGroup={onCollapseChatterGroup}
               measureElement={measureElement}
             />
           );
@@ -148,6 +156,23 @@ export function MessageRows({
       style={{ marginTop: nonVirtualTopMargin }}
     >
       {messages.map((message, index) => {
+        if (message._chatterGroup && onExpandChatterGroup) {
+          return (
+            <div
+              key={String(getStableMessageKey(message, index))}
+              data-index={index}
+              data-message-row="true"
+              data-message-id={message.id ? String(message.id) : ""}
+              className="pb-2"
+            >
+              <InternalChatterCollapsedRow
+                group={message._chatterGroup}
+                displayNameMap={displayNameMap}
+                onExpand={onExpandChatterGroup}
+              />
+            </div>
+          );
+        }
         const grouping = getMessageRowGrouping(
           index > 0 ? messages[index - 1] : undefined,
           message,
@@ -168,6 +193,12 @@ export function MessageRows({
             }
             className={grouping.compactSpacing ? "pb-2" : "pb-4"}
           >
+            {message._chatterExpandedHeader && onCollapseChatterGroup ? (
+              <InternalChatterCollapseBar
+                header={message._chatterExpandedHeader}
+                onCollapse={onCollapseChatterGroup}
+              />
+            ) : null}
             <MessageBubble
               {...common}
               event={message}

@@ -1501,6 +1501,11 @@ export function AppModals({
             ? () => setChatMobileSurface(selectedGroupId, "files")
             : undefined
         }
+        onOpenTasks={
+          isSmallScreen && selectedGroupId && !readOnly
+            ? () => setChatMobileSurface(selectedGroupId, "tasks")
+            : undefined
+        }
         resources={
           isSmallScreen && selectedGroupId && (resourcePanel.tabs.length || lastClosedResources)
             ? {

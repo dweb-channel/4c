@@ -74,8 +74,8 @@ export interface ChatScrollSnapshot {
 
 export type GroupWorkView = "messages" | "terminals";
 /** Which full-screen surface a phone shows for the selected group. */
-export type MobileSurface = "messages" | "presentation" | "files";
-const MOBILE_SURFACES: MobileSurface[] = ["messages", "presentation", "files"];
+export type MobileSurface = "messages" | "presentation" | "files" | "tasks";
+const MOBILE_SURFACES: MobileSurface[] = ["messages", "presentation", "files", "tasks"];
 
 export interface ChatSessionState {
   voiceCaptureMode: VoiceSecretaryCaptureMode;
@@ -92,6 +92,7 @@ export interface ChatSessionState {
   mobileSurface: MobileSurface;
   presentationDockOpen: boolean;
   filesPanelOpen: boolean;
+  tasksPanelOpen: boolean;
   sidePanelWidth: number;
   presentationCompact: boolean;
 }
@@ -110,6 +111,7 @@ const DEFAULT_CHAT_SESSION: ChatSessionState = {
   mobileSurface: "messages",
   presentationDockOpen: false,
   filesPanelOpen: false,
+  tasksPanelOpen: false,
   sidePanelWidth: SIDE_PANEL_DEFAULT_WIDTH,
   presentationCompact: true,
 };
@@ -199,6 +201,7 @@ interface UIState {
   setChatMobileSurface: (groupId: string, v: MobileSurface) => void;
   setChatPresentationDockOpen: (groupId: string, v: boolean) => void;
   setChatFilesPanelOpen: (groupId: string, v: boolean) => void;
+  setChatTasksPanelOpen: (groupId: string, v: boolean) => void;
   setChatVoicePreferences: (
     groupId: string,
     patch: Partial<
@@ -359,6 +362,7 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
       mobileSurface?: unknown;
       presentationDockOpen?: unknown;
       filesPanelOpen?: unknown;
+      tasksPanelOpen?: unknown;
       sidePanelWidth?: unknown;
       presentationCompact?: unknown;
     };
@@ -383,6 +387,7 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
         : "messages",
       presentationDockOpen: Boolean(session.presentationDockOpen),
       filesPanelOpen: Boolean(session.filesPanelOpen),
+      tasksPanelOpen: Boolean(session.tasksPanelOpen),
       sidePanelWidth: clampSidePanelWidth(Number(session.sidePanelWidth)),
       presentationCompact:
         typeof session.presentationCompact === "boolean" ? session.presentationCompact : true,
@@ -418,6 +423,7 @@ function saveChatSessions(sessions: Record<string, ChatSessionState>): void {
           mobileSurface: session.mobileSurface,
           presentationDockOpen: session.presentationDockOpen,
           filesPanelOpen: session.filesPanelOpen,
+          tasksPanelOpen: session.tasksPanelOpen,
           sidePanelWidth: session.sidePanelWidth,
           presentationCompact: session.presentationCompact,
         },
@@ -674,6 +680,12 @@ export const useUIStore = create<UIState>((set, get) => ({
   setChatFilesPanelOpen: (groupId, v) =>
     set((state) => {
       const chatSessions = updateChatSession(state.chatSessions, groupId, { filesPanelOpen: v });
+      saveChatSessions(chatSessions);
+      return { chatSessions };
+    }),
+  setChatTasksPanelOpen: (groupId, v) =>
+    set((state) => {
+      const chatSessions = updateChatSession(state.chatSessions, groupId, { tasksPanelOpen: v });
       saveChatSessions(chatSessions);
       return { chatSessions };
     }),

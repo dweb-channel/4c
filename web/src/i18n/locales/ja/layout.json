@@ -1,5 +1,6 @@
 {
   "sidebarInstanceInfo": "ローカルインスタンス情報",
+  "tasksPanelButton": "進行中のタスク",
   "resizeComposer": "入力欄の高さを調整（ダブルクリックまたは Enter で自動調整に戻す）",
   "openSidebar": "サイドバーを開く",
   "pendingRepliesCount": "あなたの回答待ち：{{value}}",

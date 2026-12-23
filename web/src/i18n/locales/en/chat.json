@@ -91,7 +91,6 @@
   "senderShowAll": "Show all",
   "senderForeman": "Foreman",
   "senderUser": "User",
-  "clearSenderFilter": "Clear sender filter",
   "sentOutsideChatFilter": "Message sent. Hidden by the current filters.",
   "sentOutsideTaskView": "Message sent. Not shown in this task's view.",
   "taskViewPrefill": "Re {{taskId}}: ",
@@ -1379,6 +1378,24 @@
     "error": "Couldn't load this task's messages.",
     "truncated": "Only the most recent messages are shown.",
     "contextIncomplete": "Some earlier context is not loaded."
+  },
+  "internalChatter": {
+    "collapsed": "{{participants}} · {{count}} internal updates",
+    "collapse": "Collapse {{count}} internal updates",
+    "modeFolded": "Internal chatter folded",
+    "modeAll": "Fold internal chatter"
+  },
+  "tasksPanel": {
+    "title": "Active tasks",
+    "show": "Show active tasks",
+    "hide": "Hide active tasks",
+    "activeCount": "{{count}} active",
+    "allMessages": "All messages",
+    "backToAll": "Return",
+    "openBoard": "Open task board",
+    "filterPlaceholder": "Filter task ID or title…",
+    "empty": "No active tasks",
+    "noMatch": "No matching tasks"
   },
   "terminalComposer": {
     "open": "Message",

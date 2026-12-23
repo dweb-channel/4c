@@ -16,7 +16,7 @@ import {
   CloseIcon,
 } from "../Icons";
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
-import { AppWindow } from "lucide-react";
+import { AppWindow, ListTodo } from "lucide-react";
 import { BookmarkIcon, LcdIcon } from "../Icons";
 
 export interface MobileMenuSheetProps {
@@ -33,6 +33,8 @@ export interface MobileMenuSheetProps {
   onOpenContext: () => void;
   /** Opens the workspace file tree as a full-screen surface; absent when unavailable. */
   onOpenFiles?: () => void;
+  /** Opens the active tasks side surface on phones; absent when unavailable. */
+  onOpenTasks?: () => void;
   /**
    * The resource panel on a phone, whose header leaves room for the Group title: its open tabs, or
    * with none open, the way back to what was closed last.
@@ -65,6 +67,7 @@ export function MobileMenuSheet({
   onOpenSearch,
   onOpenContext,
   onOpenFiles,
+  onOpenTasks,
   resources,
   presentation,
   onOpenSettings,
@@ -215,6 +218,22 @@ export function MobileMenuSheet({
                 <div className="flex items-center gap-3">
                   <FolderIcon size={18} />
                   <span>{t("workspaceFilesButton")}</span>
+                </div>
+              </button>
+            ) : null}
+            {onOpenTasks ? (
+              <button
+                className={rowButtonClass}
+                onClick={() => {
+                  onClose();
+                  onOpenTasks();
+                }}
+                disabled={!selectedGroupId}
+                data-mobile-menu-tasks
+              >
+                <div className="flex items-center gap-3">
+                  <LcdIcon icon={ListTodo} glyph="clipboard" size={18} aria-hidden="true" />
+                  <span>{t("tasksPanelButton")}</span>
                 </div>
               </button>
             ) : null}

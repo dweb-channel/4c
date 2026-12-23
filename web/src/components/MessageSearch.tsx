@@ -17,7 +17,16 @@ import { formatFullTime, formatTime } from "../utils/time";
 import { classNames } from "../utils/classNames";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import { useChatObscuringView } from "../hooks/useChatObscuringView";
-import { ChevronDownIcon, CloseIcon, CopyIcon, ExpandIcon, ReplyIcon, SearchIcon } from "./Icons";
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  CopyIcon,
+  ExpandIcon,
+  AttachmentIcon,
+  PinIcon,
+  ReplyIcon,
+  SearchIcon,
+} from "./Icons";
 import { SettingsNotice } from "./modals/settings/SettingsKit";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
@@ -124,6 +133,14 @@ type SearchPanelProps = {
   actors: Actor[];
   /** Group titles by ID, for naming the sender of a copy from another Group. */
   groupLabelById?: Record<string, string>;
+  /** 快捷切到「已固定」视图；未提供时不显示入口。 */
+  onOpenPinned?: () => void;
+  pinnedCount?: number | null;
+  /** 快捷切到「附件」视图；未提供时不显示入口。 */
+  onOpenAttachments?: () => void;
+  /** 主时间线是否默认折叠连续的 Agent 内部协作消息。 */
+  collapseInternalChatter?: boolean;
+  onToggleCollapseInternalChatter?: () => void;
   onReply: (ev: LedgerEvent) => void;
   onJumpToMessage?: (eventId: string) => void;
   onClose: () => void;
@@ -231,6 +248,11 @@ function SearchBody({
   groupId,
   actors,
   groupLabelById,
+  onOpenPinned,
+  pinnedCount,
+  onOpenAttachments,
+  collapseInternalChatter,
+  onToggleCollapseInternalChatter,
   onReply,
   onJumpToMessage,
   onClose,
@@ -719,6 +741,63 @@ function SearchBody({
             </button>
           )}
         </div>
+        {(onOpenPinned || onOpenAttachments || onToggleCollapseInternalChatter) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-search-quick-views>
+            {onOpenPinned ? (
+              <button
+                type="button"
+                data-search-quick-pinned
+                onClick={() => {
+                  onClose();
+                  onOpenPinned();
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-2.5 text-xs text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+              >
+                <PinIcon size={12} aria-hidden="true" />
+                <span>{t("filterPinned")}</span>
+                {pinnedCount ? (
+                  <span className="tabular-nums text-[var(--color-text-tertiary)]">
+                    {pinnedCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
+            {onOpenAttachments ? (
+              <button
+                type="button"
+                data-search-quick-attachments
+                onClick={() => {
+                  onClose();
+                  onOpenAttachments();
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-2.5 text-xs text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+              >
+                <AttachmentIcon size={12} aria-hidden="true" />
+                <span>{t("filterAttachments")}</span>
+              </button>
+            ) : null}
+            {onToggleCollapseInternalChatter ? (
+              <button
+                type="button"
+                data-search-toggle-internal-chatter
+                aria-pressed={Boolean(collapseInternalChatter)}
+                onClick={onToggleCollapseInternalChatter}
+                className={classNames(
+                  "ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors",
+                  collapseInternalChatter
+                    ? "border-[var(--color-border-secondary)] bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+                    : "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]",
+                )}
+              >
+                <span>
+                  {collapseInternalChatter
+                    ? t("internalChatter.modeFolded")
+                    : t("internalChatter.modeAll")}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        )}
         {filters.time === "custom" && (
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Input

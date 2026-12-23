@@ -57,8 +57,7 @@ vi.mock("./RuntimeDock", () => ({
   ),
 }));
 vi.mock("../../components/MessageSearch", () => ({ MessageSearch: () => null }));
-vi.mock("./ChatFilterTabs", () => ({ ChatFilterTabs: () => null }));
-vi.mock("./ChatSenderFilter", () => ({ ChatSenderFilter: () => null }));
+vi.mock("./ActiveFilterBanner", () => ({ ActiveFilterBanner: () => null }));
 vi.mock("./ComposerFailedSends", () => ({ ComposerFailedSends: () => null }));
 vi.mock("../../components/layout/ResizableSidePanel", () => ({
   ResizableSidePanel: ({
@@ -600,6 +599,15 @@ describe("ChatTab returns from terminals view when external actions populate the
   });
 
   it("returns focus to the surviving toggle when closing a desktop side panel from within it", async () => {
+    await act(async () => {
+      useResourcePanelStore
+        .getState()
+        .open(
+          "g1",
+          { kind: "workspace", scopeKey: "s1", scopeUrl: "/repo", path: "README.md" },
+          "README.md",
+        );
+    });
     const resourcesToggle = host.querySelector<HTMLButtonElement>("[data-resource-panel-toggle]")!;
     const collapseResources = host.querySelector<HTMLButtonElement>("[data-test-close-resources]")!;
     await act(async () => {

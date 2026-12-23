@@ -73,6 +73,10 @@ import {
   CHAT_MESSAGE_VIEW_CLASS,
   CHAT_VIEW_SETTLED_ATTRIBUTE,
 } from "../pages/chat/chatViewTransition";
+import {
+  collapseInternalAgentChatter,
+  findChatterGroupIdForEvent,
+} from "../hooks/chat/chatInternalChatter";
 
 export type { VirtualMessageListProps } from "./virtualMessageList/types";
 
@@ -136,6 +140,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   hasActiveFilters = false,
   isFilteredEmpty = false,
   emptyMessage,
+  collapseInternalChatter = false,
   onLoadMore,
   resetKey,
 }: VirtualMessageListInnerProps) {
@@ -146,12 +151,50 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   const captureScrollSnapshotRef = useRef<() => ChatScrollSnapshot | null>(() => null);
   const remeasureRafRef = useRef<number | null>(null);
   const contentWidthRef = useRef<number | null>(null);
-  // Message ordering is resolved upstream in useChatTab. The virtual list
-  // should render that order verbatim instead of maintaining a second,
-  // divergent streaming-order cache locally.
-  const displayMessages = messages;
+  const [expandedChatterIds, setExpandedChatterIds] = useState<Set<string>>(() => new Set());
+  const [pendingReplyRevealId, setPendingReplyRevealId] = useState("");
+  const keepVisibleIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const id of [
+      initialScrollTargetId,
+      initialScrollAnchorId,
+      highlightEventId,
+      pendingReplyRevealId,
+    ]) {
+      const clean = String(id || "").trim();
+      if (clean) ids.add(clean);
+    }
+    return ids;
+  }, [highlightEventId, initialScrollAnchorId, initialScrollTargetId, pendingReplyRevealId]);
+  const handleExpandChatterGroup = useCallback((chatterGroupId: string) => {
+    setExpandedChatterIds((prev) => {
+      if (prev.has(chatterGroupId)) return prev;
+      const next = new Set(prev);
+      next.add(chatterGroupId);
+      return next;
+    });
+  }, []);
+  const handleCollapseChatterGroup = useCallback((chatterGroupId: string) => {
+    setExpandedChatterIds((prev) => {
+      if (!prev.has(chatterGroupId)) return prev;
+      const next = new Set(prev);
+      next.delete(chatterGroupId);
+      return next;
+    });
+  }, []);
+  // Message ordering is resolved upstream in useChatTab; internal agent chatter
+  // folds in place while metadata reads raw messages so reply quotes never break.
+  const displayMessages = useMemo(
+    () =>
+      collapseInternalAgentChatter(messages, {
+        enabled: collapseInternalChatter,
+        expandedGroupIds: expandedChatterIds,
+        keepVisibleIds,
+      }),
+    [collapseInternalChatter, expandedChatterIds, keepVisibleIds, messages],
+  );
   const { messageTextById, agentStateById, actorById, displayNameMap, sharedNames } =
-    useVirtualMessageMetadata(displayMessages, actors, agentStates, groupId);
+    useVirtualMessageMetadata(messages, actors, agentStates, groupId);
   const shouldVirtualize = shouldUseVirtualizedMessageList(displayMessages.length);
   const topInset = Math.max(0, Number(topInsetPx) || 0);
   const bottomInset = Math.max(0, bottomInsetPx);
@@ -928,7 +971,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   const {
     replyJumpHighlightId,
     replyJumpNotice,
-    openReplyTarget: handleOpenReplyTarget,
+    openReplyTarget: rawOpenReplyTarget,
   } = useReplyTargetNavigation({
     messages: displayMessages,
     shouldVirtualize,
@@ -943,6 +986,30 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     setAtBottom,
     setFollowMode,
   });
+
+  const handleOpenReplyTarget = useCallback(
+    (replyToEventId: string) => {
+      if (collapseInternalChatter) {
+        const groupId = findChatterGroupIdForEvent(messages, replyToEventId);
+        if (groupId && !expandedChatterIds.has(groupId)) {
+          handleExpandChatterGroup(groupId);
+          setPendingReplyRevealId(replyToEventId);
+          window.requestAnimationFrame(() => {
+            rawOpenReplyTarget(replyToEventId);
+          });
+          return;
+        }
+      }
+      rawOpenReplyTarget(replyToEventId);
+    },
+    [
+      collapseInternalChatter,
+      expandedChatterIds,
+      handleExpandChatterGroup,
+      messages,
+      rawOpenReplyTarget,
+    ],
+  );
 
   const handleScroll = useCallback(() => {
     setUnscrollable(false);
@@ -1733,6 +1800,10 @@ const VirtualMessageListInner = function VirtualMessageListInner({
               onOpenPresentationRef={onOpenPresentationRef}
               onOpenTaskRef={onOpenTaskRef}
               onOpenReplyTarget={handleOpenReplyTarget}
+              onExpandChatterGroup={collapseInternalChatter ? handleExpandChatterGroup : undefined}
+              onCollapseChatterGroup={
+                collapseInternalChatter ? handleCollapseChatterGroup : undefined
+              }
               measureElement={measureElement}
             />
             {onLoadNewerContext && (
