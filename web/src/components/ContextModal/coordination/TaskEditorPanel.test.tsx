@@ -326,6 +326,10 @@ it("edits status as a draft without saving it immediately", () => {
   const status = host.querySelector<HTMLElement>("[data-task-editor-status]")!;
   const done = [...status.querySelectorAll("button")].find((item) => item.textContent === "Done")!;
   expect(status.querySelector('[aria-pressed="true"]')?.textContent).toBe("Active");
+  expect(status.className).toContain("grid");
+  expect(done.className).toContain("border");
+  const activeBefore = status.querySelector<HTMLButtonElement>('[aria-pressed="true"]')!;
+  expect(activeBefore.className).not.toBe(done.className);
   act(() => done.click());
   expect(current?.status).toBe("done");
   expect(done.getAttribute("aria-pressed")).toBe("true");

@@ -415,18 +415,29 @@ export function TaskEditorPanel({
               role="group"
               aria-label={tr("context.status", "Status")}
               data-task-editor-status=""
+              className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4"
             >
-              {availableStatusChoices.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-pressed={taskDraft.status === item.value}
-                  disabled={locked}
-                  onClick={() => update({ status: item.value })}
-                >
-                  {item.label}
-                </button>
-              ))}
+              {availableStatusChoices.map((item) => {
+                const active = taskDraft.status === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={locked}
+                    onClick={() => update({ status: item.value })}
+                    className={classNames(
+                      "min-h-9 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors [overflow-wrap:anywhere] [@media(pointer:coarse)]:min-h-11",
+                      "focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)] disabled:cursor-not-allowed disabled:opacity-55",
+                      active
+                        ? "border-[var(--color-text-primary)] bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]"
+                        : "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
           {field(
