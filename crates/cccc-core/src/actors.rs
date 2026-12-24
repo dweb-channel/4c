@@ -331,6 +331,7 @@ pub fn remove(group: &mut GroupDoc, actor_id: &str) -> io::Result<Actor> {
     retire_runtime_state(group, actor_id);
     retire_web_model_browser_target(group, actor_id)?;
     crate::fallback_primaries::remove(group, actor_id);
+    crate::fallback_auto::remove(group, actor_id);
     Ok(group.actors.remove(index))
 }
 

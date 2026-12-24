@@ -210,15 +210,17 @@ fn runtime_catalog_value(runtimes: Vec<Value>) -> Value {
     let runtimes = runtimes
         .into_iter()
         .map(|mut value| {
+            let parsed = serde_json::from_value::<ActorRuntime>(value["name"].clone()).ok();
             // A native ACP mode runs the same program; a runtime with a separate ACP
             // program (Vibe) reports its own record, which is kept.
             if value.get("mode_availability").is_none()
-                && serde_json::from_value::<ActorRuntime>(value["name"].clone())
-                    .is_ok_and(ActorRuntime::supports_acp_mode)
+                && parsed.is_some_and(ActorRuntime::supports_acp_mode)
             {
                 value["mode_availability"] =
                     json!({"default":value["available"],"acp":value["available"]});
             }
+            value["supports_auto_fallback"] =
+                json!(parsed.is_some_and(ActorRuntime::supports_auto_fallback));
             value
         })
         .collect::<Vec<_>>();

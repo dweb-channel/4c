@@ -21,6 +21,7 @@ mod server_automation;
 mod server_connection;
 mod server_connections;
 mod server_events_stream;
+mod server_fallback_auto;
 mod server_lifecycle;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod server_memory;
@@ -49,6 +50,38 @@ pub fn live_web_binding(home: &cccc_core::HomeLayout) -> Option<(String, u16)> {
     crate::ops::validated_live_web_binding(home)
         .ok()
         .map(|binding| (binding.host, binding.port))
+}
+
+/// Runs one synchronous automatic-fallback scan and executes every pending
+/// switch and user notification. Used by CLI end-to-end tests.
+pub fn run_fallback_auto_tick(home: &cccc_core::HomeLayout) -> usize {
+    let actions = crate::ops::fallback_auto::scan_actions(home);
+    let count = actions.len();
+    for action in actions {
+        match action {
+            crate::ops::fallback_auto::PendingAction::AutoSwitch { .. } => {
+                crate::ops::fallback_auto::execute_auto_switch(home, action);
+            }
+            other => {
+                crate::ops::fallback_auto::execute_notice(home, other);
+            }
+        }
+    }
+    count
+}
+
+/// Applies CCCC's launch-only Claude `--settings` merge (statusLine +
+/// StopFailure hook) to a terminal command while preserving user settings.
+pub fn inject_claude_terminal_settings(
+    command: &mut Vec<String>,
+    environment: &std::collections::BTreeMap<String, String>,
+    cwd: &std::path::Path,
+) {
+    crate::ops::usage_limits::claude_statusline::inject_terminal_settings(
+        command,
+        environment,
+        cwd,
+    );
 }
 
 /// Opt-in, compatibility-pinned Codex Realtime Voice building blocks.

@@ -1206,4 +1206,87 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn fallback_auto_notices_forward_to_dingtalk_as_cccc() {
+        use super::super::{RelayMode, delivery_targets, event_visible_to_im};
+        use cccc_core::fallback_auto::build_user_notice_event;
+
+        let authorized = vec![
+            AuthorizedChat {
+                chat_id: "chat-all".into(),
+                thread_id: String::new(),
+                verbose: false,
+                relay: RelayMode::All,
+            },
+            AuthorizedChat {
+                chat_id: "chat-mentions".into(),
+                thread_id: String::new(),
+                verbose: false,
+                relay: RelayMode::Mentions,
+            },
+            AuthorizedChat {
+                chat_id: "chat-user-only".into(),
+                thread_id: String::new(),
+                verbose: false,
+                relay: RelayMode::ToUserOnly,
+            },
+        ];
+
+        let cases = [
+            (
+                "switched",
+                "Claude 额度用完了，dev 已换成 AGY 继续。预计 15:40 恢复。",
+                json!({"kind": "fallback_auto_switched", "actor_id": "dev"}),
+            ),
+            (
+                "recovered",
+                "Claude 额度已恢复，可以随时将 dev 切回主配置。",
+                json!({"kind": "fallback_primary_recovered", "actor_id": "dev"}),
+            ),
+            (
+                "failed",
+                "Claude 额度用完了，但 dev 自动切到备用配置失败：fallback profile not found。",
+                json!({"kind": "fallback_auto_switch_failed", "actor_id": "dev"}),
+            ),
+            (
+                "ambiguous",
+                "Claude 遇到限流报错，但目前无法确认是否已用完额度，dev 未自动切换。如果已停在报错上，可以手动切换到备用配置。",
+                json!({"kind": "fallback_ambiguous_rate_limit", "actor_id": "dev"}),
+            ),
+            (
+                "waiting_confirmation",
+                "dev 已切到 AGY，但仍在等待确认（如工作目录信任提示），请前往终端确认后继续。",
+                json!({"kind": "fallback_waiting_confirmation", "actor_id": "dev"}),
+            ),
+        ];
+
+        for (kind, text, meta) in cases {
+            let event = build_user_notice_event("g_dingtalk", format!("ev-{kind}"), text, meta);
+            assert!(
+                is_outbound_or_stream(&event),
+                "kind={kind} must pass DingTalk outbound predicate"
+            );
+            assert!(
+                event_visible_to_im(&event),
+                "kind={kind} must be visible to IM bridges"
+            );
+            let targets = delivery_targets(authorized.clone(), &event);
+            assert_eq!(
+                targets.len(),
+                3,
+                "kind={kind} must forward under All, Mentions, and ToUserOnly relay modes"
+            );
+            let rendered = outbound_text(&event, true).expect("rendered DingTalk markdown");
+            assert!(
+                rendered.starts_with("**CCCC**\n\n"),
+                "kind={kind} must display sender as CCCC, got: {rendered}"
+            );
+            assert!(
+                !rendered.starts_with("**system**"),
+                "kind={kind} must not display sender as system"
+            );
+            assert!(rendered.contains(text));
+        }
+    }
 }

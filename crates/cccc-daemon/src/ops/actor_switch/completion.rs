@@ -16,6 +16,9 @@ use crate::ops::{actor_secrets, runtime_delivery};
 /// text as a command argument, so it stays bounded; the notice data keeps the
 /// full list.
 const LISTED: usize = 20;
+/// Cap on recently delivered PTY messages listed for review so handoff prompts
+/// stay focused on the interrupted turn rather than old history.
+const RECENT_DELIVERED_LIMIT: usize = 5;
 
 pub(crate) struct Completed {
     pub(super) record: SwitchRecord,
@@ -79,14 +82,28 @@ pub(super) fn complete_pending(
     let notice = match ledger::find_event(&ledger_path, &notice_id).map_err(OpError::io)? {
         Some(event) => event,
         None => {
-            let unconfirmed =
+            let mut unconfirmed =
                 runtime_delivery::settle_replaced_owner_claims(home, &group, actor_id)?;
+            if let Some(interrupted) = record
+                .interrupted_event_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                && !unconfirmed.iter().any(|id| id == interrupted)
+            {
+                unconfirmed.push(interrupted.to_owned());
+            }
+            let recent_delivered = if record.from.kind == "managed" {
+                recent_unreplied_deliveries(&ledger_path, actor_id, &unconfirmed)?
+            } else {
+                Vec::new()
+            };
             let mut event = notice(
                 group_id,
                 actor,
                 &record,
                 &notice_id,
                 &describe(&ledger_path, &unconfirmed)?,
+                &describe(&ledger_path, &recent_delivered)?,
             );
             event.id = notice_id;
             event.scope_key = scope_key;
@@ -189,12 +206,97 @@ fn describe(ledger_path: &Path, ids: &[String]) -> Result<Vec<Value>, OpError> {
         .collect()
 }
 
+/// Collects the most recent chat messages accepted by the previous managed
+/// runtime after its last outgoing chat message that have no explicit reply
+/// recorded yet. PTY runtimes do not expose per-turn failure IDs, so listing
+/// this small tail lets the replacement verify whether work was interrupted
+/// without repeating already-finished turns.
+fn recent_unreplied_deliveries(
+    ledger_path: &Path,
+    actor_id: &str,
+    already_listed: &[String],
+) -> Result<Vec<String>, OpError> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut pos = 0_usize;
+    let mut last_actor_message_pos = 0_usize;
+    let mut replied_ids = HashSet::<String>::new();
+    let mut chat_events = HashMap::<String, bool>::new();
+    let mut accepted = Vec::<(usize, String)>::new();
+
+    ledger::visit_snapshot_oldest_first(ledger_path, |event| {
+        pos += 1;
+        if event.kind == "actor.add" {
+            let added = event
+                .data
+                .get("actor")
+                .and_then(Value::as_object)
+                .and_then(|actor| actor.get("id"))
+                .and_then(Value::as_str);
+            if added == Some(actor_id) {
+                last_actor_message_pos = pos;
+                replied_ids.clear();
+                accepted.clear();
+            }
+        } else if event.kind == "chat.message" {
+            let is_fallback_notice = event.data.contains_key("fallback_notice");
+            chat_events.insert(event.id.clone(), !is_fallback_notice);
+            if event.by == actor_id {
+                last_actor_message_pos = pos;
+                if let Some(reply_to) = event
+                    .data
+                    .get("reply_to")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                {
+                    replied_ids.insert(reply_to.to_owned());
+                }
+            }
+        } else if event.kind == "runtime.delivery"
+            && event.data.get("actor_id").and_then(Value::as_str) == Some(actor_id)
+            && event.data.get("state").and_then(Value::as_str) == Some("accepted")
+            && let Some(source) = event
+                .data
+                .get("source_event_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+        {
+            accepted.push((pos, source.to_owned()));
+        }
+        std::ops::ControlFlow::Continue(())
+    })
+    .map_err(OpError::io)?;
+
+    let mut seen = HashSet::<String>::new();
+    let mut tail = Vec::new();
+    for (delivery_pos, source) in accepted.into_iter().rev() {
+        if delivery_pos <= last_actor_message_pos {
+            break;
+        }
+        if !chat_events.get(&source).copied().unwrap_or(false)
+            || replied_ids.contains(&source)
+            || already_listed.iter().any(|id| id == &source)
+            || !seen.insert(source.clone())
+        {
+            continue;
+        }
+        tail.push(source);
+        if tail.len() >= RECENT_DELIVERED_LIMIT {
+            break;
+        }
+    }
+    // Return oldest-first so `describe` reverses to newest-first consistently.
+    tail.reverse();
+    Ok(tail)
+}
+
 fn notice(
     group_id: &str,
     actor: &Actor,
     record: &SwitchRecord,
     notice_id: &str,
     unconfirmed: &[Value],
+    recent_delivered: &[Value],
 ) -> Event {
     let mut lines = vec![
         format!(
@@ -231,13 +333,28 @@ fn notice(
             ));
         }
     }
+    if !recent_delivered.is_empty() {
+        lines.push(format!(
+            "{} recent message(s) were delivered to the previous terminal before the switch and have no recorded reply yet. They may already have been partially or completely handled — verify each with cccc_message_history(event_id) before acting so you do not duplicate work:",
+            recent_delivered.len()
+        ));
+        for item in recent_delivered.iter().take(RECENT_DELIVERED_LIMIT) {
+            let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+            lines.push(format!(
+                "- {} from {} at {}",
+                text("event_id"),
+                text("by"),
+                text("ts")
+            ));
+        }
+    }
     lines.push(
         "Finally, send the user one short message: what you took over and what you will do next."
             .to_owned(),
     );
     let mut event = Event::new("system.notify", group_id);
     event.by = "system".into();
-    event.data = json!({
+    let mut data = json!({
         "kind": "runtime_switch_handoff",
         "target_actor_id": actor.id,
         "title": "Runtime switched",
@@ -246,10 +363,18 @@ fn notice(
         "from": record.from,
         "to": record.to,
         "unconfirmed": unconfirmed,
-    })
-    .as_object()
-    .cloned()
-    .unwrap_or_default();
+    });
+    if !recent_delivered.is_empty() {
+        data["recent_delivered_unreplied"] = json!(recent_delivered);
+    }
+    if let Some(interrupted) = record
+        .interrupted_event_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+    {
+        data["interrupted_event_id"] = json!(interrupted);
+    }
+    event.data = data.as_object().cloned().unwrap_or_default();
     event
 }
 

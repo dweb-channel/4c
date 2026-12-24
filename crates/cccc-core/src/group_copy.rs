@@ -684,6 +684,8 @@ fn scrub_group(group: &mut GroupDoc) {
     // Scrub stashed primary `env` so exported packages carry no secrets.
     let primaries = crate::fallback_primaries::for_copy(group);
     crate::fallback_primaries::set_records(group, &primaries);
+    // Drop local auto-switch cycle tracking on export/copy.
+    group.extra.remove(crate::fallback_auto::KEY);
     group.extra.remove("im_bridge");
     group.extra.remove("im");
     for actor in &mut group.actors {
@@ -1200,6 +1202,7 @@ mod tests {
             at: at.clone(),
             pending,
             clear_private_env: false,
+            interrupted_event_id: None,
         };
         store
             .mutate(&group.group_id, |doc| {

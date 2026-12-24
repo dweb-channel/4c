@@ -422,7 +422,7 @@ fn complete_turn(session: &Session, message: &Value) {
             json!(format!("{}:{turn_id}", session.managed.generation())),
         ),
     ]);
-    if let Some(source) = source {
+    if let Some(source) = source.as_deref() {
         data.insert("event_id".into(), json!(source));
     }
     if session.managed.structured_only() {
@@ -443,6 +443,7 @@ fn complete_turn(session: &Session, message: &Value) {
             } else {
                 data.insert("error".into(), json!(reason));
             }
+            record_managed_turn_failure_signal(session, error, &reason, source.as_deref());
             session.set_status_with_reason("error", None, Some(reason));
             "headless.turn.failed"
         }
@@ -451,6 +452,11 @@ fn complete_turn(session: &Session, message: &Value) {
             "headless.turn.cancelled"
         }
         TurnSettle::Completed => {
+            let _ = cccc_core::fallback_auto::remove_signal(
+                &session.home,
+                &session.group_id,
+                &session.actor_id,
+            );
             session.set_status("idle", None);
             "headless.turn.completed"
         }
@@ -460,6 +466,64 @@ fn complete_turn(session: &Session, message: &Value) {
     if session.managed.structured_only() || kind != "headless.turn.completed" {
         emit(session, kind, data);
     }
+}
+
+/// Captures managed turn failures (including the interrupted `source_event_id`)
+/// so automatic fallback can evaluate quota errors and hand off the interrupted message.
+fn record_managed_turn_failure_signal(
+    session: &Session,
+    error: &Value,
+    reason: &str,
+    source_event_id: Option<&str>,
+) {
+    use cccc_contracts::ActorRuntime;
+    use cccc_core::fallback_auto;
+
+    let runtime = session.managed.runtime();
+    let error_code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("type").and_then(Value::as_str))
+        .unwrap_or_default()
+        .trim();
+    let lower_reason = reason.to_ascii_lowercase();
+    let classified = match runtime {
+        ActorRuntime::Claude => {
+            if error_code.eq_ignore_ascii_case("billing_error")
+                || lower_reason.contains("billing_error")
+            {
+                Some("billing_error")
+            } else if error_code.eq_ignore_ascii_case("rate_limit")
+                || lower_reason.contains("rate_limit")
+            {
+                Some("rate_limit")
+            } else {
+                None
+            }
+        }
+        ActorRuntime::Codex => {
+            // For Codex, quota exhaustion comes from `usage_limits`; record the
+            // failed turn's event id so an automatic switch hands off the interrupted work.
+            source_event_id.map(|_| "turn_failed")
+        }
+        _ => None,
+    };
+    let Some(signal_error) = classified else {
+        return;
+    };
+    let details = (!reason.trim().is_empty()).then(|| reason.chars().take(1024).collect());
+    let _ = fallback_auto::write_signal(
+        &session.home,
+        &session.group_id,
+        &session.actor_id,
+        "",
+        runtime,
+        "managed_turn_failed",
+        signal_error,
+        details,
+        None,
+        source_event_id.map(str::to_owned),
+    );
 }
 
 /// How a turn completion settles.

@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 mod bounded_stop;
 mod device;
 mod fallback;
+mod fallback_auto;
+mod fallback_auto_e2e;
 mod receiver;
 mod web_model;
 

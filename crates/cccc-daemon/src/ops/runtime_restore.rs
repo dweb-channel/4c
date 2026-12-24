@@ -419,6 +419,7 @@ mod tests {
             at: actor.created_at.clone(),
             pending: true,
             clear_private_env: false,
+            interrupted_event_id: None,
         };
         runtime_switches::set_records(&mut group, &[pending]);
         assert_eq!(hint(&group), None);
