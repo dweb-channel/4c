@@ -610,11 +610,28 @@ fn start_with_claude_resume(
         }
     }
     super::runtime_mcp::inject_pty_arguments(actor.runtime, &mut command, &mut env)?;
+    // Strip any inherited/user-supplied internal gate vars so only an actual
+    // fallback `--resume` launch engages the Claude startup-input gate.
+    env.remove(::cccc_runtime::CLAUDE_RESUME_LAUNCH_ID_ENV);
+    env.remove(::cccc_runtime::CLAUDE_RESUME_SIGNAL_PATH_ENV);
     if super::runtime_mcp::is_direct_claude_command(actor.runtime, &command) {
         super::usage_limits::claude_statusline::inject_terminal_settings(&mut command, &env, &cwd);
         let resumed = claude_resume
             .is_some_and(|session| maybe_inject_claude_resume(&mut command, &env, &cwd, session));
-        if !resumed {
+        if resumed {
+            if let Some(signal_path) =
+                cccc_core::claude_pty_session::record_path(home, &group.group_id, &actor.id)
+            {
+                env.insert(
+                    ::cccc_runtime::CLAUDE_RESUME_LAUNCH_ID_ENV.into(),
+                    uuid::Uuid::new_v4().simple().to_string(),
+                );
+                env.insert(
+                    ::cccc_runtime::CLAUDE_RESUME_SIGNAL_PATH_ENV.into(),
+                    signal_path.to_string_lossy().into_owned(),
+                );
+            }
+        } else {
             // A fresh Claude PTY launch clears any earlier passive session id so
             // a later fallback switch never attaches a stale conversation.
             let _ = cccc_core::claude_pty_session::remove(home, &group.group_id, &actor.id);

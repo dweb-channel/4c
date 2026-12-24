@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-const SESSION_ID: &str = "52b41c61-e23c-4b7c-8b60-809c347451b5";
+pub(super) const SESSION_ID: &str = "52b41c61-e23c-4b7c-8b60-809c347451b5";
 
 struct PtyCleanup {
     home: HomeLayout,
@@ -28,17 +28,18 @@ impl Drop for PtyCleanup {
     }
 }
 
-struct FakeClaudeHarness {
-    fixture: Fixture,
+pub(super) struct FakeClaudeHarness {
+    pub(super) fixture: Fixture,
     _cleanup: PtyCleanup,
-    fake_claude: PathBuf,
-    claude_config_dir: PathBuf,
-    invocations_log: PathBuf,
-    stdin_dir: PathBuf,
+    pub(super) fake_claude: PathBuf,
+    pub(super) claude_config_dir: PathBuf,
+    pub(super) invocations_log: PathBuf,
+    pub(super) stdin_dir: PathBuf,
+    pub(super) control_dir: PathBuf,
 }
 
 impl FakeClaudeHarness {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let fixture = Fixture::new();
         let cleanup = PtyCleanup {
             home: fixture.home.clone(),
@@ -48,10 +49,12 @@ impl FakeClaudeHarness {
         let bin_dir = root.join("bin");
         let claude_config_dir = root.join("claude-config");
         let stdin_dir = root.join("stdin-logs");
+        let control_dir = root.join("control");
         let invocations_log = root.join("invocations.jsonl");
         std::fs::create_dir_all(&bin_dir).expect("bin dir");
         std::fs::create_dir_all(&claude_config_dir).expect("claude config dir");
         std::fs::create_dir_all(&stdin_dir).expect("stdin dir");
+        std::fs::create_dir_all(&control_dir).expect("control dir");
 
         let fake_claude = bin_dir.join("claude");
         let script = r#"#!/usr/bin/env python3
@@ -64,6 +67,7 @@ except Exception:
 
 log_path = os.environ["FAKE_CLAUDE_LOG"]
 stdin_dir = os.environ["FAKE_CLAUDE_STDIN_DIR"]
+control_dir = os.environ.get("FAKE_CLAUDE_CONTROL_DIR", "")
 seq_path = os.path.join(stdin_dir, "seq")
 try:
     with open(seq_path, "r") as f:
@@ -73,24 +77,96 @@ except Exception:
 with open(seq_path, "w") as f:
     f.write(str(run_no))
 
+launch_id = os.environ.get("CCCC_CLAUDE_RESUME_LAUNCH_ID", "")
+signal_path = os.environ.get("CCCC_CLAUDE_RESUME_SIGNAL_PATH", "")
+
 record = {
     "run": run_no,
     "argv": sys.argv,
     "cwd": os.getcwd(),
     "claude_config_dir": os.environ.get("CLAUDE_CONFIG_DIR", ""),
+    "resume_launch_id": launch_id,
 }
 with open(log_path, "a") as f:
     f.write(json.dumps(record) + "\n")
     f.flush()
 
-# Enable bracketed paste mode so CCCC PTY delivery does not wait 5s for startup settle.
-sys.stdout.write("\x1b[?2004h" + ("─" * 40) + "\r\n>\r\n" + ("─" * 40) + "\r\n")
-sys.stdout.flush()
+def write_signal(session_id_override=None):
+    if not (launch_id and signal_path):
+        return
+    try:
+        with open(signal_path, "r") as sf:
+            data = json.load(sf)
+    except Exception:
+        data = {
+            "v": 1,
+            "group_id": os.environ.get("CCCC_GROUP_ID", ""),
+            "actor_id": os.environ.get("CCCC_ACTOR_ID", ""),
+            "actor_generation": os.environ.get("CCCC_ACTOR_GENERATION", ""),
+            "session_id": session_id_override or "resumed-session",
+            "cwd": os.getcwd(),
+            "config_dir": os.environ.get("CLAUDE_CONFIG_DIR", ""),
+            "updated_at": "2026-12-24T16:00:00Z",
+        }
+    if session_id_override:
+        data["session_id"] = session_id_override
+    data["launch_id"] = launch_id
+    os.makedirs(os.path.dirname(signal_path), exist_ok=True)
+    tmp_path = signal_path + ".tmp"
+    with open(tmp_path, "w") as sf:
+        json.dump(data, sf)
+    os.replace(tmp_path, signal_path)
 
+mode_file = os.path.join(control_dir, "mode") if control_dir else ""
+release_file = os.path.join(control_dir, "release") if control_dir else ""
+early_signal_file = os.path.join(control_dir, "early_signal") if control_dir else ""
+mode = ""
+if mode_file and os.path.exists(mode_file):
+    with open(mode_file, "r") as mf:
+        mode = mf.read().strip()
+
+rule = "─" * 60
+sys.stdout.write("\x1b[?2004h")
+if mode == "resume_dialog" and launch_id:
+    sys.stdout.write(
+        rule + "\r\n"
+        " Resume this conversation?\r\n\r\n"
+        " ❯ Resume this conversation\r\n"
+        "   Resume from summary\r\n"
+        "   Start a new conversation\r\n\r\n"
+        " enter to confirm · esc to cancel\r\n"
+    )
+    sys.stdout.flush()
+    if early_signal_file and os.path.exists(early_signal_file):
+        write_signal()
+elif mode == "unknown_modal" and launch_id:
+    sys.stdout.write("Custom interactive prompt waiting for operator\r\n")
+    sys.stdout.flush()
+else:
+    sys.stdout.write(rule + "\r\n❯\r\n" + rule + "\r\n")
+    sys.stdout.flush()
+    if launch_id:
+        write_signal()
+
+released_dialog = False
 out_path = os.path.join(stdin_dir, f"run-{run_no}.txt")
 with open(out_path, "wb") as out:
     while True:
-        r, _, _ = select.select([sys.stdin.fileno()], [], [], 0.1)
+        if mode == "resume_dialog" and launch_id and not released_dialog and release_file and os.path.exists(release_file):
+            with open(release_file, "r") as rf:
+                choice = rf.read().strip()
+            released_dialog = True
+            sys.stdout.write("\x1b[2J\x1b[H")
+            if choice.startswith("new:"):
+                new_sid = choice.split(":", 1)[1].strip()
+                sys.stdout.write(rule + "\r\n❯ Try \"fix typecheck errors\"\r\n" + rule + "\r\n")
+                sys.stdout.flush()
+                write_signal(session_id_override=new_sid)
+            else:
+                sys.stdout.write(rule + "\r\n❯\r\n" + rule + "\r\n")
+                sys.stdout.flush()
+                write_signal()
+        r, _, _ = select.select([sys.stdin.fileno()], [], [], 0.05)
         if r:
             chunk = os.read(sys.stdin.fileno(), 65536)
             if not chunk:
@@ -178,10 +254,11 @@ while True:
             claude_config_dir,
             invocations_log,
             stdin_dir,
+            control_dir,
         }
     }
 
-    fn configure_custom_claude(&self, extra_args: &[&str]) {
+    pub(super) fn configure_custom_claude(&self, extra_args: &[&str]) {
         let mut command = vec![self.fake_claude.to_string_lossy().into_owned()];
         command.extend(extra_args.iter().map(|arg| (*arg).to_owned()));
         let response = self.fixture.request(
@@ -195,6 +272,7 @@ while True:
                         "CLAUDE_CONFIG_DIR": self.claude_config_dir.to_string_lossy(),
                         "FAKE_CLAUDE_LOG": self.invocations_log.to_string_lossy(),
                         "FAKE_CLAUDE_STDIN_DIR": self.stdin_dir.to_string_lossy(),
+                        "FAKE_CLAUDE_CONTROL_DIR": self.control_dir.to_string_lossy(),
                     },
                     "fallback_profile_id": "fb-custom",
                     "fallback_profile_scope": "global",
@@ -240,7 +318,7 @@ while True:
             .expect("claude profile secrets");
     }
 
-    fn write_session_file(&self, config_dir: &Path, session_id: &str) -> PathBuf {
+    pub(super) fn write_session_file(&self, config_dir: &Path, session_id: &str) -> PathBuf {
         let dir = config_dir.join("projects").join("ws");
         std::fs::create_dir_all(&dir).expect("projects/ws");
         let file = dir.join(format!("{session_id}.jsonl"));
@@ -248,7 +326,7 @@ while True:
         file
     }
 
-    fn record_passive_session(
+    pub(super) fn record_passive_session(
         &self,
         session_id: &str,
         cwd: &Path,
@@ -272,7 +350,7 @@ while True:
         .expect("record passive session");
     }
 
-    fn invocations(&self) -> Vec<Value> {
+    pub(super) fn invocations(&self) -> Vec<Value> {
         let Ok(content) = std::fs::read_to_string(&self.invocations_log) else {
             return Vec::new();
         };
@@ -283,7 +361,7 @@ while True:
             .collect()
     }
 
-    fn wait_for_invocations(&self, count: usize) -> Vec<Value> {
+    pub(super) fn wait_for_invocations(&self, count: usize) -> Vec<Value> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let list = self.invocations();
@@ -299,12 +377,12 @@ while True:
         }
     }
 
-    fn read_stdin_log(&self, run_no: usize) -> String {
+    pub(super) fn read_stdin_log(&self, run_no: usize) -> String {
         let path = self.stdin_dir.join(format!("run-{run_no}.txt"));
         std::fs::read_to_string(&path).unwrap_or_default()
     }
 
-    fn wait_for_stdin_contains(&self, run_no: usize, needle: &str) -> String {
+    pub(super) fn wait_for_stdin_contains(&self, run_no: usize, needle: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let text = self.read_stdin_log(run_no);
@@ -319,7 +397,7 @@ while True:
         }
     }
 
-    fn wait_accepted(&self, event: &Event, label: &str) {
+    pub(super) fn wait_accepted(&self, event: &Event, label: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.fixture.delivery_state(event).as_deref() != Some("accepted") {
             assert!(
@@ -334,7 +412,7 @@ while True:
         }
     }
 
-    fn argv_of(invocation: &Value) -> Vec<String> {
+    pub(super) fn argv_of(invocation: &Value) -> Vec<String> {
         invocation["argv"]
             .as_array()
             .expect("argv array")
@@ -343,7 +421,7 @@ while True:
             .collect()
     }
 
-    fn resume_arg(argv: &[String]) -> Option<String> {
+    pub(super) fn resume_arg(argv: &[String]) -> Option<String> {
         argv.windows(2)
             .find(|pair| pair[0] == "--resume")
             .map(|pair| pair[1].clone())

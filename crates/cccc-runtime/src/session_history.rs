@@ -451,4 +451,24 @@ impl SessionHistory {
             }
         }
     }
+
+    pub(crate) fn claude_resume_screen_clear(&self) -> Result<bool, RuntimeError> {
+        let mut state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Poisoned(_)) => return Err(RuntimeError::Poisoned),
+        };
+        match state.terminal.visible_text() {
+            Some(rows) => Ok(crate::startup_input::claude_resume_screen_ready(&rows)),
+            None => {
+                if !state.startup_mirror_warning {
+                    state.startup_mirror_warning = true;
+                    crate::diagnostic(format_args!(
+                        "CCCC startup input held: terminal text mirror unavailable (Claude fallback resume); inspect its resume dialog before releasing input"
+                    ));
+                }
+                Ok(false)
+            }
+        }
+    }
 }

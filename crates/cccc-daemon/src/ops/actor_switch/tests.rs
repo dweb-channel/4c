@@ -21,6 +21,8 @@ mod device;
 mod fallback;
 #[cfg(unix)]
 mod fallback_resume;
+#[cfg(unix)]
+mod fallback_resume_gate;
 mod receiver;
 mod web_model;
 

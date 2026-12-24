@@ -84,6 +84,7 @@ pub struct SessionStatus {
 pub struct Session {
     status: SessionStatus,
     codex_viewer_gate: bool,
+    claude_resume_gate: Option<(PathBuf, String)>,
     group_terminal_generation: Option<String>,
     collaboration: Option<Arc<crate::group_terminal::Collaboration>>,
     antigravity_onboarding_file: Option<PathBuf>,
@@ -199,9 +200,15 @@ impl Session {
         };
         // A primary PTY of every runtime that requires the startup-input gate
         // starts held. Antigravity also needs `onboardingComplete` in its
-        // onboarding file before its ready screen can release input.
+        // onboarding file before its ready screen can release input. A Claude
+        // fallback `--resume` launch opts in per launch via `claude_resume_gate`.
+        let claude_resume_gate = (spec.runner == RunnerKind::Pty
+            && launch.is_some_and(|launch| launch.runtime == ActorRuntime::Claude))
+        .then(|| crate::startup_input::claude_resume_gate(&spec.env))
+        .flatten();
         let startup_input_pending = spec.runner == RunnerKind::Pty
-            && launch.is_some_and(|launch| crate::startup_input::required(launch.runtime));
+            && (claude_resume_gate.is_some()
+                || launch.is_some_and(|launch| crate::startup_input::required(launch.runtime)));
         if crate::executable::runs_cmd_in_prefixed_directory(&prepared_command, working_directory) {
             return Err(RuntimeError::CmdInPrefixedDirectory(
                 spec.cwd.display().to_string(),
@@ -325,6 +332,7 @@ impl Session {
                 startup_input_pending,
             },
             codex_viewer_gate: false,
+            claude_resume_gate,
             group_terminal_generation,
             collaboration,
             antigravity_onboarding_file,
@@ -355,6 +363,13 @@ impl Session {
         if self.codex_viewer_gate {
             return self.history.codex_input_ready();
         }
+        if let Some((signal_path, expected_launch_id)) = &self.claude_resume_gate {
+            if !crate::startup_input::claude_resume_signal_received(signal_path, expected_launch_id)
+            {
+                return Ok(false);
+            }
+            return self.history.claude_resume_screen_clear();
+        }
         let Some(launch) = self.status.launch else {
             return Ok(false);
         };
@@ -382,6 +397,7 @@ impl Session {
         if self.status().running
             && self.status.started_at == generation
             && (self.codex_viewer_gate
+                || self.claude_resume_gate.is_some()
                 || self
                     .status
                     .launch

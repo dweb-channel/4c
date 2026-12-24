@@ -1,4 +1,4 @@
-use super::{Owner, handle, handle_with_context};
+use super::{Owner, handle, handle_with_context, handle_with_launch_context};
 use cccc_core::{GroupStore, HomeLayout, claude_pty_session, usage_limits};
 
 fn fixture() -> (tempfile::TempDir, HomeLayout, String) {
@@ -89,6 +89,20 @@ fn status_line_records_session_id_even_without_rate_limits() {
         claude_pty_session::normalize_path(&config_dir)
     );
     assert_eq!(session.actor_generation, "gen-2");
+    assert_eq!(session.launch_id, "");
+
+    // Recording from a gated fallback `--resume` launch persists launch_id even
+    // when session_id and paths are unchanged, and also updates when session_id changes.
+    let _ = handle_with_launch_context(
+        Some(&owner),
+        input.as_bytes(),
+        None,
+        Some(&config_dir),
+        "gen-2",
+        "resume-launch-42",
+    );
+    let updated = claude_pty_session::read(&home, &group_id, "claude-1").expect("launch updated");
+    assert_eq!(updated.launch_id, "resume-launch-42");
 }
 
 #[test]

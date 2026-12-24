@@ -35,6 +35,10 @@ pub struct ClaudePtySession {
     pub actor_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub actor_generation: String,
+    /// Present when recorded by a gated fallback `--resume` launch, proving
+    /// that this specific PTY process reached Claude's statusLine callback.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub launch_id: String,
     pub session_id: String,
     pub cwd: String,
     pub config_dir: String,
@@ -302,6 +306,19 @@ pub fn record(
     actor_generation: &str,
     observed: ObservedClaudeSession,
 ) -> io::Result<bool> {
+    record_with_launch(home, group_id, actor_id, actor_generation, "", observed)
+}
+
+/// As [`record`], additionally recording the current launch's `launch_id` when
+/// the status line runs inside a gated Claude fallback `--resume` PTY.
+pub fn record_with_launch(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    actor_generation: &str,
+    launch_id: &str,
+    observed: ObservedClaudeSession,
+) -> io::Result<bool> {
     let path = record_path(home, group_id, actor_id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid session owner"))?;
     if !home
@@ -313,8 +330,10 @@ pub fn record(
         return Err(io::Error::new(io::ErrorKind::NotFound, "group not found"));
     }
     let generation = actor_generation.trim();
+    let launch_id = launch_id.trim();
     if let Some(previous) = read(home, group_id, actor_id)
         && previous.actor_generation == generation
+        && previous.launch_id == launch_id
         && previous.session_id == observed.session_id
         && previous.cwd == observed.cwd
         && previous.config_dir == observed.config_dir
@@ -327,6 +346,7 @@ pub fn record(
         group_id: group_id.to_owned(),
         actor_id: actor_id.to_owned(),
         actor_generation: generation.to_owned(),
+        launch_id: launch_id.to_owned(),
         session_id: observed.session_id,
         cwd: observed.cwd,
         config_dir: observed.config_dir,
@@ -498,9 +518,22 @@ mod tests {
             )
             .expect("unchanged skipped")
         );
+        // A new launch_id on the same session_id must rewrite so resume gates observe it.
+        assert!(
+            record_with_launch(
+                &home,
+                &group.group_id,
+                "claude-1",
+                "gen-1",
+                "launch-1",
+                observed.clone(),
+            )
+            .expect("launch_id updates record")
+        );
         let stored = read(&home, &group.group_id, "claude-1").expect("stored");
         assert_eq!(stored.session_id, "sess-1");
         assert_eq!(stored.actor_generation, "gen-1");
+        assert_eq!(stored.launch_id, "launch-1");
 
         remove(&home, &group.group_id, "claude-1").expect("remove");
         assert!(read(&home, &group.group_id, "claude-1").is_none());

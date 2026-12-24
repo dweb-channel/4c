@@ -72,21 +72,35 @@ pub(crate) fn handle(owner: Option<&Owner>, raw: &[u8]) -> String {
     let fallback_cwd = std::env::current_dir().ok();
     let config_dir = claude_pty_session::resolve_config_dir(&BTreeMap::new());
     let generation = std::env::var("CCCC_ACTOR_GENERATION").unwrap_or_default();
-    handle_with_context(
+    let launch_id = std::env::var(cccc_runtime::CLAUDE_RESUME_LAUNCH_ID_ENV).unwrap_or_default();
+    handle_with_launch_context(
         owner,
         raw,
         fallback_cwd.as_deref(),
         config_dir.as_deref(),
         &generation,
+        &launch_id,
     )
 }
 
+#[cfg(test)]
 pub(crate) fn handle_with_context(
     owner: Option<&Owner>,
     raw: &[u8],
     fallback_cwd: Option<&Path>,
     config_dir: Option<&Path>,
     actor_generation: &str,
+) -> String {
+    handle_with_launch_context(owner, raw, fallback_cwd, config_dir, actor_generation, "")
+}
+
+pub(crate) fn handle_with_launch_context(
+    owner: Option<&Owner>,
+    raw: &[u8],
+    fallback_cwd: Option<&Path>,
+    config_dir: Option<&Path>,
+    actor_generation: &str,
+    launch_id: &str,
 ) -> String {
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(raw) else {
         return String::new();
@@ -96,11 +110,12 @@ pub(crate) fn handle_with_context(
             claude_pty_session::parse_statusline(&payload, fallback_cwd, config_dir)
     {
         // Passive capture runs even when rate_limits is absent; never fail the status bar.
-        let _ = claude_pty_session::record(
+        let _ = claude_pty_session::record_with_launch(
             &owner.home,
             &owner.group_id,
             &owner.actor_id,
             actor_generation,
+            launch_id,
             observed,
         );
     }
