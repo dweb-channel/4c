@@ -572,6 +572,9 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             ));
         }
     };
+    if original_actor.runtime != actor.runtime || original_actor.profile_id != actor.profile_id {
+        let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
+    }
     if original_actor.default_scope_key != actor.default_scope_key
         && actor.enabled
         && actor.runtime.is_web_model()
@@ -802,6 +805,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     if let Err(error) = super::local_headless::retry_confirmation(&group_id, &actor_id) {
         tracing::warn!(%error, %group_id, %actor_id, "removed Actor confirmation cleanup failed");
     }
+    let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
     if let Some(successor) = succession
         && let Err(error) = append_event(
             home,

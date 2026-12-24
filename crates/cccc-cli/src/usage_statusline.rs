@@ -5,8 +5,10 @@
 //! printed.
 
 use crate::args::UsageStatuslineArgs;
+use cccc_contracts::ActorRuntime;
 use cccc_core::HomeLayout;
 use cccc_core::usage_limits::{self, claude_statusline};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::process::Stdio;
 
@@ -73,7 +75,14 @@ pub(crate) fn handle(owner: Option<&Owner>, raw: &[u8]) -> String {
     let line = usage_limits::status_line(&report.windows);
     if let Some(owner) = owner {
         // A record that cannot be written leaves the status bar unchanged.
-        let _ = usage_limits::record_now(&owner.home, &owner.group_id, &owner.actor_id, report);
+        let scope_key = usage_limits::account_scope_key(ActorRuntime::Claude, &BTreeMap::new());
+        let _ = usage_limits::record_now_for_scope(
+            &owner.home,
+            &owner.group_id,
+            &owner.actor_id,
+            scope_key.as_deref(),
+            report,
+        );
     }
     line
 }

@@ -1,5 +1,5 @@
-use super::observe_managed_message;
-use cccc_contracts::{Actor, DaemonRequest};
+use super::{actor_account_scope, fingerprint, observe_managed_message};
+use cccc_contracts::{Actor, ActorRuntime, DaemonRequest};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, usage_limits};
 use serde_json::{Map, Value, json};
 
@@ -41,12 +41,14 @@ fn codex_rate_limit_notifications_reach_actor_list_for_that_actor_only() {
         &home,
         &group.group_id,
         "codex-1",
+        None,
         &notification
     ));
     assert!(!observe_managed_message(
         &home,
         &group.group_id,
         "codex-1",
+        None,
         &json!({"method":"turn/completed","params":{}})
     ));
 
@@ -81,6 +83,7 @@ fn a_new_usage_report_publishes_actor_activity_without_a_state_change() {
     let (temp, home, mut group) = fixture(&[]);
     let store = GroupStore::new(home.clone()).expect("store");
     let mut actor = Actor::new("peer");
+    actor.runtime = ActorRuntime::Claude;
     actor.runner = RunnerKind::Pty;
     group.actors.push(actor);
     store.save(&group).expect("save");
@@ -212,4 +215,168 @@ mod terminal_claude {
         inject_terminal_settings(&mut missing, &env, temp.path());
         assert_eq!(missing, ["claude", "--settings", "missing.json"]);
     }
+}
+
+#[test]
+fn mismatched_runtime_hides_stale_usage_and_actor_update_removes_old_record() {
+    let (temp, home, mut group) = fixture(&["testagy"]);
+    let codex_home = temp.path().join("codex-home");
+    std::fs::create_dir_all(&codex_home).expect("codex home");
+    group.actors[0].runtime = ActorRuntime::Codex;
+    group.actors[0].env.insert(
+        "CODEX_HOME".into(),
+        codex_home.to_string_lossy().into_owned(),
+    );
+    let store = GroupStore::new(home.clone()).expect("store");
+    store.save(&group).expect("save");
+
+    let scope = actor_account_scope(
+        &home,
+        &group.group_id,
+        &group.actors[0],
+        ActorRuntime::Codex,
+    );
+    assert!(observe_managed_message(
+        &home,
+        &group.group_id,
+        "testagy",
+        scope.as_deref(),
+        &json!({
+            "method": "account/rateLimits/updated",
+            "params": {"rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 94, "windowDurationMins": 10080, "resetsAt": 4_102_444_800_i64},
+                "planType": "pro"
+            }}
+        }),
+    ));
+    assert_eq!(
+        listed(&home, &group)[0]["usage_limits"]["windows"][0]["used_percent"],
+        94.0
+    );
+
+    // 即使磁盘上仍遗留旧 Codex 文件，只要 runtime 已不是 Codex，读取侧立即返回 null。
+    group.actors[0].runtime = ActorRuntime::Antigravity;
+    store.save(&group).expect("save antigravity");
+    assert_eq!(listed(&home, &group)[0]["usage_limits"], Value::Null);
+    assert!(usage_limits::read(&home, &group.group_id, "testagy").is_some());
+
+    // 切回 Codex 再通过 actor_update 切换到 Antigravity，旧 per-actor 文件也会被直接清理。
+    group.actors[0].runtime = ActorRuntime::Codex;
+    group.actors[0].enabled = false;
+    store.save(&group).expect("save codex disabled");
+    let request = DaemonRequest {
+        v: 1,
+        op: "actor_update".into(),
+        args: serde_json::from_value(json!({
+            "group_id": group.group_id,
+            "actor_id": "testagy",
+            "patch": {"runtime": "antigravity"}
+        }))
+        .expect("args"),
+    };
+    let response = crate::dispatch::dispatch(&home, &request);
+    assert!(response.ok, "actor_update failed: {:?}", response.error);
+    assert_eq!(usage_limits::read(&home, &group.group_id, "testagy"), None);
+}
+
+#[test]
+fn same_account_members_share_latest_usage_across_groups_while_isolated_configs_and_remote_sessions_do_not()
+ {
+    let (temp, home, mut group_a) = fixture(&[]);
+    let store = GroupStore::new(home.clone()).expect("store");
+    let mut group_b = store.create("group-b", "").expect("group b");
+
+    let shared_codex_home = temp.path().join("codex-shared");
+    let other_codex_home = temp.path().join("codex-other");
+    std::fs::create_dir_all(&shared_codex_home).expect("shared");
+    std::fs::create_dir_all(&other_codex_home).expect("other");
+
+    let mut codex_a = Actor::new("codex-a");
+    codex_a.runtime = ActorRuntime::Codex;
+    codex_a.env.insert(
+        "CODEX_HOME".into(),
+        shared_codex_home.to_string_lossy().into_owned(),
+    );
+
+    let mut codex_isolated = Actor::new("codex-isolated");
+    codex_isolated.runtime = ActorRuntime::Codex;
+    codex_isolated.env.insert(
+        "CODEX_HOME".into(),
+        other_codex_home.to_string_lossy().into_owned(),
+    );
+
+    let mut codex_remote = Actor::new("codex-remote");
+    codex_remote.runtime = ActorRuntime::Codex;
+    codex_remote.external_session_id = "remote:node-1:codex:sess-1".into();
+
+    group_a
+        .actors
+        .extend([codex_a.clone(), codex_isolated, codex_remote]);
+    store.save(&group_a).expect("save group a");
+
+    let mut codex_b = Actor::new("codex-b");
+    codex_b.runtime = ActorRuntime::Codex;
+    codex_b.env.insert(
+        "CODEX_HOME".into(),
+        shared_codex_home.to_string_lossy().into_owned(),
+    );
+    group_b.actors.push(codex_b);
+    store.save(&group_b).expect("save group b");
+
+    let shared_scope = actor_account_scope(&home, &group_a.group_id, &codex_a, ActorRuntime::Codex);
+    assert!(shared_scope.is_some());
+    assert!(observe_managed_message(
+        &home,
+        &group_a.group_id,
+        "codex-a",
+        shared_scope.as_deref(),
+        &json!({
+            "method": "account/rateLimits/updated",
+            "params": {"rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": 4_102_444_800_i64},
+                "planType": "pro"
+            }}
+        }),
+    ));
+
+    let rows_a = listed(&home, &group_a);
+    let rows_b = listed(&home, &group_b);
+    assert_eq!(
+        rows_a[0]["usage_limits"]["windows"][0]["used_percent"],
+        99.0
+    );
+    assert_eq!(
+        rows_b[0]["usage_limits"]["windows"][0]["used_percent"], 99.0,
+        "同机同 CODEX_HOME 的跨群成员应共享最新额度"
+    );
+    assert_eq!(
+        rows_a[1]["usage_limits"],
+        Value::Null,
+        "不同 CODEX_HOME 的成员不得串用额度"
+    );
+    assert_eq!(
+        rows_a[2]["usage_limits"],
+        Value::Null,
+        "远端设备上的外部会话不得套用本机共享额度"
+    );
+}
+
+#[test]
+fn fingerprint_changes_when_window_becomes_stale_or_clears() {
+    let fresh = json!({
+        "source": "claude_statusline",
+        "plan": null,
+        "updated_at": "2026-12-24T02:00:00Z",
+        "windows": [{"id": "five_hour", "used_percent": 100.0, "reached": true, "stale": false}]
+    });
+    let stale = json!({
+        "source": "claude_statusline",
+        "plan": null,
+        "updated_at": "2026-12-24T02:00:00Z",
+        "windows": [{"id": "five_hour", "used_percent": 100.0, "reached": false, "stale": true}]
+    });
+    assert_ne!(fingerprint(&fresh), fingerprint(&stale));
+    assert_eq!(fingerprint(&Value::Null), "");
 }

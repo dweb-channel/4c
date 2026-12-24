@@ -82,6 +82,17 @@ describe("group selection", () => {
     store.updateActorActivity([{ id: "implementer", running: true }], "g_active");
     expect(useGroupStore.getState().actors[0].usage_limits).toEqual(usage);
 
+    // 同一 updated_at 下窗口过期/数值变化时，前端状态也应同步更新。
+    const staleSameTime = {
+      ...usage,
+      windows: [{ ...usage.windows[0], stale: true, reached: false }],
+    };
+    store.updateActorActivity(
+      [{ id: "implementer", running: true, usage_limits: staleSameTime }],
+      "g_active",
+    );
+    expect(useGroupStore.getState().actors[0].usage_limits).toEqual(staleSameTime);
+
     store.updateActorActivity(
       [{ id: "implementer", running: true, usage_limits: null }],
       "g_active",

@@ -14,11 +14,17 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use cccc_contracts::ActorRuntime;
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
-pub use store::{read, record, record_now, record_path};
+pub use store::{
+    account_record_path, read, read_account, read_effective, record, record_for_scope, record_now,
+    record_now_for_scope, record_path, remove,
+};
 
 /// A report must stay unchanged this long before an identical one is written
 /// again only to refresh its observation time.
@@ -57,12 +63,107 @@ pub struct UsageRecord {
     pub v: u32,
     pub group_id: String,
     pub actor_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_key: Option<String>,
     pub source: String,
     pub windows: Vec<UsageWindow>,
     #[serde(default)]
     pub plan: Option<String>,
     /// When the runtime last reported these values (RFC 3339 UTC).
     pub updated_at: String,
+}
+
+/// 判断一条用量记录的来源是否属于指定运行时，防止切换 runtime 后错显旧记录。
+#[must_use]
+pub fn source_matches_runtime(source: &str, runtime: ActorRuntime) -> bool {
+    match source {
+        claude_statusline::SOURCE => runtime == ActorRuntime::Claude,
+        codex_app_server::SOURCE => runtime == ActorRuntime::Codex,
+        _ => false,
+    }
+}
+
+/// 根据运行时与生效环境变量计算本机账号作用域标识，用于同账号成员共享最新额度。
+#[must_use]
+pub fn account_scope_key(
+    runtime: ActorRuntime,
+    environment: &BTreeMap<String, String>,
+) -> Option<String> {
+    let (dir_var, default_leaf, base_url_var) = match runtime {
+        ActorRuntime::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "ANTHROPIC_BASE_URL"),
+        ActorRuntime::Codex => ("CODEX_HOME", ".codex", "OPENAI_BASE_URL"),
+        _ => return None,
+    };
+    let configured = effective_env(environment, dir_var).or_else(|| {
+        effective_env(environment, "HOME")
+            .or_else(|| effective_env(environment, "USERPROFILE"))
+            .map(|home| {
+                Path::new(&home)
+                    .join(default_leaf)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+    })?;
+    let expanded = crate::path_input::expand_user_path(&configured).ok()?;
+    let base_url = effective_env(environment, base_url_var);
+    account_scope_key_from_dir(runtime, &expanded, base_url.as_deref())
+}
+
+/// 从已解析好的配置目录构造本机账号作用域标识。
+#[must_use]
+pub fn account_scope_key_from_dir(
+    runtime: ActorRuntime,
+    config_dir: &Path,
+    base_url: Option<&str>,
+) -> Option<String> {
+    let prefix = match runtime {
+        ActorRuntime::Claude => "claude",
+        ActorRuntime::Codex => "codex",
+        _ => return None,
+    };
+    if !config_dir.is_absolute() {
+        return None;
+    }
+    let normalized = normalize_scope_path(config_dir);
+    let mut key = format!("{prefix}:{normalized}");
+    if let Some(url) = base_url.map(str::trim).filter(|url| !url.is_empty()) {
+        key.push_str("|base:");
+        key.push_str(url.trim_end_matches('/'));
+    }
+    Some(key)
+}
+
+fn effective_env(environment: &BTreeMap<String, String>, key: &str) -> Option<String> {
+    environment
+        .get(key)
+        .cloned()
+        .or_else(|| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned()))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn normalize_scope_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path));
+    let rendered = resolved.to_string_lossy();
+    if cfg!(windows) {
+        rendered.to_ascii_lowercase()
+    } else {
+        rendered.into_owned()
+    }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// The window a known length belongs to.
