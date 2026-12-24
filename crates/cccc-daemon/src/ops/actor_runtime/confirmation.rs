@@ -191,6 +191,10 @@ pub(in crate::ops) fn apply_fallback_projection(
             object.remove("fallback_resets_at");
         }
         let recovered = state.as_ref().is_some_and(|item| {
+            if item.reason == Some(cccc_core::fallback_auto::FallbackReason::BillingError) {
+                return false;
+            }
+            let now = chrono::Utc::now();
             let primary_usage = crate::ops::fallback_auto::primary_usage_for_stashed(
                 home,
                 &group.group_id,
@@ -198,12 +202,23 @@ pub(in crate::ops) fn apply_fallback_projection(
                 &stashed,
                 Some(item),
             );
-            cccc_core::fallback_auto::is_primary_recovered(
+            if cccc_core::fallback_auto::find_reached_quota(
                 stashed.runtime,
-                item,
                 primary_usage.as_ref(),
-                chrono::Utc::now(),
+                now,
             )
+            .is_some()
+            {
+                return false;
+            }
+            (!item.cycle_key.is_empty()
+                && item.recovered_notified_cycle.as_deref() == Some(item.cycle_key.as_str()))
+                || cccc_core::fallback_auto::is_primary_recovered(
+                    stashed.runtime,
+                    item,
+                    primary_usage.as_ref(),
+                    now,
+                )
         });
         object.insert(
             "fallback_primary_recovered".into(),

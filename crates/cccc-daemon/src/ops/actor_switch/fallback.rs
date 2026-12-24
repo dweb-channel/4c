@@ -170,6 +170,18 @@ fn switch_core(
     let executed = execute_plan(home, request, &group_store, &group, &current, plan)?;
     // Clear stale passive failure signal once a switch or restore commits.
     let _ = fallback_auto::remove_signal(home, group_id, actor_id);
+    // Persist fallback start failure so crash recovery backfills the right user notice.
+    if active && matches!(executed.start.kind, StartKind::Error) {
+        let _ = group_store.mutate(group_id, |doc| {
+            if let Some(updated) = actors::find(doc, actor_id).cloned()
+                && let Some(mut state) = fallback_auto::for_actor(doc, &updated)
+            {
+                state.switched_start_failed = true;
+                fallback_auto::upsert(doc, state);
+            }
+            Ok(())
+        });
+    }
     let started = matches!(executed.start.kind, StartKind::Started);
     let mut response = respond_value(
         group_id,
@@ -292,6 +304,9 @@ fn plan_activate(
             state.failed_attempts = 0;
             state.failed_retry_after = None;
             state.last_error = None;
+            state.switched_notified_cycle = None;
+            state.switched_start_failed = false;
+            state.recovered_notified_cycle = None;
             state.not_ready_notified_session = None;
             (state, ctx.decision.interrupted_event_id)
         }
@@ -341,6 +356,9 @@ fn plan_activate(
             state.failed_attempts = 0;
             state.failed_retry_after = None;
             state.last_error = None;
+            state.switched_notified_cycle = None;
+            state.switched_start_failed = false;
+            state.recovered_notified_cycle = None;
             state.not_ready_notified_session = None;
             (state, None)
         }

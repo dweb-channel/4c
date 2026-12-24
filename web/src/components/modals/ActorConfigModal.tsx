@@ -13,6 +13,7 @@ import {
   FallbackActiveEditNotice,
   FallbackProfileField,
 } from "../../features/runtimeSwitch/FallbackProfileField";
+import { useFallbackWorkspaceTrust } from "../../features/runtimeSwitch/useFallbackWorkspaceTrust";
 import {
   actorFallbackProfileKey,
   executeActorFallbackSwitch,
@@ -546,6 +547,14 @@ function CreateActorConfigModal({
     [actorProfiles, createCategory],
   );
 
+  const createFallbackWorkspaceTrust = useFallbackWorkspaceTrust({
+    enabled: Boolean(isOpen && groupId && createCategory === "managed"),
+    groupId,
+    fallbackValue: fallbackProfileKey,
+    profiles: actorProfiles,
+    scopeKey: defaultScopeKey || activeScopeKey,
+  });
+
   if (!isOpen) return null;
 
   const selectedProfile = selectableActorProfiles.find(
@@ -1038,6 +1047,7 @@ function CreateActorConfigModal({
                           onRetry={
                             onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
                           }
+                          workspaceTrust={createFallbackWorkspaceTrust}
                           onOpenProfilesSettings={() => {
                             onCancel();
                             useModalStore
@@ -1398,6 +1408,19 @@ function EditActorConfigModal({
   const [webSetupRuntime, setWebSetupRuntime] = useState("");
   const savedDefaultScopeKey = savedActor?.default_scope_key || "";
   const [defaultScopeKey, setDefaultScopeKey] = useState(savedDefaultScopeKey);
+  const editFallbackWorkspaceTrust = useFallbackWorkspaceTrust({
+    enabled: Boolean(
+      isOpen && groupId && category === "managed" && !fallbackLocked && !fallbackReplacingRuntime,
+    ),
+    groupId,
+    fallbackValue: fallbackProfileKey,
+    profiles: actorProfiles,
+    scopeKey: defaultScopeKey || activeScopeKey,
+    initialTrust:
+      fallbackProfileKey === savedFallbackProfileKey && defaultScopeKey === savedDefaultScopeKey
+        ? savedActor?.fallback_workspace_trust
+        : undefined,
+  });
   const [directoryBusy, setDirectoryBusy] = useState(false);
   const attachedScopes = scopes.filter((scope) => scope.scope_key && scope.url);
   const scopeUnavailable = Boolean(
@@ -2860,11 +2883,12 @@ function EditActorConfigModal({
                           onRetry={
                             onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
                           }
-                          workspaceTrust={savedActor?.fallback_workspace_trust}
+                          workspaceTrust={editFallbackWorkspaceTrust}
                           trustActionBusy={fallbackSwitching}
                           onOpenTrustConfirmation={
                             savedActor &&
                             !fallbackChanged &&
+                            defaultScopeKey === savedDefaultScopeKey &&
                             Boolean(String(savedActor.fallback_profile_id || "").trim()) &&
                             groupId
                               ? () => {

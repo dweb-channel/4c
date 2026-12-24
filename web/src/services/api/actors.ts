@@ -97,6 +97,36 @@ export type ActorFallbackSwitchResult = {
   start_error?: { code?: string; message?: string } | null;
 };
 
+export type FallbackWorkspaceTrustResult = {
+  group_id: string;
+  runtime: string;
+  trust: Actor["fallback_workspace_trust"] | null;
+};
+
+export async function fetchFallbackWorkspaceTrust(
+  groupId: string,
+  params: {
+    runtime?: string;
+    scopeKey?: string;
+    profileId?: string;
+    profileScope?: ProfileScope;
+    profileOwner?: string;
+  },
+  init?: RequestInit,
+): Promise<ApiResponse<FallbackWorkspaceTrustResult>> {
+  const query = new URLSearchParams();
+  if (params.runtime) query.set("runtime", params.runtime);
+  if (params.scopeKey) query.set("scope_key", params.scopeKey);
+  if (params.profileId) query.set("profile_id", params.profileId);
+  if (params.profileScope) query.set("profile_scope", params.profileScope);
+  if (params.profileOwner) query.set("profile_owner", params.profileOwner);
+  const qs = query.toString();
+  return apiJson<FallbackWorkspaceTrustResult>(
+    `/api/v1/groups/${encodeURIComponent(groupId)}/fallback_workspace_trust${qs ? `?${qs}` : ""}`,
+    init,
+  );
+}
+
 type ProfileLookupOptions = { scope?: ProfileScope; ownerId?: string };
 
 export async function switchActorFallback(

@@ -8,7 +8,10 @@
 //! (audit, handoff notice, private-env cleanup); then start the new owner.
 //! While the record is pending the member receives no delivery and cannot be
 //! started, switched or changed until completion succeeds.
-use super::operation::{Operation, Policy::GlobalWrite};
+use super::operation::{
+    Operation,
+    Policy::{GlobalWrite, Read},
+};
 use cccc_contracts::local_session::LocalSessionSource;
 use cccc_contracts::session_node::RemoteSessionSource;
 use cccc_contracts::{Actor, ActorSubmit, DaemonRequest, Event, GroupState, RuntimeMode, utc_now};
@@ -45,6 +48,9 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "actor_runtime_switch" => Operation::new(GlobalWrite, switch),
         "actor_runtime_switch_complete" => Operation::new(GlobalWrite, complete),
         "actor_fallback_switch" => Operation::new(GlobalWrite, fallback::switch),
+        "fallback_workspace_trust" => {
+            Operation::new(Read, super::fallback_auto::check_workspace_trust_op)
+        }
         _ => return None,
     })
 }

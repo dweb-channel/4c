@@ -100,7 +100,8 @@ impl FallbackAutoScheduler {
                             .await;
                         });
                     }
-                    PendingAction::NotifyRecovered { ref group_id, .. }
+                    PendingAction::NotifySwitched { ref group_id, .. }
+                    | PendingAction::NotifyRecovered { ref group_id, .. }
                     | PendingAction::NotifyAmbiguousRateLimit { ref group_id, .. }
                     | PendingAction::NotifyWaitingConfirmation { ref group_id, .. } => {
                         let worker_home = home.clone();

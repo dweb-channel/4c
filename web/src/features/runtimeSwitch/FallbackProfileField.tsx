@@ -243,10 +243,7 @@ export function FallbackProfileField({
           data-fallback-agy-untrusted
           className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300"
         >
-          <span className="min-w-0 flex-1">
-            {t("fallback.agyUntrustedHint")}
-            {!onOpenTrustConfirmation ? ` ${t("fallback.agyUntrustedSaveFirstHint")}` : ""}
-          </span>
+          <span className="min-w-0 flex-1">{t("fallback.agyUntrustedHint")}</span>
           {onOpenTrustConfirmation ? (
             <button
               type="button"

@@ -195,6 +195,7 @@ pub(super) fn format_waiting_confirmation_message(
 /// Dispatches non-switching user reminders under a per-Group write lock.
 pub(crate) fn execute_notice(home: &HomeLayout, action: PendingAction) {
     match action {
+        PendingAction::NotifySwitched { .. } => execute_notify_switched(home, action),
         PendingAction::NotifyRecovered { .. } => execute_notify_recovered(home, action),
         PendingAction::NotifyAmbiguousRateLimit { .. } => execute_notify_ambiguous(home, action),
         PendingAction::NotifyWaitingConfirmation { .. } => {
@@ -202,6 +203,126 @@ pub(crate) fn execute_notice(home: &HomeLayout, action: PendingAction) {
         }
         PendingAction::AutoSwitch { .. } => {}
     }
+}
+
+/// Appends the deterministic automatic-switch user notice at most once and
+/// marks `switched_notified_cycle`, shared by live switching and crash backfill.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn send_switched_notice_once(
+    store: &GroupStore,
+    group_id: &str,
+    actor_id: &str,
+    actor_generation: &str,
+    actor_label: &str,
+    primary_runtime: ActorRuntime,
+    target_runtime_wire: &str,
+    reason: FallbackReason,
+    cycle_key: &str,
+    resets_at: Option<&str>,
+    start_failed: bool,
+) {
+    let target_label = if target_runtime_wire.trim().is_empty() {
+        "备用配置".to_owned()
+    } else {
+        runtime_display_label(target_runtime_wire)
+    };
+    let text = format_switched_message(
+        primary_runtime,
+        reason,
+        actor_label,
+        &target_label,
+        resets_at,
+        start_failed,
+    );
+    if append_user_message_once(
+        store,
+        group_id,
+        actor_id,
+        actor_generation,
+        cycle_key,
+        "switched",
+        &text,
+        json!({
+            "kind": "fallback_auto_switched",
+            "actor_id": actor_id,
+            "primary_runtime": primary_runtime.wire_name(),
+            "reason": reason,
+            "resets_at": resets_at,
+            "cycle_key": cycle_key,
+            "start_failed": start_failed,
+        }),
+    )
+    .is_ok()
+    {
+        let _ = store.mutate(group_id, |doc| {
+            if let Some(current) = actors::find(doc, actor_id).cloned()
+                && let Some(mut state) = fallback_auto::for_actor(doc, &current)
+                && state.cycle_key == cycle_key
+            {
+                state.switched_notified_cycle = Some(cycle_key.to_owned());
+                fallback_auto::upsert(doc, state);
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Backfills the automatic-switch user notice if the daemon crashed after
+/// committing `group.yaml` (or after writing the ledger event before persisting
+/// `switched_notified_cycle`).
+fn execute_notify_switched(home: &HomeLayout, action: PendingAction) {
+    let PendingAction::NotifySwitched {
+        group_id,
+        actor_id,
+        actor_generation,
+        cycle_key,
+        primary_runtime,
+        target_runtime,
+        reason,
+        resets_at,
+        start_failed,
+    } = action
+    else {
+        return;
+    };
+    let Ok(store) = GroupStore::new(home.clone()) else {
+        return;
+    };
+    let Ok(group) = store.load(&group_id) else {
+        return;
+    };
+    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
+        return;
+    };
+    if actors::generation_identity(&actor) != actor_generation
+        || !fallback_primaries::is_active(&group, &actor)
+        || cccc_core::runtime_switches::has_pending(&group, &actor_id)
+    {
+        return;
+    }
+    let Some(state) = fallback_auto::for_actor(&group, &actor) else {
+        return;
+    };
+    if state.trigger != Some(cccc_core::fallback_auto::FallbackTrigger::Auto)
+        || state.cycle_key != cycle_key
+        || state.switched_notified_cycle.as_deref() == Some(cycle_key.as_str())
+    {
+        return;
+    }
+    let actor_label = display_actor_name(&actor);
+    send_switched_notice_once(
+        &store,
+        &group_id,
+        &actor_id,
+        &actor_generation,
+        &actor_label,
+        primary_runtime,
+        target_runtime.wire_name(),
+        reason,
+        &cycle_key,
+        resets_at.as_deref(),
+        start_failed || state.switched_start_failed,
+    );
 }
 
 /// Emits the one-time primary-quota recovery reminder to the user without

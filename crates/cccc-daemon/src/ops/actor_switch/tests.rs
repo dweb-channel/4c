@@ -22,6 +22,8 @@ mod fallback;
 mod fallback_auto;
 mod fallback_auto_e2e;
 #[cfg(unix)]
+mod fallback_auto_regressions;
+#[cfg(unix)]
 mod fallback_resume;
 #[cfg(unix)]
 mod fallback_resume_gate;

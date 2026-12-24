@@ -127,6 +127,9 @@ pub struct AutoSwitchState {
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switched_notified_cycle: Option<String>,
+    /// True when an automatic switch committed but launching the fallback failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switched_start_failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovered_notified_cycle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +173,7 @@ impl AutoSwitchState {
             failed_retry_after: None,
             last_error: None,
             switched_notified_cycle: None,
+            switched_start_failed: false,
             recovered_notified_cycle: None,
             failed_notified_cycle: None,
             ambiguous_notified_at: None,
@@ -196,6 +200,7 @@ impl AutoSwitchState {
             && self.failed_attempts == 0
             && self.failed_retry_after.is_none()
             && self.last_error.is_none()
+            && !self.switched_start_failed
             && self.ambiguous_notified_at.is_none()
             && self.not_ready_notified_session.is_none()
     }

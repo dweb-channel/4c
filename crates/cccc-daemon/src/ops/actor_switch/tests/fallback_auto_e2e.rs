@@ -602,101 +602,62 @@ fn agy_workspace_trust_projection_and_waiting_confirmation_notice_work_read_only
 
 #[test]
 fn restore_to_claude_waiting_for_selection_notifies_user_once() {
-    let fixture = Fixture::new();
-    let agy_home = fixture.workspace.join("agy-restore-wait");
-    ensure_fake_agy_mcp(&agy_home);
-    let claude_dir = fixture.workspace.join("claude-restore-wait");
-    std::fs::create_dir_all(&claude_dir).expect("claude dir");
+    use super::fallback_resume::{FakeClaudeHarness, SESSION_ID};
 
-    let store = ProfileStore::new(fixture.home.clone()).expect("profile store");
-    let mut map = serde_json::Map::new();
-    map.insert("id".into(), json!("fb-agy-restore"));
-    map.insert("name".into(), json!("AGY"));
-    map.insert("scope".into(), json!("global"));
-    map.insert("owner_id".into(), json!(""));
-    map.insert("runtime".into(), json!("antigravity"));
-    map.insert("command".into(), json!(["sh", "-c", "exec sleep 30"]));
-    store.upsert(map, None).expect("upsert profile");
-    store
-        .replace_secrets_ref(
-            "fb-agy-restore",
-            "global",
-            "",
-            BTreeMap::from([("HOME".into(), agy_home.display().to_string())]),
-        )
-        .expect("secrets");
-
-    // Primary Claude command emits OSC 7501 `blocked:kind=question` to simulate
-    // Claude waiting on an interactive prompt (e.g. `--resume` conversation picker).
-    let blocked_script = "printf '\\033]7501;state=blocked:kind=question\\007'; exec sleep 30";
-    assert!(
-        fixture
-            .request(
-                "actor_update",
-                json!({
-                    "actor_id": "x",
-                    "patch": {
-                        "title": "dev",
-                        "runtime": "claude",
-                        "command": ["sh", "-c", blocked_script],
-                        "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
-                        "fallback_profile_id": "fb-agy-restore",
-                        "enabled": true,
-                    }
-                }),
-            )
-            .ok
+    let h = FakeClaudeHarness::new();
+    h.configure_custom_claude(&["--model", "opus"]);
+    let transcript = h.write_session_file(&h.claude_config_dir, SESSION_ID);
+    h.record_passive_session(
+        SESSION_ID,
+        &h.fixture.workspace,
+        &h.claude_config_dir,
+        Some(&transcript),
     );
-    enable_running_group(&fixture);
+    enable_running_group(&h.fixture);
 
-    // Switch to fallback manually (handoff must say "The user switched"), then restore.
+    // Switch to fallback manually (handoff must say "The user switched"), then restore
+    // into a real Claude `--resume` selection dialog (`startup_input_pending == true`).
     assert!(
-        fixture
+        h.fixture
             .request(
                 "actor_fallback_switch",
-                json!({"actor_id": "x", "active": true})
+                json!({"actor_id": "x", "active": true, "start": false})
             )
             .ok
     );
-    let manual_handoff = fixture.notices().pop().expect("manual handoff");
+    let manual_handoff = h.fixture.notices().pop().expect("manual handoff");
     assert!(manual_handoff.data.get("auto_fallback_reason").is_none());
     let manual_body = manual_handoff.data["message"].as_str().expect("body");
     assert!(manual_body.contains("The user switched"));
     assert!(!manual_body.contains("CCCC automatically switched"));
+
+    std::fs::write(h.control_dir.join("mode"), "resume_dialog").expect("mode");
     assert!(
-        fixture
+        h.fixture
             .request(
                 "actor_fallback_switch",
-                json!({"actor_id": "x", "active": false})
+                json!({"actor_id": "x", "active": false, "start": true})
             )
             .ok
     );
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while crate::ops::working_state::readiness(&fixture.home, &fixture.group(), &fixture.actor())
-        != crate::ops::working_state::Readiness::Blocked
-    {
-        assert!(
-            Instant::now() < deadline,
-            "restored PTY did not report blocked state"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let _ = h.wait_for_invocations(1);
+    let status = actor_runtime::status(&h.fixture.group_id, "x").expect("status");
+    assert!(status.running && status.startup_input_pending);
 
     // Before grace period -> no reminder yet.
-    assert!(fallback_auto::scan_actions(&fixture.home).is_empty());
+    assert!(fallback_auto::scan_actions(&h.fixture.home).is_empty());
 
     // After grace period -> sends a single "restored to Claude, waiting for selection" notice as CCCC.
     let future = Utc::now() + chrono::Duration::seconds(fallback_auto::NOT_READY_GRACE_SECS + 5);
-    let wait_actions = fallback_auto::scan_actions_at(&fixture.home, future);
+    let wait_actions = fallback_auto::scan_actions_at(&h.fixture.home, future);
     assert_eq!(wait_actions.len(), 1);
     assert!(matches!(
         wait_actions[0],
         PendingAction::NotifyWaitingConfirmation { .. }
     ));
-    fallback_auto::execute_notice(&fixture.home, wait_actions[0].clone());
+    fallback_auto::execute_notice(&h.fixture.home, wait_actions[0].clone());
 
-    let notices = user_notices(&fixture);
+    let notices = user_notices(&h.fixture);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].data["sender_title"], json!("CCCC"));
     assert_eq!(
@@ -709,11 +670,9 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
 
     // Same process start does not notify again.
     assert!(
-        fallback_auto::scan_actions_at(&fixture.home, future + chrono::Duration::minutes(2))
+        fallback_auto::scan_actions_at(&h.fixture.home, future + chrono::Duration::minutes(2))
             .is_empty()
     );
-    let _ = fixture.request("actor_stop", json!({"actor_id": "x"}));
-    let _ = cccc_runtime::stop(&fixture.group_id, "x");
 }
 
 #[test]

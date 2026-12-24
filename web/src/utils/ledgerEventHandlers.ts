@@ -386,11 +386,25 @@ export function memberStopShown(reasonCode: unknown): ((actor: Actor) => boolean
   return MANUAL_START_REASON_CODES.has(String(reasonCode || "")) ? () => false : null;
 }
 
+const FALLBACK_ACTOR_REFRESH_NOTICE_KINDS = new Set([
+  "fallback_primary_recovered",
+  "fallback_auto_switched",
+  "fallback_auto_switch_failed",
+]);
+
 export function getActorRefreshMode(ev: unknown): ActorRefreshMode {
   if (ev === null || typeof ev !== "object") return "none";
-  const kind = String((ev as BaseLedgerEvent).kind || "");
+  const event = ev as BaseLedgerEvent;
+  const kind = String(event.kind || "");
   if (ACTOR_UNREAD_REFRESH_EVENTS.has(kind)) return "unread";
   if (ACTOR_READONLY_REFRESH_EVENTS.has(kind)) return "readonly";
   if (kind.startsWith("actor.")) return "readonly";
+  if (kind === "chat.message") {
+    const notice = (event.data as { fallback_notice?: { kind?: unknown } } | undefined)
+      ?.fallback_notice;
+    if (notice && FALLBACK_ACTOR_REFRESH_NOTICE_KINDS.has(String(notice.kind || ""))) {
+      return "readonly";
+    }
+  }
   return "none";
 }

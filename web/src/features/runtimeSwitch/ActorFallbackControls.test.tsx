@@ -308,8 +308,56 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
 
     const untrusted = host.querySelector("[data-fallback-agy-untrusted]")!;
     expect(untrusted.textContent).toContain("fallback.agyUntrustedHint");
+    expect(untrusted.textContent).not.toContain("agyUntrustedSaveFirstHint");
     act(() => host.querySelector<HTMLButtonElement>("[data-fallback-agy-trust-action]")!.click());
     expect(onConfirmTrust).toHaveBeenCalledTimes(1);
+
+    // 未保存态（无 onOpenTrustConfirmation）同样只显示简短结果，不拼多余说明；trusted/unknown 不显示未信任提醒
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value="runtime:antigravity"
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={[
+              { name: "claude", display_name: "Claude Code", available: true },
+              { name: "antigravity", display_name: "Antigravity CLI", available: true },
+            ]}
+            busy={false}
+            workspaceTrust="untrusted"
+            onChange={vi.fn()}
+          />
+          <FallbackProfileField
+            value="runtime:antigravity"
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={[
+              { name: "claude", display_name: "Claude Code", available: true },
+              { name: "antigravity", display_name: "Antigravity CLI", available: true },
+            ]}
+            busy={false}
+            workspaceTrust="unknown"
+            onChange={vi.fn()}
+          />
+          <FallbackProfileField
+            value="runtime:antigravity"
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={[
+              { name: "claude", display_name: "Claude Code", available: true },
+              { name: "antigravity", display_name: "Antigravity CLI", available: true },
+            ]}
+            busy={false}
+            workspaceTrust="trusted"
+            onChange={vi.fn()}
+          />
+        </div>,
+      );
+    });
+    const notices = host.querySelectorAll("[data-fallback-agy-untrusted]");
+    expect(notices.length).toBe(1);
+    expect(notices[0]?.textContent).toBe("fallback.agyUntrustedHint");
   });
 
   it("renders auto-switch status pill, recovered compact restore button, and named switching progress", () => {

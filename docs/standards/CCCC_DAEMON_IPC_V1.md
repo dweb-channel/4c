@@ -6528,6 +6528,40 @@ Notes:
     AGY's `trustedWorkspaces` against the Actor's working directory)
   Group copy (`group_copy` export/import) scrubs `env` from stashed primary
   records and drops `fallback_auto_states`. Removing an Actor removes both its
+
+#### `fallback_workspace_trust`
+
+Read-only inspection of whether Antigravity CLI already trusts a Group's
+selected working directory, used by the member configuration modal before saving.
+Never creates or modifies Antigravity settings files and never accepts arbitrary
+client paths.
+
+Args:
+```ts
+{
+  group_id: string;
+  runtime?: string;       // required when profile_id is omitted
+  scope_key?: string;     // optional attached scope key; empty uses Group's active scope
+  profile_id?: string;    // optional existing Profile to resolve runtime & HOME override
+  profile_scope?: string; // "global" (default) | "user"
+  profile_owner?: string;
+}
+```
+
+Result:
+```ts
+{
+  group_id: string;
+  runtime: string;
+  trust: "trusted" | "untrusted" | "unknown" | null;
+}
+```
+
+Notes:
+- When `profile_id` is provided, checks `require_profile_ref_link` before
+  resolving the Profile's runtime and effective environment.
+- Returns `trust: null` for any non-`antigravity` runtime.
+- Rejects unattached `scope_key` with `scope_not_attached`.
   stashed primary record and its auto-switch state/signal.
 - Automatic fallback switching: enabled managed non-Web Model Actors with a
   configured fallback Profile switch automatically (without a separate opt-in

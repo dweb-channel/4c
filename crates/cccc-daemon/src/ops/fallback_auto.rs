@@ -4,17 +4,17 @@
 //! Runs passively from the daemon's 5-second maintenance interval without
 //! blocking the scheduler loop: scanning is read-only, while each actual switch
 //! executes in its own task under `GlobalWrite` and deduplicated by `in_flight`.
-use cccc_contracts::{Actor, ActorRuntime, GroupState};
+use cccc_contracts::{Actor, ActorRuntime, DaemonRequest, GroupState};
 use cccc_core::fallback_auto::{
-    self, AutoSwitchState, ExhaustionDecision, ExhaustionOutcome, FallbackReason, WindowSnapshot,
-    WorkspaceTrustStatus,
+    self, AutoSwitchState, ExhaustionDecision, ExhaustionOutcome, FallbackReason, FallbackTrigger,
+    WindowSnapshot, WorkspaceTrustStatus,
 };
 use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::usage_limits::{self, UsageRecord};
-use cccc_core::{GroupDoc, GroupStore, HomeLayout, actors, ledger};
+use cccc_core::{GroupDoc, GroupStore, HomeLayout, actors, group_scope, ledger};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -26,12 +26,13 @@ pub(crate) use self::notices::execute_notice;
 pub(crate) use self::notices::execute_notify_recovered;
 use self::notices::{
     WaitDirection, append_user_message_once, display_actor_name, format_failed_message,
-    format_switched_message, human_failure_summary, runtime_display_label,
+    human_failure_summary, send_switched_notice_once,
 };
 
 use super::actor_switch::fallback::{AutoSwitchContext, switch_auto};
 use super::working_state::{self, Readiness};
 use super::{actor_profile_runtime, actor_runtime, actor_secrets, usage_limits as daemon_usage};
+use crate::dispatch::{OpError, OpResult, object, required_arg, store};
 
 /// Cooldown window for ambiguous `rate_limit` user reminders during one outage.
 const AMBIGUOUS_NOTICE_COOLDOWN_MINUTES: i64 = 30;
@@ -57,6 +58,17 @@ pub(crate) enum PendingAction {
         primary_account_scope: Option<String>,
         primary_windows: Vec<WindowSnapshot>,
         decision: ExhaustionDecision,
+    },
+    NotifySwitched {
+        group_id: String,
+        actor_id: String,
+        actor_generation: String,
+        cycle_key: String,
+        primary_runtime: ActorRuntime,
+        target_runtime: ActorRuntime,
+        reason: FallbackReason,
+        resets_at: Option<String>,
+        start_failed: bool,
     },
     NotifyRecovered {
         group_id: String,
@@ -87,6 +99,30 @@ pub(crate) enum PendingAction {
 fn in_flight() -> &'static Mutex<HashSet<(String, String)>> {
     static IN_FLIGHT: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
     IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Tracks process `started_at` generations already observed past startup readiness
+/// so later runtime prompts (such as AskUserQuestion / `Blocked`) never emit
+/// startup waiting-confirmation notices for that session.
+fn startup_ready_sessions() -> &'static Mutex<HashMap<(String, String), String>> {
+    static READY: OnceLock<Mutex<HashMap<(String, String), String>>> = OnceLock::new();
+    READY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_session_startup_ready(group_id: &str, actor_id: &str, started_at: &str) -> bool {
+    startup_ready_sessions().lock().is_ok_and(|map| {
+        map.get(&(group_id.to_owned(), actor_id.to_owned()))
+            .is_some_and(|recorded| recorded == started_at)
+    })
+}
+
+fn mark_session_startup_ready(group_id: &str, actor_id: &str, started_at: &str) {
+    if let Ok(mut map) = startup_ready_sessions().lock() {
+        map.insert(
+            (group_id.to_owned(), actor_id.to_owned()),
+            started_at.to_owned(),
+        );
+    }
 }
 
 /// True while an automatic fallback switch for this member is currently running.
@@ -177,10 +213,22 @@ pub(crate) fn fallback_workspace_trust_for_actor(
     if fallback_actor.runtime != ActorRuntime::Antigravity {
         return None;
     }
-    let Ok(cwd) = actor_runtime::working_directory(group, &fallback_actor) else {
-        return Some(WorkspaceTrustStatus::Unknown);
+    Some(inspect_antigravity_trust_for_template(
+        home,
+        group,
+        &fallback_actor,
+    ))
+}
+
+fn inspect_antigravity_trust_for_template(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    actor: &Actor,
+) -> WorkspaceTrustStatus {
+    let Ok(cwd) = actor_runtime::working_directory(group, actor) else {
+        return WorkspaceTrustStatus::Unknown;
     };
-    let env = actor_secrets::effective_values(home, &group.group_id, &fallback_actor).ok();
+    let env = actor_secrets::effective_values(home, &group.group_id, actor).ok();
     let agy_home = env
         .as_ref()
         .and_then(|values| {
@@ -199,11 +247,90 @@ pub(crate) fn fallback_workspace_trust_for_actor(
                 .map(PathBuf::from)
         });
     let Some(agy_home) = agy_home else {
-        return Some(WorkspaceTrustStatus::Unknown);
+        return WorkspaceTrustStatus::Unknown;
     };
-    Some(fallback_auto::check_antigravity_workspace_trust(
-        &agy_home, &cwd,
-    ))
+    fallback_auto::check_antigravity_workspace_trust(&agy_home, &cwd)
+}
+
+/// Read-only daemon operation (`fallback_workspace_trust`) for inspecting AGY
+/// workspace trust from the member config modal before saving. Resolves only
+/// attached Group scopes (never arbitrary client paths) and checks Profile
+/// access when a Profile reference is supplied.
+pub(crate) fn check_workspace_trust_op(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    let group_id = required_arg(request, "group_id")?;
+    let group_store = store(home)?;
+    let group = group_store.load(&group_id).map_err(OpError::not_found)?;
+    let scope_key = request
+        .args
+        .get("scope_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let resolved_scope_key = if scope_key.is_empty() {
+        String::new()
+    } else {
+        group_scope::resolve_attached_scope(&group, scope_key)
+            .map(|scope| scope.scope_key.clone())
+            .ok_or_else(|| {
+                OpError::new(
+                    "scope_not_attached",
+                    "The selected working directory is not attached to this Group",
+                )
+            })?
+    };
+
+    let profile_id = request
+        .args
+        .get("profile_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let mut template = Actor::new("_fallback_trust_preview");
+    template.default_scope_key = resolved_scope_key;
+
+    if !profile_id.is_empty() {
+        let profile_scope = request
+            .args
+            .get("profile_scope")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("global");
+        let profile_owner = request
+            .args
+            .get("profile_owner")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        super::profile_access::require_profile_ref_link(
+            home,
+            request,
+            profile_id,
+            profile_scope,
+            profile_owner,
+        )?;
+        template.profile_scope = profile_scope.to_owned();
+        template.profile_owner = profile_owner.to_owned();
+        template = actor_profile_runtime::link(home, &template, profile_id)?;
+    } else {
+        let runtime_raw = required_arg(request, "runtime")?;
+        let runtime: ActorRuntime = serde_json::from_value(Value::String(runtime_raw))
+            .map_err(|_| OpError::new("invalid_args", "unsupported runtime"))?;
+        template.runtime = runtime;
+    }
+
+    let trust = if template.runtime == ActorRuntime::Antigravity {
+        Some(inspect_antigravity_trust_for_template(
+            home, &group, &template,
+        ))
+    } else {
+        None
+    };
+    object(json!({
+        "group_id": group_id,
+        "runtime": template.runtime.wire_name(),
+        "trust": trust,
+    }))
 }
 
 /// Fast read-only scan across running Groups to collect automatic fallback
@@ -266,6 +393,22 @@ fn collect_group_actions(
         }
         if let Some(stashed) = fallback_primaries::for_actor(group, actor) {
             if let Some(state) = fallback_auto::for_actor(group, actor) {
+                if state.trigger == Some(FallbackTrigger::Auto)
+                    && !state.cycle_key.is_empty()
+                    && state.switched_notified_cycle.as_deref() != Some(state.cycle_key.as_str())
+                {
+                    out.push(PendingAction::NotifySwitched {
+                        group_id: group.group_id.clone(),
+                        actor_id: actor.id.clone(),
+                        actor_generation: actors::generation_identity(actor),
+                        cycle_key: state.cycle_key.clone(),
+                        primary_runtime: stashed.runtime,
+                        target_runtime: actor.runtime,
+                        reason: state.reason.unwrap_or(FallbackReason::UsageLimit),
+                        resets_at: state.resets_at.clone(),
+                        start_failed: state.switched_start_failed,
+                    });
+                }
                 if !state.cycle_key.is_empty()
                     && state.recovered_notified_cycle.as_deref() != Some(state.cycle_key.as_str())
                 {
@@ -549,30 +692,43 @@ fn waiting_confirmation_session(
     }
     .and_then(fallback_auto::parse_time)?;
     let elapsed = now - transition_at;
-    if elapsed < Duration::seconds(grace_secs)
-        || elapsed > Duration::minutes(NOT_READY_WINDOW_MINUTES)
-    {
+    if elapsed < Duration::zero() || elapsed > Duration::minutes(NOT_READY_WINDOW_MINUTES) {
         return None;
     }
     let status = actor_runtime::status(&group.group_id, &actor.id)?;
     if !status.running || status.started_at.is_empty() {
         return None;
     }
-    if state.not_ready_notified_session.as_deref() == Some(status.started_at.as_str()) {
+    if state.not_ready_notified_session.as_deref() == Some(status.started_at.as_str())
+        || is_session_startup_ready(&group.group_id, &actor.id, &status.started_at)
+    {
         return None;
     }
-    if actor_runtime::confirmation_required(&group.group_id, &actor.id)
-        || status.startup_input_pending
-    {
-        return Some(status.started_at);
+
+    let startup_gate_active = actor_runtime::confirmation_required(&group.group_id, &actor.id)
+        || status.startup_input_pending;
+    if startup_gate_active {
+        return (elapsed >= Duration::seconds(grace_secs)).then_some(status.started_at);
     }
+
+    // Without an active startup gate, a restored primary or any member that has
+    // reported a live runtime state (including `Blocked` such as AskUserQuestion)
+    // is already past startup; remember this session so it never fires later.
     let readiness = working_state::readiness(home, group, actor);
-    if readiness == Readiness::Blocked {
-        return Some(status.started_at);
+    if direction == WaitDirection::ToPrimary
+        || matches!(
+            readiness,
+            Readiness::Free { .. } | Readiness::Working | Readiness::Blocked
+        )
+    {
+        mark_session_startup_ready(&group.group_id, &actor.id, &status.started_at);
+        return None;
     }
-    if direction == WaitDirection::ToFallback
+
+    if elapsed >= Duration::seconds(grace_secs)
+        && direction == WaitDirection::ToFallback
         && actor.runtime == ActorRuntime::Antigravity
-        && !matches!(readiness, Readiness::Free { .. } | Readiness::Working)
+        && readiness == Readiness::Unknown
         && fallback_workspace_trust_for_actor(home, group, actor)
             == Some(WorkspaceTrustStatus::Untrusted)
     {
@@ -658,55 +814,33 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
             if result.get("switched").and_then(Value::as_bool) != Some(true) {
                 return;
             }
-            let target_runtime_label = result
+            let target_runtime_wire = result
                 .get("actor")
                 .and_then(|actor| actor.get("runtime"))
                 .and_then(Value::as_str)
-                .map(runtime_display_label)
-                .unwrap_or_else(|| "备用配置".to_owned());
+                .unwrap_or_default();
             let start_error = result
                 .get("start_error")
                 .and_then(|err| err.get("message"))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|msg| !msg.is_empty());
+            let start_failed = start_error.is_some()
+                || result.get("start").and_then(Value::as_str) == Some("error");
 
-            let text = format_switched_message(
-                primary_runtime,
-                reason,
-                &actor_label,
-                &target_runtime_label,
-                resets_at.as_deref(),
-                start_error.is_some(),
-            );
-            let _ = append_user_message_once(
+            send_switched_notice_once(
                 &store,
                 &group_id,
                 &actor_id,
                 &actor_generation,
+                &actor_label,
+                primary_runtime,
+                target_runtime_wire,
+                reason,
                 &cycle_key,
-                "switched",
-                &text,
-                json!({
-                    "kind": "fallback_auto_switched",
-                    "actor_id": actor_id,
-                    "primary_runtime": primary_runtime.wire_name(),
-                    "reason": reason,
-                    "resets_at": resets_at,
-                    "cycle_key": cycle_key,
-                    "start_failed": start_error.is_some(),
-                }),
+                resets_at.as_deref(),
+                start_failed,
             );
-            let _ = store.mutate(&group_id, |doc| {
-                if let Some(current) = actors::find(doc, &actor_id).cloned()
-                    && let Some(mut state) = fallback_auto::for_actor(doc, &current)
-                    && state.cycle_key == cycle_key
-                {
-                    state.switched_notified_cycle = Some(cycle_key.clone());
-                    fallback_auto::upsert(doc, state);
-                }
-                Ok(())
-            });
             fallback_auto::append_diagnostic(
                 home,
                 &group_id,
@@ -715,7 +849,7 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
                 primary_runtime.wire_name(),
                 start_error.or(resets_at.as_deref()),
                 None,
-                if start_error.is_some() {
+                if start_failed {
                     "switched_start_failed"
                 } else {
                     "switched"

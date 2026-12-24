@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as api from "../../services/api";
+import zhActors from "../../i18n/locales/zh/actors.json";
 import type { Actor, ActorProfile } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import {
@@ -302,5 +303,12 @@ describe("fallbackSwitch helpers", () => {
     expect(inferFallbackProfileLabel("fallback-default-antigravity")).toBe("Antigravity");
     expect(inferFallbackProfileLabel("fallback-default-claude-2")).toBe("Claude Code");
     expect(inferFallbackProfileLabel("custom-internal-id")).toBe("");
+  });
+
+  it("uses concise Chinese copy for recovered header status and AGY untrusted workspace hint", () => {
+    expect(zhActors.fallback.primaryRecovered).toBe("额度已恢复");
+    expect(zhActors.fallback.agyUntrustedHint).toBe(
+      "AGY 还没信任这个目录，首次切换会停下等你确认。",
+    );
   });
 });
