@@ -9,7 +9,6 @@ import {
 } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { formatDaemonError } from "../../utils/daemonErrorText";
-import { formatMessageTimestamp } from "../../utils/time";
 import { getTerminalProgramReport } from "../../utils/terminalProgramStatus";
 import { joinRuntimeSentences, runtimeSwitchErrorMessage } from "./runtimeSwitchOutcome";
 import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
@@ -111,13 +110,71 @@ export function runtimeDisplayLabel(runtime: string | null | undefined): string 
   return RUNTIME_INFO[key]?.label || key;
 }
 
-/** 将后端提供的 RFC 3339 恢复时间格式化为用户本地时区短时间（同日 HH:MM，跨日 MM-DD HH:MM）。 */
-export function formatFallbackResetLocalTime(isoStr: string | null | undefined): string {
+const DEFAULT_FALLBACK_ID_PREFIX = "fallback-default-";
+
+/**
+ * 同步从稳定默认备用 Profile ID（`fallback-default-<runtime>`）兜底推断可读名称；
+ * 自定义 Profile ID 返回空串，避免把内部 ID 暴露给用户。
+ */
+export function inferFallbackProfileLabel(fallbackProfileId: string | null | undefined): string {
+  const id = String(fallbackProfileId || "")
+    .trim()
+    .toLowerCase();
+  if (!id.startsWith(DEFAULT_FALLBACK_ID_PREFIX)) return "";
+  const rest = id.slice(DEFAULT_FALLBACK_ID_PREFIX.length);
+  if (!rest) return "";
+  const runtimeKey = Object.keys(RUNTIME_INFO)
+    .sort((a, b) => b.length - a.length)
+    .find((rt) => rest === rt || rest.startsWith(`${rt}-`));
+  if (!runtimeKey) return "";
+  if (runtimeKey === "antigravity") return "Antigravity";
+  return runtimeDisplayLabel(runtimeKey);
+}
+
+/**
+ * 将后端提供的 RFC 3339 恢复时间格式化为用户本地时区短时间：
+ * - 与当前日期同日：仅显示 `HH:MM`（如 `10:40`）；
+ * - 跨日同一年：带月日（中文/日文 `12月26日 20:00`，英文 `Dec 26, 20:00`），避免 7 天额度窗口误判为今天；
+ * - 跨年：带年份（如 `2027年1月2日 08:00`）。
+ */
+export function formatFallbackResetLocalTime(
+  isoStr: string | null | undefined,
+  options?: { now?: Date; locale?: string },
+): string {
   const raw = String(isoStr || "").trim();
   if (!raw) return "";
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return "";
-  return formatMessageTimestamp(raw);
+  const now = options?.now ?? new Date();
+  const locale = String(
+    options?.locale ||
+      (typeof document !== "undefined" ? document.documentElement?.lang : "") ||
+      (typeof navigator !== "undefined" ? navigator.language : "") ||
+      "en",
+  ).trim();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const timePart = `${hh}:${mm}`;
+
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const sameDay =
+    sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  if (sameDay) {
+    return timePart;
+  }
+
+  const lowerLocale = locale.toLowerCase();
+  if (lowerLocale.startsWith("zh") || lowerLocale.startsWith("ja")) {
+    const monthDay = `${date.getMonth() + 1}月${date.getDate()}日`;
+    return sameYear ? `${monthDay} ${timePart}` : `${date.getFullYear()}年${monthDay} ${timePart}`;
+  }
+
+  const datePart = new Intl.DateTimeFormat(locale || "en", {
+    ...(sameYear ? {} : { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+  }).format(date);
+  return `${datePart}, ${timePart}`;
 }
 
 export interface FallbackHeaderStatus {
@@ -131,7 +188,7 @@ export interface FallbackHeaderStatus {
  * 依据后端投影字段生成顶栏备用原因或恢复提醒（不在前端自行推算恢复时间）：
  * - 手动切换且未进入恢复提醒时返回 null，不显示额度原因；
  * - billing_error（余额用完）不显示恢复时间，也不显示已恢复提醒；
- * - usage_limit 自动切换显示「<主引擎> 额度用完，10:40 恢复」，恢复后在同一位置变为可切回提醒。
+ * - usage_limit 自动切换显示「<主引擎> 额度用完，10:40 恢复」（跨日带日期），恢复后在同一位置变为可切回提醒。
  */
 export function describeFallbackHeaderStatus(
   actor:
@@ -147,6 +204,7 @@ export function describeFallbackHeaderStatus(
     | null
     | undefined,
   t: FallbackTranslate,
+  options?: { now?: Date; locale?: string },
 ): FallbackHeaderStatus | null {
   if (!actor?.fallback_active) return null;
   const primary = runtimeDisplayLabel(actor.primary_runtime) || t("fallback.restorePrimary");
@@ -173,7 +231,7 @@ export function describeFallbackHeaderStatus(
     };
   }
 
-  const resetTime = formatFallbackResetLocalTime(actor.fallback_resets_at);
+  const resetTime = formatFallbackResetLocalTime(actor.fallback_resets_at, options);
   if (resetTime) {
     return {
       tone: "sky",
@@ -225,8 +283,8 @@ export interface FallbackStartError {
   detail?: string;
 }
 
-/** 按需解析备用 Profile 的可读名称；取不到时返回空串，避免把内部 ID 暴露给用户。 */
-async function resolveFallbackProfileName(
+/** 按需解析备用 Profile 的可读名称；取不到时退回默认 ID 推断或空串，避免把内部 ID 暴露给用户。 */
+export async function resolveFallbackProfileName(
   actor: Pick<Actor, "fallback_profile_id" | "fallback_profile_scope" | "fallback_profile_owner">,
 ): Promise<string> {
   const id = String(actor.fallback_profile_id || "").trim();
@@ -236,10 +294,10 @@ async function resolveFallbackProfileName(
       scope: actor.fallback_profile_scope || "global",
       ownerId: actor.fallback_profile_owner || "",
     });
-    if (!resp.ok) return "";
-    return String(resp.result?.profile?.name || "").trim();
+    if (!resp.ok) return inferFallbackProfileLabel(id);
+    return String(resp.result?.profile?.name || "").trim() || inferFallbackProfileLabel(id);
   } catch {
-    return "";
+    return inferFallbackProfileLabel(id);
   }
 }
 

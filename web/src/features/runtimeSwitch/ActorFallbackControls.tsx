@@ -30,10 +30,12 @@ export function ActorFallbackBadge({
   >;
   className?: string;
 }) {
-  const { t } = useTranslation("actors");
+  const { t, i18n } = useTranslation("actors");
   if (!actor.fallback_active) return null;
   const primaryLabel = runtimeDisplayLabel(actor.primary_runtime);
-  const status = describeFallbackHeaderStatus(actor, (key, params) => t(key, params));
+  const status = describeFallbackHeaderStatus(actor, (key, params) => t(key, params), {
+    locale: i18n?.resolvedLanguage || i18n?.language,
+  });
   const title =
     status?.text ||
     (primaryLabel
@@ -79,8 +81,10 @@ export function ActorFallbackStatusPill({
   compact?: boolean;
   className?: string;
 }) {
-  const { t } = useTranslation("actors");
-  const status = describeFallbackHeaderStatus(actor, (key, params) => t(key, params));
+  const { t, i18n } = useTranslation("actors");
+  const status = describeFallbackHeaderStatus(actor, (key, params) => t(key, params), {
+    locale: i18n?.resolvedLanguage || i18n?.language,
+  });
   if (!status) return null;
 
   const toneClass =

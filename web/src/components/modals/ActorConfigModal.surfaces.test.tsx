@@ -176,6 +176,7 @@ describe("DeepSeek connection in the Agent editor", () => {
       runtime: "deepseek",
       command: "dsh-acp-demo",
       title: "DeepSeek",
+      isRunning: true,
     });
     try {
       await act(async () => root.render(<ActorConfigModal {...p} />));
@@ -223,9 +224,9 @@ describe("Unapplied initials in the Agent editor", () => {
   });
 
   it("asks for Apply before saving other changes, so nothing is written ahead of a confirmation", async () => {
-    const p = baseProps();
+    const p = baseProps({ isRunning: true });
     await act(async () => root.render(<ActorConfigModal {...p} />));
-    await act(async () => root.render(<ActorConfigModal {...p} title="Fe 2" />));
+    await act(async () => root.render(<ActorConfigModal {...p} command="codex --fast" />));
     await act(async () => button("fixture pending badge")!.click());
     for (const label of ["saveAndRestart", "common:save"]) {
       await act(async () => button(label)!.click());
@@ -245,6 +246,31 @@ describe("Unapplied initials in the Agent editor", () => {
     await act(async () => button("saveAndRestart")!.click());
     expect(p.onSaveAndRestart).toHaveBeenCalledOnce();
     expect(mocks.setBadge).not.toHaveBeenCalled();
+  });
+
+  it("promotes Save & Restart as primary only when running with runtime config changes, and hides it when stopped", async () => {
+    const footerLabels = () =>
+      [...host.querySelectorAll("button")]
+        .map((b) => b.textContent || "")
+        .filter((t) =>
+          ["common:cancel", "common:done", "common:save", "saveAndRestart"].includes(t),
+        );
+
+    // 成员停着时改运行配置，不需要「保存并重启」
+    const stopped = baseProps({ isRunning: false });
+    await act(async () => root.render(<ActorConfigModal {...stopped} />));
+    await act(async () => root.render(<ActorConfigModal {...stopped} command="codex --new" />));
+    expect(footerLabels()).toEqual(["common:cancel", "common:save"]);
+
+    // 运行中只改标题（不需重启），不显示「保存并重启」
+    const running = baseProps({ isRunning: true });
+    await act(async () => root.render(<ActorConfigModal {...running} />));
+    await act(async () => root.render(<ActorConfigModal {...running} title="Fe 2" />));
+    expect(footerLabels()).toEqual(["common:cancel", "common:save"]);
+
+    // 运行中改了运行配置：主按钮在最右是「保存并重启」，「保存」在次要位置
+    await act(async () => root.render(<ActorConfigModal {...running} command="codex --new" />));
+    expect(footerLabels()).toEqual(["common:cancel", "common:save", "saveAndRestart"]);
   });
 
   it("keeps the dialog open when applying the initials fails", async () => {

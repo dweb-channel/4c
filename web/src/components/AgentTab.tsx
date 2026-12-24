@@ -10,7 +10,9 @@ import {
   actorHasFallbackProfile,
   describeFallbackHeaderStatus,
   executeActorFallbackSwitch,
+  inferFallbackProfileLabel,
   isActorCurrentlyWorking,
+  resolveFallbackProfileName,
   runtimeDisplayLabel,
 } from "../features/runtimeSwitch/fallbackSwitch";
 import { ActorRuntimeConfirmationNotice } from "./agentTerminal/ActorRuntimeConfirmationNotice";
@@ -174,7 +176,7 @@ export function AgentTab({
   isSmallScreen,
   onStatusChange,
 }: AgentTabProps) {
-  const { t } = useTranslation("actors");
+  const { t, i18n } = useTranslation("actors");
   const compact = density === "compact";
   // Derived state (must be defined before refs that use them)
   const { isRunning, workingState } = useActorDisplayState({
@@ -437,6 +439,7 @@ export function AgentTab({
   const [fallbackPendingDirection, setFallbackPendingDirection] = useState<
     "activate" | "restore" | null
   >(null);
+  const [resolvedFallbackName, setResolvedFallbackName] = useState("");
   const [dismissedAutoError, setDismissedAutoError] = useState("");
   const [fallbackError, setFallbackError] = useState<{
     message: string;
@@ -445,6 +448,29 @@ export function AgentTab({
     kind?: "start_failed" | "primary_unavailable" | "switch_failed";
     tone?: "error" | "warning";
   } | null>(null);
+  const fallbackProfileId = String(actor.fallback_profile_id || "").trim();
+  const fallbackProfileScope = actor.fallback_profile_scope;
+  const fallbackProfileOwner = actor.fallback_profile_owner;
+  useEffect(() => {
+    if (!isVisible || !fallbackProfileId) {
+      setResolvedFallbackName("");
+      return;
+    }
+    let cancelled = false;
+    setResolvedFallbackName(inferFallbackProfileLabel(fallbackProfileId));
+    void resolveFallbackProfileName({
+      fallback_profile_id: fallbackProfileId,
+      fallback_profile_scope: fallbackProfileScope,
+      fallback_profile_owner: fallbackProfileOwner,
+    }).then((name) => {
+      if (!cancelled && name) setResolvedFallbackName(name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fallbackProfileId, fallbackProfileOwner, fallbackProfileScope, isVisible]);
+  const fallbackProfileName =
+    resolvedFallbackName || inferFallbackProfileLabel(actor.fallback_profile_id);
   const fallbackTransitioning = fallbackBusy || Boolean(actor.fallback_switching);
   const fallbackSwitchingText = (() => {
     if (!fallbackTransitioning) return "";
@@ -457,9 +483,15 @@ export function AgentTab({
         ? t("fallback.restoringPrimary", { name: primaryLabel })
         : t("fallback.switching");
     }
-    return t("fallback.switchingToFallback");
+    return fallbackProfileName
+      ? t("fallback.switchingTo", { name: fallbackProfileName })
+      : t("fallback.switchingToFallback");
   })();
-  const fallbackHeaderStatus = describeFallbackHeaderStatus(actor, (key, params) => t(key, params));
+  const fallbackHeaderStatus = describeFallbackHeaderStatus(
+    actor,
+    (key, params) => t(key, params),
+    { locale: i18n?.resolvedLanguage || i18n?.language },
+  );
   const autoFallbackErrorMessage =
     !actor.fallback_active &&
     actor.fallback_auto_error &&
@@ -477,6 +509,7 @@ export function AgentTab({
           groupId,
           actor,
           active,
+          targetLabel: active ? fallbackProfileName || undefined : undefined,
           t: (key, params) => t(key, params),
         });
         if (result.ok) {
@@ -508,7 +541,7 @@ export function AgentTab({
         setFallbackPendingDirection(null);
       }
     },
-    [actor, fallbackBusy, groupId, t],
+    [actor, fallbackBusy, fallbackProfileName, groupId, t],
   );
   const fallbackMenuAction =
     !isNativeSession && !isWebModel && (actor.fallback_active || actorHasFallbackProfile(actor))
@@ -520,7 +553,9 @@ export function AgentTab({
                   name: runtimeDisplayLabel(actor.primary_runtime),
                 })
               : t("fallback.restorePrimary")
-            : t("fallback.switchToFallback"),
+            : fallbackProfileName
+              ? t("fallback.switchToFallbackNamed", { name: fallbackProfileName })
+              : t("fallback.switchToFallback"),
           interruptsTurn: isActorCurrentlyWorking(actor),
           onTrigger: () => void handleFallbackSwitch(!actor.fallback_active),
         }
@@ -1028,6 +1063,7 @@ export function AgentTab({
           {!isNativeSession && !isWebModel ? (
             <ActorFallbackActionButton
               actor={actor}
+              fallbackProfileName={fallbackProfileName || undefined}
               busy={isBusy || fallbackTransitioning}
               switchingLabel={fallbackSwitchingText}
               readOnly={!canControl}
@@ -1166,6 +1202,7 @@ export function AgentTab({
               {!isNativeSession && !isWebModel ? (
                 <ActorFallbackActionButton
                   actor={actor}
+                  fallbackProfileName={fallbackProfileName || undefined}
                   busy={isBusy || fallbackTransitioning}
                   switchingLabel={fallbackSwitchingText}
                   readOnly={!canControl}
@@ -1696,12 +1733,8 @@ export function AgentTab({
                 ? "h-7 min-h-7 gap-1 rounded-lg px-2 text-xs"
                 : "gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5",
               unreadCount > 0
-                ? isDark
-                  ? "border-white/12 bg-white/[0.08] text-white hover:bg-white/[0.12]"
-                  : "border-black/10 bg-[rgb(245,245,245)] text-[rgb(35,36,37)] hover:bg-white"
-                : isDark
-                  ? "border-white/10 bg-white/[0.06] hover:bg-white/[0.1] text-white"
-                  : "border-black/10 bg-white hover:bg-[rgb(245,245,245)] text-[rgb(35,36,37)]",
+                ? "border-black/10 bg-[rgb(245,245,245)] text-[rgb(35,36,37)] hover:bg-white dark:border-white/12 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.12]"
+                : "border-black/10 bg-white text-[rgb(35,36,37)] hover:bg-[rgb(245,245,245)] dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
             )}
             aria-label={`${t("openInbox")}${unreadCount > 0 ? t("unreadMessages", { count: unreadCount }) : ""}`}
           >
@@ -1709,10 +1742,7 @@ export function AgentTab({
             {!isSmallScreen && t("inbox")}
             {unreadCount > 0 && (
               <span
-                className={classNames(
-                  "text-xs px-1.5 py-0.5 rounded-full font-semibold tracking-tight shadow-sm",
-                  isDark ? "bg-white text-[rgb(20,20,22)]" : "bg-[rgb(35,36,37)] text-white",
-                )}
+                className="text-xs px-1.5 py-0.5 rounded-full font-semibold tracking-tight shadow-sm bg-[rgb(35,36,37)] text-white dark:bg-white dark:text-[rgb(20,20,22)]"
                 aria-hidden="true"
                 data-terminal-unread-count
               >

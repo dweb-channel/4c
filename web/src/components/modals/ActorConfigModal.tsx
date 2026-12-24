@@ -1591,6 +1591,17 @@ function EditActorConfigModal({
   const formChanges = basicsChanged || otherChanges || secretEditorOpen;
   const badgePending = Boolean(pendingBadge.badge) || pendingBadge.invalid;
   const hasChanges = formChanges || badgePending;
+  const runtimeConfigChanged = fallbackLocked
+    ? defaultScopeKey !== savedDefaultScopeKey
+    : runtimeOrOtherChanges || secretEditorOpen || fallbackReplacingRuntime;
+  const showSaveAndRestart =
+    Boolean(isRunning) &&
+    (runtimeConfigChanged || (!fallbackLocked && linked)) &&
+    (!applyRunningTarget || stagingGrok) &&
+    // A retired runtime cannot start, so only a plain save applies.
+    !isRetiredRuntime(editMode === "profile" ? selectedProfile?.runtime : runtime);
+  // 运行中改了运行配置后，高亮主按钮应为「保存并重启」，「保存」退到次要位置，避免误以为保存即生效。
+  const promoteSaveAndRestart = showSaveAndRestart && runtimeConfigChanged;
   const showRuntimeSetup = !effectiveLinked && editMode === "custom" && runtime === "custom";
   const editAdvancedTabIds: AdvancedTabId[] = [
     ...(editMode === "custom" && !isWebModelRuntime(runtime) ? ["launch" as const] : []),
@@ -2480,40 +2491,62 @@ function EditActorConfigModal({
                   {t("common:cancel")}
                 </Button>
               )}
-              {(fallbackLocked
-                ? defaultScopeKey !== savedDefaultScopeKey
-                : basicsChanged || runtimeOrOtherChanges || secretEditorOpen || linked) &&
-                (!applyRunningTarget || stagingGrok) &&
-                // A retired runtime cannot start, so only a plain save applies.
-                !isRetiredRuntime(editMode === "profile" ? selectedProfile?.runtime : runtime) && (
+              {promoteSaveAndRestart ? (
+                <>
                   <Button
                     type="button"
                     variant="outline"
+                    className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
+                    onClick={() => void saveFromFooter(false)}
+                    disabled={saveDisabled || switchPending || managedSwitchBlocked}
+                  >
+                    {t("common:save")}
+                  </Button>
+                  <Button
+                    type="button"
                     className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
                     onClick={() => void saveFromFooter(true)}
                     disabled={saveDisabled || switchPending || managedSwitchBlocked}
                   >
                     {t("saveAndRestart")}
                   </Button>
-                )}
-              <Button
-                type="button"
-                className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
-                onClick={() => (hasChanges ? void saveFromFooter(false) : closeEdit())}
-                disabled={
-                  hasChanges
-                    ? saveDisabled || switchPending || managedSwitchBlocked
-                    : busy === "actor-update" || secretsBusy || connectionBusy || avatarBusy !== ""
-                }
-              >
-                {t(
-                  !hasChanges
-                    ? "common:done"
-                    : applyRunningTarget && !stagingGrok
-                      ? "saveAndApply"
-                      : "common:save",
-                )}
-              </Button>
+                </>
+              ) : (
+                <>
+                  {showSaveAndRestart && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
+                      onClick={() => void saveFromFooter(true)}
+                      disabled={saveDisabled || switchPending || managedSwitchBlocked}
+                    >
+                      {t("saveAndRestart")}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
+                    onClick={() => (hasChanges ? void saveFromFooter(false) : closeEdit())}
+                    disabled={
+                      hasChanges
+                        ? saveDisabled || switchPending || managedSwitchBlocked
+                        : busy === "actor-update" ||
+                          secretsBusy ||
+                          connectionBusy ||
+                          avatarBusy !== ""
+                    }
+                  >
+                    {t(
+                      !hasChanges
+                        ? "common:done"
+                        : applyRunningTarget && !stagingGrok
+                          ? "saveAndApply"
+                          : "common:save",
+                    )}
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </>

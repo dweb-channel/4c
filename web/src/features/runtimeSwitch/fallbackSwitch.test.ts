@@ -11,7 +11,9 @@ import {
   executeActorFallbackSwitch,
   fallbackProfileCandidates,
   fallbackSwitchErrorMessage,
+  formatFallbackResetLocalTime,
   hasReachedUsageLimit,
+  inferFallbackProfileLabel,
   isActorCurrentlyWorking,
 } from "./fallbackSwitch";
 import * as switchState from "./runtimeSwitchState";
@@ -281,5 +283,24 @@ describe("fallbackSwitch helpers", () => {
       compactText: "fallback.primaryRecoveredCompact",
       recovered: true,
     });
+  });
+
+  it("formats reset times with date when not today and infers readable default fallback labels", () => {
+    const now = new Date(2026, 11, 24, 10, 0, 0);
+    const sameDay = new Date(2026, 11, 24, 15, 40, 0).toISOString();
+    const laterWeek = new Date(2026, 11, 26, 20, 0, 0).toISOString();
+    const nextYear = new Date(2027, 0, 2, 8, 5, 0).toISOString();
+
+    expect(formatFallbackResetLocalTime(sameDay, { now, locale: "zh" })).toBe("15:40");
+    expect(formatFallbackResetLocalTime(laterWeek, { now, locale: "zh" })).toBe("12月26日 20:00");
+    expect(formatFallbackResetLocalTime(nextYear, { now, locale: "zh" })).toBe(
+      "2027年1月2日 08:05",
+    );
+    expect(formatFallbackResetLocalTime(laterWeek, { now, locale: "en-US" })).toContain("20:00");
+    expect(formatFallbackResetLocalTime(laterWeek, { now, locale: "en-US" })).toContain("26");
+
+    expect(inferFallbackProfileLabel("fallback-default-antigravity")).toBe("Antigravity");
+    expect(inferFallbackProfileLabel("fallback-default-claude-2")).toBe("Claude Code");
+    expect(inferFallbackProfileLabel("custom-internal-id")).toBe("");
   });
 });
