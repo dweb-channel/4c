@@ -3,8 +3,9 @@
 //! Reuses `actor_switch`'s fence, stop confirmation, handoff settlement, atomic
 //! commit and completion pipeline while keeping the member's private env file
 //! untouched (`clear_private_env = false`).
-use cccc_contracts::{Actor, DaemonRequest, utc_now};
-use cccc_core::fallback_primaries::{self, StashedPrimary};
+use cccc_contracts::{Actor, ActorRuntime, DaemonRequest, utc_now};
+use cccc_core::claude_pty_session;
+use cccc_core::fallback_primaries::{self, StashedClaudeSession, StashedPrimary};
 use cccc_core::profiles::ProfileStore;
 use cccc_core::{GroupDoc, HomeLayout, actors};
 use serde_json::{Value, json};
@@ -199,7 +200,8 @@ fn plan_activate(
         ));
     }
 
-    let stashed = StashedPrimary::capture(current);
+    let mut stashed = StashedPrimary::capture(current);
+    stashed.claude_session = capture_claude_pty_session(home, group, current);
     let mut actor = current.clone();
     clear_managed_configuration(&mut actor);
     actor.profile_scope = fallback_scope.to_owned();
@@ -228,7 +230,8 @@ fn plan_activate(
         attach_scope: None,
         source: None,
         clear_private_env: false,
-        fallback_mutation: FallbackMutation::Stash(stashed),
+        fallback_mutation: FallbackMutation::Stash(Box::new(stashed)),
+        claude_resume: None,
     })
 }
 
@@ -310,12 +313,56 @@ fn plan_restore(
     }
     actor.updated_at = utc_now();
 
+    let claude_resume = if start
+        && actor.runtime == ActorRuntime::Claude
+        && !super::super::local_headless::supports(&actor)
+    {
+        stashed.claude_session.clone()
+    } else {
+        None
+    };
+
     Ok(Plan {
         actor,
         attach_scope: None,
         source: None,
         clear_private_env: false,
         fallback_mutation: FallbackMutation::Restore,
+        claude_resume,
+    })
+}
+
+/// Captures the member's passively observed Claude PTY session when entering
+/// fallback, verifying generation, working directory and Claude config dir.
+fn capture_claude_pty_session(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    current: &Actor,
+) -> Option<StashedClaudeSession> {
+    if current.runtime != ActorRuntime::Claude || super::super::local_headless::supports(current) {
+        return None;
+    }
+    let observed = claude_pty_session::read(home, &group.group_id, &current.id)?;
+    let expected_generation = actors::generation_identity(current);
+    if !observed.actor_generation.is_empty() && observed.actor_generation != expected_generation {
+        return None;
+    }
+    let (cwd, config_dir) = actor_runtime::resolve_claude_pty_context(home, group, current)?;
+    if claude_pty_session::normalize_path(&cwd)
+        != claude_pty_session::normalize_path(std::path::Path::new(&observed.cwd))
+    {
+        return None;
+    }
+    if claude_pty_session::normalize_path(&config_dir)
+        != claude_pty_session::normalize_path(std::path::Path::new(&observed.config_dir))
+    {
+        return None;
+    }
+    Some(StashedClaudeSession {
+        session_id: observed.session_id,
+        cwd: observed.cwd,
+        config_dir: observed.config_dir,
+        transcript_path: observed.transcript_path,
     })
 }
 

@@ -1200,6 +1200,7 @@ mod tests {
             at: at.clone(),
             pending,
             clear_private_env: false,
+            fallback_restore: false,
         };
         store
             .mutate(&group.group_id, |doc| {

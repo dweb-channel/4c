@@ -195,6 +195,7 @@ fn commit_rechecks_the_device_revision_and_grant_before_replacing_the_owner() {
         at: utc_now(),
         pending: true,
         clear_private_env: plan.clear_private_env,
+        fallback_restore: false,
     };
     let rejected = || {
         commit(

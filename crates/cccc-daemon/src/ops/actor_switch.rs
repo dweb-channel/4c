@@ -12,7 +12,7 @@ use super::operation::{Operation, Policy::GlobalWrite};
 use cccc_contracts::local_session::LocalSessionSource;
 use cccc_contracts::session_node::RemoteSessionSource;
 use cccc_contracts::{Actor, ActorSubmit, DaemonRequest, Event, GroupState, RuntimeMode, utc_now};
-use cccc_core::fallback_primaries::{self, StashedPrimary};
+use cccc_core::fallback_primaries::{self, StashedClaudeSession, StashedPrimary};
 use cccc_core::runtime_switches::{self, Endpoint, SwitchRecord};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, Scope, actors, fs, group_scope, session_nodes};
 use serde_json::{Map, Value, json};
@@ -77,7 +77,7 @@ enum FallbackMutation {
     /// Permanent switch: drop any stashed primary record.
     Clear,
     /// Activate fallback: persist stashed primary in the same Group commit.
-    Stash(StashedPrimary),
+    Stash(Box<StashedPrimary>),
     /// Restore primary: remove stashed primary in the same Group commit.
     Restore,
 }
@@ -95,6 +95,8 @@ struct Plan {
     /// failure before the commit removes nothing.
     clear_private_env: bool,
     fallback_mutation: FallbackMutation,
+    /// One-shot Claude PTY session to resume on fallback restore only.
+    claude_resume: Option<StashedClaudeSession>,
 }
 
 /// Keeps other work off the member until its switch is committed and complete:
@@ -197,6 +199,7 @@ fn complete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         &group_id,
         &completed.record,
         completed.notice.as_ref(),
+        None,
     );
     respond(
         &group_id,
@@ -416,6 +419,7 @@ fn plan_native(
         source: Some(confirmed),
         clear_private_env: was_managed,
         fallback_mutation: FallbackMutation::Clear,
+        claude_resume: None,
     })
 }
 
@@ -561,6 +565,7 @@ fn plan_managed(
         source: None,
         clear_private_env: leaving_native || leaving_profile || leaving_fallback,
         fallback_mutation: FallbackMutation::Clear,
+        claude_resume: None,
     })
 }
 
@@ -607,6 +612,7 @@ fn execute_plan(
         at: utc_now(),
         pending: true,
         clear_private_env: plan.clear_private_env,
+        fallback_restore: matches!(plan.fallback_mutation, FallbackMutation::Restore),
     };
     let hold = Hold {
         _browser_work: actor_runtime::hold_browser_work(home, &group_id, &actor_id)?,
@@ -681,7 +687,15 @@ fn execute_plan(
     match completed {
         Ok(completed) => {
             let notice = completed.as_ref().and_then(|done| done.notice.as_ref());
-            let start = start_after_commit(home, request, store, &group_id, &record, notice);
+            let start = start_after_commit(
+                home,
+                request,
+                store,
+                &group_id,
+                &record,
+                notice,
+                plan.claude_resume.as_ref(),
+            );
             Ok(ExecutedSwitch {
                 record,
                 completed,
@@ -744,7 +758,7 @@ fn commit(
             doc.actors[index] = plan.actor.clone();
             match &plan.fallback_mutation {
                 FallbackMutation::Stash(stashed) => {
-                    fallback_primaries::stash(doc, stashed.clone());
+                    fallback_primaries::stash(doc, (**stashed).clone());
                 }
                 FallbackMutation::Restore | FallbackMutation::Clear => {
                     fallback_primaries::remove(doc, &current.id);
@@ -926,6 +940,7 @@ fn start_after_commit(
     group_id: &str,
     record: &SwitchRecord,
     notice: Option<&Event>,
+    claude_resume: Option<&StashedClaudeSession>,
 ) -> StartReport {
     match store.load(group_id) {
         Ok(group) => start_new_owner(
@@ -935,6 +950,7 @@ fn start_after_commit(
             &record.actor_id,
             &record.from,
             notice,
+            claude_resume,
         ),
         Err(error) => StartReport {
             kind: StartKind::Error,
@@ -951,6 +967,7 @@ fn start_new_owner(
     actor_id: &str,
     from: &Endpoint,
     notice: Option<&Event>,
+    claude_resume: Option<&StashedClaudeSession>,
 ) -> StartReport {
     let Some(actor) = actors::find(group, actor_id) else {
         return StartReport {
@@ -992,8 +1009,13 @@ fn start_new_owner(
         return StartReport::of(StartKind::Pending);
     }
     // The handoff goes ahead of the backlog the start dispatches.
-    match super::actors::lifecycle_leading(home, &lifecycle_request(request), "actor.start", notice)
-    {
+    match super::actors::lifecycle_leading_with_claude_resume(
+        home,
+        &lifecycle_request(request),
+        "actor.start",
+        notice,
+        claude_resume,
+    ) {
         Ok(_) => StartReport::of(StartKind::Started),
         Err(error) => StartReport {
             kind: StartKind::Error,

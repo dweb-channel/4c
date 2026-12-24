@@ -69,6 +69,9 @@ pub struct SwitchRecord {
     /// own private env file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_private_env: bool,
+    /// This switch restored a member from fallback back to its stashed primary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback_restore: bool,
 }
 
 impl SwitchRecord {
@@ -200,6 +203,7 @@ mod tests {
             at: "2026-11-05T00:00:00Z".into(),
             pending,
             clear_private_env: false,
+            fallback_restore: false,
         }
     }
 
