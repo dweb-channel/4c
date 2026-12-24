@@ -142,6 +142,19 @@ if mode == "resume_dialog" and launch_id:
 elif mode == "unknown_modal" and launch_id:
     sys.stdout.write("Custom interactive prompt waiting for operator\r\n")
     sys.stdout.flush()
+elif mode == "resumed_with_modal_history" and launch_id:
+    renamed_top = ("─" * 44) + " demo-session-tag ─"
+    sys.stdout.write(
+        "❯ We discussed Trust this folder and Resume this conversation? dialogs\r\n"
+        "⏺ Noted: Start a new conversation, Resume from summary, esc to cancel.\r\n"
+        + renamed_top + "\r\n"
+        "\x1b[m❯\u00a0\x1b[2mTry \"run unit tests\"\x1b[m\r\n"
+        + rule + "\r\n"
+        "  5h 3% · 7d 56%\r\n"
+        "  ⏵⏵ bypass permissions on (shift+tab to cycle)\r\n"
+    )
+    sys.stdout.flush()
+    write_signal()
 else:
     sys.stdout.write(rule + "\r\n❯\r\n" + rule + "\r\n")
     sys.stdout.flush()
@@ -159,7 +172,9 @@ with open(out_path, "wb") as out:
             sys.stdout.write("\x1b[2J\x1b[H")
             if choice.startswith("new:"):
                 new_sid = choice.split(":", 1)[1].strip()
-                sys.stdout.write(rule + "\r\n❯ Try \"fix typecheck errors\"\r\n" + rule + "\r\n")
+                sys.stdout.write(
+                    rule + "\r\n\x1b[m❯\u00a0\x1b[2mTry \"fix typecheck errors\"\x1b[m\r\n" + rule + "\r\n"
+                )
                 sys.stdout.flush()
                 write_signal(session_id_override=new_sid)
             else:

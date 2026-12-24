@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 mod cancellation;
+mod claude_resume_gate;
 mod command;
 mod command_output;
 mod command_session;

@@ -458,8 +458,10 @@ impl SessionHistory {
             Err(TryLockError::WouldBlock) => return Ok(false),
             Err(TryLockError::Poisoned(_)) => return Err(RuntimeError::Poisoned),
         };
-        match state.terminal.visible_text() {
-            Some(rows) => Ok(crate::startup_input::claude_resume_screen_ready(&rows)),
+        match state.terminal.claude_resume_screen_lines() {
+            Some(lines) => Ok(crate::claude_resume_gate::claude_resume_screen_ready(
+                &lines,
+            )),
             None => {
                 if !state.startup_mirror_warning {
                     state.startup_mirror_warning = true;

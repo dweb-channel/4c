@@ -204,7 +204,7 @@ impl Session {
         // fallback `--resume` launch opts in per launch via `claude_resume_gate`.
         let claude_resume_gate = (spec.runner == RunnerKind::Pty
             && launch.is_some_and(|launch| launch.runtime == ActorRuntime::Claude))
-        .then(|| crate::startup_input::claude_resume_gate(&spec.env))
+        .then(|| crate::claude_resume_gate::claude_resume_gate(&spec.env))
         .flatten();
         let startup_input_pending = spec.runner == RunnerKind::Pty
             && (claude_resume_gate.is_some()
@@ -364,8 +364,10 @@ impl Session {
             return self.history.codex_input_ready();
         }
         if let Some((signal_path, expected_launch_id)) = &self.claude_resume_gate {
-            if !crate::startup_input::claude_resume_signal_received(signal_path, expected_launch_id)
-            {
+            if !crate::claude_resume_gate::claude_resume_signal_received(
+                signal_path,
+                expected_launch_id,
+            ) {
                 return Ok(false);
             }
             return self.history.claude_resume_screen_clear();

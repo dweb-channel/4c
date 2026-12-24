@@ -7,10 +7,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_ONBOARDING_BYTES: u64 = 64 * 1024;
 
-/// Environment variables injected only on a Claude fallback `--resume` launch
-/// to gate automatic delivery until Claude enters an input-ready prompt.
-pub const CLAUDE_RESUME_LAUNCH_ID_ENV: &str = "CCCC_CLAUDE_RESUME_LAUNCH_ID";
-pub const CLAUDE_RESUME_SIGNAL_PATH_ENV: &str = "CCCC_CLAUDE_RESUME_SIGNAL_PATH";
+pub use crate::claude_resume_gate::{CLAUDE_RESUME_LAUNCH_ID_ENV, CLAUDE_RESUME_SIGNAL_PATH_ENV};
 
 /// Hermes is a viewer that gets CCCC messages over ACP. Qoder holds terminal
 /// input for user confirmation until there is an authenticated screen sample.
@@ -111,7 +108,7 @@ pub(crate) fn antigravity_onboarding_path(
     })
 }
 
-fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn open_regular_small_file(path: &Path, max_bytes: u64) -> Option<std::fs::File> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -125,13 +122,13 @@ fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
     #[cfg(not(unix))]
     let file = {
         let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() || meta.len() > MAX_ONBOARDING_BYTES {
+        if !meta.is_file() || meta.len() > max_bytes {
             return None;
         }
         std::fs::File::open(path).ok()?
     };
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_ONBOARDING_BYTES {
+    if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
     Some(file)
@@ -140,7 +137,7 @@ fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
 /// True only when Antigravity's onboarding state file is a regular file,
 /// parses as JSON, and explicitly reports `"onboardingComplete": true`.
 pub(crate) fn antigravity_onboarding_complete(path: &Path) -> bool {
-    let Some(file) = open_regular_onboarding_file(path) else {
+    let Some(file) = open_regular_small_file(path, MAX_ONBOARDING_BYTES) else {
         return false;
     };
     let mut bytes = Vec::new();
@@ -223,78 +220,6 @@ fn antigravity_bottom_rule(line: &str) -> bool {
     meter
         .split_once('/')
         .is_some_and(|(used, total)| count(used) && count(total))
-}
-
-/// Extracts the per-launch readiness gate for a Claude fallback `--resume` PTY.
-/// Absent for all ordinary Claude starts, restarts, and new sessions.
-pub(crate) fn claude_resume_gate(env: &BTreeMap<String, String>) -> Option<(PathBuf, String)> {
-    let launch_id = env
-        .get(CLAUDE_RESUME_LAUNCH_ID_ENV)
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())?;
-    let path = env
-        .get(CLAUDE_RESUME_SIGNAL_PATH_ENV)
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())?;
-    Some((path, launch_id.to_owned()))
-}
-
-/// True only when the Claude passive session file reports `launch_id` matching
-/// this specific PTY launch (written by `cccc runtime usage-statusline`).
-pub(crate) fn claude_resume_signal_received(path: &Path, expected_launch_id: &str) -> bool {
-    let Some(file) = open_regular_onboarding_file(path) else {
-        return false;
-    };
-    let mut bytes = Vec::new();
-    let Ok(read) = file.take(MAX_ONBOARDING_BYTES + 1).read_to_end(&mut bytes) else {
-        return false;
-    };
-    if read as u64 > MAX_ONBOARDING_BYTES {
-        return false;
-    }
-    serde_json::from_slice::<serde_json::Value>(&bytes)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("launch_id")
-                .and_then(serde_json::Value::as_str)
-                .map(|actual| actual == expected_launch_id)
-        })
-        == Some(true)
-}
-
-/// Screen-level guard paired with the statusLine launch_id signal for a gated
-/// Claude fallback `--resume` PTY. Holds delivery while a resume/trust picker
-/// or unknown screen is visible; requires Claude's bordered empty input prompt
-/// with no blocking modal text.
-pub(crate) fn claude_resume_screen_ready(rows: &[String]) -> bool {
-    let lines = rows.iter().map(|line| line.trim()).collect::<Vec<_>>();
-    let compact = compact_rows(rows).to_ascii_lowercase();
-    let has_ci = |text: &str| compact.contains(&strip_whitespace(text).to_ascii_lowercase());
-    let modal_visible = [
-        "Resume this conversation",
-        "Resume from summary",
-        "Start a new conversation",
-        "Trust this folder",
-        "Trust this workspace",
-        "Yes, I trust this folder",
-        "enter to confirm",
-        "Enter to select",
-        "esc to cancel",
-    ]
-    .into_iter()
-    .any(has_ci);
-    if modal_visible {
-        return false;
-    }
-    lines.windows(3).any(|frame| {
-        let mid = frame[1];
-        horizontal_rule(frame[0])
-            && (mid == "❯" || mid == ">" || mid.starts_with("❯ Try ") || mid.starts_with("> Try "))
-            && horizontal_rule(frame[2])
-    })
 }
 
 fn compact_rows(rows: &[String]) -> String {
@@ -887,68 +812,5 @@ mod tests {
             trust[0] = "Yes, I trust this folder".to_owned();
             assert!(!antigravity_screen_ready(&trust));
         }
-    }
-
-    #[test]
-    fn claude_resume_screen_blocks_resume_and_trust_modals_and_accepts_prompt() {
-        let rule = "─".repeat(80);
-        let ready_resumed = vec![
-            "Claude Code v2.1.358".to_owned(),
-            rule.clone(),
-            "❯\u{a0}".to_owned(),
-            rule.clone(),
-            "  ⏵⏵ auto mode on(shift+tab to cycle)".to_owned(),
-        ];
-        assert!(claude_resume_screen_ready(&ready_resumed));
-
-        let ready_new_session = vec![
-            "Claude Code v2.1.358".to_owned(),
-            rule.clone(),
-            "❯ Try \"fix typecheck errors\"".to_owned(),
-            rule.clone(),
-        ];
-        assert!(claude_resume_screen_ready(&ready_new_session));
-
-        for modal in [
-            vec![
-                rule.clone(),
-                "Resume this conversation?".to_owned(),
-                "❯ Resume this conversation".to_owned(),
-                "  Resume from summary".to_owned(),
-                "  Start a new conversation".to_owned(),
-                "enter to confirm · esc to cancel".to_owned(),
-            ],
-            vec![
-                rule.clone(),
-                "Resume from summary".to_owned(),
-                rule.clone(),
-                "❯".to_owned(),
-                rule.clone(),
-            ],
-            vec![
-                rule.clone(),
-                "Trust this folder?".to_owned(),
-                "❯ No, exit".to_owned(),
-                "  Yes, I trust this folder".to_owned(),
-                "enter to confirm · esc to cancel".to_owned(),
-            ],
-            vec!["Loading conversation…".to_owned()],
-        ] {
-            assert!(
-                !claude_resume_screen_ready(&modal),
-                "expected modal/loading screen to stay gated: {modal:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn claude_resume_signal_matches_only_current_launch_id() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let path = temp.path().join("session.json");
-        assert!(!claude_resume_signal_received(&path, "launch-2"));
-        std::fs::write(&path, r#"{"session_id":"s1","launch_id":"launch-1"}"#).expect("old");
-        assert!(!claude_resume_signal_received(&path, "launch-2"));
-        std::fs::write(&path, r#"{"session_id":"s2","launch_id":"launch-2"}"#).expect("current");
-        assert!(claude_resume_signal_received(&path, "launch-2"));
     }
 }

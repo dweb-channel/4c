@@ -209,3 +209,54 @@ fn fallback_resume_keeps_manual_release_for_unknown_modal_and_leaves_ordinary_st
         "ordinary Claude restart must not engage startup_input_pending"
     );
 }
+
+#[test]
+fn fallback_resume_releases_when_resumed_history_contains_modal_phrases() {
+    let h = FakeClaudeHarness::new();
+    prepare_fallback_with_session(&h);
+
+    // Resumed conversation history contains modal words ("Trust this folder",
+    // "Start a new conversation", "esc to cancel"), while the bottom composer
+    // has a session-labeled top border and a dim gray suggestion placeholder.
+    std::fs::write(h.control_dir.join("mode"), "resumed_with_modal_history").expect("mode");
+
+    let restored = h.fixture.request(
+        "actor_fallback_switch",
+        json!({"actor_id": "x", "active": false, "start": true}),
+    );
+    assert!(restored.ok, "restore: {:?}", restored.error);
+    let _ = h.wait_for_invocations(1);
+
+    let backlog_marker = "RESUMED-HISTORY-MODAL-WORDS-OK-8491";
+    let backlog_msg = h.fixture.send(
+        &h.fixture.group(),
+        &h.fixture.actor(),
+        backlog_marker.into(),
+    );
+
+    let restore_notice_id = restored.result["notice_event_id"]
+        .as_str()
+        .expect("restore notice id");
+    let restore_notice = h
+        .fixture
+        .notices()
+        .into_iter()
+        .find(|e| e.id == restore_notice_id)
+        .expect("restore notice");
+    h.wait_accepted(&restore_notice, "restore_notice_with_modal_history");
+    h.wait_accepted(&backlog_msg, "backlog_with_modal_history");
+
+    let stdin = h.wait_for_stdin_contains(1, backlog_marker);
+    let handoff_text = "Another runtime handled this member while fallback was active";
+    assert!(stdin.contains(handoff_text));
+    assert!(
+        stdin.find(handoff_text).unwrap() < stdin.find(backlog_marker).unwrap(),
+        "handoff notice must precede backlog message:\n{stdin}"
+    );
+    assert!(
+        !actor_runtime::status(&h.fixture.group_id, "x")
+            .expect("released status")
+            .startup_input_pending,
+        "historical modal words above a healthy bottom composer must not hold delivery"
+    );
+}
