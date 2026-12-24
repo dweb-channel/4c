@@ -23,6 +23,8 @@ export function getRuntimeRingTone(
   // A terminal still waiting for its startup input past the shown delay.
   startupWaiting = false,
 ): RuntimeRingTone {
+  // 正在执行备用切换时成员进程会短暂停止，保持活动态避免侧栏和头像栏闪成「已停止」。
+  if (item.actor.fallback_switching) return "active";
   if (item.actor.runtime_confirmation_required) return "attention";
   if (startupWaiting) return "attention";
   if (item.actor.runtime_confirmation_paused === true) return "attention";

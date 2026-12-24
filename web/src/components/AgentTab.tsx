@@ -5,6 +5,7 @@ import {
   ActorFallbackBadge,
   ActorFallbackErrorBanner,
   ActorFallbackStatusPill,
+  ActorFallbackTransitionPanel,
 } from "../features/runtimeSwitch/ActorFallbackControls";
 import {
   actorHasFallbackProfile,
@@ -329,6 +330,8 @@ export function AgentTab({
   const [reconnectTrigger, setReconnectTrigger] = useState(0);
   const [stoppedTerminalText, setStoppedTerminalText] = useState("");
   const [stoppedTerminalLoading, setStoppedTerminalLoading] = useState(false);
+  const [fallbackBusy, setFallbackBusy] = useState(false);
+  const fallbackTransitioning = fallbackBusy || Boolean(actor.fallback_switching);
 
   const pasteStateRef = useRef<{ inFlight: boolean; lastAt: number }>({
     inFlight: false,
@@ -364,7 +367,7 @@ export function AgentTab({
         isHeadless,
         groupId,
         actorId: actor.id,
-        isActorBusy: isBusy,
+        isActorBusy: isBusy || fallbackTransitioning,
       })
     ) {
       loadingTimer = window.setTimeout(() => {
@@ -402,7 +405,17 @@ export function AgentTab({
       if (loadingTimer) window.clearTimeout(loadingTimer);
       window.clearTimeout(timer);
     };
-  }, [activated, actor.id, groupId, isBusy, isHeadless, isRunning, termEpoch, workingState]);
+  }, [
+    activated,
+    actor.id,
+    fallbackTransitioning,
+    groupId,
+    isBusy,
+    isHeadless,
+    isRunning,
+    termEpoch,
+    workingState,
+  ]);
 
   useEffect(() => {
     if (!activated || observabilityLoaded) return;
@@ -435,7 +448,6 @@ export function AgentTab({
   const rtInfo =
     actor.runtime && RUNTIME_INFO[actor.runtime] ? RUNTIME_INFO[actor.runtime] : RUNTIME_INFO.codex;
   const unreadCount = actor.unread_count ?? 0;
-  const [fallbackBusy, setFallbackBusy] = useState(false);
   const [fallbackPendingDirection, setFallbackPendingDirection] = useState<
     "activate" | "restore" | null
   >(null);
@@ -471,7 +483,6 @@ export function AgentTab({
   }, [fallbackProfileId, fallbackProfileOwner, fallbackProfileScope, isVisible]);
   const fallbackProfileName =
     resolvedFallbackName || inferFallbackProfileLabel(actor.fallback_profile_id);
-  const fallbackTransitioning = fallbackBusy || Boolean(actor.fallback_switching);
   const fallbackSwitchingText = (() => {
     if (!fallbackTransitioning) return "";
     const restoring =
@@ -565,23 +576,28 @@ export function AgentTab({
   // Without readable event state, the actor record decides, as for other runtimes.
   const eventPhase = isEventActor && canReadEventState ? eventState?.phase || "" : undefined;
   const runtimeIndicator = getRuntimeIndicatorState({
-    isRunning: isNativeSession
-      ? nativeStatusKey === NATIVE_SESSION_AVAILABLE
-      : eventPhase !== undefined
-        ? ["ready", "pending", "delivering", "delivered", "working"].includes(eventPhase)
-        : Boolean(isRunning),
-    workingState: isNativeSession
-      ? "waiting"
-      : eventPhase !== undefined
-        ? eventPhase === "working"
-          ? "working"
-          : eventPhase === "failed" || eventPhase === "interrupted"
-            ? "stuck"
-            : "waiting"
-        : workingState,
+    isRunning: fallbackTransitioning
+      ? true
+      : isNativeSession
+        ? nativeStatusKey === NATIVE_SESSION_AVAILABLE
+        : eventPhase !== undefined
+          ? ["ready", "pending", "delivering", "delivered", "working"].includes(eventPhase)
+          : Boolean(isRunning),
+    workingState: fallbackTransitioning
+      ? "working"
+      : isNativeSession
+        ? "waiting"
+        : eventPhase !== undefined
+          ? eventPhase === "working"
+            ? "working"
+            : eventPhase === "failed" || eventPhase === "interrupted"
+              ? "stuck"
+              : "waiting"
+          : workingState,
   });
   const terminalReport = getTerminalProgramReport(actor);
   const runtimeStatusText = (() => {
+    if (fallbackTransitioning) return t("fallback.switching");
     if (actor.runtime_confirmation_required)
       return t(runtimeConfirmationKeys(actor.runtime).pending);
     if (startupWaiting) return t("runtimeStartupInputPending");
@@ -1074,8 +1090,8 @@ export function AgentTab({
           <ActorQuickControls
             key={String(isVisible)}
             actorTitle={actorTitle}
-            running={lifecycleActive}
-            busy={isBusy || fallbackBusy}
+            running={lifecycleActive || fallbackTransitioning}
+            busy={isBusy || fallbackTransitioning}
             readOnly={!canControl}
             hasTerminal={!isHeadless}
             writable={terminalWritable}
@@ -1489,6 +1505,12 @@ export function AgentTab({
               </div>
             ) : null}
           </>
+        ) : fallbackTransitioning ? (
+          // 切换进行中（含手动点击与后端自动切换）：成员会短暂停止，展示过程态而不闪出「智能体未运行 / 启动智能体」。
+          <ActorFallbackTransitionPanel
+            label={fallbackSwitchingText || t("fallback.switching")}
+            compact={compact}
+          />
         ) : (
           // Stopped agent
           <div
@@ -1654,7 +1676,7 @@ export function AgentTab({
             </>
           ) : (
             <>
-              {!stoppedTerminal && !retired ? (
+              {!stoppedTerminal && !retired && !fallbackTransitioning ? (
                 <Button
                   type="button"
                   variant="default"

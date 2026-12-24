@@ -320,3 +320,34 @@ export function ActorFallbackErrorBanner({
     </div>
   );
 }
+
+/**
+ * 终端主区在备用切换/自动切换进行中的过程态占位：
+ * 成员切换中途会短暂停止，避免闪出「智能体未运行 / 启动智能体」误导用户点击启动。
+ */
+export function ActorFallbackTransitionPanel({
+  label,
+  compact = false,
+}: {
+  label: string;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-actor-fallback-transition-panel
+      className={classNames(
+        "fallback-settle flex h-full w-full flex-col items-center justify-center text-center text-[var(--color-text-secondary)]",
+        compact ? "gap-2 p-4 text-xs" : "gap-3 p-8 text-sm",
+      )}
+    >
+      <Loader2
+        size={compact ? 20 : 28}
+        aria-hidden="true"
+        className="animate-spin text-sky-600 motion-reduce:animate-none dark:text-sky-400"
+      />
+      <div className="font-medium text-[var(--color-text-primary)]">{label}</div>
+    </div>
+  );
+}

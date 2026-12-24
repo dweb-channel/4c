@@ -9,7 +9,9 @@ import {
   ActorFallbackBadge,
   ActorFallbackErrorBanner,
   ActorFallbackStatusPill,
+  ActorFallbackTransitionPanel,
 } from "./ActorFallbackControls";
+import { getRuntimeRingTone } from "../../utils/runtimeRingTone";
 import { FallbackActiveEditNotice, FallbackProfileField } from "./FallbackProfileField";
 
 vi.mock("react-i18next", () => ({
@@ -369,7 +371,7 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     expect(switchingBtn.textContent).toContain("正在换成 AGY…");
   });
 
-  it("explains manual-only switching strictly from backend supports_auto_fallback field", () => {
+  it("explains manual-only switching only after a fallback is chosen, based on backend supports_auto_fallback", () => {
     const runtimes = [
       {
         name: "claude",
@@ -386,6 +388,7 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
       { name: "custom", display_name: "Custom", available: true, supports_auto_fallback: false },
     ];
 
+    // 选「不切换」时不显示手动切换提示
     act(() => {
       root.render(
         <div>
@@ -400,15 +403,33 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
         </div>,
       );
     });
-    const manualHint = host.querySelector("[data-fallback-manual-only-hint]");
-    expect(manualHint?.textContent).toContain("fallback.manualOnlyHint");
-    expect(manualHint?.textContent).toContain("Custom");
+    expect(host.querySelector("[data-fallback-manual-only-hint]")).toBeNull();
 
+    // 选了备用且主配置不支持自动切换时才显示提示
     act(() => {
       root.render(
         <div>
           <FallbackProfileField
-            value=""
+            value="runtime:antigravity"
+            primaryRuntime="custom"
+            profiles={[]}
+            runtimes={runtimes}
+            busy={false}
+            onChange={vi.fn()}
+          />
+        </div>,
+      );
+    });
+    const manualHint = host.querySelector("[data-fallback-manual-only-hint]");
+    expect(manualHint?.textContent).toContain("fallback.manualOnlyHint");
+    expect(manualHint?.textContent).toContain("Custom");
+
+    // 主配置支持自动切换（如 claude）不显示手动提示
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value="runtime:antigravity"
             primaryRuntime="claude"
             profiles={[]}
             runtimes={runtimes}
@@ -419,5 +440,23 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
       );
     });
     expect(host.querySelector("[data-fallback-manual-only-hint]")).toBeNull();
+  });
+
+  it("renders transition panel instead of stopped state and keeps dock/sidebar ring active while fallback_switching is true", () => {
+    act(() => {
+      root.render(<ActorFallbackTransitionPanel label="正在换成 Antigravity…" />);
+    });
+    const panel = host.querySelector("[data-actor-fallback-transition-panel]");
+    expect(panel?.getAttribute("role")).toBe("status");
+    expect(panel?.textContent).toContain("正在换成 Antigravity…");
+
+    // 后端自动切换途中成员进程会短暂停止，状态环与侧栏状态条保持 active 不闪成 stopped
+    expect(
+      getRuntimeRingTone(
+        { actor: { id: "claude-1", runtime: "claude", running: false, fallback_switching: true } },
+        false,
+        "stopped",
+      ),
+    ).toBe("active");
   });
 });

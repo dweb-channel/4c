@@ -161,6 +161,7 @@ export function FallbackProfileField({
   );
   const primaryAutoFallbackUnsupported = Boolean(
     !fallbackActive &&
+    Boolean(String(value || "").trim()) &&
     primaryRuntimeKey &&
     runtimes.length > 0 &&
     primaryRuntimeInfo?.supports_auto_fallback !== true,

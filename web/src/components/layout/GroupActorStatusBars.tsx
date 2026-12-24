@@ -141,6 +141,7 @@ function barSignature(actors: readonly Actor[]): string {
         actor.enabled,
         actor.running,
         actor.effective_working_state,
+        actor.fallback_switching,
         actor.runtime_confirmation_required,
         actor.runtime_confirmation_paused,
       ].join("\u0001"),
