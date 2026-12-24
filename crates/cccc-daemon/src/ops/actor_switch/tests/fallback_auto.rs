@@ -160,10 +160,19 @@ fn auto_switch_triggers_on_codex_reached_notifies_user_once_and_hands_off_interr
     assert_eq!(row["fallback_primary_recovered"], json!(false));
     assert!(row.get("fallback_auto_error").is_none());
 
-    // Interrupted event id must be preserved in the handoff notice so the fallback
-    // member picks up the unfinished work.
+    // Interrupted event id and automatic-continuation instructions must be present
+    // in the handoff notice so the fallback member picks up unfinished work directly.
     let handoff = fixture.notices().pop().expect("handoff notice");
     assert_eq!(handoff.data["interrupted_event_id"], json!(interrupted.id));
+    assert_eq!(handoff.data["auto_fallback_reason"], json!("usage_limit"));
+    let handoff_msg = handoff.data["message"].as_str().expect("handoff message");
+    assert!(handoff_msg.contains("CCCC automatically switched"));
+    assert!(handoff_msg.contains("quota was exhausted"));
+    assert!(!handoff_msg.contains("The user switched"));
+    assert!(handoff_msg.contains("continue it immediately without waiting for the user"));
+    assert!(handoff_msg.contains("do not invent new tasks"));
+    assert!(handoff_msg.contains("CCCC already notified the user"));
+    assert!(handoff_msg.contains("do not send a message"));
     let unconfirmed_ids = handoff.data["unconfirmed"]
         .as_array()
         .expect("unconfirmed list")

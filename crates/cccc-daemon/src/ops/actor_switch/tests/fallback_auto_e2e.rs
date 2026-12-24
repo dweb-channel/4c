@@ -474,6 +474,12 @@ fn pty_handoff_lists_recent_accepted_unreplied_messages_for_verification() {
         "must include unreplied tail newest-first and omit already-replied old_msg"
     );
     let body = handoff.data["message"].as_str().expect("body");
+    assert_eq!(handoff.data["auto_fallback_reason"], json!("billing_error"));
+    assert!(body.contains("CCCC automatically switched"));
+    assert!(body.contains("credit balance was exhausted"));
+    assert!(!body.contains("The user switched"));
+    assert!(body.contains("continue it immediately without waiting for the user"));
+    assert!(body.contains("CCCC already notified the user"));
     assert!(body.contains(&pending_1.id));
     assert!(body.contains(&pending_2.id));
     assert!(!body.contains(&old_msg.id));
@@ -643,7 +649,7 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
     );
     enable_running_group(&fixture);
 
-    // Switch to fallback, then restore back to Claude (which starts and blocks on selection).
+    // Switch to fallback manually (handoff must say "The user switched"), then restore.
     assert!(
         fixture
             .request(
@@ -652,6 +658,11 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
             )
             .ok
     );
+    let manual_handoff = fixture.notices().pop().expect("manual handoff");
+    assert!(manual_handoff.data.get("auto_fallback_reason").is_none());
+    let manual_body = manual_handoff.data["message"].as_str().expect("body");
+    assert!(manual_body.contains("The user switched"));
+    assert!(!manual_body.contains("CCCC automatically switched"));
     assert!(
         fixture
             .request(
