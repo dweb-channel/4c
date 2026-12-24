@@ -407,6 +407,8 @@ fn text_indicates_quota_window_exhausted(text: &str) -> bool {
         "spend limit",
         "credit balance",
         "out of credits",
+        "out of usage credits",
+        "hit your usage limit",
     ]
     .iter()
     .any(|needle| lower.contains(needle))

@@ -341,3 +341,25 @@ fn antigravity_workspace_trust_matches_exact_and_returns_unknown_for_subdirector
         WorkspaceTrustStatus::Unknown
     );
 }
+
+#[test]
+fn claude_limit_messages_count_as_quota_exhaustion_but_fast_mode_does_not() {
+    // Wording taken from the text shipped in Claude Code 2.1.358.
+    for text in [
+        "You've hit your session limit",
+        "You've hit your usage limit",
+        "You've hit your monthly spend limit",
+        "You're out of extra usage",
+        "You're out of usage credits. Run /usage-credits to keep using Claude Code",
+    ] {
+        assert_eq!(
+            classify_claude_failure("rate_limit", None, Some(text)),
+            ClaudeFailureKind::RateLimitQuotaHint,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        classify_claude_failure("rate_limit", None, Some("You've hit your fast limit")),
+        ClaudeFailureKind::RateLimitGeneric
+    );
+}
