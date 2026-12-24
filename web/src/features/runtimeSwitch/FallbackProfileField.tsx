@@ -134,9 +134,7 @@ export function FallbackActiveEditNotice({
   if (!actor.fallback_active) return null;
   const primaryLabel = runtimeDisplayLabel(actor.primary_runtime);
   const currentFallbackName =
-    String(fallbackProfileName || "").trim() ||
-    String(actor.fallback_profile_id || "").trim() ||
-    runtimeDisplayLabel(actor.runtime);
+    String(fallbackProfileName || "").trim() || runtimeDisplayLabel(actor.runtime);
   const working = isActorCurrentlyWorking(actor);
 
   return (

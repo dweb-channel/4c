@@ -10,11 +10,7 @@ import {
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { formatDaemonError } from "../../utils/daemonErrorText";
 import { getTerminalProgramReport } from "../../utils/terminalProgramStatus";
-import {
-  joinRuntimeSentences,
-  runtimeSwitchErrorMessage,
-  runtimeSwitchStartError,
-} from "./runtimeSwitchOutcome";
+import { joinRuntimeSentences, runtimeSwitchErrorMessage } from "./runtimeSwitchOutcome";
 import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
 
 export type FallbackTranslate = (key: string, params?: Record<string, unknown>) => string;
@@ -142,6 +138,41 @@ export function fallbackSwitchErrorMessage(
   }
 }
 
+/** 备用切换已写入但新引擎未启动时的精简结果与原始错误详情。 */
+export interface FallbackStartError {
+  summary: string;
+  detail?: string;
+}
+
+/** 按需解析备用 Profile 的可读名称；取不到时返回空串，避免把内部 ID 暴露给用户。 */
+async function resolveFallbackProfileName(
+  actor: Pick<Actor, "fallback_profile_id" | "fallback_profile_scope" | "fallback_profile_owner">,
+): Promise<string> {
+  const id = String(actor.fallback_profile_id || "").trim();
+  if (!id) return "";
+  try {
+    const resp = await api.getProfile(id, {
+      scope: actor.fallback_profile_scope || "global",
+      ownerId: actor.fallback_profile_owner || "",
+    });
+    if (!resp.ok) return "";
+    return String(resp.result?.profile?.name || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** 提取后端启动失败的原始详情，折叠在「查看详情」中展示。 */
+function formatStartErrorDetail(
+  startError: { code?: string; message?: string } | null | undefined,
+): string | undefined {
+  const message = String(startError?.message || "").trim();
+  const code = String(startError?.code || "").trim();
+  if (message) return message;
+  if (code) return code;
+  return undefined;
+}
+
 /**
  * 执行一键「切至备用」或「切回主配置」，统一刷新群组成员状态并给出清晰反馈。
  * 供终端顶栏、成员菜单与编辑弹窗共用，避免多处重复状态处理。
@@ -156,7 +187,8 @@ export async function executeActorFallbackSwitch(args: {
   t: FallbackTranslate;
   onSuccess?: (result: api.ActorFallbackSwitchResult) => void;
 }): Promise<
-  { ok: true; notice: string; startError?: string } | { ok: false; error: string; code?: string }
+  | { ok: true; notice: string; startError?: FallbackStartError }
+  | { ok: false; error: string; code?: string }
 > {
   const { groupId, actor, active, expectedProfileRevision, start, targetLabel, t, onSuccess } =
     args;
@@ -175,14 +207,16 @@ export async function executeActorFallbackSwitch(args: {
     };
   }
 
-  await refreshRuntimeSwitchGroup(groupId);
+  const trimmedTargetLabel = String(targetLabel || "").trim();
+  const [, resolvedProfileName] = await Promise.all([
+    refreshRuntimeSwitchGroup(groupId),
+    active && !trimmedTargetLabel ? resolveFallbackProfileName(actor) : Promise.resolve(""),
+  ]);
   onSuccess?.(response.result);
 
   const label =
-    targetLabel ||
-    (active
-      ? String(actor.fallback_profile_id || "").trim()
-      : runtimeDisplayLabel(actor.primary_runtime));
+    trimmedTargetLabel ||
+    (active ? resolvedProfileName : runtimeDisplayLabel(actor.primary_runtime));
 
   const primaryNotice =
     response.result.completion === "pending"
@@ -195,14 +229,21 @@ export async function executeActorFallbackSwitch(args: {
           ? t("fallback.restoredPrimaryNamed", { name: label })
           : t("fallback.restoredPrimary");
 
-  const notices = [primaryNotice];
-  let startError: string | undefined;
   if (response.result.start === "error" || response.result.start_error) {
-    const startReason = runtimeSwitchStartError(response.result.start_error, t);
-    notices.push(startReason);
-    startError = joinRuntimeSentences([primaryNotice, startReason]);
-  } else if (response.result.start === "pending") {
+    const summary = active
+      ? label
+        ? t("fallback.switchedStartFailedNamed", { name: label })
+        : t("fallback.switchedStartFailed")
+      : label
+        ? t("fallback.restoredStartFailedNamed", { name: label })
+        : t("fallback.restoredStartFailed");
+    const detail = formatStartErrorDetail(response.result.start_error);
+    return { ok: true, notice: summary, startError: { summary, ...(detail ? { detail } : {}) } };
+  }
+
+  const notices = [primaryNotice];
+  if (response.result.start === "pending") {
     notices.push(t("runtimeSwitch.startPending"));
   }
-  return { ok: true, notice: joinRuntimeSentences(notices), ...(startError ? { startError } : {}) };
+  return { ok: true, notice: joinRuntimeSentences(notices) };
 }

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ArrowLeftRight, Loader2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
@@ -133,52 +134,85 @@ export function ActorFallbackActionButton({
   );
 }
 
-/** 终端顶栏下方的备用切换失败/启动异常提示条（紧贴当事成员，可附带恢复出口与关闭）。 */
+/** 终端顶栏下方的备用切换失败/启动异常提示条（紧贴当事成员，可附带恢复/重试、原始详情与关闭）。 */
 export function ActorFallbackErrorBanner({
   error,
+  detail,
   tone = "error",
   actionLabel,
   onAction,
   onDismiss,
 }: {
   error: string;
+  /** 可选原始错误详情，默认折叠，点「查看详情」后展开，保持主行简短说人话。 */
+  detail?: string;
   tone?: "error" | "warning";
   actionLabel?: string;
   onAction?: () => void;
   onDismiss?: () => void;
 }) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation(["actors", "common"]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [error, detail]);
+
   if (!error) return null;
+  const trimmedDetail = String(detail || "").trim();
   return (
     <div
       data-actor-fallback-error
       className="shrink-0 border-b border-[var(--glass-border-subtle)] px-4 py-2"
     >
-      <SettingsNotice tone={tone}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 flex-1">{error}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            {actionLabel && onAction ? (
-              <button
-                type="button"
-                data-actor-fallback-error-action
-                onClick={onAction}
-                className="inline-flex h-6 items-center rounded-md border border-current/25 px-2 text-xs font-medium transition-opacity hover:opacity-85"
-              >
-                {actionLabel}
-              </button>
-            ) : null}
-            {onDismiss ? (
-              <button
-                type="button"
-                onClick={onDismiss}
-                aria-label={t("close")}
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
-            ) : null}
+      <SettingsNotice tone={tone} role="alert">
+        <div className="w-full min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 flex-1">{error}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              {actionLabel && onAction ? (
+                <button
+                  type="button"
+                  data-actor-fallback-error-action
+                  onClick={onAction}
+                  className="inline-flex h-6 items-center rounded-md border border-current/25 px-2 text-xs font-medium transition-opacity hover:opacity-85"
+                >
+                  {actionLabel}
+                </button>
+              ) : null}
+              {trimmedDetail ? (
+                <button
+                  type="button"
+                  data-actor-fallback-error-details-toggle
+                  aria-expanded={detailsOpen}
+                  onClick={() => setDetailsOpen((open) => !open)}
+                  className="inline-flex h-6 items-center rounded-md px-1.5 text-xs opacity-80 transition-opacity hover:opacity-100"
+                >
+                  {detailsOpen
+                    ? t("actors:fallback.hideDetails")
+                    : t("actors:fallback.viewDetails")}
+                </button>
+              ) : null}
+              {onDismiss ? (
+                <button
+                  type="button"
+                  onClick={onDismiss}
+                  aria-label={t("common:close")}
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
           </div>
+          {trimmedDetail && detailsOpen ? (
+            <pre
+              data-actor-fallback-error-detail
+              className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--color-text-secondary)]"
+            >
+              {trimmedDetail}
+            </pre>
+          ) : null}
         </div>
       </SettingsNotice>
     </div>

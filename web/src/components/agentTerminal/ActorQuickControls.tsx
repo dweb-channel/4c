@@ -208,7 +208,11 @@ export function ActorQuickControls({
               ) : null}
               {fallbackAction ? (
                 <button
-                  className={`${item} flex-col !items-start gap-0.5`}
+                  className={
+                    fallbackAction.interruptsTurn
+                      ? `${item} flex-col !items-start justify-center gap-0.5`
+                      : item
+                  }
                   disabled={busy}
                   data-actor-menu-fallback={fallbackAction.active ? "restore" : "activate"}
                   onClick={() => run(fallbackAction.onTrigger)}

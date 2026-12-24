@@ -434,7 +434,9 @@ export function AgentTab({
   const [fallbackBusy, setFallbackBusy] = useState(false);
   const [fallbackError, setFallbackError] = useState<{
     message: string;
+    detail?: string;
     code?: string;
+    kind?: "start_failed" | "primary_unavailable" | "switch_failed";
     tone?: "error" | "warning";
   } | null>(null);
   const handleFallbackSwitch = useCallback(
@@ -451,14 +453,27 @@ export function AgentTab({
         });
         if (result.ok) {
           if (result.startError) {
-            // 配置已切过去但新引擎未起来：持久化展示在顶栏下方，避免 toast 一闪而过掩盖启动失败。
-            setFallbackError({ message: result.startError, tone: "warning" });
+            // 配置已切过去但新引擎未起来：持久化展示简短结论 + 重试 + 可展开原始错误详情。
+            setFallbackError({
+              message: result.startError.summary,
+              detail: result.startError.detail,
+              kind: "start_failed",
+              tone: "warning",
+            });
           } else {
             useUIStore.getState().showNotice({ message: result.notice });
           }
         } else {
           // 终端顶栏下方已有紧贴当事成员的错误提示条，不再重复弹全局 toast。
-          setFallbackError({ message: result.error, code: result.code, tone: "error" });
+          setFallbackError({
+            message: result.error,
+            code: result.code,
+            kind:
+              result.code === "fallback_primary_unavailable"
+                ? "primary_unavailable"
+                : "switch_failed",
+            tone: "error",
+          });
         }
       } finally {
         setFallbackBusy(false);
@@ -1098,19 +1113,27 @@ export function AgentTab({
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
       <ActorFallbackErrorBanner
         error={fallbackError?.message || ""}
+        detail={fallbackError?.detail}
         tone={fallbackError?.tone}
         actionLabel={
-          fallbackError?.code === "fallback_primary_unavailable"
+          fallbackError?.kind === "primary_unavailable"
             ? t("fallback.rechooseRuntime")
-            : undefined
+            : fallbackError?.kind === "start_failed" && canControl
+              ? t("fallback.retryStart")
+              : undefined
         }
         onAction={
-          fallbackError?.code === "fallback_primary_unavailable"
+          fallbackError?.kind === "primary_unavailable"
             ? () => {
                 setFallbackError(null);
                 useModalStore.getState().openActorEditor(actor, "fallback_replace");
               }
-            : undefined
+            : fallbackError?.kind === "start_failed" && canControl
+              ? () => {
+                  setFallbackError(null);
+                  onLaunch();
+                }
+              : undefined
         }
         onDismiss={() => setFallbackError(null)}
       />

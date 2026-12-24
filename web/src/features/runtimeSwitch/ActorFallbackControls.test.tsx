@@ -199,8 +199,10 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
         <div>
           <ActorFallbackActionButton actor={reachedActor} busy={true} compact onSwitch={vi.fn()} />
           <ActorFallbackErrorBanner
-            error="原来的 Runtime Profile 已不存在，请重新选择运行配置。"
-            actionLabel="重新选择运行配置"
+            error="已切到备用配置（坏命令备用），但没能启动。"
+            detail="runtime_error: executable does not exist"
+            tone="warning"
+            actionLabel="重试"
             onAction={onBannerAction}
             onDismiss={onDismiss}
           />
@@ -230,12 +232,25 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     const errorBanner = host.querySelector("[data-actor-fallback-error]")!;
     expect(errorBanner.getAttribute("role")).toBeNull();
     expect(errorBanner.querySelectorAll('[role="alert"]').length).toBe(1);
-    expect(errorBanner.textContent).toContain("原来的 Runtime Profile 已不存在");
+    expect(errorBanner.textContent).toContain("已切到备用配置（坏命令备用），但没能启动。");
+    expect(errorBanner.querySelector("[data-actor-fallback-error-detail]")).toBeNull();
+
+    const detailsToggle = errorBanner.querySelector<HTMLButtonElement>(
+      "[data-actor-fallback-error-details-toggle]",
+    )!;
+    expect(detailsToggle).not.toBeNull();
+    act(() => detailsToggle.click());
+    expect(errorBanner.querySelector("[data-actor-fallback-error-detail]")?.textContent).toContain(
+      "runtime_error: executable does not exist",
+    );
+
     act(() =>
       errorBanner.querySelector<HTMLButtonElement>("[data-actor-fallback-error-action]")!.click(),
     );
     expect(onBannerAction).toHaveBeenCalledTimes(1);
-    act(() => errorBanner.querySelector<HTMLButtonElement>('button[aria-label="close"]')!.click());
+    act(() =>
+      errorBanner.querySelector<HTMLButtonElement>('button[aria-label="common:close"]')!.click(),
+    );
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
     const rechooseBtn = host.querySelector<HTMLButtonElement>("[data-fallback-rechoose-runtime]")!;

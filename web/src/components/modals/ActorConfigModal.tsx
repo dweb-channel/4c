@@ -2573,7 +2573,7 @@ function EditActorConfigModal({
               fallbackLocked && savedActor ? (
                 <FallbackActiveEditNotice
                   actor={savedActor}
-                  fallbackProfileName={selectedProfileName || savedActor.fallback_profile_id}
+                  fallbackProfileName={selectedProfileName || undefined}
                   switching={fallbackSwitching}
                   primaryUnavailable={fallbackPrimaryUnavailable}
                   onChooseNewRuntime={() => {
@@ -2593,7 +2593,7 @@ function EditActorConfigModal({
                       });
                       if (result.ok) {
                         if (result.startError) {
-                          setSecretsError(result.startError);
+                          setSecretsError(result.startError.summary);
                         } else {
                           setLocalNotice(result.notice);
                         }

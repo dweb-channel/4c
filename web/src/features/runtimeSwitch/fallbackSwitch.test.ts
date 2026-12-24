@@ -143,13 +143,16 @@ describe("fallbackSwitch helpers", () => {
     );
   });
 
-  it("calls switchActorFallback, refreshes group state, and reports switch/restore notices", async () => {
+  it("calls switchActorFallback, refreshes group state, resolves profile name, and formats start errors concisely", async () => {
     const switchSpy = vi
       .spyOn(api, "switchActorFallback")
       .mockResolvedValue({
         ok: true,
         result: { switched: true, fallback_active: true, completion: "done", started: true },
       });
+    const getProfileSpy = vi
+      .spyOn(api, "getProfile")
+      .mockResolvedValue({ ok: true, result: { profile: profiles[1], usage: [] } });
     const refreshSpy = vi
       .spyOn(switchState, "refreshRuntimeSwitchGroup")
       .mockResolvedValue(undefined);
@@ -161,20 +164,20 @@ describe("fallbackSwitch helpers", () => {
       fallback_profile_scope: "global",
       fallback_profile_owner: "",
     };
-    const activated = await executeActorFallbackSwitch({
-      groupId: "g1",
-      actor,
-      active: true,
-      targetLabel: "AGY 备用",
-      t,
-    });
+    const activated = await executeActorFallbackSwitch({ groupId: "g1", actor, active: true, t });
     expect(switchSpy).toHaveBeenCalledWith("g1", "claude-1", { active: true });
+    expect(getProfileSpy).toHaveBeenCalledWith("p-agy", { scope: "global", ownerId: "" });
     expect(refreshSpy).toHaveBeenCalledWith("g1");
     expect(activated).toEqual({
       ok: true,
       notice: 'fallback.switchedToFallbackNamed:{"name":"AGY 备用"}',
     });
 
+    // 若拉取 Profile 名称失败，使用无名文案而不露出内部 ID。
+    getProfileSpy.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "not_found", message: "missing" },
+    });
     switchSpy.mockResolvedValueOnce({
       ok: true,
       result: {
@@ -186,20 +189,12 @@ describe("fallbackSwitch helpers", () => {
         start_error: { code: "io_error", message: "binary not found" },
       },
     });
-    const startFailed = await executeActorFallbackSwitch({
-      groupId: "g1",
-      actor,
-      active: true,
-      targetLabel: "坏命令备用",
-      t,
+    const startFailed = await executeActorFallbackSwitch({ groupId: "g1", actor, active: true, t });
+    expect(startFailed).toEqual({
+      ok: true,
+      notice: "fallback.switchedStartFailed",
+      startError: { summary: "fallback.switchedStartFailed", detail: "binary not found" },
     });
-    expect(startFailed.ok).toBe(true);
-    if (startFailed.ok) {
-      expect(startFailed.startError).toContain(
-        'fallback.switchedToFallbackNamed:{"name":"坏命令备用"}',
-      );
-      expect(startFailed.startError).toContain("binary not found");
-    }
 
     switchSpy.mockResolvedValueOnce({
       ok: false,
@@ -218,6 +213,7 @@ describe("fallbackSwitch helpers", () => {
     });
 
     switchSpy.mockRestore();
+    getProfileSpy.mockRestore();
     refreshSpy.mockRestore();
   });
 });
