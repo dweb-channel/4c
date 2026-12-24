@@ -86,7 +86,10 @@ export const VirtualMessageRow = memo(function VirtualMessageRow({
       >
         <InternalChatterCollapsedRow
           group={message._chatterGroup}
-          displayNameMap={messageBubbleProps.displayNameMap}
+          displayNameMap={
+            messageBubbleProps.sharedNames?.names ?? messageBubbleProps.displayNameMap
+          }
+          taskById={messageBubbleProps.taskById}
           onExpand={onExpandChatterGroup}
         />
       </div>

@@ -227,6 +227,7 @@ export function AppShell({
   const setGroupConnections = useModalStore((state) => state.setGroupConnections);
   const openSettingsTarget = useModalStore((state) => state.openSettingsTarget);
   const [workControlsHost, setWorkControlsHost] = useState<HTMLDivElement | null>(null);
+  const [chatFilterControlsHost, setChatFilterControlsHost] = useState<HTMLDivElement | null>(null);
   const [sidePanelControlsHost, setSidePanelControlsHost] = useState<HTMLDivElement | null>(null);
   const [mobileReadingHidden, setMobileReadingHidden] = useState(false);
   const [mobileReadingOverlay, setMobileReadingOverlay] = useState(false);
@@ -351,6 +352,7 @@ export function AppShell({
                   mobileReadingHidden={isSmallScreen && mobileReadingHidden}
                   mobileReadingOverlay={isSmallScreen && mobileReadingOverlay}
                   workControlsRef={setWorkControlsHost}
+                  chatFilterControlsRef={setChatFilterControlsHost}
                   sidePanelControlsRef={setSidePanelControlsHost}
                   theme={theme}
                   textScale={textScale}
@@ -393,6 +395,7 @@ export function AppShell({
                         onMobileReadingHiddenChange={setMobileReadingHidden}
                         onMobileReadingOverlayChange={setMobileReadingOverlay}
                         workControlsHost={workControlsHost}
+                        chatFilterControlsHost={chatFilterControlsHost}
                         sidePanelControlsHost={sidePanelControlsHost}
                         isDark={isDark}
                         isSmallScreen={isSmallScreen}

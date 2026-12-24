@@ -43,6 +43,7 @@ export interface AppHeaderProps {
   /** This viewer may read the CCCC host, so the appearance choices offer the status bar. */
   hostStatusAllowed?: boolean;
   workControlsRef?: Ref<HTMLDivElement>;
+  chatFilterControlsRef?: Ref<HTMLDivElement>;
   sidePanelControlsRef?: Ref<HTMLDivElement>;
   mobileReadingHidden?: boolean;
   mobileReadingOverlay?: boolean;
@@ -75,6 +76,7 @@ export function AppHeader({
   hostStatusAllowed = false,
   sseStatus,
   workControlsRef,
+  chatFilterControlsRef,
   sidePanelControlsRef,
   mobileReadingHidden = false,
   mobileReadingOverlay = false,
@@ -127,6 +129,11 @@ export function AppHeader({
     >
       {!webReadOnly && (
         <div className="flex shrink-0 items-center gap-0.5" data-group-work-shortcuts>
+          <div
+            ref={chatFilterControlsRef}
+            className="flex shrink-0 items-center empty:hidden"
+            data-group-chat-filter-host
+          />
           <IconButton
             type="button"
             variant="ghost"

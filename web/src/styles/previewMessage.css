@@ -95,6 +95,22 @@
   margin-inline: 0;
 }
 
+/* 跨群外联与共享群旁路协作消息：用极细左侧引导线与主线对话拉开层次，不堆叠多余卡片边框。 */
+:root[data-ui-style="preview"]
+  .lcd-row:is([data-lcd-cross-group="true"], [data-lcd-sideband="true"]):not([data-lcd-user])
+  .lcd-row-body {
+  border-inline-start: 2px solid color-mix(in srgb, var(--color-border-secondary) 75%, transparent);
+  padding-inline-start: 0.75rem;
+}
+
+/* 跨群超长消息折叠预览：用 mask-image 渐隐底部，自然适配任意主题与气泡背景色。 */
+[data-cross-group-clamped="true"] {
+  max-height: 13.5rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+}
+
 :root[data-ui-style="preview"] .lcd-row-content {
   min-width: 0;
   max-width: 100%;

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   LedgerEvent,
@@ -8,6 +8,7 @@ import type {
   VoiceDocumentMessageRef,
 } from "../../types";
 import { classNames } from "../../utils/classNames";
+import { ChevronDownIcon, ChevronUpIcon } from "../Icons";
 import { MessageAttachments } from "./MessageAttachments";
 import { MessageReferenceSections } from "./MessageReferenceSections";
 import { MessageReplyQuote } from "./MessageReplyQuote";
@@ -24,6 +25,7 @@ export function MessageBubbleBody({
   taskRefs,
   taskById,
   foreignCopy,
+  collapseLongBody = false,
   insight,
   blobAttachments,
   blobGroupId,
@@ -45,6 +47,8 @@ export function MessageBubbleBody({
   taskRefs: TaskMessageRef[];
   taskById: Map<string, Task>;
   foreignCopy?: boolean;
+  /** 跨群超长消息默认限高渐隐预览，点击即可原地展开或收起全文。 */
+  collapseLongBody?: boolean;
   insight: string;
   blobAttachments: Array<{
     kind: string;
@@ -68,6 +72,8 @@ export function MessageBubbleBody({
   onOpenReplyTarget?: (replyToEventId: string) => void;
 }) {
   const { t } = useTranslation("chat");
+  const [bodyExpanded, setBodyExpanded] = useState(false);
+  const clamped = collapseLongBody && !bodyExpanded;
   const refSectionClass = "mb-2";
   const supportingSectionClass = classNames(
     // A section that opens the body sits right under the message head: a rule there
@@ -75,6 +81,19 @@ export function MessageBubbleBody({
     "mt-3 border-t pt-3 first:mt-0 first:border-t-0 first:pt-0",
     "border-[var(--glass-border-subtle)]",
   );
+  const insightSection = insight ? (
+    <div className={supportingSectionClass} data-message-insight>
+      <div className="mb-1.5 text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
+        {t("senderPerspective")}
+      </div>
+      <div
+        data-message-insight-text
+        className="max-w-full break-words whitespace-pre-wrap text-[var(--color-text-secondary)] [overflow-wrap:anywhere]"
+      >
+        {insight}
+      </div>
+    </div>
+  ) : null;
   return (
     <>
       {quoteText && (
@@ -98,7 +117,30 @@ export function MessageBubbleBody({
         onOpenTaskRef={onOpenTaskRef}
       />
 
-      {messageContent}
+      {collapseLongBody ? (
+        <div>
+          <div data-cross-group-clamped={clamped ? "true" : "false"}>
+            {messageContent}
+            {insightSection}
+          </div>
+          <button
+            type="button"
+            data-cross-group-body-toggle
+            aria-expanded={bodyExpanded}
+            onClick={() => setBodyExpanded((prev) => !prev)}
+            className="mt-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)]"
+          >
+            <span>{bodyExpanded ? t("crossGroupCollapse") : t("crossGroupExpand")}</span>
+            {bodyExpanded ? (
+              <ChevronUpIcon size={13} aria-hidden="true" />
+            ) : (
+              <ChevronDownIcon size={13} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      ) : (
+        messageContent
+      )}
 
       {/* Attachments are part of the message: they follow its text with no rule between
           them, and the sender's insight about the whole message follows them. */}
@@ -119,19 +161,7 @@ export function MessageBubbleBody({
         downloadTitle={(name) => t("download", { name })}
       />
 
-      {insight ? (
-        <div className={supportingSectionClass} data-message-insight>
-          <div className="mb-1.5 text-xs font-semibold uppercase text-[var(--color-text-tertiary)]">
-            {t("senderPerspective")}
-          </div>
-          <div
-            data-message-insight-text
-            className="max-w-full break-words whitespace-pre-wrap text-[var(--color-text-secondary)] [overflow-wrap:anywhere]"
-          >
-            {insight}
-          </div>
-        </div>
-      ) : null}
+      {!collapseLongBody ? insightSection : null}
     </>
   );
 }

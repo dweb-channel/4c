@@ -7,6 +7,7 @@ import {
   formatInternalChatterParticipants,
   formatInternalChatterTooltip,
   isInternalAgentChatter,
+  summarizeInternalChatter,
 } from "./chatInternalChatter";
 
 function msg(
@@ -43,44 +44,187 @@ describe("chatInternalChatter", () => {
     expect(isInternalAgentChatter(msg("9", "claude-1", ["design"], { _streaming: true }))).toBe(
       false,
     );
+    // 纯 Agent 跨群/跨设备互发纳入内部协作折叠，避免刷屏主聊天流。
     expect(
       isInternalAgentChatter(
-        msg("10", "claude-1", ["design"], { dataExtra: { dst_group_id: "g2" } }),
+        msg("10", "claude-1", ["tibo"], {
+          dataExtra: { dst_group_id: "g2", dst_group_title: "Dispatch", dst_to: ["tibo"] },
+        }),
       ),
-    ).toBe(false);
-    // 跨组收进、跨设备 Connect、共享工作组及外部桥接消息必须原样正常显示，不得折叠。
+    ).toBe(true);
     expect(
       isInternalAgentChatter(
         msg("11", "connect:12D3KooWJ88grhDGasQ6CHSBhYzzz", ["waterbang"], {
-          dataExtra: { src_instance_id: "inst-2", src_group_id: "g_dispatch" },
+          dataExtra: {
+            src_instance_id: "inst-2",
+            src_group_id: "g_dispatch",
+            src_group_title: "Dispatch",
+            connect_message: { sender: { id: "tibo", generation: "1" } },
+          },
         }),
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isInternalAgentChatter(
         msg("12", "group_bridge:g_other", ["waterbang"], {
-          dataExtra: { src_group_id: "g_other" },
+          dataExtra: { src_group_id: "g_other", source_platform: "group_bridge_session" },
         }),
       ),
-    ).toBe(false);
-    expect(isInternalAgentChatter(msg("13", "g2::worker", ["claude-1"]))).toBe(false);
+    ).toBe(true);
+    expect(isInternalAgentChatter(msg("13", "g2::worker", ["claude-1"]))).toBe(true);
     expect(
       isInternalAgentChatter(
         msg("14", "claude-1", ["design"], { dataExtra: { dst_instance_id: "inst-remote" } }),
       ),
+    ).toBe(true);
+    // 跨群但涉及人类用户（发给 user/@all 或人类发出）、共享工作组真人（sg）、外部 IM 平台（如钉钉）不得折叠。
+    expect(
+      isInternalAgentChatter(
+        msg("14b", "claude-1", ["user"], { dataExtra: { dst_group_id: "g2", dst_to: ["tibo"] } }),
+      ),
     ).toBe(false);
     expect(
       isInternalAgentChatter(
-        msg("15", "peer-a", ["waterbang"], {
-          dataExtra: { sg: { author: "peer-a", seq: 3, wire_group: "g_shared" } },
+        msg("14c", "claude-1", ["tibo"], { dataExtra: { dst_group_id: "g2", dst_to: ["@all"] } }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("14d", "user", ["tibo"], { dataExtra: { dst_group_id: "g2", dst_to: ["tibo"] } }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("14e", "connect:12D3KooWJ88grhDGasQ6CHSBhYzzz", ["waterbang"], {
+          dataExtra: {
+            src_instance_id: "inst-2",
+            src_group_id: "g_dispatch",
+            connect_message: { sender: { id: "user" } },
+          },
         }),
       ),
     ).toBe(false);
+    // 共享工作组（sg）中：真人发言、公屏群聊（group_chat）、发给本人或 @all 一律保持展开；
+    // 纯 Agent 互发以及 Agent 发给其他真人的非本人旁路汇报纳入折叠。
+    expect(
+      isInternalAgentChatter(
+        msg("15a", "user:mumudemacb", ["mumu-agent"], {
+          dataExtra: { sg: { author: "mumudemacb", seq: 1, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("15b", "mumu-agent", ["dev-expert"], {
+          dataExtra: {
+            group_chat: true,
+            sg: { author: "mumudemacb", seq: 2, wire_group: "g_shared" },
+          },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("15c", "mumu-agent", ["user"], {
+          dataExtra: { sg: { author: "mumudemacb", seq: 3, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("15d", "mumu-agent", ["@all"], {
+          dataExtra: { sg: { author: "mumudemacb", seq: 4, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isInternalAgentChatter(
+        msg("15e", "mumu-agent", ["dev-expert"], {
+          dataExtra: { sg: { author: "mumudemacb", seq: 5, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isInternalAgentChatter(
+        msg("15f", "mumu-agent", ["user:mumudemacb"], {
+          dataExtra: { sg: { author: "mumudemacb", seq: 6, wire_group: "g_shared" } },
+        }),
+      ),
+    ).toBe(true);
     expect(
       isInternalAgentChatter(
         msg("16", "remote-user", ["claude-1"], { dataExtra: { source_platform: "dingtalk" } }),
       ),
     ).toBe(false);
+  });
+
+  it("folds shared-group sideband agent segments with readable shared participant names", () => {
+    const events = [
+      msg("s1", "user:mumudemacb", ["mumu-agent"], {
+        dataExtra: {
+          text: "请部署阶段 1",
+          sg: { author: "mumudemacb", seq: 1, wire_group: "g_shared" },
+        },
+      }),
+      msg("s2", "mumudemacb-fd490571", ["dev-expert"], {
+        dataExtra: {
+          sender_title: "木木",
+          text: "阶段 1 已通，待发 tools/list schema",
+          sg: { author: "mumudemacb", seq: 2, wire_group: "g_shared" },
+        },
+      }),
+      msg("s3", "mumudemacb-fd490571", ["user:mumudemacb"], {
+        dataExtra: {
+          sender_title: "木木",
+          text: "请完成一次本人钉钉授权",
+          refs: [{ kind: "task_ref", task_id: "T007", title: "创建海坤智能体" }],
+          sg: { author: "mumudemacb", seq: 3, wire_group: "g_shared" },
+        },
+      }),
+    ];
+    const collapsed = collapseInternalAgentChatter(events, { enabled: true });
+    expect(collapsed).toHaveLength(2);
+    expect(collapsed[0].id).toBe("s1");
+    const meta = collapsed[1]._chatterGroup!;
+    expect(meta.hasSharedGroup).toBe(true);
+    expect(meta.events.map((e) => e.id)).toEqual(["s2", "s3"]);
+
+    const sharedNames = new Map([
+      ["dev-expert", "开发专家"],
+      ["user:mumudemacb", "mumudeMacBook-Air.local"],
+    ]);
+    // 即使名字表缺失远端 Agent，仍通过 sender_title 兜底展示「木木」而非裸 ID
+    expect(formatInternalChatterParticipants(meta, sharedNames)).toBe(
+      "木木 → 开发专家、mumudeMacBook-Air.local",
+    );
+    expect(summarizeInternalChatter(meta)).toBe("T007 · 创建海坤智能体");
+  });
+
+  it("tags cross-group agent segments with readable cross-group participant labels", () => {
+    const events = [
+      msg("c1", "waterbang", ["tibo"], {
+        dataExtra: {
+          dst_group_id: "g_dispatch",
+          dst_group_title: "Dispatch",
+          dst_to: ["tibo"],
+          text: "!416 已全部修齐",
+        },
+      }),
+      msg("c2", "connect:12D3KooW", ["waterbang"], {
+        dataExtra: {
+          src_instance_id: "inst-2",
+          src_group_id: "g_dispatch",
+          src_group_title: "Dispatch",
+          connect_message: { sender: { id: "tibo", title: "tibo" } },
+          text: "增量二审通过",
+        },
+      }),
+    ];
+    const collapsed = collapseInternalAgentChatter(events, { enabled: true });
+    expect(collapsed).toHaveLength(1);
+    const meta = collapsed[0]._chatterGroup!;
+    expect(meta.hasCrossGroup).toBe(true);
+    expect(formatInternalChatterParticipants(meta, new Map())).toBe("waterbang ↔ Dispatch · tibo");
   });
 
   it("collapses contiguous internal segments into single placeholder rows and preserves surrounding user messages", () => {
@@ -195,5 +339,39 @@ describe("chatInternalChatter", () => {
         names,
       ),
     ).toBe("design → dev、AGY CLI\ndev → design");
+  });
+
+  it("summarizes internal chatter by latest linked task first, then cleaned first-line snippet", () => {
+    const taskMap = new Map([["T1210", { id: "T1210", title: "公网链接自动走局域网" } as never]]);
+
+    expect(
+      summarizeInternalChatter(
+        {
+          events: [
+            msg("e1", "claude-1", ["testagy"], { dataExtra: { text: "请审核" } }),
+            msg("e2", "testagy", ["claude-1"], {
+              dataExtra: { text: "复核通过", refs: [{ kind: "task_ref", task_id: "T1210" }] },
+            }),
+          ],
+        },
+        taskMap,
+      ),
+    ).toBe("T1210 · 公网链接自动走局域网");
+
+    expect(
+      summarizeInternalChatter({
+        events: [
+          msg("e1", "claude-1", ["design"], {
+            dataExtra: { text: "### **筛选面板** 已完成 `Popover` 对齐\n第二行细节" },
+          }),
+        ],
+      }),
+    ).toBe("筛选面板 已完成 Popover 对齐");
+
+    expect(
+      summarizeInternalChatter({
+        events: [msg("e1", "claude-1", ["design"], { dataExtra: { text: "   \n```ts\n```" } })],
+      }),
+    ).toBeNull();
   });
 });

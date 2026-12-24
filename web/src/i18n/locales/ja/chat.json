@@ -1370,9 +1370,23 @@
   },
   "internalChatter": {
     "collapsed": "{{participants}} · 内部連携 {{count}} 件",
+    "collapsedCrossGroup": "{{participants}} · グループ間連携 {{count}} 件",
+    "collapsedSharedGroup": "{{participants}} · グループ連携 {{count}} 件",
     "collapse": "内部連携 {{count}} 件を折りたたむ",
     "modeFolded": "内部連携を折りたたみ中",
     "modeAll": "内部連携を折りたたむ"
+  },
+  "crossGroupExpand": "全文を表示",
+  "crossGroupCollapse": "折りたたむ",
+  "filterPanel": {
+    "title": "メッセージを絞り込む",
+    "activeTitle": "メッセージを絞り込む（適用中）",
+    "scope": "表示範囲",
+    "views": "ビュー",
+    "collapseInternalChatter": "エージェント間の内部連携を折りたたむ",
+    "clearSenders": "クリア",
+    "resetAll": "すべてのメッセージを表示",
+    "removeCondition": "絞り込みを解除：{{label}}"
   },
   "tasksPanel": {
     "title": "進行中のタスク",

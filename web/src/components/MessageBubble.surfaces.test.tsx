@@ -31,7 +31,8 @@ vi.mock("react-i18next", () => ({
       if (key === "answerReceiptSelected") return `已选 ${values?.id}：`;
       if (key === "answerReceiptOther") return "其他：";
       if (key === "answerReceiptNote") return "备注：";
-      if (values?.label) return `${key}: ${values.label}`;
+      if (values?.label)
+        return values.to ? `${key}: ${values.label} · ${values.to}` : `${key}: ${values.label}`;
       return key;
     },
   }),

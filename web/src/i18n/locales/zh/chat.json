@@ -1370,9 +1370,23 @@
   },
   "internalChatter": {
     "collapsed": "{{participants}} · 内部协作 {{count}} 条",
+    "collapsedCrossGroup": "{{participants}} · 跨群协作 {{count}} 条",
+    "collapsedSharedGroup": "{{participants}} · 群组协作 {{count}} 条",
     "collapse": "收起 {{count}} 条内部协作",
     "modeFolded": "已折叠内部协作",
     "modeAll": "折叠内部协作"
+  },
+  "crossGroupExpand": "展开全文",
+  "crossGroupCollapse": "收起",
+  "filterPanel": {
+    "title": "筛选消息",
+    "activeTitle": "筛选消息（已启用）",
+    "scope": "消息范围",
+    "views": "资料视图",
+    "collapseInternalChatter": "折叠 Agent 内部协作",
+    "clearSenders": "清除",
+    "resetAll": "恢复全部消息",
+    "removeCondition": "移除筛选：{{label}}"
   },
   "tasksPanel": {
     "title": "活跃任务",

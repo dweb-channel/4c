@@ -33,6 +33,7 @@ import {
   LayoutGrid,
   LayoutPanelLeft,
   Link2,
+  ListFilter,
   LockKeyhole,
   Mail,
   Maximize2,
@@ -146,6 +147,7 @@ export const MoreHorizontalIcon = createIcon(Ellipsis, 1.5, "more-horizontal");
 export const MenuIcon = createIcon(Menu, 1.5, "menu");
 export const CloseIcon = createIcon(X, 1.5, "close");
 export const SearchIcon = createIcon(Search, 1.5, "search");
+export const FilterIcon = createIcon(ListFilter, 1.5, "sliders-horizontal");
 export const SplitViewIcon = createIcon(LayoutPanelLeft, 1.5, "layout");
 export const WindowViewIcon = createIcon(AppWindow, 1.5, "app-windows");
 export const ExpandIcon = createIcon(Maximize2, 1.5, "maximize");

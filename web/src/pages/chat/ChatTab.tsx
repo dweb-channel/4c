@@ -1,6 +1,7 @@
 // ChatTab is the main chat page component.
 // Refactored to use useChatTab hook for business logic, reducing prop drilling.
 
+import { createPortal } from "react-dom";
 import { FolderWaitingNotice } from "../../features/sharedGroups/FolderWaitingNotice";
 import {
   lazy,
@@ -45,6 +46,7 @@ import { ChatMembers } from "./ChatMembers";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerFailedSends } from "./ComposerFailedSends";
 import { ActiveFilterBanner } from "./ActiveFilterBanner";
+import { ChatFilterPopover } from "./ChatFilterPopover";
 import { ChatAttachmentList } from "./ChatAttachmentList";
 import { forgetAttachmentListReturns } from "../../hooks/chat/useAttachmentMessages";
 import { TaskViewBanner } from "../../features/taskView/TaskViewBanner";
@@ -226,6 +228,7 @@ export interface ChatTabProps {
   runtimeActors: Actor[];
   renderRuntimeActor: RuntimeActorRenderer;
   workControlsHost?: HTMLElement | null;
+  chatFilterControlsHost?: HTMLElement | null;
   sidePanelControlsHost?: HTMLElement | null;
 
   // Recipient actors for cross-group messaging
@@ -278,6 +281,7 @@ export function ChatTab({
   runtimeActors,
   renderRuntimeActor,
   workControlsHost = null,
+  chatFilterControlsHost = null,
   sidePanelControlsHost = null,
   recipientActors,
   recipientActorsBusy,
@@ -1313,6 +1317,37 @@ export function ChatTab({
     setChatFilter("all");
     if (chatSenderFilter.length > 0) setChatSenderFilter([]);
   }, [chatSenderFilter.length, setChatFilter, setChatSenderFilter]);
+  const removeActiveSenderFilter = useCallback(
+    (senderId: string) => {
+      setChatSenderFilter(chatSenderFilter.filter((id) => id !== senderId));
+    },
+    [chatSenderFilter, setChatSenderFilter],
+  );
+  const currentSharedGroup = useGroupStore((state) =>
+    state.groupDoc?.group_id === selectedGroupId ? state.groupDoc.shared_group : undefined,
+  );
+  const showChatFilterControl =
+    Boolean(selectedGroupId) &&
+    !readOnly &&
+    displayedView === "messages" &&
+    !peekWindow &&
+    !chatWindowProps;
+  const chatFilterPopoverProps = showChatFilterControl
+    ? {
+        filter: chatFilter,
+        senders: chatSenderFilter,
+        actors,
+        sharedGroup: currentSharedGroup,
+        isDark,
+        pinned: pinnedTabOffered ? { count: pinnedCount } : null,
+        attachmentsOffered: !readOnly,
+        collapseInternalChatter,
+        onToggleCollapseInternalChatter: toggleCollapseInternalChatter,
+        onFilterChange: setChatFilter,
+        onSendersChange: setChatSenderFilter,
+        onClearAll: clearActiveChatFilters,
+      }
+    : null;
   const showSetupNotice =
     !readOnly &&
     (!sharedChat || needsNativeResume) &&
@@ -1668,6 +1703,12 @@ export function ChatTab({
                   sidePanelControls={
                     !selectedGroupId ? undefined : !isSmallScreen ? (
                       <>
+                        {chatFilterPopoverProps ? (
+                          <ChatFilterPopover
+                            {...chatFilterPopoverProps}
+                            className="@min-[760px]/group-header:hidden"
+                          />
+                        ) : null}
                         <ResourcePanelTrigger
                           ref={resourcePanelTriggerRef}
                           groupId={selectedGroupId}
@@ -1701,6 +1742,13 @@ export function ChatTab({
                       // are listed in the menu instead. Below 440 px, when the header carries the
                       // realtime voice key, the Presentation key moves there too.
                       <>
+                        {chatFilterPopoverProps ? (
+                          <ChatFilterPopover
+                            {...chatFilterPopoverProps}
+                            mobile
+                            className="@min-[760px]/group-header:hidden"
+                          />
+                        ) : null}
                         <PresentationTrigger
                           mobile
                           className={voiceHeaderKey ? "max-[440px]:hidden" : undefined}
@@ -1714,19 +1762,18 @@ export function ChatTab({
                     ) : undefined
                   }
                 >
+                  {chatFilterControlsHost && chatFilterPopoverProps
+                    ? createPortal(
+                        <ChatFilterPopover {...chatFilterPopoverProps} />,
+                        chatFilterControlsHost,
+                      )
+                    : null}
                   {showSearch ? (
                     <Suspense fallback={null}>
                       <MessageSearch
                         groupId={selectedGroupId}
                         actors={actors}
                         groupLabelById={messageGroupLabelById}
-                        onOpenPinned={pinnedTabOffered ? () => setChatFilter("pinned") : undefined}
-                        pinnedCount={pinnedCount}
-                        onOpenAttachments={
-                          !readOnly ? () => setChatFilter("attachments") : undefined
-                        }
-                        collapseInternalChatter={collapseInternalChatter}
-                        onToggleCollapseInternalChatter={toggleCollapseInternalChatter}
                         // The body already pads the safe area, so only the header height is cleared.
                         top={overlayMobileChrome ? MOBILE_APP_HEADER_HEIGHT_PX : 0}
                         barInFlow={!showMessageFilters}
@@ -1811,8 +1858,11 @@ export function ChatTab({
                               filter={chatFilter}
                               senders={chatSenderFilter}
                               actors={actors}
+                              sharedGroup={currentSharedGroup}
                               pinnedCount={pinnedCount}
                               onClear={clearActiveChatFilters}
+                              onClearFilter={() => setChatFilter("all")}
+                              onRemoveSender={removeActiveSenderFilter}
                             />
                           ) : null}
                         </div>

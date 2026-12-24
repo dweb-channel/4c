@@ -167,7 +167,8 @@ export function MessageRows({
             >
               <InternalChatterCollapsedRow
                 group={message._chatterGroup}
-                displayNameMap={displayNameMap}
+                displayNameMap={sharedNames?.names ?? displayNameMap}
+                taskById={taskById}
                 onExpand={onExpandChatterGroup}
               />
             </div>

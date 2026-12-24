@@ -33,11 +33,24 @@ export function MessageRoutingMetadata({
 }) {
   const { t } = useTranslation("chat");
   const recipients = toLabel.trim();
+  const normalizeRecipientSet = (raw: string) =>
+    raw
+      .split(/[,、]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .sort()
+      .join("\u0000");
+  // 跨群发出行已在「发送至 群名 · 收件人」里列出目标收件人，若本地收件人完全一致则不再重复显示「→ 收件人」。
+  const hideRedundantRecipients =
+    hasDestination &&
+    recipients.length > 0 &&
+    dstTo.length > 0 &&
+    normalizeRecipientSet(recipients) === normalizeRecipientSet(dstTo.join(","));
   const routeClass =
     "inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-xs text-[var(--color-text-secondary)]";
   return (
     <>
-      {recipients && (
+      {recipients && !hideRedundantRecipients && (
         <span
           className="min-w-0 max-w-[28ch] truncate text-[var(--color-text-tertiary)]"
           data-message-recipient-label
@@ -60,7 +73,8 @@ export function MessageRoutingMetadata({
       )}
       {hasSource && isRemoteSource && sourceLabel && (
         <span className={routeClass} title={sourceTitle}>
-          {t("relayedFrom", { label: sourceLabel })}
+          <span aria-hidden="true">↙</span>
+          <span className="truncate">{t("relayedFrom", { label: sourceLabel })}</span>
         </span>
       )}
       {hasSource && !isRemoteSource && (

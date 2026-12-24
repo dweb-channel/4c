@@ -1370,9 +1370,23 @@
   },
   "internalChatter": {
     "collapsed": "{{participants}} · {{count}} internal updates",
+    "collapsedCrossGroup": "{{participants}} · {{count}} cross-group updates",
+    "collapsedSharedGroup": "{{participants}} · {{count}} group updates",
     "collapse": "Collapse {{count}} internal updates",
     "modeFolded": "Internal chatter folded",
     "modeAll": "Fold internal chatter"
+  },
+  "crossGroupExpand": "Show full message",
+  "crossGroupCollapse": "Show less",
+  "filterPanel": {
+    "title": "Filter messages",
+    "activeTitle": "Filter messages (active)",
+    "scope": "Scope",
+    "views": "Views",
+    "collapseInternalChatter": "Fold internal agent chatter",
+    "clearSenders": "Clear",
+    "resetAll": "Show all messages",
+    "removeCondition": "Remove filter: {{label}}"
   },
   "tasksPanel": {
     "title": "Active tasks",

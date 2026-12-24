@@ -24,6 +24,7 @@ import { getTaskMessageRefs, getTaskRefStateKey, type TaskRefStateKey } from "..
 import { isInboundCopy } from "../utils/inboundCopy";
 import { extractMessageTaskCandidateIds, type MessageTaskToken } from "../utils/mentionHighlight";
 import { getGroupTaskIndexEntry, useGroupTaskCandidateKey } from "../hooks/chat/useGroupTaskIndex";
+import { isInternalAgentChatter } from "../hooks/chat/chatInternalChatter";
 import { isRedundantWecomImagePlaceholder } from "../utils/messageAttachments";
 import { getMessageInsight } from "../utils/messagePerspective";
 import { getDelegationDisplayText, isDelegationSourceOutbound } from "./messageBubbleDelegation";
@@ -797,6 +798,31 @@ export const MessageBubble = memo(
       : isUserMessage
         ? t("senderUser")
         : senderDisplayName;
+    const isCrossGroupMessage = hasDestination || hasSource || isRemoteSource;
+    const isSharedSidebandMessage = Boolean(msgData?.sg) && isInternalAgentChatter(ev);
+    const isLongSubduedBody = useMemo(() => {
+      if (
+        (!isCrossGroupMessage && !isSharedSidebandMessage) ||
+        isUserMessage ||
+        isStreaming ||
+        isHighlighted
+      ) {
+        return false;
+      }
+      const trimmed = bubbleBodyText.trim();
+      const combined = insight ? `${trimmed}\n${insight}` : trimmed;
+      if (!combined) return false;
+      if (combined.length >= 420) return true;
+      return combined.split(/\r?\n/).length >= 8;
+    }, [
+      bubbleBodyText,
+      insight,
+      isCrossGroupMessage,
+      isHighlighted,
+      isSharedSidebandMessage,
+      isStreaming,
+      isUserMessage,
+    ]);
     const bubbleContent = (
       <>
         <MessageBubbleBody
@@ -823,6 +849,7 @@ export const MessageBubble = memo(
           taskRefs={taskRefs}
           taskById={taskById}
           foreignCopy={inboundCopy}
+          collapseLongBody={isLongSubduedBody}
           insight={insight}
           blobAttachments={blobAttachments}
           blobGroupId={blobGroupId}
@@ -898,6 +925,8 @@ export const MessageBubble = memo(
         )}
         data-lcd-row
         data-lcd-user={fromReader || undefined}
+        data-lcd-cross-group={isCrossGroupMessage ? "true" : undefined}
+        data-lcd-sideband={isSharedSidebandMessage ? "true" : undefined}
         data-lcd-continued={collapseHeader || undefined}
         data-lcd-same-sender={sameSender || undefined}
         data-lcd-show-in-chat={showInConversation ? true : undefined}
