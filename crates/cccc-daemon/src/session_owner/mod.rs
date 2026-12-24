@@ -30,6 +30,8 @@ mod group_terminals;
 mod installer;
 #[cfg(unix)]
 mod mcp;
+#[cfg(all(test, unix, debug_assertions))]
+mod orphan_watcher_tests;
 #[cfg(unix)]
 mod preservation;
 #[cfg(unix)]
@@ -359,8 +361,68 @@ fn run_test_child_impl(launcher: Option<std::sync::Arc<dyn browser::BrowserLaunc
         .enable_all()
         .build()
         .expect("owner test executor")
-        .block_on(run_owner(home, &owner, launcher))
+        .block_on(async move {
+            #[cfg(unix)]
+            let watcher = spawn_test_orphan_watcher(home.clone(), owner.clone());
+            let result = run_owner(home, &owner, launcher).await;
+            #[cfg(unix)]
+            watcher.abort();
+            result
+        })
         .expect("owner child");
+}
+
+/// Test-harness-only guard (compiled out of release builds and never reached by
+/// CLI `run`/`run_with_browser_launcher`): once this owner's `owner.lock` is
+/// unlinked because the owning test dropped its temporary home (or panicked),
+/// send SIGTERM to self so `transport::run` executes `StopAll` and retires.
+#[cfg(all(unix, debug_assertions))]
+fn spawn_test_orphan_watcher(
+    home: cccc_core::HomeLayout,
+    owner: String,
+) -> tokio::task::JoinHandle<()> {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
+
+    tokio::spawn(async move {
+        let Ok(id) = uuid::Uuid::parse_str(&owner) else {
+            return;
+        };
+        let lock_path = home
+            .daemon_dir()
+            .join("session-owners")
+            .join(id.simple().to_string())
+            .join("owner.lock");
+
+        // Wait until `transport::run` creates `owner.lock` so we capture its
+        // exact `(dev, ino)` before watching for test home removal.
+        let startup_deadline = Instant::now() + Duration::from_secs(10);
+        let initial_id = loop {
+            if let Ok(meta) = std::fs::metadata(&lock_path) {
+                break (meta.dev(), meta.ino());
+            }
+            if Instant::now() >= startup_deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let still_present = std::fs::metadata(&lock_path)
+                .is_ok_and(|meta| (meta.dev(), meta.ino()) == initial_id);
+            if !still_present {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::this(),
+                    nix::sys::signal::Signal::SIGTERM,
+                );
+                // Fallback if an uncooperative managed child blocks graceful StopAll:
+                // exiting closes the watchdog pipe so the watchdog reaps owned groups.
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                std::process::exit(1);
+            }
+        }
+    })
 }
 
 /// Declare the internal executable entry in a Rust integration-test harness.

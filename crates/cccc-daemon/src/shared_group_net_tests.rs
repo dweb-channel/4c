@@ -688,10 +688,22 @@ async fn shared_new_user_sends_target_only_the_first_local_agent() {
     use cccc_core::{actors, blobs};
     use serde_json::{Value, json};
 
+    struct SessionOwnerGuard<'a>(&'a HomeLayout);
+    impl Drop for SessionOwnerGuard<'_> {
+        fn drop(&mut self) {
+            let _ = crate::session_owner::finish(
+                self.0,
+                crate::session_owner::ShutdownMode::Stop,
+                uuid::Uuid::new_v4().to_string(),
+            );
+        }
+    }
+
     let temp = tempfile::tempdir().unwrap();
     let (alice, bob, id) = alice_and_bob(&temp, "local-default").await;
     for (home, first, role) in [(&alice, "lead", "foreman"), (&bob, "bob-lead", "peer")] {
         crate::session_owner::initialize(home).unwrap();
+        let _owner_guard = SessionOwnerGuard(home);
         let store = GroupStore::new(home.clone()).unwrap();
         let call = |op: &str, mut args: Value| {
             args["group_id"] = json!(id);
