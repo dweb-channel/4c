@@ -1112,3 +1112,159 @@ fn omitted_start_preserves_stopped_and_enabled_states() {
     assert_eq!(enabled_switch.result["start"], json!("error"));
     assert!(fixture.actor().enabled);
 }
+
+#[test]
+fn fallback_switch_keeps_usage_limits_tied_to_active_runtime_and_restores_primary_account_usage() {
+    use cccc_core::usage_limits;
+
+    let fixture = Fixture::new();
+    let claude_dir = fixture.workspace.join("claude-account");
+    let codex_dir = fixture.workspace.join("codex-account");
+    std::fs::create_dir_all(&claude_dir).expect("claude dir");
+    std::fs::create_dir_all(&codex_dir).expect("codex dir");
+
+    upsert_profile(
+        &fixture.home,
+        "fb-codex",
+        "codex",
+        &["codex"],
+        "global",
+        "",
+        BTreeMap::from([(
+            "CODEX_HOME".into(),
+            codex_dir.to_string_lossy().into_owned(),
+        )]),
+    );
+    let setup = fixture.request(
+        "actor_update",
+        json!({
+            "actor_id": "x",
+            "patch": {
+                "runtime": "claude",
+                "command": ["claude"],
+                "env": {
+                    "CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy(),
+                },
+                "fallback_profile_id": "fb-codex",
+            }
+        }),
+    );
+    assert!(setup.ok, "{:?}", setup.error);
+
+    let list_usage = || {
+        let listed = fixture.request("actor_list", json!({}));
+        assert!(listed.ok, "{:?}", listed.error);
+        listed.result["actors"][0]["usage_limits"].clone()
+    };
+
+    // Stage 1 (primary Claude): reports Claude account usage at 100%.
+    let primary_actor = fixture.actor();
+    let claude_scope = crate::ops::usage_limits::actor_account_scope(
+        &fixture.home,
+        &fixture.group_id,
+        &primary_actor,
+        ActorRuntime::Claude,
+    )
+    .expect("claude account scope");
+    let claude_exhausted = usage_limits::claude_statusline::parse(&json!({
+        "rate_limits": {
+            "five_hour": {"used_percentage": 100, "resets_at": 4_102_444_800_i64}
+        }
+    }))
+    .expect("claude report");
+    usage_limits::record_now_for_scope(
+        &fixture.home,
+        &fixture.group_id,
+        "x",
+        Some(&claude_scope),
+        claude_exhausted,
+    )
+    .expect("record claude usage");
+    let primary_usage = list_usage();
+    assert_eq!(primary_usage["source"], json!("claude_statusline"));
+    assert_eq!(primary_usage["windows"][0]["used_percent"], json!(100.0));
+    assert_eq!(primary_usage["windows"][0]["reached"], json!(true));
+
+    // Stage 2 (switched to Codex fallback): stale Claude member record is removed
+    // and never leaks under Codex; subsequent Codex reports show only Codex usage.
+    assert!(
+        fixture
+            .request(
+                "actor_fallback_switch",
+                json!({"actor_id": "x", "active": true, "start": false}),
+            )
+            .ok
+    );
+    assert!(
+        usage_limits::read(&fixture.home, &fixture.group_id, "x").is_none(),
+        "switching to fallback must clear the member's previous runtime usage file"
+    );
+    assert_eq!(list_usage(), Value::Null);
+
+    let fallback_actor = fixture.actor();
+    let codex_scope = crate::ops::usage_limits::actor_account_scope(
+        &fixture.home,
+        &fixture.group_id,
+        &fallback_actor,
+        ActorRuntime::Codex,
+    )
+    .expect("codex account scope");
+    let codex_report = usage_limits::codex_app_server::merge(
+        None,
+        &json!({
+            "limitId": "codex",
+            "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 4_102_444_800_i64},
+            "secondary": null,
+            "planType": "pro"
+        }),
+    )
+    .expect("codex report");
+    usage_limits::record_now_for_scope(
+        &fixture.home,
+        &fixture.group_id,
+        "x",
+        Some(&codex_scope),
+        codex_report,
+    )
+    .expect("record codex usage");
+    let fallback_usage = list_usage();
+    assert_eq!(fallback_usage["source"], json!("codex_app_server"));
+    assert_eq!(fallback_usage["windows"][0]["used_percent"], json!(25.0));
+
+    // Meanwhile, the shared Claude account refreshes on another member.
+    let claude_refreshed = usage_limits::claude_statusline::parse(&json!({
+        "rate_limits": {
+            "five_hour": {"used_percentage": 12, "resets_at": 4_102_448_400_i64}
+        }
+    }))
+    .expect("refreshed claude report");
+    usage_limits::record_now_for_scope(
+        &fixture.home,
+        &fixture.group_id,
+        "peer-on-same-claude",
+        Some(&claude_scope),
+        claude_refreshed,
+    )
+    .expect("record shared claude refresh");
+    // While still on fallback, the member keeps showing Codex usage, not Claude's.
+    assert_eq!(list_usage()["source"], json!("codex_app_server"));
+
+    // Stage 3 (restored to primary Claude): Codex member record is cleared and
+    // the member immediately sees the primary Claude account's shared usage.
+    assert!(
+        fixture
+            .request(
+                "actor_fallback_switch",
+                json!({"actor_id": "x", "active": false, "start": false}),
+            )
+            .ok
+    );
+    assert!(
+        usage_limits::read(&fixture.home, &fixture.group_id, "x").is_none(),
+        "restoring primary must clear the member's fallback runtime usage file"
+    );
+    let restored_usage = list_usage();
+    assert_eq!(restored_usage["source"], json!("claude_statusline"));
+    assert_eq!(restored_usage["windows"][0]["used_percent"], json!(12.0));
+    assert_eq!(restored_usage["windows"][0]["reached"], json!(false));
+}

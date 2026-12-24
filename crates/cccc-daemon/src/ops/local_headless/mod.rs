@@ -299,6 +299,7 @@ struct Session {
     home: HomeLayout,
     group_id: String,
     actor_id: String,
+    usage_scope_key: Option<String>,
     // Pure headless sessions may never have a viewer. The provider's launch
     // workspace belongs to this owner, independently of terminal attachment.
     workspace: super::actor_runtime::LaunchWorkspace,

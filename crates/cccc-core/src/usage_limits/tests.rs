@@ -90,6 +90,7 @@ fn codex_rate_limit_notification_is_normalized_and_merged() {
         v: 1,
         group_id: "g_test".into(),
         actor_id: "peer".into(),
+        scope_key: None,
         source: report.source.into(),
         windows: report.windows,
         plan: report.plan,
@@ -146,6 +147,7 @@ fn projection_marks_windows_whose_period_ended_as_stale_not_reached() {
         v: 1,
         group_id: "g_test".into(),
         actor_id: "peer".into(),
+        scope_key: None,
         source: "claude_statusline".into(),
         windows: vec![
             UsageWindow {
@@ -285,4 +287,175 @@ fn an_older_report_never_replaces_a_newer_window() {
     )
     .expect("next");
     assert_eq!(five_hour(&home).0, 2.0);
+}
+
+#[test]
+fn runtime_source_matching_rejects_mismatched_records_and_remove_clears_file() {
+    let (_temp, home, group_id) = group_home();
+    let start = at(1_800_000_000);
+    let report = codex_app_server::merge(
+        None,
+        &json!({
+            "limitId": "codex",
+            "primary": {"usedPercent": 94, "windowDurationMins": 10080, "resetsAt": 1_800_500_000},
+            "planType": "pro"
+        }),
+    )
+    .expect("codex report");
+    record(&home, &group_id, "testagy", report, start).expect("record");
+
+    assert!(
+        read_effective(
+            &home,
+            &group_id,
+            "testagy",
+            ActorRuntime::Codex,
+            None,
+            start
+        )
+        .is_some()
+    );
+    assert_eq!(
+        read_effective(
+            &home,
+            &group_id,
+            "testagy",
+            ActorRuntime::Antigravity,
+            None,
+            start
+        ),
+        None,
+        "切换到 Antigravity 后不得继续展示旧 Codex 额度"
+    );
+    assert_eq!(
+        read_effective(
+            &home,
+            &group_id,
+            "testagy",
+            ActorRuntime::Claude,
+            None,
+            start
+        ),
+        None
+    );
+
+    remove(&home, &group_id, "testagy").expect("remove");
+    assert_eq!(read(&home, &group_id, "testagy"), None);
+    // 重复删除不存在的文件应幂等成功。
+    remove(&home, &group_id, "testagy").expect("idempotent remove");
+}
+
+#[test]
+fn shared_account_scope_syncs_across_actors_and_preserves_unexpired_windows() {
+    let (_temp, home, group_id) = group_home();
+    let other_group = GroupStore::new(home.clone())
+        .expect("store")
+        .create("other", "")
+        .expect("other group");
+    let scope = "claude:/fixture/account-a";
+    let t0 = at(1_800_000_000);
+    let full = claude_statusline::parse(&json!({"rate_limits":{
+        "five_hour":{"used_percentage":10,"resets_at":1_800_010_000},
+        "seven_day":{"used_percentage":48,"resets_at":1_800_500_000}
+    }}))
+    .expect("full");
+    record_for_scope(&home, &group_id, "claude-1", Some(scope), full, t0).expect("write a");
+
+    // 另一成员仅上报 seven_day，不应抹掉未过期的 five_hour。
+    let partial = claude_statusline::parse(&json!({"rate_limits":{
+        "seven_day":{"used_percentage":52,"resets_at":1_800_500_000}
+    }}))
+    .expect("partial");
+    record_for_scope(
+        &home,
+        &other_group.group_id,
+        "helpers",
+        Some(scope),
+        partial,
+        t0 + Duration::seconds(30),
+    )
+    .expect("write b");
+
+    let effective = read_effective(
+        &home,
+        &group_id,
+        "claude-1",
+        ActorRuntime::Claude,
+        Some(scope),
+        t0 + Duration::seconds(40),
+    )
+    .expect("effective");
+    let windows = effective
+        .windows
+        .iter()
+        .map(|w| (w.id.as_str(), w.used_percent))
+        .collect::<Vec<_>>();
+    assert_eq!(windows, [("five_hour", 10.0), ("seven_day", 52.0)]);
+
+    // 超过 five_hour 重置时间后，再收到仅含 seven_day 的上报时，已过期的 five_hour 不再被保留。
+    let after_expiry = at(1_800_020_000);
+    let partial_later = claude_statusline::parse(&json!({"rate_limits":{
+        "seven_day":{"used_percentage":55,"resets_at":1_800_500_000}
+    }}))
+    .expect("partial later");
+    record_for_scope(
+        &home,
+        &other_group.group_id,
+        "helpers",
+        Some(scope),
+        partial_later,
+        after_expiry,
+    )
+    .expect("write c");
+    let stored_account = read_account(&home, scope).expect("account");
+    assert_eq!(stored_account.windows.len(), 1);
+    assert_eq!(stored_account.windows[0].id, "seven_day");
+    assert_eq!(stored_account.windows[0].used_percent, 55.0);
+}
+
+#[test]
+fn account_scope_key_distinguishes_config_dir_and_base_url() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir_a = temp.path().join("claude-a");
+    let dir_b = temp.path().join("claude-b");
+    std::fs::create_dir_all(&dir_a).expect("dir a");
+    std::fs::create_dir_all(&dir_b).expect("dir b");
+
+    let env_a = BTreeMap::from([(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        dir_a.to_string_lossy().into_owned(),
+    )]);
+    let env_a_slash = BTreeMap::from([(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        format!("{}/", dir_a.to_string_lossy()),
+    )]);
+    let env_b = BTreeMap::from([(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        dir_b.to_string_lossy().into_owned(),
+    )]);
+    let env_a_proxy = BTreeMap::from([
+        (
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            dir_a.to_string_lossy().into_owned(),
+        ),
+        (
+            "ANTHROPIC_BASE_URL".to_owned(),
+            "https://proxy.example.com/".to_owned(),
+        ),
+    ]);
+
+    let key_a = account_scope_key(ActorRuntime::Claude, &env_a).expect("key a");
+    let key_a_slash = account_scope_key(ActorRuntime::Claude, &env_a_slash).expect("key a slash");
+    let key_b = account_scope_key(ActorRuntime::Claude, &env_b).expect("key b");
+    let key_a_proxy = account_scope_key(ActorRuntime::Claude, &env_a_proxy).expect("key a proxy");
+
+    assert_eq!(key_a, key_a_slash);
+    assert_ne!(key_a, key_b);
+    assert_ne!(key_a, key_a_proxy);
+    assert_eq!(account_scope_key(ActorRuntime::Antigravity, &env_a), None);
+
+    // A token in the environment is an account of its own in the same directory.
+    let mut env_a_token = env_a;
+    env_a_token.insert("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), "fixture".to_owned());
+    assert_eq!(account_scope_key(ActorRuntime::Claude, &env_a_token), None);
 }

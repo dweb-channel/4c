@@ -670,6 +670,12 @@ fn execute_plan(
             }
         },
     }
+    if current.runtime != plan.actor.runtime
+        || current.profile_id != plan.actor.profile_id
+        || current.external_session_id != plan.actor.external_session_id
+    {
+        let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
+    }
     let completed = completion::complete_pending(home, &group_id, &actor_id);
     drop(hold);
     match completed {

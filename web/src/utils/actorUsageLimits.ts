@@ -20,12 +20,33 @@ export function readActorUsageLimits(value: unknown): ActorUsageLimits | null {
   };
 }
 
-/** Two reports are the same when the runtime reported them at the same time. */
+/** 比较两份额度快照是否完全等价（不仅比时间，也比来源、套餐与各窗口状态）。 */
 export function sameActorUsageLimits(
   a: ActorUsageLimits | null | undefined,
   b: ActorUsageLimits | null | undefined,
 ): boolean {
-  return (a?.updated_at ?? null) === (b?.updated_at ?? null);
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  if (
+    a.updated_at !== b.updated_at ||
+    a.source !== b.source ||
+    (a.plan ?? null) !== (b.plan ?? null) ||
+    a.windows.length !== b.windows.length
+  ) {
+    return false;
+  }
+  return a.windows.every((left, index) => {
+    const right = b.windows[index];
+    return (
+      left.id === right.id &&
+      left.label_key === right.label_key &&
+      (left.window_minutes ?? null) === (right.window_minutes ?? null) &&
+      left.used_percent === right.used_percent &&
+      (left.resets_at ?? null) === (right.resets_at ?? null) &&
+      left.reached === right.reached &&
+      left.stale === right.stale
+    );
+  });
 }
 
 /** Bar width: the used share, kept within the bar even past the limit. */
