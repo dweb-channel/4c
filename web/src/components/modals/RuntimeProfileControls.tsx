@@ -57,15 +57,58 @@ export function RuntimeConfigurationModePicker({
   disabled,
   onChange,
   hideLabel = false,
+  variant = "segmented",
   className,
 }: {
   value: RuntimeConfigurationMode;
   disabled?: boolean;
   onChange: (value: RuntimeConfigurationMode) => void;
   hideLabel?: boolean;
+  /** Inline renders a compact switch suitable for sitting beside a section label. */
+  variant?: "segmented" | "inline";
   className?: string;
 }) {
   const { t } = useTranslation("actors");
+  const items = [
+    { id: "custom" as const, label: t("customAgent") },
+    { id: "profile" as const, label: t("fromActorProfile") },
+  ];
+
+  if (variant === "inline") {
+    return (
+      <div
+        role="group"
+        aria-label={t("creationMode")}
+        className={classNames(
+          "inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--glass-tab-bg)] p-0.5",
+          className,
+        )}
+      >
+        {items.map((item) => {
+          const selected = value === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={selected}
+              data-mode-choice=""
+              disabled={disabled}
+              onClick={() => onChange(item.id)}
+              className={classNames(
+                "rounded-[6px] border border-transparent px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]/45 disabled:cursor-not-allowed disabled:opacity-50",
+                selected
+                  ? "bg-[var(--color-bg-primary)] font-semibold text-[var(--color-text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-white/12 dark:text-white dark:shadow-none"
+                  : "bg-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]",
+              )}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className={className}>
       {!hideLabel && (
@@ -80,21 +123,15 @@ export function RuntimeConfigurationModePicker({
         onValueChange={(next) => {
           if (next === "custom" || next === "profile") onChange(next);
         }}
-        className="relative isolate grid w-full grid-cols-2 gap-0.5 rounded-xl bg-[var(--glass-tab-bg)] p-[3px]"
+        className="relative isolate grid w-full grid-cols-2 gap-0.5 rounded-lg bg-[var(--glass-tab-bg)] p-[3px]"
       >
-        <SegmentedControlIndicator className="pointer-events-none rounded-[9px] bg-[var(--color-bg-primary)] shadow-[0_1px_2px_rgba(24,24,27,0.08),0_0_0_1px_rgba(24,24,27,0.04)] dark:bg-white/14" />
-        {(
-          [
-            { id: "custom", label: t("customAgent") },
-            { id: "profile", label: t("fromActorProfile") },
-          ] as const
-        ).map((item) => (
+        <SegmentedControlIndicator className="pointer-events-none rounded-[6px] bg-[var(--color-bg-primary)] shadow-[0_1px_2px_rgba(24,24,27,0.08)] dark:bg-white/12 dark:shadow-none" />
+        {items.map((item) => (
           <SegmentedControlItem
             key={item.id}
             value={item.id}
-            data-mode-choice=""
             className={classNames(
-              "relative z-10 min-h-9 min-w-0 whitespace-normal rounded-[9px] border-0 bg-transparent px-3 py-1.5 text-center text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] data-[checked]:font-semibold data-[checked]:text-[var(--color-text-primary)] dark:data-[checked]:text-white pointer-coarse:min-h-11",
+              "relative z-10 min-h-9 min-w-0 whitespace-normal rounded-[6px] border-0 bg-transparent px-3 py-1.5 text-center text-[13px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] data-[checked]:font-semibold data-[checked]:text-[var(--color-text-primary)] dark:data-[checked]:text-white pointer-coarse:min-h-11",
             )}
           >
             {item.label}
@@ -114,6 +151,7 @@ export function RuntimeProfilePicker({
   hostNote,
   detailsLabel,
   structuredRole,
+  hideLabel = false,
   onChange,
 }: {
   value: string;
@@ -125,6 +163,7 @@ export function RuntimeProfilePicker({
   detailsLabel?: string;
   /** Chet or the Voice Secretary: label each Profile with the mode the role runs it in. */
   structuredRole?: StructuredVoiceRole;
+  hideLabel?: boolean;
   onChange: (value: string) => void;
 }) {
   const { t } = useTranslation("actors");
@@ -134,11 +173,13 @@ export function RuntimeProfilePicker({
   return (
     <div className="space-y-3">
       <div>
-        <label className="mb-2 block text-xs font-medium text-[var(--color-text-muted)]">
-          {t("actorProfile")}
-        </label>
+        {!hideLabel ? (
+          <label className="mb-1.5 block text-xs font-medium text-[var(--color-text-muted)]">
+            {t("actorProfile")}
+          </label>
+        ) : null}
         <SelectCombobox
-          className="w-full min-h-[40px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-xl border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
+          className="w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-lg border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
           value={value}
           onChange={onChange}
           disabled={busy || disabled}

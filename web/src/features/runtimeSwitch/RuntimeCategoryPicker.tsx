@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { MODE_CHOICE_GROUP_CLASS, modeChoiceProps } from "../../components/modals/modeChoice";
+import { classNames } from "../../utils/classNames";
 import type { RuntimeCategory } from "./runtimeCategory";
 
 export function RuntimeCategoryPicker({
@@ -24,26 +24,30 @@ export function RuntimeCategoryPicker({
     !canSwitch && choice !== current && (choice === "native" || current === "native");
   return (
     <div data-actor-choice-panel>
-      <div className="mb-2 text-xs font-medium text-[var(--color-text-muted)]">
-        {t("runtimeSwitch.category")}
-      </div>
       <div
-        className={`${MODE_CHOICE_GROUP_CLASS} ${choices.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}
+        className="flex items-center gap-5 border-b border-[var(--glass-border-subtle)]"
         data-actor-choice-row
         role="group"
         aria-label={t("runtimeSwitch.category")}
       >
         {choices.map((choice) => {
           const reason = disabledReasons?.[choice];
+          const selected = value === choice;
           return (
             <button
               key={choice}
               type="button"
-              {...modeChoiceProps(value === choice)}
+              aria-pressed={selected}
               data-runtime-category={choice}
               disabled={disabled || unavailable(choice) || Boolean(reason)}
               title={reason || (unavailable(choice) ? t("runtimeSwitch.notAdmin") : undefined)}
               onClick={() => onChange(choice)}
+              className={classNames(
+                "relative -mb-px min-h-[40px] sm:min-h-[36px] shrink-0 whitespace-nowrap border-b-2 px-0.5 py-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]/45 disabled:cursor-not-allowed disabled:opacity-45",
+                selected
+                  ? "border-[var(--color-text-primary)] font-semibold text-[var(--color-text-primary)]"
+                  : "border-transparent font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
+              )}
             >
               <span>{t(`runtimeSwitch.${choice}`)}</span>
             </button>

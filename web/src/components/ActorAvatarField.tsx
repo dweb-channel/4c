@@ -382,7 +382,9 @@ export function ActorAvatarField({
         </label>
       ) : null}
 
-      <div className={`flex flex-wrap items-start gap-4 ${collapsible ? "" : "sm:flex-nowrap"}`}>
+      <div
+        className={`flex ${collapsible ? "items-center sm:items-end gap-3" : "flex-wrap items-start gap-4 sm:flex-nowrap"}`}
+      >
         <div className="flex flex-col items-center shrink-0">
           <button
             type="button"
@@ -404,7 +406,7 @@ export function ActorAvatarField({
               title={title}
               isDark={isDark}
               sizeClassName={sizeClassName}
-              textClassName="text-base"
+              textClassName={collapsible ? "text-sm" : "text-base"}
               className="lcd-tile"
             />
             <span
@@ -413,7 +415,11 @@ export function ActorAvatarField({
             >
               <CameraIcon
                 aria-hidden="true"
-                className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                className={
+                  collapsible
+                    ? "h-4 w-4 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                    : "h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                }
                 strokeWidth={1.9}
               />
             </span>

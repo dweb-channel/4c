@@ -83,7 +83,8 @@ it("lists Codex models only when a menu opens, then names the defaults", async (
   const text = host.textContent || "";
   expect(text).toContain("runtimeModelDefaultNamed:GPT-6.3-Astra");
   expect(text).toContain("runtimeEffortDefaultNamed:medium");
-  expect(text).toContain("runtimeModelsHint");
+  expect(text).toContain("runtimeModelsRefresh");
+  expect(text).not.toContain("runtimeModelsHint");
 });
 
 it("shows the model already in the command, even one the CLI does not list", async () => {
@@ -107,12 +108,12 @@ it("refreshes past the cache and explains a missing CLI", async () => {
   );
   await act(async () => refresh!.click());
   expect(fetchRuntimeModels).toHaveBeenLastCalledWith("codex", { refresh: true });
-  expect(host.textContent).toContain("runtimeModelsHint");
+  expect(host.querySelector('[role="status"]')).toBeNull();
 });
 
 it("offers Claude's aliases and efforts without starting a CLI", async () => {
   const onChange = await render("claude", "");
-  expect(host.textContent).toContain("runtimeModelsAliasHint");
+  expect(host.querySelector('[role="status"]')).toBeNull();
   expect(host.querySelector('[aria-label="runtimeEffort"]')).not.toBeNull();
   await openModels();
   expect(fetchRuntimeModels).not.toHaveBeenCalled();

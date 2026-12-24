@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import { defaultFilter } from "cmdk";
-import { CheckIcon, ComboboxCaretIcon } from "@/components/Icons";
+import { CheckIcon, ChevronDownIcon } from "@/components/Icons";
 
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -136,7 +136,11 @@ export function GroupCombobox({
             )}
           >
             <span className="min-w-0 truncate text-left">{triggerLabel}</span>
-            <ComboboxCaretIcon className={cn("h-3.5 w-3.5 shrink-0 opacity-70", caretClassName)} />
+            <ChevronDownIcon
+              size={14}
+              aria-hidden="true"
+              className={cn("shrink-0 opacity-65", caretClassName)}
+            />
           </button>
         )}
       </PopoverTrigger>

@@ -129,30 +129,41 @@ export function RuntimeModelPicker({
         ? listing.notInstalled
           ? t("runtimeModelsNotInstalled", { runtime: runtimeLabel })
           : t("runtimeModelsFailed", { runtime: runtimeLabel, flag: modelFlag(runtime) })
-        : listed
-          ? t("runtimeModelsHint", { runtime: runtimeLabel })
-          : t("runtimeModelsAliasHint");
+        : "";
+  const canRefresh = Boolean(listed && (listing.status === "ready" || listing.status === "failed"));
 
   return (
-    <div className="mt-3 space-y-2" data-runtime-model-picker={runtime}>
+    <div className="mt-3 space-y-1.5" data-runtime-model-picker={runtime}>
       <div
         className={
           showEffort
-            ? "grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
-            : "grid grid-cols-1 gap-2"
+            ? "grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+            : "grid grid-cols-1 gap-2.5"
         }
       >
         <div className="min-w-0">
-          <span className="mb-1.5 block text-xs font-medium text-[var(--color-text-muted)]">
-            {t("runtimeModel")}
-          </span>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--color-text-muted)]">
+              {t("runtimeModel")}
+            </span>
+            {canRefresh ? (
+              <button
+                type="button"
+                className="text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                disabled={disabled}
+                onClick={() => void load(true)}
+              >
+                {t("runtimeModelsRefresh")}
+              </button>
+            ) : null}
+          </div>
           <SelectMenu
             ariaLabel={t("runtimeModel")}
             value={model || DEFAULT}
             options={modelOptions}
             disabled={disabled}
             align="start"
-            className="min-h-10 w-full text-sm"
+            className="min-h-[44px] pointer-fine:min-h-9 w-full text-sm"
             contentClassName={menuClassName}
             contentProps={menuProps}
             onOpenChange={loadOnOpen}
@@ -177,7 +188,7 @@ export function RuntimeModelPicker({
               options={effortOptions}
               disabled={disabled}
               align="start"
-              className="min-h-10 w-full text-sm"
+              className="min-h-[44px] pointer-fine:min-h-9 w-full text-sm"
               contentClassName={menuClassName}
               contentProps={menuProps}
               onOpenChange={loadOnOpen}
@@ -186,19 +197,11 @@ export function RuntimeModelPicker({
           </div>
         ) : null}
       </div>
-      <p role="status" className="text-xs leading-5 text-[var(--color-text-muted)]">
-        {status}{" "}
-        {listed && (listing.status === "ready" || listing.status === "failed") ? (
-          <button
-            type="button"
-            className="font-medium text-[var(--color-text-secondary)] underline underline-offset-2 hover:text-[var(--color-text-primary)] disabled:opacity-50"
-            disabled={disabled}
-            onClick={() => void load(true)}
-          >
-            {t("runtimeModelsRefresh")}
-          </button>
-        ) : null}
-      </p>
+      {status ? (
+        <p role="status" className="text-xs leading-5 text-[var(--color-text-muted)]">
+          {status}
+        </p>
+      ) : null}
     </div>
   );
 }

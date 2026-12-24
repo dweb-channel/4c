@@ -2,52 +2,24 @@ import { type ReactNode, useId } from "react";
 import { ChevronRightIcon } from "../Icons";
 
 interface ActorConfigFormProps {
-  identityLabel: string;
-  runtimeLabel: string;
+  /** Retained for semantic labeling when needed; single-column layout separates sections with hairline dividers. */
+  identityLabel?: string;
+  runtimeLabel?: string;
   /** Who the Agent is: avatar, name, role. */
   identity: ReactNode;
-  /** How the Agent runs. */
+  /** How the Agent runs. Shown first so runtime and model lead the dialog. */
   runtime: ReactNode;
-  /** Rows under identity in the left column; an absent row leaves no divider behind. */
+  /** Working directory row below notes; an absent row leaves no divider behind. */
   directory?: ReactNode;
   notes?: ReactNode;
   advanced?: ReactNode;
 }
 
-/** One titled card of the Agent form. */
-function ActorConfigCard({
-  title,
-  children,
-  className = "",
-}: {
-  title?: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  const headingId = useId();
-  return (
-    <section
-      aria-labelledby={title ? headingId : undefined}
-      className={`min-w-0 rounded-2xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] p-4 ${className}`}
-    >
-      {title ? (
-        <h3 id={headingId} className="mb-3 text-sm font-semibold text-[var(--color-text-primary)]">
-          {title}
-        </h3>
-      ) : null}
-      {children}
-    </section>
-  );
-}
-
 /**
- * The Agent form as titled cards. On wide screens one card holds who the Agent is and its
- * notes, the other how it runs; the working directory and advanced settings each span both
- * below. Narrow screens stack identity, runtime, directory, advanced.
+ * Single-column frameless Agent form: runtime & model lead at top, followed by compact identity,
+ * notes, and hairline-separated directory / advanced rows without nested cards.
  */
 export function ActorConfigForm({
-  identityLabel,
-  runtimeLabel,
   identity,
   runtime,
   directory,
@@ -56,38 +28,34 @@ export function ActorConfigForm({
 }: ActorConfigFormProps) {
   const present = (node: ReactNode) => node != null && node !== false && node !== "";
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-4">
-      <div
-        className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
-        data-actor-config-grid
-      >
-        <ActorConfigCard title={identityLabel} className="flex flex-col gap-4">
-          <div className="min-w-0">{identity}</div>
-          {present(notes) ? (
-            <div
-              data-actor-config-row="notes"
-              // The notes take whatever height the card has left.
-              className="flex min-w-0 flex-1 flex-col border-t border-[var(--glass-border-subtle)] pt-4"
-            >
-              {notes}
-            </div>
-          ) : null}
-        </ActorConfigCard>
-        <ActorConfigCard title={runtimeLabel}>{runtime}</ActorConfigCard>
-      </div>
+    <div className="flex min-w-0 flex-col gap-3.5" data-actor-config-grid>
+      <section className="min-w-0">{runtime}</section>
+
+      <section className="flex min-w-0 flex-col gap-3.5 border-t border-[var(--glass-border-subtle)] pt-3.5">
+        <div className="min-w-0">{identity}</div>
+        {present(notes) ? (
+          <div data-actor-config-row="notes" className="flex min-w-0 flex-col">
+            {notes}
+          </div>
+        ) : null}
+      </section>
+
       {present(directory) ? (
-        <ActorConfigCard className="py-3">
-          <div data-actor-config-row="directory" className="min-w-0">
-            {directory}
-          </div>
-        </ActorConfigCard>
+        <div
+          data-actor-config-row="directory"
+          className="min-w-0 border-t border-[var(--glass-border-subtle)] pt-2.5"
+        >
+          {directory}
+        </div>
       ) : null}
+
       {present(advanced) ? (
-        <ActorConfigCard className="py-1">
-          <div data-actor-config-row="advanced" className="min-w-0">
-            {advanced}
-          </div>
-        </ActorConfigCard>
+        <div
+          data-actor-config-row="advanced"
+          className="min-w-0 border-t border-[var(--glass-border-subtle)] pt-1"
+        >
+          {advanced}
+        </div>
       ) : null}
     </div>
   );
@@ -118,18 +86,16 @@ export function ActorConfigAdvanced({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => onOpenChange(!open)}
-        className="flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]/45"
+        className="flex min-h-[40px] w-full min-w-0 items-center gap-1.5 rounded-lg py-1 text-left text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]/45"
       >
         <ChevronRightIcon
-          size={16}
+          size={15}
           aria-hidden="true"
           className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="shrink-0 text-sm font-semibold text-[var(--color-text-primary)]">
-          {title}
-        </span>
+        <span className="shrink-0 text-[13px] font-medium">{title}</span>
         {summary ? (
-          <span data-changed className="min-w-0 truncate text-xs text-[var(--color-text-primary)]">
+          <span data-changed className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">
             {summary}
           </span>
         ) : null}

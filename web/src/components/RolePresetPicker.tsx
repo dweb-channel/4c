@@ -77,7 +77,7 @@ export function RolePresetPicker({
 
   return (
     <div className="space-y-2">
-      <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <div className="min-w-0">{label}</div>
         <GroupCombobox
           items={[
@@ -110,7 +110,7 @@ export function RolePresetPicker({
           searchPlaceholder={t("rolePresetFill")}
           emptyText={t("common:noResults", { defaultValue: "No matching results" })}
           ariaLabel={t("rolePreset")}
-          triggerClassName="glass-input min-h-[36px] w-full px-3 py-1.5 text-xs pointer-fine:min-h-8 pointer-fine:py-1 pointer-fine:text-[13px] sm:w-56"
+          triggerClassName="rounded-lg border border-transparent bg-transparent min-h-[32px] px-2 py-1 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] pointer-fine:min-h-7 sm:max-w-[14rem]"
           contentClassName="p-0"
           disabled={disabled}
           searchable={false}

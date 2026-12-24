@@ -118,10 +118,10 @@ export function ActorWorkingDirectory({
 
   if (collapsed) {
     return (
-      <div className="min-w-0 space-y-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span
-            className="min-w-0 flex-1 truncate text-sm text-[var(--color-text-secondary)]"
+            className="min-w-0 flex-1 truncate text-xs text-[var(--color-text-muted)]"
             title={selectedScope?.url}
           >
             {t("workingDirectoryEffective", { directory: selectedScope?.url })} ·{" "}
@@ -131,6 +131,7 @@ export function ActorWorkingDirectory({
             type="button"
             variant="ghost"
             size="sm"
+            className="h-7 min-h-7 px-2 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
             disabled={disabled}
             onClick={() => setExpanded(true)}
           >
@@ -159,7 +160,7 @@ export function ActorWorkingDirectory({
           disabled={disabled || attaching}
           placeholder={t("workingDirectoryUnavailable")}
           contentClassName="[&_[role=option]_.truncate]:whitespace-normal [&_[role=option]_.truncate]:break-all"
-          className="w-full min-h-[44px] pointer-fine:min-h-9 border border-[var(--color-border-secondary)] bg-[var(--color-bg-primary)] px-3 text-sm text-[var(--color-text-primary)]"
+          className="w-full min-h-[44px] pointer-fine:min-h-9 rounded-lg border border-[var(--color-border-secondary)] bg-[var(--color-bg-primary)] px-3 text-sm text-[var(--color-text-primary)]"
           items={[
             { value: "", label: t("followGroupDirectory") },
             ...scopes.map((scope) => ({

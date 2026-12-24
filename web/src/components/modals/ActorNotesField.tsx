@@ -27,7 +27,7 @@ export function ActorNotesField({
   const { t } = useTranslation("actors");
   const fieldId = useId();
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <RolePresetPicker
         label={
           <label
@@ -43,7 +43,8 @@ export function ActorNotesField({
       />
       <Textarea
         id={fieldId}
-        className="min-h-[120px] flex-auto"
+        rows={3}
+        className="min-h-[76px]"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={t("actorNotesPlaceholder")}

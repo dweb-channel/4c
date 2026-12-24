@@ -65,71 +65,75 @@ export function RuntimeSelector({
       ? "RPC"
       : "";
 
+  const showRecheck = showDetection && captionKey !== "retired";
+
   return (
-    <div className="space-y-1">
-      <SelectCombobox
-        className={
-          className ||
-          "w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-xl border px-4 py-2.5 text-sm glass-input text-[var(--color-text-primary)]"
-        }
-        contentClassName="[&_[role=option]_.truncate]:whitespace-normal"
-        value={value}
-        onChange={onChange}
-        disabled={disabled}
-        ariaLabel={ariaLabel || t("runtime")}
-        items={runtimeSelectorItems({
-          value,
-          runtimes,
-          status,
-          allowedRuntimes,
-          allowUndetected,
-          notDetectedGroup: t("runtimeSwitch.notDetected"),
-          detectionLabel: (key) => t(`runtimeDetection.${key}`),
-        })}
-        searchable
-      />
-      {showDetection ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-          {showStatus ? (
-            <span
-              role="status"
-              data-status-tone={warning ? "warning" : undefined}
-              className={
-                warning ? "text-orange-700 dark:text-orange-300" : "text-[var(--color-text-muted)]"
-              }
-            >
-              {modeLabel ? `${modeLabel}: ` : ""}
-              {captionKey === "deepseekSetup" ? (
-                <Trans
-                  ns="actors"
-                  i18nKey="runtimeDetection.deepseekSetup"
-                  components={[<code key="command" className="whitespace-nowrap" />]}
-                />
-              ) : (
-                t(`runtimeDetection.${captionKey}`)
-              )}
-            </span>
-          ) : null}
-          {captionKey === "retired" ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              data-lcd-key
-              size="sm"
-              className="ml-auto gap-1.5 text-xs"
-              disabled={disabled || checking}
-              onClick={() => void refresh()}
-            >
-              {checking ? (
-                <LcdSpinner className="h-[13px] w-[13px]">
-                  <LcdIcon icon={RefreshCw} glyph="reload" size={13} aria-hidden="true" />
-                </LcdSpinner>
-              ) : (
-                <LcdIcon icon={RefreshCw} glyph="reload" size={13} aria-hidden="true" />
-              )}
-              {t("runtimeDetection.recheck")}
-            </Button>
-          )}
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        <SelectCombobox
+          className={
+            className ||
+            "w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-lg border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
+          }
+          contentClassName="[&_[role=option]_.truncate]:whitespace-normal"
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          ariaLabel={ariaLabel || t("runtime")}
+          items={runtimeSelectorItems({
+            value,
+            runtimes,
+            status,
+            allowedRuntimes,
+            allowUndetected,
+            notDetectedGroup: t("runtimeSwitch.notDetected"),
+            detectionLabel: (key) => t(`runtimeDetection.${key}`),
+          })}
+          searchable
+        />
+        {showRecheck ? (
+          <Button
+            type="button"
+            variant="ghost"
+            data-lcd-key
+            size="sm"
+            className="h-[44px] w-[44px] pointer-fine:h-9 pointer-fine:w-9 shrink-0 rounded-lg px-0 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+            disabled={disabled || checking}
+            title={t("runtimeDetection.recheck")}
+            aria-label={t("runtimeDetection.recheck")}
+            onClick={() => void refresh()}
+          >
+            {checking ? (
+              <LcdSpinner className="h-[14px] w-[14px]">
+                <LcdIcon icon={RefreshCw} glyph="reload" size={14} aria-hidden="true" />
+              </LcdSpinner>
+            ) : (
+              <LcdIcon icon={RefreshCw} glyph="reload" size={14} aria-hidden="true" />
+            )}
+            <span className="sr-only">{t("runtimeDetection.recheck")}</span>
+          </Button>
+        ) : null}
+      </div>
+      {showDetection && showStatus ? (
+        <div className="text-xs">
+          <span
+            role="status"
+            data-status-tone={warning ? "warning" : undefined}
+            className={
+              warning ? "text-orange-700 dark:text-orange-300" : "text-[var(--color-text-muted)]"
+            }
+          >
+            {modeLabel ? `${modeLabel}: ` : ""}
+            {captionKey === "deepseekSetup" ? (
+              <Trans
+                ns="actors"
+                i18nKey="runtimeDetection.deepseekSetup"
+                components={[<code key="command" className="whitespace-nowrap" />]}
+              />
+            ) : (
+              t(`runtimeDetection.${captionKey}`)
+            )}
+          </span>
         </div>
       ) : null}
       {showHint || value === "pi" || setupHintKey ? (
