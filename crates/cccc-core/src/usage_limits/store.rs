@@ -35,7 +35,7 @@ pub fn record_path(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<
     )
 }
 
-/// 账号级共享快照文件路径，按规范化后的 scope_key 哈希落盘。
+/// Where one account's shared report is kept.
 #[must_use]
 pub fn account_record_path(home: &HomeLayout, scope_key: &str) -> Option<PathBuf> {
     let trimmed = scope_key.trim();
@@ -61,7 +61,7 @@ pub fn read(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<UsageRe
         .then_some(record)
 }
 
-/// 读取指定账号作用域的最新共享用量记录。
+/// The latest report shared by one account's members.
 #[must_use]
 pub fn read_account(home: &HomeLayout, scope_key: &str) -> Option<UsageRecord> {
     let path = account_record_path(home, scope_key)?;
@@ -70,7 +70,7 @@ pub fn read_account(home: &HomeLayout, scope_key: &str) -> Option<UsageRecord> {
         .then_some(record)
 }
 
-/// 删除单个 Actor 残留的用量快照文件（用于切换 runtime 或移除成员后清理）。
+/// Drop a member's own report after it switches runtime or is removed.
 pub fn remove(home: &HomeLayout, group_id: &str, actor_id: &str) -> io::Result<()> {
     let Some(path) = record_path(home, group_id, actor_id) else {
         return Ok(());
@@ -82,9 +82,8 @@ pub fn remove(home: &HomeLayout, group_id: &str, actor_id: &str) -> io::Result<(
     }
 }
 
-/// 读取一个成员当前生效的用量记录：
-/// 1. 严格校验记录来源必须匹配当前 runtime，防止切换 runtime 后错显旧数据；
-/// 2. 结合成员自身记录与同账号共享记录，取更新、更完整的窗口快照。
+/// The report that applies to a member now: its own and its account's merged,
+/// each only if it came from the member's current runtime.
 #[must_use]
 pub fn read_effective(
     home: &HomeLayout,
@@ -120,7 +119,7 @@ pub fn record(
     record_for_scope(home, group_id, actor_id, None, report, now)
 }
 
-/// 写入单个成员的用量记录，并在提供 `scope_key` 时同步更新同账号共享快照。
+/// [`record`], also updating the account's shared report when it is known.
 pub fn record_for_scope(
     home: &HomeLayout,
     group_id: &str,
@@ -158,7 +157,7 @@ pub fn record_for_scope(
         && let Some(account_path) = account_record_path(home, scope_key)
     {
         let account_previous = read_account(home, scope_key);
-        // 账号级共享快照在跨成员合并时保留未过期的缺失窗口，避免单窗上报抹掉另一窗口。
+        // A member that reports one window must not erase the other for all.
         account_written = write_record(
             &account_path,
             account_previous,
@@ -262,7 +261,7 @@ fn merge_records(
 ) -> UsageRecord {
     let actor_at = parse_time(&actor_rec.updated_at);
     let account_at = parse_time(&account_rec.updated_at);
-    // 优先以更新时间更新的一方为主；时间一致时优先账号共享记录。
+    // The newer report leads; on a tie, the account's.
     let (mut primary, secondary) = match (actor_at, account_at) {
         (Some(a), Some(b)) if a > b => (actor_rec, account_rec),
         (Some(_), None) => (actor_rec, account_rec),

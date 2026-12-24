@@ -15,17 +15,8 @@ use cccc_core::usage_limits::{self, codex_app_server};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const SCOPE_ENV_KEYS: [&str; 6] = [
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "HOME",
-    "USERPROFILE",
-    "ANTHROPIC_BASE_URL",
-    "OPENAI_BASE_URL",
-];
-
-/// 计算成员对应的本机账号作用域，用于同账号成员共享最新额度快照。
-/// 远端设备上的外部会话不参与本机共享，避免把本机账号额度错挂到远端成员上。
+/// The local account a member uses, so members on one account share its latest
+/// report. A session on a paired device is never on this machine's account.
 pub(crate) fn actor_account_scope(
     home: &HomeLayout,
     group_id: &str,
@@ -52,21 +43,9 @@ pub(crate) fn actor_account_scope(
         return usage_limits::account_scope_key(runtime, &BTreeMap::new());
     }
 
-    let mut env = BTreeMap::new();
-    let collect = |env: &mut BTreeMap<String, String>, source: &BTreeMap<String, String>| {
-        for key in SCOPE_ENV_KEYS {
-            if let Some(value) = source.get(key) {
-                env.insert(key.to_owned(), value.clone());
-            }
-        }
-    };
-    if let Ok(profile_env) = super::actor_profile_runtime::profile_secrets(home, actor) {
-        collect(&mut env, &profile_env);
-    }
-    collect(&mut env, &actor.env);
-    if let Ok(secrets) = super::actor_secrets::values(home, group_id, &actor.id) {
-        collect(&mut env, &secrets);
-    }
+    // The environment a launch gets: a linked Profile's own, never the
+    // member's dormant one. Unreadable values leave the account unknown.
+    let env = super::actor_secrets::effective_values(home, group_id, actor).ok()?;
     usage_limits::account_scope_key(runtime, &env)
 }
 

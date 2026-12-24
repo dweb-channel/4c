@@ -73,7 +73,8 @@ pub struct UsageRecord {
     pub updated_at: String,
 }
 
-/// 判断一条用量记录的来源是否属于指定运行时，防止切换 runtime 后错显旧记录。
+/// Whether a report came from this runtime. A member that switched keeps no
+/// claim to the report of the runtime it left.
 #[must_use]
 pub fn source_matches_runtime(source: &str, runtime: ActorRuntime) -> bool {
     match source {
@@ -83,17 +84,39 @@ pub fn source_matches_runtime(source: &str, runtime: ActorRuntime) -> bool {
     }
 }
 
-/// 根据运行时与生效环境变量计算本机账号作用域标识，用于同账号成员共享最新额度。
+/// The local account behind a runtime and its launch environment. Credentials
+/// given in the environment name an account the directory does not, so there
+/// is no shared scope then.
 #[must_use]
 pub fn account_scope_key(
     runtime: ActorRuntime,
     environment: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let (dir_var, default_leaf, base_url_var) = match runtime {
-        ActorRuntime::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "ANTHROPIC_BASE_URL"),
-        ActorRuntime::Codex => ("CODEX_HOME", ".codex", "OPENAI_BASE_URL"),
+    let (dir_var, default_leaf, base_url_var, credentials): (_, _, _, &[&str]) = match runtime {
+        ActorRuntime::Claude => (
+            "CLAUDE_CONFIG_DIR",
+            ".claude",
+            "ANTHROPIC_BASE_URL",
+            &[
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ],
+        ),
+        ActorRuntime::Codex => (
+            "CODEX_HOME",
+            ".codex",
+            "OPENAI_BASE_URL",
+            &["OPENAI_API_KEY", "CODEX_API_KEY"],
+        ),
         _ => return None,
     };
+    if credentials
+        .iter()
+        .any(|key| effective_env(environment, key).is_some())
+    {
+        return None;
+    }
     let configured = effective_env(environment, dir_var).or_else(|| {
         effective_env(environment, "HOME")
             .or_else(|| effective_env(environment, "USERPROFILE"))
@@ -109,7 +132,7 @@ pub fn account_scope_key(
     account_scope_key_from_dir(runtime, &expanded, base_url.as_deref())
 }
 
-/// 从已解析好的配置目录构造本机账号作用域标识。
+/// The account scope of a resolved configuration directory.
 #[must_use]
 pub fn account_scope_key_from_dir(
     runtime: ActorRuntime,

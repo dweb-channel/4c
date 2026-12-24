@@ -453,4 +453,9 @@ fn account_scope_key_distinguishes_config_dir_and_base_url() {
     assert_ne!(key_a, key_b);
     assert_ne!(key_a, key_a_proxy);
     assert_eq!(account_scope_key(ActorRuntime::Antigravity, &env_a), None);
+
+    // A token in the environment is an account of its own in the same directory.
+    let mut env_a_token = env_a;
+    env_a_token.insert("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), "fixture".to_owned());
+    assert_eq!(account_scope_key(ActorRuntime::Claude, &env_a_token), None);
 }

@@ -380,3 +380,55 @@ fn fingerprint_changes_when_window_becomes_stale_or_clears() {
     assert_ne!(fingerprint(&fresh), fingerprint(&stale));
     assert_eq!(fingerprint(&Value::Null), "");
 }
+
+#[test]
+fn a_linked_profile_decides_the_account_over_dormant_private_values() {
+    let (temp, home, mut group) = fixture(&["member"]);
+    let dir = |name: &str| {
+        let dir = temp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("config dir");
+        dir.to_string_lossy().into_owned()
+    };
+    let (own, linked) = (dir("own"), dir("linked"));
+    let store = cccc_core::profiles::ProfileStore::new(home.clone()).expect("profiles");
+    let profile = store
+        .upsert(
+            json!({"name": "Linked", "runtime": "codex"})
+                .as_object()
+                .expect("profile object")
+                .clone(),
+            None,
+        )
+        .expect("profile");
+    let profile_id = profile["id"].as_str().expect("id").to_owned();
+    store
+        .replace_secrets(
+            &profile_id,
+            std::collections::BTreeMap::from([("CODEX_HOME".to_owned(), linked.clone())]),
+        )
+        .expect("profile environment");
+    crate::ops::actor_secrets::replace(
+        &home,
+        &group.group_id,
+        "member",
+        std::collections::BTreeMap::from([("CODEX_HOME".to_owned(), own)]),
+    )
+    .expect("dormant values");
+    group.actors[0].profile_id = profile_id;
+
+    let expected = usage_limits::account_scope_key_from_dir(
+        ActorRuntime::Codex,
+        std::path::Path::new(&linked),
+        None,
+    );
+    assert!(expected.is_some());
+    assert_eq!(
+        actor_account_scope(
+            &home,
+            &group.group_id,
+            &group.actors[0],
+            ActorRuntime::Codex
+        ),
+        expected
+    );
+}
