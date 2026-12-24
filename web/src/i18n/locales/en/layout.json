@@ -51,6 +51,10 @@
   "menu": "Menu",
   "reconnecting": "Reconnecting…",
   "disconnected": "Disconnected",
+  "routeLan": "LAN",
+  "routePublic": "Public",
+  "routeLanHint": "Connected directly over your local network",
+  "routePublicHint": "Connected over the public internet",
   "dismissError": "Dismiss error",
   "commandError": {
     "runtimeLogin": "{{runtime}} needs a sign-in. On the computer running CCCC, run this command in a terminal as the same OS user, complete the sign-in, then try again.",

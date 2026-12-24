@@ -998,7 +998,7 @@ describe("copy groups api entrypoints", () => {
     const resp = await api.exportGroupCopy("g-demo");
 
     expect(resp.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/groups/g-demo/copy/export");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/groups/g-demo/copy/export");
   });
 
   it("keeps copy preview/import endpoints wired", async () => {

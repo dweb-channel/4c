@@ -18,6 +18,7 @@ import type {
 } from "../../types";
 import { frameResourceUrl } from "../../features/connect/protocol";
 import { frameAccessPaused } from "../../features/connect/frameAccess";
+import { routeFetch } from "../lan/lanRoute";
 
 export type ApiResponse<T> =
   | { ok: true; result: T; error?: null }
@@ -170,7 +171,7 @@ function getAuthToken(): string | null {
   return null;
 }
 
-function getAuthHeaders(): Record<string, string> {
+export function getAuthHeaders(): Record<string, string> {
   const token = getAuthToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
@@ -850,7 +851,7 @@ async function apiJsonRequest<T>(
 ): Promise<ApiResponse<T>> {
   let resp: Response;
   try {
-    resp = await fetch(path, {
+    resp = await routeFetch(path, {
       ...init,
       headers: {
         "content-type": "application/json",
@@ -929,7 +930,7 @@ export async function apiForm<T>(
   }
   let resp: Response;
   try {
-    resp = await fetch(path, {
+    resp = await routeFetch(path, {
       ...(init || {}),
       method: init?.method || "POST",
       body: form,

@@ -1,3 +1,4 @@
+import { useRouteResource } from "../../services/lan/routeResource";
 import {
   lazy,
   Suspense,
@@ -139,10 +140,15 @@ function attachmentLinks(tab: ResourceTab & { kind: "attachment" }) {
 }
 
 function TabIcon({ tab }: { tab: ResourceTab }) {
+  const thumbnail = useRouteResource(
+    tab.kind === "attachment" && tab.media === "image" && !tab.isSvg
+      ? attachmentLinks(tab).previewHref
+      : "",
+  );
   if (tab.kind === "attachment" && tab.media === "image" && !tab.isSvg)
     return (
       <img
-        src={attachmentLinks(tab).previewHref}
+        src={thumbnail || undefined}
         alt=""
         loading="lazy"
         decoding="async"

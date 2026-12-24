@@ -214,6 +214,7 @@ async fn remove(
     };
     match store.delete(&id) {
         Ok(Some(token)) => {
+            state.lan_routes.end_token(&token.token_id());
             let remain = store.list().map_or(true, |items| !items.is_empty());
             Json(json!({"ok":true,"result":{"deleted":true,"access_tokens_remain":remain,"deleted_current_session":token.token==principal.raw_token}})).into_response()
         }
@@ -367,7 +368,14 @@ fn runtime_visibility(home: &cccc_core::HomeLayout) -> Value {
     })
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn logout(
+    State(state): State<AppState>,
+    principal: Option<Extension<Principal>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(Extension(principal)) = principal {
+        state.lan_routes.end(&principal);
+    }
     let cookie = expired_cookie(
         crate::request_origin::is_https(&state, &headers),
         &cookie_name(&state, &headers),

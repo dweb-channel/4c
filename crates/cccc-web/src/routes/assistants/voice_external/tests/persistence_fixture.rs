@@ -199,6 +199,7 @@ impl Fixture {
             web_mode: crate::WebMode::Normal,
             exhibit_allow_terminal: false,
             push: Default::default(),
+            lan_routes: Default::default(),
         };
         Self {
             _temp: temp,

@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useRouteResource } from "../../services/lan/routeResource";
 
 const PdfCanvasViewer = lazy(() =>
   import("./PdfCanvasViewer").then((module) => ({ default: module.PdfCanvasViewer })),
@@ -36,7 +37,11 @@ export function PdfPreview({
 }) {
   const { t } = useTranslation("common");
   const touch = useMediaQuery("(pointer: coarse)");
+  const [address, page = ""] = href.split("#");
+  const source = useRouteResource(address);
+  const shown = page ? `${source}#${page}` : source;
   const useCanvas = touch || navigator.pdfViewerEnabled === false;
+  if (!source) return <p className="p-4 text-sm">{t("loading")}</p>;
   if (useCanvas) {
     return (
       <PdfErrorBoundary
@@ -48,7 +53,7 @@ export function PdfPreview({
         }
       >
         <Suspense fallback={<p className="p-4 text-sm">{t("loading")}</p>}>
-          <PdfCanvasViewer href={href} title={title} failedText={failedText} />
+          <PdfCanvasViewer href={shown} title={title} failedText={failedText} />
         </Suspense>
       </PdfErrorBoundary>
     );
@@ -58,7 +63,7 @@ export function PdfPreview({
       {hint ? (
         <p className="shrink-0 px-4 py-2 text-xs text-[var(--color-text-secondary)]">{hint}</p>
       ) : null}
-      <iframe title={title} src={href} className="min-h-0 w-full flex-1 border-0 bg-white" />
+      <iframe title={title} src={shown} className="min-h-0 w-full flex-1 border-0 bg-white" />
     </div>
   );
 }

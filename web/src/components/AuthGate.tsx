@@ -7,6 +7,7 @@ import { useUIStore } from "../stores/useUIStore";
 import type { WebAccessSession } from "../types";
 import { isTransientApiFailure } from "../utils/transientApiFailure";
 import { AuthTokenLoginForm } from "./auth/AuthTokenLoginForm";
+import { useLanRoute } from "../services/lan/useLanRoute";
 
 type AuthStatus = "checking" | "authenticated" | "login";
 
@@ -125,6 +126,8 @@ export function AuthGate({
       window.clearInterval(timer);
     };
   }, [requireAdmin, status, t]);
+
+  useLanRoute(status === "authenticated");
 
   const handleSubmit = useCallback(
     async (token: string) => {

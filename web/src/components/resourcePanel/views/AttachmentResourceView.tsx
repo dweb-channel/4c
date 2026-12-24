@@ -5,6 +5,8 @@ import { pauseOtherMessageMedia } from "../../messageBubble/messageMedia";
 import { resolveSvgImageSource } from "../../messageBubble/svgImageSource";
 import { GraphicViewer } from "../../viewer/GraphicViewer";
 import type { AttachmentResource } from "../../../stores/useResourcePanelStore";
+import { routeFetch } from "../../../services/lan/lanRoute";
+import { useRouteResource } from "../../../services/lan/routeResource";
 
 export type AttachmentResourceMedia = AttachmentResource["media"];
 
@@ -52,6 +54,7 @@ function ResourceImage({
 }: AttachmentResourceViewProps) {
   const { t } = useTranslation("chat");
   const [svg, setSvg] = useState<SvgSource | null>(null);
+  const source = useRouteResource(isSvg ? "" : href);
 
   useEffect(() => {
     if (!isSvg || !href) return undefined;
@@ -60,7 +63,7 @@ function ResourceImage({
     onMissingChange?.(false);
     void (async () => {
       try {
-        const response = await fetch(href, {
+        const response = await routeFetch(href, {
           credentials: "same-origin",
           signal: controller.signal,
         });
@@ -124,9 +127,16 @@ function ResourceImage({
       />
     );
   }
+  if (!source) {
+    return (
+      <p role="status" className="p-4 text-sm">
+        {t("common:loading")}
+      </p>
+    );
+  }
   return (
     <GraphicViewer
-      src={href}
+      src={source}
       alt={title}
       resourceKey={resourceKey}
       onBlankClick={onBlankClick}
@@ -140,6 +150,7 @@ function ResourceImage({
 function ResourceVideo({ href, title, active, visible = active }: AttachmentResourceViewProps) {
   const { t } = useTranslation("chat");
   const video = useRef<HTMLVideoElement>(null);
+  const source = useRouteResource(href);
   const [failedHref, setFailedHref] = useState("");
   useEffect(() => {
     if (!visible) video.current?.pause();
@@ -154,7 +165,7 @@ function ResourceVideo({ href, title, active, visible = active }: AttachmentReso
   return (
     <video
       ref={video}
-      src={href}
+      src={source || undefined}
       controls
       autoPlay={active}
       playsInline

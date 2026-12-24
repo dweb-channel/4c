@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AuthenticatedDownloadLink } from "../AuthenticatedDownloadLink";
+import { useRouteResource } from "../../services/lan/routeResource";
 import { DownloadIcon, FileIcon, PlayIcon } from "../Icons";
 import {
   openAttachmentResource,
@@ -35,6 +36,7 @@ export function VideoPreview({
   const failed = failedHref === href;
   const frame = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
+  const source = useRouteResource(visible ? href : "");
   useEffect(() => {
     const target = frame.current;
     if (visible || !target) return;
@@ -85,7 +87,7 @@ export function VideoPreview({
       >
         {/* The first frame only: muted, no controls, never played inline. */}
         <video
-          src={visible ? `${href}#t=0.1` : undefined}
+          src={source ? `${source}#t=0.1` : undefined}
           preload={visible ? "metadata" : "none"}
           muted
           playsInline

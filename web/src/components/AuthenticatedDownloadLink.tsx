@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { readFrameProof } from "../features/connect/protocol";
+import { filenameFromContentDisposition } from "../services/api/base";
+import { routeFetch, routeState } from "../services/lan/lanRoute";
 import { useGroupStore } from "../stores/useGroupStore";
 import { useUIStore } from "../stores/useUIStore";
 import { classNames } from "../utils/classNames";
@@ -28,6 +30,9 @@ function triggerBrowserDownload(href: string, download?: ComponentProps<"a">["do
   link.click();
   link.remove();
 }
+
+/** Held in memory until saved, so a larger file is left to the browser's own download. */
+const DIRECT_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 
 function isUnavailableStatus(status: number): boolean {
   return status === 404 || status === 410 || status === 502 || status === 503 || status === 504;
@@ -74,6 +79,9 @@ export function AuthenticatedDownloadLink({
         const embedded = Boolean(readFrameProof(window.location));
         const url = new URL(href, window.location.href);
         if (url.origin !== window.location.origin) return;
+        // The browser's own download would take the public route.
+        const direct =
+          !embedded && routeState() === "lan" && url.pathname.startsWith("/api/v1/groups/");
         if (embedded) {
           if (!url.pathname.startsWith("/api/v1/groups/")) return;
         } else {
@@ -86,7 +94,7 @@ export function AuthenticatedDownloadLink({
           )
             return;
           const match = GROUP_BLOB_PATH_RE.exec(url.pathname);
-          if (!match || !isSharedGroup(match[1])) return;
+          if (!direct && (!match || !isSharedGroup(match[1]))) return;
         }
         event.preventDefault();
         if (request.current) return;
@@ -94,8 +102,8 @@ export function AuthenticatedDownloadLink({
         request.current = controller;
         setPending(true);
         void (async () => {
-          const response = await fetch(url, {
-            method: embedded ? "GET" : "HEAD",
+          const response = await routeFetch(url, {
+            method: embedded || direct ? "GET" : "HEAD",
             credentials: "same-origin",
             redirect: "error",
             signal: controller.signal,
@@ -117,14 +125,35 @@ export function AuthenticatedDownloadLink({
             if (ui.errorMsg === lastError.current) ui.dismissError?.();
             lastError.current = "";
           }
-          if (!embedded) {
+          const size = Number(response.headers.get("content-length") ?? Number.NaN);
+          if (!embedded && !(direct && size <= DIRECT_DOWNLOAD_BYTES)) {
+            void response.body?.cancel();
             triggerBrowserDownload(url.toString(), download);
             return;
           }
-          const blob = await response.blob();
+          const blob = await response.blob().catch((error: unknown) => {
+            if (embedded || controller.signal.aborted) throw error;
+            return null;
+          });
+          if (!blob) {
+            // The LAN route went away half way: the browser fetches it over the public one.
+            triggerBrowserDownload(url.toString(), download);
+            return;
+          }
           if (controller.signal.aborted) return;
-          const objectUrl = URL.createObjectURL(blob);
-          triggerBrowserDownload(objectUrl, typeof download === "string" ? download : "download");
+          // A file to save, never a page of this origin, whatever the host calls it.
+          const objectUrl = URL.createObjectURL(
+            new Blob([blob], { type: "application/octet-stream" }),
+          );
+          triggerBrowserDownload(
+            objectUrl,
+            typeof download === "string"
+              ? download
+              : filenameFromContentDisposition(
+                  response.headers.get("content-disposition") ?? "",
+                  "download",
+                ),
+          );
           window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
         })()
           .catch((error: unknown) => {

@@ -1,4 +1,5 @@
 import type { Channel, EventStreamSource } from "./eventStream";
+import { openRouteSocket } from "../lan/lanRoute";
 
 type TransportError = { ok: false; error: { code: string } };
 
@@ -57,6 +58,23 @@ export class EventStreamTransport {
     this.retryAt = Date.now();
     this.sync();
     return true;
+  }
+
+  /**
+   * The page's route to the host changed. The same subscriptions go on over a new socket from
+   * where they were, so nobody is told of an interruption.
+   */
+  reroute() {
+    if (this.retryPendingSocket()) return;
+    const socket = this.socket;
+    if (!socket || this.suspended) return;
+    this.socket = null;
+    this.lastFrameAt = null;
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = null;
+    socket.close();
+    for (const source of this.sources.values()) source.sent = false;
+    this.schedule();
   }
 
   reconnectIfStale(maxIdleMs: number): boolean {
@@ -145,7 +163,7 @@ export class EventStreamTransport {
     }
   }
   private connect() {
-    const socket = new WebSocket(this.url);
+    const socket = openRouteSocket(this.url);
     this.socket = socket;
     this.armWatchdog(socket);
     socket.onopen = () => {

@@ -18,6 +18,7 @@ import {
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
 import { AppWindow, ListTodo } from "lucide-react";
 import { BookmarkIcon, LcdIcon } from "../Icons";
+import { RouteLabel } from "./RouteLabel";
 
 export interface MobileMenuSheetProps {
   isOpen: boolean;
@@ -130,6 +131,9 @@ export function MobileMenuSheet({
             {selectedStatus && (
               <div className="flex items-center gap-2 mt-1">
                 <GroupStatusIndicator status={selectedStatus} variant="badge" />
+                <span className="text-xs text-[var(--color-text-tertiary)]">
+                  <RouteLabel />
+                </span>
               </div>
             )}
           </div>

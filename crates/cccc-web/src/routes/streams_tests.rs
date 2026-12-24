@@ -34,6 +34,7 @@ fn test_state(home: HomeLayout) -> AppState {
         web_mode: crate::WebMode::Normal,
         exhibit_allow_terminal: false,
         push: Default::default(),
+        lan_routes: Default::default(),
         home,
     }
 }

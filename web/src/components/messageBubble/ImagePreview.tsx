@@ -8,6 +8,8 @@ import {
   openAttachmentResource,
   type MessageAttachmentSource,
 } from "../resourcePanel/openAttachmentResource";
+import { routeFetch } from "../../services/lan/lanRoute";
+import { useRouteResource } from "../../services/lan/routeResource";
 
 const IMAGE_LOAD_ERROR_CACHE = new Set<string>();
 // The transparency grid is drawn in the panel tones, and the picture shows as it is:
@@ -43,9 +45,10 @@ export function ImagePreview({
   layout?: "hero" | "grid" | "thumb";
 }) {
   const [loadError, setLoadError] = useState(() => IMAGE_LOAD_ERROR_CACHE.has(href));
-  const [resolvedHref, setResolvedHref] = useState<string>(isSvg ? "" : href);
+  const source = useRouteResource(isSvg ? "" : href);
+  const [resolvedHref, setResolvedHref] = useState<string>(source);
   const [isResolvingSvg, setIsResolvingSvg] = useState<boolean>(isSvg);
-  const [displaySrc, setDisplaySrc] = useState<string>(isSvg ? "" : href);
+  const [displaySrc, setDisplaySrc] = useState<string>(source);
   const { t } = useTranslation("chat");
   const isGridLayout = layout === "grid";
   const isThumb = layout === "thumb";
@@ -56,8 +59,9 @@ export function ImagePreview({
     let objectUrl = "";
 
     setLoadError(false);
+    if (!isSvg && !source) return undefined;
     if (!isSvg || href.startsWith("blob:") || href.startsWith("data:")) {
-      setResolvedHref(href);
+      setResolvedHref(source || href);
       setIsResolvingSvg(false);
       return undefined;
     }
@@ -66,7 +70,7 @@ export function ImagePreview({
 
     void (async () => {
       try {
-        const resp = await fetch(href, { credentials: "same-origin" });
+        const resp = await routeFetch(href, { credentials: "same-origin" });
         if (!resp.ok) {
           throw new Error(`svg_fetch_failed:${resp.status}`);
         }
@@ -95,10 +99,10 @@ export function ImagePreview({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [href, isSvg]);
+  }, [href, isSvg, source]);
 
   useEffect(() => {
-    const nextSrc = resolvedHref || href;
+    const nextSrc = resolvedHref || (isSvg ? href : source);
     if (!nextSrc) {
       setDisplaySrc("");
       return undefined;
@@ -140,7 +144,7 @@ export function ImagePreview({
       img.onload = null;
       img.onerror = null;
     };
-  }, [displaySrc, href, resolvedHref]);
+  }, [displaySrc, href, isSvg, resolvedHref, source]);
 
   if (loadError) {
     return (
@@ -195,7 +199,7 @@ export function ImagePreview({
         </div>
       ) : (
         <img
-          src={displaySrc || resolvedHref || href}
+          src={displaySrc || resolvedHref || (isSvg ? href : source) || undefined}
           alt={alt}
           data-image-canvas
           className={classNames(

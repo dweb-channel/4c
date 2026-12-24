@@ -3,6 +3,7 @@ import { File, FileText, Globe, Image, Table } from "lucide-react";
 import type { PresentationSlot } from "../../types";
 import { getPresentationReferenceHref } from "./presentationAssets";
 import { LcdIcon } from "../Icons";
+import { useRouteResource } from "../../services/lan/routeResource";
 
 /** Overview previews never mount a live browser, PDF viewer or rich document renderer. */
 export function PresentationSlotPreview({
@@ -14,6 +15,11 @@ export function PresentationSlotPreview({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const card = slot.card;
+  const image = useRouteResource(
+    card?.card_type === "image" && groupId
+      ? getPresentationReferenceHref(groupId, slot, card.published_at)
+      : "",
+  );
   if (!card) return null;
   const [Icon, glyph] =
     card.card_type === "image"
@@ -28,7 +34,7 @@ export function PresentationSlotPreview({
   if (card.card_type === "image" && groupId && !imageFailed) {
     return (
       <img
-        src={getPresentationReferenceHref(groupId, slot, card.published_at)}
+        src={image || undefined}
         alt=""
         loading="lazy"
         decoding="async"

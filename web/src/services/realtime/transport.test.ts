@@ -320,3 +320,21 @@ it("suspends its socket without retrying and resumes subscriptions at the last c
   expect(resumed.sent.find((packet) => packet.channel === "ledger")?.cursor).toBe("cursor");
   expect(ledger.cursor).toBe("cursor");
 });
+
+it("moves to a new route from where it was, without telling anyone of an interruption", async () => {
+  const ledger = source(1, "ledger", "g");
+  const errors = vi.fn();
+  ledger.onerror = errors;
+  await Promise.resolve();
+  const first = Socket.instances[0];
+  first.open();
+  first.message({ type: "ready", channel: "ledger", id: 1 });
+  first.message({ type: "event", channel: "ledger", id: 1, message: { event: "ledger", id: "7" } });
+  transport.reroute();
+  await Promise.resolve();
+  expect(first.readyState).toBe(3);
+  const second = Socket.instances[1];
+  second.open();
+  expect(second.sent[0]).toMatchObject({ type: "subscribe", id: 1, cursor: "7", replay: true });
+  expect(errors).not.toHaveBeenCalled();
+});

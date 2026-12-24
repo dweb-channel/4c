@@ -6,6 +6,7 @@ import {
 } from "../../features/connect/frameAccess";
 
 import { withAuthToken } from "../../services/api";
+import { openRouteSocket, routeState, subscribeRoute } from "../../services/lan/lanRoute";
 import { getTerminalSignalFromChunk } from "../../utils/terminalWorkingState";
 import {
   createTerminalOutputController,
@@ -45,6 +46,8 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 const STARTUP_RACE_RECONNECT_DELAY_MS = 750;
 // A member still starting gets its first retries sooner; later ones back off like any other.
 const STARTUP_RACE_QUICK_ATTEMPTS = 2;
+// Keys typed while a terminal moves to a better route would be lost, so it waits for a pause.
+const TYPING_PAUSE_MS = 1500;
 
 export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
   const framePaused = useFrameAccessPaused();
@@ -222,6 +225,11 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
       replayEndCursor: null,
     };
     let connectionGeneration = 0;
+    let typedAt = 0;
+    let moveTimer: ReturnType<typeof setTimeout> | null = null;
+    let flushOutput = () => {};
+    // Asked to take control, and the host has not answered yet.
+    let takingOver = false;
 
     const connect = async () => {
       if (disposed || frameAccessPaused()) return;
@@ -253,6 +261,9 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
         if (disposed || frameAccessPaused()) return;
         const generation = ++connectionGeneration;
         const fittedTerm = terminalRef.current;
+        const takeover =
+          canControlRef.current && (takeoverOnAttach || takeoverRequestedRef.current);
+        takingOver = takeover;
         const standardWsUrl = buildTerminalWebSocketUrl({
           protocol: window.location.protocol,
           host: window.location.host,
@@ -260,7 +271,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
           actorId,
           since: isFirstAttach ? null : cursors.deliveredCursor,
           mode: canControlRef.current ? "control" : "viewer",
-          takeover: canControlRef.current && (takeoverOnAttach || takeoverRequestedRef.current),
+          takeover,
           outputFlowControl: "ack_v1",
           bootstrap: "snapshot_v1",
           cols:
@@ -276,7 +287,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
         takeoverRequestedRef.current = false;
         const wsUrl = resolveTerminalConnectionUrl(standardWsUrl, buildCustomWebSocketUrl);
 
-        const ws = new WebSocket(withAuthToken(wsUrl));
+        const ws = openRouteSocket(withAuthToken(wsUrl));
         let serverOwnsTerminalResponses = false;
         // Per attachment: the PTY owner says in its handshake whether it reports size changes.
         let ptySizeUpdates = false;
@@ -355,6 +366,13 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
           },
           onText: observeTerminalText,
         });
+        flushOutput = () => {
+          try {
+            outputWriter.flush();
+          } catch (err) {
+            console.error("terminal output flush failed", err);
+          }
+        };
 
         const scheduleTerminalReady = () => {
           if (terminalReadyTimeoutRef.current) return;
@@ -379,6 +397,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
           onDecoded: handleDecoded,
           onCollaboration: (collaboration) => onCollaborationRef.current?.(collaboration),
           setWritable: (writable) => {
+            takingOver = false;
             const gainedControl = writable && !terminalWritableRef.current;
             const lostControl = !writable && terminalWritableRef.current;
             updateTerminalWritable(writable);
@@ -482,11 +501,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
 
         ws.onclose = (event) => {
           if (disposed) return;
-          try {
-            outputWriter.flush();
-          } catch (err) {
-            console.error("terminal output flush failed", err);
-          }
+          flushOutput();
           wsRef.current = null;
           const shouldRetry = shouldRetryTerminalClose({
             actorRunning: isRunningRef.current,
@@ -543,6 +558,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
               serverResponses: serverOwnsTerminalResponses,
             });
             if (!input) return;
+            typedAt = Date.now();
             if (input.includes("\r") || input.includes("\n") || input.includes("\x03")) {
               setTerminalSignalRef.current(groupId, actorId, {
                 kind: "working_output",
@@ -601,11 +617,41 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
       setConnectionStatus("reconnecting");
       void connect();
     };
+    // The page's route changed: attach again over the new one from the same place, with the
+    // screen and who controls the terminal as they were.
+    const moveRoute = () => {
+      if (moveTimer) clearTimeout(moveTimer);
+      moveTimer = null;
+      if (disposed) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        resume();
+        return;
+      }
+      const pause = typedAt + TYPING_PAUSE_MS - Date.now();
+      if (routeState() === "lan" && pause > 0) {
+        moveTimer = setTimeout(moveRoute, pause);
+        return;
+      }
+      takeoverRequestedRef.current = terminalWritableRef.current || takingOver;
+      ws.onmessage = null;
+      ws.onclose = null;
+      flushOutput();
+      wsRef.current = null;
+      ws.close(1000, "Route changed");
+      const attach = () => void connect();
+      // What arrived is on the screen first, so the new attachment does not send it again.
+      if (terminalRef.current) terminalRef.current.write("", attach);
+      else attach();
+    };
+    const unsubscribeRoute = subscribeRoute(moveRoute);
     window.addEventListener("online", resume);
     document.addEventListener("visibilitychange", resume);
 
     return () => {
       disposed = true;
+      unsubscribeRoute();
+      if (moveTimer) clearTimeout(moveTimer);
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", resume);
       if (reconnectTimeoutRef.current) {

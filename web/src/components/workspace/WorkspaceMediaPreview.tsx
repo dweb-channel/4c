@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 /** The browser owns playback, seeking, volume and fullscreen. No eager download or autoplay. */
+import { useRouteResource } from "../../services/lan/routeResource";
+
 export function WorkspaceMediaPreview({
   src,
   name,
@@ -23,6 +25,7 @@ export function WorkspaceMediaPreview({
   const { t } = useTranslation("chat");
   const [failed, setFailed] = useState(false);
   const media = useRef<HTMLMediaElement>(null);
+  const source = useRouteResource(src) || undefined;
   useEffect(() => {
     if (!visible) media.current?.pause();
   }, [visible]);
@@ -37,7 +40,7 @@ export function WorkspaceMediaPreview({
           ref={(node) => {
             media.current = node;
           }}
-          src={src}
+          src={source}
           aria-label={name}
           controls
           preload="metadata"
@@ -52,7 +55,7 @@ export function WorkspaceMediaPreview({
             media.current = node;
           }}
           className="min-h-0 max-h-full w-full bg-black"
-          src={src}
+          src={source}
           aria-label={name}
           controls
           playsInline

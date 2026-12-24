@@ -11,6 +11,7 @@ mod codex_voice;
 mod connect_browser_fixture;
 mod connect_frames;
 mod im_runtime;
+mod lan_route;
 mod ledger_event_hub;
 mod local_browser_auth;
 mod network;
@@ -167,6 +168,7 @@ pub(crate) struct AppState {
     exhibit_allow_terminal: bool,
     /// Wakes the Web Push notifier when a browser subscribes.
     push: Arc<web_push::Runtime>,
+    lan_routes: Arc<lan_route::LanRoutes>,
 }
 
 /// The host's own interface starts an attended update through this, with the
@@ -385,14 +387,17 @@ fn app_with_shutdown_and_recovery(
         web_mode,
         exhibit_allow_terminal: readonly::exhibit_allow_terminal_from_env(),
         push,
+        lan_routes: Arc::default(),
     };
     let app = router_for_state(state.clone());
     (app, im_workers, browser_surfaces, state, voice_shutdown)
 }
 
-fn router_for_state(state: AppState) -> Router {
+/// Every page and API request, with the checks each of them passes.
+pub(crate) fn router_for_requests(state: AppState) -> Router {
     let mut app = routes::router()
         .merge(web_push::routes())
+        .merge(lan_route::routes())
         .fallback(static_asset)
         .layer(CompressionLayer::new())
         .layer(
@@ -419,13 +424,17 @@ fn router_for_state(state: AppState) -> Router {
     if let Some(cors) = configured_cors_layer() {
         app = app.layer(cors);
     }
+    app.with_state(state)
+}
+
+fn router_for_state(state: AppState) -> Router {
     let relay_routes = cccc_session_node::relay_routes(
         state.home.clone(),
         state.web_mode.is_read_only(),
         state.shutdown.clone(),
     );
     // Device relay authentication is performed by iroh, independent of Web principals.
-    app.with_state(state).merge(relay_routes)
+    router_for_requests(state).merge(relay_routes)
 }
 
 fn spawn_codex_voice_shutdown(

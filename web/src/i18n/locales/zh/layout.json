@@ -51,6 +51,10 @@
   "menu": "菜单",
   "reconnecting": "重连中…",
   "disconnected": "已断开",
+  "routeLan": "局域网",
+  "routePublic": "公网",
+  "routeLanHint": "已通过局域网直连",
+  "routePublicHint": "正通过公网连接",
   "dismissError": "关闭错误提示",
   "commandError": {
     "runtimeLogin": "需要先登录 {{runtime}}。请在运行 CCCC 的主机上，以运行 CCCC 的同一系统用户在终端执行下面的命令，完成登录后重试。",

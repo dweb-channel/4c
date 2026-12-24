@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { routeFetch } from "../../services/lan/lanRoute";
 
 type Asset = { key: string; content: string | null; error: string; objectUrl?: string };
 
@@ -25,7 +26,7 @@ export function usePresentationAsset(
 
     void (async () => {
       try {
-        const response = await fetch(href, { cache: "no-store", signal: controller.signal });
+        const response = await routeFetch(href, { cache: "no-store", signal: controller.signal });
         if (!response.ok) {
           // Denied, missing or invalid resources must not continue to look available.
           definitiveFailure =

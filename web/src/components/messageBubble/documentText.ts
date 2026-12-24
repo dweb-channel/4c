@@ -1,3 +1,5 @@
+import { routeRead } from "../../services/lan/lanRoute";
+
 /** Default limit for Markdown and plain text previews. */
 export const DOCUMENT_PREVIEW_BYTES = 1024 * 1024;
 /** HTML slides often contain several MiB of embedded images. Text editing keeps its own limit. */
@@ -54,10 +56,15 @@ export function isDocumentMissingError(error: unknown): boolean {
   return error instanceof DocumentFetchError && (error.status === 404 || error.status === 410);
 }
 
-async function request(href: string, signal: AbortSignal) {
-  const response = await fetch(href, { credentials: "same-origin", signal });
-  if (!response.ok) throw new DocumentFetchError(response.status);
-  return response;
+function request<T>(
+  href: string,
+  signal: AbortSignal,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
+  return routeRead(href, { credentials: "same-origin", signal }, (response) => {
+    if (!response.ok) throw new DocumentFetchError(response.status);
+    return read(response);
+  });
 }
 
 /**
@@ -66,15 +73,16 @@ async function request(href: string, signal: AbortSignal) {
  * blob: address does not answer HEAD.
  */
 export async function isPdfDocument(href: string, signal: AbortSignal) {
-  const response = await request(href, signal);
-  const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-  const attachment = /^\s*attachment/i.test(response.headers.get("content-disposition") || "");
-  const bytes = await readLimited(response, PDF_SIGNATURE.length);
-  return (
-    type === "application/pdf" &&
-    !attachment &&
-    PDF_SIGNATURE.every((byte, index) => bytes[index] === byte)
-  );
+  return request(href, signal, async (response) => {
+    const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const attachment = /^\s*attachment/i.test(response.headers.get("content-disposition") || "");
+    const bytes = await readLimited(response, PDF_SIGNATURE.length);
+    return (
+      type === "application/pdf" &&
+      !attachment &&
+      PDF_SIGNATURE.every((byte, index) => bytes[index] === byte)
+    );
+  });
 }
 
 export async function readDocumentText(
@@ -82,7 +90,7 @@ export async function readDocumentText(
   signal: AbortSignal,
   limit = DOCUMENT_PREVIEW_BYTES,
 ): Promise<DocumentText> {
-  const bytes = await readLimited(await request(href, signal), limit);
+  const bytes = await request(href, signal, (response) => readLimited(response, limit));
   if (bytes.subarray(0, BINARY_CHECK_BYTES).includes(0)) return { status: "binary" };
   const truncated = bytes.length > limit;
   // A streaming decode leaves out a character the limit cut in half.

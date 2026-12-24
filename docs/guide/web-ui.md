@@ -778,6 +778,27 @@ the instance's upload bandwidth. Public Cloudflare Tunnel access remains subject
 to Cloudflare's video/large-file distribution terms; preview support does not
 establish an exemption or add a Cloudflare Stream subscription.
 
+### Direct LAN route for a public address
+
+When you open CCCC from its public address on a device that shares a network with the
+computer running it, the page connects to that computer directly in the background. Messages,
+page data, terminals and files then stay on your network. The address and your sign-in do not
+change. The status bar shows **LAN** or **Public**; on a phone, look under the Group name in
+the menu.
+
+If the direct connection cannot be made or is lost, the page goes on over the public address
+and tries again later. A message sent at that moment is delivered once. A terminal attaches
+again where it was; keys typed in the seconds before a loss is noticed can be missed.
+
+- Every request passes the same sign-in, permission and origin checks as on the public
+  address. The device never counts as this computer, so it gets no passwordless local access.
+- Signing in and out, the page itself, embedded web pages, voice, message audio, and files
+  over 256 MB stay on the public address. Pictures, videos and PDFs over 64 MB do too.
+- No STUN or relay server is used. The host listens on temporary UDP ports of its network
+  addresses only while a signed-in page is connected; a firewall that blocks them, or a Wi-Fi
+  that isolates its devices, simply leaves you on the public address.
+- `CCCC_WEB_LAN_ROUTE=off` turns it off.
+
 ### Inspect images and diagrams
 
 Workspace images, expanded message images, Mermaid diagrams, Presentation images and enlarged

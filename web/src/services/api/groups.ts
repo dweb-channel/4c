@@ -49,6 +49,7 @@ import {
   voiceTranscriptRevisionBody,
   type VoiceTranscriptRevisionPayload,
 } from "./voiceTranscriptRevision";
+import { routeRead } from "../lan/lanRoute";
 
 export async function fetchGroups() {
   return reuseRecentReadRequest(groupsRequestKey(), RECENT_BOOTSTRAP_READ_TTL_MS, () =>
@@ -1444,24 +1445,24 @@ export async function exportGroupCopy(
   groupId: string,
 ): Promise<ApiResponse<{ blob: Blob; filename: string }>> {
   try {
-    const resp = await fetch(
-      withAuthToken(`/api/v1/groups/${encodeURIComponent(groupId)}/copy/export`),
-    );
-    if (!resp.ok) {
-      let message = `Server returned ${resp.status}`;
-      try {
-        const data = await resp.json();
-        message = String(data?.error?.message || data?.detail?.message || message);
-      } catch {
-        void 0;
+    const address = withAuthToken(`/api/v1/groups/${encodeURIComponent(groupId)}/copy/export`);
+    return await routeRead(address, {}, async (resp) => {
+      if (!resp.ok) {
+        let message = `Server returned ${resp.status}`;
+        try {
+          const data = await resp.json();
+          message = String(data?.error?.message || data?.detail?.message || message);
+        } catch {
+          void 0;
+        }
+        return { ok: false as const, error: { code: "COPY_EXPORT_FAILED", message } };
       }
-      return { ok: false, error: { code: "COPY_EXPORT_FAILED", message } };
-    }
-    const filename = filenameFromContentDisposition(
-      resp.headers.get("content-disposition") || "",
-      `cccc-group-${groupId}.zip`,
-    );
-    return { ok: true, result: { blob: await resp.blob(), filename } };
+      const filename = filenameFromContentDisposition(
+        resp.headers.get("content-disposition") || "",
+        `cccc-group-${groupId}.zip`,
+      );
+      return { ok: true as const, result: { blob: await resp.blob(), filename } };
+    });
   } catch (error) {
     return {
       ok: false,

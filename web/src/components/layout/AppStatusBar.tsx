@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
+import { RouteLabel } from "./RouteLabel";
 
 /**
  * 桌面端 24px 极细状态底栏：承接主机资源读数与连接状态，
@@ -47,7 +48,9 @@ export function AppStatusBar({
           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${connectionTone}`} />
           {sseStatus !== "connected" ? (
             <span>{t(sseStatus === "connecting" ? "reconnecting" : "disconnected")}</span>
-          ) : null}
+          ) : (
+            <RouteLabel />
+          )}
         </span>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { EventStreamTransport } from "./transport";
 import { frameAccessPaused, subscribeFrameAccess } from "../../features/connect/frameAccess";
+import { subscribeRoute } from "../lan/lanRoute";
 
 export type Channel = "global" | "ledger" | "headless";
 export class EventStreamSource extends EventTarget {
@@ -44,6 +45,7 @@ let transport: EventStreamTransport | null = null;
 const unsubscribeFrameAccess = subscribeFrameAccess(() => {
   transport?.setSuspended(frameAccessPaused());
 });
+const unsubscribeRoute = subscribeRoute(() => transport?.reroute());
 let sequence = 0;
 /** Logical event subscriptions share one socket per page; no HTTP SSE fallback. */
 export function openEventStream(path: string): EventStreamSource {
@@ -75,5 +77,6 @@ export function openEventStream(path: string): EventStreamSource {
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     unsubscribeFrameAccess();
+    unsubscribeRoute();
     transport?.dispose();
   });
