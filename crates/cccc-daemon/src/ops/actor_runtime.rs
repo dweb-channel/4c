@@ -23,8 +23,8 @@ pub(crate) use attributed_reap::reap_group;
 #[cfg(test)]
 pub(super) use confirmation::require_restored_managed_actor;
 pub(super) use confirmation::{
-    AUTOMATIC_LIFECYCLE, actor_response, confirmation_pause_applies, confirmation_required,
-    hermes_setup_open, restore_runtime, user_confirmation_retry,
+    AUTOMATIC_LIFECYCLE, actor_response, apply_fallback_projection, confirmation_pause_applies,
+    confirmation_required, hermes_setup_open, restore_runtime, user_confirmation_retry,
 };
 pub(crate) use owner::{
     OwnerIdentity, OwnerState, RegisteredOwner, as_launched, delivery_owner, hold_browser_work,

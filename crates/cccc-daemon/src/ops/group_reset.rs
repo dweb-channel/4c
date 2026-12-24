@@ -134,6 +134,11 @@ fn prepare_replacement(
                 document,
                 &cccc_core::runtime_switches::for_copy(old),
             );
+            // 同实例重置保留仍处于备用态成员的主配置寄存记录（私有环境变量已一并复制）。
+            cccc_core::fallback_primaries::set_records(
+                document,
+                &cccc_core::fallback_primaries::for_reset(old),
+            );
             for actor in &mut document.actors {
                 actor.avatar_asset_path.clear();
             }

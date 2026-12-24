@@ -111,6 +111,7 @@ pub fn export(store: &GroupStore, group_id: &str) -> io::Result<(Vec<u8>, Manife
         return Err(switch_in_progress());
     }
     let switches = crate::runtime_switches::records(&group);
+    let primaries = crate::fallback_primaries::records(&group);
     let members = group.actors.clone();
     scrub_group(&mut group);
     let mut files = collect_files(&store.group_dir(group_id)?)?;
@@ -118,7 +119,10 @@ pub fn export(store: &GroupStore, group_id: &str) -> io::Result<(Vec<u8>, Manife
     // locks. A member changed in between, by a runtime switch or otherwise,
     // would leave a copy whose members do not match its history.
     let current = store.load(group_id)?;
-    if crate::runtime_switches::records(&current) != switches || current.actors != members {
+    if crate::runtime_switches::records(&current) != switches
+        || crate::fallback_primaries::records(&current) != primaries
+        || current.actors != members
+    {
         return Err(io::Error::other(
             "This Group's members changed while it was being copied; copy it again",
         ));
@@ -677,6 +681,9 @@ fn scrub_group(group: &mut GroupDoc) {
     // Only native sources that members left travel with a copy.
     let switches = crate::runtime_switches::for_copy(group);
     crate::runtime_switches::set_records(group, &switches);
+    // 导出/复制时剥离寄存主配置里的 env，避免泄露配置环境变量。
+    let primaries = crate::fallback_primaries::for_copy(group);
+    crate::fallback_primaries::set_records(group, &primaries);
     group.extra.remove("im_bridge");
     group.extra.remove("im");
     for actor in &mut group.actors {
@@ -700,6 +707,17 @@ fn sanitize_import_profiles(store: &GroupStore, group: &mut GroupDoc) -> io::Res
             actor.profile_scope = "global".into();
             actor.profile_owner.clear();
             actor.profile_revision_applied = 0;
+        }
+        if !actor.fallback_profile_id.is_empty()
+            && profiles
+                .get_ref(
+                    &actor.fallback_profile_id,
+                    &actor.fallback_profile_scope,
+                    &actor.fallback_profile_owner,
+                )?
+                .is_none()
+        {
+            actor.clear_fallback_profile();
         }
     }
     Ok(())
@@ -1580,5 +1598,40 @@ mod tests {
             imported.actors[0].runtime,
             cccc_contracts::ActorRuntime::Codex
         );
+    }
+
+    #[test]
+    fn export_scrubs_stashed_fallback_primary_env_in_zip_archive() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = crate::HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home).expect("store");
+        let source = store.create("fallback export", "").expect("group");
+        store
+            .mutate(&source.group_id, |doc| {
+                let mut primary = cccc_contracts::Actor::new("a");
+                primary.runtime = cccc_contracts::ActorRuntime::Claude;
+                primary
+                    .env
+                    .insert("PRIMARY_SECRET_ENV".into(), "must-not-leak".into());
+                let stashed = crate::fallback_primaries::StashedPrimary::capture(&primary);
+                let mut active = primary;
+                active.runtime = cccc_contracts::ActorRuntime::Antigravity;
+                active.env.clear();
+                doc.actors.push(active);
+                crate::fallback_primaries::stash(doc, stashed);
+                Ok(())
+            })
+            .expect("seed stashed primary");
+
+        let (bytes, _, _) = export(&store, &source.group_id).expect("export");
+        let mut archive = ZipArchive::new(Cursor::new(&bytes)).expect("zip");
+        let mut group_yaml = String::new();
+        archive
+            .by_name("group/group.yaml")
+            .expect("group.yaml")
+            .read_to_string(&mut group_yaml)
+            .expect("read group.yaml");
+        assert!(!group_yaml.contains("must-not-leak"));
+        assert!(!group_yaml.contains("PRIMARY_SECRET_ENV"));
     }
 }

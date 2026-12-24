@@ -7,7 +7,8 @@ use cccc_core::actors;
 use cccc_core::ledger;
 use cccc_core::permissions::{self, ActorAction};
 use cccc_core::{
-    GroupDoc, GroupStore, HomeLayout, group_scope, runtime_switches, web_model_connectors,
+    GroupDoc, GroupStore, HomeLayout, fallback_primaries, group_scope, runtime_switches,
+    web_model_connectors,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -18,6 +19,22 @@ use crate::ops::{
 };
 
 const RUNTIME_STATES_KEY: &str = "runtime_states";
+
+/// 处于备用配置运行态（`fallback_active == true`）时禁止修改的字段。
+/// 标题、备注、头像、工作目录等非运行元数据仍可正常修改保存。
+const FALLBACK_ACTIVE_LOCKED_FIELDS: &[&str] = &[
+    "runtime",
+    "runtime_mode",
+    "command",
+    "env",
+    "submit",
+    "background_session",
+    "profile_scope",
+    "profile_owner",
+    "fallback_profile_id",
+    "fallback_profile_scope",
+    "fallback_profile_owner",
+];
 
 #[cfg(all(test, unix))]
 #[path = "actors_confirmation_tests.rs"]
@@ -95,6 +112,9 @@ fn add(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         actor = actor_profile_runtime::link(home, &actor, &actor.profile_id)?;
         actor.runtime.require_active()?;
     }
+    normalize_fallback_fields(&mut actor);
+    let primary_runtime = actor.runtime;
+    validate_fallback_binding(home, request, &mut actor, primary_runtime)?;
     actor.normalize_runtime_constraints();
     actor.default_scope_key = normalize_default_scope_key(&group, &actor.default_scope_key)?;
     let added = store(home)?
@@ -170,7 +190,9 @@ fn add(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     if let Err(error) = super::local_headless::retry_confirmation(&group_id, &added.id) {
         tracing::warn!(%error, %group_id, actor_id = %added.id, "new Actor confirmation cleanup failed");
     }
-    let mut result = json!({"actor": added, "event": event});
+    let mut actor_json = json!(added);
+    actor_runtime::apply_fallback_projection(&group, &added, &mut actor_json);
+    let mut result = json!({"actor": actor_json, "event": event});
     if added.runtime == ActorRuntime::Qoder && added.runtime_mode == RuntimeMode::Default {
         result["startup_advisory"] = json!(
             "Qoder TUI holds messages until you open its Web terminal and select Done, send now once its input box is ready. For unattended delivery, select ACP (runtime_mode=acp, or --runtime-mode acp in the CLI)."
@@ -187,6 +209,12 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     super::actor_switch::refuse_pending(home, &group_id, &actor_id)?;
     let profile_id = string_arg(request, "profile_id").unwrap_or_default();
     let profile_action = string_arg(request, "profile_action").unwrap_or_default();
+    let has_profile_id_arg = request.args.contains_key("profile_id")
+        || request
+            .args
+            .get("patch")
+            .and_then(Value::as_object)
+            .is_some_and(|obj| obj.contains_key("profile_id"));
     if !profile_id.is_empty() && !profile_action.is_empty() {
         return Err(OpError::new(
             "invalid_args",
@@ -247,6 +275,8 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     patch.remove("runtime_confirmation_required");
     patch.remove("runtime_confirmation_paused");
     patch.remove("runtime_confirmation_pause_reason");
+    patch.remove("fallback_active");
+    patch.remove("primary_runtime");
     patch.remove(actor_runtime::AUTOMATIC_LIFECYCLE);
     if let Some(value) = patch.get("default_scope_key") {
         let reference = value
@@ -273,10 +303,56 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         ));
     }
     let original_actor = current.clone();
+    // 备用态只读保护：优先返回 `fallback_active`，避免落入 linked readonly 或 same_runtime 误报。
+    if fallback_primaries::is_active(&group, current) {
+        let touches_locked = has_profile_id_arg
+            || !profile_action.is_empty()
+            || patch
+                .keys()
+                .any(|key| FALLBACK_ACTIVE_LOCKED_FIELDS.contains(&key.as_str()));
+        if touches_locked {
+            return Err(OpError::new(
+                "fallback_active",
+                "Switch back to the primary configuration before editing runtime, Profile, or fallback settings",
+            ));
+        }
+    }
+    // 清除备用 Profile 时一并复位 scope/owner，避免残留无效归属字段。
+    if let Some(raw_fallback_id) = patch.get("fallback_profile_id").and_then(Value::as_str) {
+        let trimmed = raw_fallback_id.trim().to_owned();
+        if trimmed.is_empty() {
+            patch.insert("fallback_profile_id".into(), Value::String(String::new()));
+            patch.insert(
+                "fallback_profile_scope".into(),
+                Value::String("global".into()),
+            );
+            patch.insert(
+                "fallback_profile_owner".into(),
+                Value::String(String::new()),
+            );
+        } else {
+            patch.insert("fallback_profile_id".into(), Value::String(trimmed));
+            if patch
+                .get("fallback_profile_scope")
+                .and_then(Value::as_str)
+                .is_some_and(|scope| scope.trim().is_empty())
+            {
+                patch.insert(
+                    "fallback_profile_scope".into(),
+                    Value::String("global".into()),
+                );
+            }
+        }
+    }
     let profile_reference_patched = !current.profile_id.is_empty()
         && (patch.contains_key("profile_scope") || patch.contains_key("profile_owner"));
     if !current.external_session_id.is_empty()
-        && (!profile_id.is_empty() || !profile_action.is_empty())
+        && (!profile_id.is_empty()
+            || !profile_action.is_empty()
+            || patch
+                .get("fallback_profile_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty()))
     {
         return Err(OpError::new(
             "external_session_owned",
@@ -330,6 +406,17 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         actor_profile_runtime::configured_runtime(home, &final_preview)
             .unwrap_or(final_preview.runtime)
     };
+    normalize_fallback_fields(&mut final_preview);
+    let fallback_changed = final_preview.fallback_profile_id != original_actor.fallback_profile_id
+        || final_preview.fallback_profile_scope != original_actor.fallback_profile_scope
+        || final_preview.fallback_profile_owner != original_actor.fallback_profile_owner;
+    let primary_changed = final_preview.runtime != original_actor.runtime
+        || final_preview.profile_id != original_actor.profile_id
+        || final_preview.profile_scope != original_actor.profile_scope
+        || final_preview.profile_owner != original_actor.profile_owner;
+    if fallback_changed || (primary_changed && final_preview.has_fallback_profile()) {
+        validate_fallback_binding(home, request, &mut final_preview, configured_runtime)?;
+    }
     let mut enabled_patched = patch.contains_key("enabled");
     if let Err(retired) = configured_runtime.require_active() {
         let profile_changed = final_preview.profile_id != original_actor.profile_id
@@ -414,6 +501,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 patched
             };
             final_actor.role = None;
+            normalize_fallback_fields(&mut final_actor);
             final_actor.normalize_runtime_constraints();
             let index = doc
                 .actors
@@ -584,10 +672,11 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     if enabling_native {
         actor_delivery::dispatch_unread(home, &updated_group, &actor_id);
     }
-    let actor = actor_runtime::actor_response(home, &group_id, &actor);
+    let mut actor_json = actor_runtime::actor_response(home, &group_id, &actor);
+    actor_runtime::apply_fallback_projection(&updated_group, &actor, &mut actor_json);
     object(
-        json!({"runtime_confirmation_required":actor["runtime_confirmation_required"],
-        "actor": actor, "event": event}),
+        json!({"runtime_confirmation_required":actor_json["runtime_confirmation_required"],
+        "actor": actor_json, "event": event}),
     )
 }
 
@@ -710,6 +799,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let _browser_work = actor_runtime::hold_browser_work(home, &group_id, &actor_id)?;
     let original_web_model_target = web_model_target(&group, &actor_id).cloned();
     let original_runtime_state = runtime_state(&group, &actor_id).cloned();
+    let original_fallback_primary = fallback_primaries::for_actor(&group, &original_actor);
     let original_secrets = actor_secrets::values(home, &group_id, &actor_id)?;
     actor_delivery::shutdown_actor(&group_id, &actor_id);
     if let Err(error) = actor_runtime::apply(home, &group, &actor_id, "actor.stop") {
@@ -753,6 +843,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                     index,
                     web_model_target: original_web_model_target,
                     runtime_state: original_runtime_state,
+                    fallback_primary: original_fallback_primary,
                     connector_entries: Vec::new(),
                     secrets: original_secrets,
                 },
@@ -767,6 +858,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         index,
         web_model_target: original_web_model_target,
         runtime_state: original_runtime_state,
+        fallback_primary: original_fallback_primary,
         connector_entries: retired_connectors,
         secrets: original_secrets,
     };
@@ -839,11 +931,13 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     // Not with the removal itself: a removal that fails restores the member,
     // which still needs its records. A leftover record names no member and
     // has no effect.
-    if !runtime_switches::records(&group).is_empty()
+    if (!runtime_switches::records(&group).is_empty()
+        || !fallback_primaries::records(&group).is_empty())
         && let Err(error) = store(home).and_then(|store| {
             store
                 .mutate(&group_id, |doc| {
                     runtime_switches::prune(doc);
+                    fallback_primaries::prune(doc);
                     Ok(())
                 })
                 .map_err(OpError::io)
@@ -1440,6 +1534,71 @@ fn actor_from_args(request: &DaemonRequest) -> Result<Actor, OpError> {
         }
     }
     serde_json::from_value(value).map_err(OpError::invalid)
+}
+
+fn normalize_fallback_fields(actor: &mut Actor) {
+    actor.fallback_profile_id = actor.fallback_profile_id.trim().to_owned();
+    if actor.fallback_profile_id.is_empty() {
+        actor.clear_fallback_profile();
+    } else if actor.fallback_profile_scope.trim().is_empty() {
+        actor.fallback_profile_scope = "global".into();
+    }
+}
+
+/// 校验备用 Profile 绑定：仅托管型非 Web Model 成员可配，必须有链接权限，
+/// 且备用 Profile 须为非 Web Model 的活跃运行时，并与主配置运行时不同。
+fn validate_fallback_binding(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+    actor: &mut Actor,
+    primary_runtime: ActorRuntime,
+) -> Result<(), OpError> {
+    normalize_fallback_fields(actor);
+    if actor.fallback_profile_id.is_empty() {
+        return Ok(());
+    }
+    if !actor.external_session_id.is_empty() {
+        return Err(OpError::new(
+            "external_session_owned",
+            "Native runtime configuration belongs to the original session",
+        ));
+    }
+    if primary_runtime.is_web_model() {
+        return Err(OpError::new(
+            "invalid_args",
+            "Fallback Profile is only supported for managed non-Web Model members",
+        ));
+    }
+    super::profile_access::require_profile_ref_link(
+        home,
+        request,
+        &actor.fallback_profile_id,
+        &actor.fallback_profile_scope,
+        &actor.fallback_profile_owner,
+    )?;
+    let fallback_cfg = cccc_core::profiles::ProfileStore::new(home.clone())
+        .map_err(OpError::io)?
+        .runtime_ref(
+            &actor.fallback_profile_id,
+            &actor.fallback_profile_scope,
+            &actor.fallback_profile_owner,
+        )
+        .map_err(|error| OpError::new("invalid_profile", error.to_string()))?
+        .ok_or_else(|| OpError::new("profile_not_found", "fallback profile not found"))?;
+    fallback_cfg.runtime.require_active()?;
+    if fallback_cfg.runtime.is_web_model() {
+        return Err(OpError::new(
+            "invalid_args",
+            "Fallback Profile cannot use a Web Model runtime",
+        ));
+    }
+    if fallback_cfg.runtime == primary_runtime {
+        return Err(OpError::new(
+            "fallback_same_runtime",
+            "Fallback Profile must use a different runtime from the primary configuration",
+        ));
+    }
+    Ok(())
 }
 
 fn normalize_default_scope_key(group: &GroupDoc, reference: &str) -> Result<String, OpError> {

@@ -86,6 +86,8 @@ fn group_snapshot(home: &cccc_core::HomeLayout, group: GroupDoc) -> Value {
         object.remove("im");
         object.remove("im_bridge");
         object.remove(actors::WEB_MODEL_BROWSER_TARGETS_KEY);
+        // 寄存主配置含主配置 env，绝不通过 group_show 对外暴露。
+        object.remove(cccc_core::fallback_primaries::KEY);
         object.insert("desired_running".into(), Value::Bool(desired_running));
         object.insert("runtime_status".into(), runtime_status.clone());
         if available {
@@ -99,6 +101,7 @@ fn group_snapshot(home: &cccc_core::HomeLayout, group: GroupDoc) -> Value {
             for (item, actor) in items.iter_mut().zip(&group.actors) {
                 item["role"] = serde_json::to_value(actors::effective_role(&group, &actor.id))
                     .unwrap_or(Value::Null);
+                super::actor_runtime::apply_fallback_projection(&group, actor, item);
                 let status = actor_runtime_status::resolve(home, &group, actor);
                 if status.available {
                     item["running"] = Value::Bool(status.running);

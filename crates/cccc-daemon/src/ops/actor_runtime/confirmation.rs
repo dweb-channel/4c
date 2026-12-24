@@ -143,6 +143,24 @@ pub(in crate::ops) fn actor_response(
     value
 }
 
+/// 将备用切换派生只读字段（`fallback_active`、`primary_runtime`）注入成员响应对象。
+/// 严禁暴露寄存主配置中的 `env` 或其他内部字段。
+pub(in crate::ops) fn apply_fallback_projection(
+    group: &GroupDoc,
+    actor: &Actor,
+    value: &mut serde_json::Value,
+) {
+    if let Some(object) = value.as_object_mut() {
+        if let Some(stashed) = cccc_core::fallback_primaries::for_actor(group, actor) {
+            object.insert("fallback_active".into(), serde_json::Value::Bool(true));
+            object.insert("primary_runtime".into(), serde_json::json!(stashed.runtime));
+        } else {
+            object.insert("fallback_active".into(), serde_json::Value::Bool(false));
+            object.remove("primary_runtime");
+        }
+    }
+}
+
 /// Keep an interactive recovery terminal open, while reporting an unfinished rollback honestly.
 pub(in crate::ops) fn restore_runtime(
     home: &HomeLayout,

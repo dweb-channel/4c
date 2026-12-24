@@ -329,6 +329,12 @@ pub struct Actor {
     pub profile_owner: String,
     #[serde(default)]
     pub profile_revision_applied: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fallback_profile_id: String,
+    #[serde(default = "global_scope")]
+    pub fallback_profile_scope: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fallback_profile_owner: String,
     #[serde(default)]
     pub created_at: String,
     /// Stable for one Actor registration, replaced when that Actor is recreated.
@@ -380,6 +386,9 @@ impl Actor {
             profile_scope: global_scope(),
             profile_owner: String::new(),
             profile_revision_applied: 0,
+            fallback_profile_id: String::new(),
+            fallback_profile_scope: global_scope(),
+            fallback_profile_owner: String::new(),
             created_at: now.clone(),
             generation: String::new(),
             updated_at: now,
@@ -398,6 +407,17 @@ impl Actor {
         if self.runtime.is_web_model() {
             self.command.clear();
         }
+    }
+
+    #[must_use]
+    pub fn has_fallback_profile(&self) -> bool {
+        !self.fallback_profile_id.is_empty()
+    }
+
+    pub fn clear_fallback_profile(&mut self) {
+        self.fallback_profile_id.clear();
+        self.fallback_profile_scope = global_scope();
+        self.fallback_profile_owner.clear();
     }
 }
 

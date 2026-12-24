@@ -12,6 +12,7 @@ use super::operation::{Operation, Policy::GlobalWrite};
 use cccc_contracts::local_session::LocalSessionSource;
 use cccc_contracts::session_node::RemoteSessionSource;
 use cccc_contracts::{Actor, ActorSubmit, DaemonRequest, Event, GroupState, RuntimeMode, utc_now};
+use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::runtime_switches::{self, Endpoint, SwitchRecord};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, Scope, actors, fs, group_scope, session_nodes};
 use serde_json::{Map, Value, json};
@@ -21,6 +22,7 @@ use crate::ops::actor_delivery::{self, DeliveryFence, ShutdownReason};
 use crate::ops::{actor_profile_runtime, actor_runtime, runtime_delivery};
 
 mod completion;
+mod fallback;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -41,6 +43,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "actor_runtime_switch" => Operation::new(GlobalWrite, switch),
         "actor_runtime_switch_complete" => Operation::new(GlobalWrite, complete),
+        "actor_fallback_switch" => Operation::new(GlobalWrite, fallback::switch),
         _ => return None,
     })
 }
@@ -70,6 +73,15 @@ enum ConfirmedSource {
     Device(RemoteSessionSource),
 }
 
+enum FallbackMutation {
+    /// 普通永久切换（actor_runtime_switch）：删除寄存主配置记录。
+    Clear,
+    /// 切到备用 Profile：在同一次 mutate 中保存主配置。
+    Stash(StashedPrimary),
+    /// 切回主配置：在同一次 mutate 中删除寄存记录。
+    Restore,
+}
+
 /// The member as it will be committed, and what the switch does around it.
 struct Plan {
     actor: Actor,
@@ -82,6 +94,7 @@ struct Plan {
     /// completion, so the new configuration never sees those values, and a
     /// failure before the commit removes nothing.
     clear_private_env: bool,
+    fallback_mutation: FallbackMutation,
 }
 
 /// Keeps other work off the member until its switch is committed and complete:
@@ -386,6 +399,7 @@ fn plan_native(
     // A managed configuration is discarded, not kept dormant: a native member
     // must not carry a launch command, environment or Profile link.
     clear_managed_configuration(&mut actor);
+    actor.clear_fallback_profile();
     if actor.title.is_empty() || automatic_title(home, current) {
         actor.title.clone_from(&source.title);
     }
@@ -401,6 +415,7 @@ fn plan_native(
         attach_scope,
         source: Some(confirmed),
         clear_private_env: was_managed,
+        fallback_mutation: FallbackMutation::Clear,
     })
 }
 
@@ -422,6 +437,7 @@ fn plan_managed(
 ) -> Result<Plan, OpError> {
     let leaving_native = !current.external_session_id.is_empty();
     let leaving_profile = !current.profile_id.is_empty() && profile.id.is_empty();
+    let leaving_fallback = fallback_primaries::is_active(group, current);
     let mut base = current.clone();
     if leaving_native {
         if automatic_title(home, current) {
@@ -487,6 +503,23 @@ fn plan_managed(
         .validate(actor.runtime)
         .map_err(OpError::invalid)?;
     actor.normalize_runtime_constraints();
+    // 永久切换若变成 Web Model 或与原备用 Profile 同运行时，清除不再适用的备用位。
+    if actor.runtime.is_web_model() {
+        actor.clear_fallback_profile();
+    } else if actor.has_fallback_profile() {
+        let same_runtime = cccc_core::profiles::ProfileStore::configured_runtime(
+            home,
+            &actor.fallback_profile_id,
+            &actor.fallback_profile_scope,
+            &actor.fallback_profile_owner,
+        )
+        .ok()
+        .flatten()
+        .is_some_and(|fallback_rt| fallback_rt == actor.runtime);
+        if same_runtime {
+            actor.clear_fallback_profile();
+        }
+    }
     // Check the resolved target before giving up the old owner. A switch
     // without a start may save settings for the member's next launch.
     if start
@@ -502,7 +535,7 @@ fn plan_managed(
         }
         // A switch that clears the member's stored private values launches
         // without them.
-        let stored_private = !(leaving_native || leaving_profile);
+        let stored_private = !(leaving_native || leaving_profile || leaving_fallback);
         if let Some(conflict) =
             super::runtime_session::precheck(home, group, &resolved, stored_private)
         {
@@ -526,8 +559,15 @@ fn plan_managed(
         actor,
         attach_scope: None,
         source: None,
-        clear_private_env: leaving_native || leaving_profile,
+        clear_private_env: leaving_native || leaving_profile || leaving_fallback,
+        fallback_mutation: FallbackMutation::Clear,
     })
+}
+
+struct ExecutedSwitch {
+    record: SwitchRecord,
+    completed: Option<completion::Completed>,
+    start: StartReport,
 }
 
 fn execute(
@@ -538,6 +578,24 @@ fn execute(
     current: &Actor,
     plan: Plan,
 ) -> OpResult {
+    let executed = execute_plan(home, request, store, group, current, plan)?;
+    respond(
+        &group.group_id,
+        &current.id,
+        &executed.record,
+        executed.completed.as_ref(),
+        executed.start,
+    )
+}
+
+fn execute_plan(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+    store: &GroupStore,
+    group: &GroupDoc,
+    current: &Actor,
+    plan: Plan,
+) -> Result<ExecutedSwitch, OpError> {
     let group_id = group.group_id.clone();
     let actor_id = current.id.clone();
     let record = SwitchRecord {
@@ -618,7 +676,11 @@ fn execute(
         Ok(completed) => {
             let notice = completed.as_ref().and_then(|done| done.notice.as_ref());
             let start = start_after_commit(home, request, store, &group_id, &record, notice);
-            respond(&group_id, &actor_id, &record, completed.as_ref(), start)
+            Ok(ExecutedSwitch {
+                record,
+                completed,
+                start,
+            })
         }
         Err(error) => {
             tracing::warn!(
@@ -627,7 +689,11 @@ fn execute(
                 message = %error.message,
                 "runtime switch committed; completion is pending"
             );
-            respond(&group_id, &actor_id, &record, None, StartReport::held())
+            Ok(ExecutedSwitch {
+                record,
+                completed: None,
+                start: StartReport::held(),
+            })
         }
     }
 }
@@ -670,6 +736,15 @@ fn commit(
                 doc.scopes.push(scope.clone());
             }
             doc.actors[index] = plan.actor.clone();
+            match &plan.fallback_mutation {
+                FallbackMutation::Stash(stashed) => {
+                    fallback_primaries::stash(doc, stashed.clone());
+                }
+                FallbackMutation::Restore | FallbackMutation::Clear => {
+                    fallback_primaries::remove(doc, &current.id);
+                }
+            }
+            fallback_primaries::prune(doc);
             if current.runtime != plan.actor.runtime {
                 actors::retire_web_model_browser_target(doc, &current.id)?;
             }
@@ -937,6 +1012,16 @@ fn respond(
     completed: Option<&completion::Completed>,
     start: StartReport,
 ) -> OpResult {
+    object(respond_value(group_id, actor_id, record, completed, start))
+}
+
+fn respond_value(
+    group_id: &str,
+    actor_id: &str,
+    record: &SwitchRecord,
+    completed: Option<&completion::Completed>,
+    start: StartReport,
+) -> Value {
     let mut result = json!({
         "group_id": group_id,
         "actor_id": actor_id,
@@ -976,7 +1061,7 @@ fn respond(
     if let Some(notice) = completed.and_then(|done| done.notice.as_ref()) {
         result["notice_event_id"] = json!(notice.id);
     }
-    object(result)
+    result
 }
 
 fn lifecycle_request(request: &DaemonRequest) -> DaemonRequest {

@@ -121,6 +121,12 @@ fn public_target(
             "Configure native session credentials in the original runtime",
         ));
     }
+    if !behind_profile && cccc_core::fallback_primaries::is_active(&group, actor) {
+        return Err(OpError::new(
+            "fallback_active",
+            "Switch back to the primary configuration before changing private environment variables",
+        ));
+    }
     if !behind_profile && !actor.profile_id.trim().is_empty() {
         return Err(OpError::new(
             "actor_profile_linked_readonly",

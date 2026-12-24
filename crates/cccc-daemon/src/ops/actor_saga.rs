@@ -1,4 +1,5 @@
 use cccc_contracts::Actor;
+use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::{GroupStore, HomeLayout, web_model_connectors};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -10,6 +11,7 @@ pub(super) struct RemovedActorSnapshot {
     pub(super) index: usize,
     pub(super) web_model_target: Option<Value>,
     pub(super) runtime_state: Option<Value>,
+    pub(super) fallback_primary: Option<StashedPrimary>,
     pub(super) connector_entries: Vec<Value>,
     pub(super) secrets: BTreeMap<String, String>,
 }
@@ -50,6 +52,7 @@ pub(super) fn restore_removed(
         index,
         web_model_target,
         runtime_state,
+        fallback_primary,
         connector_entries,
         secrets,
     } = snapshot;
@@ -80,6 +83,9 @@ pub(super) fn restore_removed(
                     .as_object_mut()
                     .ok_or_else(|| std::io::Error::other("invalid runtime state store"))?;
                 states.insert(actor_id.clone(), state);
+            }
+            if let Some(stashed) = fallback_primary {
+                fallback_primaries::stash(group, stashed);
             }
             Ok(())
         })
@@ -193,6 +199,7 @@ mod tests {
             .expect("retired connector");
         super::super::actor_secrets::remove(&home, &group_id, "peer").expect("retire secrets");
 
+        let stashed = StashedPrimary::capture(&actor);
         let error = restore_removed(
             &home,
             &group_id,
@@ -201,6 +208,7 @@ mod tests {
                 index: 0,
                 web_model_target: Some(target.clone()),
                 runtime_state: Some(runtime_state.clone()),
+                fallback_primary: Some(stashed.clone()),
                 connector_entries: retired,
                 secrets: secrets.clone(),
             },
@@ -209,6 +217,14 @@ mod tests {
 
         assert_eq!(error.code, "ledger_failed");
         assert_eq!(store.load(&group_id).expect("group").actors[0].id, "peer");
+        assert_eq!(
+            fallback_primaries::for_actor(
+                &store.load(&group_id).expect("group"),
+                &store.load(&group_id).expect("group").actors[0]
+            ),
+            Some(stashed),
+            "the pre-commit removal path must restore stashed fallback primary"
+        );
         assert_eq!(
             super::super::actor_secrets::values(&home, &group_id, "peer").expect("secrets"),
             secrets,

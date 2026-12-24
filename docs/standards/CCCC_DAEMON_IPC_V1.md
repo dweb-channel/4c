@@ -6434,6 +6434,105 @@ Result: the `actor_runtime_switch` result; when nothing is pending,
 `{ group_id: string; actor_id: string; switched: false; completion: "done" }`.
 `actor_switch_pending` when completion still fails.
 
+#### `actor_fallback_switch`
+
+Temporarily switches a managed non-Web Model Actor to its configured fallback
+Runtime Profile (`active: true`) or restores its stashed primary configuration
+(`active: false`). The Actor keeps its id, generation, role, tasks, Mail,
+history, agent state, notes and private env file.
+
+Args:
+```ts
+{
+  group_id: string;
+  actor_id: string;
+  by?: "user";
+  active: boolean;                    // true = switch to fallback, false = restore primary
+  expected_profile_revision?: number; // optional optimistic check on target Profile revision
+  start?: boolean;                    // default true
+}
+```
+
+Notes:
+- Same authorization as `actor_runtime_switch` (local user or Web
+  administrator; cloud connectors, actors and non-administrators receive
+  `permission_denied`). In addition, configuring a fallback Profile in
+  `actor_add`/`actor_update` and switching in `actor_fallback_switch` verify
+  `require_actor_link` on the referenced Profile.
+- Actors carry optional writable fields `fallback_profile_id`,
+  `fallback_profile_scope` (default `"global"`) and `fallback_profile_owner`
+  (clearing `fallback_profile_id` resets scope and owner). Only managed
+  non-Web Model Actors may configure a fallback Profile, and the fallback
+  Profile MUST use an active non-Web Model runtime distinct from the primary
+  runtime (`fallback_same_runtime` otherwise, checked both on configuration and
+  on activation).
+- Stashed primary storage: switching to fallback writes the Actor's primary
+  configuration (`runtime`, `runtime_mode`, `runner`, `submit`, `command`,
+  `env`, `profile_id`, `profile_scope`, `profile_owner`) into
+  `GroupDoc.extra.fallback_primaries` keyed by `actor_id` and
+  `actor_generation`, and links the Actor to the fallback Profile in the same
+  atomic Group commit. `fallback_active` is derived from whether a matching
+  stashed record exists; `actor.runtime` always reflects the currently active
+  engine.
+- Private env preservation: `state/secrets/actors/<group>/<actor>.json` is left
+  untouched (`clear_private_env: false`) on both switch to fallback and restore
+  to primary. While linked to the fallback Profile, `actor_secrets` reads only
+  the fallback Profile's secrets; restoring a custom primary automatically
+  resumes reading the untouched private env file.
+- Restoring primary (`active: false`): restores the stashed fields and removes
+  the stashed record in one atomic Group commit. When the primary configuration
+  was linked to a Profile, the Actor is re-linked against the Profile's latest
+  revision; if that Profile no longer exists, returns
+  `fallback_primary_unavailable`.
+- Idempotency: requesting `active: true` while already in fallback (or
+  `active: false` while already on primary) returns
+  `{ group_id, actor_id, switched: false, fallback_active, completion: "done", actor }`
+  without overwriting the stashed primary record.
+- Active fallback read-only protection: while `fallback_active === true`,
+  `actor_update` rejects edits to runtime settings, Profile link/action, and
+  fallback Profile fields with `fallback_active` (metadata such as `title`,
+  `model_label`, avatar, `default_scope_key`, `enabled` and capability lists
+  remain editable); `actor_env_private_update` also returns `fallback_active`.
+- Permanent switch while in fallback: `actor_runtime_switch` removes the
+  stashed primary record and clears the Actor's private env file.
+- Profile usage & deletion protection: `ProfileStore::usage_ref` includes both
+  fallback bindings (`role: "fallback"`) and stashed primary Profile references
+  (`role: "stashed_primary"`). Deleting any Profile referenced by an active
+  fallback member (either its active fallback Profile or its stashed primary
+  Profile) is refused with `fallback_active`, even with `force_detach: true`.
+  When not in fallback, `force_detach: true` clears the fallback binding
+  without altering the Actor's primary configuration.
+- Redaction & lifecycle: `group_show`, `actor_list`, `actor_add`, `actor_update`
+  and `actor_fallback_switch` never expose `fallback_primaries` or stashed
+  `env`; they project read-only `fallback_active: boolean` and (only when true)
+  `primary_runtime`. Group copy (`group_copy` export/import) scrubs `env` from
+  any stashed primary records. Removing an Actor removes its stashed primary
+  record.
+- Refusal codes: `fallback_not_configured`, `fallback_same_runtime`,
+  `fallback_active`, `fallback_primary_unavailable`, plus standard switch
+  refusals (`actor_switch_pending`, `actor_switch_conflict`,
+  `actor_switch_unsupported`, `profile_not_found`, `permission_denied`,
+  `runtime_retired`).
+
+Result:
+```ts
+{
+  group_id: string;
+  actor_id: string;
+  actor: Actor; // includes fallback_active and (when active) primary_runtime
+  fallback_active: boolean;
+  switched: boolean;
+  completion: "done" | "pending";
+  op_id?: string;
+  from?: Endpoint;
+  to?: Endpoint;
+  started?: boolean;
+  start?: "started" | "pending" | "stopped" | "error" | "held";
+  start_error?: { code: string; message: string; details?: { reason: string } };
+  notice_event_id?: string;
+}
+```
+
 #### `actor_new_session`
 
 Args:
