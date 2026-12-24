@@ -4,9 +4,9 @@
 //! Runs passively from the daemon's 5-second maintenance interval without
 //! blocking the scheduler loop: scanning is read-only, while each actual switch
 //! executes in its own task under `GlobalWrite` and deduplicated by `in_flight`.
-use cccc_contracts::{Actor, ActorRuntime, GroupState, utc_now};
+use cccc_contracts::{Actor, ActorRuntime, GroupState};
 use cccc_core::fallback_auto::{
-    self, AutoSwitchState, ExhaustionDecision, ExhaustionOutcome, FallbackReason,
+    self, AutoSwitchState, ExhaustionDecision, ExhaustionOutcome, FallbackReason, WindowSnapshot,
     WorkspaceTrustStatus,
 };
 use cccc_core::fallback_primaries::{self, StashedPrimary};
@@ -21,10 +21,12 @@ use std::sync::{Mutex, OnceLock};
 #[path = "fallback_auto_notices.rs"]
 mod notices;
 
+pub(crate) use self::notices::execute_notice;
+#[cfg(test)]
+pub(crate) use self::notices::execute_notify_recovered;
 use self::notices::{
-    WaitDirection, append_user_message_once, display_actor_name,
-    format_ambiguous_rate_limit_message, format_failed_message, format_recovered_message,
-    format_switched_message, format_waiting_confirmation_message, runtime_display_label,
+    WaitDirection, append_user_message_once, display_actor_name, format_failed_message,
+    format_switched_message, human_failure_summary, runtime_display_label,
 };
 
 use super::actor_switch::fallback::{AutoSwitchContext, switch_auto};
@@ -39,6 +41,11 @@ pub(crate) const NOT_READY_GRACE_SECS: i64 = 30;
 /// Maximum window after a switch/restore during which we attribute a blocked or
 /// `startup_input_pending` terminal to that transition.
 const NOT_READY_WINDOW_MINUTES: i64 = 30;
+/// Total attempts allowed for transient switch conflicts before giving up on
+/// the current cycle and notifying the user once.
+pub(crate) const MAX_TRANSIENT_RETRIES: u8 = 3;
+/// Short backoff between transient switch retry attempts.
+pub(crate) const TRANSIENT_RETRY_BACKOFF_SECS: i64 = 10;
 
 #[derive(Debug, Clone)]
 pub(crate) enum PendingAction {
@@ -48,6 +55,7 @@ pub(crate) enum PendingAction {
         actor_generation: String,
         primary_runtime: ActorRuntime,
         primary_account_scope: Option<String>,
+        primary_windows: Vec<WindowSnapshot>,
         decision: ExhaustionDecision,
     },
     NotifyRecovered {
@@ -330,12 +338,14 @@ fn collect_group_actions(
         if actor.runtime.is_web_model() || !actor.has_fallback_profile() {
             continue;
         }
-        // Never interrupt an active turn; wait until the turn finishes or fails.
-        if working_state::readiness(home, group, actor) == Readiness::Working {
-            continue;
-        }
         let runtime =
             actor_profile_runtime::configured_runtime(home, actor).unwrap_or(actor.runtime);
+        let signal = fallback_auto::read_signal(home, &group.group_id, actor);
+        let has_fresh_signal = fallback_auto::is_signal_fresh(runtime, signal.as_ref(), now);
+        let readiness = working_state::readiness(home, group, actor);
+        if !can_auto_switch_in_readiness(readiness, has_fresh_signal) {
+            continue;
+        }
         let scope = daemon_usage::actor_account_scope(home, &group.group_id, actor, runtime);
         let usage = usage_limits::read_effective(
             home,
@@ -345,7 +355,6 @@ fn collect_group_actions(
             scope.as_deref(),
             now,
         );
-        let signal = fallback_auto::read_signal(home, &group.group_id, actor);
         match fallback_auto::evaluate_outcome(runtime, usage.as_ref(), signal.as_ref(), now) {
             ExhaustionOutcome::None => {}
             ExhaustionOutcome::AmbiguousRateLimit {
@@ -380,10 +389,9 @@ fn collect_group_actions(
                 ) {
                     continue;
                 }
-                if existing_state
-                    .as_ref()
-                    .is_some_and(|state| state.failed_for_decision(&decision))
-                {
+                if existing_state.as_ref().is_some_and(|state| {
+                    state.failed_for_decision(&decision) || state.is_retry_backoff_active(now)
+                }) {
                     continue;
                 }
                 out.push(PendingAction::AutoSwitch {
@@ -392,11 +400,41 @@ fn collect_group_actions(
                     actor_generation: actors::generation_identity(actor),
                     primary_runtime: runtime,
                     primary_account_scope: scope,
+                    primary_windows: fallback_auto::snapshot_windows(runtime, usage.as_ref()),
                     decision,
                 });
             }
         }
     }
+}
+
+/// Only switches a `Working` member never, and requires a fresh per-member
+/// failure signal when `readiness` is `Unknown` (older runtimes that do not
+/// report working state) or `Blocked` (waiting on a user prompt), so shared
+/// account exhaustion never interrupts active work or a visible user prompt.
+pub(crate) fn can_auto_switch_in_readiness(readiness: Readiness, has_fresh_signal: bool) -> bool {
+    match readiness {
+        Readiness::Working => false,
+        Readiness::Free { .. } | Readiness::Stopped => true,
+        Readiness::Unknown | Readiness::Blocked => has_fresh_signal,
+    }
+}
+
+/// Distinguishes permanent configuration/permission errors from transient
+/// concurrency/runtime conflicts that warrant bounded retries.
+pub(crate) fn is_permanent_switch_error(code: &str) -> bool {
+    matches!(
+        code,
+        "fallback_not_configured"
+            | "profile_not_found"
+            | "invalid_profile"
+            | "fallback_same_runtime"
+            | "invalid_args"
+            | "unsupported"
+            | "forbidden"
+            | "permission_denied"
+            | "actor_not_found"
+    )
 }
 
 fn should_suppress_ambiguous_notice(
@@ -552,6 +590,7 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
         actor_generation,
         primary_runtime,
         primary_account_scope,
+        primary_windows,
         decision,
     } = action
     else {
@@ -577,11 +616,16 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
     {
         return;
     }
-    if working_state::readiness(home, &group, &actor) == Readiness::Working {
-        return;
-    }
+    let now = Utc::now();
     let existing = fallback_auto::for_actor(&group, &actor);
     let signal = fallback_auto::read_signal(home, &group_id, &actor);
+    let has_fresh_signal = fallback_auto::is_signal_fresh(primary_runtime, signal.as_ref(), now);
+    if !can_auto_switch_in_readiness(
+        working_state::readiness(home, &group, &actor),
+        has_fresh_signal,
+    ) {
+        return;
+    }
     if is_decision_suppressed(
         &store,
         &group_id,
@@ -589,10 +633,9 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
         existing.as_ref(),
         &decision,
         signal.as_ref(),
-    ) || existing
-        .as_ref()
-        .is_some_and(|state| state.failed_for_decision(&decision))
-    {
+    ) || existing.as_ref().is_some_and(|state| {
+        state.failed_for_decision(&decision) || state.is_retry_backoff_active(now)
+    }) {
         return;
     }
 
@@ -608,6 +651,7 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
         AutoSwitchContext {
             decision,
             primary_account_scope,
+            primary_windows,
         },
     ) {
         Ok(result) => {
@@ -633,7 +677,7 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
                 &actor_label,
                 &target_runtime_label,
                 resets_at.as_deref(),
-                start_error,
+                start_error.is_some(),
             );
             let _ = append_user_message_once(
                 &store,
@@ -650,6 +694,7 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
                     "reason": reason,
                     "resets_at": resets_at,
                     "cycle_key": cycle_key,
+                    "start_failed": start_error.is_some(),
                 }),
             );
             let _ = store.mutate(&group_id, |doc| {
@@ -668,280 +713,121 @@ pub(crate) fn execute_auto_switch(home: &HomeLayout, action: PendingAction) {
                 &actor_id,
                 "fallback_auto",
                 primary_runtime.wire_name(),
-                resets_at.as_deref(),
+                start_error.or(resets_at.as_deref()),
                 None,
-                "switched",
+                if start_error.is_some() {
+                    "switched_start_failed"
+                } else {
+                    "switched"
+                },
             );
         }
         Err(error) => {
-            let reason_text = error.message.trim().to_owned();
-            let _ = store.mutate(&group_id, |doc| {
-                if let Some(current) = actors::find(doc, &actor_id).cloned()
-                    && actors::generation_identity(&current) == actor_generation
-                {
-                    let mut state = fallback_auto::for_actor(doc, &current)
-                        .unwrap_or_else(|| AutoSwitchState::for_new(&current));
-                    state.failed_cycle_key = Some(cycle_key.clone());
-                    state.failed_resets_at = resets_at.clone();
-                    state.last_error = Some(reason_text.clone());
-                    state.failed_notified_cycle = Some(cycle_key.clone());
-                    fallback_auto::upsert(doc, state);
-                }
-                Ok(())
-            });
-            let text = format_failed_message(primary_runtime, reason, &actor_label, &reason_text);
-            let _ = append_user_message_once(
+            record_switch_failure(
+                home,
                 &store,
                 &group_id,
                 &actor_id,
                 &actor_generation,
+                &actor_label,
+                primary_runtime,
+                reason,
                 &cycle_key,
-                "failed",
-                &text,
-                json!({
-                    "kind": "fallback_auto_switch_failed",
-                    "actor_id": actor_id,
-                    "primary_runtime": primary_runtime.wire_name(),
-                    "reason": reason,
-                    "cycle_key": cycle_key,
-                    "error_code": error.code,
-                }),
-            );
-            fallback_auto::append_diagnostic(
-                home,
-                &group_id,
-                &actor_id,
-                "fallback_auto",
+                resets_at.as_deref(),
                 &error.code,
-                Some(&reason_text),
-                None,
-                "switch_failed",
+                error.message.trim(),
+                Utc::now(),
             );
         }
     }
 }
 
-/// Dispatches non-switching user reminders under a per-Group write lock.
-pub(crate) fn execute_notice(home: &HomeLayout, action: PendingAction) {
-    match action {
-        PendingAction::NotifyRecovered { .. } => execute_notify_recovered(home, action),
-        PendingAction::NotifyAmbiguousRateLimit { .. } => execute_notify_ambiguous(home, action),
-        PendingAction::NotifyWaitingConfirmation { .. } => {
-            execute_notify_waiting_confirmation(home, action)
+/// Records an automatic switch failure. Permanent errors give up on the cycle
+/// and notify once immediately; transient conflicts allow up to
+/// `MAX_TRANSIENT_RETRIES` attempts with short backoff before giving up and
+/// sending one user notification. Raw error text goes only to diagnostics.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_switch_failure(
+    home: &HomeLayout,
+    store: &GroupStore,
+    group_id: &str,
+    actor_id: &str,
+    actor_generation: &str,
+    actor_label: &str,
+    primary_runtime: ActorRuntime,
+    reason: FallbackReason,
+    cycle_key: &str,
+    resets_at: Option<&str>,
+    error_code: &str,
+    raw_error_message: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    let permanent = is_permanent_switch_error(error_code);
+    let summary = human_failure_summary(error_code).to_owned();
+    let mut exhausted = permanent;
+
+    let _ = store.mutate(group_id, |doc| {
+        if let Some(current) = actors::find(doc, actor_id).cloned()
+            && actors::generation_identity(&current) == actor_generation
+        {
+            let mut state = fallback_auto::for_actor(doc, &current)
+                .unwrap_or_else(|| AutoSwitchState::for_new(&current));
+            let attempts = if permanent {
+                MAX_TRANSIENT_RETRIES
+            } else {
+                state.failed_attempts.saturating_add(1)
+            };
+            exhausted = permanent || attempts >= MAX_TRANSIENT_RETRIES;
+            state.failed_attempts = attempts;
+            if exhausted {
+                state.failed_cycle_key = Some(cycle_key.to_owned());
+                state.failed_resets_at = resets_at.map(str::to_owned);
+                state.failed_retry_after = None;
+                state.last_error = Some(summary.clone());
+                state.failed_notified_cycle = Some(cycle_key.to_owned());
+            } else {
+                state.failed_retry_after =
+                    Some((now + Duration::seconds(TRANSIENT_RETRY_BACKOFF_SECS)).to_rfc3339());
+            }
+            fallback_auto::upsert(doc, state);
         }
-        PendingAction::AutoSwitch { .. } => {}
-    }
-}
+        Ok(())
+    });
 
-/// Emits the one-time primary-quota recovery reminder to the user without
-/// automatically restoring the primary runtime.
-pub(crate) fn execute_notify_recovered(home: &HomeLayout, action: PendingAction) {
-    let PendingAction::NotifyRecovered {
+    fallback_auto::append_diagnostic(
+        home,
         group_id,
         actor_id,
-        actor_generation,
-        cycle_key,
-        primary_runtime,
-    } = action
-    else {
-        return;
-    };
-    let Ok(store) = GroupStore::new(home.clone()) else {
-        return;
-    };
-    let Ok(group) = store.load(&group_id) else {
-        return;
-    };
-    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
-        return;
-    };
-    if actors::generation_identity(&actor) != actor_generation
-        || !fallback_primaries::is_active(&group, &actor)
-    {
-        return;
-    }
-    let Some(state) = fallback_auto::for_actor(&group, &actor) else {
-        return;
-    };
-    if state.reason == Some(FallbackReason::BillingError)
-        || state.cycle_key != cycle_key
-        || state.recovered_notified_cycle.as_deref() == Some(cycle_key.as_str())
-    {
-        return;
-    }
+        "fallback_auto",
+        error_code,
+        Some(raw_error_message),
+        None,
+        if exhausted {
+            "switch_failed"
+        } else {
+            "switch_retry_scheduled"
+        },
+    );
 
-    let actor_label = display_actor_name(&actor);
-    let text = format_recovered_message(primary_runtime, &actor_label);
-    if append_user_message_once(
-        &store,
-        &group_id,
-        &actor_id,
-        &actor_generation,
-        &cycle_key,
-        "recovered",
-        &text,
-        json!({
-            "kind": "fallback_primary_recovered",
-            "actor_id": actor_id,
-            "primary_runtime": primary_runtime.wire_name(),
-            "cycle_key": cycle_key,
-        }),
-    )
-    .is_ok()
-    {
-        let _ = store.mutate(&group_id, |doc| {
-            if let Some(current) = actors::find(doc, &actor_id).cloned()
-                && let Some(mut state) = fallback_auto::for_actor(doc, &current)
-                && state.cycle_key == cycle_key
-            {
-                state.recovered_notified_cycle = Some(cycle_key.clone());
-                fallback_auto::upsert(doc, state);
-            }
-            Ok(())
-        });
-    }
-}
-
-fn execute_notify_ambiguous(home: &HomeLayout, action: PendingAction) {
-    let PendingAction::NotifyAmbiguousRateLimit {
-        group_id,
-        actor_id,
-        actor_generation,
-        primary_runtime,
-        signal_recorded_at,
-        error_details,
-        last_assistant_message,
-    } = action
-    else {
-        return;
-    };
-    let Ok(store) = GroupStore::new(home.clone()) else {
-        return;
-    };
-    let Ok(group) = store.load(&group_id) else {
-        return;
-    };
-    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
-        return;
-    };
-    if actors::generation_identity(&actor) != actor_generation
-        || fallback_primaries::is_active(&group, &actor)
-    {
-        return;
-    }
-    let now = Utc::now();
-    let existing = fallback_auto::for_actor(&group, &actor);
-    if should_suppress_ambiguous_notice(existing.as_ref(), &signal_recorded_at, now) {
-        return;
-    }
-    let actor_label = display_actor_name(&actor);
-    let text = format_ambiguous_rate_limit_message(primary_runtime, &actor_label);
-    if append_user_message_once(
-        &store,
-        &group_id,
-        &actor_id,
-        &actor_generation,
-        &signal_recorded_at,
-        "ambiguous_rate_limit",
-        &text,
-        json!({
-            "kind": "fallback_ambiguous_rate_limit",
-            "actor_id": actor_id,
-            "primary_runtime": primary_runtime.wire_name(),
-            "signal_recorded_at": signal_recorded_at,
-        }),
-    )
-    .is_ok()
-    {
-        let notified_at = utc_now();
-        let _ = store.mutate(&group_id, |doc| {
-            if let Some(current) = actors::find(doc, &actor_id).cloned()
-                && actors::generation_identity(&current) == actor_generation
-            {
-                let mut state = fallback_auto::for_actor(doc, &current)
-                    .unwrap_or_else(|| AutoSwitchState::for_new(&current));
-                state.ambiguous_notified_at = Some(notified_at.clone());
-                state.ambiguous_notified_signal_at = Some(signal_recorded_at.clone());
-                fallback_auto::upsert(doc, state);
-            }
-            Ok(())
-        });
-        fallback_auto::append_diagnostic(
-            home,
-            &group_id,
-            &actor_id,
-            "fallback_auto",
-            "rate_limit",
-            error_details.as_deref(),
-            last_assistant_message.as_deref(),
-            "notified_ambiguous_rate_limit",
+    if exhausted {
+        let text = format_failed_message(primary_runtime, reason, actor_label, error_code);
+        let _ = append_user_message_once(
+            store,
+            group_id,
+            actor_id,
+            actor_generation,
+            cycle_key,
+            "failed",
+            &text,
+            json!({
+                "kind": "fallback_auto_switch_failed",
+                "actor_id": actor_id,
+                "primary_runtime": primary_runtime.wire_name(),
+                "reason": reason,
+                "cycle_key": cycle_key,
+                "error_code": error_code,
+            }),
         );
     }
-}
-
-fn execute_notify_waiting_confirmation(home: &HomeLayout, action: PendingAction) {
-    let PendingAction::NotifyWaitingConfirmation {
-        group_id,
-        actor_id,
-        actor_generation,
-        session_started_at,
-        runtime,
-        direction,
-    } = action
-    else {
-        return;
-    };
-    let Ok(store) = GroupStore::new(home.clone()) else {
-        return;
-    };
-    let Ok(group) = store.load(&group_id) else {
-        return;
-    };
-    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
-        return;
-    };
-    let expected_fallback = direction == WaitDirection::ToFallback;
-    if actors::generation_identity(&actor) != actor_generation
-        || fallback_primaries::is_active(&group, &actor) != expected_fallback
-    {
-        return;
-    }
-    let Some(state) = fallback_auto::for_actor(&group, &actor) else {
-        return;
-    };
-    if state.not_ready_notified_session.as_deref() == Some(session_started_at.as_str()) {
-        return;
-    }
-    let actor_label = display_actor_name(&actor);
-    let text = format_waiting_confirmation_message(&actor_label, runtime, direction);
-    if append_user_message_once(
-        &store,
-        &group_id,
-        &actor_id,
-        &actor_generation,
-        &session_started_at,
-        "waiting_confirmation",
-        &text,
-        json!({
-            "kind": "fallback_waiting_confirmation",
-            "actor_id": actor_id,
-            "runtime": runtime.wire_name(),
-            "direction": direction.as_str(),
-            "session_started_at": session_started_at,
-        }),
-    )
-    .is_ok()
-    {
-        let _ = store.mutate(&group_id, |doc| {
-            if let Some(current) = actors::find(doc, &actor_id).cloned()
-                && actors::generation_identity(&current) == actor_generation
-            {
-                let mut state = fallback_auto::for_actor(doc, &current)
-                    .unwrap_or_else(|| AutoSwitchState::for_new(&current));
-                state.not_ready_notified_session = Some(session_started_at.clone());
-                fallback_auto::upsert(doc, state);
-            }
-            Ok(())
-        });
-    }
+    exhausted
 }

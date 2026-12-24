@@ -68,7 +68,7 @@ fn ambiguous_rate_limit_notifies_user_once_without_auto_switching() {
                     "patch": {
                         "title": "dev",
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy",
                         "enabled": true,
@@ -79,7 +79,8 @@ fn ambiguous_rate_limit_notifies_user_once_without_auto_switching() {
     );
     enable_running_group(&fixture);
 
-    // Rate-limit failure without reached usage_limits or clear quota wording.
+    // Official Claude Code StopFailure doc example ("API Error: Rate limit reached")
+    // without reached usage_limits must notify only and never auto-switch.
     core_auto::write_signal(
         &fixture.home,
         &fixture.group_id,
@@ -89,7 +90,7 @@ fn ambiguous_rate_limit_notifies_user_once_without_auto_switching() {
         "claude_stop_failure",
         "rate_limit",
         Some("429 Too Many Requests".into()),
-        Some("API Error: 429 rate limited".into()),
+        Some("API Error: Rate limit reached".into()),
         None,
     )
     .expect("write signal");
@@ -156,7 +157,7 @@ fn billing_error_has_no_recovery_reminder_and_waits_for_completed_turn_after_res
                     "patch": {
                         "title": "dev",
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy",
                         "enabled": true,
@@ -291,7 +292,7 @@ fn reset_timestamp_drift_within_tolerance_does_not_retrigger_after_manual_restor
                     "actor_id": "x",
                     "patch": {
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy",
                         "enabled": true,
@@ -327,7 +328,7 @@ fn reset_timestamp_drift_within_tolerance_does_not_retrigger_after_manual_restor
     assert_eq!(actions.len(), 1);
     fallback_auto::execute_auto_switch(&fixture.home, actions[0].clone());
 
-    // User manually restores before reset (keeping member enabled/running).
+    // User manually restores before reset (keeping member enabled/running) and waits for idle.
     assert!(
         fixture
             .request(
@@ -337,6 +338,17 @@ fn reset_timestamp_drift_within_tolerance_does_not_retrigger_after_manual_restor
             .ok
     );
     assert!(fixture.group().running);
+    let idle_deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        crate::ops::working_state::readiness(&fixture.home, &fixture.group(), &fixture.actor()),
+        crate::ops::working_state::Readiness::Free { .. }
+    ) {
+        assert!(
+            Instant::now() < idle_deadline,
+            "restored PTY did not report idle"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
 
     // Provider re-reports the same window shifted by 45 seconds.
     let report_drifted = usage_limits::claude_statusline::parse(&json!({
@@ -379,7 +391,7 @@ fn pty_handoff_lists_recent_accepted_unreplied_messages_for_verification() {
                     "actor_id": "x",
                     "patch": {
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy",
                         "enabled": true,
@@ -462,6 +474,12 @@ fn pty_handoff_lists_recent_accepted_unreplied_messages_for_verification() {
         "must include unreplied tail newest-first and omit already-replied old_msg"
     );
     let body = handoff.data["message"].as_str().expect("body");
+    assert_eq!(handoff.data["auto_fallback_reason"], json!("billing_error"));
+    assert!(body.contains("CCCC automatically switched"));
+    assert!(body.contains("credit balance was exhausted"));
+    assert!(!body.contains("The user switched"));
+    assert!(body.contains("continue it immediately without waiting for the user"));
+    assert!(body.contains("CCCC already notified the user"));
     assert!(body.contains(&pending_1.id));
     assert!(body.contains(&pending_2.id));
     assert!(!body.contains(&old_msg.id));
@@ -505,7 +523,7 @@ fn agy_workspace_trust_projection_and_waiting_confirmation_notice_work_read_only
                     "patch": {
                         "title": "dev",
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy-trust",
                         "enabled": true,
@@ -631,7 +649,7 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
     );
     enable_running_group(&fixture);
 
-    // Switch to fallback, then restore back to Claude (which starts and blocks on selection).
+    // Switch to fallback manually (handoff must say "The user switched"), then restore.
     assert!(
         fixture
             .request(
@@ -640,6 +658,11 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
             )
             .ok
     );
+    let manual_handoff = fixture.notices().pop().expect("manual handoff");
+    assert!(manual_handoff.data.get("auto_fallback_reason").is_none());
+    let manual_body = manual_handoff.data["message"].as_str().expect("body");
+    assert!(manual_body.contains("The user switched"));
+    assert!(!manual_body.contains("CCCC automatically switched"));
     assert!(
         fixture
             .request(
@@ -691,4 +714,252 @@ fn restore_to_claude_waiting_for_selection_notifies_user_once() {
     );
     let _ = fixture.request("actor_stop", json!({"actor_id": "x"}));
     let _ = cccc_runtime::stop(&fixture.group_id, "x");
+}
+
+#[test]
+fn unknown_and_blocked_readiness_require_member_failure_signal_before_auto_switch() {
+    use crate::ops::working_state::Readiness;
+
+    // Pure readiness gate check.
+    assert!(!fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Working,
+        true
+    ));
+    assert!(fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Free { since: None },
+        false
+    ));
+    assert!(fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Stopped,
+        false
+    ));
+    assert!(!fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Unknown,
+        false
+    ));
+    assert!(fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Unknown,
+        true
+    ));
+    assert!(!fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Blocked,
+        false
+    ));
+    assert!(fallback_auto::can_auto_switch_in_readiness(
+        Readiness::Blocked,
+        true
+    ));
+
+    // Integration: a running PTY reporting `Blocked` (waiting on a user prompt)
+    // must NOT be auto-switched by shared account exhaustion alone, but DOES
+    // switch once this member itself records a fresh failure signal.
+    let fixture = Fixture::new();
+    let claude_dir = fixture.workspace.join("claude-blocked-guard");
+    std::fs::create_dir_all(&claude_dir).expect("claude dir");
+    upsert_profile(
+        &fixture.home,
+        "fb-agy",
+        "antigravity",
+        &["sh", "-c", "exec sleep 30"],
+    );
+    let blocked_script = "printf '\\033]7501;state=blocked:kind=question\\007'; exec sleep 30";
+    assert!(
+        fixture
+            .request(
+                "actor_update",
+                json!({
+                    "actor_id": "x",
+                    "patch": {
+                        "runtime": "claude",
+                        "command": ["sh", "-c", blocked_script],
+                        "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
+                        "fallback_profile_id": "fb-agy",
+                        "enabled": true,
+                    }
+                }),
+            )
+            .ok
+    );
+    enable_running_group(&fixture);
+    assert!(fixture.request("actor_start", json!({"actor_id": "x"})).ok);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while crate::ops::working_state::readiness(&fixture.home, &fixture.group(), &fixture.actor())
+        != Readiness::Blocked
+    {
+        assert!(Instant::now() < deadline, "PTY did not reach Blocked state");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Shared account usage reaches 100%, but this member has no failure signal of its own.
+    let scope = crate::ops::usage_limits::actor_account_scope(
+        &fixture.home,
+        &fixture.group_id,
+        &fixture.actor(),
+        ActorRuntime::Claude,
+    )
+    .expect("scope");
+    let resets_at = (Utc::now() + chrono::Duration::hours(2)).timestamp();
+    let report = usage_limits::claude_statusline::parse(&json!({
+        "rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": resets_at}}
+    }))
+    .expect("report");
+    usage_limits::record_now_for_scope(&fixture.home, &fixture.group_id, "x", Some(&scope), report)
+        .expect("record");
+    assert!(
+        fallback_auto::scan_actions(&fixture.home).is_empty(),
+        "Blocked member waiting on user prompt must not be interrupted by shared quota alone"
+    );
+
+    // Once this member itself hits a fresh StopFailure, switching is allowed.
+    core_auto::write_signal(
+        &fixture.home,
+        &fixture.group_id,
+        "x",
+        &actors::generation_identity(&fixture.actor()),
+        ActorRuntime::Claude,
+        "claude_stop_failure",
+        "rate_limit",
+        Some("429 Too Many Requests".into()),
+        None,
+        None,
+    )
+    .expect("signal");
+    let actions = fallback_auto::scan_actions(&fixture.home);
+    assert_eq!(actions.len(), 1);
+    assert!(matches!(actions[0], PendingAction::AutoSwitch { .. }));
+
+    let _ = fixture.request("actor_stop", json!({"actor_id": "x"}));
+    let _ = cccc_runtime::stop(&fixture.group_id, "x");
+}
+
+#[test]
+fn transient_switch_failure_retries_with_backoff_then_notifies_once_in_plain_chinese() {
+    let fixture = Fixture::new();
+    let claude_dir = fixture.workspace.join("claude-retry");
+    std::fs::create_dir_all(&claude_dir).expect("claude dir");
+    upsert_profile(
+        &fixture.home,
+        "fb-agy",
+        "antigravity",
+        &["sh", "-c", "exec sleep 30"],
+    );
+    assert!(
+        fixture
+            .request(
+                "actor_update",
+                json!({
+                    "actor_id": "x",
+                    "patch": {
+                        "title": "dev",
+                        "runtime": "claude",
+                        "command": ["sh", "-c", "printf '\\033]7501;state=idle\\007'; exec sleep 30"],
+                        "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
+                        "fallback_profile_id": "fb-agy",
+                        "enabled": true,
+                    }
+                }),
+            )
+            .ok
+    );
+    enable_running_group(&fixture);
+
+    let scope = crate::ops::usage_limits::actor_account_scope(
+        &fixture.home,
+        &fixture.group_id,
+        &fixture.actor(),
+        ActorRuntime::Claude,
+    )
+    .expect("scope");
+    let now = Utc::now();
+    let reset_ts = (now + chrono::Duration::hours(2)).timestamp();
+    let resets_rfc = chrono::DateTime::from_timestamp(reset_ts, 0)
+        .expect("ts")
+        .to_rfc3339();
+    let cycle_key = format!("claude:reset:{resets_rfc}");
+    let report = usage_limits::claude_statusline::parse(&json!({
+        "rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": reset_ts}}
+    }))
+    .expect("report");
+    usage_limits::record_for_scope(
+        &fixture.home,
+        &fixture.group_id,
+        "x",
+        Some(&scope),
+        report,
+        now,
+    )
+    .expect("record");
+
+    let store = fixture.store();
+    let actor_gen = actors::generation_identity(&fixture.actor());
+    let raw_err = "actor_switch_conflict: concurrent user edit in progress";
+
+    // Attempt 1 & 2: transient failure schedules retry backoff and sends NO user notice yet.
+    for attempt in 1..fallback_auto::MAX_TRANSIENT_RETRIES {
+        let t = now + chrono::Duration::seconds(i64::from(attempt - 1) * 15);
+        let exhausted = fallback_auto::record_switch_failure(
+            &fixture.home,
+            &store,
+            &fixture.group_id,
+            "x",
+            &actor_gen,
+            "dev",
+            ActorRuntime::Claude,
+            FallbackReason::UsageLimit,
+            &cycle_key,
+            Some(&resets_rfc),
+            "actor_switch_conflict",
+            raw_err,
+            t,
+        );
+        assert!(!exhausted, "attempt {attempt} should still retry");
+        assert!(user_notices(&fixture).is_empty());
+        // Within backoff window -> scan skips.
+        assert!(
+            fallback_auto::scan_actions_at(&fixture.home, t + chrono::Duration::seconds(2))
+                .is_empty()
+        );
+        // After backoff window -> scan retries.
+        let retry = fallback_auto::scan_actions_at(
+            &fixture.home,
+            t + chrono::Duration::seconds(fallback_auto::TRANSIENT_RETRY_BACKOFF_SECS + 1),
+        );
+        assert_eq!(retry.len(), 1);
+        assert!(matches!(retry[0], PendingAction::AutoSwitch { .. }));
+    }
+
+    // Attempt 3: retries exhausted -> locks cycle and emits one plain Chinese notice without raw English.
+    let final_t = now + chrono::Duration::seconds(60);
+    let exhausted = fallback_auto::record_switch_failure(
+        &fixture.home,
+        &store,
+        &fixture.group_id,
+        "x",
+        &actor_gen,
+        "dev",
+        ActorRuntime::Claude,
+        FallbackReason::UsageLimit,
+        &cycle_key,
+        Some(&resets_rfc),
+        "actor_switch_conflict",
+        raw_err,
+        final_t,
+    );
+    assert!(exhausted);
+    let notices = user_notices(&fixture);
+    assert_eq!(notices.len(), 1);
+    let text = notices[0].data["text"].as_str().expect("text");
+    assert!(text.contains("手动切换"));
+    assert!(
+        !text.contains("concurrent user edit"),
+        "raw English error must stay in diagnostics log, got: {text}"
+    );
+    assert!(
+        fallback_auto::scan_actions_at(&fixture.home, final_t + chrono::Duration::minutes(5))
+            .is_empty(),
+        "cycle must stay locked after retries are exhausted"
+    );
+    let diag = core_auto::diagnostics_path(&fixture.home, &fixture.group_id).expect("diag");
+    let diag_text = std::fs::read_to_string(diag).expect("diag text");
+    assert!(diag_text.contains(raw_err));
 }

@@ -6,7 +6,7 @@
 use cccc_contracts::{Actor, ActorRuntime, DaemonRequest, utc_now};
 use cccc_core::claude_pty_session;
 use cccc_core::fallback_auto::{
-    self, AutoSwitchState, ExhaustionDecision, FallbackReason, FallbackTrigger,
+    self, AutoSwitchState, ExhaustionDecision, FallbackReason, FallbackTrigger, WindowSnapshot,
 };
 use cccc_core::fallback_primaries::{self, StashedClaudeSession, StashedPrimary};
 use cccc_core::profiles::ProfileStore;
@@ -23,6 +23,7 @@ use crate::ops::{actor_profile_runtime, actor_runtime};
 pub(in crate::ops) struct AutoSwitchContext {
     pub decision: ExhaustionDecision,
     pub primary_account_scope: Option<String>,
+    pub primary_windows: Vec<WindowSnapshot>,
 }
 
 pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -280,6 +281,7 @@ fn plan_activate(
             state.cycle_key = ctx.decision.cycle_key;
             state.resets_at = ctx.decision.resets_at;
             state.primary_account_scope = ctx.primary_account_scope;
+            state.switched_windows = ctx.primary_windows;
             state.switched_at = Some(now_rfc3339);
             state.restored_at = None;
             state.suppressed_cycle_key = None;
@@ -287,6 +289,8 @@ fn plan_activate(
             state.suppressed_until_turn_after = None;
             state.failed_cycle_key = None;
             state.failed_resets_at = None;
+            state.failed_attempts = 0;
+            state.failed_retry_after = None;
             state.last_error = None;
             state.not_ready_notified_session = None;
             (state, ctx.decision.interrupted_event_id)
@@ -306,26 +310,36 @@ fn plan_activate(
                 primary_scope.as_deref(),
                 now,
             );
-            let resets_at = fallback_auto::latest_reached_resets_at(
+            let reached = fallback_auto::find_reached_quota(
                 primary_configured_runtime,
                 primary_usage.as_ref(),
                 now,
             );
-            let cycle_key = resets_at
-                .as_deref()
-                .map(|at| format!("{}:reset:{at}", primary_configured_runtime.wire_name()))
-                .unwrap_or_default();
+            let resets_at = reached
+                .as_ref()
+                .and_then(|item| item.latest_resets_at.clone());
+            let cycle_key = match resets_at.as_deref() {
+                Some(at) => format!("{}:reset:{at}", primary_configured_runtime.wire_name()),
+                None if reached.is_some() => {
+                    format!("{}:reached_unknown", primary_configured_runtime.wire_name())
+                }
+                None => String::new(),
+            };
             let mut state = fallback_auto::for_actor(group, current)
                 .unwrap_or_else(|| AutoSwitchState::for_new(current));
             state.trigger = Some(FallbackTrigger::Manual);
-            state.reason = resets_at.as_ref().map(|_| FallbackReason::UsageLimit);
+            state.reason = reached.as_ref().map(|_| FallbackReason::UsageLimit);
             state.cycle_key = cycle_key;
             state.resets_at = resets_at;
             state.primary_account_scope = primary_scope;
+            state.switched_windows =
+                fallback_auto::snapshot_windows(primary_configured_runtime, primary_usage.as_ref());
             state.switched_at = Some(now_rfc3339);
             state.restored_at = None;
             state.failed_cycle_key = None;
             state.failed_resets_at = None;
+            state.failed_attempts = 0;
+            state.failed_retry_after = None;
             state.last_error = None;
             state.not_ready_notified_session = None;
             (state, None)

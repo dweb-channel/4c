@@ -1,12 +1,15 @@
 //! Deduplicated user notification formatting and ledger delivery for automatic
 //! fallback switching. Separated from scanning/state coordination to keep each
 //! module focused on a single responsibility.
-use cccc_contracts::{Actor, ActorRuntime};
-use cccc_core::fallback_auto::{self, FallbackReason};
-use cccc_core::{GroupStore, ledger};
-use chrono::{DateTime, Local};
-use serde_json::Value;
+use cccc_contracts::{Actor, ActorRuntime, utc_now};
+use cccc_core::fallback_auto::{self, AutoSwitchState, FallbackReason};
+use cccc_core::fallback_primaries;
+use cccc_core::{GroupStore, HomeLayout, actors, ledger};
+use chrono::{DateTime, Local, Utc};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+use super::{PendingAction, should_suppress_ambiguous_notice};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_user_message_once(
@@ -84,28 +87,43 @@ pub(super) fn format_local_reset_time(
     }
 }
 
+pub(super) fn human_failure_summary(error_code: &str) -> &'static str {
+    match error_code {
+        "profile_not_found" => "备用配置已不存在，请重新选择备用配置",
+        "fallback_same_runtime" => "备用配置与主配置运行时相同，请更换备用配置",
+        "invalid_profile" | "invalid_args" | "unsupported" => {
+            "备用配置无效，请检查后重试或手动切换"
+        }
+        "forbidden" | "permission_denied" => "当前无权使用该备用配置，请检查权限或更换备用配置",
+        "fallback_not_configured" => "未配置可用的备用配置，请重新设置",
+        _ => "自动切到备用配置失败，请手动切换或检查备用配置",
+    }
+}
+
 pub(super) fn format_switched_message(
     primary_runtime: ActorRuntime,
     reason: FallbackReason,
     actor_label: &str,
     fallback_label: &str,
     resets_at: Option<&str>,
-    start_error: Option<&str>,
+    start_failed: bool,
 ) -> String {
     let primary_label = runtime_display_label(primary_runtime.wire_name());
     let cause = match reason {
         FallbackReason::UsageLimit => "额度用完了",
         FallbackReason::BillingError => "余额用完了",
     };
+    if start_failed {
+        return format!(
+            "{primary_label} {cause}，{actor_label} 已切到 {fallback_label}，但未能自动启动，请前往成员面板手动启动。"
+        );
+    }
     let mut message =
         format!("{primary_label} {cause}，{actor_label} 已换成 {fallback_label} 继续。");
     if reason != FallbackReason::BillingError
         && let Some(formatted) = resets_at.and_then(|at| format_local_reset_time(at, Local::now()))
     {
         message.push_str(&format!("预计 {formatted} 恢复。"));
-    }
-    if let Some(error) = start_error {
-        message.push_str(&format!("但启动备用进程失败：{error}"));
     }
     message
 }
@@ -119,14 +137,15 @@ pub(super) fn format_failed_message(
     primary_runtime: ActorRuntime,
     reason: FallbackReason,
     actor_label: &str,
-    error_reason: &str,
+    error_code: &str,
 ) -> String {
     let primary_label = runtime_display_label(primary_runtime.wire_name());
     let cause = match reason {
         FallbackReason::UsageLimit => "额度用完了",
         FallbackReason::BillingError => "余额用完了",
     };
-    format!("{primary_label} {cause}，但 {actor_label} 自动切到备用配置失败：{error_reason}。")
+    let summary = human_failure_summary(error_code);
+    format!("{primary_label} {cause}，{actor_label} {summary}。")
 }
 
 pub(super) fn format_ambiguous_rate_limit_message(
@@ -170,5 +189,230 @@ pub(super) fn format_waiting_confirmation_message(
         (WaitDirection::ToPrimary, _) => {
             format!("{actor_label} 已切回 {label}，但仍在终端等待确认，请前往终端确认后继续。")
         }
+    }
+}
+
+/// Dispatches non-switching user reminders under a per-Group write lock.
+pub(crate) fn execute_notice(home: &HomeLayout, action: PendingAction) {
+    match action {
+        PendingAction::NotifyRecovered { .. } => execute_notify_recovered(home, action),
+        PendingAction::NotifyAmbiguousRateLimit { .. } => execute_notify_ambiguous(home, action),
+        PendingAction::NotifyWaitingConfirmation { .. } => {
+            execute_notify_waiting_confirmation(home, action)
+        }
+        PendingAction::AutoSwitch { .. } => {}
+    }
+}
+
+/// Emits the one-time primary-quota recovery reminder to the user without
+/// automatically restoring the primary runtime.
+pub(crate) fn execute_notify_recovered(home: &HomeLayout, action: PendingAction) {
+    let PendingAction::NotifyRecovered {
+        group_id,
+        actor_id,
+        actor_generation,
+        cycle_key,
+        primary_runtime,
+    } = action
+    else {
+        return;
+    };
+    let Ok(store) = GroupStore::new(home.clone()) else {
+        return;
+    };
+    let Ok(group) = store.load(&group_id) else {
+        return;
+    };
+    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
+        return;
+    };
+    if actors::generation_identity(&actor) != actor_generation
+        || !fallback_primaries::is_active(&group, &actor)
+    {
+        return;
+    }
+    let Some(state) = fallback_auto::for_actor(&group, &actor) else {
+        return;
+    };
+    if state.reason == Some(FallbackReason::BillingError)
+        || state.cycle_key != cycle_key
+        || state.recovered_notified_cycle.as_deref() == Some(cycle_key.as_str())
+    {
+        return;
+    }
+
+    let actor_label = display_actor_name(&actor);
+    let text = format_recovered_message(primary_runtime, &actor_label);
+    if append_user_message_once(
+        &store,
+        &group_id,
+        &actor_id,
+        &actor_generation,
+        &cycle_key,
+        "recovered",
+        &text,
+        json!({
+            "kind": "fallback_primary_recovered",
+            "actor_id": actor_id,
+            "primary_runtime": primary_runtime.wire_name(),
+            "cycle_key": cycle_key,
+        }),
+    )
+    .is_ok()
+    {
+        let _ = store.mutate(&group_id, |doc| {
+            if let Some(current) = actors::find(doc, &actor_id).cloned()
+                && let Some(mut state) = fallback_auto::for_actor(doc, &current)
+                && state.cycle_key == cycle_key
+            {
+                state.recovered_notified_cycle = Some(cycle_key.clone());
+                fallback_auto::upsert(doc, state);
+            }
+            Ok(())
+        });
+    }
+}
+
+fn execute_notify_ambiguous(home: &HomeLayout, action: PendingAction) {
+    let PendingAction::NotifyAmbiguousRateLimit {
+        group_id,
+        actor_id,
+        actor_generation,
+        primary_runtime,
+        signal_recorded_at,
+        error_details,
+        last_assistant_message,
+    } = action
+    else {
+        return;
+    };
+    let Ok(store) = GroupStore::new(home.clone()) else {
+        return;
+    };
+    let Ok(group) = store.load(&group_id) else {
+        return;
+    };
+    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
+        return;
+    };
+    if actors::generation_identity(&actor) != actor_generation
+        || fallback_primaries::is_active(&group, &actor)
+    {
+        return;
+    }
+    let now = Utc::now();
+    let existing = fallback_auto::for_actor(&group, &actor);
+    if should_suppress_ambiguous_notice(existing.as_ref(), &signal_recorded_at, now) {
+        return;
+    }
+    let actor_label = display_actor_name(&actor);
+    let text = format_ambiguous_rate_limit_message(primary_runtime, &actor_label);
+    if append_user_message_once(
+        &store,
+        &group_id,
+        &actor_id,
+        &actor_generation,
+        &signal_recorded_at,
+        "ambiguous_rate_limit",
+        &text,
+        json!({
+            "kind": "fallback_ambiguous_rate_limit",
+            "actor_id": actor_id,
+            "primary_runtime": primary_runtime.wire_name(),
+            "signal_recorded_at": signal_recorded_at,
+        }),
+    )
+    .is_ok()
+    {
+        let notified_at = utc_now();
+        let _ = store.mutate(&group_id, |doc| {
+            if let Some(current) = actors::find(doc, &actor_id).cloned()
+                && actors::generation_identity(&current) == actor_generation
+            {
+                let mut state = fallback_auto::for_actor(doc, &current)
+                    .unwrap_or_else(|| AutoSwitchState::for_new(&current));
+                state.ambiguous_notified_at = Some(notified_at.clone());
+                state.ambiguous_notified_signal_at = Some(signal_recorded_at.clone());
+                fallback_auto::upsert(doc, state);
+            }
+            Ok(())
+        });
+        fallback_auto::append_diagnostic(
+            home,
+            &group_id,
+            &actor_id,
+            "fallback_auto",
+            "rate_limit",
+            error_details.as_deref(),
+            last_assistant_message.as_deref(),
+            "notified_ambiguous_rate_limit",
+        );
+    }
+}
+
+fn execute_notify_waiting_confirmation(home: &HomeLayout, action: PendingAction) {
+    let PendingAction::NotifyWaitingConfirmation {
+        group_id,
+        actor_id,
+        actor_generation,
+        session_started_at,
+        runtime,
+        direction,
+    } = action
+    else {
+        return;
+    };
+    let Ok(store) = GroupStore::new(home.clone()) else {
+        return;
+    };
+    let Ok(group) = store.load(&group_id) else {
+        return;
+    };
+    let Some(actor) = actors::find(&group, &actor_id).cloned() else {
+        return;
+    };
+    let expected_fallback = direction == WaitDirection::ToFallback;
+    if actors::generation_identity(&actor) != actor_generation
+        || fallback_primaries::is_active(&group, &actor) != expected_fallback
+    {
+        return;
+    }
+    let Some(state) = fallback_auto::for_actor(&group, &actor) else {
+        return;
+    };
+    if state.not_ready_notified_session.as_deref() == Some(session_started_at.as_str()) {
+        return;
+    }
+    let actor_label = display_actor_name(&actor);
+    let text = format_waiting_confirmation_message(&actor_label, runtime, direction);
+    if append_user_message_once(
+        &store,
+        &group_id,
+        &actor_id,
+        &actor_generation,
+        &session_started_at,
+        "waiting_confirmation",
+        &text,
+        json!({
+            "kind": "fallback_waiting_confirmation",
+            "actor_id": actor_id,
+            "runtime": runtime.wire_name(),
+            "direction": direction.as_str(),
+            "session_started_at": session_started_at,
+        }),
+    )
+    .is_ok()
+    {
+        let _ = store.mutate(&group_id, |doc| {
+            if let Some(current) = actors::find(doc, &actor_id).cloned()
+                && actors::generation_identity(&current) == actor_generation
+            {
+                let mut state = fallback_auto::for_actor(doc, &current)
+                    .unwrap_or_else(|| AutoSwitchState::for_new(&current));
+                state.not_ready_notified_session = Some(session_started_at.clone());
+                fallback_auto::upsert(doc, state);
+            }
+            Ok(())
+        });
     }
 }

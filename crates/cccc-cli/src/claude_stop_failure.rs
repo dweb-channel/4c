@@ -163,10 +163,23 @@ mod tests {
         ));
         assert!(fallback_auto::read_signal(&home, &group.group_id, &actor).is_none());
 
-        // Official StopFailure payload including `last_assistant_message`.
+        // Official StopFailure doc example ("API Error: Rate limit reached") records a signal
+        // classified as `rate_limit_generic` (notify-only, not auto-switch).
         assert!(handle(
             &owner,
-            br#"{"hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"You have reached your 5-hour usage limit."}"#
+            br#"{"session_id":"abc123","transcript_path":"/tmp/t.jsonl","cwd":"/tmp","permission_mode":"default","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached"}"#
+        ));
+        let official_signal =
+            fallback_auto::read_signal(&home, &group.group_id, &actor).expect("official signal");
+        assert_eq!(
+            official_signal.last_assistant_message.as_deref(),
+            Some("API Error: Rate limit reached")
+        );
+
+        // Explicit 5-hour quota wording classifies as `rate_limit_quota_hint`.
+        assert!(handle(
+            &owner,
+            br#"{"hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"You have reached your 5-hour limit."}"#
         ));
         let signal = fallback_auto::read_signal(&home, &group.group_id, &actor).expect("signal");
         assert_eq!(signal.error, "rate_limit");
@@ -176,14 +189,15 @@ mod tests {
         );
         assert_eq!(
             signal.last_assistant_message.as_deref(),
-            Some("You have reached your 5-hour usage limit.")
+            Some("You have reached your 5-hour limit.")
         );
         assert_eq!(signal.actor_generation, actors::generation_identity(&actor));
 
         let diag = fallback_auto::diagnostics_path(&home, &group.group_id).expect("diag path");
         let lines = std::fs::read_to_string(diag).expect("diag content");
-        assert_eq!(lines.lines().count(), 3);
+        assert_eq!(lines.lines().count(), 4);
+        assert!(lines.contains("\"decision\":\"rate_limit_generic\""));
         assert!(lines.contains("\"decision\":\"rate_limit_quota_hint\""));
-        assert!(lines.contains("You have reached your 5-hour usage limit."));
+        assert!(lines.contains("You have reached your 5-hour limit."));
     }
 }

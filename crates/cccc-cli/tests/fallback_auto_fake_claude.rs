@@ -254,6 +254,15 @@ assert ran == 2, f"expected user hook + CCCC hook to both run, ran={ran}"
         })
         .expect("handoff notice");
     assert_eq!(handoff.data["target_actor_id"], json!("dev"));
+    assert_eq!(handoff.data["auto_fallback_reason"], json!("billing_error"));
+    let handoff_text = handoff.data["message"].as_str().expect("handoff text");
+    assert!(handoff_text.contains("CCCC automatically switched"));
+    assert!(handoff_text.contains("credit balance was exhausted"));
+    assert!(!handoff_text.contains("The user switched"));
+    assert!(handoff_text.contains("continue it immediately without waiting for the user"));
+    assert!(handoff_text.contains("do not invent new tasks"));
+    assert!(handoff_text.contains("CCCC already notified the user"));
+    assert!(handoff_text.contains("do not send a message"));
 
     // Clean up any spawned fallback process.
     let _ = cccc_runtime::stop(&created.group_id, "dev");

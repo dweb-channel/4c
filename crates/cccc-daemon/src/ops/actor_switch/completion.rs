@@ -3,6 +3,8 @@
 //! cleared. It runs right after the commit, at daemon start before IPC opens,
 //! and on an explicit retry; other changes to the member wait for it.
 use cccc_contracts::{Actor, Event};
+use cccc_core::fallback_auto::{self, FallbackReason, FallbackTrigger};
+use cccc_core::fallback_primaries;
 use cccc_core::runtime_switches::{self, Endpoint, SwitchRecord};
 use cccc_core::{GroupDoc, HomeLayout, actors, group_scope, ledger};
 use serde_json::{Value, json};
@@ -97,6 +99,7 @@ pub(super) fn complete_pending(
             } else {
                 Vec::new()
             };
+            let auto_reason = auto_fallback_reason(&group, actor);
             let mut event = notice(
                 group_id,
                 actor,
@@ -104,6 +107,7 @@ pub(super) fn complete_pending(
                 &notice_id,
                 &describe(&ledger_path, &unconfirmed)?,
                 &describe(&ledger_path, &recent_delivered)?,
+                auto_reason,
             );
             event.id = notice_id;
             event.scope_key = scope_key;
@@ -290,16 +294,25 @@ fn recent_unreplied_deliveries(
     Ok(tail)
 }
 
-fn notice(
-    group_id: &str,
+/// Returns the exhaustion reason when this switch just moved `actor` into
+/// fallback automatically, so the handoff prompt distinguishes automatic
+/// continuation from a manual user switch even after a crash/restart retry.
+fn auto_fallback_reason(group: &GroupDoc, actor: &Actor) -> Option<FallbackReason> {
+    if !fallback_primaries::is_active(group, actor) {
+        return None;
+    }
+    fallback_auto::for_actor(group, actor)
+        .filter(|state| state.trigger == Some(FallbackTrigger::Auto))
+        .map(|state| state.reason.unwrap_or(FallbackReason::UsageLimit))
+}
+
+fn handoff_opening_lines(
     actor: &Actor,
     record: &SwitchRecord,
-    notice_id: &str,
-    unconfirmed: &[Value],
-    recent_delivered: &[Value],
-) -> Event {
-    let mut lines = if record.fallback_restore {
-        vec![
+    auto_reason: Option<FallbackReason>,
+) -> Vec<String> {
+    if record.fallback_restore {
+        return vec![
             format!(
                 "You are now {}. The user restored this member from fallback ({}) back to {}.",
                 actor.id,
@@ -312,23 +325,65 @@ fn notice(
                 .to_owned(),
             "First call cccc_bootstrap and check the latest message history, your tasks and the working directory so you do not redo work already completed during fallback."
                 .to_owned(),
-        ]
-    } else {
-        vec![
+        ];
+    }
+    if let Some(reason) = auto_reason {
+        let cause = match reason {
+            FallbackReason::UsageLimit => "its quota was exhausted",
+            FallbackReason::BillingError => "its credit balance was exhausted",
+        };
+        return vec![
             format!(
-                "You are now {}. The user switched this member from {} to {}.",
+                "You are now {}. CCCC automatically switched this member from {} to {} because {}.",
                 actor.id,
                 endpoint(&record.from),
-                endpoint(&record.to)
+                endpoint(&record.to),
+                cause
             ),
             "Carried over: this member's tasks, agent state, Mail, reply requests and message history."
                 .to_owned(),
-            "CCCC does not move the previous runtime's own conversation or anything it did not record in CCCC. Whether that conversation is still visible or can be resumed depends on the provider and its configuration."
+            "The previous turn may have stopped mid-flight. CCCC does not move the previous runtime's own conversation or anything it did not record in CCCC."
                 .to_owned(),
-            "First call cccc_bootstrap. The previous runtime may not have handled every message it received: check the message history, your tasks and the working directory."
+            "First call cccc_bootstrap, then check your tasks, latest messages, and the working directory. If there is unfinished work, continue it immediately without waiting for the user to ask again. If there is no unfinished work, do not invent new tasks."
                 .to_owned(),
-        ]
-    };
+        ];
+    }
+    vec![
+        format!(
+            "You are now {}. The user switched this member from {} to {}.",
+            actor.id,
+            endpoint(&record.from),
+            endpoint(&record.to)
+        ),
+        "Carried over: this member's tasks, agent state, Mail, reply requests and message history."
+            .to_owned(),
+        "CCCC does not move the previous runtime's own conversation or anything it did not record in CCCC. Whether that conversation is still visible or can be resumed depends on the provider and its configuration."
+            .to_owned(),
+        "First call cccc_bootstrap. The previous runtime may not have handled every message it received: check the message history, your tasks and the working directory."
+            .to_owned(),
+    ]
+}
+
+fn handoff_closing_line(auto_reason: Option<FallbackReason>) -> String {
+    if auto_reason.is_some() {
+        "CCCC already notified the user about this automatic switch. If you take over unfinished work, send the user one short message stating what you picked up and what you will do next; if there is nothing unfinished to continue, do not send a message."
+            .to_owned()
+    } else {
+        "Finally, send the user one short message: what you took over and what you will do next."
+            .to_owned()
+    }
+}
+
+fn notice(
+    group_id: &str,
+    actor: &Actor,
+    record: &SwitchRecord,
+    notice_id: &str,
+    unconfirmed: &[Value],
+    recent_delivered: &[Value],
+    auto_reason: Option<FallbackReason>,
+) -> Event {
+    let mut lines = handoff_opening_lines(actor, record, auto_reason);
     if !unconfirmed.is_empty() {
         lines.push(format!(
             "{} message(s) may have reached the previous runtime; their receipt was not confirmed. They will not be delivered again. Read each with cccc_message_history(event_id) and decide whether it still needs handling:",
@@ -365,10 +420,7 @@ fn notice(
             ));
         }
     }
-    lines.push(
-        "Finally, send the user one short message: what you took over and what you will do next."
-            .to_owned(),
-    );
+    lines.push(handoff_closing_line(auto_reason));
     let mut event = Event::new("system.notify", group_id);
     event.by = "system".into();
     let mut data = json!({
@@ -381,6 +433,9 @@ fn notice(
         "to": record.to,
         "unconfirmed": unconfirmed,
     });
+    if let Some(reason) = auto_reason {
+        data["auto_fallback_reason"] = json!(reason);
+    }
     if !recent_delivered.is_empty() {
         data["recent_delivered_unreplied"] = json!(recent_delivered);
     }
