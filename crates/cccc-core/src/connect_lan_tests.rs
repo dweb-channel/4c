@@ -11,11 +11,11 @@ fn hint(addresses: &[&str], lifetime: i64) -> ConnectLanHint {
 }
 
 #[test]
-fn the_setting_is_off_by_default_and_a_fixed_port_is_not_replaced_by_a_bind() {
+fn the_setting_is_on_by_default_and_a_fixed_port_is_not_replaced_by_a_bind() {
     let (_temp, homes, _) = fixture();
     let home = &homes[0];
     assert_eq!(load_settings(home).expect("default"), Settings::default());
-    assert!(!load_settings(home).expect("default").enabled);
+    assert!(load_settings(home).expect("default").enabled);
 
     record_bound_port(home, 41000).expect("record");
     assert_eq!(load_settings(home).expect("bound").port, Some(41000));
@@ -31,6 +31,24 @@ fn the_setting_is_off_by_default_and_a_fixed_port_is_not_replaced_by_a_bind() {
     .expect("fix");
     record_bound_port(home, 43000).expect("ignored");
     assert_eq!(load_settings(home).expect("fixed").port, Some(42000));
+}
+
+#[test]
+fn a_saved_off_setting_stays_off_and_unreadable_settings_do_not_turn_it_on() {
+    let (_temp, homes, _) = fixture();
+    let home = &homes[0];
+    save_settings(
+        home,
+        &Settings {
+            enabled: false,
+            ..Settings::default()
+        },
+    )
+    .expect("off");
+    assert!(!effective_settings(home).enabled);
+
+    std::fs::write(settings_path(home), "{").expect("damage");
+    assert!(!effective_settings(home).enabled);
 }
 
 #[test]

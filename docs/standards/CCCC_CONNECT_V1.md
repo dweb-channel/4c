@@ -457,7 +457,7 @@ the same call. Failures cool the peer down for 30, 60, 120, then at most 300
 seconds. A LAN connection replaces the HTTP identity challenge for that request,
 because the QUIC handshake proves the pinned instance key.
 
-`connect.lan_transport` is `off` by default. The daemon listens on UDP only while it
+`connect.lan_transport` is `on` by default, and a saved choice is kept. The daemon listens on UDP only while it
 is `on` and the instance has a valid Connect binding or an account-managed Group
 connection, and closes the listener and its connections on unbind, revocation,
 setting change or shutdown. The UDP port is persisted so cached hints survive a

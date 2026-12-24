@@ -83,7 +83,7 @@ transport { }   // 请求无参数
 
 ### 3.6 开关与状态
 
-- 新配置项 `connect.lan_transport`：`off | on`，默认 `off`。
+- 新配置项 `connect.lan_transport`：`off | on`，默认 `on`（2026-12-24 起，原为 `off`）。
 - `connect_status` 每个对端增加 `route: "lan" | "http" | null` 和 `route_checked_at`，Web 的 Connect 面板显示当前走的线路。这只是展示信息，不代表在线，也不授予权限。
 
 ## 4. 标准文本
@@ -98,7 +98,7 @@ transport { }   // 请求无参数
 
 ## 6. 已定事项（2026-12-09）
 
-1. 默认关闭：`connect.lan_transport` 默认为 `off`，由管理员在设置里开启。稳定后再评估改为默认开。
+1. 默认关闭：`connect.lan_transport` 默认为 `off`，由管理员在设置里开启。稳定后再评估改为默认开。**2026-12-24 改为默认开启**：已保存的选择不变，设置读不出来时按关闭处理。
 2. 复用实例密钥作为 iroh 节点密钥，与 Direct 的先例一致。
 3. 覆盖账号管理的外部 Group 连接，按 Group 对的授权调用 `transport`。
 

@@ -390,7 +390,7 @@ pub(crate) async fn run(home: HomeLayout, locks: DispatchLocks) {
         tick.tick().await;
         let work_home = home.clone();
         let desired = tokio::task::spawn_blocking(move || {
-            let settings = connect_lan::load_settings(&work_home).unwrap_or_default();
+            let settings = connect_lan::effective_settings(&work_home);
             (settings.enabled && has_peer_authority(&work_home)).then_some(settings)
         })
         .await
@@ -463,7 +463,7 @@ pub(crate) async fn shutdown(home: &HomeLayout) {
 
 /// `connect_lan_status` projection; display metadata only.
 pub(crate) fn status(home: &HomeLayout) -> Value {
-    let settings = connect_lan::load_settings(home).unwrap_or_default();
+    let settings = connect_lan::effective_settings(home);
     with_state(home, |state| {
         let routes = state
             .peers

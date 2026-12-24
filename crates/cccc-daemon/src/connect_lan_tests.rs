@@ -87,10 +87,10 @@ fn an_unsupported_peer_is_not_asked_for_a_hint_again_soon() {
 }
 
 #[test]
-fn the_status_reports_the_off_by_default_setting() {
+fn the_status_reports_the_on_by_default_setting() {
     let (_temp, home) = home();
     let status = status(&home);
-    assert_eq!(status["enabled"], false);
+    assert_eq!(status["enabled"], true);
     assert_eq!(status["listening"], false);
     assert_eq!(status["addresses"], json!([]));
 }

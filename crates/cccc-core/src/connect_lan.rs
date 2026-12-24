@@ -17,17 +17,26 @@ use std::{
 #[path = "connect_lan_tests.rs"]
 mod tests;
 
-/// `connect.lan_transport`. Off by default; the port is persisted once bound so cached
+/// `connect.lan_transport`. On by default; the port is persisted once bound so cached
 /// peer hints survive a restart.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Settings {
-    #[serde(default)]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     /// Whether an administrator fixed the port, rather than the daemon recording its bind.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub port_fixed: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: None,
+            port_fixed: false,
+        }
+    }
 }
 
 fn settings_path(home: &HomeLayout) -> PathBuf {
@@ -40,6 +49,15 @@ pub fn load_settings(home: &HomeLayout) -> io::Result<Settings> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(error) => Err(error),
     }
+}
+
+/// The settings to run with. Settings that cannot be read may have been turned off, so
+/// they do not fall back to the default.
+pub fn effective_settings(home: &HomeLayout) -> Settings {
+    load_settings(home).unwrap_or(Settings {
+        enabled: false,
+        ..Settings::default()
+    })
 }
 
 pub fn save_settings(home: &HomeLayout, settings: &Settings) -> io::Result<()> {

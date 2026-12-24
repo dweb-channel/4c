@@ -48,7 +48,7 @@ async function render() {
   });
 }
 
-it("is off by default and turning it on saves only the enabled flag", async () => {
+it("shows a saved off setting and turning it on saves only the enabled flag", async () => {
   mocks.request.mockResolvedValue(status());
   await render();
   const toggle = host.querySelector<HTMLInputElement>("input[type=checkbox], [role=switch]");

@@ -14,7 +14,7 @@ export type ConnectLanStatus = {
   routes: Record<string, { route: "lan" | "http"; observed_at: string | null }>;
 };
 
-/** Connect LAN peer transport: off by default; HTTP stays the fallback. */
+/** Connect LAN peer transport: on by default; HTTP stays the fallback. */
 export function ConnectLanTransport() {
   const { t } = useTranslation("settings");
   const labelId = useId();
