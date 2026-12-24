@@ -2051,6 +2051,7 @@ function EditActorConfigModal({
         : null;
     if (
       !fallbackLocked &&
+      !fallbackReplacingRuntime &&
       category === "managed" &&
       chosenFallback &&
       nextRuntime &&
@@ -2591,7 +2592,11 @@ function EditActorConfigModal({
                         t: (key, params) => t(key, params),
                       });
                       if (result.ok) {
-                        setLocalNotice(result.notice);
+                        if (result.startError) {
+                          setSecretsError(result.startError);
+                        } else {
+                          setLocalNotice(result.notice);
+                        }
                       } else {
                         if (result.code === "fallback_primary_unavailable") {
                           setFallbackPrimaryUnavailable(true);
@@ -2788,7 +2793,7 @@ function EditActorConfigModal({
                           </DeepSeekCommandDetails>
                         </div>
                       )}
-                      {category === "managed" && !fallbackLocked ? (
+                      {category === "managed" && !fallbackLocked && !fallbackReplacingRuntime ? (
                         <FallbackProfileField
                           value={fallbackProfileKey}
                           primaryRuntime={

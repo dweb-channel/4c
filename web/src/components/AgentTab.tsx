@@ -432,9 +432,11 @@ export function AgentTab({
     actor.runtime && RUNTIME_INFO[actor.runtime] ? RUNTIME_INFO[actor.runtime] : RUNTIME_INFO.codex;
   const unreadCount = actor.unread_count ?? 0;
   const [fallbackBusy, setFallbackBusy] = useState(false);
-  const [fallbackError, setFallbackError] = useState<{ message: string; code?: string } | null>(
-    null,
-  );
+  const [fallbackError, setFallbackError] = useState<{
+    message: string;
+    code?: string;
+    tone?: "error" | "warning";
+  } | null>(null);
   const handleFallbackSwitch = useCallback(
     async (active: boolean) => {
       if (fallbackBusy) return;
@@ -448,10 +450,15 @@ export function AgentTab({
           t: (key, params) => t(key, params),
         });
         if (result.ok) {
-          useUIStore.getState().showNotice({ message: result.notice });
+          if (result.startError) {
+            // 配置已切过去但新引擎未起来：持久化展示在顶栏下方，避免 toast 一闪而过掩盖启动失败。
+            setFallbackError({ message: result.startError, tone: "warning" });
+          } else {
+            useUIStore.getState().showNotice({ message: result.notice });
+          }
         } else {
           // 终端顶栏下方已有紧贴当事成员的错误提示条，不再重复弹全局 toast。
-          setFallbackError({ message: result.error, code: result.code });
+          setFallbackError({ message: result.error, code: result.code, tone: "error" });
         }
       } finally {
         setFallbackBusy(false);
@@ -1091,6 +1098,7 @@ export function AgentTab({
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
       <ActorFallbackErrorBanner
         error={fallbackError?.message || ""}
+        tone={fallbackError?.tone}
         actionLabel={
           fallbackError?.code === "fallback_primary_unavailable"
             ? t("fallback.rechooseRuntime")

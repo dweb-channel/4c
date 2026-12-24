@@ -9,6 +9,7 @@ import {
 } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { formatDaemonError } from "../../utils/daemonErrorText";
+import { getTerminalProgramReport } from "../../utils/terminalProgramStatus";
 import {
   joinRuntimeSentences,
   runtimeSwitchErrorMessage,
@@ -75,13 +76,26 @@ export function fallbackProfileCandidates(
 
 /** 成员是否正处于工作状态（此时切换会中断当前这一轮）。 */
 export function isActorCurrentlyWorking(
-  actor: Pick<Actor, "effective_working_state"> | null | undefined,
+  actor:
+    | Pick<
+        Actor,
+        | "running"
+        | "effective_working_state"
+        | "effective_working_reason"
+        | "terminal_program_status"
+      >
+    | null
+    | undefined,
 ): boolean {
-  return (
-    String(actor?.effective_working_state || "")
+  if (!actor) return false;
+  if (
+    String(actor.effective_working_state || "")
       .trim()
       .toLowerCase() === "working"
-  );
+  ) {
+    return true;
+  }
+  return getTerminalProgramReport(actor)?.state === "working";
 }
 
 /** 成员当前用量窗口中是否已有任一窗口达到上限（100% / reached）。 */
@@ -141,7 +155,9 @@ export async function executeActorFallbackSwitch(args: {
   targetLabel?: string;
   t: FallbackTranslate;
   onSuccess?: (result: api.ActorFallbackSwitchResult) => void;
-}): Promise<{ ok: true; notice: string } | { ok: false; error: string; code?: string }> {
+}): Promise<
+  { ok: true; notice: string; startError?: string } | { ok: false; error: string; code?: string }
+> {
   const { groupId, actor, active, expectedProfileRevision, start, targetLabel, t, onSuccess } =
     args;
   const response = await api.switchActorFallback(groupId, actor.id, {
@@ -180,10 +196,13 @@ export async function executeActorFallbackSwitch(args: {
           : t("fallback.restoredPrimary");
 
   const notices = [primaryNotice];
+  let startError: string | undefined;
   if (response.result.start === "error" || response.result.start_error) {
-    notices.push(runtimeSwitchStartError(response.result.start_error, t));
+    const startReason = runtimeSwitchStartError(response.result.start_error, t);
+    notices.push(startReason);
+    startError = joinRuntimeSentences([primaryNotice, startReason]);
   } else if (response.result.start === "pending") {
     notices.push(t("runtimeSwitch.startPending"));
   }
-  return { ok: true, notice: joinRuntimeSentences(notices) };
+  return { ok: true, notice: joinRuntimeSentences(notices), ...(startError ? { startError } : {}) };
 }

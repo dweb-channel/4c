@@ -90,6 +90,22 @@ describe("fallbackSwitch helpers", () => {
     ).toBe(actorProfileIdentityKey(profiles[1]));
 
     expect(isActorCurrentlyWorking({ effective_working_state: "working" })).toBe(true);
+    expect(
+      isActorCurrentlyWorking({
+        running: true,
+        effective_working_state: "waiting",
+        effective_working_reason: "pty_running_state_unknown",
+        terminal_program_status: { state: "working" },
+      }),
+    ).toBe(true);
+    expect(
+      isActorCurrentlyWorking({
+        running: false,
+        effective_working_state: "waiting",
+        effective_working_reason: "pty_running_state_unknown",
+        terminal_program_status: { state: "working" },
+      }),
+    ).toBe(false);
     expect(isActorCurrentlyWorking({ effective_working_state: "idle" })).toBe(false);
 
     expect(
@@ -158,6 +174,32 @@ describe("fallbackSwitch helpers", () => {
       ok: true,
       notice: 'fallback.switchedToFallbackNamed:{"name":"AGY 备用"}',
     });
+
+    switchSpy.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        switched: true,
+        fallback_active: true,
+        completion: "done",
+        start: "error",
+        started: false,
+        start_error: { code: "io_error", message: "binary not found" },
+      },
+    });
+    const startFailed = await executeActorFallbackSwitch({
+      groupId: "g1",
+      actor,
+      active: true,
+      targetLabel: "坏命令备用",
+      t,
+    });
+    expect(startFailed.ok).toBe(true);
+    if (startFailed.ok) {
+      expect(startFailed.startError).toContain(
+        'fallback.switchedToFallbackNamed:{"name":"坏命令备用"}',
+      );
+      expect(startFailed.startError).toContain("binary not found");
+    }
 
     switchSpy.mockResolvedValueOnce({
       ok: false,

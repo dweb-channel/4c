@@ -133,14 +133,16 @@ export function ActorFallbackActionButton({
   );
 }
 
-/** 终端顶栏下方的备用切换失败提示条（紧贴当事成员，可附带恢复出口与关闭）。 */
+/** 终端顶栏下方的备用切换失败/启动异常提示条（紧贴当事成员，可附带恢复出口与关闭）。 */
 export function ActorFallbackErrorBanner({
   error,
+  tone = "error",
   actionLabel,
   onAction,
   onDismiss,
 }: {
   error: string;
+  tone?: "error" | "warning";
   actionLabel?: string;
   onAction?: () => void;
   onDismiss?: () => void;
@@ -149,11 +151,10 @@ export function ActorFallbackErrorBanner({
   if (!error) return null;
   return (
     <div
-      role="alert"
       data-actor-fallback-error
       className="shrink-0 border-b border-[var(--glass-border-subtle)] px-4 py-2"
     >
-      <SettingsNotice tone="error">
+      <SettingsNotice tone={tone}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="min-w-0 flex-1">{error}</span>
           <div className="flex shrink-0 items-center gap-2">

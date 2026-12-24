@@ -228,6 +228,8 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     expect(compactBtn.textContent).toContain("fallback.switching");
 
     const errorBanner = host.querySelector("[data-actor-fallback-error]")!;
+    expect(errorBanner.getAttribute("role")).toBeNull();
+    expect(errorBanner.querySelectorAll('[role="alert"]').length).toBe(1);
     expect(errorBanner.textContent).toContain("原来的 Runtime Profile 已不存在");
     act(() =>
       errorBanner.querySelector<HTMLButtonElement>("[data-actor-fallback-error-action]")!.click(),
