@@ -1203,6 +1203,7 @@ mod tests {
             pending,
             clear_private_env: false,
             interrupted_event_id: None,
+            fallback_restore: false,
         };
         store
             .mutate(&group.group_id, |doc| {

@@ -129,6 +129,7 @@ fn receive_attach_does_not_return_a_member_to_a_session_it_was_switched_away_fro
             pending: false,
             clear_private_env: false,
             interrupted_event_id: None,
+            fallback_restore: false,
         }],
     );
     let store = GroupStore::new(fixture.home.clone()).expect("groups");

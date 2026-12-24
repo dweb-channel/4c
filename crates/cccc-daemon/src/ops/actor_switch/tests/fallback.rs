@@ -972,6 +972,7 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
         pending: true,
         clear_private_env: false,
         interrupted_event_id: None,
+        fallback_restore: false,
     };
     let crash_plan = Plan {
         actor: fallback_actor,
@@ -979,10 +980,11 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
         source: None,
         clear_private_env: false,
         fallback_mutation: FallbackMutation::Stash(
-            stashed,
+            Box::new(stashed),
             cccc_core::fallback_auto::AutoSwitchState::for_new(&current),
         ),
         interrupted_event_id: None,
+        claude_resume: None,
     };
     commit(
         &fixture.home,

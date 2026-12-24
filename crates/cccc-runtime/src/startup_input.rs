@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 const MAX_ONBOARDING_BYTES: u64 = 64 * 1024;
 
+pub use crate::claude_resume_gate::{CLAUDE_RESUME_LAUNCH_ID_ENV, CLAUDE_RESUME_SIGNAL_PATH_ENV};
+
 /// Hermes is a viewer that gets CCCC messages over ACP. Qoder holds terminal
 /// input for user confirmation until there is an authenticated screen sample.
 pub fn required(runtime: ActorRuntime) -> bool {
@@ -106,7 +108,7 @@ pub(crate) fn antigravity_onboarding_path(
     })
 }
 
-fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn open_regular_small_file(path: &Path, max_bytes: u64) -> Option<std::fs::File> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -120,13 +122,13 @@ fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
     #[cfg(not(unix))]
     let file = {
         let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() || meta.len() > MAX_ONBOARDING_BYTES {
+        if !meta.is_file() || meta.len() > max_bytes {
             return None;
         }
         std::fs::File::open(path).ok()?
     };
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_ONBOARDING_BYTES {
+    if !meta.is_file() || meta.len() > max_bytes {
         return None;
     }
     Some(file)
@@ -135,7 +137,7 @@ fn open_regular_onboarding_file(path: &Path) -> Option<std::fs::File> {
 /// True only when Antigravity's onboarding state file is a regular file,
 /// parses as JSON, and explicitly reports `"onboardingComplete": true`.
 pub(crate) fn antigravity_onboarding_complete(path: &Path) -> bool {
-    let Some(file) = open_regular_onboarding_file(path) else {
+    let Some(file) = open_regular_small_file(path, MAX_ONBOARDING_BYTES) else {
         return false;
     };
     let mut bytes = Vec::new();

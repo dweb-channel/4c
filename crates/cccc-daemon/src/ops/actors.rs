@@ -943,6 +943,9 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     if let Err(error) = runtime_session::native_acp::retire_all(home, &group_id, &actor_id) {
         tracing::warn!(%error,%group_id,%actor_id,"post-commit native ACP receipt cleanup failed");
     }
+    if let Err(error) = cccc_core::claude_pty_session::remove(home, &group_id, &actor_id) {
+        tracing::warn!(%error, %group_id, %actor_id, "post-commit Claude PTY session cleanup failed");
+    }
     let (closed, failed) = super::actor_retirement::settle(home, &group_id, &actor_id, &event.by);
     // Not with the removal itself: a removal that fails restores the member,
     // which still needs its records. A leftover record names no member and
@@ -1068,6 +1071,18 @@ pub(super) fn lifecycle_leading(
     request: &DaemonRequest,
     kind: &str,
     leading: Option<&Event>,
+) -> OpResult {
+    lifecycle_leading_with_claude_resume(home, request, kind, leading, None)
+}
+
+/// As [`lifecycle_leading`], additionally accepting a one-shot Claude PTY
+/// session to `--resume` when restoring from fallback.
+pub(super) fn lifecycle_leading_with_claude_resume(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+    kind: &str,
+    leading: Option<&Event>,
+    claude_resume: Option<&fallback_primaries::StashedClaudeSession>,
 ) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
     let actor_id = required_arg(request, "actor_id")?;
@@ -1222,12 +1237,13 @@ pub(super) fn lifecycle_leading(
     {
         super::local_headless::retry_confirmation(&group_id, &actor_id).map_err(OpError::io)?;
     }
-    let status = match actor_runtime::apply_with_stop_target(
+    let status = match actor_runtime::apply_with_stop_target_and_claude_resume(
         home,
         &group,
         &actor_id,
         apply_kind,
         stop_target.as_ref(),
+        claude_resume,
     ) {
         Ok(status) => status,
         Err(error) => {

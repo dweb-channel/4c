@@ -19,6 +19,15 @@ fn global_scope() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StashedClaudeSession {
+    pub session_id: String,
+    pub cwd: String,
+    pub config_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StashedPrimary {
     pub actor_id: String,
     pub actor_generation: String,
@@ -41,6 +50,10 @@ pub struct StashedPrimary {
     pub profile_owner: String,
     #[serde(default)]
     pub stashed_at: String,
+    /// Passively observed Claude PTY session captured when entering fallback,
+    /// used only when restoring back to the primary Claude PTY.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_session: Option<StashedClaudeSession>,
 }
 
 impl StashedPrimary {
@@ -65,6 +78,7 @@ impl StashedPrimary {
             },
             profile_owner: actor.profile_owner.clone(),
             stashed_at: utc_now(),
+            claude_session: None,
         }
     }
 
@@ -206,8 +220,8 @@ pub fn prune(group: &mut GroupDoc) {
     set_raw_entries(group, kept);
 }
 
-/// Scrubbed records for Group export/copy: clears `env` so exported packages
-/// never carry configuration secrets.
+/// Scrubbed records for Group export/copy: clears `env` and host-local session
+/// metadata so exported packages never carry secrets or local session paths.
 #[must_use]
 pub fn for_copy(group: &GroupDoc) -> Vec<StashedPrimary> {
     records(group)
@@ -217,18 +231,24 @@ pub fn for_copy(group: &GroupDoc) -> Vec<StashedPrimary> {
         })
         .map(|mut record| {
             record.env.clear();
+            record.claude_session = None;
             record
         })
         .collect()
 }
 
-/// Live records for an in-instance Group reset, which also copies private env.
+/// Live records for an in-instance Group reset, which also copies private env
+/// but drops prior conversation session ids so the reset Group starts fresh.
 #[must_use]
 pub fn for_reset(group: &GroupDoc) -> Vec<StashedPrimary> {
     records(group)
         .into_iter()
         .filter(|record| {
             actors::find(group, &record.actor_id).is_some_and(|actor| record.names(actor))
+        })
+        .map(|mut record| {
+            record.claude_session = None;
+            record
         })
         .collect()
 }
@@ -258,18 +278,34 @@ mod tests {
         actor.env = BTreeMap::from([("SECRET_HINT".into(), "keep-out".into())]);
         let mut group = group_with(&actor);
 
-        let stashed = StashedPrimary::capture(&actor);
+        let mut stashed = StashedPrimary::capture(&actor);
+        stashed.claude_session = Some(StashedClaudeSession {
+            session_id: "sess-1".into(),
+            cwd: "/tmp/ws".into(),
+            config_dir: "/tmp/.claude".into(),
+            transcript_path: None,
+        });
         stash(&mut group, stashed);
         assert!(is_active(&group, &actor));
+        let stored = for_actor(&group, &actor).expect("record");
+        assert_eq!(stored.runtime, ActorRuntime::Claude);
         assert_eq!(
-            for_actor(&group, &actor).expect("record").runtime,
-            ActorRuntime::Claude
+            stored
+                .claude_session
+                .as_ref()
+                .map(|s| s.session_id.as_str()),
+            Some("sess-1")
         );
 
         let copied = for_copy(&group);
         assert_eq!(copied.len(), 1);
         assert!(copied[0].env.is_empty());
+        assert!(copied[0].claude_session.is_none());
         assert_eq!(copied[0].command, vec!["claude", "--flag"]);
+
+        let reset = for_reset(&group);
+        assert_eq!(reset.len(), 1);
+        assert!(reset[0].claude_session.is_none());
 
         group.actors[0].generation = "next".into();
         assert!(!is_active(&group, &group.actors[0]));

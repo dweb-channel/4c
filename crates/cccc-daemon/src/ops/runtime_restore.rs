@@ -420,6 +420,7 @@ mod tests {
             pending: true,
             clear_private_env: false,
             interrupted_event_id: None,
+            fallback_restore: false,
         };
         runtime_switches::set_records(&mut group, &[pending]);
         assert_eq!(hint(&group), None);

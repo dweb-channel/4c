@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 mod cancellation;
+mod claude_resume_gate;
 mod command;
 mod command_output;
 mod command_session;
@@ -113,7 +114,8 @@ pub use process_tree::{
 pub use session::{ActorLaunch, LaunchSpec, SessionStatus};
 pub use session_history::OutputObservation;
 pub use startup_input::{
-    required as startup_input_required, resolve_antigravity_home, resolve_antigravity_home_from,
+    CLAUDE_RESUME_LAUNCH_ID_ENV, CLAUDE_RESUME_SIGNAL_PATH_ENV, required as startup_input_required,
+    resolve_antigravity_home, resolve_antigravity_home_from,
 };
 pub use terminal_attach::{TerminalAttachMode, TerminalAttachment, TerminalInput, TerminalOutput};
 pub use terminal_initial_output::{TerminalInitialOutput, TerminalInitialOutputKind};

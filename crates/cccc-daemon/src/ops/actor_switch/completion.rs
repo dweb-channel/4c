@@ -298,20 +298,37 @@ fn notice(
     unconfirmed: &[Value],
     recent_delivered: &[Value],
 ) -> Event {
-    let mut lines = vec![
-        format!(
-            "You are now {}. The user switched this member from {} to {}.",
-            actor.id,
-            endpoint(&record.from),
-            endpoint(&record.to)
-        ),
-        "Carried over: this member's tasks, agent state, Mail, reply requests and message history."
-            .to_owned(),
-        "CCCC does not move the previous runtime's own conversation or anything it did not record in CCCC. Whether that conversation is still visible or can be resumed depends on the provider and its configuration."
-            .to_owned(),
-        "First call cccc_bootstrap. The previous runtime may not have handled every message it received: check the message history, your tasks and the working directory."
-            .to_owned(),
-    ];
+    let mut lines = if record.fallback_restore {
+        vec![
+            format!(
+                "You are now {}. The user restored this member from fallback ({}) back to {}.",
+                actor.id,
+                endpoint(&record.from),
+                endpoint(&record.to)
+            ),
+            "Carried over: this member's tasks, agent state, Mail, reply requests and message history."
+                .to_owned(),
+            "Another runtime handled this member while fallback was active. Even if your conversation resumed from before the fallback, it does not include anything done during fallback."
+                .to_owned(),
+            "First call cccc_bootstrap and check the latest message history, your tasks and the working directory so you do not redo work already completed during fallback."
+                .to_owned(),
+        ]
+    } else {
+        vec![
+            format!(
+                "You are now {}. The user switched this member from {} to {}.",
+                actor.id,
+                endpoint(&record.from),
+                endpoint(&record.to)
+            ),
+            "Carried over: this member's tasks, agent state, Mail, reply requests and message history."
+                .to_owned(),
+            "CCCC does not move the previous runtime's own conversation or anything it did not record in CCCC. Whether that conversation is still visible or can be resumed depends on the provider and its configuration."
+                .to_owned(),
+            "First call cccc_bootstrap. The previous runtime may not have handled every message it received: check the message history, your tasks and the working directory."
+                .to_owned(),
+        ]
+    };
     if !unconfirmed.is_empty() {
         lines.push(format!(
             "{} message(s) may have reached the previous runtime; their receipt was not confirmed. They will not be delivered again. Read each with cccc_message_history(event_id) and decide whether it still needs handling:",
