@@ -1,0 +1,244 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Actor, ActorProfile } from "../../types";
+import { actorProfileIdentityKey } from "../../utils/actorProfiles";
+import {
+  ActorFallbackActionButton,
+  ActorFallbackBadge,
+  ActorFallbackErrorBanner,
+} from "./ActorFallbackControls";
+import { FallbackActiveEditNotice, FallbackProfileField } from "./FallbackProfileField";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
+}));
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const baseProfile = {
+  runner: "pty" as const,
+  command: [] as string[],
+  submit: "enter" as const,
+  env: {} as Record<string, string>,
+  revision: 1,
+  created_at: "2026-12-24T00:00:00Z",
+  updated_at: "2026-12-24T00:00:00Z",
+};
+
+const profiles: ActorProfile[] = [
+  {
+    ...baseProfile,
+    id: "p-claude",
+    name: "Claude",
+    scope: "global",
+    owner_id: "",
+    runtime: "claude",
+  },
+  {
+    ...baseProfile,
+    id: "p-agy",
+    name: "AGY 备用",
+    scope: "global",
+    owner_id: "",
+    runtime: "antigravity",
+  },
+];
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("ActorFallbackControls & FallbackProfileField", () => {
+  it("renders fallback badge and restore action with interrupt hint while working", () => {
+    const onSwitch = vi.fn();
+    const actor: Actor = {
+      id: "claude-1",
+      runtime: "antigravity",
+      fallback_profile_id: "p-agy",
+      fallback_active: true,
+      primary_runtime: "claude",
+      effective_working_state: "working",
+    };
+
+    act(() => {
+      root.render(
+        <div>
+          <ActorFallbackBadge actor={actor} />
+          <ActorFallbackActionButton actor={actor} busy={false} onSwitch={onSwitch} />
+        </div>,
+      );
+    });
+
+    const badge = host.querySelector("[data-actor-fallback-badge]");
+    expect(badge).not.toBeNull();
+    expect(badge?.getAttribute("title")).toContain("Claude");
+
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-actor-fallback-trigger="restore"]',
+    );
+    expect(trigger).not.toBeNull();
+    expect(host.querySelector("[data-fallback-interrupt-hint]")?.textContent).toBe(
+      "fallback.interruptsCurrentTurn",
+    );
+
+    act(() => trigger!.click());
+    expect(onSwitch).toHaveBeenCalledWith(false);
+  });
+
+  it("shows activate button when usage limit is reached and hides when no fallback is configured", () => {
+    const onSwitch = vi.fn();
+    const reachedActor: Actor = {
+      id: "claude-1",
+      runtime: "claude",
+      fallback_profile_id: "p-agy",
+      usage_limits: {
+        source: "claude_statusline",
+        updated_at: "2026-12-24T10:00:00Z",
+        windows: [{ id: "five_hour", label_key: "five_hour", used_percent: 100, reached: true }],
+      },
+    };
+
+    act(() => {
+      root.render(
+        <ActorFallbackActionButton
+          actor={reachedActor}
+          fallbackProfileName="AGY 备用"
+          busy={false}
+          onSwitch={onSwitch}
+        />,
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-actor-fallback-trigger="activate"]',
+    );
+    expect(trigger).not.toBeNull();
+    act(() => trigger!.click());
+    expect(onSwitch).toHaveBeenCalledWith(true);
+
+    act(() => {
+      root.render(
+        <ActorFallbackActionButton
+          actor={{ ...reachedActor, fallback_profile_id: "" }}
+          busy={false}
+          onSwitch={onSwitch}
+        />,
+      );
+    });
+    expect(host.querySelector("[data-actor-fallback-action]")).toBeNull();
+  });
+
+  it("warns on same-runtime conflict in FallbackProfileField and exposes restore action in FallbackActiveEditNotice", () => {
+    const onRestore = vi.fn();
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value={actorProfileIdentityKey(profiles[0])}
+            primaryRuntime="claude"
+            profiles={profiles}
+            busy={false}
+            onChange={vi.fn()}
+          />
+          <FallbackActiveEditNotice
+            actor={{
+              id: "claude-1",
+              runtime: "antigravity",
+              fallback_active: true,
+              primary_runtime: "claude",
+              effective_working_state: "working",
+            }}
+            switching={false}
+            onRestorePrimary={onRestore}
+          />
+        </div>,
+      );
+    });
+
+    expect(host.querySelector("[data-fallback-same-runtime-warning]")).not.toBeNull();
+    const restoreBtn = host.querySelector<HTMLButtonElement>("[data-fallback-restore-primary]")!;
+    expect(restoreBtn).not.toBeNull();
+    expect(host.querySelector("[data-fallback-interrupt-hint]")).not.toBeNull();
+
+    act(() => restoreBtn.click());
+    expect(onRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders compact limit-reached button, switching state, error banner recovery action, and modal rechoose escape hatch", () => {
+    const onDismiss = vi.fn();
+    const onBannerAction = vi.fn();
+    const onRechoose = vi.fn();
+    const reachedActor: Actor = {
+      id: "claude-1",
+      runtime: "claude",
+      fallback_profile_id: "p-agy",
+      usage_limits: {
+        source: "claude_statusline",
+        updated_at: "2026-12-24T10:00:00Z",
+        windows: [{ id: "five_hour", label_key: "five_hour", used_percent: 100, reached: true }],
+      },
+    };
+
+    act(() => {
+      root.render(
+        <div>
+          <ActorFallbackActionButton actor={reachedActor} busy={true} compact onSwitch={vi.fn()} />
+          <ActorFallbackErrorBanner
+            error="原来的 Runtime Profile 已不存在，请重新选择运行配置。"
+            actionLabel="重新选择运行配置"
+            onAction={onBannerAction}
+            onDismiss={onDismiss}
+          />
+          <FallbackActiveEditNotice
+            actor={{
+              id: "claude-1",
+              runtime: "antigravity",
+              fallback_active: true,
+              primary_runtime: "claude",
+            }}
+            switching={false}
+            primaryUnavailable={true}
+            onRestorePrimary={vi.fn()}
+            onChooseNewRuntime={onRechoose}
+          />
+        </div>,
+      );
+    });
+
+    const compactBtn = host.querySelector<HTMLButtonElement>(
+      '[data-actor-fallback-trigger="activate"]',
+    )!;
+    expect(compactBtn).not.toBeNull();
+    expect(compactBtn.disabled).toBe(true);
+    expect(compactBtn.textContent).toContain("fallback.switching");
+
+    const errorBanner = host.querySelector("[data-actor-fallback-error]")!;
+    expect(errorBanner.textContent).toContain("原来的 Runtime Profile 已不存在");
+    act(() =>
+      errorBanner.querySelector<HTMLButtonElement>("[data-actor-fallback-error-action]")!.click(),
+    );
+    expect(onBannerAction).toHaveBeenCalledTimes(1);
+    act(() => errorBanner.querySelector<HTMLButtonElement>('button[aria-label="close"]')!.click());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    const rechooseBtn = host.querySelector<HTMLButtonElement>("[data-fallback-rechoose-runtime]")!;
+    expect(rechooseBtn).not.toBeNull();
+    act(() => rechooseBtn.click());
+    expect(onRechoose).toHaveBeenCalledTimes(1);
+  });
+});

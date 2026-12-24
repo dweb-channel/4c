@@ -1,0 +1,189 @@
+import * as api from "../../services/api";
+import {
+  isRetiredRuntime,
+  isWebModelRuntime,
+  RUNTIME_INFO,
+  type Actor,
+  type ActorProfile,
+  type SupportedRuntime,
+} from "../../types";
+import { actorProfileIdentityKey } from "../../utils/actorProfiles";
+import { formatDaemonError } from "../../utils/daemonErrorText";
+import {
+  joinRuntimeSentences,
+  runtimeSwitchErrorMessage,
+  runtimeSwitchStartError,
+} from "./runtimeSwitchOutcome";
+import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
+
+export type FallbackTranslate = (key: string, params?: Record<string, unknown>) => string;
+
+/** 成员是否支持配置备用 Runtime Profile（首版仅托管型非 Web Model 成员支持）。 */
+export function actorSupportsFallback(
+  actor: Pick<Actor, "external_session_id" | "runtime" | "fallback_active"> | null | undefined,
+): boolean {
+  if (!actor) return false;
+  if (actor.fallback_active) return true;
+  if (String(actor.external_session_id || "").trim()) return false;
+  return !isWebModelRuntime(actor.runtime);
+}
+
+/** 成员是否已绑定备用 Profile。 */
+export function actorHasFallbackProfile(
+  actor: Pick<Actor, "fallback_profile_id"> | null | undefined,
+): boolean {
+  return Boolean(String(actor?.fallback_profile_id || "").trim());
+}
+
+/** 构造成员当前绑定备用 Profile 的唯一复合键（与 SelectCombobox value 对齐）。 */
+export function actorFallbackProfileKey(
+  actor:
+    | Pick<Actor, "fallback_profile_id" | "fallback_profile_scope" | "fallback_profile_owner">
+    | null
+    | undefined,
+): string {
+  const id = String(actor?.fallback_profile_id || "").trim();
+  if (!id) return "";
+  return actorProfileIdentityKey({
+    id,
+    scope: actor?.fallback_profile_scope || "global",
+    owner_id: actor?.fallback_profile_owner || "",
+  });
+}
+
+/**
+ * 过滤可作为备用的 Runtime Profile：
+ * - 排除 Web Model（非托管进程）与已退役运行时；
+ * - 首版要求备用与主配置的 runtime 不同，避免同运行时会话目录冲突。
+ */
+export function fallbackProfileCandidates(
+  profiles: readonly ActorProfile[],
+  primaryRuntime: string | null | undefined,
+): ActorProfile[] {
+  const primary = String(primaryRuntime || "")
+    .trim()
+    .toLowerCase();
+  return profiles.filter((profile) => {
+    const rt = String(profile.runtime || "")
+      .trim()
+      .toLowerCase();
+    if (!rt || isWebModelRuntime(rt) || isRetiredRuntime(rt)) return false;
+    if (primary && rt === primary) return false;
+    return true;
+  });
+}
+
+/** 成员是否正处于工作状态（此时切换会中断当前这一轮）。 */
+export function isActorCurrentlyWorking(
+  actor: Pick<Actor, "effective_working_state"> | null | undefined,
+): boolean {
+  return (
+    String(actor?.effective_working_state || "")
+      .trim()
+      .toLowerCase() === "working"
+  );
+}
+
+/** 成员当前用量窗口中是否已有任一窗口达到上限（100% / reached）。 */
+export function hasReachedUsageLimit(
+  actor: Pick<Actor, "usage_limits"> | null | undefined,
+): boolean {
+  const windows = actor?.usage_limits?.windows;
+  if (!Array.isArray(windows) || windows.length === 0) return false;
+  return windows.some((window) => Boolean(window?.reached));
+}
+
+/** 解析运行时的可读标签（优先 RUNTIME_INFO）。 */
+export function runtimeDisplayLabel(runtime: string | null | undefined): string {
+  const key = String(runtime || "").trim() as SupportedRuntime;
+  if (!key) return "";
+  return RUNTIME_INFO[key]?.label || key;
+}
+
+/** 将后端返回的备用切换错误码映射为清晰的人话提示。 */
+export function fallbackSwitchErrorMessage(
+  error: { code?: string; message?: string },
+  t: FallbackTranslate,
+): string {
+  switch (error.code) {
+    case "fallback_not_configured":
+      return t("fallback.errors.notConfigured");
+    case "fallback_same_runtime":
+      return t("fallback.errors.sameRuntime");
+    case "fallback_active":
+      return t("fallback.errors.activeReadOnly");
+    case "fallback_primary_unavailable":
+      return t("fallback.errors.primaryUnavailable");
+    default: {
+      const switchMsg = runtimeSwitchErrorMessage(
+        { code: String(error.code || ""), message: String(error.message || "") },
+        t,
+      );
+      if (switchMsg && switchMsg !== String(error.message || "").trim()) return switchMsg;
+      return formatDaemonError({
+        code: String(error.code || ""),
+        message: String(error.message || ""),
+      });
+    }
+  }
+}
+
+/**
+ * 执行一键「切至备用」或「切回主配置」，统一刷新群组成员状态并给出清晰反馈。
+ * 供终端顶栏、成员菜单与编辑弹窗共用，避免多处重复状态处理。
+ */
+export async function executeActorFallbackSwitch(args: {
+  groupId: string;
+  actor: Actor;
+  active: boolean;
+  expectedProfileRevision?: number;
+  start?: boolean;
+  targetLabel?: string;
+  t: FallbackTranslate;
+  onSuccess?: (result: api.ActorFallbackSwitchResult) => void;
+}): Promise<{ ok: true; notice: string } | { ok: false; error: string; code?: string }> {
+  const { groupId, actor, active, expectedProfileRevision, start, targetLabel, t, onSuccess } =
+    args;
+  const response = await api.switchActorFallback(groupId, actor.id, {
+    active,
+    ...(expectedProfileRevision !== undefined
+      ? { expected_profile_revision: expectedProfileRevision }
+      : {}),
+    ...(typeof start === "boolean" ? { start } : {}),
+  });
+  if (!response.ok) {
+    return {
+      ok: false,
+      code: response.error.code,
+      error: fallbackSwitchErrorMessage(response.error, t),
+    };
+  }
+
+  await refreshRuntimeSwitchGroup(groupId);
+  onSuccess?.(response.result);
+
+  const label =
+    targetLabel ||
+    (active
+      ? String(actor.fallback_profile_id || "").trim()
+      : runtimeDisplayLabel(actor.primary_runtime));
+
+  const primaryNotice =
+    response.result.completion === "pending"
+      ? t("runtimeSwitch.pending")
+      : active
+        ? label
+          ? t("fallback.switchedToFallbackNamed", { name: label })
+          : t("fallback.switchedToFallback")
+        : label
+          ? t("fallback.restoredPrimaryNamed", { name: label })
+          : t("fallback.restoredPrimary");
+
+  const notices = [primaryNotice];
+  if (response.result.start === "error" || response.result.start_error) {
+    notices.push(runtimeSwitchStartError(response.result.start_error, t));
+  } else if (response.result.start === "pending") {
+    notices.push(t("runtimeSwitch.startPending"));
+  }
+  return { ok: true, notice: joinRuntimeSentences(notices) };
+}

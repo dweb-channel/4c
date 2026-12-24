@@ -678,5 +678,31 @@
   "usageSource": {
     "claude_statusline": "Claude Code status line",
     "codex_app_server": "Codex app-server"
+  },
+  "fallback": {
+    "fieldLabel": "Fallback profile (optional)",
+    "noneOption": "None",
+    "noEligibleProfiles": "No Runtime Profiles on another runtime yet",
+    "activeBadge": "Fallback",
+    "activeBadgeTooltip": "Running on fallback profile · Primary: {{primary}}",
+    "usingFallbackNamed": "Using fallback profile: {{name}}",
+    "activeReadOnlyHint": "Restore primary to edit runtime settings",
+    "switchToFallback": "Use fallback",
+    "switchToFallbackNamed": "Use {{name}}",
+    "restorePrimary": "Restore primary",
+    "restorePrimaryNamed": "Restore {{name}}",
+    "rechooseRuntime": "Choose runtime configuration",
+    "switching": "Switching…",
+    "interruptsCurrentTurn": "Interrupts current turn",
+    "switchedToFallback": "Switched to fallback profile.",
+    "switchedToFallbackNamed": "Switched to fallback profile ({{name}}).",
+    "restoredPrimary": "Restored primary configuration.",
+    "restoredPrimaryNamed": "Restored primary configuration ({{name}}).",
+    "errors": {
+      "notConfigured": "This agent has no fallback Runtime Profile configured.",
+      "sameRuntime": "The fallback profile must use a different runtime from the primary configuration.",
+      "activeReadOnly": "This agent is running on its fallback profile. Restore primary before editing.",
+      "primaryUnavailable": "The original Runtime Profile no longer exists. Choose a new runtime configuration."
+    }
   }
 }

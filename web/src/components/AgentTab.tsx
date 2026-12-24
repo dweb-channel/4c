@@ -1,5 +1,16 @@
 import { NativeSessionPanel } from "../features/localSessions/NativeSessionPanel";
 import { RuntimeSwitchPendingNotice } from "../features/runtimeSwitch/RuntimeSwitchPendingNotice";
+import {
+  ActorFallbackActionButton,
+  ActorFallbackBadge,
+  ActorFallbackErrorBanner,
+} from "../features/runtimeSwitch/ActorFallbackControls";
+import {
+  actorHasFallbackProfile,
+  executeActorFallbackSwitch,
+  isActorCurrentlyWorking,
+  runtimeDisplayLabel,
+} from "../features/runtimeSwitch/fallbackSwitch";
 import { ActorRuntimeConfirmationNotice } from "./agentTerminal/ActorRuntimeConfirmationNotice";
 import { SettingsNotice } from "./modals/settings/SettingsKit";
 import { useStartupInputWaiting } from "../hooks/useStartupInputWaiting";
@@ -420,6 +431,49 @@ export function AgentTab({
   const rtInfo =
     actor.runtime && RUNTIME_INFO[actor.runtime] ? RUNTIME_INFO[actor.runtime] : RUNTIME_INFO.codex;
   const unreadCount = actor.unread_count ?? 0;
+  const [fallbackBusy, setFallbackBusy] = useState(false);
+  const [fallbackError, setFallbackError] = useState<{ message: string; code?: string } | null>(
+    null,
+  );
+  const handleFallbackSwitch = useCallback(
+    async (active: boolean) => {
+      if (fallbackBusy) return;
+      setFallbackBusy(true);
+      setFallbackError(null);
+      try {
+        const result = await executeActorFallbackSwitch({
+          groupId,
+          actor,
+          active,
+          t: (key, params) => t(key, params),
+        });
+        if (result.ok) {
+          useUIStore.getState().showNotice({ message: result.notice });
+        } else {
+          // 终端顶栏下方已有紧贴当事成员的错误提示条，不再重复弹全局 toast。
+          setFallbackError({ message: result.error, code: result.code });
+        }
+      } finally {
+        setFallbackBusy(false);
+      }
+    },
+    [actor, fallbackBusy, groupId, t],
+  );
+  const fallbackMenuAction =
+    !isNativeSession && !isWebModel && (actor.fallback_active || actorHasFallbackProfile(actor))
+      ? {
+          active: Boolean(actor.fallback_active),
+          label: actor.fallback_active
+            ? runtimeDisplayLabel(actor.primary_runtime)
+              ? t("fallback.restorePrimaryNamed", {
+                  name: runtimeDisplayLabel(actor.primary_runtime),
+                })
+              : t("fallback.restorePrimary")
+            : t("fallback.switchToFallback"),
+          interruptsTurn: isActorCurrentlyWorking(actor),
+          onTrigger: () => void handleFallbackSwitch(!actor.fallback_active),
+        }
+      : null;
 
   const nativeStatusKey = nativeSessionStatusKey(actor, groupState);
   // Without readable event state, the actor record decides, as for other runtimes.
@@ -886,12 +940,15 @@ export function AgentTab({
             >
               {lcdStatusText}
             </span>
-            <span
-              id={`runtime-inspector-${groupId}-${actor.id}`}
-              className="min-w-0 flex-1 truncate font-semibold"
-              title={compactIdentityTitle}
-            >
-              {actorTitle}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span
+                id={`runtime-inspector-${groupId}-${actor.id}`}
+                className="min-w-0 truncate font-semibold"
+                title={compactIdentityTitle}
+              >
+                {actorTitle}
+              </span>
+              <ActorFallbackBadge actor={actor} />
             </span>
             {compactStatusText ? (
               <span
@@ -904,11 +961,20 @@ export function AgentTab({
             {sessionReplacedMark}
           </div>
           {navigation}
+          {!isNativeSession && !isWebModel ? (
+            <ActorFallbackActionButton
+              actor={actor}
+              busy={isBusy || fallbackBusy}
+              readOnly={!canControl}
+              compact
+              onSwitch={(active) => void handleFallbackSwitch(active)}
+            />
+          ) : null}
           <ActorQuickControls
             key={String(isVisible)}
             actorTitle={actorTitle}
             running={lifecycleActive}
-            busy={isBusy}
+            busy={isBusy || fallbackBusy}
             readOnly={!canControl}
             hasTerminal={!isHeadless}
             writable={terminalWritable}
@@ -932,6 +998,7 @@ export function AgentTab({
             onMaximize={onMaximize}
             onRestoreLayout={onRestoreLayout}
             restoreLayout={restoreLayout}
+            fallbackAction={fallbackMenuAction}
           />
         </div>
       ) : null}
@@ -947,10 +1014,13 @@ export function AgentTab({
         name={actorTitle}
         nameId={compact ? undefined : `runtime-inspector-${groupId}-${actor.id}`}
         badge={
-          <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
-            {actorGroupRole === "foreman"
-              ? t("groupRoleForeman", { defaultValue: "Foreman" })
-              : t("groupRolePeer", { defaultValue: "Peer" })}
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
+              {actorGroupRole === "foreman"
+                ? t("groupRoleForeman", { defaultValue: "Foreman" })
+                : t("groupRolePeer", { defaultValue: "Peer" })}
+            </span>
+            <ActorFallbackBadge actor={actor} />
           </span>
         }
         status={
@@ -994,8 +1064,17 @@ export function AgentTab({
           </div>
         }
         actions={
-          !compact && (navigation || onMaximize || onRestoreLayout) ? (
+          !compact ? (
             <>
+              {!isNativeSession && !isWebModel ? (
+                <ActorFallbackActionButton
+                  actor={actor}
+                  busy={isBusy || fallbackBusy}
+                  readOnly={!canControl}
+                  alwaysShowWhenConfigured
+                  onSwitch={(active) => void handleFallbackSwitch(active)}
+                />
+              ) : null}
               {navigation}
               <ActorPaneSizeButton
                 actorTitle={actorTitle}
@@ -1010,6 +1089,23 @@ export function AgentTab({
 
       <ActorRuntimeConfirmationNotice actor={actor} groupId={groupId} readOnly={readOnly} />
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
+      <ActorFallbackErrorBanner
+        error={fallbackError?.message || ""}
+        actionLabel={
+          fallbackError?.code === "fallback_primary_unavailable"
+            ? t("fallback.rechooseRuntime")
+            : undefined
+        }
+        onAction={
+          fallbackError?.code === "fallback_primary_unavailable"
+            ? () => {
+                setFallbackError(null);
+                useModalStore.getState().openActorEditor(actor, "fallback_replace");
+              }
+            : undefined
+        }
+        onDismiss={() => setFallbackError(null)}
+      />
       {manualStartHintShown(actor, isRunning) ? (
         <div
           role="status"

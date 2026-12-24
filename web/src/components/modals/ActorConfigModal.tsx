@@ -9,6 +9,14 @@ import {
 import { secretsDeletedBySwitch } from "../../features/runtimeSwitch/switchedAwaySecrets";
 import { RuntimeSwitchControls } from "../../features/runtimeSwitch/RuntimeSwitchControls";
 import { RuntimeSwitchPendingNotice } from "../../features/runtimeSwitch/RuntimeSwitchPendingNotice";
+import {
+  FallbackActiveEditNotice,
+  FallbackProfileField,
+} from "../../features/runtimeSwitch/FallbackProfileField";
+import {
+  actorFallbackProfileKey,
+  executeActorFallbackSwitch,
+} from "../../features/runtimeSwitch/fallbackSwitch";
 import { joinRuntimeSentences } from "../../features/runtimeSwitch/runtimeSwitchOutcome";
 import {
   hasPendingActorSwitch,
@@ -199,6 +207,8 @@ export interface EditActorSavePayload {
   capabilityAutoload: string[];
   defaultScopeKey?: string;
   profileId?: string;
+  /** 选中的备用 Runtime Profile 复合键；空串表示清除备用配置。 */
+  fallbackProfileKey?: string;
   convertToCustom?: boolean;
   grokBotUrl?: string;
   // A later notes/binding/restart failure must not replay committed secret edits.
@@ -234,7 +244,7 @@ interface ActorConfigBaseProps {
 
 export interface EditActorConfigProps extends ActorConfigBaseProps {
   mode: "edit";
-  initialSection?: "chatgpt" | null;
+  initialSection?: "chatgpt" | "fallback_replace" | null;
   groupId: string;
   actorId: string;
   groupRole?: "foreman" | "peer" | string;
@@ -307,6 +317,7 @@ export interface CreateActorConfigProps extends ActorConfigBaseProps {
     defaultScopeKey?: string,
     environment?: ActorSecretSaveChanges,
     avatarBadge?: ActorAvatarBadge | null,
+    fallbackProfileKey?: string,
   ) => Promise<boolean> | boolean;
   onSelectGroup?: (groupId: string) => void;
 }
@@ -457,6 +468,7 @@ function CreateActorConfigModal({
     >
   >({});
   const [defaultScopeKey, setDefaultScopeKey] = useState("");
+  const [fallbackProfileKey, setFallbackProfileKey] = useState("");
   const [directoryBusy, setDirectoryBusy] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarBadgeDraft, setAvatarBadgeDraft] = useState<ActorAvatarBadge | null>(null);
@@ -483,6 +495,7 @@ function CreateActorConfigModal({
       setAvatarFile(null);
       setAvatarBadgeDraft(null);
       setAvatarBadgeInvalid(false);
+      setFallbackProfileKey("");
     }
   }, [isOpen, runtime]);
 
@@ -602,26 +615,42 @@ function CreateActorConfigModal({
       onChangeError(t("avatarInvalidInitials"));
       return;
     }
+    const createPrimaryRuntime = useProfile ? String(selectedProfile?.runtime || "") : runtime;
+    const chosenFallback = fallbackProfileKey
+      ? actorProfiles.find((item) => actorProfileIdentityKey(item) === fallbackProfileKey) || null
+      : null;
+    if (
+      createCategory === "managed" &&
+      chosenFallback &&
+      createPrimaryRuntime &&
+      String(chosenFallback.runtime || "").toLowerCase() === createPrimaryRuntime.toLowerCase()
+    ) {
+      onChangeError(t("fallback.errors.sameRuntime"));
+      return;
+    }
+    const effectiveFallbackKey = createCategory === "managed" ? fallbackProfileKey : "";
     try {
       const resolvedRuntimeMode = supportsAcpMode(runtime) ? runtimeMode : "default";
       const ok = await Promise.resolve(
         runtime === "deepseek" && !useProfile
-          ? avatarBadgeDraft
+          ? avatarBadgeDraft || effectiveFallbackKey
             ? onCreate(
                 avatarFile,
                 "default",
                 defaultScopeKey,
                 deepSeekSaveChanges,
                 avatarBadgeDraft,
+                effectiveFallbackKey || undefined,
               )
             : onCreate(avatarFile, "default", defaultScopeKey, deepSeekSaveChanges)
-          : avatarBadgeDraft
+          : avatarBadgeDraft || effectiveFallbackKey
             ? onCreate(
                 avatarFile,
                 resolvedRuntimeMode,
                 defaultScopeKey,
                 undefined,
                 avatarBadgeDraft,
+                effectiveFallbackKey || undefined,
               )
             : onCreate(avatarFile, resolvedRuntimeMode, defaultScopeKey),
       );
@@ -629,6 +658,7 @@ function CreateActorConfigModal({
         setAvatarFile(null);
         setAvatarBadgeDraft(null);
         setAvatarBadgeInvalid(false);
+        setFallbackProfileKey("");
       }
     } catch (e) {
       onChangeError(e instanceof Error ? e.message : t("failedToAddAgent"));
@@ -991,6 +1021,18 @@ function CreateActorConfigModal({
                           ) : null}
                         </div>
                       )}
+                      {createCategory === "managed" ? (
+                        <FallbackProfileField
+                          value={fallbackProfileKey}
+                          primaryRuntime={
+                            useProfile ? String(selectedProfile?.runtime || "") : runtime
+                          }
+                          profiles={actorProfiles}
+                          busy={actorProfilesBusy}
+                          disabled={busy === "actor-add"}
+                          onChange={setFallbackProfileKey}
+                        />
+                      ) : null}
                     </div>
                   </div>
                 }
@@ -1318,6 +1360,22 @@ function EditActorConfigModal({
   const [secretEditorOpen, setSecretEditorOpen] = useState(false);
   const [secretKeysLoadFailed, setSecretKeysLoadFailed] = useState(false);
   const [attachProfileId, setAttachProfileId] = useState("");
+  const savedFallbackProfileKey = actorFallbackProfileKey(savedActor);
+  const [fallbackProfileKey, setFallbackProfileKey] = useState(savedFallbackProfileKey);
+  const [fallbackSwitching, setFallbackSwitching] = useState(false);
+  const [fallbackPrimaryUnavailable, setFallbackPrimaryUnavailable] = useState(
+    initialSection === "fallback_replace",
+  );
+  const [fallbackReplacingRuntime, setFallbackReplacingRuntime] = useState(
+    initialSection === "fallback_replace",
+  );
+  const fallbackActive = Boolean(savedActor?.fallback_active);
+  const fallbackLocked = fallbackActive && !fallbackReplacingRuntime;
+  useEffect(() => {
+    setFallbackProfileKey(savedFallbackProfileKey);
+    setFallbackPrimaryUnavailable(initialSection === "fallback_replace");
+    setFallbackReplacingRuntime(initialSection === "fallback_replace");
+  }, [actorId, groupId, initialSection, isOpen, savedFallbackProfileKey]);
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("default");
   const [managedSwitchBlocked, setManagedSwitchBlocked] = useState(false);
   const [managedSwitchDone, setManagedSwitchDone] = useState(false);
@@ -1487,6 +1545,11 @@ function EditActorConfigModal({
     title.trim() !== baseline.current.title.trim() ||
     (baseline.current.notesLoaded &&
       trimBlock(actorNotes) !== trimBlock(baseline.current.actorNotes));
+  const fallbackChanged =
+    !isNativeActor &&
+    category === "managed" &&
+    !fallbackLocked &&
+    fallbackProfileKey !== savedFallbackProfileKey;
   const otherChanges =
     scopeUnavailable ||
     hasSecretChanges ||
@@ -1494,6 +1557,7 @@ function EditActorConfigModal({
     capabilityChanged ||
     grokTargetChanged ||
     pendingConvertToCustom ||
+    fallbackChanged ||
     (editMode === "custom" &&
       (linked ||
         runtime !== savedRuntime ||
@@ -1981,6 +2045,20 @@ function EditActorConfigModal({
     }
     const callback = restart ? onSaveAndRestart : onSave;
     const nextRuntime = editMode === "profile" ? selectedProfile?.runtime : runtime;
+    const chosenFallback =
+      category === "managed" && fallbackProfileKey
+        ? actorProfiles.find((item) => actorProfileIdentityKey(item) === fallbackProfileKey) || null
+        : null;
+    if (
+      !fallbackLocked &&
+      category === "managed" &&
+      chosenFallback &&
+      nextRuntime &&
+      String(chosenFallback.runtime || "").toLowerCase() === String(nextRuntime).toLowerCase()
+    ) {
+      setSecretsError(t("fallback.errors.sameRuntime"));
+      return;
+    }
     if (hasSecretChanges && (editMode === "profile" || isWebModelRuntime(nextRuntime))) {
       setSecretsError(t("secretDraftNotApplied"));
       return;
@@ -1994,23 +2072,36 @@ function EditActorConfigModal({
             scope: linkedProfileScope || "global",
             owner_id: linkedProfileOwner || "",
           }));
+    if (
+      fallbackLocked &&
+      (profileChanged ||
+        pendingConvertToCustom ||
+        fallbackChanged ||
+        hasSecretChanges ||
+        (editMode === "custom" && (linked || nextRuntime !== savedRuntime)))
+    ) {
+      setSecretsError(t("fallback.errors.activeReadOnly"));
+      return;
+    }
     const profileRevisionChanged =
       linked &&
       editMode === "profile" &&
       (selectedProfile?.revision === undefined ||
         selectedProfile.revision !== savedActor?.profile_revision_applied);
+    // 备用态切不回主配置而点「重新选择运行配置」后，保存一律走 actor_runtime_switch 永久更换运行时。
     const needsSwitch =
-      restart &&
       currentCategory !== "native" &&
-      nextRuntime &&
-      ((linked && editMode === "custom") ||
-        profileChanged ||
-        profileRevisionChanged ||
-        nextRuntime !== savedRuntime ||
-        (supportsAcpMode(nextRuntime) ? runtimeMode : "default") !==
-          (savedActor?.runtime_mode || "default"));
+      Boolean(nextRuntime) &&
+      (fallbackReplacingRuntime ||
+        (restart &&
+          ((linked && editMode === "custom") ||
+            profileChanged ||
+            profileRevisionChanged ||
+            nextRuntime !== savedRuntime ||
+            (supportsAcpMode(nextRuntime) ? runtimeMode : "default") !==
+              (savedActor?.runtime_mode || "default"))));
     const invoke = async (payload: EditActorSavePayload) => {
-      if (needsSwitch) {
+      if (needsSwitch && nextRuntime) {
         if (!canSwitch) {
           setSecretsError(t("runtimeSwitch.managedChangeRequiresAdmin"));
           return;
@@ -2106,6 +2197,7 @@ function EditActorConfigModal({
           capabilityAutoload,
           defaultScopeKey,
           profileId,
+          ...(category === "managed" ? { fallbackProfileKey } : {}),
           ...(grokTargetChanged ? { grokBotUrl: grokBotUrl!.trim() } : {}),
         });
       } catch (e) {
@@ -2142,6 +2234,7 @@ function EditActorConfigModal({
         clear: secretSaveChanges.clear,
         capabilityAutoload,
         defaultScopeKey,
+        ...(category === "managed" ? { fallbackProfileKey } : {}),
         convertToCustom: linked && pendingConvertToCustom,
         onSecretsSaved: (keys) => {
           if (initializedDraftIdentityRef.current !== identity) return;
@@ -2165,6 +2258,7 @@ function EditActorConfigModal({
 
   const saveDisabled =
     Boolean(deepSeekError) ||
+    fallbackSwitching ||
     connectionBusy ||
     busy === "actor-update" ||
     avatarBusy !== "" ||
@@ -2353,7 +2447,9 @@ function EditActorConfigModal({
                   {t("common:cancel")}
                 </Button>
               )}
-              {(formChanges || linked) &&
+              {(fallbackLocked
+                ? defaultScopeKey !== savedDefaultScopeKey
+                : formChanges || linked) &&
                 (!applyRunningTarget || stagingGrok) &&
                 // A retired runtime cannot start, so only a plain save applies.
                 !isRetiredRuntime(editMode === "profile" ? selectedProfile?.runtime : runtime) && (
@@ -2473,219 +2569,270 @@ function EditActorConfigModal({
               </div>
             }
             runtime={
-              <div className="space-y-3.5">
-                <RuntimeCategoryPicker
-                  value={category}
-                  current={currentCategory}
-                  canSwitch={canSwitch}
-                  disabled={busy === "actor-update" || switchPending || managedSwitchBlocked}
-                  onChange={changeCategory}
-                />
-                {category !== currentCategory && category !== "native" ? (
-                  <p className="text-xs text-[var(--color-text-muted)]">
-                    {t("sectionRuntimeHint")}
-                  </p>
-                ) : null}
-                {nativeSwitchVisited && canSwitch ? (
-                  <div hidden={category !== "native"}>{renderSwitchControls("native")}</div>
-                ) : null}
-                {isNativeActor && managedSwitchVisited && canSwitch ? (
-                  <div hidden={category !== "managed"}>{renderSwitchControls("managed")}</div>
-                ) : null}
-                {isNativeActor && webSwitchVisited && canSwitch ? (
-                  <div hidden={category !== "web"}>{renderSwitchControls("web")}</div>
-                ) : null}
-                {!isNativeActor && category !== "native" ? (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-[var(--color-text-muted)]">
-                        {editMode === "profile" ? t("actorProfile") : t("runtime")}
-                      </label>
-                      <RuntimeConfigurationModePicker
-                        variant="inline"
-                        value={editMode}
-                        disabled={busy === "actor-update"}
-                        onChange={(mode) => {
-                          if (mode !== editMode && secretEditorOpen) {
-                            setSecretsError(t("secretEditorIncomplete"));
-                            return;
-                          }
-                          setEditMode(mode);
-                          if (mode !== "profile") return;
-                          setPendingConvertToCustom(false);
-                          setLocalNotice("");
-                          if (!actorProfilesBusy && selectableActorProfiles.length <= 0) {
-                            void onRequestActorProfiles?.();
-                          }
-                        }}
-                      />
-                    </div>
-
-                    {editMode === "profile" ? (
-                      <RuntimeProfilePicker
-                        hideLabel
-                        value={attachProfileId}
-                        profiles={selectableActorProfiles}
-                        busy={actorProfilesBusy}
-                        disabled={busy === "actor-update"}
-                        emptyHint={
-                          actorProfiles.length > 0
-                            ? "ChatGPT Web Model is managed directly in Settings > ChatGPT Web Model."
-                            : undefined
+              fallbackLocked && savedActor ? (
+                <FallbackActiveEditNotice
+                  actor={savedActor}
+                  fallbackProfileName={selectedProfileName || savedActor.fallback_profile_id}
+                  switching={fallbackSwitching}
+                  primaryUnavailable={fallbackPrimaryUnavailable}
+                  onChooseNewRuntime={() => {
+                    setSecretsError("");
+                    setFallbackReplacingRuntime(true);
+                  }}
+                  onRestorePrimary={async () => {
+                    if (!groupId || !savedActor || fallbackSwitching) return;
+                    setFallbackSwitching(true);
+                    setSecretsError("");
+                    try {
+                      const result = await executeActorFallbackSwitch({
+                        groupId,
+                        actor: savedActor,
+                        active: false,
+                        t: (key, params) => t(key, params),
+                      });
+                      if (result.ok) {
+                        setLocalNotice(result.notice);
+                      } else {
+                        if (result.code === "fallback_primary_unavailable") {
+                          setFallbackPrimaryUnavailable(true);
                         }
-                        onChange={setAttachProfileId}
-                      />
-                    ) : effectiveLinked ? (
-                      <Surface
-                        className="border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-3 py-3 text-[var(--color-text-primary)]"
-                        radius="md"
-                        padding="none"
-                      >
-                        <div className="text-sm font-medium">
-                          {selectedProfileName
-                            ? t("managedByProfileName", { name: selectedProfileName })
-                            : t("managedByProfile")}
-                        </div>
-                        <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                          {t("managedByProfileCustomHint")}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          className="mt-3 transition-all ease-spring duration-300"
-                          onClick={convertToCustomDraft}
+                        setSecretsError(result.error);
+                      }
+                    } finally {
+                      setFallbackSwitching(false);
+                    }
+                  }}
+                />
+              ) : (
+                <div className="space-y-3.5">
+                  <RuntimeCategoryPicker
+                    value={category}
+                    current={currentCategory}
+                    canSwitch={canSwitch}
+                    disabled={busy === "actor-update" || switchPending || managedSwitchBlocked}
+                    onChange={changeCategory}
+                  />
+                  {category !== currentCategory && category !== "native" ? (
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      {t("sectionRuntimeHint")}
+                    </p>
+                  ) : null}
+                  {nativeSwitchVisited && canSwitch ? (
+                    <div hidden={category !== "native"}>{renderSwitchControls("native")}</div>
+                  ) : null}
+                  {isNativeActor && managedSwitchVisited && canSwitch ? (
+                    <div hidden={category !== "managed"}>{renderSwitchControls("managed")}</div>
+                  ) : null}
+                  {isNativeActor && webSwitchVisited && canSwitch ? (
+                    <div hidden={category !== "web"}>{renderSwitchControls("web")}</div>
+                  ) : null}
+                  {!isNativeActor && category !== "native" ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-[var(--color-text-muted)]">
+                          {editMode === "profile" ? t("actorProfile") : t("runtime")}
+                        </label>
+                        <RuntimeConfigurationModePicker
+                          variant="inline"
+                          value={editMode}
                           disabled={busy === "actor-update"}
+                          onChange={(mode) => {
+                            if (mode !== editMode && secretEditorOpen) {
+                              setSecretsError(t("secretEditorIncomplete"));
+                              return;
+                            }
+                            setEditMode(mode);
+                            if (mode !== "profile") return;
+                            setPendingConvertToCustom(false);
+                            setLocalNotice("");
+                            if (!actorProfilesBusy && selectableActorProfiles.length <= 0) {
+                              void onRequestActorProfiles?.();
+                            }
+                          }}
+                        />
+                      </div>
+
+                      {editMode === "profile" ? (
+                        <RuntimeProfilePicker
+                          hideLabel
+                          value={attachProfileId}
+                          profiles={selectableActorProfiles}
+                          busy={actorProfilesBusy}
+                          disabled={busy === "actor-update" || fallbackLocked}
+                          emptyHint={
+                            actorProfiles.length > 0
+                              ? "ChatGPT Web Model is managed directly in Settings > ChatGPT Web Model."
+                              : undefined
+                          }
+                          onChange={setAttachProfileId}
+                        />
+                      ) : effectiveLinked ? (
+                        <Surface
+                          className="border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-3 py-3 text-[var(--color-text-primary)]"
+                          radius="md"
+                          padding="none"
                         >
-                          {t("convertToCustom")}
-                        </Button>
-                      </Surface>
-                    ) : (
-                      <div className="space-y-3">
-                        <div>
-                          <RuntimeSelector
-                            quietWhenDetected
-                            showHint={false}
-                            className="w-full rounded-lg border px-3 py-2 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 transition-colors glass-input text-[var(--color-text-primary)]"
-                            value={runtime}
-                            runtimeMode={runtimeMode}
-                            disabled={busy === "actor-update"}
-                            allowedRuntimes={SUPPORTED_RUNTIMES.filter(
-                              (item) => isWebModelRuntime(item) === (category === "web"),
-                            )}
-                            onChange={(value) => {
-                              const next = value as SupportedRuntime;
-                              const nextMode = initialRuntimeMode(next);
-                              onChangeRuntime(next);
-                              setRuntimeMode(nextMode);
-                              const nextInfo = runtimes.find((r) => r.name === next);
-                              onChangeCommand(
-                                runtimeCommandHint(next, nextMode, nextInfo?.recommended_command),
-                              );
-                            }}
-                            ariaLabel={t("runtime")}
-                          />
-                          <OpenCodeManagedModelHint runtime={runtime} />
-                          {isModelRuntime(runtime) &&
-                          (runtime === "antigravity" || runtimeMode !== "acp") ? (
-                            <RuntimeModelPicker
-                              runtime={runtime}
-                              command={command}
+                          <div className="text-sm font-medium">
+                            {selectedProfileName
+                              ? t("managedByProfileName", { name: selectedProfileName })
+                              : t("managedByProfile")}
+                          </div>
+                          <div className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                            {t("managedByProfileCustomHint")}
+                          </div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            className="mt-3 transition-all ease-spring duration-300"
+                            onClick={convertToCustomDraft}
+                            disabled={busy === "actor-update" || fallbackLocked}
+                          >
+                            {t("convertToCustom")}
+                          </Button>
+                        </Surface>
+                      ) : (
+                        <div className="space-y-3">
+                          <div>
+                            <RuntimeSelector
+                              quietWhenDetected
+                              showHint={false}
+                              className="w-full rounded-lg border px-3 py-2 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 transition-colors glass-input text-[var(--color-text-primary)]"
+                              value={runtime}
+                              runtimeMode={runtimeMode}
                               disabled={busy === "actor-update"}
-                              onCommandChange={onChangeCommand}
+                              allowedRuntimes={SUPPORTED_RUNTIMES.filter(
+                                (item) => isWebModelRuntime(item) === (category === "web"),
+                              )}
+                              onChange={(value) => {
+                                const next = value as SupportedRuntime;
+                                const nextMode = initialRuntimeMode(next);
+                                onChangeRuntime(next);
+                                setRuntimeMode(nextMode);
+                                const nextInfo = runtimes.find((r) => r.name === next);
+                                onChangeCommand(
+                                  runtimeCommandHint(next, nextMode, nextInfo?.recommended_command),
+                                );
+                              }}
+                              ariaLabel={t("runtime")}
+                            />
+                            <OpenCodeManagedModelHint runtime={runtime} />
+                            {isModelRuntime(runtime) &&
+                            (runtime === "antigravity" || runtimeMode !== "acp") ? (
+                              <RuntimeModelPicker
+                                runtime={runtime}
+                                command={command}
+                                disabled={busy === "actor-update"}
+                                onCommandChange={onChangeCommand}
+                              />
+                            ) : null}
+                            {supportsAcpMode(runtime) && !isRetiredRuntime(runtime) && (
+                              <AcpRuntimeMode
+                                runtime={runtime}
+                                value={runtimeMode}
+                                onChange={(mode) => {
+                                  setRuntimeMode(mode);
+                                  if (
+                                    commandChangesWithMode(runtime) &&
+                                    command.trim() === defaultCommand
+                                  ) {
+                                    onChangeCommand(runtimeCommandHint(runtime, mode));
+                                  }
+                                }}
+                                disabled={busy === "actor-update"}
+                              />
+                            )}
+                          </div>
+
+                          {isWebModelRuntime(runtime) ? (
+                            <WebModelRuntimeNotice runtime={runtime} />
+                          ) : null}
+
+                          {runtime === "deepseek" ? (
+                            <DeepSeekConnectionFields
+                              keys={secretKeys}
+                              changes={secretChanges}
+                              onChange={setSecretChanges}
+                              disabled={busy === "actor-update" || secretsBusy}
+                              loading={secretsRefreshing}
+                              loadFailed={secretKeysLoadFailed}
                             />
                           ) : null}
-                          {supportsAcpMode(runtime) && !isRetiredRuntime(runtime) && (
-                            <AcpRuntimeMode
-                              runtime={runtime}
-                              value={runtimeMode}
-                              onChange={(mode) => {
-                                setRuntimeMode(mode);
-                                if (
-                                  commandChangesWithMode(runtime) &&
-                                  command.trim() === defaultCommand
-                                ) {
-                                  onChangeCommand(runtimeCommandHint(runtime, mode));
-                                }
-                              }}
-                              disabled={busy === "actor-update"}
-                            />
-                          )}
+                          <DeepSeekCommandDetails runtime={runtime}>
+                            {!isWebModelRuntime(runtime) && (
+                              <div>
+                                <label className="block text-xs font-medium mb-1.5 text-[var(--color-text-muted)]">
+                                  {t("command")}
+                                </label>
+                                <Input
+                                  className="font-mono"
+                                  value={command}
+                                  onChange={(e) => onChangeCommand(e.target.value)}
+                                  placeholder={defaultCommand || t("enterCommand")}
+                                />
+                                {isRunning && !isRetiredRuntime(runtime) ? (
+                                  <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
+                                    {t("runtimeChangesNote")}
+                                  </div>
+                                ) : null}
+                                {defaultCommand.trim() ? (
+                                  <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
+                                    {t("default")}{" "}
+                                    <code className="px-1 rounded bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]">
+                                      {defaultCommand}
+                                    </code>
+                                  </div>
+                                ) : null}
+                              </div>
+                            )}
+                          </DeepSeekCommandDetails>
                         </div>
-
-                        {isWebModelRuntime(runtime) ? (
-                          <WebModelRuntimeNotice runtime={runtime} />
-                        ) : null}
-
-                        {runtime === "deepseek" ? (
-                          <DeepSeekConnectionFields
-                            keys={secretKeys}
-                            changes={secretChanges}
-                            onChange={setSecretChanges}
-                            disabled={busy === "actor-update" || secretsBusy}
-                            loading={secretsRefreshing}
-                            loadFailed={secretKeysLoadFailed}
-                          />
-                        ) : null}
-                        <DeepSeekCommandDetails runtime={runtime}>
-                          {!isWebModelRuntime(runtime) && (
-                            <div>
-                              <label className="block text-xs font-medium mb-1.5 text-[var(--color-text-muted)]">
-                                {t("command")}
-                              </label>
-                              <Input
-                                className="font-mono"
-                                value={command}
-                                onChange={(e) => onChangeCommand(e.target.value)}
-                                placeholder={defaultCommand || t("enterCommand")}
-                              />
-                              {isRunning && !isRetiredRuntime(runtime) ? (
-                                <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                                  {t("runtimeChangesNote")}
-                                </div>
-                              ) : null}
-                              {defaultCommand.trim() ? (
-                                <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                                  {t("default")}{" "}
-                                  <code className="px-1 rounded bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]">
-                                    {defaultCommand}
-                                  </code>
-                                </div>
-                              ) : null}
-                            </div>
-                          )}
-                        </DeepSeekCommandDetails>
-                      </div>
-                    )}
-                    {stagingGrok && (
-                      <div className="space-y-2">
-                        <label className="block text-sm" htmlFor="edit-grok-bot-url">
-                          {t("settings:grokActor.url")}
-                        </label>
-                        <Input
-                          id="edit-grok-bot-url"
-                          type="url"
-                          required
-                          value={grokBotUrl ?? ""}
-                          onChange={(e) => setGrokBotUrl(e.target.value)}
+                      )}
+                      {category === "managed" && !fallbackLocked ? (
+                        <FallbackProfileField
+                          value={fallbackProfileKey}
+                          primaryRuntime={
+                            editMode === "profile"
+                              ? String(selectedProfile?.runtime || "")
+                              : runtime
+                          }
+                          profiles={actorProfiles}
+                          busy={actorProfilesBusy}
                           disabled={busy === "actor-update" || secretsBusy}
-                          placeholder="https://grok.com/bot/…"
-                          aria-describedby="edit-grok-bot-url-hint"
+                          fallbackActive={fallbackLocked}
+                          onChange={setFallbackProfileKey}
                         />
-                        <p
-                          id="edit-grok-bot-url-hint"
-                          className="text-xs text-[var(--color-text-muted)]"
-                        >
-                          {t("settings:grokActor.runtimeSaveHint")}
-                        </p>
-                        <Button type="button" variant="outline" onClick={openSharedSettings}>
-                          {t("settings:grokActor.shared")}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
+                      ) : null}
+                      {stagingGrok && (
+                        <div className="space-y-2">
+                          <label className="block text-sm" htmlFor="edit-grok-bot-url">
+                            {t("settings:grokActor.url")}
+                          </label>
+                          <Input
+                            id="edit-grok-bot-url"
+                            type="url"
+                            required
+                            value={grokBotUrl ?? ""}
+                            onChange={(e) => setGrokBotUrl(e.target.value)}
+                            disabled={busy === "actor-update" || secretsBusy}
+                            placeholder="https://grok.com/bot/…"
+                            aria-describedby="edit-grok-bot-url-hint"
+                          />
+                          <p
+                            id="edit-grok-bot-url-hint"
+                            className="text-xs text-[var(--color-text-muted)]"
+                          >
+                            {t("settings:grokActor.runtimeSaveHint")}
+                          </p>
+                          <Button type="button" variant="outline" onClick={openSharedSettings}>
+                            {t("settings:grokActor.shared")}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )
             }
             directory={
               isNativeActor ? (

@@ -1,0 +1,181 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vite-plus/test";
+import * as api from "../../services/api";
+import type { Actor, ActorProfile } from "../../types";
+import { actorProfileIdentityKey } from "../../utils/actorProfiles";
+import {
+  actorFallbackProfileKey,
+  actorHasFallbackProfile,
+  actorSupportsFallback,
+  executeActorFallbackSwitch,
+  fallbackProfileCandidates,
+  fallbackSwitchErrorMessage,
+  hasReachedUsageLimit,
+  isActorCurrentlyWorking,
+} from "./fallbackSwitch";
+import * as switchState from "./runtimeSwitchState";
+
+const t = (key: string, params?: Record<string, unknown>) =>
+  params ? `${key}:${JSON.stringify(params)}` : key;
+
+const baseProfile = {
+  runner: "pty" as const,
+  command: [] as string[],
+  submit: "enter" as const,
+  env: {} as Record<string, string>,
+  revision: 1,
+  created_at: "2026-12-24T00:00:00Z",
+  updated_at: "2026-12-24T00:00:00Z",
+};
+
+const profiles: ActorProfile[] = [
+  {
+    ...baseProfile,
+    id: "p-claude",
+    name: "Claude 主力",
+    scope: "global",
+    owner_id: "",
+    runtime: "claude",
+  },
+  {
+    ...baseProfile,
+    id: "p-agy",
+    name: "AGY 备用",
+    scope: "global",
+    owner_id: "",
+    runtime: "antigravity",
+  },
+  { ...baseProfile, id: "p-codex", name: "Codex", scope: "user", owner_id: "u1", runtime: "codex" },
+  {
+    ...baseProfile,
+    id: "p-web",
+    name: "ChatGPT Web",
+    scope: "global",
+    owner_id: "",
+    runtime: "web_model",
+  },
+  {
+    ...baseProfile,
+    id: "p-retired",
+    name: "Old",
+    scope: "global",
+    owner_id: "",
+    runtime: "cursor",
+  },
+];
+
+describe("fallbackSwitch helpers", () => {
+  it("filters fallback candidates to managed active runtimes different from primary", () => {
+    const forClaude = fallbackProfileCandidates(profiles, "claude");
+    expect(forClaude.map((p) => p.id)).toEqual(["p-agy", "p-codex"]);
+
+    const forAgy = fallbackProfileCandidates(profiles, "antigravity");
+    expect(forAgy.map((p) => p.id)).toEqual(["p-claude", "p-codex"]);
+  });
+
+  it("evaluates actor support, binding key, working state, and usage limit reached", () => {
+    expect(actorSupportsFallback({ runtime: "claude" })).toBe(true);
+    expect(actorSupportsFallback({ runtime: "web_model" })).toBe(false);
+    expect(actorSupportsFallback({ runtime: "claude", external_session_id: "sess-1" })).toBe(false);
+    expect(actorSupportsFallback({ runtime: "antigravity", fallback_active: true })).toBe(true);
+
+    expect(actorHasFallbackProfile({ fallback_profile_id: "p-agy" })).toBe(true);
+    expect(actorHasFallbackProfile({ fallback_profile_id: "" })).toBe(false);
+    expect(
+      actorFallbackProfileKey({
+        fallback_profile_id: "p-agy",
+        fallback_profile_scope: "global",
+        fallback_profile_owner: "",
+      }),
+    ).toBe(actorProfileIdentityKey(profiles[1]));
+
+    expect(isActorCurrentlyWorking({ effective_working_state: "working" })).toBe(true);
+    expect(isActorCurrentlyWorking({ effective_working_state: "idle" })).toBe(false);
+
+    expect(
+      hasReachedUsageLimit({
+        usage_limits: {
+          source: "claude_statusline",
+          updated_at: "2026-12-24T10:00:00Z",
+          windows: [{ id: "five_hour", label_key: "five_hour", used_percent: 100, reached: true }],
+        },
+      }),
+    ).toBe(true);
+    expect(
+      hasReachedUsageLimit({
+        usage_limits: {
+          source: "claude_statusline",
+          updated_at: "2026-12-24T10:00:00Z",
+          windows: [{ id: "five_hour", label_key: "five_hour", used_percent: 65, reached: false }],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("maps backend fallback error codes to dedicated messages", () => {
+    expect(fallbackSwitchErrorMessage({ code: "fallback_not_configured" }, t)).toBe(
+      "fallback.errors.notConfigured",
+    );
+    expect(fallbackSwitchErrorMessage({ code: "fallback_same_runtime" }, t)).toBe(
+      "fallback.errors.sameRuntime",
+    );
+    expect(fallbackSwitchErrorMessage({ code: "fallback_active" }, t)).toBe(
+      "fallback.errors.activeReadOnly",
+    );
+    expect(fallbackSwitchErrorMessage({ code: "fallback_primary_unavailable" }, t)).toBe(
+      "fallback.errors.primaryUnavailable",
+    );
+  });
+
+  it("calls switchActorFallback, refreshes group state, and reports switch/restore notices", async () => {
+    const switchSpy = vi
+      .spyOn(api, "switchActorFallback")
+      .mockResolvedValue({
+        ok: true,
+        result: { switched: true, fallback_active: true, completion: "done", started: true },
+      });
+    const refreshSpy = vi
+      .spyOn(switchState, "refreshRuntimeSwitchGroup")
+      .mockResolvedValue(undefined);
+
+    const actor: Actor = {
+      id: "claude-1",
+      runtime: "claude",
+      fallback_profile_id: "p-agy",
+      fallback_profile_scope: "global",
+      fallback_profile_owner: "",
+    };
+    const activated = await executeActorFallbackSwitch({
+      groupId: "g1",
+      actor,
+      active: true,
+      targetLabel: "AGY 备用",
+      t,
+    });
+    expect(switchSpy).toHaveBeenCalledWith("g1", "claude-1", { active: true });
+    expect(refreshSpy).toHaveBeenCalledWith("g1");
+    expect(activated).toEqual({
+      ok: true,
+      notice: 'fallback.switchedToFallbackNamed:{"name":"AGY 备用"}',
+    });
+
+    switchSpy.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "fallback_primary_unavailable", message: "missing" },
+    });
+    const failed = await executeActorFallbackSwitch({
+      groupId: "g1",
+      actor: { ...actor, runtime: "antigravity", fallback_active: true, primary_runtime: "claude" },
+      active: false,
+      t,
+    });
+    expect(failed).toEqual({
+      ok: false,
+      code: "fallback_primary_unavailable",
+      error: "fallback.errors.primaryUnavailable",
+    });
+
+    switchSpy.mockRestore();
+    refreshSpy.mockRestore();
+  });
+});

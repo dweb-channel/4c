@@ -678,5 +678,31 @@
   "usageSource": {
     "claude_statusline": "Claude Code 状态栏",
     "codex_app_server": "Codex app-server"
+  },
+  "fallback": {
+    "fieldLabel": "备用配置（可选）",
+    "noneOption": "不设置备用",
+    "noEligibleProfiles": "暂无其他运行时的 Runtime Profile",
+    "activeBadge": "备用中",
+    "activeBadgeTooltip": "当前由备用配置运行 · 原主配置：{{primary}}",
+    "usingFallbackNamed": "正在使用备用配置：{{name}}",
+    "activeReadOnlyHint": "切回后才能修改运行配置",
+    "switchToFallback": "切至备用",
+    "switchToFallbackNamed": "切至 {{name}}",
+    "restorePrimary": "切回主配置",
+    "restorePrimaryNamed": "切回 {{name}}",
+    "rechooseRuntime": "重新选择运行配置",
+    "switching": "切换中…",
+    "interruptsCurrentTurn": "会中断当前这一轮",
+    "switchedToFallback": "已切至备用配置。",
+    "switchedToFallbackNamed": "已切至备用配置（{{name}}）。",
+    "restoredPrimary": "已切回原主配置。",
+    "restoredPrimaryNamed": "已切回原主配置（{{name}}）。",
+    "errors": {
+      "notConfigured": "这个智能体还没有配置备用 Runtime Profile。",
+      "sameRuntime": "备用配置需要与主配置使用不同的运行时。",
+      "activeReadOnly": "当前正由备用配置运行，请先切回主配置再修改。",
+      "primaryUnavailable": "原来的 Runtime Profile 已不存在，请重新选择运行配置。"
+    }
   }
 }

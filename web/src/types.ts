@@ -501,6 +501,14 @@ export type Actor = {
   profile_scope?: "global" | "user";
   profile_owner?: string;
   profile_revision_applied?: number;
+  /** 可选备用 Runtime Profile（首版需与主配置 runtime 不同）。 */
+  fallback_profile_id?: string;
+  fallback_profile_scope?: "global" | "user";
+  fallback_profile_owner?: string;
+  /** 只读派生：当前是否正由备用 Profile 顶班运行。 */
+  fallback_active?: boolean;
+  /** 只读投影：仅在 fallback_active 为 true 时返回原主配置的 runtime。 */
+  primary_runtime?: string;
   updated_at?: string;
   unread_count?: number;
   web_model_queued_count?: number;
