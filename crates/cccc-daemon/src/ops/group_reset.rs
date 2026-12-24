@@ -139,6 +139,10 @@ fn prepare_replacement(
                 document,
                 &cccc_core::fallback_primaries::for_reset(old),
             );
+            cccc_core::fallback_auto::set_records(
+                document,
+                &cccc_core::fallback_auto::for_reset(old),
+            );
             for actor in &mut document.actors {
                 actor.avatar_asset_path.clear();
             }

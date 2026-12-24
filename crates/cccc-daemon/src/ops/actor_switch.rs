@@ -12,6 +12,7 @@ use super::operation::{Operation, Policy::GlobalWrite};
 use cccc_contracts::local_session::LocalSessionSource;
 use cccc_contracts::session_node::RemoteSessionSource;
 use cccc_contracts::{Actor, ActorSubmit, DaemonRequest, Event, GroupState, RuntimeMode, utc_now};
+use cccc_core::fallback_auto::{self, AutoSwitchState};
 use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::runtime_switches::{self, Endpoint, SwitchRecord};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, Scope, actors, fs, group_scope, session_nodes};
@@ -22,7 +23,7 @@ use crate::ops::actor_delivery::{self, DeliveryFence, ShutdownReason};
 use crate::ops::{actor_profile_runtime, actor_runtime, runtime_delivery};
 
 mod completion;
-mod fallback;
+pub(super) mod fallback;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -74,12 +75,12 @@ enum ConfirmedSource {
 }
 
 enum FallbackMutation {
-    /// Permanent switch: drop any stashed primary record.
+    /// Permanent switch: drop any stashed primary and auto-switch cycle state.
     Clear,
-    /// Activate fallback: persist stashed primary in the same Group commit.
-    Stash(StashedPrimary),
-    /// Restore primary: remove stashed primary in the same Group commit.
-    Restore,
+    /// Activate fallback: persist stashed primary and cycle state in the same Group commit.
+    Stash(StashedPrimary, AutoSwitchState),
+    /// Restore primary: remove stashed primary and record suppression if restored before reset.
+    Restore(Option<AutoSwitchState>),
 }
 
 /// The member as it will be committed, and what the switch does around it.
@@ -95,6 +96,7 @@ struct Plan {
     /// failure before the commit removes nothing.
     clear_private_env: bool,
     fallback_mutation: FallbackMutation,
+    interrupted_event_id: Option<String>,
 }
 
 /// Keeps other work off the member until its switch is committed and complete:
@@ -416,6 +418,7 @@ fn plan_native(
         source: Some(confirmed),
         clear_private_env: was_managed,
         fallback_mutation: FallbackMutation::Clear,
+        interrupted_event_id: None,
     })
 }
 
@@ -561,6 +564,7 @@ fn plan_managed(
         source: None,
         clear_private_env: leaving_native || leaving_profile || leaving_fallback,
         fallback_mutation: FallbackMutation::Clear,
+        interrupted_event_id: None,
     })
 }
 
@@ -607,6 +611,7 @@ fn execute_plan(
         at: utc_now(),
         pending: true,
         clear_private_env: plan.clear_private_env,
+        interrupted_event_id: plan.interrupted_event_id.clone(),
     };
     let hold = Hold {
         _browser_work: actor_runtime::hold_browser_work(home, &group_id, &actor_id)?,
@@ -675,6 +680,7 @@ fn execute_plan(
         || current.external_session_id != plan.actor.external_session_id
     {
         let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
+        let _ = fallback_auto::remove_signal(home, &group_id, &actor_id);
     }
     let completed = completion::complete_pending(home, &group_id, &actor_id);
     drop(hold);
@@ -743,14 +749,26 @@ fn commit(
             }
             doc.actors[index] = plan.actor.clone();
             match &plan.fallback_mutation {
-                FallbackMutation::Stash(stashed) => {
+                FallbackMutation::Stash(stashed, auto_state) => {
                     fallback_primaries::stash(doc, stashed.clone());
+                    fallback_auto::upsert(doc, auto_state.clone());
                 }
-                FallbackMutation::Restore | FallbackMutation::Clear => {
+                FallbackMutation::Restore(auto_state) => {
                     fallback_primaries::remove(doc, &current.id);
+                    match auto_state {
+                        Some(state) => fallback_auto::upsert(doc, state.clone()),
+                        None => {
+                            fallback_auto::remove(doc, &current.id);
+                        }
+                    }
+                }
+                FallbackMutation::Clear => {
+                    fallback_primaries::remove(doc, &current.id);
+                    fallback_auto::remove(doc, &current.id);
                 }
             }
             fallback_primaries::prune(doc);
+            fallback_auto::prune(doc);
             if current.runtime != plan.actor.runtime {
                 actors::retire_web_model_browser_target(doc, &current.id)?;
             }

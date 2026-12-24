@@ -4,10 +4,13 @@
 //! commit and completion pipeline while keeping the member's private env file
 //! untouched (`clear_private_env = false`).
 use cccc_contracts::{Actor, DaemonRequest, utc_now};
+use cccc_core::fallback_auto::{
+    self, AutoSwitchState, ExhaustionDecision, FallbackReason, FallbackTrigger,
+};
 use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::profiles::ProfileStore;
 use cccc_core::{GroupDoc, HomeLayout, actors};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{
     FallbackMutation, Plan, StartKind, authorize, clear_managed_configuration, conflict,
@@ -15,6 +18,11 @@ use super::{
 };
 use crate::dispatch::{OpError, OpResult, object, required_arg, store};
 use crate::ops::{actor_profile_runtime, actor_runtime};
+
+pub(in crate::ops) struct AutoSwitchContext {
+    pub decision: ExhaustionDecision,
+    pub primary_account_scope: Option<String>,
+}
 
 pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     authorize(request)?;
@@ -45,11 +53,66 @@ pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             return Err(OpError::new("invalid_args", "start must be a boolean"));
         }
     };
+    switch_core(
+        home,
+        request,
+        &group_id,
+        &actor_id,
+        active,
+        expected_profile_revision,
+        start_arg,
+        None,
+    )
+}
 
+/// Invoked by the daemon's automatic fallback scheduler to switch an enabled
+/// member to its fallback Profile and start it immediately through the same
+/// switch pipeline used by manual switches.
+pub(in crate::ops) fn switch_auto(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    context: AutoSwitchContext,
+) -> OpResult {
+    let mut args = Map::new();
+    args.insert("group_id".into(), Value::String(group_id.to_owned()));
+    args.insert("actor_id".into(), Value::String(actor_id.to_owned()));
+    args.insert("by".into(), Value::String("user".into()));
+    args.insert("active".into(), Value::Bool(true));
+    args.insert("start".into(), Value::Bool(true));
+    args.insert(actor_runtime::AUTOMATIC_LIFECYCLE.into(), Value::Bool(true));
+    let request = DaemonRequest {
+        v: 1,
+        op: "actor_fallback_switch".into(),
+        args,
+    };
+    switch_core(
+        home,
+        &request,
+        group_id,
+        actor_id,
+        true,
+        None,
+        Some(true),
+        Some(context),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn switch_core(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+    group_id: &str,
+    actor_id: &str,
+    active: bool,
+    expected_profile_revision: Option<u64>,
+    start_arg: Option<bool>,
+    auto: Option<AutoSwitchContext>,
+) -> OpResult {
     let group_store = store(home)?;
-    refuse_pending(home, &group_id, &actor_id)?;
-    let group = group_store.load(&group_id).map_err(OpError::not_found)?;
-    let current = actors::find(&group, &actor_id)
+    refuse_pending(home, group_id, actor_id)?;
+    let group = group_store.load(group_id).map_err(OpError::not_found)?;
+    let current = actors::find(&group, actor_id)
         .cloned()
         .ok_or_else(|| OpError::new("actor_not_found", "actor not found"))?;
     // Omitting `start` preserves the member's current enabled state so switching
@@ -87,6 +150,7 @@ pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             &current,
             expected_profile_revision,
             start,
+            auto,
         )?
     } else {
         let stashed = stashed.expect("stashed primary verified above");
@@ -102,16 +166,18 @@ pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     };
 
     let executed = execute_plan(home, request, &group_store, &group, &current, plan)?;
+    // Clear stale passive failure signal once a switch or restore commits.
+    let _ = fallback_auto::remove_signal(home, group_id, actor_id);
     let started = matches!(executed.start.kind, StartKind::Started);
     let mut response = respond_value(
-        &group_id,
-        &actor_id,
+        group_id,
+        actor_id,
         &executed.record,
         executed.completed.as_ref(),
         executed.start,
     );
-    let updated_group = group_store.load(&group_id).unwrap_or(group);
-    let updated_actor = actors::find(&updated_group, &actor_id)
+    let updated_group = group_store.load(group_id).unwrap_or(group);
+    let updated_actor = actors::find(&updated_group, actor_id)
         .cloned()
         .unwrap_or(current);
     let fallback_active = fallback_primaries::is_active(&updated_group, &updated_actor);
@@ -133,6 +199,7 @@ fn plan_activate(
     current: &Actor,
     expected_profile_revision: Option<u64>,
     start: bool,
+    auto: Option<AutoSwitchContext>,
 ) -> Result<Plan, OpError> {
     if !current.external_session_id.is_empty() || current.runtime.is_web_model() {
         return Err(unsupported(
@@ -200,6 +267,69 @@ fn plan_activate(
     }
 
     let stashed = StashedPrimary::capture(current);
+    let now = chrono::Utc::now();
+    let now_rfc3339 = utc_now();
+    let (auto_state, interrupted_event_id) = match auto {
+        Some(ctx) => {
+            let mut state = fallback_auto::for_actor(group, current)
+                .unwrap_or_else(|| AutoSwitchState::for_new(current));
+            state.trigger = Some(FallbackTrigger::Auto);
+            state.reason = Some(ctx.decision.reason);
+            state.cycle_key = ctx.decision.cycle_key;
+            state.resets_at = ctx.decision.resets_at;
+            state.primary_account_scope = ctx.primary_account_scope;
+            state.switched_at = Some(now_rfc3339);
+            state.restored_at = None;
+            state.suppressed_cycle_key = None;
+            state.suppressed_resets_at = None;
+            state.suppressed_until_turn_after = None;
+            state.failed_cycle_key = None;
+            state.failed_resets_at = None;
+            state.last_error = None;
+            state.not_ready_notified_session = None;
+            (state, ctx.decision.interrupted_event_id)
+        }
+        None => {
+            let primary_scope = super::super::usage_limits::actor_account_scope(
+                home,
+                &group.group_id,
+                current,
+                primary_configured_runtime,
+            );
+            let primary_usage = cccc_core::usage_limits::read_effective(
+                home,
+                &group.group_id,
+                &current.id,
+                primary_configured_runtime,
+                primary_scope.as_deref(),
+                now,
+            );
+            let resets_at = fallback_auto::latest_reached_resets_at(
+                primary_configured_runtime,
+                primary_usage.as_ref(),
+                now,
+            );
+            let cycle_key = resets_at
+                .as_deref()
+                .map(|at| format!("{}:reset:{at}", primary_configured_runtime.wire_name()))
+                .unwrap_or_default();
+            let mut state = fallback_auto::for_actor(group, current)
+                .unwrap_or_else(|| AutoSwitchState::for_new(current));
+            state.trigger = Some(FallbackTrigger::Manual);
+            state.reason = resets_at.as_ref().map(|_| FallbackReason::UsageLimit);
+            state.cycle_key = cycle_key;
+            state.resets_at = resets_at;
+            state.primary_account_scope = primary_scope;
+            state.switched_at = Some(now_rfc3339);
+            state.restored_at = None;
+            state.failed_cycle_key = None;
+            state.failed_resets_at = None;
+            state.last_error = None;
+            state.not_ready_notified_session = None;
+            (state, None)
+        }
+    };
+
     let mut actor = current.clone();
     clear_managed_configuration(&mut actor);
     actor.profile_scope = fallback_scope.to_owned();
@@ -228,7 +358,8 @@ fn plan_activate(
         attach_scope: None,
         source: None,
         clear_private_env: false,
-        fallback_mutation: FallbackMutation::Stash(stashed),
+        fallback_mutation: FallbackMutation::Stash(stashed, auto_state),
+        interrupted_event_id,
     })
 }
 
@@ -299,6 +430,56 @@ fn plan_restore(
         .map_err(OpError::invalid)?;
     actor.normalize_runtime_constraints();
 
+    // Respect manual restore before quota reset: suppress automatic re-switching
+    // for the active quota cycle so the daemon does not fight the user's choice.
+    // For reset-less cycles (such as billing_error), require the primary to
+    // complete a turn before another automatic switch is allowed.
+    let now = chrono::Utc::now();
+    let existing = fallback_auto::for_actor(group, current);
+    let primary_scope = super::super::usage_limits::actor_account_scope(
+        home,
+        &group.group_id,
+        &actor,
+        actor.runtime,
+    );
+    let primary_usage = primary_scope
+        .as_deref()
+        .and_then(|scope| cccc_core::usage_limits::read_account(home, scope));
+    let active_from_usage =
+        fallback_auto::evaluate_exhaustion(actor.runtime, primary_usage.as_ref(), None, now)
+            .map(|decision| (decision.cycle_key, decision.resets_at));
+    let active_from_state = existing.as_ref().and_then(|state| {
+        (!state.cycle_key.is_empty()
+            && !fallback_auto::is_primary_recovered(
+                actor.runtime,
+                state,
+                primary_usage.as_ref(),
+                now,
+            ))
+        .then(|| (state.cycle_key.clone(), state.resets_at.clone()))
+    });
+    let suppressed = active_from_usage.or(active_from_state);
+    let need_turn_cooldown = existing.as_ref().is_some_and(|state| {
+        state.reason == Some(FallbackReason::BillingError)
+            || (state.trigger == Some(FallbackTrigger::Auto) && state.resets_at.is_none())
+    });
+    let next_auto_state = if suppressed.is_some() || need_turn_cooldown || start {
+        let mut next = AutoSwitchState::for_new(current);
+        if start {
+            next.restored_at = Some(utc_now());
+        }
+        if let Some((cycle, resets_at)) = suppressed {
+            next.suppressed_cycle_key = Some(cycle);
+            next.suppressed_resets_at = resets_at;
+        }
+        if need_turn_cooldown {
+            next.suppressed_until_turn_after = Some(utc_now());
+        }
+        Some(next)
+    } else {
+        None
+    };
+
     // A custom primary resumes reading the member's untouched private env file.
     let stored_private = actor.profile_id.is_empty();
     preflight_managed_start(home, group, &actor, start, stored_private)?;
@@ -315,7 +496,8 @@ fn plan_restore(
         attach_scope: None,
         source: None,
         clear_private_env: false,
-        fallback_mutation: FallbackMutation::Restore,
+        fallback_mutation: FallbackMutation::Restore(next_auto_state),
+        interrupted_event_id: None,
     })
 }
 
@@ -352,6 +534,6 @@ fn projected_actor(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> Value 
     projected.normalize_runtime_constraints();
     projected.role = actors::effective_role(group, &actor.id);
     let mut value = actor_runtime::actor_response(home, &group.group_id, &projected);
-    actor_runtime::apply_fallback_projection(group, &projected, &mut value);
+    actor_runtime::apply_fallback_projection(home, group, &projected, &mut value);
     value
 }

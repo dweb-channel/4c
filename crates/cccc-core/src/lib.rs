@@ -36,6 +36,7 @@ pub mod connect_peer;
 pub mod context;
 pub mod deepseek_restart_gate;
 pub mod direct;
+pub mod fallback_auto;
 pub mod fallback_primaries;
 pub mod fs;
 pub mod group;

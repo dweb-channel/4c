@@ -20,6 +20,7 @@ use crate::server_actor_activity::ActorActivityService;
 use crate::server_automation::AutomationScheduler;
 use crate::server_connection::spawn_connection;
 use crate::server_connections::ConnectionTasks;
+use crate::server_fallback_auto::FallbackAutoScheduler;
 use crate::server_lifecycle::{DaemonLifecycle, cleanup_stale};
 
 type RuntimeRestoreSpawner = fn(HomeLayout, DispatchLocks);
@@ -142,6 +143,7 @@ async fn serve_tcp(
     let mut automation_interval = tokio::time::interval(Duration::from_secs(5));
     automation_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut automation = AutomationScheduler::new();
+    let mut fallback_auto = FallbackAutoScheduler::new();
     let reach_restore = crate::ops::ReachRestore::start(paths.home.clone(), dispatch_locks.clone());
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
@@ -166,6 +168,7 @@ async fn serve_tcp(
             }
             _ = automation_interval.tick() => {
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
+                fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
             },
         }
     }
@@ -183,6 +186,7 @@ async fn serve_tcp(
     crate::session_node_host::shutdown(&paths.home).await;
     crate::connect_lan::shutdown(&paths.home).await;
     crate::shared_group_net::shutdown(&paths.home).await;
+    fallback_auto.finish().await;
     automation.finish().await;
     connections.finish().await;
     Ok(())
@@ -227,6 +231,7 @@ async fn serve_platform_default(
     let mut automation_interval = tokio::time::interval(Duration::from_secs(5));
     automation_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut automation = AutomationScheduler::new();
+    let mut fallback_auto = FallbackAutoScheduler::new();
     let reach_restore = crate::ops::ReachRestore::start(paths.home.clone(), dispatch_locks.clone());
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
@@ -251,6 +256,7 @@ async fn serve_platform_default(
             }
             _ = automation_interval.tick() => {
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
+                fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
             },
         }
     }
@@ -268,6 +274,7 @@ async fn serve_platform_default(
     crate::session_node_host::shutdown(&paths.home).await;
     crate::connect_lan::shutdown(&paths.home).await;
     crate::shared_group_net::shutdown(&paths.home).await;
+    fallback_auto.finish().await;
     automation.finish().await;
     connections.finish().await;
     Ok(())

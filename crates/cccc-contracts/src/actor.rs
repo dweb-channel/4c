@@ -158,6 +158,13 @@ impl ActorRuntime {
         )
     }
 
+    /// Whether CCCC has passive quota/balance exhaustion detection for this
+    /// runtime as a primary configuration so automatic fallback switching works.
+    #[must_use]
+    pub const fn supports_auto_fallback(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
     #[must_use]
     pub const fn is_headless_acp(self, mode: RuntimeMode) -> bool {
         self.supports_acp_mode() && matches!(mode, RuntimeMode::Acp)

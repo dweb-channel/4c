@@ -6507,11 +6507,46 @@ Notes:
   When not in fallback, `force_detach: true` clears the fallback binding
   without altering the Actor's primary configuration.
 - Redaction & lifecycle: `group_show`, `actor_list`, `actor_add`, `actor_update`
-  and `actor_fallback_switch` never expose `fallback_primaries` or stashed
-  `env`; they project read-only `fallback_active: boolean` and (only when true)
-  `primary_runtime`. Group copy (`group_copy` export/import) scrubs `env` from
-  any stashed primary records. Removing an Actor removes its stashed primary
-  record.
+  and `actor_fallback_switch` never expose `fallback_primaries`,
+  `fallback_auto_states` or stashed `env`; they project read-only fields:
+  - `fallback_active: boolean`
+  - `primary_runtime?: Runtime` (only when `fallback_active === true`)
+  - `fallback_trigger?: "auto" | "manual"` (only when `fallback_active === true`)
+  - `fallback_reason?: "usage_limit" | "billing_error"` (only when
+    `fallback_active === true` and a quota or balance exhaustion reason applies;
+    `billing_error` carries no `fallback_resets_at` and never emits a recovery reminder)
+  - `fallback_resets_at?: string` (RFC 3339 UTC; latest reset time among reached
+    windows, omitted when unknown or `billing_error`; only when `fallback_active === true`)
+  - `fallback_primary_recovered?: boolean` (only when `fallback_active === true`;
+    always `false` for `billing_error`)
+  - `fallback_switching?: boolean` (present and `true` while an automatic
+    switch is in flight or a switch completion is pending)
+  - `fallback_auto_error?: string` (reason for the most recent automatic switch
+    failure in the current quota cycle, cleared on recovery or config update)
+  - `fallback_workspace_trust?: "trusted" | "untrusted" | "unknown"` (only when
+    the configured fallback Profile targets `antigravity`; read-only check of
+    AGY's `trustedWorkspaces` against the Actor's working directory)
+  Group copy (`group_copy` export/import) scrubs `env` from stashed primary
+  records and drops `fallback_auto_states`. Removing an Actor removes both its
+  stashed primary record and its auto-switch state/signal.
+- Automatic fallback switching: enabled managed non-Web Model Actors with a
+  configured fallback Profile switch automatically (without a separate opt-in
+  toggle) when passive quota signals indicate exhaustion and the Actor is not
+  currently `working`:
+  - Passive signals: `usage_limits` windows with `reached: true` and future
+    `resets_at` (taking the latest `resets_at` when multiple windows are
+    capped), plus managed Claude `StopFailure` hooks (`rate_limit` with quota
+    confirmation or `billing_error`) and managed session turn failures. Transient
+    RPM/TPM throttling, service overload, and authentication errors are ignored.
+  - Handoff preservation: if a managed turn failed due to quota exhaustion, its
+    `source_event_id` is recorded on `SwitchRecord.interrupted_event_id` and
+    surfaced in `runtime_switch_handoff` so the fallback member resumes the work.
+  - Deduplication & user control: user notifications (auto-switched, primary
+    quota recovered, auto-switch failed) are posted once per quota cycle as
+    `chat.message` (`by: "system"`, `to: ["user"]`) with local-timezone reset
+    times and deterministic event IDs so restarts never re-send. Restoring
+    manually before reset suppresses automatic re-switching for the remainder of
+    that quota cycle; recovery notifies the user without auto-restoring.
 - Refusal codes: `fallback_not_configured`, `fallback_same_runtime`,
   `fallback_active`, `fallback_primary_unavailable`, plus standard switch
   refusals (`actor_switch_pending`, `actor_switch_conflict`,

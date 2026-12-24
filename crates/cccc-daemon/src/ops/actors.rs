@@ -191,7 +191,7 @@ fn add(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         tracing::warn!(%error, %group_id, actor_id = %added.id, "new Actor confirmation cleanup failed");
     }
     let mut actor_json = json!(added);
-    actor_runtime::apply_fallback_projection(&group, &added, &mut actor_json);
+    actor_runtime::apply_fallback_projection(home, &group, &added, &mut actor_json);
     let mut result = json!({"actor": actor_json, "event": event});
     if added.runtime == ActorRuntime::Qoder && added.runtime_mode == RuntimeMode::Default {
         result["startup_advisory"] = json!(
@@ -277,6 +277,12 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     patch.remove("runtime_confirmation_pause_reason");
     patch.remove("fallback_active");
     patch.remove("primary_runtime");
+    patch.remove("fallback_trigger");
+    patch.remove("fallback_reason");
+    patch.remove("fallback_resets_at");
+    patch.remove("fallback_primary_recovered");
+    patch.remove("fallback_switching");
+    patch.remove("fallback_auto_error");
     patch.remove(actor_runtime::AUTOMATIC_LIFECYCLE);
     if let Some(value) = patch.get("default_scope_key") {
         let reference = value
@@ -510,6 +516,9 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 .position(|actor| actor.id == actor_id)
                 .ok_or_else(|| std::io::Error::other("actor not found"))?;
             doc.actors[index] = final_actor.clone();
+            if fallback_changed || primary_changed {
+                cccc_core::fallback_auto::remove(doc, &actor_id);
+            }
             if enabled_patched && !final_actor.enabled {
                 doc.running = doc.running && doc.actors.iter().any(|actor| actor.enabled);
             } else if enabling_native
@@ -663,6 +672,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     };
     if original_actor.runtime != actor.runtime || original_actor.profile_id != actor.profile_id {
         let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
+        let _ = cccc_core::fallback_auto::remove_signal(home, &group_id, &actor_id);
     }
     if original_actor.default_scope_key != actor.default_scope_key
         && actor.enabled
@@ -677,7 +687,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         actor_delivery::dispatch_unread(home, &updated_group, &actor_id);
     }
     let mut actor_json = actor_runtime::actor_response(home, &group_id, &actor);
-    actor_runtime::apply_fallback_projection(&updated_group, &actor, &mut actor_json);
+    actor_runtime::apply_fallback_projection(home, &updated_group, &actor, &mut actor_json);
     object(
         json!({"runtime_confirmation_required":actor_json["runtime_confirmation_required"],
         "actor": actor_json, "event": event}),
@@ -899,6 +909,7 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         tracing::warn!(%error, %group_id, %actor_id, "removed Actor confirmation cleanup failed");
     }
     let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
+    let _ = cccc_core::fallback_auto::remove_signal(home, &group_id, &actor_id);
     if let Some(successor) = succession
         && let Err(error) = append_event(
             home,
@@ -937,12 +948,14 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     // which still needs its records. A leftover record names no member and
     // has no effect.
     if (!runtime_switches::records(&group).is_empty()
-        || !fallback_primaries::records(&group).is_empty())
+        || !fallback_primaries::records(&group).is_empty()
+        || !cccc_core::fallback_auto::records(&group).is_empty())
         && let Err(error) = store(home).and_then(|store| {
             store
                 .mutate(&group_id, |doc| {
                     runtime_switches::prune(doc);
                     fallback_primaries::prune(doc);
+                    cccc_core::fallback_auto::prune(doc);
                     Ok(())
                 })
                 .map_err(OpError::io)
