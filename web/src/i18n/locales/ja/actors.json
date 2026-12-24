@@ -709,7 +709,8 @@
       "notConfigured": "このエージェントには予備 Runtime Profile が設定されていません。",
       "sameRuntime": "予備プロファイルにはメイン設定とは異なるランタイムを選んでください。",
       "activeReadOnly": "現在予備プロファイルで稼働中です。編集前にメイン設定へ戻してください。",
-      "primaryUnavailable": "元の Runtime Profile が見つかりません。ランタイム設定を選び直してください。"
+      "primaryUnavailable": "元の Runtime Profile が見つかりません。ランタイム設定を選び直してください。",
+      "selectedNotFound": "選択した予備 Runtime Profile は見つかりません。別のプロファイルを選ぶか「設定しない」にしてください。"
     }
   }
 }

@@ -128,6 +128,7 @@ export function useAppModalActorActions(args: {
 
   const [actorProfiles, setActorProfiles] = useState<ActorProfile[]>([]);
   const [actorProfilesBusy, setActorProfilesBusy] = useState(false);
+  const [actorProfilesError, setActorProfilesError] = useState("");
   const [editActorNotesBusy, setEditActorNotesBusy] = useState(false);
   const [editActorNotesError, setEditActorNotesError] = useState(false);
   const editProfileSaveRef = useRef<{
@@ -240,42 +241,73 @@ export function useAppModalActorActions(args: {
     [],
   );
 
-  const loadActorProfiles = useCallback(async () => {
+  const showErrorRef = useRef(showError);
+  showErrorRef.current = showError;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const loadActorProfiles = useCallback(async (options?: { quiet?: boolean }) => {
     const seq = ++profileLoadSeqRef.current;
     setActorProfilesBusy(true);
+    setActorProfilesError("");
     try {
       const resp = await api.listActorProfiles();
       if (seq !== profileLoadSeqRef.current) return;
       if (!resp.ok) {
-        showError(resp.error?.message || t("failedToLoadActorProfiles"));
+        const message = resp.error?.message || tRef.current("failedToLoadActorProfiles");
+        setActorProfilesError(message);
+        if (!options?.quiet) {
+          showErrorRef.current(message);
+        }
         return;
       }
+      setActorProfilesError("");
       setActorProfiles(Array.isArray(resp.result?.profiles) ? resp.result.profiles : []);
+    } catch (error) {
+      if (seq !== profileLoadSeqRef.current) return;
+      const message =
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : tRef.current("failedToLoadActorProfiles");
+      setActorProfilesError(message);
+      if (!options?.quiet) {
+        showErrorRef.current(message);
+      }
     } finally {
       if (seq === profileLoadSeqRef.current) setActorProfilesBusy(false);
     }
-  }, [showError, t]);
+  }, []);
+
+  const editingActorTargetId = String(editingActorId || "").trim();
+  const editingActorExternalSessionId = String(editingActor?.external_session_id || "").trim();
+  const editingActorRuntime = String(editingActor?.runtime || "").trim();
+  const editingActorProfileId = String(editingActor?.profile_id || "").trim();
+  const editingActorFallbackProfileId = String(editingActor?.fallback_profile_id || "").trim();
 
   useEffect(() => {
     if (addActorModalOpen) {
       void loadActorProfiles();
       return;
     }
-    if (!editingActor) return;
-    const isManaged =
-      !String(editingActor.external_session_id || "").trim() &&
-      !isWebModelRuntime(editingActor.runtime);
-    const linkedProfileId = String(editingActor.profile_id || "").trim();
-    const fallbackProfileId = String(editingActor.fallback_profile_id || "").trim();
-    if (!isManaged && !linkedProfileId && !fallbackProfileId) return;
-    void loadActorProfiles();
+    if (!editingActorTargetId) {
+      setActorProfilesError("");
+      return;
+    }
+    const isManaged = !editingActorExternalSessionId && !isWebModelRuntime(editingActorRuntime);
+    if (!isManaged && !editingActorProfileId && !editingActorFallbackProfileId) {
+      setActorProfilesError("");
+      return;
+    }
+    // 成员未关联主 Profile 也未配置备用时，加载失败不弹全局错误，仅在「备用配置」栏内提示并可重试。
+    const quiet = !editingActorProfileId && !editingActorFallbackProfileId;
+    void loadActorProfiles({ quiet });
   }, [
     addActorModalOpen,
-    editingActor,
-    editingActor?.external_session_id,
-    editingActor?.fallback_profile_id,
-    editingActor?.profile_id,
-    editingActor?.runtime,
+    editingActorTargetId,
+    editingActorExternalSessionId,
+    editingActorRuntime,
+    editingActorProfileId,
+    editingActorFallbackProfileId,
     loadActorProfiles,
   ]);
 
@@ -379,6 +411,9 @@ export function useAppModalActorActions(args: {
       : null;
     const fallbackChanged =
       payload.fallbackProfileKey !== undefined && nextFallbackKey !== currentFallbackKey;
+    if (fallbackChanged && nextFallbackKey && !fallbackProfile) {
+      throw new Error(t("fallback.errors.selectedNotFound"));
+    }
     const fallbackPatchOpts = fallbackChanged
       ? fallbackProfile
         ? {
@@ -1064,11 +1099,15 @@ export function useAppModalActorActions(args: {
       actorProfiles.find(
         (item) => actorProfileIdentityKey(item) === String(newActorProfileId || "").trim(),
       ) || null;
-    const selectedFallbackProfile = fallbackProfileKey
-      ? actorProfiles.find(
-          (item) => actorProfileIdentityKey(item) === String(fallbackProfileKey).trim(),
-        ) || null
+    const trimmedFallbackProfileKey = String(fallbackProfileKey || "").trim();
+    const selectedFallbackProfile = trimmedFallbackProfileKey
+      ? actorProfiles.find((item) => actorProfileIdentityKey(item) === trimmedFallbackProfileKey) ||
+        null
       : null;
+    if (trimmedFallbackProfileKey && !selectedFallbackProfile) {
+      setAddActorError(t("fallback.errors.selectedNotFound"));
+      return false;
+    }
     const fallbackCreateOpts = selectedFallbackProfile
       ? {
           fallbackProfileId: String(selectedFallbackProfile.id || "").trim(),
@@ -1288,6 +1327,7 @@ export function useAppModalActorActions(args: {
   return {
     actorProfiles,
     actorProfilesBusy,
+    actorProfilesError,
     editActorNotesBusy,
     editActorNotesError,
     savedActorNotes: editActorNotesError ? undefined : editActorNotesBaselineRef.current,

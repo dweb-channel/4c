@@ -143,8 +143,9 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     expect(host.querySelector("[data-actor-fallback-action]")).toBeNull();
   });
 
-  it("warns on same-runtime conflict in FallbackProfileField and exposes restore action in FallbackActiveEditNotice", () => {
+  it("warns on same-runtime conflict, shows inline load error with retry in FallbackProfileField, and exposes restore action in FallbackActiveEditNotice", () => {
     const onRestore = vi.fn();
+    const onRetry = vi.fn();
     act(() => {
       root.render(
         <div>
@@ -153,6 +154,8 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
             primaryRuntime="claude"
             profiles={profiles}
             busy={false}
+            error="加载 runtime profile 失败。"
+            onRetry={onRetry}
             onChange={vi.fn()}
           />
           <FallbackActiveEditNotice
@@ -171,6 +174,10 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     });
 
     expect(host.querySelector("[data-fallback-same-runtime-warning]")).not.toBeNull();
+    const inlineError = host.querySelector("[data-fallback-profiles-error]");
+    expect(inlineError?.textContent).toContain("加载 runtime profile 失败。");
+    act(() => host.querySelector<HTMLButtonElement>("[data-fallback-profiles-retry]")!.click());
+    expect(onRetry).toHaveBeenCalledTimes(1);
     const restoreBtn = host.querySelector<HTMLButtonElement>("[data-fallback-restore-primary]")!;
     expect(restoreBtn).not.toBeNull();
     expect(host.querySelector("[data-fallback-interrupt-hint]")).not.toBeNull();

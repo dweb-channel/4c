@@ -445,6 +445,7 @@ export function AppModals({
   const {
     actorProfiles,
     actorProfilesBusy,
+    actorProfilesError,
     editActorNotesBusy,
     editActorNotesError,
     savedActorNotes,
@@ -1850,6 +1851,7 @@ export function AppModals({
         linkedProfileOwner={String(editingActor?.profile_owner || "").trim() || undefined}
         actorProfiles={actorProfiles}
         actorProfilesBusy={actorProfilesBusy}
+        actorProfilesError={actorProfilesError}
         onRequestActorProfiles={loadActorProfiles}
         onSaveAsProfile={handleSaveEditActorAsProfile}
         onAvatarChanged={async (updated, previous) => {
@@ -1949,6 +1951,7 @@ export function AppModals({
         onChangeProfileId={setNewActorProfileId}
         actorProfiles={actorProfiles}
         actorProfilesBusy={actorProfilesBusy}
+        actorProfilesError={actorProfilesError}
         onRequestActorProfiles={loadActorProfiles}
         runtime={newActorRuntime}
         onChangeRuntime={pickNewActorRuntime}

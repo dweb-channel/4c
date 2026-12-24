@@ -709,7 +709,8 @@
       "notConfigured": "This agent has no fallback Runtime Profile configured.",
       "sameRuntime": "The fallback profile must use a different runtime from the primary configuration.",
       "activeReadOnly": "This agent is running on its fallback profile. Restore primary before editing.",
-      "primaryUnavailable": "The original Runtime Profile no longer exists. Choose a new runtime configuration."
+      "primaryUnavailable": "The original Runtime Profile no longer exists. Choose a new runtime configuration.",
+      "selectedNotFound": "The selected fallback Runtime Profile no longer exists. Choose another one or select None."
     }
   }
 }

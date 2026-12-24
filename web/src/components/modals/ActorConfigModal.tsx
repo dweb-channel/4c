@@ -229,6 +229,7 @@ interface ActorConfigBaseProps {
   runtimes: RuntimeInfo[];
   actorProfiles: ActorProfile[];
   actorProfilesBusy: boolean;
+  actorProfilesError?: string;
   groupId?: string;
   scopes?: GroupDoc["scopes"];
   activeScopeKey?: string;
@@ -412,6 +413,7 @@ function CreateActorConfigModal({
   onChangeProfileId,
   actorProfiles,
   actorProfilesBusy,
+  actorProfilesError,
   onRequestActorProfiles,
   runtime,
   onChangeRuntime,
@@ -1029,6 +1031,10 @@ function CreateActorConfigModal({
                           }
                           profiles={actorProfiles}
                           busy={actorProfilesBusy}
+                          error={actorProfilesError}
+                          onRetry={
+                            onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
+                          }
                           disabled={busy === "actor-add"}
                           onChange={setFallbackProfileKey}
                         />
@@ -1291,6 +1297,7 @@ function EditActorConfigModal({
   linkedProfileOwner,
   actorProfiles,
   actorProfilesBusy,
+  actorProfilesError,
   onRequestActorProfiles,
   onSaveAsProfile,
   onAvatarChanged,
@@ -2803,6 +2810,10 @@ function EditActorConfigModal({
                           }
                           profiles={actorProfiles}
                           busy={actorProfilesBusy}
+                          error={actorProfilesError}
+                          onRetry={
+                            onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
+                          }
                           disabled={busy === "actor-update" || secretsBusy}
                           fallbackActive={fallbackLocked}
                           onChange={setFallbackProfileKey}

@@ -25,6 +25,8 @@ export function FallbackProfileField({
   primaryRuntime,
   profiles,
   busy,
+  error,
+  onRetry,
   disabled,
   fallbackActive = false,
   onChange,
@@ -33,6 +35,9 @@ export function FallbackProfileField({
   primaryRuntime: string;
   profiles: ActorProfile[];
   busy: boolean;
+  /** Profile 列表加载失败时仅在备用字段内提示并允许重试，不打扰主表单编辑。 */
+  error?: string;
+  onRetry?: () => void;
   disabled?: boolean;
   fallbackActive?: boolean;
   onChange: (value: string) => void;
@@ -75,13 +80,15 @@ export function FallbackProfileField({
     return base;
   }, [busy, candidates, selectedProfile, t, value]);
 
+  const trimmedError = String(error || "").trim();
+
   return (
     <div className="space-y-1.5" data-fallback-profile-field>
       <div className="flex items-center justify-between gap-2">
         <label className="text-xs font-medium text-[var(--color-text-muted)]">
           {t("fallback.fieldLabel")}
         </label>
-        {!busy && candidates.length === 0 && !value ? (
+        {!busy && !trimmedError && candidates.length === 0 && !value ? (
           <span className="text-[11px] text-[var(--color-text-tertiary)]">
             {t("fallback.noEligibleProfiles")}
           </span>
@@ -96,6 +103,25 @@ export function FallbackProfileField({
         items={items}
         searchable
       />
+      {!busy && trimmedError && !fallbackActive ? (
+        <div
+          role="alert"
+          data-fallback-profiles-error
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <span className="min-w-0 flex-1">{trimmedError}</span>
+          {onRetry ? (
+            <button
+              type="button"
+              data-fallback-profiles-retry
+              onClick={onRetry}
+              className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
+            >
+              {t("fallback.retryStart")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {sameRuntimeConflict ? (
         <p
           role="alert"

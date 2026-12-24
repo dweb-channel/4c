@@ -709,7 +709,8 @@
       "notConfigured": "这个智能体还没有配置备用 Runtime Profile。",
       "sameRuntime": "备用配置需要与主配置使用不同的运行时。",
       "activeReadOnly": "当前正由备用配置运行，请先切回主配置再修改。",
-      "primaryUnavailable": "原来的 Runtime Profile 已不存在，请重新选择运行配置。"
+      "primaryUnavailable": "原来的 Runtime Profile 已不存在，请重新选择运行配置。",
+      "selectedNotFound": "所选的备用 Runtime Profile 已不存在，请重新选择或改为不设置备用。"
     }
   }
 }
