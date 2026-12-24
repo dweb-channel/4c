@@ -178,14 +178,13 @@ additional Hub/session lifecycle work, not simply the existing ACP adapter.
 CCCC keeps its current terminal agent support instead of creating a synthetic
 startup prompt or a second Chet-only session path.
 
-Linux CI checks empty-session recovery with Codex 0.179.0 and Claude Code
-2.1.353. It also runs both native Kilo probes with version 7.10.0. To repeat
+Linux CI checks empty-session recovery with Codex 0.180.0 and Claude Code
+2.1.357. It also runs both native Kilo probes with version 7.10.0. To repeat
 the Kilo checks locally after building the current `cccc` binary:
 
 ```bash
 CCCC_LAUNCHER_PATH="$PWD/target/debug/cccc" \
-CCCC_KILO_MANAGED_LIVE=1 CCCC_KILO_MODEL_SYNC_LIVE=1 \
-  cargo test -p cccc-pair-daemon --lib --locked live_kilo -- --test-threads=1
+  cargo test -p cccc-pair-daemon --lib --locked live_kilo_ -- --ignored --test-threads=1
 ```
 
 Codex 0.153.2 Esc was also checked through CCCC against a local test model. The
@@ -331,6 +330,15 @@ launch options instead of a bare resume, which would fall back to Claude's own
 defaults, and checks the relaunched job the same way before delivering. CCCC
 does not adopt, stop, or send messages to a pre-existing live job that fails
 this check. It cleans up a failed launch of its own.
+
+A managed Claude agent's shell commands may see neither the environment
+of the terminal that started CCCC nor the one you use now. Variables such
+as `SSH_AUTH_SOCK`, `KUBECONFIG` and `JAVA_HOME` may be missing or may
+come from the terminal that started Claude Code's background service. Set
+any required values in the agent's **Environment variables** or its
+Profile and restart the agent. Check the active account and target before
+making changes.
+
 CCCC-owned background, attach, session, MCP, autonomy,
 and resume flags cannot be supplied by the user. Claude Code selects a model
 with `--model`; a command that uses `-m` or `-m=<model>` is rejected before the
@@ -481,7 +489,7 @@ and restart the member or Chet. Adding or removing only this switch
 allows the same conversation to resume. Other changes to launch settings
 still go through the usual resume checks.
 
-The Rust daemon also owns the lifetime of every process-backed agent. On Windows, the daemon host and each terminal agent use non-breakaway Job Objects with `KILL_ON_JOB_CLOSE`; Codex and actor-launched MCP descendants inherit containment when they are created, so an abrupt daemon or combined Web-process exit cannot leave them orphaned. On POSIX, each terminal agent is a separate session and normal stop/reap terminates its entire process group. Process cleanup never removes `group.yaml`, `ledger.jsonl`, or retained terminal history.
+CCCC also manages the lifetime of every process-backed agent. On Windows, a separate session owner process holds the managed agents, and each terminal agent uses a non-breakaway Job Object with `KILL_ON_JOB_CLOSE`; Codex and actor-launched MCP descendants inherit containment when they are created, so they end with the owner. If the daemon exits abruptly, the owner and its agents keep running and the next start reattaches them. Claude agents run in the Claude background service; when that service was already running, it is outside this containment. On POSIX, each terminal agent is a separate session and normal stop/reap terminates its entire process group. Process cleanup never removes `group.yaml`, `ledger.jsonl`, or retained terminal history.
 
 Kilo uses ACP control with its ordered HTTP event stream for both agents and Chet.
 CCCC owns a private `kilo acp` backend and attaches `kilo attach` to that exact

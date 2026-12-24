@@ -1,4 +1,6 @@
-use super::inbound_attachments::{AttachmentSpec, download_response, ensure_size};
+use super::inbound_attachments::{
+    AttachmentSpec, DownloadError, ReceivedFiles, download_response, ensure_size,
+};
 use cccc_core::HomeLayout;
 use serde_json::Value;
 use serenity::all::Attachment;
@@ -8,19 +10,10 @@ pub(super) async fn materialize_attachments(
     group_id: &str,
     http: &reqwest::Client,
     attachments: &[Attachment],
-) -> Vec<Value> {
-    let mut result = Vec::with_capacity(attachments.len());
+) -> ReceivedFiles {
+    let mut result = ReceivedFiles::default();
     for attachment in attachments {
-        match materialize_attachment(home, group_id, http, attachment).await {
-            Ok(value) => result.push(value),
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    attachment_id = %attachment.id,
-                    "failed to download Discord attachment"
-                );
-            }
-        }
+        result.record(materialize_attachment(home, group_id, http, attachment).await);
     }
     result
 }
@@ -30,7 +23,7 @@ async fn materialize_attachment(
     group_id: &str,
     http: &reqwest::Client,
     attachment: &Attachment,
-) -> Result<Value, String> {
+) -> Result<Value, DownloadError> {
     ensure_size(Some(attachment.size.into()))?;
     let mime_type = attachment
         .content_type
@@ -54,11 +47,7 @@ async fn materialize_attachment(
         mime_type,
     )
     .with_source_id(attachment.id.to_string());
-    let response = http
-        .get(&attachment.url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
+    let response = http.get(&attachment.url).send().await?;
     download_response(home, group_id, response, Some(attachment.size.into()), spec).await
 }
 
@@ -114,5 +103,29 @@ mod tests {
             b"png"
         );
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn rejects_advertised_oversize_before_request() {
+        let attachment: Attachment = serde_json::from_value(serde_json::json!({
+            "id":"1",
+            "filename":"large.bin",
+            "size":super::super::inbound_attachments::MAX_ATTACHMENT_BYTES + 1,
+            "url":"http://127.0.0.1:1/unreachable",
+            "proxy_url":"http://127.0.0.1:1/unreachable"
+        }))
+        .expect("attachment");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let group = cccc_core::GroupStore::new(home.clone())
+            .expect("store")
+            .create("discord", "")
+            .expect("group");
+
+        let error =
+            materialize_attachment(&home, &group.group_id, &reqwest::Client::new(), &attachment)
+                .await
+                .expect_err("oversize");
+        assert!(matches!(error, DownloadError::TooLarge(10, _)));
     }
 }

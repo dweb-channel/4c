@@ -74,7 +74,8 @@ pub enum ServeOutcome {
     UpdateRequested,
 }
 
-pub type ListeningCallback = Arc<dyn Fn(SocketAddr) + Send + Sync>;
+/// Called once the listener is bound, before it answers. An error ends the Web.
+pub type ListeningCallback = Arc<dyn Fn(SocketAddr) -> Result<()> + Send + Sync>;
 
 /// Recovery provided only by a Web host holding the corresponding instance
 /// lock. A standalone library app has no authority to reconcile another host.
@@ -163,6 +164,8 @@ pub(crate) struct AppState {
     live_binding: LiveBinding,
     runtime_id: String,
     runtime_proof_key: String,
+    /// Shared with commands on this computer through this home's private runtime record.
+    runtime_client_key: String,
     web_mode: WebMode,
     exhibit_allow_terminal: bool,
     /// Wakes the Web Push notifier when a browser subscribes.
@@ -282,7 +285,7 @@ fn new_web_runtime_id() -> String {
     format!("web_{}", uuid::Uuid::new_v4().simple())
 }
 
-fn new_web_runtime_proof_key() -> String {
+fn new_web_runtime_key() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -381,7 +384,8 @@ fn app_with_shutdown_and_recovery(
         restart,
         live_binding,
         runtime_id,
-        runtime_proof_key: new_web_runtime_proof_key(),
+        runtime_proof_key: new_web_runtime_key(),
+        runtime_client_key: new_web_runtime_key(),
         web_mode,
         exhibit_allow_terminal: readonly::exhibit_allow_terminal_from_env(),
         push,
@@ -710,7 +714,7 @@ where
     let runtime_id = new_web_runtime_id();
     let runtime_home = home.clone();
     if let Some(on_listening) = on_listening {
-        on_listening(address);
+        on_listening(address)?;
     } else {
         web_banner::print(host, address.port());
     }
@@ -745,8 +749,11 @@ where
         address.port(),
         web_mode.as_str(),
         !matches!(restart_behavior, RestartBehavior::Disabled),
-        &app_state.runtime_id,
-        &app_state.runtime_proof_key,
+        &web_runtime_state::RuntimeIdentity {
+            id: app_state.runtime_id.clone(),
+            proof_key: app_state.runtime_proof_key.clone(),
+            client_key: app_state.runtime_client_key.clone(),
+        },
     ) {
         tracing::warn!(%error, "failed to record live Web binding");
     }

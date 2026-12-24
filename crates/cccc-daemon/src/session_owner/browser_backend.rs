@@ -501,8 +501,9 @@ mod tests {
         ) -> BoxFuture<'_, anyhow::Result<Box<dyn BrowserProcess>>> {
             Box::pin(async move {
                 let first = self.starts.fetch_add(1, Ordering::SeqCst) == 0;
-                let child = cccc_runtime::background_command("/bin/sleep")
-                    .arg("60")
+                let command = crate::session_owner::idle_command(60);
+                let child = cccc_runtime::background_command(&command[0])
+                    .args(&command[1..])
                     .spawn()?;
                 Ok(Box::new(Process {
                     child,
@@ -804,6 +805,77 @@ mod tests {
             assert_eq!(result["browsers_stopped"], true);
             assert!(backend.is_empty().expect("resources stopped"));
             backend.retire().expect("empty owner may retire");
+        })
+        .await
+        .expect("blocking fixture");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unknown_profile_does_not_hide_a_different_healthy_profile() {
+        tokio::task::spawn_blocking(|| {
+            let (temp, browsers, spec, starts) = fixture(true, 0);
+            assert!(ensure(&browsers, &spec).is_err());
+            let mut second = spec.clone();
+            second.profile = temp.path().join("second");
+            std::fs::create_dir(&second.profile).expect("second profile");
+            let ready = ensure(&browsers, &second).expect("unrelated healthy profile");
+            assert_eq!(ready.state, BrowserResourceState::Ready);
+            let listed = browsers.list().expect("complete observations");
+            assert_eq!(listed.len(), 2);
+            assert!(listed.iter().any(|resource| resource.state
+                == BrowserResourceState::Unconfirmed
+                && resource.connection.is_none()));
+            assert!(
+                listed
+                    .iter()
+                    .any(|resource| resource.state == BrowserResourceState::Ready
+                        && resource.resource_id == ready.resource_id)
+            );
+            assert_eq!(starts.load(Ordering::SeqCst), 2);
+            browsers.prevent_starts().expect("stop fence");
+            browsers
+                .stop_all(Duration::from_secs(2))
+                .expect("stop both");
+        })
+        .await
+        .expect("blocking fixture");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_positive_exit_is_reported_separately_and_its_handle_can_be_closed() {
+        tokio::task::spawn_blocking(|| {
+            let (_temp, browsers, spec, _starts) = fixture(false, 0);
+            let resource = ensure(&browsers, &spec).expect("held process");
+            let native = browsers.state().expect("registry").entries[&spec.profile]
+                .native
+                .clone()
+                .expect("native child");
+            // The fixture still owns its unreaped Child, so the PID cannot be reused.
+            nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(native.pid as i32),
+                nix::sys::signal::Signal::SIGKILL,
+            )
+            .expect("simulate Chrome exiting");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !native.has_exited() {
+                assert!(Instant::now() < deadline, "fixture did not exit");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                browsers.list().expect("positive exit")[0].state,
+                BrowserResourceState::Exited
+            );
+            let close = Mutation::BrowserClose {
+                resource_id: resource.resource_id.clone(),
+                instance: resource.instance,
+            };
+            browsers.validate(&close).expect("close exited resource");
+            browsers.reserve(&close).expect("reserve cleanup");
+            browsers
+                .close(&resource.resource_id, Duration::from_secs(2))
+                .expect("release exited process and auxiliaries");
+            assert!(browsers.is_empty().expect("clean registry"));
         })
         .await
         .expect("blocking fixture");

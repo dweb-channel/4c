@@ -132,7 +132,6 @@ pub(super) fn require_owner_observation(
     group: &GroupDoc,
     actor: &Actor,
 ) -> Result<(), OpError> {
-    #[cfg(unix)]
     if actor.external_session_id.is_empty() && crate::session_owner::enabled(home) {
         crate::session_owner::snapshot(&group.group_id, &actor.id).map_err(OpError::io)?;
     }
@@ -419,7 +418,6 @@ pub(super) fn managed_inherited_environment(
     home: &HomeLayout,
     actor: &Actor,
 ) -> Option<std::collections::BTreeMap<String, String>> {
-    #[cfg(unix)]
     if crate::session_owner::enabled(home) {
         return Some(crate::session_owner::managed_host_environment(actor));
     }
@@ -431,14 +429,11 @@ fn start_local_headless(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> R
     let (actor, _) = prepare_launch_actor(home, group, actor)?;
     let _start_permit = crate::runtime_start_gate::permit(home)
         .map_err(|message| OpError::new("runtime_shutting_down", message))?;
-    #[cfg(unix)]
     let result = if crate::session_owner::enabled(home) {
         crate::session_owner::launch_managed(home, group, &actor)
     } else {
         super::local_headless::start(home, group, &actor)
     };
-    #[cfg(not(unix))]
-    let result = super::local_headless::start(home, group, &actor);
     if let Some(reason) = result
         .as_ref()
         .err()
@@ -607,16 +602,12 @@ fn start(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> Result<SessionSt
         runtime: actor.runtime,
         submit: actor.submit,
     };
-    #[cfg(unix)]
     let status = if crate::session_owner::enabled(home) {
         crate::session_owner::launch_pty(home, group, &actor, spec, history, launch)
             .map_err(OpError::io)?
     } else {
         cccc_runtime::start_actor_with_history(spec, history, launch).map_err(runtime_error)?
     };
-    #[cfg(not(unix))]
-    let status =
-        cccc_runtime::start_actor_with_history(spec, history, launch).map_err(runtime_error)?;
     if let Some(snapshot) = instructions {
         super::instruction_files::record(
             home,
@@ -636,7 +627,6 @@ pub(super) fn pty_instruction_session(status: &SessionStatus) -> String {
 }
 
 pub(super) fn stop(group: &GroupDoc, actor_id: &str) -> Result<Option<SessionStatus>, OpError> {
-    #[cfg(unix)]
     if let Some(stopped) =
         crate::session_owner::stop_actor(&group.group_id, actor_id).map_err(OpError::io)?
     {
@@ -650,7 +640,6 @@ pub(super) fn stop(group: &GroupDoc, actor_id: &str) -> Result<Option<SessionSta
 }
 
 fn stop_registered(group: &GroupDoc, actor_id: &str) -> Result<Option<SessionStatus>, OpError> {
-    #[cfg(unix)]
     if let Some(stopped) =
         crate::session_owner::stop_actor(&group.group_id, actor_id).map_err(OpError::io)?
     {
@@ -688,7 +677,6 @@ pub(super) fn stop_owner_confirmed(
         Some(actor_id),
     )
     .map_err(OpError::io)?;
-    #[cfg(unix)]
     if let Some(snapshot) =
         crate::session_owner::snapshot(&group.group_id, actor_id).map_err(OpError::io)?
     {
@@ -706,7 +694,6 @@ pub(super) fn stop_owner_confirmed(
 }
 
 pub fn status(group_id: &str, actor_id: &str) -> Option<SessionStatus> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => return snapshot.terminal,
         Err(_) => return None,

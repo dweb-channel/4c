@@ -25,7 +25,7 @@ fn newer() -> Latest {
 
 #[test]
 fn a_newer_release_names_the_command_for_each_installation() {
-    let standalone = describe(outcome(InstallationOwner::Standalone, newer()));
+    let standalone = describe(outcome(InstallationOwner::Standalone, newer()), false);
     assert_eq!(standalone.latest.as_deref(), Some("1.2.4"));
     assert_eq!(standalone.status.as_deref(), Some("newer"));
     assert_eq!(standalone.failure, None);
@@ -42,15 +42,75 @@ fn a_newer_release_names_the_command_for_each_installation() {
 
     // An installation whose marker CCCC does not own, such as one left by the retired PyPI
     // package, is told about the release but given no command to run.
-    let unrecognized = describe(outcome(InstallationOwner::Unrecognized, newer()));
+    let unrecognized = describe(outcome(InstallationOwner::Unrecognized, newer()), false);
     assert_eq!(unrecognized.command, None);
     assert_eq!(unrecognized.installation, "unrecognized");
     assert_eq!(unrecognized.status.as_deref(), Some("newer"));
 
     // A source build or another package manager updates itself its own way.
-    let unmanaged = describe(outcome(InstallationOwner::Unmanaged, newer()));
+    let unmanaged = describe(outcome(InstallationOwner::Unmanaged, newer()), false);
     assert_eq!(unmanaged.command, None);
     assert_eq!(unmanaged.status.as_deref(), Some("newer"));
+    assert_eq!(unmanaged.install_command, None, "an unpacked release");
+}
+
+#[test]
+fn a_source_build_is_told_how_to_install_the_release_beside_it() {
+    let found = |owner, status| {
+        let latest = Latest::Found {
+            version: "1.2.4".into(),
+            status,
+        };
+        describe(outcome(owner, latest), true)
+    };
+    for status in [Status::Newer, Status::Current] {
+        let build = found(InstallationOwner::Unmanaged, status);
+        assert_eq!(
+            build.install_command.as_deref(),
+            Some(update::INSTALL_COMMAND)
+        );
+        assert_eq!(build.command, None);
+    }
+    // Not a way back to a release older than this build, nor for another owner.
+    for (owner, status) in [
+        (InstallationOwner::Unmanaged, Status::InstalledNewer),
+        (InstallationOwner::Unmanaged, Status::NoPackage),
+        (InstallationOwner::Standalone, Status::Newer),
+    ] {
+        assert_eq!(found(owner, status).install_command, None, "{status:?}");
+    }
+}
+
+#[test]
+fn a_failed_check_is_not_reported_as_current() {
+    let failed = describe(
+        outcome(
+            InstallationOwner::Standalone,
+            Latest::Unavailable("fixture timeout".into()),
+        ),
+        false,
+    );
+    assert_eq!(failed.latest, None);
+    assert_eq!(failed.status, None);
+    assert_eq!(failed.failure.as_deref(), Some("fixture timeout"));
+    assert_eq!(failed.command, None);
+    assert_eq!(failed.release_notes_url, None);
+}
+
+#[test]
+fn a_current_release_offers_nothing_to_run() {
+    let current = describe(
+        outcome(
+            InstallationOwner::Standalone,
+            Latest::Found {
+                version: "1.2.3".into(),
+                status: Status::Current,
+            },
+        ),
+        false,
+    );
+    assert_eq!(current.status.as_deref(), Some("current"));
+    assert_eq!(current.command, None);
 }
 
 #[test]
@@ -222,7 +282,6 @@ async fn a_rebuilt_launch_program_is_read_and_an_unchanged_one_is_not_run() {
     assert_eq!(local_build(home, None, false).await, None);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn the_running_program_is_its_own_launch_program_until_it_is_replaced() {
     // This test's own program, read from its image and from its path, is the

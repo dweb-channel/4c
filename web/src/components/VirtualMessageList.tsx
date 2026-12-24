@@ -68,6 +68,7 @@ import {
   useForcedBottomFollowKeyboardCancel as useBottomFollowKeyCancel,
 } from "./virtualMessageList/useForcedBottomFollow";
 import { useViewChangeAutoFollow } from "./virtualMessageList/useViewChangeAutoFollow";
+import { isRunningMember } from "../hooks/chat/chatStarters";
 import { VirtualMessageListEmptyState } from "./virtualMessageList/VirtualMessageListEmptyState";
 import {
   CHAT_MESSAGE_VIEW_CLASS,
@@ -140,6 +141,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   hasActiveFilters = false,
   isFilteredEmpty = false,
   emptyMessage,
+  onUseStarter,
   collapseInternalChatter = false,
   onLoadMore,
   resetKey,
@@ -1699,6 +1701,9 @@ const VirtualMessageListInner = function VirtualMessageListInner({
             hasMoreHistory={hasMoreHistory}
             isFilteredEmpty={isFilteredEmpty}
             emptyMessage={emptyMessage}
+            runningMembers={actors.filter(isRunningMember).length}
+            soleMember={actors.length === 1}
+            onUseStarter={onUseStarter}
             onLoadMore={onLoadMore}
           />
         ) : (

@@ -31,7 +31,7 @@ pub async fn run(client: &DaemonClient, home: &HomeLayout, args: ActorArgs) -> R
             by,
         } => {
             let command = parse_command(&command)?;
-            let scope = canonical_scope_key(&scope)?;
+            let scope = scope_root(&scope)?;
             call(
                 client,
                 "actor_add",
@@ -72,7 +72,7 @@ pub async fn run(client: &DaemonClient, home: &HomeLayout, args: ActorArgs) -> R
             if let Some(scope) = scope {
                 patch.insert(
                     "default_scope_key".into(),
-                    Value::String(canonical_scope_key(&scope)?),
+                    Value::String(scope_root(&scope)?),
                 );
             }
             optional(&mut patch, "submit", submit);
@@ -186,7 +186,7 @@ pub async fn run(client: &DaemonClient, home: &HomeLayout, args: ActorArgs) -> R
                     if let Some(scope) = scope {
                         patch.insert(
                             "default_scope_key".into(),
-                            Value::String(canonical_scope_key(&scope)?),
+                            Value::String(scope_root(&scope)?),
                         );
                     }
                     if let Some(command) = command {
@@ -325,11 +325,11 @@ fn expect_ok(response: &cccc_contracts::DaemonResponse) -> Result<Value> {
     anyhow::bail!(error)
 }
 
-fn canonical_scope_key(path: &str) -> Result<String> {
+fn scope_root(path: &str) -> Result<String> {
     if path.trim().is_empty() {
         return Ok(String::new());
     }
-    Ok(cccc_core::scope::detect(Path::new(path))?.scope_key)
+    Ok(cccc_core::scope::detect(Path::new(path))?.url)
 }
 
 async fn lifecycle(
@@ -460,5 +460,63 @@ mod tests {
                 None => assert!(actual.is_err(), "{case} accepted {input:?}"),
             }
         }
+    }
+
+    #[test]
+    fn scope_passes_the_checkout_root_to_the_daemon() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let project = temp.path().join("two words");
+        let child = project.join("src");
+        std::fs::create_dir_all(&child).expect("project");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&project)
+                .status()
+                .expect("git")
+                .success()
+        );
+        let root = super::scope_root(child.to_str().expect("path")).expect("root");
+        assert_eq!(
+            std::fs::canonicalize(root).expect("root"),
+            project.canonicalize().expect("project")
+        );
+        assert_eq!(super::scope_root("").expect("follow Group"), "");
+    }
+
+    #[test]
+    fn windows_command_parser_preserves_path_separators() {
+        assert_eq!(
+            parse_windows_command(
+                r#"C:\Users\USER\AppData\Roaming\npm\claude.cmd --dangerously-skip-permissions"#
+            )
+            .expect("command"),
+            [
+                r"C:\Users\USER\AppData\Roaming\npm\claude.cmd",
+                "--dangerously-skip-permissions"
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_command_parser_groups_quoted_paths_and_empty_arguments() {
+        assert_eq!(
+            parse_windows_command(r#""C:\Program Files\Claude\claude.exe" --name ''"#)
+                .expect("command"),
+            [r"C:\Program Files\Claude\claude.exe", "--name", ""]
+        );
+    }
+
+    #[test]
+    fn windows_command_parser_rejects_unterminated_quotes() {
+        assert!(parse_windows_command(r#""C:\Program Files\Claude"#).is_err());
+    }
+
+    #[test]
+    fn windows_command_parser_preserves_escaped_json_quotes() {
+        assert_eq!(
+            parse_windows_command("tool --json \"{\\\"key\\\":\\\"value\\\"}\"").expect("command"),
+            ["tool", "--json", r#"{"key":"value"}"#]
+        );
     }
 }

@@ -14,10 +14,10 @@ import { useTranslation } from "react-i18next";
 import { RefreshIcon, TerminalIcon } from "../../components/Icons";
 import { useAgentTerminalConnection } from "../../components/agentTerminal/useAgentTerminalConnection";
 import { attachTerminalTouchScroll } from "../../components/agentTerminal/terminalTouchScroll";
+import { attachTerminalClipboard } from "../../components/agentTerminal/terminalClipboard";
 import { getTerminalTheme } from "../../components/agentTerminal/terminalTheme";
 import { Button } from "../../components/ui/button";
 import { useObservabilityStore } from "../../stores";
-import { copyTextToClipboard } from "../../utils/copy";
 
 /** What a custom footer may use: the live terminal and whether it accepts input. */
 export type NativeTerminalControls = {
@@ -113,43 +113,13 @@ export function NativeSessionTerminal({
 
     const focus = () => terminal.focus();
     terminal.element?.addEventListener("mousedown", focus);
-    const copySelection = async () => {
-      const selection = terminal.getSelection?.() || "";
-      return selection ? copyTextToClipboard(selection) : false;
-    };
-    terminal.attachCustomKeyEventHandler((event) => {
-      const key = String(event.key || "").toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && key === "c" && terminal.hasSelection?.()) {
-        void copySelection();
-        return false;
-      }
-      if (!readOnly && (event.ctrlKey || event.metaKey) && key === "v") {
-        const readText = navigator.clipboard?.readText;
-        if (typeof readText === "function") {
-          event.preventDefault();
-          void readText
-            .call(navigator.clipboard)
-            .then((text) => {
-              if (text) terminal.paste(text);
-            })
-            .catch(() => undefined);
-          return false;
-        }
-      }
-      return true;
-    });
-    const contextCopy = (event: MouseEvent) => {
-      if (!terminal.hasSelection?.()) return;
-      event.preventDefault();
-      void copySelection();
-    };
-    terminal.element?.addEventListener("contextmenu", contextCopy);
+    const detachClipboard = attachTerminalClipboard(terminal);
 
     const frame = requestAnimationFrame(fit);
     return () => {
       cancelAnimationFrame(frame);
       terminal.element?.removeEventListener("mousedown", focus);
-      terminal.element?.removeEventListener("contextmenu", contextCopy);
+      detachClipboard();
       terminal.dispose();
       terminalRef.current = null;
       fitAddonRef.current = null;

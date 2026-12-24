@@ -1,17 +1,9 @@
 use super::dingtalk_outbound_media::AttachmentMedia;
-use super::inbound_attachments::{AttachmentSpec, download_response};
+use super::inbound_attachments::{AttachmentSpec, DownloadError, ReceivedFiles, download_response};
 use cccc_core::HomeLayout;
 use dingtalk_stream::{ChatbotMessage, DingTalkStreamClient};
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-/// What one message's attachments became: the stored files, and how many
-/// could not be downloaded.
-#[derive(Debug, Default)]
-pub(super) struct Materialized {
-    pub(super) stored: Vec<Value>,
-    pub(super) failed: usize,
-}
 
 #[derive(Clone)]
 pub(super) struct DingTalkAttachmentDownloader {
@@ -38,16 +30,10 @@ impl DingTalkAttachmentDownloader {
         home: &HomeLayout,
         group_id: &str,
         message: &ChatbotMessage,
-    ) -> Materialized {
-        let mut result = Materialized::default();
+    ) -> ReceivedFiles {
+        let mut result = ReceivedFiles::default();
         for attachment in remote_attachments(message) {
-            match self.materialize_one(home, group_id, attachment).await {
-                Ok(value) => result.stored.push(value),
-                Err(error) => {
-                    result.failed += 1;
-                    tracing::warn!(%error, "failed to download DingTalk attachment");
-                }
-            }
+            result.record(self.materialize_one(home, group_id, attachment).await);
         }
         result
     }
@@ -57,8 +43,12 @@ impl DingTalkAttachmentDownloader {
         home: &HomeLayout,
         group_id: &str,
         attachment: RemoteAttachment,
-    ) -> Result<Value, String> {
-        let token = self.token_client.access_token().await?;
+    ) -> Result<Value, DownloadError> {
+        let token = self
+            .token_client
+            .access_token()
+            .await
+            .map_err(|_| DownloadError::Failed("DingTalk authorization"))?;
         let response = self
             .http
             .post(format!(
@@ -71,22 +61,15 @@ impl DingTalkAttachmentDownloader {
                 "downloadCode": attachment.download_code,
             }))
             .send()
-            .await
-            .map_err(|error| error.to_string())?
-            .error_for_status()
-            .map_err(|error| error.to_string())?;
-        let payload: Value = response.json().await.map_err(|error| error.to_string())?;
+            .await?
+            .error_for_status()?;
+        let payload: Value = response.json().await?;
         let download_url = payload
             .get("downloadUrl")
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| "DingTalk download response has no downloadUrl".to_owned())?;
-        let response = self
-            .http
-            .get(download_url)
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
+            .ok_or(DownloadError::Failed("DingTalk download URL missing"))?;
+        let response = self.http.get(download_url).send().await?;
         download_response(home, group_id, response, None, attachment.spec).await
     }
 }

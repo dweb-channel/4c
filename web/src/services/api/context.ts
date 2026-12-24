@@ -14,6 +14,7 @@ import type {
   GroupContext,
   GroupSettings,
   LedgerEvent,
+  MessageAttachment,
   MessageMode,
   MessageRef,
   TaskChecklistItem,
@@ -959,6 +960,7 @@ export async function relayMessage(
   to: string[],
   src: { groupId: string; eventId: string },
   quoteText = "",
+  attachments: MessageAttachment[] = [],
 ) {
   return apiJson(`/api/v1/groups/${encodeURIComponent(dstGroupId)}/send`, {
     method: "POST",
@@ -971,6 +973,7 @@ export async function relayMessage(
       message_mode: "send",
       src_group_id: src.groupId,
       src_event_id: src.eventId,
+      ...(attachments.length ? { attachments } : {}),
     }),
   });
 }

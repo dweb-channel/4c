@@ -1279,7 +1279,7 @@
     "setupStep2": "Fill in the credentials and connection details shown above",
     "setupStep3": "Save the config and start the bridge",
     "setupStep4": "Send {{command}} in the chat, then choose {{approve}} under {{pending}}.",
-    "mattermostSetupStep4": "Send {{command}} in the chat, then choose {{approve}} under {{pending}}. Use the bot's username in place of @Bot."
+    "mentionFirstSetupStep4": "Send {{command}} in the chat, then choose {{approve}} under {{pending}}. Replace @Bot with your bot, picked from the suggestions."
   },
   "transcript": {
     "title": "Terminal transcript",
@@ -1399,8 +1399,7 @@
     "restart": "Restart CCCC",
     "confirmCurrent": "CCCC {{version}} will restart using the current program. This page reconnects at the same address and shows the result.",
     "confirmLocal": "CCCC stops and starts again at the same address from the rebuilt program on disk ({{version}}, built {{time}}). This page loses its connection until CCCC is back, then shows the result here.",
-    "keepAgents": "Keep agents running",
-    "keepAgentsAndTerminals": "Keep agents and Group terminals running",
+    "keepAgents": "Keep agents and Group terminals running",
     "restartAgents": "Restart agents",
     "terminalsEndOnRestart": "{{restart}} also closes all Group terminal shells.",
     "terminalsEnd": "All Group terminal shells will close.",
@@ -1437,7 +1436,7 @@
     "nothingToUpdate": "There is nothing to update.",
     "releaseNotes": "Release notes",
     "automaticCheck": "Check for updates automatically",
-    "automaticHelp": "Check about once a day. You choose when to update.",
+    "automaticHelp": "Checks after each start unless it checked within the last hour, then about once a day. You choose when to update.",
     "automaticEnvironment": "Disabled by CCCC_DISABLE_UPDATE_CHECK.",
     "automaticUnavailable": "This installation does not check for updates automatically; use the manual check above when needed.",
     "automaticSaveFailed": "Could not save this setting.",
@@ -1453,7 +1452,11 @@
     "noResult": "CCCC answers, but has recorded no result for the update to {{version}}. Check the installed version above; the CCCC log on the machine it runs on says what happened.",
     "rejected": "The update did not start ({{reason}}). CCCC was not updated and no agent was stopped.",
     "byHand": "Update this installation with:",
+    "byHandAfter": "This page disconnects when CCCC stops. If it does not come back after the update, start CCCC again on its machine with the command you used before (usually `cccc`).",
     "unmanaged": "This CCCC was not installed by the CCCC installer. Update it the way it was installed.",
+    "sourceBuild": "Source build",
+    "installRelease": "You are running a source build, which CCCC does not replace here. To use the release that the official installer provides, run this command on the machine CCCC runs on. The installer does not overwrite this build. If a release is already installed there, the installer updates it and stops the running CCCC and its agents, so run it when they can be interrupted:",
+    "installReleaseAfter": "Then stop this CCCC and start the release. With the same CCCC_HOME, the release continues with your current data, but it may not be able to read that data if your build is newer. Both programs are called cccc, so start the one you want by its full path.",
     "unavailable": "This CCCC process cannot check for updates. Run `cccc update --check` on the machine it runs on.",
     "lastTitle": "Last update or restart",
     "last": {
@@ -1462,7 +1465,7 @@
       "abandonedLocal": "The restart of CCCC {{to}} was interrupted and finished by the recovery command. CCCC changed no program files.",
       "notStarted": "The update to {{to}} did not start ({{reason}}). CCCC was not updated and no agent was stopped.",
       "notStartedLocal": "The restart of CCCC {{to}} did not start ({{reason}}). CCCC did not restart and no agent was stopped.",
-      "unconfirmed": "{{to}} is running, but the update could not be confirmed. Recovery restores the previous version if its backup is available. To recover, stop CCCC, then run the command in the CCCC log.",
+      "unconfirmed": "{{to}} is running, but the update was not finished. Restart CCCC, and it tries to finish it. If you use the recovery command in the CCCC log instead, stop CCCC first. That restores the previous version unless the installer had already confirmed the update.",
       "unconfirmedLocal": "CCCC {{to}} is running, but the restart could not be confirmed. To clear the restart record, stop CCCC, then run the command in the CCCC log. The program files stay in place.",
       "undone": "The update to {{to}} was undone.",
       "kept": "The update to {{to}} was kept.",

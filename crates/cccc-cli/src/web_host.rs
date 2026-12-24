@@ -52,7 +52,7 @@ impl Interface {
         })
     }
 
-    fn listening(&self) -> cccc_web::ListeningCallback {
+    fn listening(&self) -> std::sync::Arc<dyn Fn(std::net::SocketAddr) + Send + Sync> {
         let state = self.state.clone();
         std::sync::Arc::new(move |address| {
             state.send_modify(|state| {
@@ -69,7 +69,6 @@ impl Interface {
     }
 
     /// Shows that an update is replacing this process, while the daemon stops.
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     fn updating(&self, notice: String) {
         self.state
             .send_modify(|state| state.phase = HostPhase::Updating { notice });
@@ -77,7 +76,6 @@ impl Interface {
 
     /// Closes the interface before this process is replaced: the terminal goes
     /// back to its own modes, and `message` says what starts next.
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     async fn finish_for_update(self, message: String) -> Result<()> {
         self.state.send_modify(|state| {
             state.web = WebState::Stopped;
@@ -108,19 +106,46 @@ const WEB_INSTANCE_EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) enum LaunchExit {
     Done,
     Relay(Box<crate::update_host::Handoff>),
+    /// The previous version, restored after an unfinished update, starts here
+    /// with the arguments of this launch.
+    Restored(std::path::PathBuf),
+}
+
+fn interface_lost() -> anyhow::Error {
+    anyhow::anyhow!("the terminal interface stopped working before the Web listened")
 }
 
 /// Carry out what the launch left to do once everything else has stopped.
-pub(crate) async fn finish_launch(exit: LaunchExit) -> Result<()> {
+pub(crate) fn finish_launch(runtime: tokio::runtime::Runtime, exit: LaunchExit) -> Result<()> {
+    if matches!(exit, LaunchExit::Done) {
+        return Ok(());
+    }
+    // On Windows this process stays and waits for the program that takes over.
+    // Stop its own work first; only a blocking call may outlast the bound.
+    #[cfg(windows)]
+    let (_console_events, runtime) = {
+        let events = crate::update_host::ignore_console_events();
+        runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+        let own = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        (events, own)
+    };
     match exit {
         LaunchExit::Done => Ok(()),
-        #[cfg(unix)]
         LaunchExit::Relay(handoff) => {
             let handoff = *handoff;
-            crate::update_host::relay(&handoff.context, handoff.prepared, handoff.relay).await
+            runtime.block_on(crate::update_host::relay(
+                &handoff.context,
+                handoff.prepared,
+                handoff.relay,
+            ))
         }
-        #[cfg(not(unix))]
-        LaunchExit::Relay(_) => bail!("this platform cannot hand an update over in place"),
+        LaunchExit::Restored(program) => {
+            let error = crate::update_host::start_restored(&program);
+            Err(anyhow::Error::from(error)
+                .context(format!("could not start {}", program.display())))
+        }
     }
 }
 
@@ -198,7 +223,23 @@ async fn launch_with(
 ) -> Result<LaunchExit> {
     home.initialize()?;
     let update_result = if resumed.is_none() && update_result.is_none() {
-        crate::update_host::recover_local_before_start(&home)?
+        let settled =
+            if web_mode.unwrap_or_else(cccc_web::WebMode::from_env) == cccc_web::WebMode::Normal {
+                crate::update_host::settle_release_before_start(&home).await?
+            } else {
+                None
+            };
+        match settled {
+            Some(crate::update_host::Settled::Undone { program, message }) => {
+                cccc_runtime::diagnostic(format_args!("[cccc] {message}"));
+                return Ok(LaunchExit::Restored(program));
+            }
+            Some(crate::update_host::Settled::Kept(result)) => {
+                cccc_runtime::diagnostic(format_args!("[cccc] {}", result.message));
+                Some(result)
+            }
+            None => crate::update_host::recover_local_before_start(&home)?,
+        }
     } else {
         update_result
     };
@@ -211,29 +252,21 @@ async fn launch_with(
             .map(|resumed| resumed.transaction.dir.as_path()),
         &cccc_core::attended_update::BuildIdentity::current(),
     )?;
-    let mut binding = crate::web_launch::resolve(&home, host_override.as_deref(), port_override)?;
-    let client = DaemonClient::new(home.clone());
-    let instance = claim_web_instance(&home, &client).await?;
-    instance.hold_until_process_exit();
-    let daemon_slot = daemon_lifecycle::resolve_slot(&home, &client).await?;
-    let daemon_missing = daemon_slot == DaemonSlot::Vacant;
-    // Only this update's relay may start the daemon, so another one running
-    // means the update cannot be finished here.
-    if resumed.is_some() && (!daemon_missing || cfg!(windows)) {
-        bail!(
-            "another CCCC daemon is running for CCCC_HOME={}; the update cannot be finished; recover with `{}`",
-            home.root().display(),
-            crate::update_host::recovery_command(&home)
-        );
-    }
-    let startup_failure_intent = match &resumed {
-        Some(relay) if relay.record.mode == cccc_web::UpdateMode::Keep.as_str() => {
-            daemon_lifecycle::StopIntent::KeepAgents
-        }
-        _ => daemon_lifecycle::StopIntent::StopAgents,
-    };
+    let relay_keeps_agents = resumed
+        .as_ref()
+        .is_some_and(|relay| relay.record.mode == cccc_web::UpdateMode::Keep.as_str());
+    // An installed release stays in place until it is confirmed or recovered.
+    let release_applied = resumed.as_ref().is_some_and(|relay| {
+        relay.record.source.release_dir().is_some()
+            && relay.record.outcome == crate::update_host::RelayOutcome::Applied
+    });
     let with_recovery_hint = |error: anyhow::Error| {
-        if startup_failure_intent == daemon_lifecycle::StopIntent::KeepAgents {
+        if release_applied {
+            error.context(format!(
+                "CCCC could not finish the update. Start CCCC again with the same CCCC_HOME, and it tries to restore the previous version. To do that by hand instead, run `{}`",
+                crate::update_host::recovery_command(&home)
+            ))
+        } else if relay_keeps_agents {
             error.context(format!(
                 "CCCC could not finish restarting; recover with `{}`",
                 crate::update_host::recovery_command(&home)
@@ -242,34 +275,74 @@ async fn launch_with(
             error
         }
     };
+    let mut binding = crate::web_launch::resolve(&home, host_override.as_deref(), port_override)?;
+    let client = DaemonClient::new(home.clone());
+    let instance = claim_web_instance(&home, &client)
+        .await
+        .map_err(with_recovery_hint)?;
+    instance.hold_until_process_exit();
+    let daemon_slot = daemon_lifecycle::resolve_slot(&home, &client)
+        .await
+        .map_err(with_recovery_hint)?;
+    let daemon_missing = daemon_slot == DaemonSlot::Vacant;
+    // Only this update's relay may start the daemon, so another one running
+    // means the update cannot be finished here.
+    if resumed.is_some() && !daemon_missing {
+        bail!(
+            "another CCCC daemon is running for CCCC_HOME={}; the update cannot be finished; recover with `{}`",
+            home.root().display(),
+            crate::update_host::recovery_command(&home)
+        );
+    }
+    // A start that fails is not a request to stop what an earlier CCCC was told to
+    // leave running, so it leaves that running for the next start.
+    // On Windows the daemon is another process and knows itself what it took over.
+    #[cfg(windows)]
+    let failed_start = if relay_keeps_agents {
+        crate::detached_daemon_owner::Stop::KeepAgents
+    } else {
+        crate::detached_daemon_owner::Stop::StartFailed
+    };
+    #[cfg(not(windows))]
+    let startup_failure_intent = || {
+        if relay_keeps_agents || cccc_daemon::session_owner::started_with_kept_work(&home) {
+            daemon_lifecycle::StopIntent::KeepAgents
+        } else {
+            daemon_lifecycle::StopIntent::StopAgents
+        }
+    };
     let mut terminal_control = if terminal {
         Some(crate::shutdown::TerminalControl::new(daemon_missing)?)
     } else {
         None
     };
-    // Nobody asks to stop by losing the terminal interface: until the Web is
-    // back, that fails a relay that keeps agents like any other failure.
-    if startup_failure_intent == daemon_lifecycle::StopIntent::KeepAgents
-        && let Some(control) = &terminal_control
-    {
-        control.controller.fail_on_loss_until_listening();
-    }
 
     // Running the daemon as a task inside the Web host is unreliable on
     // Windows once the daemon installs its kill-on-close Job object, so it
     // gets its own process there. Everywhere else it is a task in this one.
     #[cfg(windows)]
     let detached_daemon = crate::detached_daemon_owner::shared(if daemon_missing {
-        tokio::select! {
-            owner = crate::detached_daemon_owner::OwnedDetachedDaemon::start(&home, &client) => owner?,
+        let mut start = std::pin::pin!(crate::detached_daemon_owner::OwnedDetachedDaemon::start(
+            &home,
+            &client,
+            resumed
+                .as_ref()
+                .map(|resumed| resumed.transaction.dir.as_path()),
+            failed_start,
+        ));
+        let started = tokio::select! {
+            owner = &mut start => owner,
             () = async {
                 if let Some(control) = &terminal_control { control.controller.requested().await; }
                 else { std::future::pending::<()>().await; }
             } => {
-                eprintln!("CCCC stopped during startup.");
-                return Ok(LaunchExit::Done);
+                // The daemon may be starting agents already. Let it come up, so
+                // that the ordinary stop below ends them too.
+                eprintln!("Stopping CCCC...");
+                start.await
             }
-        }
+        };
+        started.map_err(with_recovery_hint)?
     } else {
         None
     });
@@ -318,7 +391,7 @@ async fn launch_with(
             let intent = if requested {
                 daemon_lifecycle::StopIntent::StopAgents
             } else {
-                startup_failure_intent
+                startup_failure_intent()
             };
             let cause =
                 finish_embedded_daemon(&home, &client, embedded_daemon.take(), intent, None).await;
@@ -362,14 +435,12 @@ async fn launch_with(
     let voice_recovery = crate::web_voice_recovery::new(&home, daemon_owned);
 
     let mode = web_mode.unwrap_or_else(cccc_web::WebMode::from_env);
-    // An attended update replaces this process in place, so only a Linux or
-    // macOS host that runs its own daemon offers one, with or without the terminal
+    // An attended update puts another program in this one's place, so only a
+    // host that runs its own daemon offers one, with or without the terminal
     // interface: a standalone installation installs a release, and any
     // installation can restart using the program at its launch path. Record
     // the running program now, before a build can replace it.
-    let replaces_itself = cfg!(any(target_os = "linux", target_os = "macos"))
-        && daemon_owned
-        && mode == cccc_web::WebMode::Normal;
+    let replaces_itself = daemon_owned && mode == cccc_web::WebMode::Normal;
     let launch_program = replaces_itself
         .then(crate::update_checker::LaunchProgram::current)
         .flatten();
@@ -384,7 +455,7 @@ async fn launch_with(
     // An administrator can check for a release. The host only offers the
     // maintenance actions it can carry out.
     let automatic = (mode == cccc_web::WebMode::Normal)
-        .then(|| crate::periodic_update::PeriodicUpdate::for_release(home.clone()))
+        .then(|| crate::periodic_update::PeriodicUpdate::for_host(home.clone()))
         .flatten();
     let update_checker: Option<cccc_web::UpdateCheckHook> = (mode == cccc_web::WebMode::Normal)
         .then(|| {
@@ -417,6 +488,15 @@ async fn launch_with(
         if control.controller.is_requested() {
             (None, None)
         } else {
+            // Nobody asks to stop by losing the terminal interface: until the Web
+            // listens, that fails a start that keeps agents like any other failure.
+            #[cfg(windows)]
+            let keeps_agents = daemon_owned;
+            #[cfg(not(windows))]
+            let keeps_agents = startup_failure_intent() == daemon_lifecycle::StopIntent::KeepAgents;
+            if keeps_agents {
+                control.controller.fail_on_loss_until_listening();
+            }
             match Interface::start(
                 &home,
                 daemon_state,
@@ -444,6 +524,13 @@ async fn launch_with(
     let web_listening = resumed
         .as_ref()
         .map(|_| std::sync::Arc::new(tokio::sync::Notify::new()));
+    // Taken by the first listener: a Web that restarts later serves no new version.
+    let first_served = std::sync::Arc::new(std::sync::Mutex::new(
+        resumed
+            .as_ref()
+            .filter(|resumed| resumed.record.source.release_dir().is_some())
+            .map(|resumed| resumed.transaction.clone()),
+    ));
     let confirm_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let confirm_task = resumed.map(|resumed| {
         let listening = web_listening
@@ -494,7 +581,7 @@ async fn launch_with(
                             )
                         } else {
                             format!(
-                                "Update unconfirmed ({}). Recovery rolls back if a backup remains. See log.",
+                                "Update unconfirmed ({}). Recovery may restore the previous version. See log.",
                                 record.to_version
                             )
                         },
@@ -579,6 +666,7 @@ async fn launch_with(
                 let listening = interface.as_ref().map(Interface::listening);
                 let signal = web_listening.clone();
                 let port = std::sync::Arc::clone(&listening_port);
+                let first_served = std::sync::Arc::clone(&first_served);
                 let host = binding.host.clone();
                 let interface_stop = terminal_control
                     .as_ref()
@@ -590,7 +678,14 @@ async fn launch_with(
                         .as_ref()
                         .is_some_and(|stop| !stop.web_listening())
                     {
-                        return;
+                        return Err(interface_lost());
+                    }
+                    let first = first_served
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take();
+                    if let Some(transaction) = first {
+                        transaction.mark_served()?;
                     }
                     port.store(address.port(), std::sync::atomic::Ordering::Release);
                     match &listening {
@@ -600,6 +695,7 @@ async fn launch_with(
                     if let Some(signal) = &signal {
                         signal.notify_one();
                     }
+                    Ok(())
                 })
             };
             let outcome = {
@@ -673,7 +769,10 @@ async fn launch_with(
                                     Err(error) => Err(("arm", format!("{error:#}"), true)),
                                     Ok(()) if prepared.mode == cccc_web::UpdateMode::Keep => {
                                         match crate::update_host::request_keeping_stop(
-                                            &client, &home, &prepared,
+                                            &client,
+                                            &home,
+                                            owned_pid.unwrap_or_else(std::process::id),
+                                            &prepared,
                                         )
                                         .await
                                         {
@@ -777,7 +876,6 @@ async fn launch_with(
         Err(error) => (Err(error), None),
     };
     if let Some((prepared, preserving)) = handover {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(coordinator) = &coordinator {
             // The relay reopens the Web where it listened, even when that came
             // from a saved binding or an ephemeral port rather than the options.
@@ -798,10 +896,15 @@ async fn launch_with(
                 interface.updating(prepared.notice());
                 interface.session.stop_work().await;
             }
+            #[cfg(windows)]
+            let daemon = std::sync::Arc::clone(&detached_daemon);
+            #[cfg(not(windows))]
+            let daemon = embedded_daemon.take();
             let exit = finish_handover(
                 &home,
                 &client,
-                embedded_daemon.take(),
+                daemon,
+                owned_pid.unwrap_or_else(std::process::id),
                 context,
                 prepared,
                 preserving,
@@ -813,7 +916,7 @@ async fn launch_with(
                 // An error is printed once, by `main`, with its recovery command.
                 let message = match &exit {
                     Ok(LaunchExit::Relay(handoff)) => handoff.announcement(),
-                    Ok(LaunchExit::Done) | Err(_) => String::new(),
+                    Ok(LaunchExit::Done | LaunchExit::Restored(_)) | Err(_) => String::new(),
                 };
                 if let Err(error) = interface.finish_for_update(message).await {
                     cccc_runtime::diagnostic(format_args!("{error:#}"));
@@ -821,7 +924,7 @@ async fn launch_with(
             }
             return exit;
         }
-        // Only a Linux or macOS host with its own daemon offers updates.
+        // Only a host with its own daemon offers updates.
         drop((prepared, preserving));
         bail!("this CCCC process cannot finish an update");
     }
@@ -840,14 +943,12 @@ async fn launch_with(
         .or(plain_stop.as_ref());
     let interface_failed = stop.is_some_and(crate::shutdown::Controller::failed);
     if interface_failed && result.is_ok() {
-        result = Err(anyhow::anyhow!(
-            "the terminal interface stopped working before the Web listened"
-        ));
+        result = Err(interface_lost());
     }
-    let stop_intent = if result.is_err()
+    let start_failed = result.is_err()
         && listening_port.load(std::sync::atomic::Ordering::Acquire) == 0
-        && (interface_failed || !stop.is_some_and(crate::shutdown::Controller::is_requested))
-    {
+        && (interface_failed || !stop.is_some_and(crate::shutdown::Controller::is_requested));
+    if start_failed {
         result = result.map_err(with_recovery_hint);
         // The open interface sends diagnostics to its log, and its terminal
         // cannot be trusted with the receipt.
@@ -857,7 +958,10 @@ async fn launch_with(
         {
             cccc_runtime::diagnostic(format_args!("[cccc] {error:#}"));
         }
-        startup_failure_intent
+    }
+    #[cfg(not(windows))]
+    let stop_intent = if start_failed {
+        startup_failure_intent()
     } else {
         daemon_lifecycle::StopIntent::StopAgents
     };
@@ -883,13 +987,22 @@ async fn launch_with(
     let mut daemon_result = StopResult::KeptExternal { pid: external_pid };
     #[cfg(windows)]
     if daemon_owned {
-        daemon_result =
-            match crate::detached_daemon_owner::stop_shared(&detached_daemon, &client).await {
-                Ok(()) => StopResult::Stopped,
-                Err(error) => StopResult::Failed {
-                    message: error.to_string(),
-                },
-            };
+        daemon_result = match crate::detached_daemon_owner::stop_shared(
+            &detached_daemon,
+            &client,
+            if start_failed {
+                failed_start
+            } else {
+                crate::detached_daemon_owner::Stop::Asked
+            },
+        )
+        .await
+        {
+            Ok(()) => StopResult::Stopped,
+            Err(error) => StopResult::Failed {
+                message: error.to_string(),
+            },
+        };
     }
     #[cfg(not(windows))]
     if daemon_owned {
@@ -978,11 +1091,12 @@ async fn launch_with(
 /// fails, the host leaves its intent in place and names the recovery command.
 /// `preserving` is the stop that keeps agents, already accepted by the daemon:
 /// the host then only waits for the daemon to end.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn finish_handover(
     home: &HomeLayout,
     client: &DaemonClient,
-    daemon: Option<tokio::task::JoinHandle<Result<()>>>,
+    #[cfg(windows)] daemon: crate::detached_daemon_owner::SharedOwnedDetachedDaemon,
+    #[cfg(not(windows))] daemon: Option<tokio::task::JoinHandle<Result<()>>>,
+    daemon_pid: u32,
     context: crate::update_host::UpdateContext,
     prepared: crate::update_host::Prepared,
     preserving: Option<String>,
@@ -995,11 +1109,18 @@ async fn finish_handover(
     // stop counts.
     let (request_id, mode, stop_error) = match preserving {
         Some(request_id) => {
+            #[cfg(windows)]
+            let stop_error = crate::detached_daemon_owner::wait_for_update_stop(&daemon).await;
+            #[cfg(not(windows))]
             let stop_error = join_embedded_daemon(daemon).await;
             (request_id, ShutdownMode::PreserveAgents, stop_error)
         }
         None => {
             let request_id = uuid::Uuid::new_v4().to_string();
+            #[cfg(windows)]
+            let stop_error =
+                crate::detached_daemon_owner::stop_for_update(&daemon, client, &request_id).await;
+            #[cfg(not(windows))]
             let stop_error = finish_embedded_daemon(
                 home,
                 client,
@@ -1012,11 +1133,8 @@ async fn finish_handover(
         }
     };
     let stopped = verify_daemon_stopped(home).await;
-    let receipt = cccc_daemon::session_owner::read_shutdown_report(
-        home,
-        std::process::id(),
-        Some(&request_id),
-    );
+    let receipt =
+        cccc_daemon::session_owner::read_shutdown_report(home, daemon_pid, Some(&request_id));
     let (stop_problem, report) = match (stop_error, stopped, receipt) {
         (Some(error), _, _) | (None, Err(error), _) => (Some(format!("{error:#}")), None),
         (None, Ok(()), Ok(Some(report))) if report.mode != mode => (
@@ -1178,12 +1296,9 @@ async fn finish_embedded_daemon(
     let daemon = daemon?;
     // Bind an ordinary stop even if the IPC request times out. A failed Keep
     // relay leaves the daemon's preserve-on-cancellation behavior in effect.
-    #[cfg(unix)]
     if intent == daemon_lifecycle::StopIntent::StopAgents {
         cccc_daemon::session_owner::begin_owned_stop(home);
     }
-    #[cfg(not(unix))]
-    let _ = home;
     if !daemon.is_finished() {
         // Bounded separately from the daemon's own shutdown: accepting the
         // request is quick even when acting on it is not, and the wait for it
@@ -1244,7 +1359,6 @@ async fn verify_daemon_stopped(home: &HomeLayout) -> Result<()> {
 
 /// A stop that ends agents but could not confirm some. The review command needs the
 /// owner's ID and reads its records only while no CCCC holds the home.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn unconfirmed_stop_reason(report: &cccc_daemon::session_owner::ShutdownReport) -> String {
     // A plain stop never keeps a Group terminal on purpose: one it kept is not confirmed.
     let mut terminals = report.unconfirmed_group_terminals.clone();

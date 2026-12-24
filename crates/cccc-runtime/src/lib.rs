@@ -65,14 +65,16 @@ pub use command::{
     detect_runtimes, inherit_acp_login_environment, qoder_executable, unicode_environment,
 };
 pub use command_output::{
-    CapturedOutput, capture_command, capture_command_blocking, capture_command_with_start_evidence,
+    CapturedOutput, capture_command, capture_command_blocking, capture_command_holding,
+    capture_command_with_start_evidence,
 };
 pub use command_session::CommandSession;
 #[cfg(target_os = "linux")]
 pub use executable::resolve_launch_executable_in_directory;
 pub use executable::{
-    normalize_pty_launch_path, prepare_pty_command, resolve_command_executable,
-    resolve_executable_in_environment, resolve_executable_in_path, resolve_launch_executable,
+    extend_launch_env, launch_env_value, normalize_pty_launch_path, prepare_pty_command,
+    resolve_command_executable, resolve_executable_in_environment, resolve_executable_in_path,
+    resolve_launch_executable,
 };
 pub use history_access::{
     active_history_replay, active_history_since, bracketed_paste_enabled, clear, history,
@@ -102,10 +104,10 @@ pub use terminal_program_status::{
 
 #[cfg(test)]
 crate::process_watchdog_test_entry!();
-#[cfg(unix)]
-pub use process_tree::{
-    DetachedWork, protect_detached_work, recover_inactive_owned_process_groups,
-};
+#[cfg(windows)]
+pub use process_tree::protect_detached_launches;
+pub use process_tree::recover_inactive_owned_process_groups;
+pub use process_tree::{DetachedWork, protect_detached_work};
 #[cfg(unix)]
 pub use process_tree::{
     prepare_web_process_guard, protect_owned_process_groups, release_owned_process_groups,

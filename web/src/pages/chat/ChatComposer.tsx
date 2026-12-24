@@ -21,6 +21,7 @@ import {
   Task,
   VoiceDocumentMessageRef,
 } from "../../types";
+import { isApplePlatform } from "../../utils/applePlatform";
 import { classNames } from "../../utils/classNames";
 import { AttachmentIcon, ReplyIcon, CloseIcon, SparklesIcon } from "../../components/Icons";
 import { getPresentationRefChipLabel } from "../../utils/presentationRefs";

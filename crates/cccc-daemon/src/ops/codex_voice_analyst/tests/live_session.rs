@@ -3,14 +3,12 @@ use cccc_core::HomeLayout;
 
 /// Offline real-CLI probe: no credentials, model request, or synthetic prompt.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "runs the real Codex CLI offline; ci.yml selects it"]
 async fn live_codex_empty_actor_and_analyst_resume_with_native_terminal() {
     use futures_util::FutureExt as _;
     use serde_json::json;
     use std::time::Duration;
 
-    if std::env::var("CCCC_CODEX_EMPTY_LIVE").as_deref() != Ok("1") {
-        return;
-    }
     let temp = tempfile::tempdir().expect("tempdir");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
     home.initialize().expect("initialize");
@@ -29,6 +27,8 @@ async fn live_codex_empty_actor_and_analyst_resume_with_native_terminal() {
         ),
         ("TERM".into(), "xterm-256color".into()),
     ]);
+    // Even an empty conversation needs the daemon for MCP tool discovery.
+    let _daemon = super::live_support::ProbeDaemon::start(&home, &root, &environment);
     let command = vec![
         std::env::var("CCCC_CODEX_EXECUTABLE").unwrap_or_else(|_| "codex".into()),
         "-c".into(),

@@ -166,6 +166,16 @@ jobs:
           grep -Fq 'test session_owner::transport::tests::mcp_registration_uses_the_native_peer_while_start_and_control_are_pending ... ok' "$RUNNER_TEMP/macos-session-owner.log"
           grep -Fq 'test session_owner::installer::tests::a_kept_holder_must_answer_now ... ok' "$RUNNER_TEMP/macos-session-owner.log"
 
+      - name: Keep a running Group terminal across a macOS restart
+        timeout-minutes: 5
+        run: |
+          cargo build --locked --package cccc --bin cccc
+          python3 -IBu scripts/tests/attended_update.py terminal target/debug/cccc
+
+      - name: Verify macOS startup after an interrupted release update
+        timeout-minutes: 10
+        run: python3 -IBu scripts/tests/attended_update.py release-recovery target/debug/cccc
+
   ci-required:
     if: always()
     needs:

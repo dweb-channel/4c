@@ -38,7 +38,15 @@ impl AnalystSession {
             &host,
             std::iter::empty(),
         );
-        host.append(&mut config.environment);
+        // Claude weighs the host's provider and routing variables against these settings
+        // and the Claude settings files, so they must not be merged here.
+        // Without a snapshot, this process's environment is the host's.
+        let claude_host =
+            (config.runtime == ActorRuntime::Claude && !host.is_empty()).then(|| host.clone());
+        if claude_host.is_some() {
+            host.retain(|key, _| !super::claude::defer_host_key(key));
+        }
+        cccc_runtime::extend_launch_env(&mut host, config.environment);
         config.environment = host;
         if let Some(instance) = instance {
             config.environment.insert(
@@ -147,6 +155,7 @@ impl AnalystSession {
                     binding,
                     config.command,
                     config.environment,
+                    claude_host,
                     config.resume_thread_id,
                     SessionPurpose::VoiceAnalyst,
                     None,
@@ -290,6 +299,7 @@ impl AnalystSession {
                 binding,
                 config.command,
                 config.environment,
+                None,
                 None,
                 SessionPurpose::Actor,
                 Some(actor),

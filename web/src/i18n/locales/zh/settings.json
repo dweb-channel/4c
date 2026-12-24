@@ -1276,7 +1276,7 @@
     "setupStep2": "填写上方的凭据和连接信息",
     "setupStep3": "保存配置并启动桥接",
     "setupStep4": "在聊天中发送 {{command}}，然后到「{{pending}}」点「{{approve}}」。",
-    "mattermostSetupStep4": "在聊天中发送 {{command}}，然后到「{{pending}}」点「{{approve}}」。把 @Bot 换成机器人的用户名。"
+    "mentionFirstSetupStep4": "在聊天中发送 {{command}}，然后到「{{pending}}」点「{{approve}}」。把 @Bot 换成你的机器人，要从候选里选中它。"
   },
   "transcript": {
     "title": "终端日志",
@@ -1396,8 +1396,7 @@
     "restart": "重启 CCCC",
     "confirmCurrent": "CCCC {{version}} 会用当前程序重启。页面会重新连到原地址并显示结果。",
     "confirmLocal": "CCCC 会停止，然后用磁盘上的新构建（{{version}}，构建于 {{time}}）在原地址重新启动。CCCC 回来之前这个页面会断开连接，回来后在这里显示结果。",
-    "keepAgents": "保留智能体",
-    "keepAgentsAndTerminals": "保留智能体和 Group 终端",
+    "keepAgents": "保留智能体和 Group 终端",
     "restartAgents": "重启智能体",
     "terminalsEndOnRestart": "选择「{{restart}}」也会结束已打开的 Group 终端 shell。",
     "terminalsEnd": "已打开的 Group 终端 shell 会结束。",
@@ -1434,7 +1433,7 @@
     "nothingToUpdate": "没有可更新的内容。",
     "releaseNotes": "更新说明",
     "automaticCheck": "自动检查更新",
-    "automaticHelp": "大约每天检查一次，由你决定何时更新。",
+    "automaticHelp": "启动后检查一次（一小时内查过就不重复），之后大约每天一次。由你决定何时更新。",
     "automaticEnvironment": "环境变量 CCCC_DISABLE_UPDATE_CHECK 已关闭自动检查。",
     "automaticUnavailable": "这个安装不自动检查更新，需要时请用上面的手动检查。",
     "automaticSaveFailed": "无法保存这个设置。",
@@ -1450,7 +1449,11 @@
     "noResult": "CCCC 已经能连上，但没有记录到这次更新到 {{version}} 的结果。请看上面的当前版本；它所在机器上的 CCCC 日志会说明发生了什么。",
     "rejected": "更新没有开始（{{reason}}）。CCCC 没有被更新，也没有停止任何智能体。",
     "byHand": "用这条命令更新这个安装：",
+    "byHandAfter": "CCCC 停止时，这个页面会断开。更新完还没有恢复的话，请到它所在的机器上，用原来的命令重新启动（通常是 `cccc`）。",
     "unmanaged": "这个 CCCC 不是用 CCCC 安装脚本安装的，请按原来的安装方式更新。",
+    "sourceBuild": "本地构建",
+    "installRelease": "你运行的是本地构建，这里不会替换它。要改用官网安装脚本提供的正式版，在 CCCC 所在的机器上运行下面的命令；安装脚本不会覆盖这个本地构建。如果那里已经装过正式版，脚本会更新它，并停掉正在运行的 CCCC 和智能体，请在可以中断时运行：",
+    "installReleaseAfter": "装好后停止现在的 CCCC，再启动正式版。两边用同一个 CCCC_HOME 时，正式版会接着用现在的数据；如果本地构建比正式版新，正式版可能读不了这些数据。两个程序都叫 cccc，启动时写完整路径，免得弄混。",
     "unavailable": "这个 CCCC 进程不能检查更新。请在它所在的机器上运行 `cccc update --check`。",
     "lastTitle": "上次更新或重启",
     "last": {
@@ -1459,7 +1462,7 @@
       "abandonedLocal": "重启 CCCC {{to}} 时中断，已用恢复命令收尾。程序文件保留在原处。",
       "notStarted": "更新到 {{to}} 没有开始（{{reason}}）。CCCC 没有被更新，也没有停止任何智能体。",
       "notStartedLocal": "重启 CCCC {{to}} 的操作没有开始（{{reason}}）。CCCC 没有重启，也没有停止任何智能体。",
-      "unconfirmed": "{{to}} 正在运行，但未能确认更新完成。如果旧版程序的备份还在，恢复时会换回旧版。要恢复，请先停止 CCCC，再运行 CCCC 日志里的命令。",
+      "unconfirmed": "{{to}} 正在运行，但更新还没有收尾。重新启动 CCCC，它会尝试补完。如果改用 CCCC 日志里的恢复命令，请先停止 CCCC：安装程序还没确认这次更新时会换回旧版，已确认时保留新版。",
       "unconfirmedLocal": "CCCC {{to}} 正在运行，但未能确认重启完成。要清除这次重启记录，请先停止 CCCC，再运行 CCCC 日志里的命令。程序文件会保留在原处。",
       "undone": "更新到 {{to}} 已撤销。",
       "kept": "更新到 {{to}} 已保留。",

@@ -725,7 +725,7 @@ fn prepared_native_input(
         raw.to_owned()
     };
     let submits: &'static [&'static [u8]] = if runtime == ActorRuntime::Codex {
-        &[b"\r", b"\r"]
+        crate::ops::actor_delivery::CODEX_SUBMIT
     } else {
         &[b"\r"]
     };
@@ -741,7 +741,12 @@ mod tests {
         let (codex, submits) =
             prepared_native_input(ActorRuntime::Codex, "one line", false).expect("Codex input");
         assert_eq!(codex, "one line");
-        assert_eq!(submits, &[&b"\r"[..], &b"\r"[..]]);
+        let first = if cfg!(windows) {
+            &b"\x1b[F\r"[..]
+        } else {
+            b"\r"
+        };
+        assert_eq!(submits, &[first, &b"\r"[..]]);
         assert!(prepared_native_input(ActorRuntime::Codex, "one\ntwo", false).is_err());
 
         let (claude, submits) =
@@ -855,7 +860,6 @@ mod tests {
         assert!(pending.take_prepared("question").is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn reattaching_keeps_the_pty_but_revokes_old_writers() {
         let temp = tempfile::tempdir().expect("temporary terminal workspace");
@@ -864,7 +868,7 @@ mod tests {
             group_id: SCOPE.to_owned(),
             actor_id: generation.clone(),
             runner: cccc_contracts::RunnerKind::Pty,
-            command: vec!["cat".to_owned()],
+            command: crate::session_owner::idle_command(60),
             cwd: temp.path().to_owned(),
             env: Default::default(),
             cols: 80,

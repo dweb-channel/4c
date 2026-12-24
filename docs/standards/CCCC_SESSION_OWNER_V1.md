@@ -2,9 +2,9 @@
 
 This contract separates managed member and Chet execution from the collaboration daemon.
 It is private to CCCC and versioned independently of product versions and the
-public daemon IPC. Linux and Apple Silicon Macs running the native arm64 build
-use an independent session owner. Intel macOS builds and Windows use in-process
-runtime ownership and reject maintenance preservation as unsupported.
+public daemon IPC. On Linux, macOS and Windows an independent session owner holds
+managed sessions and Group terminals. A program that embeds CCCC provides a
+session-owner entry. Without one, starting a managed session reports an error.
 
 ## Ownership and authority
 
@@ -15,7 +15,10 @@ Inbox work, render new tasks, append collaboration events or restore members
 from saved Group configuration on its own.
 
 An owner establishes an independent OS session before creating member
-resources. Its process guard has a separate ownership ledger; replacing or
+resources. On Windows it instead runs outside the daemon's Job Object and holds
+its members in one of its own, so its end also ends them. A small launcher that
+the daemon starts before entering its own Job starts each owner; it accepts
+nothing but an owner ID and ends with the daemon. Its process guard has a separate ownership ledger; replacing or
 cleaning up the daemon must not reclaim the owner's process tree. A normal
 daemon shutdown explicitly stops retained owners. Loss of a control connection
 alone does not stop admitted execution. Maintenance exit releases control
@@ -25,8 +28,13 @@ The discovery directory is `${CCCC_HOME}/daemon/session-owners/<owner UUID>/`.
 It contains the owner lock, address, control socket and process-ownership
 evidence. The directory is user-only and the Unix socket has mode 0600. The
 address identifies the owner ID, random live instance, contract version, PID
-and socket. A client verifies all live handshake identities, not just a path
-or a product-version label. Ordinary reads never create a replacement owner.
+and socket. On Windows the control endpoint is the named pipe
+`\\.\pipe\cccc-session-owner-<owner UUID>` instead of a file: its access list
+admits only this user, it refuses remote clients, and a client checks the
+serving process's PID and user before it writes. The directory gets a private
+access list where the volume supports one; on a volume without access lists it
+is as open as the volume. A client verifies all live handshake identities, not
+just a path or a product-version label. Ordinary reads never create a replacement owner.
 
 This has the same local trust boundary as daemon IPC: processes of the same
 OS user are trusted. The private channel must not become available to another
@@ -57,10 +65,12 @@ execute it again.
 
 Start carries a fully prepared launch and member creation identity. Each
 launch receives the current controller's environment snapshot, rather than
-implicitly inheriting an earlier controller's environment. Claude retains its
-existing explicit environment allowlist. Stop, StopAll, Submit, generation-bound
-controls and bounded terminal actions reuse the existing runtime mechanisms.
-This channel does not dispatch arbitrary daemon operations.
+implicitly inheriting an earlier controller's environment. Claude keeps an
+explicit environment allowlist of launch, network and provider variables; the
+daemon IPC standard says when the provider variables apply. Stop, StopAll,
+Submit, generation-bound controls and bounded terminal actions reuse the
+existing runtime mechanisms. This channel does not dispatch arbitrary daemon
+operations.
 
 For runtimes with a startup input gate, the primary PTY's Session retains the
 gate across daemon controllers. Native startup confirmation, onboarding and
@@ -355,6 +365,14 @@ DeepSeek inputs on the targeted path require matching execution code with the
 same-generation checks at the writer. Partial or uncertain input retains its
 normal non-replay semantics.
 
+If a combined host fails before its Web starts listening and the user has not
+requested a stop, the host MUST request a maintenance shutdown of the daemon it
+started if the update handoff requested preservation or if that daemon took over
+live or unconfirmed work. This includes Chet, browsers and Group terminals.
+Agents newly started by that daemon are kept too. An owner with only confirmed
+exits holds no work. Otherwise the host requests an ordinary shutdown of its own
+daemon. It leaves an independently started daemon alone.
+
 The public maintenance request and final shutdown report are specified in
 [CCCC_DAEMON_IPC_V1.md](CCCC_DAEMON_IPC_V1.md). Reports distinguish confirmed
 stops, retained live members and unconfirmed ownership. A missing report is
@@ -402,12 +420,28 @@ change clears old local work without signalling; same-boot process groups are
 reclaimed only with recorded identity evidence. Unconfirmed evidence prevents
 automatic restoration, and the address remains discoverable.
 
+Windows has no process groups to reclaim. When the last handle to a dead owner's
+Job Object closes, Windows ends the processes in it, so its evidence holds only launch-intent records for work
+that a provider keeps in its own background service. Each record names every
+logon session of the user at launch, by ID and logon time. It is cleared
+without review only when all of those sessions have ended. An unreadable
+record, or a session Windows will not describe, stays unconfirmed.
+
 Claude background jobs can outlive their launcher and are not proved absent by
-an empty process-group list. Before native launch, the owner therefore retains
+an empty process-group list. On Windows, Claude's background service can also
+run outside the owner's Job. Before native launch, the owner therefore retains
 a generic launch-intent record in the existing ownership ledger. This contains
 no task, input, environment or credentials. A proved prelaunch refusal/no launch or the existing native Stop/rollback's
 authoritative job-removal confirmation clears it. Missing control endpoints,
-missing Session registration, or provider observation alone do not. Unknown
+missing Session registration, or provider observation alone do not. A service
+manager can end Claude's background service together with CCCC. While its
+control endpoint is unreachable, Stop of a managed job may instead rely on two
+facts together: the process that hosted the job has exited; and `claude agents
+--json --all` reports the exact job once, as a background session in state
+`failed` or `stopped` without a process. The host is identified while the
+endpoint answers, from a service in the owner's own PID namespace.
+Either fact alone, or an empty or failed listing, leaves the stop unconfirmed.
+A running job can also be `failed`, after a model error. Unknown
 launch failures retain the record and prevent reporting false stopped state;
 the unknown startup intent becomes reviewable while its owner remains alive. A failed new Actor launch
 carrying a unique name may reuse an authoritative native listing of that exact
@@ -451,8 +485,11 @@ contract and build. A release lists in `owner_contracts` only the contracts whos
 owners it can observe, control and stop. Before an attended update keeps
 agents, the running daemon refuses when the candidate does not list the
 contract of every running owner, and the offline installer check refuses
-unless the staged program can reach every kept owner. Those agents then have
-to be stopped by the release that started them. A daemon, offline stop or
+unless the staged program can reach every kept owner. For Windows builds with
+independent owners, an offline replacement requires both programs to confirm
+the same live instances and leaves the daemon stopped for the user to start.
+If either program cannot confirm the handoff, the agents have to be stopped
+by the release that started them. A daemon, offline stop or
 recovery does not adopt, signal or stop a live owner of a contract it does not
 implement. The controller identifies that owner and its contract and directs
 the user to stop it with the installation that started it. A release that

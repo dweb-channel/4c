@@ -133,17 +133,21 @@ if runtime == "claude":
         assert Path(args[args.index("--settings") + 1]).stat().st_mode & 0o077 == 0
         os.environ.update(settings.get("env", {}))
     root = Path(os.environ["CLAUDE_CONFIG_DIR"]).resolve()
+    control_dir = Path("/tmp") / ("cc-daemon-" + str(os.getuid())) / hashlib.sha256(str(root).encode()).hexdigest()[:8]
     if "--bg" in args:
         assert "--strict-mcp-config" in args
-        if os.environ.get("SECRETARY_FIXTURE_REJECT_LAUNCH"):
-            print("Offline launch rejected", file=sys.stderr)
-            sys.exit(2)
         ready = root / "fixture-ready"
         ready.unlink(missing_ok=True)
-        old_socket = Path("/tmp") / ("cc-daemon-" + str(os.getuid())) / hashlib.sha256(str(root).encode()).hexdigest()[:8] / "control.sock"
+        # The old worker unlinks its socket before removing the directory the new worker creates.
         deadline = time.monotonic() + 4
-        while old_socket.exists() and time.monotonic() < deadline:
+        while control_dir.exists():
+            if time.monotonic() >= deadline:
+                sys.exit("Previous fixture control directory still exists")
             time.sleep(0.01)
+        if os.environ.get("SECRETARY_FIXTURE_REJECT_LAUNCH"):
+            (Path(os.environ["FIXTURE_EVENTS"]) / "rejected-without-control").touch()
+            print("Offline launch rejected", file=sys.stderr)
+            sys.exit(2)
         # Native Agent View filters caller environment; each worker reads its
         # own settings file. A first worker's grant must not reach later jobs.
         worker_env = {key: value for key, value in os.environ.items() if key in ("HOME", "PATH", "CLAUDE_CONFIG_DIR", "LANG")}
@@ -161,7 +165,6 @@ if runtime == "claude":
     short = "abcdef12"
     transcript = root / "projects/fixture" / (session_id + ".jsonl")
     state_path = root / "jobs" / short / "state.json"
-    control_dir = Path("/tmp") / ("cc-daemon-" + str(os.getuid())) / hashlib.sha256(str(root).encode()).hexdigest()[:8]
     control_dir.mkdir(parents=True, mode=0o700)
     key = root / "daemon/control.key"
     key.parent.mkdir(parents=True, exist_ok=True)
@@ -208,9 +211,14 @@ if runtime == "claude":
         elif operation == "kill":
             assert request["short"] == short, "unrelated job was targeted"
             stopped = True
-            deadline = time.monotonic() + 0.6
+            # Real Claude keeps the record of a stopped job.
+            write_json(state_path, {"sessionId": session_id, "daemonShort": short, "cwd": str(cwd),
+                                   "state": "stopped"})
+            deadline = time.monotonic() + 8
         client.sendall((json.dumps(result) + "\n").encode())
         client.close()
+        if stopped and operation == "list":
+            deadline = min(deadline, time.monotonic() + 0.6)
     listener.close()
     (control_dir / "control.sock").unlink(missing_ok=True)
     control_dir.rmdir()

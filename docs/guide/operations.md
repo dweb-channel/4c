@@ -29,6 +29,114 @@ launch started it. To keep CCCC running unattended, run `cccc --headless` under
 a service manager such as systemd or a container runtime instead of detaching
 it. Without a terminal, `cccc` runs headless on its own.
 
+### Start CCCC when you sign in {#start-at-sign-in}
+
+Your system can run `cccc --headless` each time you sign in. Use one method,
+under the account you normally run CCCC with. CCCC then tries to start the
+enabled managed agents of the Groups that were running. A native session you
+opened in your own terminal is not reopened; resume it there.
+
+On Linux, use a systemd user service. Run `mkdir -p ~/.config/systemd/user`,
+then save this as `~/.config/systemd/user/cccc.service`:
+
+```ini
+[Unit]
+Description=CCCC
+
+[Service]
+ExecStart=%h/.local/bin/cccc --headless
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+KillMode=mixed
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+`%h` is your home directory. In a terminal where your agents work, run
+`command -v cccc` and put that path in `ExecStart`. Then run `command -v codex`,
+`command -v claude` or the same for each CLI you use, and for `node` if a CLI
+needs it, and put their directories in `PATH`. A service does not read your
+shell's startup files, so without them the Web can open while an agent fails to
+start. If you set `CCCC_HOME`, add it here as another `Environment=` line.
+
+Quit any CCCC that is already running, then turn the service on:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now cccc
+```
+
+Open the Web and send an agent a message to check that it answers. If the
+service failed, `systemctl --user status cccc` shows why. To turn it off:
+
+```bash
+systemctl --user disable --now cccc
+```
+
+`Restart=on-failure` starts CCCC again when it ends with an error. After an
+update that did not start, that lets CCCC
+[restore the previous version](#starting-after-an-interrupted-release-update)
+without someone having to restart it by hand. Stopping the service does not
+trigger it.
+
+A user service normally stops when you sign out, and its agents stop with it.
+On a server that should run without anyone signed in, turn on
+[lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER%E2%80%A6)
+for the account.
+
+On Windows, put a shortcut to `cccc.exe` with `--headless` after its path in
+your [Startup folder](https://support.microsoft.com/en-us/windows/configure-startup-applications-in-windows-115a420a-0bff-4a6f-90e0-1934c844e473).
+On macOS, use a [launch agent](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+that runs the full path to `cccc` with `--headless` and sets the same `PATH`.
+
+### Running under systemd
+
+For a service that runs `cccc --headless` directly, set
+[`KillMode=mixed`](https://manpages.ubuntu.com/manpages/noble/man5/systemd.kill.5.html)
+under `[Service]` so CCCC receives the stop signal first and can shut down its agents.
+By default, systemd signals all processes in the service at once.
+In 0.4.59 through 0.4.84, this can
+[block the next startup](#unconfirmed-old-work) if a managed Claude agent is running,
+so apply the setting and run `systemctl daemon-reload` before stopping or restarting
+the service (use `systemctl --user daemon-reload` for a user unit).
+
+A service does not read your shell's startup files, and its default
+[`PATH`](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Environment%20Variables%20in%20Spawned%20Processes)
+can leave out directories such as `~/.local/bin`. CCCC may then fail to find
+an agent's CLI, or start a different copy. In a terminal where your agents
+work, run `command -v codex` or `command -v claude` to find each CLI. Under
+`[Service]`, set `PATH` to the directories that hold them, and Node.js if a CLI
+needs it, before the system directories. For a user service run by `you`:
+
+```ini
+Environment="PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin"
+```
+
+For a system service, list only directories that its account can trust. Reload
+systemd and restart the service. Then start any agent that is still stopped
+from the Web.
+
+#### Keeping agents when the service stops {#systemd-keep-agents}
+
+To update CCCC in a service, choose **Keep agents and Group terminals running**
+[in the Web](#upgrade), or run `cccc update` as the account and with the
+`CCCC_HOME` of the service. Use the command only when both it and the running service include this
+update path and use the same installation. An earlier one stops the agents. A successful update keeps the service running. With
+`Restart=on-failure`, if the new version does not start, CCCC can try to
+[restore a previous version](#starting-after-an-interrupted-release-update) that
+it was tested with. Check that your agents are back afterwards.
+
+`cccc daemon stop --keep-agents` is different. CCCC exits, and with
+`KillMode=mixed` or the default setting systemd then ends every process left in
+the service. The command still reports the agents and Group terminals as kept.
+
+With `KillMode=process` they can keep running after CCCC exits. systemd
+[advises against this setting](https://manpages.ubuntu.com/manpages/noble/man5/systemd.kill.5.html)
+because processes can outlive the service. For example, the agents can keep
+running if CCCC does not respond to a normal stop. With `Restart=always`, systemd can
+also start the old version again before an installer runs.
+
 ### Health Baseline
 
 ```bash
@@ -93,8 +201,7 @@ cccc daemon start
 
 A normal `cccc daemon stop` stops the agent processes that CCCC started and says which
 ones it stopped, naming any agent it could not confirm as stopped. Sessions you started
-yourself keep running. On Linux and Apple Silicon Macs running the native arm64 build,
-`cccc daemon stop --keep-agents` also keeps managed agents running. See
+yourself keep running. `cccc daemon stop --keep-agents` keeps managed agents running too. See
 [Keeping agents across a restart](#keeping-agents-across-a-restart).
 
 **Upgrading from 0.4.70?** Let Chet finish first. In that release, stopping
@@ -106,7 +213,7 @@ you give Chet work, it tries to resume the saved conversation.
 | Groups, messages, tasks, context, automation rules | Kept; they are files in `CCCC_HOME`. Each Group keeps its state, and the agents of a stopped Group are not started. |
 | Message delivery | Delivery, read and reply records are kept. Send messages not yet handed over are delivered. A handoff without a recorded result becomes uncertain and is not resent; see [Delivery and recovery](runtimes.md#delivery-and-recovery). |
 | Agents CCCC manages | After a normal stop, CCCC tries to start the enabled agents of a running Group again. In a paused Group, headless agents are not started. The live terminal, its input mode and its output buffer are not carried over, and a turn that was running does not continue. Whether an agent picks up its previous conversation depends on its [runtime](runtimes.md). With durable persistence on, earlier terminal output stays readable ([Terminal history](terminal-history.md#cursor-and-restart-boundaries)). |
-| Chet | When you keep agents (Linux, and Apple Silicon Macs running the native arm64 build), Chet keeps running with its current turn and any approval it is waiting for. Requests already in Chet's queue stay there under the same rules, and the Web does not submit them again. Otherwise CCCC stops Chet: a turn that was running does not continue, and waiting requests are not run or sent again. Chet starts again when it is next given work and tries to resume the saved conversation, as its other starts do. A Chet you stopped stays stopped. |
+| Chet | When you keep agents, Chet keeps running with its current turn and any approval it is waiting for. Requests already in Chet's queue stay there under the same rules, and the Web does not submit them again. Otherwise CCCC stops Chet: a turn that was running does not continue, and waiting requests are not run or sent again. Chet starts again when it is next given work and tries to resume the saved conversation, as its other starts do. A Chet you stopped stays stopped. |
 | [Sessions you started](local-sessions.md) | They keep running, but CCCC tool calls fail while the daemon is down. Their receive channel reconnects after start, and messages waiting for them are delivered. Paired remote device sessions are hosted by the daemon: restarting only Web keeps direct device connections up, while restarting the daemon closes the gateway on shutdown and restores a configured gateway with enabled devices once the daemon listener is ready. |
 | Automation | Rules and their schedule clocks are kept. An enabled rule whose clock fell due while the daemon was down fires once, on the first scheduler tick that can carry it out: nothing runs while its Group is paused or stopped, and a notification with no enabled recipient waits. Resuming a paused Group resets the clocks, so runs missed while it was paused are skipped. |
 | [Voice secretary](voice-secretary.md) | Its shared conversation is not restored. |
@@ -119,21 +226,31 @@ stops the agents it manages before replacing CCCC. When you start CCCC with
 the same home, your Groups, member settings, tasks, Group message history and
 unread Mail are still there. Later updates can keep eligible agents running.
 
-On Linux and Apple Silicon Macs running the native arm64 build,
 `cccc daemon stop --keep-agents` stops only the daemon. The agents CCCC
 started keep running with their terminal and output, and a turn that was running
-continues. `cccc daemon start` lists the members it found. Web reconnects to
-their retained browser pages when it starts. A message whose
-delivery was in progress is settled after the start and is not sent twice.
+continues. `cccc daemon start` lists the members it found. A message whose
+delivery was in progress is checked after the start. If CCCC cannot confirm that
+it arrived, it stays unconfirmed and is not sent again automatically.
+If systemd runs CCCC, [check the service first](#systemd-keep-agents): it can
+end the agents this command keeps.
 
-Starting with 0.4.71, Chet is kept the same way. Its current turn continues. Requests already in
+Browser pages of ChatGPT Web Model agents stay open too, and Web reconnects to
+them when it starts.
+
+Keeping agents on Windows, and Group terminals on macOS and Windows, starts with
+0.4.85: both the version you stop and the version you start must support it.
+On Windows, closing the window that runs CCCC with its own daemon requests a
+normal stop. If you are unsure whether the agents stopped, run
+`cccc daemon stop`.
+
+Chet is kept the same way. Its current turn continues. Requests already in
 Chet's queue stay there under the same rules, and the Web does not submit them
 again. An approval Chet is waiting for stays open until you answer it; CCCC
 never answers one for you. A realtime call ends when CCCC restarts, and
 anything the call had not yet handed to Chet does not carry over.
 
-On Linux the same choice also keeps Group terminals running. In the Web update
-dialog choose **Keep agents and Group terminals running**. After restarting
+The same choice also keeps Group terminals running. In the Web update dialog
+it is **Keep agents and Group terminals running**. After restarting
 CCCC with the same home, open the Group terminal to continue in the same shell.
 Anything that ran during the restart can appear when the terminal reconnects,
 subject to the retained output limit. Invite members or Chet again if you want
@@ -148,15 +265,29 @@ Before upgrading from a build that keeps its Group terminals in the daemon,
 finish work in those shells. They end when that earlier daemon stops, even
 when its agents are kept. Before returning to a build that cannot take over
 the current holder, run a plain `cccc daemon stop` with the current executable
-and confirm that the retained resources have stopped.
+and confirm that the retained resources have stopped. On macOS and Windows this
+applies to every return to 0.4.84 or earlier.
 
 - If the daemon crashes, its agents keep running in the same way and the next start
-  reattaches them.
-- For a planned stop, use `--keep-agents` to keep agents. A plain `cccc daemon stop`,
-  or closing the terminal that runs `cccc daemon run`, stops them as before.
-- To update without stopping agents, run `cccc daemon stop --keep-agents`, then
-  `cccc update`, then `cccc daemon start`. `cccc update` on its own restarts a running
-  daemon, which stops its agents.
+  reattaches them. On Windows, if another application ends the whole process tree it
+  started CCCC in, the agents can end with it.
+- If you kept agents or Chet and the next start fails before the Web opens, for example
+  because another program uses its port, they keep running. Fix the problem and start
+  CCCC again. If CCCC printed a recovery command after an update, run that first.
+- For a planned stop, use `--keep-agents` to keep agents. A plain `cccc daemon stop`
+  stops them, and on Linux and macOS so does closing the terminal that runs
+  `cccc daemon run`.
+- To update without stopping agents, run `cccc update` while CCCC runs with its Web, as
+  `cccc` starts it, or update from the Web. Both also work [in a systemd
+  service](#systemd-keep-agents). If CCCC finds beforehand that it cannot keep them, the
+  update does not start. `cccc update --stop-agents` stops them for the update.
+- If only the daemon runs, run `cccc daemon stop --keep-agents`, then `cccc update`, then
+  `cccc daemon start`. Do not do this in a systemd service.
+- On Windows without a running Web, `cccc update` can return before the files are replaced. If it says
+  `Started CCCC updater`, wait for `Installed CCCC` before you start CCCC with your
+  usual command. If this is already the latest version, start CCCC right away.
+  The first update from 0.4.84 or earlier stops the agents, so let active work
+  finish first.
 - After such an update, the kept agents stay with the process that has been holding
   them. New agents start under the new build. A plain `cccc daemon stop` stops
   agents held by either build.
@@ -172,8 +303,8 @@ and confirm that the retained resources have stopped.
   those records after releasing control of the local agents. If this check fails,
   the command reports that it could not confirm which agents kept running.
   Start CCCC again to see which local agents it finds.
-- On Windows and with an Intel macOS build, the daemon rejects `--keep-agents`
-  before stopping any agents.
+- On Windows with 0.4.84 or earlier, the daemon rejects `--keep-agents` before
+  stopping any agents.
 
 After such a restart, CCCC can use two session owners for a while: the earlier
 one holds the kept agents and the new one holds agents started afterwards. If
@@ -215,15 +346,16 @@ that names either runtime. Groups and history are kept.
 
 ### Restarting CCCC without checking for a release
 
-On Linux and macOS, when the CCCC host started its own daemon, open
+When the CCCC host started its own daemon, open
 **Settings > This instance > Update** and select **Restart CCCC**, or type
 `/restart` in the terminal interface. The confirmation shows whether CCCC
 will use the current program or a new build at its launch path. Choose
-**Keep agents and Group terminals running** on Linux or **Keep agents running**
-on Apple Silicon where offered. Choose **Restart agents** to restart them
-along with CCCC. In the terminal, the choices are **Keep agents and restart
+**Keep agents and Group terminals running** to keep them, or **Restart agents**
+to restart them along with CCCC. In the terminal, the choices are **Keep agents and restart
 CCCC** (where offered) and **Restart agents with CCCC**. The Web reconnects
-at the same address and shows the result.
+at the same address and shows the result. On Windows, each restart or update
+made this way leaves one small waiting process in the window. They all end when
+CCCC stops.
 
 Starting with 0.4.71, the daemon manages Chet. Closing or restarting only
 the Web service leaves Chet and its work running, and the Web reconnects to it
@@ -248,16 +380,86 @@ and starts the executable you chose. On platforms that support keeping agents, t
 daemon can reconnect to agents that stayed running during the interrupted restart.
 
 If another CCCC process holds the daemon lock, wait and retry. Run
-`cccc daemon status` if the lock stays busy. For an interrupted release
-installation, use the `cccc update --recover` command that CCCC prints.
+`cccc daemon status` if the lock stays busy.
 
-After a release update, the new CCCC can be running even if the installer could
-not confirm the update. In the terminal interface, the recovery command is in
-`CCCC_HOME/daemon/cccc-web.log`. With `cccc --headless` or `cccc web`, it is
-printed on standard error. Stop CCCC before running the command and use the
-same `CCCC_HOME`. If the installer still has the previous executable, recovery
-restores it. If the installer has already discarded the backup, recovery checks
-the installed build and keeps it if it matches the update.
+### Starting after an interrupted release update
+
+Starting with CCCC 0.4.86, if CCCC is down after an update to that version or
+later from the Web or `/update`, start it again with the same `CCCC_HOME`, as
+you usually do. Earlier versions print a `cccc update --recover` command
+instead.
+
+- If the new version ended before its Web opened, CCCC restores the previous
+  version, says so and starts it. It does this only for previous versions that
+  the new one was checked with.
+- If the new version's Web had opened, CCCC finishes the update and stays on the
+  new version.
+
+Agents and Group terminals that are still running are taken over. If the
+service manager ended them, agents start again according to their settings, and
+running commands and Group terminals are lost.
+
+CCCC does this once for an update, and only when it can tell what happened. If
+it says that another process or the installer is still running, wait for that to
+end and start CCCC again. If that start prints a `cccc update --recover` command,
+copy and run that command, then start CCCC again. If the Web port is in use, the
+previous version cannot open its Web either; free the port first.
+
+If the new program does not run at all, use the previous one, which the
+installer keeps until the update is finished. The directory that contains `cccc`
+then has a `.cccc-backup.<id>`, and `CCCC_HOME/update` a directory with the same
+`<id>`. With the full paths of both, run on Linux or macOS:
+
+```bash
+'<install directory>/.cccc-backup.<id>/cccc' update --recover '<CCCC_HOME>/update/<id>'
+```
+
+On Windows, in PowerShell:
+
+```powershell
+& '<install directory>\.cccc-backup.<id>\cccc.exe' update --recover '<CCCC_HOME>\update\<id>'
+```
+
+If the page says that the new version is running but the update was not
+finished, restart CCCC, and it tries to finish it. If you use the recovery
+command from its log instead, stop CCCC first. That restores the previous
+version unless the installer had already confirmed the update. The log is
+`CCCC_HOME/daemon/cccc-web.log` with the terminal interface, and standard error
+with `cccc --headless` or `cccc web`.
+
+### Startup stops with `has unconfirmed old work` {#unconfirmed-old-work}
+
+After an abrupt shutdown, CCCC can refuse to start because it cannot tell
+whether a previous session owner's agents are still working. For Docker,
+[open a recovery shell first](/guide/getting-started/docker#recover-startup).
+Otherwise leave CCCC stopped and use the same OS account and `CCCC_HOME`.
+
+1. Run the `list` command printed in the startup error. Use the owner ID
+   from that error. One agent can have several records. If `diagnostics`
+   is nonempty or you see `opaque_evidence`, stop and investigate first.
+
+   ```bash
+   cccc daemon process-recovery --owner session --owner-id <owner-id> list
+   ```
+
+2. Check that the old work has ended, including background jobs outside
+   CCCC. A missing daemon or `other_namespace` alone cannot establish this.
+   If unsure, stop here. Accepting a record does not stop any process.
+   Starting another copy could duplicate work.
+3. If the work has ended and `acceptance_supported` is `true`, accept one
+   record at a time. Use its `id` and `version` from the latest output.
+
+   ```bash
+   cccc daemon process-recovery --owner session --owner-id <owner-id> accept --id <id> --version <version> --accept-risk
+   ```
+
+   Each success shows the remaining records. If a command fails or its
+   result is unclear, run `list` again before deciding what to do.
+4. When `retired` is `true`, start CCCC as usual. If the error names another
+   owner, review that owner separately. Check each agent after startup.
+   Claude Code can return a different session ID after a crash. CCCC then
+   preserves the saved conversation and leaves the agent stopped. You can
+   retry with **Launch** or **Relaunch**, or choose **New session** to start over.
 
 ### When CCCC cannot confirm an agent {#when-cccc-cannot-confirm-an-agent}
 
@@ -269,7 +471,8 @@ that command, `cccc daemon process-recovery --owner session --owner-id <owner-id
 other agents and the lists keep working.
 
 1. Run `cccc daemon stop --keep-agents`, so the other agents keep running, then the `list`
-   command. It needs the daemon to be stopped.
+   command. It needs the daemon to be stopped. If systemd runs CCCC, that stop
+   [can end the other agents too](#systemd-keep-agents).
 2. Check that the agent's work has ended, then run
    `cccc daemon process-recovery --owner session --owner-id <owner-id> accept --id <id> --version <version> --accept-risk`,
    with the `id` and `version` that `list` shows. This releases only that agent. It does not
@@ -312,25 +515,33 @@ cccc update
 
 To update from CCCC itself, open **Settings > This instance > Update** in the Web, or
 type `/update` in the terminal interface that `cccc` starts. Official builds
-serving the normal Web interface check for releases about once a day. You can
-turn off scheduled checks in the Web's Update settings. A manual check shows
-the installed and latest versions with a link to the release notes, or reports
-that the check failed. On Linux and Apple Silicon Macs,
-when the website installer installed CCCC and the `cccc` or `cccc web` that
+serving the normal Web interface check for releases shortly after they start,
+unless they had an answer within the last hour, then about once a day. A check
+that gets no answer is repeated after about an hour. You can turn off scheduled
+checks in the Web's Update settings. A manual check shows the installed and
+latest versions with a link to the release notes, or reports that the check
+failed.
+
+While a newer release is out, administrators see it at the bottom of the
+sidebar, and as a small square on the menu key on phones. The terminal
+interface shows it beside the version. This marker stays after you close the
+notice at the top and goes once CCCC is updated. Turning off scheduled checks
+also hides it.
+
+When the website installer installed CCCC and the `cccc` or `cccc web` that
 serves this Web also started its daemon, select **Update now** in the Web and
 choose how to handle your agents.
 
-- **Keep agents and Group terminals running** on Linux and **Keep agents running**
-  on Apple Silicon download the release and check whether CCCC can keep the
-  current resources. If the check fails, the current instance continues running.
+- **Keep agents and Group terminals running** downloads the release and checks
+  whether CCCC can keep them. If the check fails, the current instance continues running.
   See [Keeping agents across a restart](#keeping-agents-across-a-restart).
 - **Restart agents** stops the managed agents for the update. When CCCC starts
   again, it starts eligible agents according to their Group and member settings.
   See [What a daemon restart keeps](#what-a-daemon-restart-keeps).
 
 In the terminal interface, select **Keep agents; update** or **Update and
-restart agents** from the `/update` menu. On Linux the keep choices in the
-terminal interface also keep Group terminals.
+restart agents** from the `/update` menu. The keep choices in the terminal
+interface also keep Group terminals.
 
 During the update, the Web disconnects. It shows the result when CCCC returns
 at the same address. A host that offers only a restart shows **Update and
@@ -341,6 +552,29 @@ CCCC is no longer published to PyPI. A copy installed with pip receives no
 further releases and `cccc update` does not replace it: run `cccc daemon stop`,
 uninstall `cccc-pair` with pip from the environment that owns it, then install
 with the website installer.
+
+When an update run as a command stops the daemon, the Web closes too. The website
+installer starts a daemon that was running again, but not the Web. If the page
+does not reconnect, run the command you started the Web with again (usually
+`cccc`).
+
+#### Moving from a source build to a release
+
+CCCC does not replace a program you built yourself. When a check on the Update
+page or with `/update` finds a stable release that is not older than such a
+build, it gives the command that installs the current release in the
+installer's own directory. The installer refuses to overwrite a program it does
+not own.
+
+- If a release is already installed there, the installer updates it. This stops
+  the CCCC running with the same `CCCC_HOME`, including its agents.
+- Otherwise, stop your build after the installation and start the release. Both
+  programs are named `cccc`, so start the one you want by its full path.
+- With the same `CCCC_HOME`, the release continues with your current data. It
+  may be unable to read that data if your build is newer than the release.
+
+A release build you compiled yourself checks on a schedule only after you turn
+on **Check for updates automatically** on the Update page. Debug builds cannot.
 
 ### After upgrade
 

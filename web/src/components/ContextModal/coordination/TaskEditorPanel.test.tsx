@@ -113,6 +113,69 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   });
 }
 
+function outcomePosition() {
+  const fields = Array.from(
+    host.querySelectorAll("[data-task-editor-status], label, [data-task-editor-blocked]"),
+  );
+  const outcomes = fields.filter((field) => field.querySelector("span")?.textContent === "Outcome");
+  expect(outcomes).toHaveLength(1);
+  const outcome = outcomes[0]!;
+  const index = fields.indexOf(outcome);
+  const status = fields.findIndex((field) => field.hasAttribute("data-task-editor-status"));
+  const blocked = fields.findIndex((field) => field.hasAttribute("data-task-editor-blocked"));
+  expect(status).toBeGreaterThanOrEqual(0);
+  expect(blocked).toBeGreaterThan(status);
+  return {
+    input: outcome.querySelector("textarea")!,
+    afterStatus: index === status + 1,
+    afterBlocked: index > blocked,
+  };
+}
+
+it.each(["done", "archived"])(
+  "puts an existing %s outcome after status for the whole visit",
+  (status) => {
+    const initial = { ...task, status, outcome: "Verified" };
+    render({ selectedTask: initial }, initial);
+    const { input, afterStatus } = outcomePosition();
+    expect(afterStatus).toBe(true);
+    input.focus();
+    type(input, "");
+    expect(current?.outcome).toBe("");
+    expect(document.activeElement).toBe(input);
+    expect(outcomePosition().afterStatus).toBe(true);
+    act(() => button("Active").click());
+    expect(current?.status).toBe("active");
+    const latest = { ...task, rev: 5, outcome: "Reopened" };
+    act(() => replaceDraft(taskToDraft(latest)));
+    render({ selectedTask: latest });
+    expect(outcomePosition().input).toBe(input);
+    expect(input.value).toBe("Reopened");
+    expect(outcomePosition().afterStatus).toBe(true);
+
+    act(() => root.render(null));
+    render({ selectedTask: latest }, latest);
+    expect(outcomePosition().afterBlocked).toBe(true);
+  },
+);
+
+it.each([
+  ["edit", "done", "  "],
+  ["edit", "archived", ""],
+  ["edit", "planned", "Partial result"],
+  ["edit", "active", "Partial result"],
+  ["create", "done", "New result"],
+] as const)("keeps the usual field order for %s / %s with %j", (mode, status, outcome) => {
+  const initial = { ...task, status, outcome };
+  render({ taskEditorMode: mode, selectedTask: initial }, initial);
+  const { input, afterBlocked } = outcomePosition();
+  expect(afterBlocked).toBe(true);
+  type(input, "Completed");
+  act(() => button("Done").click());
+  expect(outcomePosition().input).toBe(input);
+  expect(outcomePosition().afterBlocked).toBe(true);
+});
+
 it("uses a wrapping textarea for the title without allowing newline characters", () => {
   render();
   const label = [...host.querySelectorAll("label")].find(
@@ -147,6 +210,59 @@ it("lets huge text scroll inside its box so later controls stay within reach", (
   type(notes, "Short again");
   expect(notes.style.height).toBe("320px");
   expect(notes.style.overflowY).toBe("hidden");
+});
+
+it("reveals a quoted draft row once without moving focus or scrolling again on edits", () => {
+  const draft = taskToDraft({
+    ...task,
+    checklist: [
+      { id: "repeat", text: "First" },
+      { id: "repeat", text: "Target\r\nnext line", status: "done" },
+    ],
+  });
+  const openingItem = draft.checklist[1];
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const target = this.getAttribute("aria-label") === "Checklist item 2";
+      return new DOMRect(0, target ? 950 : 100, 300, target ? 50 : 400);
+    });
+  try {
+    render({ taskDraft: draft, openingItem });
+    const scroller = host.querySelector<HTMLElement>("[data-task-editor-scroll]")!;
+    expect(scroller.scrollTop).toBe(675);
+    expect(document.activeElement).not.toBe(itemInput(2));
+    expect(itemInput(2).style.backgroundColor).not.toBe("");
+    expect(itemInput(1).style.backgroundColor).toBe("");
+    scroller.scrollTop = 10;
+    const edited = draft.checklist.map((item) => ({ ...item, text: "Edited" }));
+    render({ taskDraft: { ...draft, checklist: edited }, openingItem });
+    expect(scroller.scrollTop).toBe(10);
+    expect(itemInput(2).style.backgroundColor).toBe("");
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it("leaves the top visible if the marked item's text has changed or the task is gone", () => {
+  const draft = taskToDraft(task);
+  const openingItem = draft.checklist[1];
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this instanceof HTMLTextAreaElement ? 900 : 0, 300, 400);
+    });
+  try {
+    render({ taskDraft: draft, openingItem: { ...openingItem, text: "Old wording" } });
+    const scroller = host.querySelector<HTMLElement>("[data-task-editor-scroll]")!;
+    expect(scroller.scrollTop).toBe(0);
+    expect(itemInput(2).style.backgroundColor).toBe("");
+    act(() => root.render(null));
+    render({ taskDraft: draft, openingItem, taskGone: true });
+    expect(host.querySelector<HTMLElement>("[data-task-editor-scroll]")!.scrollTop).toBe(0);
+  } finally {
+    bounds.mockRestore();
+  }
 });
 
 it("edits the checklist as items that keep their ids", () => {

@@ -376,7 +376,6 @@ pub(super) fn process_batch_tracked(
     let current_actor = status.launch.map_or(current_actor.clone(), |launch| {
         actor_runtime::as_launched(&current_actor, launch)
     });
-    #[cfg(unix)]
     if crate::session_owner::enabled(&job.home) {
         return process_owned_pty_batch(
             jobs,
@@ -528,7 +527,6 @@ pub(super) fn process_batch_tracked(
     }
 }
 
-#[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 fn process_owned_pty_batch(
     jobs: &[DeliveryJob],
@@ -1580,10 +1578,9 @@ mod tests {
         actor.submit = ActorSubmit::Enter;
 
         actor.runtime = ActorRuntime::Codex;
-        assert_eq!(
-            submit_sequence(&actor),
-            &[b"\r".as_slice(), b"\r".as_slice()]
-        );
+        // On Windows, End first: see CODEX_SUBMIT.
+        let first: &[u8] = if cfg!(windows) { b"\x1b[F\r" } else { b"\r" };
+        assert_eq!(submit_sequence(&actor), &[first, b"\r".as_slice()]);
 
         actor.runtime = ActorRuntime::Copilot;
         assert_eq!(
