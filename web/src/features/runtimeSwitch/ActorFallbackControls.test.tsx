@@ -265,4 +265,47 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     act(() => rechooseBtn.click());
     expect(onRechoose).toHaveBeenCalledTimes(1);
   });
+
+  it("shows empty guidance with settings link when no runtime or profile is available, and AGY untrusted notice with action", () => {
+    const onOpenSettings = vi.fn();
+    const onConfirmTrust = vi.fn();
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value=""
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={[{ name: "claude", display_name: "Claude Code", available: true }]}
+            busy={false}
+            onOpenProfilesSettings={onOpenSettings}
+            onChange={vi.fn()}
+          />
+          <FallbackProfileField
+            value="runtime:antigravity"
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={[
+              { name: "claude", display_name: "Claude Code", available: true },
+              { name: "antigravity", display_name: "Antigravity CLI", available: true },
+            ]}
+            busy={false}
+            workspaceTrust="untrusted"
+            onOpenTrustConfirmation={onConfirmTrust}
+            onChange={vi.fn()}
+          />
+        </div>,
+      );
+    });
+
+    const emptyGuidance = host.querySelector("[data-fallback-empty-guidance]")!;
+    expect(emptyGuidance.textContent).toContain("fallback.noEligibleProfiles");
+    act(() => host.querySelector<HTMLButtonElement>("[data-fallback-open-profiles]")!.click());
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    const untrusted = host.querySelector("[data-fallback-agy-untrusted]")!;
+    expect(untrusted.textContent).toContain("fallback.agyUntrustedHint");
+    act(() => host.querySelector<HTMLButtonElement>("[data-fallback-agy-trust-action]")!.click());
+    expect(onConfirmTrust).toHaveBeenCalledTimes(1);
+  });
 });

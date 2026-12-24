@@ -17,6 +17,7 @@ import {
   actorFallbackProfileKey,
   executeActorFallbackSwitch,
 } from "../../features/runtimeSwitch/fallbackSwitch";
+import { resolveFallbackSelectionRuntime } from "../../features/runtimeSwitch/fallbackDefaultProfile";
 import { joinRuntimeSentences } from "../../features/runtimeSwitch/runtimeSwitchOutcome";
 import {
   hasPendingActorSwitch,
@@ -618,14 +619,15 @@ function CreateActorConfigModal({
       return;
     }
     const createPrimaryRuntime = useProfile ? String(selectedProfile?.runtime || "") : runtime;
-    const chosenFallback = fallbackProfileKey
-      ? actorProfiles.find((item) => actorProfileIdentityKey(item) === fallbackProfileKey) || null
-      : null;
+    const chosenFallbackRuntime = resolveFallbackSelectionRuntime(
+      fallbackProfileKey,
+      actorProfiles,
+    );
     if (
       createCategory === "managed" &&
-      chosenFallback &&
+      chosenFallbackRuntime &&
       createPrimaryRuntime &&
-      String(chosenFallback.runtime || "").toLowerCase() === createPrimaryRuntime.toLowerCase()
+      chosenFallbackRuntime === createPrimaryRuntime.toLowerCase()
     ) {
       onChangeError(t("fallback.errors.sameRuntime"));
       return;
@@ -1030,11 +1032,18 @@ function CreateActorConfigModal({
                             useProfile ? String(selectedProfile?.runtime || "") : runtime
                           }
                           profiles={actorProfiles}
+                          runtimes={runtimes}
                           busy={actorProfilesBusy}
                           error={actorProfilesError}
                           onRetry={
                             onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
                           }
+                          onOpenProfilesSettings={() => {
+                            onCancel();
+                            useModalStore
+                              .getState()
+                              .openSettingsTarget({ scope: "global", tab: "actorProfiles" });
+                          }}
                           disabled={busy === "actor-add"}
                           onChange={setFallbackProfileKey}
                         />
@@ -1839,6 +1848,13 @@ function EditActorConfigModal({
     setCapabilitiesPrimed(false);
   }, [isOpen, groupId, actorId]);
 
+  // 打开备用态编辑弹窗时收起可能残留的全局切换 toast，避免和弹窗内状态行重复。
+  useEffect(() => {
+    if (isOpen && fallbackLocked) {
+      useUIStore.getState().dismissNotice();
+    }
+  }, [isOpen, fallbackLocked]);
+
   if (!isOpen) return null;
 
   const rtInfo = runtimes.find((r) => r.name === runtime);
@@ -1860,7 +1876,14 @@ function EditActorConfigModal({
   };
   // Required manual setup must be seen, so it opens the section until the user closes it.
   const advancedOpen = advancedOpenChoice ?? showRuntimeSetup;
+  const commandChangedInAdvanced =
+    !effectiveLinked &&
+    editMode === "custom" &&
+    !isWebModelRuntime(runtime) &&
+    runtime !== "custom" &&
+    command.trim() !== baseline.current.command.trim();
   const advancedSummary = [
+    ...(commandChangedInAdvanced ? [t("advancedChanged.command")] : []),
     ...(hasSecretChanges || secretEditorOpen ? [t("secretsSection", "Environment variables")] : []),
     ...(capabilityChanged ? [t("capabilitiesSection", "Capabilities")] : []),
   ].join(" · ");
@@ -2052,17 +2075,17 @@ function EditActorConfigModal({
     }
     const callback = restart ? onSaveAndRestart : onSave;
     const nextRuntime = editMode === "profile" ? selectedProfile?.runtime : runtime;
-    const chosenFallback =
-      category === "managed" && fallbackProfileKey
-        ? actorProfiles.find((item) => actorProfileIdentityKey(item) === fallbackProfileKey) || null
-        : null;
+    const chosenFallbackRuntime =
+      category === "managed"
+        ? resolveFallbackSelectionRuntime(fallbackProfileKey, actorProfiles)
+        : "";
     if (
       !fallbackLocked &&
       !fallbackReplacingRuntime &&
       category === "managed" &&
-      chosenFallback &&
+      chosenFallbackRuntime &&
       nextRuntime &&
-      String(chosenFallback.runtime || "").toLowerCase() === String(nextRuntime).toLowerCase()
+      chosenFallbackRuntime === String(nextRuntime).toLowerCase()
     ) {
       setSecretsError(t("fallback.errors.sameRuntime"));
       return;
@@ -2352,7 +2375,9 @@ function EditActorConfigModal({
       title={
         <div>
           <div className="text-lg font-semibold text-[var(--color-text-primary)]">
-            {t("editAgent", { actorId })}
+            {t("editAgent", {
+              actorId: String(savedActor?.title || title || actorId).trim() || actorId,
+            })}
           </div>
         </div>
       }
@@ -2602,7 +2627,9 @@ function EditActorConfigModal({
                         if (result.startError) {
                           setSecretsError(result.startError.summary);
                         } else {
-                          setLocalNotice(result.notice);
+                          // 切回后弹窗已恢复主配置表单，不再叠加重复 toast。
+                          useUIStore.getState().dismissNotice();
+                          setLocalNotice("");
                         }
                       } else {
                         if (result.code === "fallback_primary_unavailable") {
@@ -2770,34 +2797,19 @@ function EditActorConfigModal({
                               loadFailed={secretKeysLoadFailed}
                             />
                           ) : null}
-                          <DeepSeekCommandDetails runtime={runtime}>
-                            {!isWebModelRuntime(runtime) && (
-                              <div>
-                                <label className="block text-xs font-medium mb-1.5 text-[var(--color-text-muted)]">
-                                  {t("command")}
-                                </label>
-                                <Input
-                                  className="font-mono"
-                                  value={command}
-                                  onChange={(e) => onChangeCommand(e.target.value)}
-                                  placeholder={defaultCommand || t("enterCommand")}
-                                />
-                                {isRunning && !isRetiredRuntime(runtime) ? (
-                                  <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                                    {t("runtimeChangesNote")}
-                                  </div>
-                                ) : null}
-                                {defaultCommand.trim() ? (
-                                  <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                                    {t("default")}{" "}
-                                    <code className="px-1 rounded bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]">
-                                      {defaultCommand}
-                                    </code>
-                                  </div>
-                                ) : null}
-                              </div>
-                            )}
-                          </DeepSeekCommandDetails>
+                          {runtime === "custom" ? (
+                            <div>
+                              <label className="block text-xs font-medium mb-1.5 text-[var(--color-text-muted)]">
+                                {t("command")}
+                              </label>
+                              <Input
+                                className="font-mono"
+                                value={command}
+                                onChange={(e) => onChangeCommand(e.target.value)}
+                                placeholder={defaultCommand || t("enterCommand")}
+                              />
+                            </div>
+                          ) : null}
                         </div>
                       )}
                       {category === "managed" && !fallbackLocked && !fallbackReplacingRuntime ? (
@@ -2809,11 +2821,54 @@ function EditActorConfigModal({
                               : runtime
                           }
                           profiles={actorProfiles}
+                          runtimes={runtimes}
                           busy={actorProfilesBusy}
                           error={actorProfilesError}
                           onRetry={
                             onRequestActorProfiles ? () => void onRequestActorProfiles() : undefined
                           }
+                          workspaceTrust={savedActor?.fallback_workspace_trust}
+                          trustActionBusy={fallbackSwitching}
+                          onOpenTrustConfirmation={
+                            savedActor &&
+                            !fallbackChanged &&
+                            Boolean(String(savedActor.fallback_profile_id || "").trim()) &&
+                            groupId
+                              ? () => {
+                                  if (fallbackSwitching) return;
+                                  setFallbackSwitching(true);
+                                  setSecretsError("");
+                                  void (async () => {
+                                    try {
+                                      const result = await executeActorFallbackSwitch({
+                                        groupId,
+                                        actor: savedActor,
+                                        active: true,
+                                        t: (key, params) => t(key, params),
+                                      });
+                                      if (!result.ok) {
+                                        setSecretsError(result.error);
+                                        return;
+                                      }
+                                      if (result.startError) {
+                                        setSecretsError(result.startError.summary);
+                                        return;
+                                      }
+                                      onCancel();
+                                      useUIStore.getState().revealTerminal(groupId, actorId);
+                                    } finally {
+                                      setFallbackSwitching(false);
+                                    }
+                                  })();
+                                }
+                              : undefined
+                          }
+                          onOpenProfilesSettings={() => {
+                            onCancel();
+                            useModalStore
+                              .getState()
+                              .openSettingsTarget({ scope: "global", tab: "actorProfiles" });
+                          }}
                           disabled={busy === "actor-update" || secretsBusy}
                           fallbackActive={fallbackLocked}
                           onChange={setFallbackProfileKey}
@@ -2930,6 +2985,31 @@ function EditActorConfigModal({
                               label: t("launchSection"),
                               panel: (
                                 <div className="space-y-5">
+                                  {runtime !== "custom" && !isWebModelRuntime(runtime) ? (
+                                    <AdvancedSubsection title={t("commandSection")}>
+                                      <DeepSeekCommandDetails runtime={runtime}>
+                                        <div>
+                                          <label className="block text-xs font-medium mb-1.5 text-[var(--color-text-muted)]">
+                                            {t("command")}
+                                          </label>
+                                          <Input
+                                            className="font-mono"
+                                            value={command}
+                                            onChange={(e) => onChangeCommand(e.target.value)}
+                                            placeholder={defaultCommand || t("enterCommand")}
+                                          />
+                                          {defaultCommand.trim() ? (
+                                            <div className="text-[10px] mt-1.5 text-[var(--color-text-muted)]">
+                                              {t("default")}{" "}
+                                              <code className="px-1 rounded bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]">
+                                                {defaultCommand}
+                                              </code>
+                                            </div>
+                                          ) : null}
+                                        </div>
+                                      </DeepSeekCommandDetails>
+                                    </AdvancedSubsection>
+                                  ) : null}
                                   {showRuntimeSetup ? (
                                     <AdvancedSubsection
                                       title={t("runtimeSetupSection", "Connection setup")}

@@ -16,8 +16,9 @@ interface ActorConfigFormProps {
 }
 
 /**
- * Single-column frameless Agent form: runtime & model lead at top, followed by compact identity,
- * notes, and hairline-separated directory / advanced rows without nested cards.
+ * 单列无框智能体配置表单：
+ * 头像与名称 → 用什么运行 / 额度用完时改用 → 提示词 → 工作目录 → 高级设置，
+ * 用细分割线组织层级，避免嵌套卡片。
  */
 export function ActorConfigForm({
   identity,
@@ -29,16 +30,25 @@ export function ActorConfigForm({
   const present = (node: ReactNode) => node != null && node !== false && node !== "";
   return (
     <div className="flex min-w-0 flex-col gap-3.5" data-actor-config-grid>
-      <section className="min-w-0">{runtime}</section>
-
-      <section className="flex min-w-0 flex-col gap-3.5 border-t border-[var(--glass-border-subtle)] pt-3.5">
-        <div className="min-w-0">{identity}</div>
-        {present(notes) ? (
-          <div data-actor-config-row="notes" className="flex min-w-0 flex-col">
-            {notes}
-          </div>
-        ) : null}
+      <section className="min-w-0" data-actor-config-row="identity">
+        {identity}
       </section>
+
+      <section
+        className="min-w-0 border-t border-[var(--glass-border-subtle)] pt-3.5"
+        data-actor-config-row="runtime"
+      >
+        {runtime}
+      </section>
+
+      {present(notes) ? (
+        <div
+          data-actor-config-row="notes"
+          className="flex min-w-0 flex-col border-t border-[var(--glass-border-subtle)] pt-3.5"
+        >
+          {notes}
+        </div>
+      ) : null}
 
       {present(directory) ? (
         <div

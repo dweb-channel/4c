@@ -1,14 +1,20 @@
 import { useMemo } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { SelectCombobox } from "../../components/SelectCombobox";
+import { SelectCombobox, type SelectComboboxItem } from "../../components/SelectCombobox";
 import { Button } from "../../components/ui/button";
 import {
   runtimeProfileRuntimeLabel,
   runtimeProfileScopeLabel,
 } from "../../components/modals/runtimeProfileControlsModel";
-import type { Actor, ActorProfile } from "../../types";
+import type { Actor, ActorProfile, RuntimeInfo } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
+import {
+  encodeFallbackRuntimeValue,
+  fallbackEligibleRuntimes,
+  findReusableDefaultFallbackProfile,
+  resolveFallbackSelectionRuntime,
+} from "./fallbackDefaultProfile";
 import {
   fallbackProfileCandidates,
   isActorCurrentlyWorking,
@@ -16,17 +22,23 @@ import {
 } from "./fallbackSwitch";
 
 /**
- * 添加 / 编辑智能体弹窗中的「备用配置（可选）」行：
- * - 自动排除与当前主配置相同 runtime 的 Profile，避免同运行时会话冲突；
- * - 平时未配置时保持安静的一行；备用激活时禁用编辑。
+ * 添加 / 编辑智能体弹窗中的「额度用完时改用」栏：
+ * - 直接列出本机已安装且不同于主配置的运行时（保存时自动创建或复用默认 Profile）；
+ * - 下方列出已有的其他运行时 Profile，避免重复项；
+ * - 无可用项时说清原因和下一步；备用为 AGY 且目录未信任时给出就地提醒与确认入口。
  */
 export function FallbackProfileField({
   value,
   primaryRuntime,
   profiles,
+  runtimes = [],
   busy,
   error,
   onRetry,
+  workspaceTrust,
+  onOpenTrustConfirmation,
+  trustActionBusy = false,
+  onOpenProfilesSettings,
   disabled,
   fallbackActive = false,
   onChange,
@@ -34,53 +46,119 @@ export function FallbackProfileField({
   value: string;
   primaryRuntime: string;
   profiles: ActorProfile[];
+  runtimes?: readonly RuntimeInfo[];
   busy: boolean;
   /** Profile 列表加载失败时仅在备用字段内提示并允许重试，不打扰主表单编辑。 */
   error?: string;
   onRetry?: () => void;
+  /** 后端只读投影的 AGY 目录信任状态。 */
+  workspaceTrust?: Actor["fallback_workspace_trust"];
+  /** 已保存成员且目录未信任时，提供直接去终端确认信任的入口。 */
+  onOpenTrustConfirmation?: () => void;
+  trustActionBusy?: boolean;
+  /** 没有可用运行时与 Profile 时，提供前往 Runtime Profile 配置库的直达入口。 */
+  onOpenProfilesSettings?: () => void;
   disabled?: boolean;
   fallbackActive?: boolean;
   onChange: (value: string) => void;
 }) {
   const { t } = useTranslation("actors");
+  const eligibleRuntimes = useMemo(
+    () => fallbackEligibleRuntimes(runtimes, primaryRuntime),
+    [primaryRuntime, runtimes],
+  );
   const candidates = useMemo(
     () => fallbackProfileCandidates(profiles, primaryRuntime),
     [primaryRuntime, profiles],
   );
-  // 若已选备用在当前主运行时切换后已不在候选中，保留只读占位让用户感知，不会悄悄丢失。
   const selectedProfile = useMemo(
     () => profiles.find((profile) => actorProfileIdentityKey(profile) === value) || null,
     [profiles, value],
   );
+  const selectedTargetRuntime = useMemo(
+    () => resolveFallbackSelectionRuntime(value, profiles),
+    [profiles, value],
+  );
   const sameRuntimeConflict = Boolean(
     !fallbackActive &&
-    selectedProfile &&
+    selectedTargetRuntime &&
     primaryRuntime &&
-    String(selectedProfile.runtime || "").toLowerCase() === primaryRuntime.toLowerCase(),
+    selectedTargetRuntime === String(primaryRuntime).trim().toLowerCase(),
   );
 
-  const items = useMemo(() => {
-    const base = [
-      { value: "", label: busy ? t("loadingProfiles") : t("fallback.noneOption") },
-      ...candidates.map((profile) => ({
+  // 将每个本机已安装运行时映射到「已存在的可复用默认 Profile」或「保存时创建」项，
+  // 并在已有 Profile 分区中去重，避免同一个默认 Profile 出现两次。
+  const { items, hasAnyOption } = useMemo(() => {
+    const mergedDefaultProfileKeys = new Set<string>();
+    const runtimeItems: SelectComboboxItem[] = eligibleRuntimes.map((rt) => {
+      const rtName = String(rt.name || "")
+        .trim()
+        .toLowerCase();
+      const label = String(rt.display_name || "").trim() || runtimeDisplayLabel(rtName) || rt.name;
+      const reusable = findReusableDefaultFallbackProfile(profiles, rtName);
+      if (reusable) {
+        const key = actorProfileIdentityKey(reusable);
+        mergedDefaultProfileKeys.add(key);
+        const customName = String(reusable.name || "").trim();
+        const description =
+          customName && customName !== label
+            ? `${customName} · ${t("fallback.runtimeOptionDefaultHint")}`
+            : t("fallback.runtimeOptionDefaultHint");
+        return {
+          value: key,
+          label,
+          description,
+          group: t("fallback.groupInstalledRuntimes"),
+          groupKey: "installed-runtimes",
+          keywords: [rtName, label, customName].filter(Boolean),
+        };
+      }
+      return {
+        value: encodeFallbackRuntimeValue(rtName),
+        label,
+        description: t("fallback.runtimeOptionAutoHint"),
+        group: t("fallback.groupInstalledRuntimes"),
+        groupKey: "installed-runtimes",
+        keywords: [rtName, label].filter(Boolean),
+      };
+    });
+
+    const profileItems: SelectComboboxItem[] = candidates
+      .filter((profile) => !mergedDefaultProfileKeys.has(actorProfileIdentityKey(profile)))
+      .map((profile) => ({
         value: actorProfileIdentityKey(profile),
-        label: `${profile.name || profile.id} · ${runtimeProfileScopeLabel(profile, t)} · ${runtimeProfileRuntimeLabel(profile)}`,
-      })),
+        label: profile.name || profile.id,
+        description: `${runtimeProfileScopeLabel(profile, t)} · ${runtimeProfileRuntimeLabel(profile)}`,
+        group: t("fallback.groupExistingProfiles"),
+        groupKey: "existing-profiles",
+        keywords: [profile.id, profile.name || "", profile.runtime].filter(Boolean),
+      }));
+
+    const base: SelectComboboxItem[] = [
+      { value: "", label: busy ? t("loadingProfiles") : t("fallback.noneOption") },
+      ...runtimeItems,
+      ...profileItems,
     ];
-    if (
-      value &&
-      !candidates.some((profile) => actorProfileIdentityKey(profile) === value) &&
-      selectedProfile
-    ) {
+
+    // 若已选备用在当前主运行时切换后不在候选中，保留占位让用户感知，不会悄悄丢失。
+    if (value && !base.some((item) => item.value === value) && selectedProfile) {
       base.push({
         value,
-        label: `${selectedProfile.name || selectedProfile.id} · ${runtimeProfileRuntimeLabel(selectedProfile)}`,
+        label: selectedProfile.name || selectedProfile.id,
+        description: runtimeProfileRuntimeLabel(selectedProfile),
       });
     }
-    return base;
-  }, [busy, candidates, selectedProfile, t, value]);
+
+    return { items: base, hasAnyOption: runtimeItems.length > 0 || profileItems.length > 0 };
+  }, [busy, candidates, eligibleRuntimes, profiles, selectedProfile, t, value]);
 
   const trimmedError = String(error || "").trim();
+  const showEmptyGuidance = !busy && !trimmedError && !hasAnyOption && !value && !fallbackActive;
+  const showAgyUntrusted =
+    !fallbackActive &&
+    !sameRuntimeConflict &&
+    selectedTargetRuntime === "antigravity" &&
+    workspaceTrust === "untrusted";
 
   return (
     <div className="space-y-1.5" data-fallback-profile-field>
@@ -88,11 +166,6 @@ export function FallbackProfileField({
         <label className="text-xs font-medium text-[var(--color-text-muted)]">
           {t("fallback.fieldLabel")}
         </label>
-        {!busy && !trimmedError && candidates.length === 0 && !value ? (
-          <span className="text-[11px] text-[var(--color-text-tertiary)]">
-            {t("fallback.noEligibleProfiles")}
-          </span>
-        ) : null}
       </div>
       <SelectCombobox
         className="w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-lg border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
@@ -103,6 +176,24 @@ export function FallbackProfileField({
         items={items}
         searchable
       />
+      {showEmptyGuidance ? (
+        <div
+          data-fallback-empty-guidance
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-tertiary)]"
+        >
+          <span className="min-w-0 flex-1">{t("fallback.noEligibleProfiles")}</span>
+          {onOpenProfilesSettings ? (
+            <button
+              type="button"
+              data-fallback-open-profiles
+              onClick={onOpenProfilesSettings}
+              className="shrink-0 font-medium text-[var(--color-text-secondary)] underline underline-offset-2 hover:text-[var(--color-text-primary)]"
+            >
+              {t("fallback.openProfilesSettings")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {!busy && trimmedError && !fallbackActive ? (
         <div
           role="alert"
@@ -118,6 +209,28 @@ export function FallbackProfileField({
               className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
             >
               {t("fallback.retryStart")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {showAgyUntrusted ? (
+        <div
+          data-fallback-agy-untrusted
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <span className="min-w-0 flex-1">
+            {t("fallback.agyUntrustedHint")}
+            {!onOpenTrustConfirmation ? ` ${t("fallback.agyUntrustedSaveFirstHint")}` : ""}
+          </span>
+          {onOpenTrustConfirmation ? (
+            <button
+              type="button"
+              disabled={trustActionBusy}
+              data-fallback-agy-trust-action
+              onClick={onOpenTrustConfirmation}
+              className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
+            >
+              {trustActionBusy ? t("fallback.switching") : t("fallback.agyUntrustedAction")}
             </button>
           ) : null}
         </div>
