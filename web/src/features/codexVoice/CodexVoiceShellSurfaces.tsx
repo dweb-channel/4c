@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
 import { useModalStore } from "../../stores";
+import { FurtherChet } from "../chet/FurtherChet";
 import { chetDim } from "../chet/chetLifecycle";
 import type { CodexVoiceShellState } from "./useCodexVoiceShell";
 import { VoiceCallPanel } from "./VoiceCallPanel";
@@ -28,10 +29,22 @@ export function CodexVoiceOverlays({
         chet={voice.chet}
         settingsForm={voice.analystSettings}
         onSettingsActiveChange={voice.setAnalystSettingsActive}
+        voice={voice}
         onClose={voice.closeDetails}
         onOpenSource={voice.openSourceMessage}
         onOpenGroupTerminal={onOpenGroupTerminal}
       />
+      {voice.furtherChets.map((chet) => (
+        <FurtherChet
+          key={chet.id}
+          chet={chet}
+          voice={voice}
+          isOpen={voice.openFurtherId === chet.id && !settingsOpen}
+          isDark={isDark}
+          isSmallScreen={isSmallScreen}
+          onOpenGroupTerminal={onOpenGroupTerminal}
+        />
+      ))}
       {isSmallScreen && (
         <CodexVoiceCallSurface voice={voice} isDark={isDark} presentation="sheet" />
       )}

@@ -42,7 +42,14 @@ impl AnalystSession {
             home.root().to_string_lossy().into_owned(),
         );
         let (group_id, actor_id, tool_profile, settings_key) = actor.map_or_else(
-            || ("", "user", Some("full"), "voice-analyst".to_owned()),
+            || {
+                (
+                    "",
+                    "user",
+                    Some("full"),
+                    claude::analyst_settings_owner(home),
+                )
+            },
             |(group_id, actor_id)| {
                 (
                     group_id,

@@ -14,7 +14,7 @@ type Key = (String, String);
 
 #[derive(Default)]
 pub(super) struct Backend {
-    pub(super) chet: super::chet_routing::Resource,
+    pub(super) chet: super::chet_routing::Resources,
     pub(super) browsers: super::browser_backend::Browsers,
     pub(super) group_terminals: super::group_terminals::GroupTerminals,
     mcp: Mutex<super::mcp::Registry>,
@@ -75,6 +75,7 @@ impl Backend {
     pub(super) fn owner_snapshot(&self) -> Result<super::protocol::OwnerSnapshot, Failure> {
         Ok(super::protocol::OwnerSnapshot {
             chet: Some(self.chet.state()),
+            chets: self.chet.other_states(),
             actors: self.snapshots()?,
             browsers: self.browsers.snapshots()?,
             group_terminals: Some(self.group_terminals.snapshots()?),
@@ -1177,7 +1178,7 @@ impl Backend {
     }
 
     pub(super) fn is_empty(&self) -> Result<bool, Failure> {
-        Ok(self.chet.state() == super::protocol::ChetState::Empty
+        Ok(self.chet.is_empty()
             && self.actors.lock().map_err(|_| poisoned())?.is_empty()
             && self.browsers.is_empty()?
             && self.group_terminals.is_empty()?)

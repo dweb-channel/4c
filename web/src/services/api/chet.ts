@@ -1,4 +1,5 @@
 import { apiJson, type ApiResponse } from "./base";
+import { chetRoute } from "./chets";
 import type { CodexVoiceAnalystInfo } from "./codexVoice";
 import {
   type AcpAuthenticationCode,
@@ -446,13 +447,13 @@ function invalid<T>(message: string): ApiResponse<T> {
 /** The newest records, or the page before `before`. */
 export async function fetchChetHistory(
   options: { before?: string; limit?: number } = {},
-  signal?: AbortSignal,
+  chet?: string,
 ): Promise<ApiResponse<ChetPage>> {
   const query = new URLSearchParams();
   if (options.before) query.set("before", options.before);
   if (options.limit) query.set("limit", String(options.limit));
   const suffix = query.size ? `?${query}` : "";
-  const response = await apiJson<unknown>(`/api/v1/chet/history${suffix}`, { signal });
+  const response = await apiJson<unknown>(chetRoute(`/chet/history${suffix}`, chet));
   if (!response.ok) return response;
   const parsed = page(response.result);
   return parsed ? { ok: true, result: parsed } : invalid("Chet history response is malformed");
@@ -461,11 +462,10 @@ export async function fetchChetHistory(
 /** Records appended after `after`. */
 export async function fetchChetHistoryAfter(
   after: string,
-  signal?: AbortSignal,
+  chet?: string,
 ): Promise<ApiResponse<ChetPage>> {
   const response = await apiJson<unknown>(
-    `/api/v1/chet/history?after=${encodeURIComponent(after)}`,
-    { signal },
+    chetRoute(`/chet/history?after=${encodeURIComponent(after)}`, chet),
   );
   if (!response.ok) return response;
   const parsed = page(response.result);
@@ -478,11 +478,11 @@ export async function fetchChetHistoryAfter(
  */
 export async function fetchChetInput(
   id: string,
-  signal?: AbortSignal,
+  chet?: string,
 ): Promise<ApiResponse<{ records: ChetRecord[]; sources: ChetSources }>> {
-  const response = await apiJson<unknown>(`/api/v1/chet/inputs/${encodeURIComponent(id)}`, {
-    signal,
-  });
+  const response = await apiJson<unknown>(
+    chetRoute(`/chet/inputs/${encodeURIComponent(id)}`, chet),
+  );
   if (!response.ok) return response;
   const result = isObject(response.result) ? response.result : undefined;
   const records = result?.records;
@@ -536,8 +536,8 @@ function chetStatus(response: ApiResponse<unknown>): ApiResponse<ChetStatus> {
   };
 }
 
-export async function fetchChetStatus(signal?: AbortSignal): Promise<ApiResponse<ChetStatus>> {
-  return chetStatus(await apiJson<unknown>("/api/v1/chet/status", { signal }));
+export async function fetchChetStatus(chet?: string): Promise<ApiResponse<ChetStatus>> {
+  return chetStatus(await apiJson<unknown>(chetRoute("/chet/status", chet)));
 }
 
 /**
@@ -546,9 +546,12 @@ export async function fetchChetStatus(signal?: AbortSignal): Promise<ApiResponse
  * `newSessionFor`, the status's `fresh_start_token`, it starts a new session in place of one that
  * refuses to resume; a token that no longer applies answers `chet_generation_changed`.
  */
-export async function startChet(newSessionFor?: string): Promise<ApiResponse<ChetStatus>> {
+export async function startChet(
+  newSessionFor?: string,
+  chet?: string,
+): Promise<ApiResponse<ChetStatus>> {
   return chetStatus(
-    await apiJson<unknown>("/api/v1/chet/start", {
+    await apiJson<unknown>(chetRoute("/chet/start", chet), {
       method: "POST",
       ...(newSessionFor ? { body: JSON.stringify({ new_session_for: newSessionFor }) } : {}),
     }),
@@ -570,8 +573,9 @@ export type ChetApplyOutcome = {
 export async function restartChet(
   generation: string,
   discardCurrentWork = false,
+  chet?: string,
 ): Promise<ApiResponse<ChetApplyOutcome>> {
-  return apiJson<ChetApplyOutcome>("/api/v1/chet/restart", {
+  return apiJson<ChetApplyOutcome>(chetRoute("/chet/restart", chet), {
     method: "POST",
     body: JSON.stringify({
       generation,
@@ -584,8 +588,8 @@ export async function restartChet(
  * Stops Chet and keeps it stopped until it is started again; its history stays. A stop that
  * could not confirm the session ended answers `chet_stop_failed` and may be tried again.
  */
-export async function stopChet(): Promise<ApiResponse<ChetStatus>> {
-  return chetStatus(await apiJson<unknown>("/api/v1/chet/stop", { method: "POST" }));
+export async function stopChet(chet?: string): Promise<ApiResponse<ChetStatus>> {
+  return chetStatus(await apiJson<unknown>(chetRoute("/chet/stop", chet), { method: "POST" }));
 }
 
 /**
@@ -595,8 +599,9 @@ export async function stopChet(): Promise<ApiResponse<ChetStatus>> {
 export async function submitChetInput(
   id: string,
   request: ChetTextRequest,
+  chet?: string,
 ): Promise<ApiResponse<ChetRegistration>> {
-  const response = await apiJson<unknown>("/api/v1/chet/inputs", {
+  const response = await apiJson<unknown>(chetRoute("/chet/inputs", chet), {
     method: "POST",
     body: JSON.stringify({ id, request }),
   });

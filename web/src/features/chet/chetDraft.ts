@@ -19,21 +19,35 @@ export const CHET_PENDING_PREFIX = "cccc.chet.pending.";
 /** Where this browser had read history to with the conversation open: the host's cursor. */
 export const CHET_SEEN_KEY = "cccc.chet.seen.v2";
 
+/** Where one Chet's draft, sends and place in history are kept; the first keeps its old keys. */
+export type ChetStorageKeys = { draft: string; pending: string; seen: string };
+export const FIRST_CHET_KEYS: ChetStorageKeys = {
+  draft: CHET_DRAFT_KEY,
+  pending: CHET_PENDING_PREFIX,
+  seen: CHET_SEEN_KEY,
+};
+export function chetStorageKeys(chet?: string): ChetStorageKeys {
+  if (!chet) return FIRST_CHET_KEYS;
+  // Outside the first Chet's prefixes, so neither reads the other's sends.
+  const prefix = `cccc.chets.${chet}.`;
+  return { draft: `${prefix}draft`, pending: `${prefix}pending.`, seen: `${prefix}seen` };
+}
+
 /** Null when nothing was seen here, or this browser gives no storage access. */
-export function loadChetSeen(): string | null {
+export function loadChetSeen(keys = FIRST_CHET_KEYS): string | null {
   try {
-    return window.localStorage.getItem(CHET_SEEN_KEY) || null;
+    return window.localStorage.getItem(keys.seen) || null;
   } catch {
     return null;
   }
 }
 
 /** Stores `cursor` unless another tab has read further; returns what is stored now. */
-export function saveChetSeen(cursor: string): string {
+export function saveChetSeen(cursor: string, keys = FIRST_CHET_KEYS): string {
   try {
-    const current = window.localStorage.getItem(CHET_SEEN_KEY);
+    const current = window.localStorage.getItem(keys.seen);
     if (current && !chetCursorAhead(cursor, current)) return current;
-    window.localStorage.setItem(CHET_SEEN_KEY, cursor);
+    window.localStorage.setItem(keys.seen, cursor);
   } catch {
     // Without storage, what was seen lasts as long as this page.
   }
@@ -41,10 +55,10 @@ export function saveChetSeen(cursor: string): string {
 }
 
 /** Forgets `cursor` if it is still the one stored; history no longer has that place. */
-export function forgetChetSeen(cursor: string): void {
+export function forgetChetSeen(cursor: string, keys = FIRST_CHET_KEYS): void {
   try {
-    if (window.localStorage.getItem(CHET_SEEN_KEY) === cursor) {
-      window.localStorage.removeItem(CHET_SEEN_KEY);
+    if (window.localStorage.getItem(keys.seen) === cursor) {
+      window.localStorage.removeItem(keys.seen);
     }
   } catch {
     // Nothing is stored.
@@ -97,33 +111,33 @@ export function parseChetPending(id: string, raw: string | null): ChetPendingReq
 }
 
 /** The stored draft, or null when this browser gives no storage access. */
-export function loadChetDraft(): string | null {
+export function loadChetDraft(keys = FIRST_CHET_KEYS): string | null {
   try {
-    return window.localStorage.getItem(CHET_DRAFT_KEY) ?? "";
+    return window.localStorage.getItem(keys.draft) ?? "";
   } catch {
     return null;
   }
 }
 
 /** Returns false when this browser keeps no storage; the draft then lives only in the page. */
-export function saveChetDraft(text: string): boolean {
+export function saveChetDraft(text: string, keys = FIRST_CHET_KEYS): boolean {
   try {
-    if (!text) window.localStorage.removeItem(CHET_DRAFT_KEY);
-    else window.localStorage.setItem(CHET_DRAFT_KEY, text);
+    if (!text) window.localStorage.removeItem(keys.draft);
+    else window.localStorage.setItem(keys.draft, text);
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadChetPending(): ChetPendingRequest[] {
+export function loadChetPending(keys = FIRST_CHET_KEYS): ChetPendingRequest[] {
   try {
     const pending: ChetPendingRequest[] = [];
     for (let index = 0; index < window.localStorage.length; index += 1) {
       const key = window.localStorage.key(index);
-      if (!key?.startsWith(CHET_PENDING_PREFIX)) continue;
+      if (!key?.startsWith(keys.pending)) continue;
       const entry = parseChetPending(
-        key.slice(CHET_PENDING_PREFIX.length),
+        key.slice(keys.pending.length),
         window.localStorage.getItem(key),
       );
       if (entry) pending.push(entry);
@@ -135,11 +149,11 @@ export function loadChetPending(): ChetPendingRequest[] {
 }
 
 /** Returns false when the ID cannot outlive this page. */
-export function saveChetPending(entry: ChetPendingRequest): boolean {
+export function saveChetPending(entry: ChetPendingRequest, keys = FIRST_CHET_KEYS): boolean {
   try {
     const { request, state, createdAt } = entry;
     window.localStorage.setItem(
-      CHET_PENDING_PREFIX + entry.id,
+      keys.pending + entry.id,
       JSON.stringify({ request, state, createdAt }),
     );
     return true;
@@ -148,9 +162,9 @@ export function saveChetPending(entry: ChetPendingRequest): boolean {
   }
 }
 
-export function removeChetPending(id: string): void {
+export function removeChetPending(id: string, keys = FIRST_CHET_KEYS): void {
   try {
-    window.localStorage.removeItem(CHET_PENDING_PREFIX + id);
+    window.localStorage.removeItem(keys.pending + id);
   } catch {
     // Nothing was stored.
   }

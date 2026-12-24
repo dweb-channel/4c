@@ -31,6 +31,10 @@ impl LocalAnalyst {
     }
 
     pub(super) async fn renew_lease(&self, home: &HomeLayout) {
+        // A Group's terminal can only be shared with the first Chet.
+        if home.chet().is_some() {
+            return;
+        }
         let instance = &self.instance;
         let request = DaemonRequest {
             v: 1,

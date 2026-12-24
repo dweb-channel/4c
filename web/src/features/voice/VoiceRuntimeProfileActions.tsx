@@ -19,7 +19,8 @@ export function VoiceRuntimeProfileActions({
     acceptProfile: (profile: ActorProfile) => void;
     saveAsProfile: () => Promise<void>;
   };
-  name: "Voice Secretary" | "Chet";
+  /** The new Profile's suggested name. */
+  name: string;
   onEditingChange?: (editing: boolean) => void;
 }) {
   const { t } = useTranslation("settings");

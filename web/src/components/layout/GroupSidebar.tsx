@@ -38,6 +38,8 @@ import {
 import { CodexVoiceCallSurface } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import { voiceCallState } from "../../features/codexVoice/voiceCallView";
 import { ChetDockEntry } from "./ChetDockEntry";
+import { ChetDockList } from "../../features/chet/ChetDockList";
+import { useChetsStore } from "../../stores/useChetsStore";
 import { chetDim } from "../../features/chet/chetLifecycle";
 import { VoiceDockZone } from "./VoiceDockZone";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
@@ -700,19 +702,34 @@ function SidebarToolRow({
   const controller = voice.controller;
   const callShown = controller.isEngaged || voiceCallState(controller) === "failed";
   const togglePanel = () => (voice.callPanelOpen ? voice.closeCallPanel() : voice.openCallPanel());
+  const summaries = useChetsStore((state) => state.summaries);
+  const others = voice.furtherChets.flatMap((chet) => summaries[chet.id] ?? []);
+  const several = voice.furtherChets.length > 0;
+  const firstDim = chetDim(voice.chet.lifecycle);
   // Chet's entry stays live beside its open panel, so like the voice entry it closes it again.
-  const toggleChet = () => (voice.detailsOpen ? voice.closeDetails() : voice.openDetails());
+  // One Chet opens at once; several open their list first.
   const chet = (compact: boolean, half = false) => (
-    <ChetDockEntry
-      controller={controller}
-      chetWorking={voice.chet.working}
-      chetAttention={Boolean(voice.chet.status?.start_problem)}
-      chetUnread={voice.chet.unread}
-      chetDim={chetDim(voice.chet.lifecycle)}
-      compact={compact}
-      half={half}
-      onOpen={toggleChet}
-    />
+    <ChetDockList voice={voice} isDark={isDark}>
+      {(toggleList, listOpen) => (
+        <ChetDockEntry
+          controller={controller}
+          chetWorking={voice.chet.working || others.some((other) => other.working)}
+          chetAttention={
+            Boolean(voice.chet.status?.start_problem) || others.some((other) => other.attention)
+          }
+          chetUnread={voice.chet.unread || others.some((other) => other.unread)}
+          chetDim={others.every((other) => other.dim) ? firstDim : null}
+          compact={compact}
+          half={half}
+          listOpen={several ? listOpen : undefined}
+          onOpen={() => {
+            if (voice.chetPanelOpen) voice.closeDetails();
+            else if (several) toggleList();
+            else voice.openDetails();
+          }}
+        />
+      )}
+    </ChetDockList>
   );
   if (isSmallScreen) {
     return (

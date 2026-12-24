@@ -104,8 +104,8 @@ pub(super) async fn launch_analyst(home: &HomeLayout) -> Result<AnalystRuntime> 
 }
 
 pub(super) async fn launch_for(home: &HomeLayout, managed: bool) -> Result<AnalystRuntime> {
-    let workdir = cccc_core::codex_voice_settings::workdir(home)
-        .context("prepare neutral Voice Analyst working directory")?;
+    let workdir =
+        cccc_core::codex_voice_settings::workdir(home).context("prepare Chet's home directory")?;
     let runtime = analyst_runtime(home)?;
     let identity_fingerprint = if managed {
         CodexVoiceAnalyst::launch_identity(home, runtime.fingerprint())
@@ -312,7 +312,7 @@ fn read_present_path<'de, D: serde::Deserializer<'de>>(
 }
 
 fn analyst_state_path(home: &HomeLayout) -> PathBuf {
-    home.daemon_dir().join(ANALYST_STATE_FILE)
+    cccc_core::chets::thread_receipt_path(home)
 }
 
 fn load_persisted_analyst(home: &HomeLayout) -> Result<Option<PersistedAnalyst>> {
@@ -320,7 +320,11 @@ fn load_persisted_analyst(home: &HomeLayout) -> Result<Option<PersistedAnalyst>>
     match cccc_core::fs::read_json::<PersistedAnalyst>(&path) {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(latest_legacy_persisted_analyst(home))
+            // Receipts kept by a Group are older than any further Chet.
+            Ok(match home.chet() {
+                Some(_) => None,
+                None => latest_legacy_persisted_analyst(home),
+            })
         }
         Err(error) => Err(error)
             .with_context(|| format!("read Voice Analyst resume state at {}", path.display())),

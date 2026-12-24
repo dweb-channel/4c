@@ -74,6 +74,18 @@ export function chetLifecycleHeld(lifecycle: ChetLifecycle): boolean {
   return lifecycle === "busy" || lifecycle === "paused_busy" || lifecycle === "unknown";
 }
 
+/**
+ * The conversation is covered while Chet is stopped, through its start and any busy read, until
+ * Chet runs. Activity instead holds the key while a Runtime waits there for a confirmation.
+ */
+export function chetMasked(
+  chet: Pick<ChetConversation, "lifecycle" | "settledLifecycle" | "status">,
+): boolean {
+  if (chetConfirmationGeneration(chet.status)) return false;
+  const { lifecycle } = chet;
+  return (chetLifecycleHeld(lifecycle) ? chet.settledLifecycle : lifecycle) === "stopped";
+}
+
 /** Keep the title bar and bottom bar in sync while Chet starts. */
 export function chetLaunchShown(
   chet: Pick<ChetConversation, "lifecycle" | "settledLifecycle" | "lifecycleAction">,

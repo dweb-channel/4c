@@ -117,6 +117,7 @@ fn is_mutating_get(path: &str) -> bool {
 fn is_user_obligation_get(path: &str) -> bool {
     path.starts_with("/api/v1/process-recovery/")
         || path.starts_with("/api/v1/chet/")
+        || crate::auth::is_chets_path(path)
         || path == "/api/v1/reply-requests/summary"
         || path == "/api/v1/push/config"
         || path == "/api/v1/quick-reply-templates"

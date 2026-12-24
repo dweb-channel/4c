@@ -45,9 +45,7 @@ impl std::fmt::Display for ChetAdmissionGate {
 impl std::error::Error for ChetAdmissionGate {}
 
 pub(crate) fn manually_stopped(home: &HomeLayout) -> Result<bool, ChetAdmissionGate> {
-    cccc_core::settings::load(home)
-        .map(|settings| settings.codex_voice.chet_manually_stopped)
-        .map_err(|_| ChetAdmissionGate::SettingsUnavailable)
+    cccc_core::chets::manually_stopped(home).map_err(|_| ChetAdmissionGate::SettingsUnavailable)
 }
 
 pub(crate) fn require_chet_enabled(home: &HomeLayout) -> Result<(), ChetAdmissionGate> {
@@ -64,10 +62,7 @@ pub(crate) fn api_error(error: &anyhow::Error) -> Option<ApiError> {
 }
 
 fn save_pause(home: &HomeLayout, stopped: bool) -> Result<(), ChetAdmissionGate> {
-    let saved = cccc_core::settings::update(home, |settings| {
-        settings.codex_voice.chet_manually_stopped = stopped;
-        Ok(())
-    });
+    let saved = cccc_core::chets::set_manually_stopped(home, stopped);
     // The rename can have happened even when the directory sync fails.
     if saved.is_err() && !manually_stopped(home).is_ok_and(|value| value == stopped) {
         return Err(ChetAdmissionGate::SettingsUnavailable);
@@ -297,6 +292,15 @@ impl CodexVoiceSessions {
     }
 
     pub(crate) async fn stop_chet(&self, home: &HomeLayout) -> Result<Value, ApiError> {
+        self.stop_chet_then(home, |_| Ok(())).await
+    }
+
+    /// Stop Chet and run `then` before anything can start it again.
+    pub(super) async fn stop_chet_then(
+        &self,
+        home: &HomeLayout,
+        then: impl FnOnce(&HomeLayout) -> Result<(), ApiError> + Send + 'static,
+    ) -> Result<Value, ApiError> {
         let sessions = self.clone();
         let home = home.clone();
         tokio::spawn(async move {
@@ -326,6 +330,7 @@ impl CodexVoiceSessions {
                 .retire_chet_owner(&home, &mut state, true)
                 .await
                 .map_err(|_| stop_failed())?;
+            then(&home)?;
             Ok(sessions.chet_lifecycle_status(Some(&state), true))
         })
         .await

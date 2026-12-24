@@ -236,8 +236,9 @@ impl CodexVoiceSessions {
     pub(crate) async fn shutdown(&self) -> Result<()> {
         self.begin_shutdown();
         self.chet_confirmation.close();
+        let further = self.shutdown_further().await;
         let _cleanup = self.cleanup_gate.lock().await;
-        self.cleanup_owned(false).await
+        self.cleanup_owned(false).await.and(further)
     }
 
     pub(super) async fn cleanup_owned(&self, interrupt_terminal: bool) -> Result<()> {
@@ -336,6 +337,7 @@ impl Default for CodexVoiceSessions {
             chet_im_stops: Arc::default(),
             chet_confirmation: Arc::default(),
             process_recovery: None,
+            further: Default::default(),
         }
     }
 }

@@ -12,6 +12,7 @@ import {
   chetPause,
   type ChetLifecycle,
 } from "../chet/chetLifecycle";
+import { useChetDomId, useChetName } from "../chet/chetScope";
 import { chetWarningNeedsUser } from "../chet/chetWarnings";
 import { isAutoRecoveringAnalystDisconnect } from "./codexVoiceAttention";
 import type { ChetConversation } from "../chet/useChetConversation";
@@ -87,6 +88,7 @@ export function ChetActivityToggle({
   ...metaProps
 }: ChetActivityMetaProps & { onToggle(): void }) {
   const { expanded } = metaProps;
+  const domId = useChetDomId();
   const { showSummary, summary, label, attention } = useChetActivityMeta(metaProps);
   return (
     <Button
@@ -102,7 +104,7 @@ export function ChetActivityToggle({
       title={showSummary ? [label, attention, summary].filter(Boolean).join(" · ") : label}
       aria-label={label}
       aria-expanded={expanded}
-      aria-controls="codex-voice-analyst-pane"
+      aria-controls={domId("codex-voice-analyst-pane")}
       onClick={onToggle}
     >
       <TerminalIcon size={17} strokeWidth={1.6} aria-hidden="true" />
@@ -144,6 +146,8 @@ export function CodexVoiceAnalystPane({
   onEdit?: () => void;
 }) {
   const { t } = useTranslation(["modals", "common"]);
+  const domId = useChetDomId();
+  const name = useChetName();
   const analyst = controller.analyst;
   const lifecycle = chet?.lifecycle ?? "running";
   const confirmation = chetConfirmationGeneration(chet?.status);
@@ -164,8 +168,8 @@ export function CodexVoiceAnalystPane({
   return (
     <section
       className={`${visible ? "flex" : "hidden"} min-h-0 min-w-0 flex-col`}
-      id="codex-voice-analyst-pane"
-      aria-labelledby="codex-voice-analyst-heading"
+      id={domId("codex-voice-analyst-pane")}
+      aria-labelledby={domId("codex-voice-analyst-heading")}
     >
       <PaneHeader>
         {/* The key moves below the title only when the title itself could not sit beside it. */}
@@ -173,7 +177,7 @@ export function CodexVoiceAnalystPane({
           <div className="flex min-w-0 items-center gap-2">
             <TerminalIcon size={16} className="flex-none text-[var(--color-accent-primary)]" />
             <h3
-              id="codex-voice-analyst-heading"
+              id={domId("codex-voice-analyst-heading")}
               className="flex-none whitespace-nowrap text-sm font-semibold text-[var(--color-text-primary)]"
             >
               {t("chet.activity")}
@@ -241,6 +245,7 @@ export function CodexVoiceAnalystPane({
               lifecycle === "stopped"
                 ? "chet.lifecycle.stoppedTitle"
                 : "chet.lifecycle.notStartedTitle",
+              { name },
             )}
             hint={t(
               lifecycle === "stopped"

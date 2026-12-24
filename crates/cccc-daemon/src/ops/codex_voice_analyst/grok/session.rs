@@ -1,6 +1,7 @@
-use super::super::launch::ANALYST_INSTRUCTIONS;
+use super::super::launch::analyst_instructions;
 use super::{AcpClient, SessionPurpose};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -39,14 +40,18 @@ pub(super) async fn initialize(
     cwd: &Path,
     purpose: SessionPurpose,
     configured_rules: &str,
+    environment: &BTreeMap<String, String>,
     resume_session_id: Option<&str>,
 ) -> io::Result<(String, bool)> {
     let rules = match purpose {
         SessionPurpose::VoiceAnalyst if configured_rules.trim().is_empty() => {
-            ANALYST_INSTRUCTIONS.to_owned()
+            analyst_instructions(environment).into_owned()
         }
         SessionPurpose::VoiceAnalyst => {
-            format!("{ANALYST_INSTRUCTIONS}\n\n{configured_rules}")
+            format!(
+                "{}\n\n{configured_rules}",
+                analyst_instructions(environment)
+            )
         }
         SessionPurpose::Actor => configured_rules.to_owned(),
         SessionPurpose::VoiceSecretary => super::super::launch_secretary::INSTRUCTIONS.to_owned(),

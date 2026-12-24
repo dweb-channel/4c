@@ -214,8 +214,8 @@ impl AnalystSession {
             )?;
             command.extend(["-e".into(), extension.to_string_lossy().into_owned()]);
             let instructions = match purpose {
-                SessionPurpose::VoiceSecretary => Some(launch_secretary::INSTRUCTIONS),
-                SessionPurpose::VoiceAnalyst => Some(launch::ANALYST_INSTRUCTIONS),
+                SessionPurpose::VoiceSecretary => Some(launch_secretary::INSTRUCTIONS.into()),
+                SessionPurpose::VoiceAnalyst => Some(launch::analyst_instructions(&environment)),
                 SessionPurpose::Actor => None,
             };
             if let Some(instructions) = instructions {

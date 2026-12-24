@@ -1907,6 +1907,10 @@ export function AppModals({
         onCreateDirectory={directoryBrowser.createDirectory}
         onCreateGroup={handleCreateGroup}
         onSelectGroup={onSelectGroup ?? setSelectedGroupId}
+        onChetCreated={codexVoice.canManageChets ? codexVoice.openChet : undefined}
+        defaultChetRuntime={
+          codexVoice.canManageChets ? codexVoice.controller.readiness?.analyst_runtime : undefined
+        }
         onClose={() => closeModal("createGroup")}
         onCancelAndReset={() => {
           closeModal("createGroup");

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
+import { useChetName } from "./chetScope";
 import type { ChetConversation } from "./useChetConversation";
 
 /**
@@ -11,8 +12,9 @@ export function useChetRestart(
   chet: Pick<ChetConversation, "restartChet">,
 ) {
   const { t } = useTranslation("modals");
+  const name = useChetName();
   return () => {
-    if (!window.confirm(t("chet.restartConfirm"))) return;
+    if (!window.confirm(t("chet.restartConfirm", { name }))) return;
     const discardConfirmation = t("codexVoiceAnalystSettingsDiscardConfirm");
     const busy = controller.analyst?.phase === "working";
     if (busy && !window.confirm(discardConfirmation)) return;

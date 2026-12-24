@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useChetDomId } from "../chet/chetScope";
 import {
   DEFAULT_SPLIT_RATIO,
   SPLIT_HANDLE_WIDTH,
@@ -20,6 +21,7 @@ export function CodexVoiceSplitLayout({
   analyst: ReactNode;
 }) {
   const { t } = useTranslation("modals");
+  const domId = useChetDomId();
   const container = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; original: number } | null>(null);
@@ -87,7 +89,7 @@ export function CodexVoiceSplitLayout({
         role="separator"
         tabIndex={enabled && active ? 0 : -1}
         aria-label={t("codexVoiceResizePanes")}
-        aria-controls="codex-voice-conversation-pane codex-voice-analyst-pane"
+        aria-controls={`${domId("codex-voice-conversation-pane")} ${domId("codex-voice-analyst-pane")}`}
         aria-orientation="vertical"
         aria-valuemin={Math.round(minimum)}
         aria-valuemax={Math.round(maximum)}

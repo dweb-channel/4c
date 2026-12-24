@@ -24,7 +24,6 @@ mod hermes_gateway;
 pub(crate) use grok_voice_auth::{grok_voice_bearer, grok_voice_credentials_available};
 mod kilo_input;
 mod launch;
-pub(crate) use launch::ANALYST_INSTRUCTIONS;
 pub(crate) use launch_secretary::{
     INSTRUCTIONS as SECRETARY_INSTRUCTIONS, cleanup_secretary_runtime, secretary_cleanup_pending,
 };
@@ -257,6 +256,12 @@ pub(crate) fn remove_claude_actor_settings(
     actor_id: &str,
 ) -> io::Result<()> {
     claude::remove_actor_settings(home, group_id, actor_id)
+}
+
+/// The launch settings of the Chet that `home` is scoped to, which hold a copy of its
+/// private environment. It must have stopped.
+pub fn remove_claude_chet_settings(home: &HomeLayout) -> io::Result<()> {
+    claude::remove_chet_settings(home)
 }
 
 use acp::AcpClient;

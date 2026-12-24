@@ -54,7 +54,7 @@ pub(super) async fn fake_app_server() -> (
                         assert_eq!(request["params"]["historyMode"], "legacy");
                         assert_eq!(
                             request["params"]["developerInstructions"],
-                            json!(launch::ANALYST_INSTRUCTIONS)
+                            json!(launch::analyst_instructions(&Default::default()))
                         );
                         assert!(
                             request["params"]["developerInstructions"]
@@ -98,7 +98,7 @@ pub(super) async fn fake_app_server() -> (
                         assert_eq!(request["params"]["excludeTurns"], true);
                         assert_eq!(
                             request["params"]["developerInstructions"],
-                            json!(launch::ANALYST_INSTRUCTIONS)
+                            json!(launch::analyst_instructions(&Default::default()))
                         );
                         send_result(&mut socket, id, json!({"thread":{"id":"thread-1"}})).await;
                     }

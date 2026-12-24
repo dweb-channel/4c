@@ -1,4 +1,5 @@
 import { apiJson, withAuthToken } from "./base";
+import { chetRoute } from "./chets";
 
 export type VoiceNotificationScope = "off" | "to_user" | "all_chat";
 export type VoicePreferences = {
@@ -186,8 +187,8 @@ export async function fetchVoiceTargets() {
   return apiJson<VoiceTargetRoster>("/api/v1/codex_voice/targets");
 }
 
-export async function fetchActiveCodexVoiceCall() {
-  return apiJson<CodexVoiceActiveResult>("/api/v1/codex_voice/calls/active");
+export async function fetchActiveCodexVoiceCall(chet?: string) {
+  return apiJson<CodexVoiceActiveResult>(chetRoute("/codex_voice/calls/active", chet));
 }
 
 export async function startCodexVoiceCall(args: {
@@ -234,16 +235,16 @@ export async function prepareCodexVoiceNotificationOutput(
   );
 }
 
-export async function resetCodexVoiceAnalyst(generation: string) {
+export async function resetCodexVoiceAnalyst(generation: string, chet?: string) {
   return apiJson<{ analyst: CodexVoiceAnalystInfo }>(
-    `/api/v1/codex_voice/analysts/${encodeURIComponent(generation)}/reset`,
+    chetRoute(`/codex_voice/analysts/${encodeURIComponent(generation)}/reset`, chet),
     { method: "POST" },
   );
 }
 
-export async function cancelCodexVoiceAnalyst(generation: string) {
+export async function cancelCodexVoiceAnalyst(generation: string, chet?: string) {
   return apiJson<{ cancelled: boolean }>(
-    `/api/v1/codex_voice/analysts/${encodeURIComponent(generation)}/cancel`,
+    chetRoute(`/codex_voice/analysts/${encodeURIComponent(generation)}/cancel`, chet),
     { method: "POST" },
   );
 }
@@ -262,36 +263,43 @@ export function getCodexVoiceMediaWebSocketUrl(generation: string): string {
   );
 }
 
-export function getCodexVoiceTerminalWebSocketUrl(generation: string, query: string): string {
+export function getCodexVoiceTerminalWebSocketUrl(
+  generation: string,
+  query: string,
+  chet?: string,
+): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const base = `${protocol}//${window.location.host}/api/v1/codex_voice/analysts/${encodeURIComponent(generation)}/terminal`;
+  const base = `${protocol}//${window.location.host}${chetRoute(`/codex_voice/analysts/${encodeURIComponent(generation)}/terminal`, chet)}`;
   return `${base}${query ? `?${query}` : ""}`;
 }
 
-export async function fetchCodexVoiceAnalystSettings() {
-  return apiJson<CodexVoiceAnalystSettingsResult>("/api/v1/codex_voice/analyst-settings");
+export async function fetchCodexVoiceAnalystSettings(chet?: string) {
+  return apiJson<CodexVoiceAnalystSettingsResult>(chetRoute("/codex_voice/analyst-settings", chet));
 }
 
+export type VoiceAnalystSettingsBody = {
+  runtime: string;
+  runtime_mode?: "default" | "acp";
+  command: string;
+  profile_id: string;
+  profile_scope: "global" | "user";
+  profile_owner: string;
+};
+
 export async function updateCodexVoiceAnalystSettings(args: {
-  settings: {
-    runtime: string;
-    runtime_mode?: "default" | "acp";
-    command: string;
-    profile_id: string;
-    profile_scope: "global" | "user";
-    profile_owner: string;
-  };
+  settings: VoiceAnalystSettingsBody;
   environmentSet: Record<string, string>;
   environmentUnset: string[];
   environmentClear: boolean;
   discardCurrentWork: boolean;
+  chet?: string;
 }) {
   return apiJson<{
     analyst: CodexVoiceAnalystInfo | null;
     restarted: boolean;
     started_new_session: boolean;
     discarded_work: boolean;
-  }>("/api/v1/codex_voice/analyst-settings", {
+  }>(chetRoute("/codex_voice/analyst-settings", args.chet), {
     method: "PUT",
     body: JSON.stringify({
       settings: args.settings,
@@ -340,9 +348,10 @@ export function controlCodexVoiceAnalyst(
     | { action: "input"; input_id: string; text: string; call_generation?: string | null }
     | { action: "permission"; request_id: string; allow: boolean }
     | { action: "interaction"; request_id: string; response: AcpInteractionResponse },
+  chet?: string,
 ) {
   return apiJson<{ accepted?: boolean; analyst?: CodexVoiceAnalystInfo | null }>(
-    `/api/v1/codex_voice/analysts/${encodeURIComponent(generation)}/control`,
+    chetRoute(`/codex_voice/analysts/${encodeURIComponent(generation)}/control`, chet),
     { method: "POST", body: JSON.stringify(command) },
   );
 }

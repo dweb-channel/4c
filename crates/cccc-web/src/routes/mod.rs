@@ -9,6 +9,7 @@ mod blob_download;
 mod browser_delivery_view;
 mod capabilities;
 mod chet;
+mod chets;
 mod codex_voice;
 mod connect;
 mod context;
@@ -144,6 +145,7 @@ pub fn router() -> Router<AppState> {
         .merge(settings::routes())
         .merge(capabilities::routes())
         .merge(chet::routes())
+        .merge(chets::routes())
         .merge(streams::routes())
         .merge(realtime::routes())
         .merge(terminal::routes())

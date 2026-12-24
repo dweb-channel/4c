@@ -24,6 +24,8 @@ pub(crate) enum VoiceGateError {
     ProcessRecoveryPending,
     ResetRecoveryPending,
     ReplacementRecoveryPending,
+    /// The user's further Chet was deleted, or the list of them cannot be read.
+    ChetGone,
 }
 
 impl fmt::Display for VoiceGateError {
@@ -38,6 +40,7 @@ impl fmt::Display for VoiceGateError {
             Self::ReplacementRecoveryPending => {
                 f.write_str("Voice replacement cleanup is not yet confirmed")
             }
+            Self::ChetGone => f.write_str("This Chet does not exist"),
         }
     }
 }
@@ -73,6 +76,9 @@ impl VoiceGateError {
                 "Voice replacement cleanup is not yet confirmed. Check Voice status before trying again.",
             )
             .with_details(json!({"retryable":false})),
+            Self::ChetGone => {
+                ApiError::not_found_code("chet_not_found", "This Chet does not exist")
+            }
         }
     }
 }
@@ -100,7 +106,12 @@ impl CodexVoiceSessions {
     /// Stop the current owner before requesting a Web rebind. Once prepared,
     /// no new Voice work can start on the old manager.
     pub(crate) async fn prepare_web_restart(self: &Arc<Self>) -> Result<(), VoiceGateError> {
-        self.cleanup_transition(PREPARED).await
+        self.prepare_further_restart().await?;
+        let prepared = self.cleanup_transition(PREPARED).await;
+        if prepared.is_err() {
+            self.cancel_further_restart();
+        }
+        prepared
     }
 
     /// A user-initiated Voice start may retry an earlier incomplete cleanup.
@@ -131,6 +142,7 @@ impl CodexVoiceSessions {
     /// If the restart signal itself fails, the already-clean manager may be
     /// used again. No work is automatically replayed.
     pub(crate) fn cancel_prepared_restart(&self) {
+        self.cancel_further_restart();
         let _ = self.restart_phase.compare_exchange(
             PREPARED,
             OPEN,

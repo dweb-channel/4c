@@ -85,6 +85,10 @@ pub(super) fn remove_actor_settings(
     command::remove_settings_owner(home, &format!("actor:{group_id}:{actor_id}"))
 }
 
+pub(super) fn remove_chet_settings(home: &cccc_core::HomeLayout) -> io::Result<()> {
+    command::remove_settings_owner(home, &command::analyst_settings_owner(home))
+}
+
 const EVENT_CAPACITY: usize = 2048;
 const COMMAND_CAPACITY: usize = 16;
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -148,6 +152,10 @@ pub(super) fn remove_secretary_settings(
     owner: &str,
 ) -> io::Result<()> {
     command::remove_settings_owner(home, owner)
+}
+
+pub(super) fn analyst_settings_owner(home: &cccc_core::HomeLayout) -> String {
+    command::analyst_settings_owner(home)
 }
 
 pub(super) fn settings_path(home: &cccc_core::HomeLayout, owner: &str) -> PathBuf {

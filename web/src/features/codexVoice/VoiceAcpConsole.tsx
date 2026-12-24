@@ -11,6 +11,7 @@ import { Textarea } from "../../components/ui/textarea";
 import { ChevronDownIcon, SendIcon } from "../../components/Icons";
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { newClientId } from "../../utils/clientId";
+import { useChetScope } from "../chet/chetScope";
 import { useAnalystSnapshotPolling } from "./useAnalystSnapshotPolling";
 
 const RESULT_TEXT_CLASS = "whitespace-pre-wrap break-words font-sans text-sm leading-6";
@@ -45,6 +46,7 @@ export function VoiceAcpConsole({
   inputBlocked?: string;
 }) {
   const { t } = useTranslation("actors");
+  const chet = useChetScope()?.id;
   const [current, setCurrent] = useState(analyst);
   const [text, setText] = useState("");
   const [inputId, setInputId] = useState(() => newClientId());
@@ -100,7 +102,7 @@ export function VoiceAcpConsole({
     setBusy(true);
     setError("");
     try {
-      const response = await controlCodexVoiceAnalyst(analyst.generation, command);
+      const response = await controlCodexVoiceAnalyst(analyst.generation, command, chet);
       if (!response.ok) {
         setError(response.error.message);
         return;

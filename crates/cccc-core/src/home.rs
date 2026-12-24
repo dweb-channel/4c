@@ -22,6 +22,7 @@ pub enum HomeError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeLayout {
     root: PathBuf,
+    chet: Option<String>,
 }
 
 /// A CCCC context variable (CCCC_HOME, CCCC_GROUP_ID or CCCC_ACTOR_ID) as this
@@ -67,7 +68,7 @@ impl HomeLayout {
 
     fn from_path_with_user_home(path: PathBuf, user_home: &Path) -> Result<Self, HomeError> {
         let root = absolute(expand_tilde(path, user_home))?;
-        Ok(Self { root })
+        Ok(Self { root, chet: None })
     }
 
     pub fn initialize(&self) -> Result<(), HomeError> {
@@ -95,6 +96,21 @@ impl HomeLayout {
     /// empty root or a recognized one.
     fn layout_dirs(&self) -> [PathBuf; 3] {
         [self.root.clone(), self.groups_dir(), self.daemon_dir()]
+    }
+
+    /// The same home, as one of the user's further Chets sees it. See `chets`.
+    #[must_use]
+    pub fn for_chet(&self, id: &str) -> Self {
+        Self {
+            root: self.root.clone(),
+            chet: Some(id.to_owned()),
+        }
+    }
+
+    /// Which further Chet this home is scoped to; None is the first Chet.
+    #[must_use]
+    pub fn chet(&self) -> Option<&str> {
+        self.chet.as_deref()
     }
 
     #[must_use]

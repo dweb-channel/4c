@@ -216,13 +216,14 @@ pub(crate) fn handle(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         || request
             .args
             .keys()
-            .any(|k| !matches!(k.as_str(), "by" | "command"))
+            .any(|k| !matches!(k.as_str(), "by" | "chet" | "command"))
     {
         return Err(OpError::new(
             "permission_denied",
             "Chet requires an unbound local user",
         ));
     }
+    let home = &crate::ops::chet_history::scope(home, request)?;
     let req = request
         .args
         .get("command")

@@ -106,7 +106,7 @@ pub(super) async fn launch(
     if purpose == SessionPurpose::VoiceAnalyst {
         command::write_voice_agent(
             cwd,
-            super::launch::ANALYST_INSTRUCTIONS,
+            &super::launch::analyst_instructions(&base_environment),
             prepared.runtime,
             command::VOICE_ANALYST_AGENT,
         )?;

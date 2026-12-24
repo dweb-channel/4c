@@ -306,10 +306,7 @@ impl AnalystLifecycle {
             && self.session.runtime() != cccc_contracts::ActorRuntime::Grok
             && !state.host_context_sent
         {
-            format!(
-                "{}\n\n{text}",
-                super::super::codex_voice_analyst::ANALYST_INSTRUCTIONS
-            )
+            format!("{}\n\n{text}", self.session.analyst_instructions())
         } else {
             text.to_owned()
         };

@@ -337,3 +337,19 @@ it("keeps an unfinished join key and name when switching tabs and returning", as
     )?.value,
   ).toBe("Alice");
 });
+
+it("offers a Chet beside the ways to make a Group, without a project directory", async () => {
+  useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+  await mount({ onSelectGroup: vi.fn() });
+  const tabs = () => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+  expect(tabs()).not.toContain("Chet");
+  await mount({ onSelectGroup: vi.fn(), onChetCreated: vi.fn() });
+  const heading = () => document.getElementById("create-group-title")?.textContent;
+  expect(heading()).toContain(enModals.createGroup.titleWithChet);
+  await act(async () => button("Chet").click());
+  expect(heading()).toBe(enModals.createGroup.titleWithChet);
+  const panel = document.querySelector('[role="tabpanel"][id$="-panel-chet"]')!;
+  expect(panel.hasAttribute("hidden")).toBe(false);
+  expect(panel.textContent).toContain(enModals.chet.create.hint);
+  expect(panel.textContent).not.toContain(enModals.createGroup.projectDirectory);
+});

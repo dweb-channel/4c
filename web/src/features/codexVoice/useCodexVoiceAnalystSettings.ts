@@ -36,7 +36,9 @@ import { voiceRoleAcceptsProfileMode, voiceRuntimeUsesAcp } from "../voice/voice
 export function useCodexVoiceAnalystSettings(
   active: boolean,
   controller: CodexVoiceSessionController,
+  chet?: { id: string; name: string },
 ) {
+  const chetId = chet?.id;
   const { t } = useTranslation("modals");
   const { t: tActors } = useTranslation("actors");
   const [settings, setSettings] = useState<VoiceAnalystDraftSettings>(emptyVoiceAnalystSettings);
@@ -72,7 +74,7 @@ export function useCodexVoiceAnalystSettings(
       setLoading(true);
       try {
         const [settingsResponse, profilesResponse] = await Promise.all([
-          fetchCodexVoiceAnalystSettings(),
+          fetchCodexVoiceAnalystSettings(chetId),
           listActorProfiles(),
         ]);
         if (settingsResponse.ok) {
@@ -107,7 +109,7 @@ export function useCodexVoiceAnalystSettings(
         setLoading(false);
       }
     },
-    [active, settingsError, t],
+    [active, chetId, settingsError, t],
   );
 
   useEffect(() => {
@@ -194,7 +196,7 @@ export function useCodexVoiceAnalystSettings(
 
   const refreshEnvironment = async () => {
     setEnvironmentRefreshing(true);
-    const response = await fetchCodexVoiceAnalystSettings();
+    const response = await fetchCodexVoiceAnalystSettings(chetId);
     if (response.ok) {
       if (profileSaveRef.current) profileSaveRef.current.copied = false;
       if (settingsLoadFailed) {
@@ -237,6 +239,7 @@ export function useCodexVoiceAnalystSettings(
         environmentSet: mode === "custom" ? environmentSaveChanges.setVars : {},
         environmentUnset: mode === "custom" ? environmentSaveChanges.unsetKeys : [],
         environmentClear: mode === "custom" && environmentSaveChanges.clear,
+        chet: chetId,
       },
       analystBusy,
       identityConfirmationRequired:
@@ -298,7 +301,8 @@ export function useCodexVoiceAnalystSettings(
   const saveAsProfile = async () => {
     if (mode !== "custom" || editingDisabled || settingsLoadFailed) return;
     const name =
-      profileSaveRef.current?.profile.name || window.prompt(tActors("profileNamePrompt"), "Chet");
+      profileSaveRef.current?.profile.name ||
+      window.prompt(tActors("profileNamePrompt"), chet?.name ?? "Chet");
     if (!name?.trim()) return;
     setProfileSaving(true);
     setError("");
@@ -309,7 +313,7 @@ export function useCodexVoiceAnalystSettings(
         settings,
         environmentSaveChanges,
         profileSaveRef,
-        copyVoiceAnalystPrivateEnvToProfile,
+        (profileId) => copyVoiceAnalystPrivateEnvToProfile(profileId, chetId),
       );
       setProfiles((current) => [
         ...current.filter(

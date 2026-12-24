@@ -146,8 +146,19 @@ impl DaemonClient {
         }
     }
 
+    /// A home scoped to one of the user's further Chets names it on Chet's own
+    /// operations, so a caller cannot forget and reach the first Chet instead.
+    fn apply_chet(&self, request: &mut DaemonRequest) {
+        if let Some(id) = self.home.chet()
+            && (request.op == "chet_runtime" || request.op.starts_with("chet_history_"))
+        {
+            request.args.insert("chet".into(), id.into());
+        }
+    }
+
     pub async fn call(&self, request: &DaemonRequest) -> Result<DaemonResponse, ClientError> {
         let mut request = request.clone();
+        self.apply_chet(&mut request);
         let origin = self
             .use_voice_origin
             .then(|| std::env::var(cccc_core::voice_notifications::ORIGIN_ENV).ok())

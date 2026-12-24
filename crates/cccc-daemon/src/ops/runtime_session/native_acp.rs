@@ -26,7 +26,7 @@ impl PromptReceipt {
     }
     pub(crate) fn voice(home: &HomeLayout, id: String, resumed: bool) -> Self {
         Self {
-            path: home.daemon_dir().join("codex_voice_analyst.json"),
+            path: cccc_core::chets::thread_receipt_path(home),
             id_field: "thread_id",
             attempted_field: "materialized",
             id,
@@ -279,5 +279,27 @@ mod tests {
             decision::refused(&resumes(elsewhere.path(), &new_path).expect_err("workspace")),
             Some(decision::Conflict::Workspace)
         );
+    }
+
+    #[test]
+    fn a_further_chets_first_prompt_marks_its_own_receipt() {
+        let temp = tempfile::tempdir().expect("home");
+        let first = HomeLayout::from_path(temp.path()).expect("layout");
+        let further = first.for_chet("ops");
+        let receipts =
+            [(&first, "first-thread"), (&further, "further-thread")].map(|(home, thread)| {
+                let path = cccc_core::chets::thread_receipt_path(home);
+                std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+                cccc_core::fs::write_json(&path, &json!({"thread_id":thread,"materialized":false}))
+                    .expect("receipt");
+                path
+            });
+        PromptReceipt::voice(&further, "further-thread".into(), false)
+            .mark_attempted()
+            .expect("its own receipt");
+        let materialized = receipts.map(|path| {
+            cccc_core::fs::read_json::<Value>(&path).expect("read")["materialized"].clone()
+        });
+        assert_eq!(materialized, [json!(false), json!(true)]);
     }
 }

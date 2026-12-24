@@ -166,6 +166,7 @@ it("keeps a send with a lost response and retries it with the same ID", async ()
   expect(vi.mocked(api.submitChetInput).mock.calls[1]).toEqual([
     id,
     { text: "hand this over", context: GROUP_A },
+    undefined,
   ]);
   expect(requests()[0].state).toBe("preparing");
 });
@@ -342,7 +343,7 @@ it("asks by ID about a send an earlier page stored", async () => {
   vi.mocked(api.fetchChetInput).mockResolvedValueOnce(facts([inputRecord("old", "before reload")]));
   await render();
   await flush();
-  expect(api.fetchChetInput).toHaveBeenCalledWith("old");
+  expect(api.fetchChetInput).toHaveBeenCalledWith("old", undefined);
   expect(pendingKeys()).toEqual([]);
 });
 
@@ -367,7 +368,11 @@ it("allows one successor per not-started request, including after history has re
     chet.sendAgain(original, request);
   });
   expect(vi.mocked(api.submitChetInput)).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(api.submitChetInput).mock.calls[0]).toEqual([resendId(original), request]);
+  expect(vi.mocked(api.submitChetInput).mock.calls[0]).toEqual([
+    resendId(original),
+    request,
+    undefined,
+  ]);
   await act(async () => response.resolve(ok("inserted")));
   expect(chet.resentIds.has(original)).toBe(true);
   await act(async () => root.unmount());
@@ -645,8 +650,8 @@ it("restarts the running session, asking again before it discards work", async (
   await act(async () => chet.restartChet(false, consent));
   expect(consent).toHaveBeenCalledOnce();
   expect(vi.mocked(api.restartChet).mock.calls).toEqual([
-    ["g1", false],
-    ["g1", true],
+    ["g1", false, undefined],
+    ["g1", true, undefined],
   ]);
   await flush();
   expect(chet.restartOutcome).toMatchObject({ discarded_work: true });

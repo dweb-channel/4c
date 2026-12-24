@@ -329,7 +329,7 @@ describe("CodexVoiceAnalystSettings", () => {
         },
         undefined,
       );
-      expect(api.copyVoiceSecrets).toHaveBeenCalledWith("voice-zai");
+      expect(api.copyVoiceSecrets).toHaveBeenCalledWith("voice-zai", undefined);
       expect(api.updateProfileEnv).toHaveBeenCalledWith("voice-zai", {}, [], true, {
         scope: "global",
         ownerId: "",

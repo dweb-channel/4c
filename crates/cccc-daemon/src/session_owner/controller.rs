@@ -1,9 +1,9 @@
 use super::client::{self, Client};
 use super::facade::{ExitConfirmation, OwnedProviderExit, OwnedTerminalExit};
 use super::protocol::{
-    ActorRef, ActorSnapshot, ChetState, ExecutionFact, Failure, GroupTerminalAction,
-    GroupTerminalRead, GroupTerminalRef, GroupTerminalState, Mutation, OperationId,
-    OperationSource, OperationState, OwnerSnapshot, PreparedLaunch,
+    ActorRef, ActorSnapshot, ExecutionFact, Failure, GroupTerminalAction, GroupTerminalRead,
+    GroupTerminalRef, GroupTerminalState, Mutation, OperationId, OperationSource, OperationState,
+    OwnerSnapshot, PreparedLaunch,
 };
 use super::receipt::{AgentIdentity, ShutdownMode, ShutdownReport};
 use super::transport::Paths;
@@ -22,7 +22,8 @@ struct Controller {
     home: HomeLayout,
     clients: Mutex<OwnerClients>,
     members: Mutex<BTreeMap<(String, String), Arc<MemberRegistration>>>,
-    chet: Mutex<Option<Arc<Client>>>,
+    /// The holder of each Chet; None is the first one.
+    chets: Mutex<BTreeMap<Option<String>, Arc<Client>>>,
     group_terminals: Mutex<BTreeMap<String, GroupTerminalRegistration>>,
     construction: Mutex<()>,
     revision: AtomicU64,
@@ -143,14 +144,14 @@ pub(super) fn initialize(home: &HomeLayout) -> io::Result<super::StartupRetained
     let mut retained = super::StartupRetained::default();
     let mut members: BTreeMap<_, Arc<MemberRegistration>> = BTreeMap::new();
     let mut group_terminals = BTreeMap::new();
-    let mut chet = None;
+    let mut chets = BTreeMap::new();
     for client in clients.values() {
         client.take_control()?;
         let observed = client.owner_snapshot()?;
-        if matches!(observed.chet, Some(ChetState::Starting | ChetState::Held))
-            && chet.replace(client.clone()).is_some()
-        {
-            return Err(io::Error::other("Chet is registered with multiple holders"));
+        for (chet, _) in observed.held_chets() {
+            if chets.insert(chet, client.clone()).is_some() {
+                return Err(io::Error::other("Chet is registered with multiple holders"));
+            }
         }
         for terminal in observed.group_terminals.iter().flatten() {
             let target = terminal.target.clone();
@@ -222,7 +223,7 @@ pub(super) fn initialize(home: &HomeLayout) -> io::Result<super::StartupRetained
         home: home.clone(),
         clients: Mutex::new(clients),
         members: Mutex::new(members),
-        chet: Mutex::new(chet),
+        chets: Mutex::new(chets),
         group_terminals: Mutex::new(group_terminals),
         construction: Mutex::new(()),
         revision: AtomicU64::new(0),
@@ -262,12 +263,8 @@ fn retire_unused_factory(controller: &Controller, client: &Arc<Client>) {
         if let Ok(mut members) = controller.members.lock() {
             members.retain(|_, member| !Arc::ptr_eq(&member.client, client));
         }
-        if let Ok(mut chet) = controller.chet.lock()
-            && chet
-                .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, client))
-        {
-            *chet = None;
+        if let Ok(mut chets) = controller.chets.lock() {
+            chets.retain(|_, current| !Arc::ptr_eq(current, client));
         }
         if let Ok(mut terminals) = controller.group_terminals.lock() {
             terminals.retain(|_, terminal| !Arc::ptr_eq(&terminal.client, client));
@@ -596,13 +593,21 @@ pub(super) fn route_chet(
 ) -> io::Result<serde_json::Value> {
     let controller = for_home(home)?;
     let query = super::chet::is_query(&command);
+    let chet = home.chet();
+    let key = chet.map(str::to_owned);
     let (client, pending, created) = if super::chet::is_launch(&command) {
         let _permit = super::chet_routing::launch_permit(home)?;
         let _construction = controller.construction.lock().map_err(poisoned)?;
-        let previous = controller.chet.lock().map_err(poisoned)?.clone();
+        let previous = controller
+            .chets
+            .lock()
+            .map_err(poisoned)?
+            .get(&key)
+            .cloned();
         if let Some(previous) = previous {
             previous.take_control()?;
-            if previous.owner_snapshot()?.chet != Some(ChetState::Empty) {
+            let held = previous.owner_snapshot()?.held_chets();
+            if held.iter().any(|(held, _)| *held == key) {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "Chet already has a holder",
@@ -610,11 +615,20 @@ pub(super) fn route_chet(
             }
         }
         let (client, created) = current_factory(&controller)?;
-        *controller.chet.lock().map_err(poisoned)? = Some(client.clone());
-        let pending = client.submit_chet(command)?;
+        controller
+            .chets
+            .lock()
+            .map_err(poisoned)?
+            .insert(key, client.clone());
+        let pending = client.submit_chet(chet, command)?;
         (client, pending, created)
     } else {
-        let client = controller.chet.lock().map_err(poisoned)?.clone();
+        let client = controller
+            .chets
+            .lock()
+            .map_err(poisoned)?
+            .get(&key)
+            .cloned();
         let Some(client) = client else {
             return if super::chet::is_discover(&command) {
                 Ok(serde_json::Value::Null)
@@ -625,7 +639,7 @@ pub(super) fn route_chet(
                 ))
             };
         };
-        let pending = client.submit_chet(command)?;
+        let pending = client.submit_chet(chet, command)?;
         (client, pending, false)
     };
     // The provider may still be starting or waiting for its receipt. This
@@ -643,17 +657,31 @@ pub(super) fn drain_chet(home: &HomeLayout) -> io::Result<()> {
     // The daemon has closed the same start gate held through launch
     // admission. No later launch can create or replace this holder.
     let controller = for_home(home)?;
-    let Some(client) = controller.chet.lock().map_err(poisoned)?.clone() else {
-        return Ok(());
-    };
-    let pending = client.submit_chet(serde_json::json!({
-        "op": super::chet_routing::STOP_ALL_CHET
-    }))?;
-    let (_, occupied) = client.receive_chet(pending)?;
-    if occupied {
-        return Err(io::Error::other("Chet shutdown is unconfirmed"));
+    let mut holders = Vec::<Arc<Client>>::new();
+    for client in controller.chets.lock().map_err(poisoned)?.values() {
+        if !holders.iter().any(|known| Arc::ptr_eq(known, client)) {
+            holders.push(client.clone());
+        }
     }
-    Ok(())
+    // Ask every holder first, so one that fails does not leave the others running.
+    let pending: Vec<_> = holders
+        .iter()
+        .map(|client| {
+            client.submit_chet(
+                None,
+                serde_json::json!({"op": super::chet_routing::STOP_ALL_CHET}),
+            )
+        })
+        .collect();
+    let mut result = Ok(());
+    for (client, pending) in holders.iter().zip(pending) {
+        match pending.and_then(|pending| client.receive_chet(pending)) {
+            Ok((_, false)) => {}
+            Ok((_, true)) => result = Err(io::Error::other("Chet shutdown is unconfirmed")),
+            Err(error) => result = Err(error),
+        }
+    }
+    result
 }
 
 pub(super) fn browser_resources(
@@ -2232,7 +2260,7 @@ fn record_unconfirmed_stop(
         return Err(error);
     };
     // An empty result cannot describe a failed stop of a login-only browser.
-    if matches!(before.chet, Some(ChetState::Starting | ChetState::Held))
+    if !before.held_chets().is_empty()
         || (before.actors.is_empty()
             && before.browsers.is_empty()
             && before.group_terminals.as_ref().is_none_or(Vec::is_empty))
@@ -3372,6 +3400,7 @@ mod tests {
             }],
             group_terminals: None,
             chet: None,
+            chets: Default::default(),
         };
         let mut report =
             ShutdownReport::new(std::process::id(), "request".into(), ShutdownMode::Stop);

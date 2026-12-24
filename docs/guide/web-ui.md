@@ -868,6 +868,29 @@ spoken, one spoken with a member, or one whose saving is unconfirmed stays in th
 transcript in the call panel. Voice transcripts and written results
 arrive independently, so their display order does not establish a one-to-one relationship.
 
+#### Chet's personality and memory
+
+Chet has a folder of its own, `~/.cccc/state/codex_voice/analyst-workdir`:
+
+- `SOUL.md` says who Chet is and how it works. Edit it, or tell Chet what to change.
+- `MEMORY.md` is what Chet remembers, one line per fact, with longer notes in `memory/`.
+- `skills/` holds skills only Chet uses.
+- `AGENTS.md` points Chet at these files. CCCC writes it, so put your own wishes in `SOUL.md`.
+
+Chet reads them at the start of a session. After editing them yourself, use **New session**.
+
+#### More than one Chet
+
+Click Chet's name at the top of its panel and choose **New Chet**, or open **New / Join** above the Groups and
+choose **Chet**. Give it a name and a runtime; it needs no project directory. It starts when you first
+open it.
+Each one has its own folder in `~/.cccc/chets/`, runtime, conversation, and start and stop. With
+several, Chet in the sidebar opens the list; its mark covers all of them. Rename or delete one from
+**Edit** in its Activity. Deleting stops it and keeps its folder and conversation. Only administrators
+can see and manage them.
+
+For now, voice, Unattended, `@chet` in Groups and private IM chats reach the first Chet only.
+
 #### Starting and stopping Chet
 
 Chet starts on its own when it is first given work. Until then its head in the sidebar and in the

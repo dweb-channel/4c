@@ -193,11 +193,17 @@ pub fn requires_explicit_acp(runtime: ActorRuntime, mode: cccc_contracts::Runtim
 }
 
 pub fn load(home: &HomeLayout) -> io::Result<AgentRuntimeSettings> {
-    Ok(crate::settings::load(home)?.codex_voice.analyst)
+    match crate::chets::scoped(home)? {
+        Some(chet) => Ok(chet.settings),
+        None => Ok(crate::settings::load(home)?.codex_voice.analyst),
+    }
 }
 
 pub fn save(home: &HomeLayout, value: &AgentRuntimeSettings) -> io::Result<()> {
     let value = normalize(value.clone())?;
+    if let Some(id) = home.chet() {
+        return crate::chets::save_settings(home, id, value);
+    }
     crate::settings::update(home, |settings| {
         settings.codex_voice.analyst = value;
         Ok(())
@@ -528,14 +534,24 @@ fn claude_launch_file_fingerprint(
     ))
 }
 
+/// Chet's own folder. The path predates its files and stays: saved conversations and a
+/// Runtime's trust decision are tied to it.
 pub fn workdir(home: &HomeLayout) -> io::Result<PathBuf> {
-    let path = home.root().join("state/codex_voice/analyst-workdir");
+    let path = match crate::chets::scoped(home)? {
+        Some(chet) => crate::chets::folder(home, &chet.id),
+        None => home.root().join("state/codex_voice/analyst-workdir"),
+    };
     std::fs::create_dir_all(&path)?;
+    crate::chet_home::prepare(&path, &crate::chets::name(home)?)?;
     path.canonicalize()
 }
 
 fn secret_path(home: &HomeLayout) -> PathBuf {
-    home.root().join("state/secrets/codex_voice_analyst.json")
+    let secrets = home.root().join("state/secrets");
+    match home.chet() {
+        Some(id) => secrets.join("chets").join(format!("{id}.json")),
+        None => secrets.join("codex_voice_analyst.json"),
+    }
 }
 
 fn lock_path(path: &std::path::Path) -> PathBuf {

@@ -6,6 +6,7 @@ use crate::AppState;
 
 mod delegation_diagnostics;
 mod handlers;
+pub(super) use handlers::parse_analyst_settings;
 mod payload;
 mod realtime;
 mod targets;
@@ -18,7 +19,7 @@ mod voice_relay;
 mod voice_socket;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    further_routes()
         .route(
             "/api/v1/codex_voice/preferences",
             get(handlers::notifications::preferences)
@@ -36,9 +37,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/codex_voice/calls/{generation}/notification-output",
             post(handlers::notifications::prepare_output),
         )
-        .route("/api/v1/chet/restart", post(handlers::restart_chet))
         .route("/api/v1/codex_voice/targets", get(handlers::targets))
-        .route("/api/v1/codex_voice/calls/active", get(handlers::active))
         .route("/api/v1/codex_voice/calls", post(handlers::start))
         .route(
             "/api/v1/codex_voice/calls/{generation}",
@@ -52,6 +51,13 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/codex_voice/calls/{generation}/media",
             get(voice_bridge::upgrade),
         )
+}
+
+/// What every Chet has. Calls and voice notifications belong to the first one.
+pub(super) fn further_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/chet/restart", post(handlers::restart_chet))
+        .route("/api/v1/codex_voice/calls/active", get(handlers::active))
         .route(
             "/api/v1/codex_voice/analysts/{generation}/terminal",
             get(handlers::upgrade_terminal),

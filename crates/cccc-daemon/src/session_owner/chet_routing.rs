@@ -1,4 +1,4 @@
-//! A single Chet per home. Only the daemon chooses its holder. An ordinary
+//! One live session per Chet. Only the daemon chooses its holder. An ordinary
 //! read must never create a holder or fall back to a second local session.
 use super::chet;
 use cccc_core::HomeLayout;
@@ -23,6 +23,10 @@ pub(super) struct Resource {
 }
 
 impl Resource {
+    fn vacant(&self) -> bool {
+        !self.starting.load(Ordering::Acquire) && self.holder.generation().is_none()
+    }
+
     #[cfg(unix)]
     pub(super) fn state(&self) -> super::protocol::ChetState {
         use super::protocol::ChetState;
@@ -53,11 +57,6 @@ impl Resource {
     }
 
     pub(super) fn execute(&self, home: &HomeLayout, command: Value) -> io::Result<Value> {
-        #[cfg(unix)]
-        if command.get("op").and_then(Value::as_str) == Some(STOP_ALL_CHET) {
-            self.stop()?;
-            return Ok(Value::Null);
-        }
         if !chet::is_launch(&command) {
             if self.starting.load(Ordering::Acquire) && chet::is_discover(&command) {
                 return Err(io::Error::new(
@@ -102,6 +101,107 @@ impl Resource {
     }
 }
 
+/// The first Chet and the user's further ones, each with its own session.
+#[derive(Default)]
+pub(super) struct Resources {
+    first: Arc<Resource>,
+    others: Mutex<BTreeMap<String, Arc<Resource>>>,
+    closing: AtomicBool,
+}
+
+impl Resources {
+    fn others(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Resource>>> {
+        self.others
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Forget entries without a session, except one a caller is about to reserve.
+    fn live(&self) -> Vec<(String, Arc<Resource>)> {
+        let mut others = self.others();
+        others.retain(|_, resource| Arc::strong_count(resource) > 1 || !resource.vacant());
+        others
+            .iter()
+            .map(|(id, resource)| (id.clone(), Arc::clone(resource)))
+            .collect()
+    }
+
+    fn all(&self) -> Vec<Arc<Resource>> {
+        std::iter::once(Arc::clone(&self.first))
+            .chain(self.live().into_iter().map(|(_, resource)| resource))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    pub(super) fn state(&self) -> super::protocol::ChetState {
+        self.first.state()
+    }
+
+    /// Further Chets that hold or are starting a session.
+    #[cfg(unix)]
+    pub(super) fn other_states(&self) -> BTreeMap<String, super::protocol::ChetState> {
+        self.live()
+            .into_iter()
+            .map(|(id, resource)| (id, resource.state()))
+            .filter(|(_, state)| *state != super::protocol::ChetState::Empty)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.all().iter().all(|resource| resource.vacant())
+    }
+
+    /// Reserve for one Chet; the caller executes on the resource it gets back.
+    pub(super) fn reserve(&self, chet: Option<&str>, command: &Value) -> io::Result<Arc<Resource>> {
+        let resource = match chet {
+            None => Arc::clone(&self.first),
+            Some(id) => {
+                let mut others = self.others();
+                // Stop closes under this lock, so it sees every entry made before it.
+                if self.closing.load(Ordering::Acquire) {
+                    return Err(io::Error::other("Chet holder is stopping"));
+                }
+                Arc::clone(others.entry(id.to_owned()).or_default())
+            }
+        };
+        resource.reserve(command)?;
+        Ok(resource)
+    }
+
+    pub(super) fn detach(&self) {
+        for resource in self.all() {
+            resource.detach();
+        }
+    }
+
+    /// Stop every Chet, even when one of them fails.
+    pub(super) fn stop(&self) -> io::Result<()> {
+        {
+            let _others = self.others();
+            self.closing.store(true, Ordering::Release);
+        }
+        let resources = self.all();
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = resources
+                .iter()
+                .map(|resource| {
+                    std::thread::Builder::new().spawn_scoped(scope, move || resource.stop())
+                })
+                .collect();
+            let mut result = Ok(());
+            for worker in workers {
+                let stopped =
+                    worker.and_then(|worker| worker.join().unwrap_or_else(|_| Err(unavailable())));
+                if stopped.is_err() {
+                    result = stopped;
+                }
+            }
+            result
+        })
+    }
+}
+
 fn unavailable() -> io::Error {
     io::Error::other("Chet holder unavailable")
 }
@@ -116,8 +216,8 @@ pub(super) fn launch_permit(
     Ok(permit)
 }
 
-fn local_holders() -> &'static Mutex<BTreeMap<PathBuf, Arc<Resource>>> {
-    static LOCAL: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Resource>>>> = OnceLock::new();
+fn local_holders() -> &'static Mutex<BTreeMap<PathBuf, Arc<Resources>>> {
+    static LOCAL: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Resources>>>> = OnceLock::new();
     LOCAL.get_or_init(Default::default)
 }
 
@@ -140,9 +240,8 @@ pub(crate) fn route_chet(home: &HomeLayout, command: Value) -> io::Result<Value>
             .then(|| launch_permit(home))
             .transpose()?;
         let holders = local_holders().lock().map_err(|_| unavailable())?;
-        let resource = holders.get(home.root()).ok_or_else(unavailable)?.clone();
-        resource.reserve(&command)?;
-        resource
+        let resources = holders.get(home.root()).ok_or_else(unavailable)?.clone();
+        resources.reserve(home.chet(), &command)?
     };
     resource.execute(home, command)
 }
@@ -256,10 +355,28 @@ mod tests {
         let backend = super::super::backend::Backend::default();
         let launch = json!({"op":"launch"});
         assert_eq!(backend.chet.state(), ChetState::Empty);
-        backend.chet.reserve(&launch).expect("reserve");
+        backend.chet.reserve(None, &launch).expect("reserve");
         assert_eq!(backend.chet.state(), ChetState::Starting);
-        assert!(backend.chet.reserve(&launch).is_err());
+        assert!(backend.chet.reserve(None, &launch).is_err());
         assert!(!backend.is_empty().expect("registered start"));
         assert!(backend.retire().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn further_chets_reserve_separately_and_keep_the_holder_alive() {
+        let backend = super::super::backend::Backend::default();
+        let launch = json!({"op":"launch"});
+        backend.chet.reserve(Some("ops"), &launch).expect("ops");
+        assert_eq!(backend.chet.state(), ChetState::Empty);
+        assert_eq!(
+            backend.chet.other_states(),
+            BTreeMap::from([("ops".to_owned(), ChetState::Starting)])
+        );
+        assert!(backend.chet.reserve(Some("ops"), &launch).is_err());
+        assert!(!backend.is_empty().expect("registered start"));
+        assert!(backend.retire().is_err());
+        backend.chet.reserve(Some("notes"), &launch).expect("notes");
+        backend.chet.reserve(None, &launch).expect("first");
     }
 }

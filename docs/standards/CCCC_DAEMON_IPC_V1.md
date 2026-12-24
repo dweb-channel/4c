@@ -826,6 +826,21 @@ NOT retire Chet or resubmit work. A maintenance restart can preserve a live
 generation, including its admitted queue and unanswered questions. A new
 generation never inherits pending inputs or answers from another generation.
 
+Chet runs in its own home, `CCCC_HOME/state/codex_voice/analyst-workdir`. CCCC
+creates `SOUL.md`, `MEMORY.md`, `CLAUDE.md`, `memory/` and `skills/` there when
+they are missing and MUST NOT replace them afterwards. It rewrites `AGENTS.md`
+only while that file carries CCCC's own marker line; without it the file is the
+user's. On Unix, `.agents/skills` and `.claude/skills` link to `skills/`. These
+files guide the model; they grant no access and do not change launch identity.
+
+The user may add further Chets. Each has its own home `CCCC_HOME/chets/<id>`,
+settings, session holder and history. `chet_runtime`, `chet_history_*` and
+`actor_profile_copy_voice_analyst_secrets` accept an optional string `chet`
+naming one; without it they mean the first Chet. An unknown ID MUST return
+`chet_not_found` and MUST NOT fall back to the first Chet. For a further Chet
+only `chet_history_list`, `find`, `register`, `receipt`, `result` and
+`not_started` are allowed: Groups, IM chats and voice reach the first Chet only.
+
 The storage identity used to match a saved session MUST come from the
 daemon's launch environment. It is checked again on resume. A stale
 configuration, unconfirmed holder or lost reply MUST NOT cause an automatic

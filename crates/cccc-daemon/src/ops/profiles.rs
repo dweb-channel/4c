@@ -433,7 +433,10 @@ fn copy_voice_secrets(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let values = if request.op == "actor_profile_copy_voice_secretary_secrets" {
         cccc_core::voice_secretary_settings::private_environment(home)
     } else {
-        cccc_core::codex_voice_settings::private_environment(home)
+        // `chet` names one of the user's further Chets; without it, the first.
+        cccc_core::codex_voice_settings::private_environment(&super::chet_history::scope(
+            home, request,
+        )?)
     }
     .map_err(OpError::io)?;
     let keys = profiles

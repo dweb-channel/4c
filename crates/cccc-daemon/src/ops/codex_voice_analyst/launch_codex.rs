@@ -135,7 +135,8 @@ impl AnalystSession {
         });
         match purpose {
             SessionPurpose::VoiceAnalyst => {
-                params["developerInstructions"] = json!(super::launch::ANALYST_INSTRUCTIONS);
+                params["developerInstructions"] =
+                    json!(super::launch::analyst_instructions(&environment));
             }
             SessionPurpose::Actor => {
                 params["personality"] = json!("pragmatic");

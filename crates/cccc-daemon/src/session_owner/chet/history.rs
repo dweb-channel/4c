@@ -211,7 +211,7 @@ async fn persist_group_voice_result(
         {
             return Ok(());
         }
-        let records = cccc_core::chet_history::Store::new(home.root())
+        let records = cccc_core::chet_history::Store::for_home(&home)
             .find_group_inputs(&inputs)
             .context("resolve Group inputs for Voice")?;
         if records.len() != inputs.len() {

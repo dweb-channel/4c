@@ -1,4 +1,5 @@
 import { ChetGroupMessageText } from "./ChetGroupMessageText";
+import { useChetName } from "./chetScope";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -614,6 +615,7 @@ function RequestEntry({
   onBringToTerminal?: (command: string) => void;
 }) {
   const { t } = useTranslation("modals");
+  const chetName = useChetName();
   const [delegationShown, setDelegationShown] = useState(false);
   const outcome = item.outcome && !item.outcomeShownLater ? item.outcome : null;
   const answered = Boolean(outcome && (outcome.text.trim() || outcome.error.trim()));
@@ -658,7 +660,7 @@ function RequestEntry({
           resultIds={item.shownResultIds}
           meta={
             <>
-              <span className="font-semibold text-[var(--color-text-primary)]">Chet</span>
+              <span className="font-semibold text-[var(--color-text-primary)]">{chetName}</span>
               <Time value={item.resultAt} />
               {folded ? (
                 // Not the voice icon: that marks what was said aloud, and this is the answer.
@@ -744,6 +746,7 @@ function VoiceRun({
   onToggle(): void;
 }) {
   const { t } = useTranslation("modals");
+  const chetName = useChetName();
   const last = turns[turns.length - 1];
   // Folded, the run still says when part of its transcript is missing.
   const gap = turns.some((turn) => !turn.final)
@@ -766,7 +769,7 @@ function VoiceRun({
         className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 rounded-sm text-left text-xs leading-5 text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
       >
         <Chevron expanded={expanded} />
-        <span className="font-semibold">Chet</span>
+        <span className="font-semibold">{chetName}</span>
         <VoiceMark label={t("chet.sourceTranscript")} hint={t("chet.voiceRunHint")} />
         <Time value={last.createdAt} />
         {/* Shares the line while there is room; on a narrow screen it takes its own line. */}
@@ -851,6 +854,7 @@ export function ChetTimeline({
   onBringToTerminal?: (command: string, groupId: string | null) => void;
 }) {
   const { t } = useTranslation("modals");
+  const chetName = useChetName();
   // The reader's choice, kept by turn so it holds as a run grows or earlier history joins it.
   const [turnChoices, setTurnChoices] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -969,7 +973,7 @@ export function ChetTimeline({
         {empty ? (
           <div className="py-12 text-center">
             <p className="text-base font-semibold text-[var(--color-text-primary)]">
-              {t("chet.emptyTitle")}
+              {t("chet.emptyTitle", { name: chetName })}
             </p>
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-balance text-[var(--color-text-muted)]">
               {t("chet.emptyHint")}

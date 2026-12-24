@@ -238,7 +238,9 @@ fn replacement_response(
     })))
 }
 
-fn parse_analyst_settings(mut value: Value) -> anyhow::Result<AgentRuntimeSettings> {
+pub(in crate::routes) fn parse_analyst_settings(
+    mut value: Value,
+) -> anyhow::Result<AgentRuntimeSettings> {
     if let Some(command) = value
         .as_object_mut()
         .and_then(|settings| settings.get_mut("command"))

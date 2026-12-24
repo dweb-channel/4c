@@ -2,6 +2,7 @@ use cccc_contracts::{Actor, Event};
 use cccc_core::GroupDoc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(super) const CONTRACT: u32 = 3;
 pub(super) const ACCEPTED_CONTRACTS: &[u32] = &[1, 2, CONTRACT];
@@ -99,6 +100,9 @@ pub(super) enum PreparedLaunch {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Mutation {
     Chet {
+        /// One of the user's further Chets; None is the first one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chet: Option<String>,
         command: Value,
     },
     BrowserEnsure {
@@ -444,10 +448,29 @@ pub(super) enum ChetState {
 pub(super) struct OwnerSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chet: Option<ChetState>,
+    /// Further Chets with a session here. A holder that predates them sends none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chets: BTreeMap<String, ChetState>,
     pub actors: Vec<ActorSnapshot>,
     pub browsers: Vec<BrowserSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_terminals: Option<Vec<GroupTerminalSnapshot>>,
+}
+
+impl OwnerSnapshot {
+    /// Every Chet with a session here; None is the first one.
+    pub(super) fn held_chets(&self) -> Vec<(Option<String>, ChetState)> {
+        self.chet
+            .map(|state| (None, state))
+            .into_iter()
+            .chain(
+                self.chets
+                    .iter()
+                    .map(|(id, state)| (Some(id.clone()), *state)),
+            )
+            .filter(|(_, state)| *state != ChetState::Empty)
+            .collect()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

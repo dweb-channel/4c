@@ -739,7 +739,9 @@ it("offers a new session only for a session that refuses to resume while nothing
     const button = show({ status })!;
     expect(host.textContent).toContain("chet.resumeRefused");
     act(() => button.click());
-    expect(confirm).toHaveBeenLastCalledWith("chet.newSessionStartConfirm");
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining("chet.newSessionStartConfirm"),
+    );
     expect(base.startNewChet).not.toHaveBeenCalled();
     act(() => button.click());
     expect(base.startNewChet).toHaveBeenCalledWith("tok");

@@ -401,16 +401,23 @@ impl ProfileStore {
             }
         }
         let settings = crate::settings::load(&self.home)?;
-        let chet = &settings.codex_voice.analyst;
-        if chet.uses_profile()
-            && chet.profile_id == profile_id
-            && chet.profile_scope == scope
-            && chet.profile_owner == owner_id
-        {
-            usage.push(
-                json!({"consumer":"chet","group_id":"","group_title":"Entire instance",
-                "actor_id":"","actor_title":"Chet"}),
-            );
+        let further = crate::chets::list(&self.home)?;
+        let chets = std::iter::once(("Chet", &settings.codex_voice.analyst)).chain(
+            further
+                .iter()
+                .map(|chet| (chet.name.as_str(), &chet.settings)),
+        );
+        for (name, chet) in chets {
+            if chet.uses_profile()
+                && chet.profile_id == profile_id
+                && chet.profile_scope == scope
+                && chet.profile_owner == owner_id
+            {
+                usage.push(
+                    json!({"consumer":"chet","group_id":"","group_title":"Entire instance",
+                    "actor_id":"","actor_title":name}),
+                );
+            }
         }
         let secretary = settings.voice_secretary;
         if secretary.profile_id == profile_id

@@ -323,11 +323,11 @@ pub(super) async fn launch(
     let agent = match purpose {
         SessionPurpose::VoiceAnalyst => Some((
             super::command::VOICE_ANALYST_AGENT,
-            super::super::launch::ANALYST_INSTRUCTIONS,
+            super::super::launch::analyst_instructions(&environment),
         )),
         SessionPurpose::VoiceSecretary => Some((
             super::command::VOICE_SECRETARY_AGENT,
-            super::super::launch_secretary::INSTRUCTIONS,
+            super::super::launch_secretary::INSTRUCTIONS.into(),
         )),
         _ => None,
     };
@@ -335,7 +335,7 @@ pub(super) async fn launch(
     let content = configuration(
         existing_config_content(&environment, inherited_config.as_deref()),
         mcp,
-        agent,
+        agent.as_ref().map(|(name, text)| (*name, text.as_ref())),
     )?;
     environment.insert(
         "OPENCODE_CONFIG_CONTENT".into(),

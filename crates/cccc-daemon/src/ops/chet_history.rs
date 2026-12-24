@@ -52,6 +52,45 @@ fn require_user(request: &DaemonRequest) -> Result<(), OpError> {
     Ok(())
 }
 
+/// The Chet a request names, or the first one. An unknown or deleted Chet is refused.
+pub(crate) fn scope(home: &HomeLayout, request: &DaemonRequest) -> Result<HomeLayout, OpError> {
+    let Some(id) = request.args.get("chet") else {
+        return Ok(home.clone());
+    };
+    let id = id
+        .as_str()
+        .ok_or_else(|| OpError::invalid("chet must be a string"))?;
+    cccc_core::chets::get(home, id).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            OpError::new("chet_not_found", error.to_string())
+        } else {
+            OpError::io(error)
+        }
+    })?;
+    Ok(home.for_chet(id))
+}
+
+fn store(home: &HomeLayout, request: &DaemonRequest) -> Result<Store, OpError> {
+    let home = scope(home, request)?;
+    // Groups, private IM chats and voice reach only the first Chet.
+    if home.chet().is_some()
+        && !matches!(
+            request.op.as_str(),
+            "chet_history_list"
+                | "chet_history_find"
+                | "chet_history_register"
+                | "chet_history_receipt"
+                | "chet_history_result"
+                | "chet_history_not_started"
+        )
+    {
+        return Err(OpError::invalid(
+            "this operation is only for the first Chet",
+        ));
+    }
+    Ok(Store::for_home(&home))
+}
+
 fn value<T: DeserializeOwned>(request: &DaemonRequest, key: &str) -> Result<T, OpError> {
     let value = request
         .args
@@ -220,6 +259,7 @@ fn sources(home: &HomeLayout, records: &[chet_history::Record]) -> Map<String, V
 /// Resolve all of its Group references in a single journal scan.
 fn page_sources(
     home: &HomeLayout,
+    request: &DaemonRequest,
     records: &[chet_history::Record],
 ) -> Result<Map<String, Value>, OpError> {
     use chet_history::Record;
@@ -247,7 +287,7 @@ fn page_sources(
     referenced.retain(|id| !present.contains(id));
     if !referenced.is_empty() {
         inputs.extend(
-            Store::new(home.root())
+            store(home, request)?
                 .find_group_inputs(&referenced)
                 .map_err(map_error)?,
         );
@@ -282,11 +322,11 @@ fn list(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         return Err(OpError::invalid("before and after cannot be combined"));
     }
     if let Some(after) = after {
-        let page = Store::new(home.root())
+        let page = store(home, request)?
             .after(after, limit)
             .map_err(map_error)?;
         let projection = if with_sources {
-            Some(page_sources(home, &page.records)?)
+            Some(page_sources(home, request, &page.records)?)
         } else {
             None
         };
@@ -300,11 +340,11 @@ fn list(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         }
         return object(Value::Object(result));
     }
-    let page = Store::new(home.root())
+    let page = store(home, request)?
         .page(before, limit)
         .map_err(map_error)?;
     let projection = if with_sources {
-        Some(page_sources(home, &page.records)?)
+        Some(page_sources(home, request, &page.records)?)
     } else {
         None
     };
@@ -344,9 +384,13 @@ fn find(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let with_sources = resolve_sources(request)?;
     let id: Uuid = value(request, "id")?;
-    let records = Store::new(home.root()).find_input(id).map_err(map_error)?;
+    let records = store(home, request)?.find_input(id).map_err(map_error)?;
     let projection = if with_sources {
-        Some(page_sources(home, records.as_deref().unwrap_or_default())?)
+        Some(page_sources(
+            home,
+            request,
+            records.as_deref().unwrap_or_default(),
+        )?)
     } else {
         None
     };
@@ -368,7 +412,7 @@ fn register(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "id")?;
     let input: TextRequest = value(request, "request")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .register_input(id, input)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -521,7 +565,7 @@ fn group_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             )
         });
     }
-    let (id, status) = Store::new(home.root())
+    let (id, status) = store(home, request)?
         .register_group_input(input)
         .map_err(map_error)?;
     object(json!({"id":id,"registration":registration(status)}))
@@ -530,7 +574,7 @@ fn group_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 fn claim_group_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "input_id")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .claim_group_input(id)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -541,7 +585,7 @@ fn claim_group_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 fn im_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let input: ImInput = value(request, "input")?;
-    let (id, status) = Store::new(home.root())
+    let (id, status) = store(home, request)?
         .register_im_input(input)
         .map_err(map_error)?;
     object(json!({"id":id,"registration":registration(status)}))
@@ -550,7 +594,7 @@ fn im_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 fn claim_im_input(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "input_id")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .claim_im_input(id)
         .map_err(map_error)?;
     object(json!({"claimed":status == Registration::Inserted}))
@@ -565,7 +609,7 @@ fn im_delivery(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         Some(Value::String(error)) => error.clone(),
         Some(_) => return Err(OpError::invalid("error must be a string")),
     };
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_im_delivery(id, status, error)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -576,7 +620,7 @@ fn im_cancel_waiting(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     // `group_id` would make this a Group-scoped call, which history refuses.
     let bridge_group_id: String = value(request, "bridge_group_id")?;
     let chat_id: String = value(request, "chat_id")?;
-    let cancelled = Store::new(home.root())
+    let cancelled = store(home, request)?
         .cancel_waiting_im_inputs(&bridge_group_id, &chat_id)
         .map_err(map_error)?;
     object(json!({"cancelled":cancelled}))
@@ -584,7 +628,7 @@ fn im_cancel_waiting(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 
 fn im_work(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
-    let work = Store::new(home.root()).im_work().map_err(map_error)?;
+    let work = store(home, request)?.im_work().map_err(map_error)?;
     let waiting = work
         .waiting
         .into_iter()
@@ -613,7 +657,7 @@ fn result(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let id: Uuid = value(request, "id")?;
     let input_ids: Vec<Uuid> = value(request, "input_ids")?;
     let outcome: Outcome = value(request, "outcome")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_result(id, input_ids, outcome)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -623,7 +667,7 @@ fn voice_delegation(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "id")?;
     let delegation: VoiceDelegation = value(request, "delegation")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_voice_delegation(id, delegation)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -634,7 +678,7 @@ fn receipt(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let id: Uuid = value(request, "id")?;
     let input_id: Uuid = value(request, "input_id")?;
     let receipt: Receipt = value(request, "receipt")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_receipt(id, input_id, receipt)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -645,7 +689,7 @@ fn not_started(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let id: Uuid = value(request, "id")?;
     let input_id: Uuid = value(request, "input_id")?;
     let reason: StartFailure = value(request, "reason")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_not_started(id, input_id, reason)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))
@@ -655,7 +699,7 @@ fn transcript(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     require_user(request)?;
     let id: Uuid = value(request, "id")?;
     let update: Transcript = value(request, "transcript")?;
-    let status = Store::new(home.root())
+    let status = store(home, request)?
         .record_transcript(id, update)
         .map_err(map_error)?;
     object(json!({"registration":registration(status)}))

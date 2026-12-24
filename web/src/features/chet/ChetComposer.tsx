@@ -4,6 +4,7 @@ import { SendIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
+import { useChetName } from "./chetScope";
 import { chetRefusalText } from "./chetText";
 import type { ChetComposerProblem } from "./useChetConversation";
 import { isComposerSendKeystroke } from "../../stores/composerSendKey";
@@ -48,6 +49,7 @@ export function ChetComposer({
   onDismissProblem,
   onReviewRecovery,
   sendBlocked = "",
+  pausedNotice,
 }: {
   draft: string;
   storageAvailable: boolean;
@@ -59,8 +61,11 @@ export function ChetComposer({
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
   /** Why nothing can be sent now (Chet is stopped); the draft stays editable. */
   sendBlocked?: string;
+  /** What a stopped Chet says above the box, with the key that lets it take messages again. */
+  pausedNotice?: { text: string; warning: boolean; action: ReactNode };
 }) {
   const { t } = useTranslation("modals");
+  const name = useChetName();
 
   let notice: ReactNode = null;
   if (problem) {
@@ -89,6 +94,12 @@ export function ChetComposer({
         {t("chet.composer.refused", { error: chetRefusalText(t, problem.code, problem.message) })}
       </Notice>
     );
+  } else if (pausedNotice) {
+    notice = (
+      <Notice tone={pausedNotice.warning ? "warning" : "info"} actions={pausedNotice.action}>
+        {pausedNotice.text}
+      </Notice>
+    );
   } else if (duplicateRisk) {
     notice = <Notice tone="warning">{t("chet.composer.duplicateRisk")}</Notice>;
   } else if (!storageAvailable) {
@@ -112,8 +123,8 @@ export function ChetComposer({
             className="min-h-16 max-h-40 w-full resize-none pr-24"
             value={draft}
             rows={2}
-            aria-label={t("chet.composer.inputLabel")}
-            placeholder={t("chet.composer.placeholder")}
+            aria-label={t("chet.composer.inputLabel", { name })}
+            placeholder={t("chet.composer.placeholder", { name })}
             title={t("chat:sendKeyEnter")}
             onChange={(event) => onText(event.target.value)}
             onKeyDown={(event) => {

@@ -337,7 +337,7 @@ it("retires pending reads and their queued follow-up when an investigation is ca
   await act(async () => pending.resolve(snapshot("obsolete cancellation snapshot")));
   expect(current.analyst?.last_result).toBe("last result");
   expect(fixture.active).toHaveBeenCalledTimes(2);
-  expect(fixture.cancel).toHaveBeenCalledWith("analyst");
+  expect(fixture.cancel).toHaveBeenCalledWith("analyst", undefined);
 });
 
 it("shares the same in-flight read when scheduled polling coincides with a focus refresh", async () => {

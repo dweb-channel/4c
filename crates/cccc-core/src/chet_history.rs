@@ -372,6 +372,17 @@ impl Store {
         Self { home, root }
     }
 
+    /// The conversation of the Chet that `home` is scoped to.
+    pub fn for_home(home: &crate::HomeLayout) -> Self {
+        match home.chet() {
+            Some(id) => Self {
+                home: home.root().to_path_buf(),
+                root: crate::chets::state_dir(home, id),
+            },
+            None => Self::new(home.root()),
+        }
+    }
+
     fn journal(&self) -> PathBuf {
         self.root.join("history.jsonl")
     }
@@ -382,7 +393,10 @@ impl Store {
 
     fn writer(&self) -> Result<File, Error> {
         ensure_child(&self.home, "state").map_err(Error::Rejected)?;
-        ensure_child(&self.home.join("state"), "chet").map_err(Error::Rejected)?;
+        // A further Chet's directory exists from its creation on.
+        if self.root == self.home.join("state").join("chet") {
+            ensure_child(&self.home.join("state"), "chet").map_err(Error::Rejected)?;
+        }
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]

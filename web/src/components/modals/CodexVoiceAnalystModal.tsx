@@ -16,7 +16,7 @@ import { ChetHead } from "../../features/chet/ChetHead";
 import { ChetImChannelsBadge } from "../../features/chet/ChetImChannelsBadge";
 import { ChetReadinessRows } from "../../features/chet/ChetReadinessRows";
 import type { TerminalInterrupt } from "../../features/voice/NativeSessionTerminal";
-import { chetConfirmationGeneration } from "../../features/chet/chetLifecycle";
+import { chetConfirmationGeneration, chetMasked } from "../../features/chet/chetLifecycle";
 import { ChetConversationPane } from "../../features/chet/ChetConversationPane";
 import type { ChetConversation } from "../../features/chet/useChetConversation";
 import { ChetEditDialog } from "../../features/chet/ChetEditDialog";
@@ -39,6 +39,10 @@ import { useGroupTerminalAvailable } from "../../features/groupTerminal/groupTer
 import { GroupTerminalTargetDialog } from "../../features/groupTerminal/GroupTerminalTargetDialog";
 import { SettingsNotice } from "./settings/SettingsKit";
 import { structuredVoiceRuntimeLabel } from "../../features/voice/voiceRuntimeOptions";
+import { ChetCreateDialog } from "../../features/chet/ChetCreateDialog";
+import { ChetSwitcher } from "../../features/chet/ChetSwitcher";
+import { useChetDomId, useChetName, useChetScope } from "../../features/chet/chetScope";
+import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 
 type Props = {
   isOpen: boolean;
@@ -50,6 +54,8 @@ type Props = {
   settingsForm: ReturnType<typeof useCodexVoiceAnalystSettings>;
   /** Lets the draft read the saved settings while the edit dialog is open. */
   onSettingsActiveChange: (active: boolean) => void;
+  /** Every Chet, for the title's list; without it the title is only a name. */
+  voice?: CodexVoiceShellState;
   onClose: () => void;
   onOpenSource?: (groupId: string, eventId: string) => void;
   /** Opens a Group's terminal with a command beside it; `beforeLeave` runs once it may. */
@@ -138,6 +144,7 @@ export function CodexVoiceAnalystModal({
   chet,
   settingsForm,
   onSettingsActiveChange,
+  voice,
   onClose,
   onOpenSource,
   onOpenGroupTerminal,
@@ -170,11 +177,15 @@ export function CodexVoiceAnalystModal({
       }
     : undefined;
   const [mobilePane, setMobilePane] = useState<MobilePane>("conversation");
+  const further = useChetScope();
+  const name = useChetName();
+  const domId = useChetDomId();
+  const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const refreshUnattended = useUnattendedStore((state) => state.refresh);
   useEffect(() => {
-    if (isOpen) void refreshUnattended();
-  }, [isOpen, refreshUnattended]);
+    if (isOpen && !further) void refreshUnattended();
+  }, [further, isOpen, refreshUnattended]);
   // Keep the parent on the modal stack so Escape returns focus to the key that opened Edit.
   const { modalRef } = useModalA11y(isOpen, onClose);
   const restart = useChetRestart(controller, chet);
@@ -280,8 +291,8 @@ export function CodexVoiceAnalystModal({
       isOpen={isOpen}
       isDark={isDark}
       onClose={onClose}
-      titleId="codex-voice-analyst-title"
-      closeAriaLabel={t("chet.minimize")}
+      titleId={domId("codex-voice-analyst-title")}
+      closeAriaLabel={t(further ? "chet.minimizeFurther" : "chet.minimize", { name })}
       closeIcon={<ChevronDownIcon size={18} aria-hidden="true" />}
       headerClassName={`!gap-1.5 !py-2 [&>div:first-child]:pr-0 [&>div:last-child]:gap-1.5 ${splitLayout ? "!px-3.5" : "!px-2 max-[350px]:!px-1 sm:!px-4"}`}
       panelClassName={
@@ -298,11 +309,8 @@ export function CodexVoiceAnalystModal({
             working={chet.working || controller.analystWorking}
             className="max-[350px]:hidden"
           />
-          <h2
-            id="codex-voice-analyst-title"
-            className="text-base font-semibold text-[var(--color-text-primary)]"
-          >
-            Chet
+          <h2 className="min-w-0 text-base font-semibold has-[[data-chet-switcher]]:-ml-1.5 text-[var(--color-text-primary)]">
+            <ChetSwitcher voice={voice} onCreate={() => setCreating(true)} />
           </h2>
           <ChetImChannelsBadge
             channels={chet.status?.im_channels || []}
@@ -324,7 +332,7 @@ export function CodexVoiceAnalystModal({
       }
       headerActions={
         <>
-          <ChetUnattendedSwitch />
+          {further ? null : <ChetUnattendedSwitch />}
           {splitLayout && (
             <>
               <span
@@ -343,9 +351,12 @@ export function CodexVoiceAnalystModal({
               />
             </>
           )}
-          {!splitLayout && !(confirmation && analystVisible) && (
-            <ChetHeadActions controller={controller} chet={chet} />
-          )}
+          {!splitLayout &&
+            !(confirmation && analystVisible) &&
+            // The covered conversation holds Launch itself.
+            !(chetMasked(chet) && !analystVisible) && (
+              <ChetHeadActions controller={controller} chet={chet} />
+            )}
         </>
       }
     >
@@ -467,7 +478,7 @@ export function CodexVoiceAnalystModal({
           {!splitLayout && (
             <UnderlineTabs
               className="flex-none"
-              ariaLabel="Chet"
+              ariaLabel={name}
               fill
               tabs={(["conversation", "analyst"] as const).map((pane) => {
                 const marked = pane === "analyst" && analystNeedsLook && mobilePane !== "analyst";
@@ -476,8 +487,8 @@ export function CodexVoiceAnalystModal({
                   // The panes keep the ids the split layout already points at.
                   panelId:
                     pane === "conversation"
-                      ? "codex-voice-conversation-pane"
-                      : "codex-voice-analyst-pane",
+                      ? domId("codex-voice-conversation-pane")
+                      : domId("codex-voice-analyst-pane"),
                   label: (
                     <span className="inline-flex items-center justify-center gap-1.5">
                       {t(pane === "conversation" ? "chet.conversation" : "chet.activity")}
@@ -560,7 +571,22 @@ export function CodexVoiceAnalystModal({
         status={chet.status}
         onActiveChange={onSettingsActiveChange}
         onClose={() => setEditing(false)}
+        onDeleted={() => {
+          setEditing(false);
+          onClose();
+        }}
       />
+      {creating ? (
+        <ChetCreateDialog
+          isDark={isDark}
+          defaultRuntime={voice?.controller.readiness?.analyst_runtime}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false);
+            voice?.openChet(id);
+          }}
+        />
+      ) : null}
       <ProcessRecoveryDialog
         isOpen={recoveryOwners !== null}
         owners={recoveryOwners || []}

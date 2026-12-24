@@ -443,11 +443,11 @@ async fn connection(stream: UnixStream, service: Arc<Service>) -> io::Result<()>
                 sequence,
                 mutation,
             } => {
-                if let Mutation::Chet { command } = *mutation {
+                if let Mutation::Chet { chet, command } = *mutation {
                     if lease.epoch != Some(epoch) {
                         failed("invalid_stream", "Chet requires the current control stream")
                     } else {
-                        admit_chet(&service, epoch, sequence, command)?
+                        admit_chet(&service, epoch, sequence, chet, command)?
                     }
                 } else if let Mutation::Recovery { action } = *mutation {
                     let admitted = {
@@ -661,6 +661,7 @@ fn admit_chet(
     service: &Arc<Service>,
     epoch: u64,
     sequence: u64,
+    chet: Option<String>,
     command: serde_json::Value,
 ) -> io::Result<Response> {
     let mut admissions = service.admissions.lock().map_err(lock_error)?;
@@ -671,18 +672,32 @@ fn admit_chet(
         Ok(permit) => permit,
         Err(error) => return Ok(Response::Failed { error }),
     };
-    if service.backend.chet.reserve(&command).is_err() {
-        let _ = admissions.take_chet_reply(epoch, ticket);
-        return Ok(failed("chet_busy", "Chet already has a holder"));
-    }
+    let stop_all = command.get("op").and_then(serde_json::Value::as_str)
+        == Some(super::chet_routing::STOP_ALL_CHET);
+    let resource = if stop_all {
+        None
+    } else {
+        let Ok(resource) = service.backend.chet.reserve(chet.as_deref(), &command) else {
+            let _ = admissions.take_chet_reply(epoch, ticket);
+            return Ok(failed("chet_busy", "Chet already has a holder"));
+        };
+        Some(resource)
+    };
     drop(admissions);
     let service = Arc::clone(service);
     tokio::task::spawn_blocking(move || {
-        let chet = &service.backend.chet;
-        let result = match chet.execute(&service.home, command) {
+        let chets = &service.backend.chet;
+        let home = chet
+            .as_deref()
+            .map_or_else(|| service.home.clone(), |id| service.home.for_chet(id));
+        let result = match resource {
+            Some(resource) => resource.execute(&home, command),
+            None => chets.stop().map(|()| serde_json::Value::Null),
+        };
+        let result = match result {
             Ok(value) => Response::ChetReply {
                 value,
-                occupied: chet.state() != super::protocol::ChetState::Empty,
+                occupied: !chets.is_empty(),
             },
             Err(_) => failed("chet_unavailable", "Chet operation could not be confirmed"),
         };

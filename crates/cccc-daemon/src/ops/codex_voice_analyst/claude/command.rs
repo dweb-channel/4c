@@ -1,4 +1,4 @@
-use super::super::{SessionPurpose, launch::ANALYST_INSTRUCTIONS, launch_command};
+use super::super::{SessionPurpose, launch::analyst_instructions, launch_command};
 use cccc_core::{HomeLayout, local_sessions};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -74,7 +74,7 @@ pub(super) fn refused_analyst(
             });
     let (executable, parsed) =
         resolve_command(command, &env, &BTreeMap::new(), preferred.as_deref())?;
-    let settings_path = settings_path(home, "voice-analyst");
+    let settings_path = settings_path(home, &analyst_settings_owner(home));
     let settings = cccc_core::fs::read_json(&settings_path)?;
     let mut launch_environment = launcher_environment(&env, &BTreeMap::new());
     network_environment::extend_launcher(&mut launch_environment, &settings);
@@ -161,9 +161,10 @@ pub(in crate::ops::codex_voice_analyst) fn prepare_with_host(
         json!({"mcpServers":{"cccc":mcp_server}}).to_string(),
     ]);
     match purpose {
-        SessionPurpose::VoiceAnalyst => {
-            arguments.extend(["--append-system-prompt".into(), ANALYST_INSTRUCTIONS.into()])
-        }
+        SessionPurpose::VoiceAnalyst => arguments.extend([
+            "--append-system-prompt".into(),
+            analyst_instructions(environment).into_owned(),
+        ]),
         SessionPurpose::VoiceSecretary => arguments.extend([
             "--strict-mcp-config".into(),
             "--append-system-prompt".into(),
@@ -190,6 +191,14 @@ pub(in crate::ops::codex_voice_analyst) fn settings_path(
     home.daemon_dir()
         .join("claude-managed")
         .join(format!("{}.json", &digest[..24]))
+}
+
+/// Each Chet keeps its own launch settings file.
+pub(in crate::ops::codex_voice_analyst) fn analyst_settings_owner(home: &HomeLayout) -> String {
+    home.chet().map_or_else(
+        || "voice-analyst".to_owned(),
+        |id| format!("voice-analyst:{id}"),
+    )
 }
 
 pub(super) fn remove_settings_owner(home: &HomeLayout, settings_owner: &str) -> io::Result<()> {

@@ -20,6 +20,7 @@ use crate::codex_voice::{RealtimeTarget, StartOutcome};
 mod attach_deadline;
 pub(super) mod notifications;
 mod settings;
+pub(in crate::routes) use settings::parse_analyst_settings;
 pub(super) use settings::{analyst_settings, restart_chet, update_analyst_settings};
 
 pub(super) async fn structured_control(

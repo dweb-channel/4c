@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { NativeSessionTerminal, type TerminalInterrupt } from "../voice/NativeSessionTerminal";
 import type { CodexVoiceAnalystInfo } from "../../services/api";
+import { useChetScope } from "../chet/chetScope";
 import { getCodexVoiceTerminalWebSocketUrl } from "../../services/api";
 
 type Props = {
@@ -21,14 +22,15 @@ export function VoiceAnalystTerminal({
   onInterruptChange,
 }: Props) {
   const { t } = useTranslation("modals");
+  const chet = useChetScope();
   const buildWebSocketUrl = useCallback(
-    (query: string) => getCodexVoiceTerminalWebSocketUrl(analyst.generation, query),
-    [analyst.generation],
+    (query: string) => getCodexVoiceTerminalWebSocketUrl(analyst.generation, query, chet?.id),
+    [analyst.generation, chet?.id],
   );
   return (
     <NativeSessionTerminal
       generation={analyst.generation}
-      scopeId="codex-voice"
+      scopeId={chet ? `chet:${chet.id}` : "codex-voice"}
       isVisible={isVisible}
       runtime={runtime}
       readOnly={readOnly}

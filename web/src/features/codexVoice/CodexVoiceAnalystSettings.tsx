@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { StructuredRuntimeSettingsFields } from "../../components/modals/StructuredRuntimeSettingsFields";
 import { SettingsSaveBar } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
+import { useChetName } from "../chet/chetScope";
 import { VoiceRuntimeProfileActions } from "../voice/VoiceRuntimeProfileActions";
 import { useCodexVoiceAnalystSettings } from "./useCodexVoiceAnalystSettings";
 import type { CodexVoiceSessionController } from "./useCodexVoiceSessionController";
@@ -22,12 +23,16 @@ export function CodexVoiceAnalystSettingsFields({
   controller,
   form,
   onProfileEditingChange,
+  children,
 }: {
   form: ReturnType<typeof useCodexVoiceAnalystSettings>;
   controller: CodexVoiceSessionController;
   onProfileEditingChange?: (editing: boolean) => void;
+  /** Shown last in the form, above its save bar. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation("modals");
+  const name = useChetName();
   // A refused save explains itself under the fields; bring it above the sticky save bar.
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -74,6 +79,7 @@ export function CodexVoiceAnalystSettingsFields({
           </p>
         )}
       </div>
+      {children}
       {/* A direct child of the whole form, so it stays in view however long the form is. */}
       <SettingsSaveBar
         label={
@@ -98,7 +104,7 @@ export function CodexVoiceAnalystSettingsFields({
             ) : null}
             <VoiceRuntimeProfileActions
               form={form}
-              name="Chet"
+              name={name}
               onEditingChange={onProfileEditingChange}
             />
           </>

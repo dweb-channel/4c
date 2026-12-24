@@ -16,6 +16,14 @@ use crate::{
 };
 
 pub fn routes() -> Router<AppState> {
+    further_routes().route(
+        "/api/v1/chet/unattended",
+        get(unattended).put(update_unattended),
+    )
+}
+
+/// What every Chet has. Unattended mode belongs to the first one.
+pub(super) fn further_routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/chet/history", get(history))
         .route("/api/v1/chet/status", get(status))
@@ -23,10 +31,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/chet/stop", post(stop))
         .route("/api/v1/chet/inputs", post(submit))
         .route("/api/v1/chet/inputs/{id}", get(find))
-        .route(
-            "/api/v1/chet/unattended",
-            get(unattended).put(update_unattended),
-        )
 }
 
 #[derive(Deserialize)]
@@ -104,10 +108,15 @@ async fn status(State(state): State<AppState>) -> ApiResult {
         .codex_voice
         .chet_user_status(&state.home)
         .map_err(ChetAdmissionGate::api_error)?;
-    let worker = state.clone();
-    let channels = tokio::task::spawn_blocking(move || super::im::chet_im_channels(&worker))
-        .await
-        .unwrap_or_default();
+    // Private IM chats reach only the first Chet.
+    let channels = if state.home.chet().is_some() {
+        Vec::new()
+    } else {
+        let worker = state.clone();
+        tokio::task::spawn_blocking(move || super::im::chet_im_channels(&worker))
+            .await
+            .unwrap_or_default()
+    };
     status["im_channels"] = Value::Array(channels);
     Ok(success(status))
 }

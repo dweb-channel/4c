@@ -197,20 +197,44 @@ function renderConversation(chet: ChetConversation, controller = controllerStub(
   );
 }
 
-it("keeps stop details out of the conversation without enabling sends or showing stale work", () => {
+it("covers a stopped Chet's conversation with its Launch key, and explains an unconfirmed stop", () => {
   const working = controllerStub({ analystWorking: true });
-  for (const lifecycle of ["stop_pending", "paused_busy", "stopped"] as const) {
-    renderConversation(chetConversationStub({ lifecycle, draft: "hello" }), working);
-    expect(host.querySelector("[data-chet-lifecycle-note], [data-chet-working]")).toBeNull();
-    expect(host.textContent).not.toContain(chetLifecycleNoteKey(lifecycle));
-    expect(host.querySelector("textarea")?.value).toBe("hello");
-    const send = buttonByText("chet.composer.send")!;
-    expect(send.disabled).toBe(true);
-    expect(send.title).toBe(
-      lifecycle === "stopped" ? "actors:stopped" : "modals:chet.lifecycle.paused",
+  const mask = () => host.querySelector("[data-chet-stopped-mask]");
+  const composer = () => host.querySelector("[data-chet-composer]")!;
+  for (const lifecycle of ["stop_pending", "paused_busy"] as const) {
+    renderConversation(
+      chetConversationStub({ lifecycle, settledLifecycle: "running", draft: "hello" }),
+      working,
     );
-    expect(keys()).toEqual({ start: null, stop: null });
+    expect(host.querySelector("[data-chet-lifecycle-note], [data-chet-working]")).toBeNull();
+    expect(mask()).toBeNull();
+    expect(composer().textContent).toContain(chetLifecycleNoteKey(lifecycle));
+    expect(buttonByText("chet.composer.send")!.title).toBe("modals:chet.lifecycle.paused");
+    expect(buttonByText("chet.composer.send")!.disabled).toBe(true);
   }
+
+  const stopped = settled("stopped", { draft: "hello" });
+  renderConversation(stopped, working);
+  expect(mask()?.textContent).toContain("chet.lifecycle.stoppedTitle");
+  expect(host.querySelector("textarea")?.value).toBe("hello");
+  expect(composer().closest("[inert]")).not.toBeNull();
+  expect(keys()).toEqual({ start: "usable", stop: null });
+  act(() => host.querySelector<HTMLButtonElement>("[data-chet-start]")!.click());
+  expect(stopped.startChet).toHaveBeenCalledOnce();
+
+  // It stays covered while Chet starts, and clears once Chet runs.
+  renderConversation(
+    chetConversationStub({
+      lifecycle: "busy",
+      settledLifecycle: "stopped",
+      lifecycleAction: "start",
+    }),
+  );
+  expect(mask()).not.toBeNull();
+  expect(keys()).toEqual({ start: "disabled", stop: null });
+  renderConversation(settled("running"));
+  expect(mask()).toBeNull();
+  expect(composer().closest("[inert]")).toBeNull();
 
   // Running: the working line keeps the cancel key, now words only.
   renderConversation(settled("running", { draft: "hello" }), working);

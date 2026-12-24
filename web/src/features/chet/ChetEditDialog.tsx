@@ -7,6 +7,8 @@ import { CodexVoiceAnalystSettingsFields } from "../codexVoice/CodexVoiceAnalyst
 import type { useCodexVoiceAnalystSettings } from "../codexVoice/useCodexVoiceAnalystSettings";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
+import { ChetDeleteSettings, ChetIdentitySettings } from "./ChetIdentitySettings";
+import { useChetName, useChetScope } from "./chetScope";
 import type { ChetStatus } from "../../services/api/chet";
 
 type Form = ReturnType<typeof useCodexVoiceAnalystSettings>;
@@ -23,6 +25,7 @@ export function ChetEditDialog({
   status,
   onActiveChange,
   onClose,
+  onDeleted,
 }: {
   isOpen: boolean;
   isDark: boolean;
@@ -32,6 +35,8 @@ export function ChetEditDialog({
   /** Lets the shared form read the saved settings while the dialog is open. */
   onActiveChange: (active: boolean) => void;
   onClose: () => void;
+  /** The user removed this Chet; its panel closes too. */
+  onDeleted: () => void;
 }) {
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -46,6 +51,7 @@ export function ChetEditDialog({
       controller={controller}
       status={status}
       onClose={onClose}
+      onDeleted={onDeleted}
     />
   );
 }
@@ -56,17 +62,22 @@ function ChetEditPanel({
   controller,
   status,
   onClose,
+  onDeleted,
 }: {
   isDark: boolean;
   form: Form;
   controller: CodexVoiceSessionController;
   status: ChetStatus | null;
   onClose: () => void;
+  onDeleted: () => void;
 }) {
   const { t } = useTranslation("modals");
+  const further = useChetScope();
+  const name = useChetName();
   // A save or a Profile being edited holds the dialog, as it held the settings page.
+  const [managing, setManaging] = useState(false);
   const [profileEditing, setProfileEditing] = useState(false);
-  const held = form.saving || form.profileSaving || profileEditing;
+  const held = form.saving || form.profileSaving || profileEditing || managing;
   const close = () => {
     if (held) return;
     form.discard();
@@ -89,7 +100,7 @@ function ChetEditPanel({
             id="chet-edit-title"
             className="text-base font-semibold text-[var(--color-text-primary)]"
           >
-            {t("chet.edit.title")}
+            {t("chet.edit.title", { name })}
           </h2>
         }
         closeAriaLabel={t("common:close")}
@@ -111,11 +122,16 @@ function ChetEditPanel({
               ) : null}
             </p>
           ) : null}
+          {further ? <ChetIdentitySettings chet={further} onBusyChange={setManaging} /> : null}
           <CodexVoiceAnalystSettingsFields
             form={form}
             controller={controller}
             onProfileEditingChange={setProfileEditing}
-          />
+          >
+            {further ? (
+              <ChetDeleteSettings chet={further} onBusyChange={setManaging} onDeleted={onDeleted} />
+            ) : null}
+          </CodexVoiceAnalystSettingsFields>
         </div>
       </ModalFrame>
     </BodyPortal>

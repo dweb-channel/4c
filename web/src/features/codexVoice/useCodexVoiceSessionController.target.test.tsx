@@ -289,7 +289,7 @@ it("cancels Chet's work through the call only when Chet is attached to it", asyn
     await view.controller().cancelInvestigation();
   });
   // The call started with a member carries no Chet: Chet's own control cancels it.
-  expect(active.cancel).toHaveBeenCalledWith("chet-1");
+  expect(active.cancel).toHaveBeenCalledWith("chet-1", undefined);
   expect(fixture.socketCancels).toBe(0);
 
   await act(async () => callbacks.onCall({ ...call(review, 1), analyst_generation: "chet-1" }));

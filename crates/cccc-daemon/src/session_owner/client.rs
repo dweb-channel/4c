@@ -157,14 +157,21 @@ impl Client {
         }
     }
 
-    pub(super) fn submit_chet(&self, command: serde_json::Value) -> io::Result<(u64, uuid::Uuid)> {
+    pub(super) fn submit_chet(
+        &self,
+        chet: Option<&str>,
+        command: serde_json::Value,
+    ) -> io::Result<(u64, uuid::Uuid)> {
         if self.address.contract < 3 {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Chet holder protocol is unavailable",
             ));
         }
-        match self.change(Mutation::Chet { command })? {
+        match self.change(Mutation::Chet {
+            chet: chet.map(str::to_owned),
+            command,
+        })? {
             Response::ChetAdmitted { epoch, ticket } => Ok((epoch, ticket)),
             Response::Failed { error } => Err(failure(error)),
             _ => Err(invalid_response()),
@@ -520,7 +527,7 @@ impl Client {
             .lock()
             .map_err(|_| io::Error::other("owner client lock poisoned"))?;
         if current.is_none()
-            && matches!(&mutation, Mutation::Chet { command } if super::chet::is_query(command))
+            && matches!(&mutation, Mutation::Chet { command, .. } if super::chet::is_query(command))
         {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,

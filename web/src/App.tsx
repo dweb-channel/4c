@@ -9,6 +9,7 @@ import { ReleaseUpdateNotice, WebUpdateNotice } from "./components/app/WebUpdate
 import { AppFeedback } from "./components/app/AppFeedback";
 import { DaemonVersionNotice } from "./components/app/DaemonVersionNotice";
 import { useCodexVoiceShell } from "./features/codexVoice/useCodexVoiceShell";
+import { useChetsStore } from "./stores/useChetsStore";
 import { useChetAttention } from "./features/chet/useChetAttention";
 import { VoiceMenuKey } from "./features/codexVoice/VoiceMenuKey";
 import { VoiceStatusBar } from "./features/codexVoice/VoiceStatusBar";
@@ -528,7 +529,10 @@ export default function App({
     codexVoice.controller,
     Boolean(codexVoice.chet.status?.start_problem || codexVoice.chet.status?.restart_required),
   );
-  const showChetAttention = voiceAllowed && chetAttention;
+  const furtherAttention = useChetsStore((state) =>
+    Object.values(state.summaries).some((summary) => summary.attention),
+  );
+  const showChetAttention = voiceAllowed && (chetAttention || furtherAttention);
   const voiceMenuKey = voiceAllowed ? (
     <div className="shrink-0 border-r border-[var(--glass-border-subtle)] md:hidden">
       <VoiceMenuKey controller={codexVoice.controller} onOpenPanel={codexVoice.openCallPanel} />

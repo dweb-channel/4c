@@ -16,6 +16,7 @@ import { ModalFrame } from "./ModalFrame";
 import { ActorConfigTabs } from "./ActorConfigTabs";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { JoinSharedGroupForm } from "../../features/sharedGroups/JoinSharedGroupForm";
+import { ChetCreateForm } from "../../features/chet/ChetCreateForm";
 import { useGroupStore, useUIStore } from "../../stores";
 import { revealMessageConversation } from "../../stores/chatMessageNavigation";
 
@@ -45,6 +46,9 @@ export interface CreateGroupModalProps {
   onCreateDirectory: (parent: string, name: string) => Promise<boolean>;
   onCreateGroup: () => void;
   onSelectGroup?: (id: string) => void;
+  /** Offers a Chet too, and opens the one created. */
+  onChetCreated?: (id: string) => void;
+  defaultChetRuntime?: string;
   onClose: () => void;
   onCancelAndReset: () => void;
 }
@@ -72,6 +76,8 @@ export function CreateGroupModal({
   onCreateDirectory,
   onCreateGroup,
   onSelectGroup,
+  onChetCreated,
+  defaultChetRuntime,
   onClose,
   onCancelAndReset,
 }: CreateGroupModalProps) {
@@ -79,6 +85,7 @@ export function CreateGroupModal({
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [joinVisited, setJoinVisited] = useState(initialTab === "join");
   const [existingBusy, setExistingBusy] = useState(false);
+  const [chetSaving, setChetSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
   const isAdmin = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
   const canSelectGroup = isAdmin && Boolean(onSelectGroup);
@@ -92,9 +99,13 @@ export function CreateGroupModal({
   const activeTab = canSelectGroup && !creating ? entryTab : "blank";
   const existingActive = activeTab === "existing";
   const joinActive = activeTab === "join";
-  const modalTitle = t(joinActive ? "joinShared.tab" : "createGroup.title");
+  const chetOffered = isAdmin && Boolean(onChetCreated);
+  const chetActive = activeTab === "chet";
+  const modalTitle = t(
+    joinActive ? "joinShared.tab" : chetOffered ? "createGroup.titleWithChet" : "createGroup.title",
+  );
   const switchingDisabledReason =
-    existingActive && existingBusy ? t("createGroup.creating") : undefined;
+    (existingActive && existingBusy) || chetSaving ? t("createGroup.creating") : undefined;
   useEffect(() => {
     if (!isOpen) {
       setSelectedTab(null);
@@ -105,12 +116,15 @@ export function CreateGroupModal({
       setJoinVisited(true);
     }
   }, [isOpen, joinActive]);
+  const cancel = () => {
+    if (!chetSaving) onCancelAndReset();
+  };
   useChatObscuringViewOnPhone(isOpen);
   const pathInputRef = useRef<HTMLInputElement>(null);
   // 直达 join 标签时 pathInputRef 位于隐藏面板，不传入以免 focus() 失效导致焦点留在下层，
   // 同时让 useModalA11y 聚焦弹窗内首个按钮，避免在触屏设备上强弹软键盘。
   const initialFocusRef = initialTab === "blank" ? pathInputRef : undefined;
-  const { modalRef } = useModalA11y(isOpen, onCancelAndReset, { initialFocusRef });
+  const { modalRef } = useModalA11y(isOpen, cancel, { initialFocusRef });
   if (!isOpen) return null;
 
   // By the kind the server sends, not the name: the name of home and the current folder is
@@ -139,12 +153,13 @@ export function CreateGroupModal({
     <ModalFrame
       isOpen={isOpen}
       isDark={isDark}
-      onClose={onCancelAndReset}
+      onClose={cancel}
+      closeDisabled={chetSaving}
       titleId="create-group-title"
       title={
         <div>
           <div className="text-lg font-semibold text-[var(--color-text-primary)]">{modalTitle}</div>
-          {!joinActive && (
+          {!joinActive && !chetActive && (
             <div className="text-sm mt-1 text-[var(--color-text-muted)]">
               {t(existingActive ? "createGroup.subtitleExisting" : "createGroup.subtitle")}
             </div>
@@ -291,7 +306,8 @@ export function CreateGroupModal({
           {
             id: "existing",
             label: t("createGroup.fromExistingSessions"),
-            disabledReason: entryDisabledReason,
+            disabledReason:
+              entryDisabledReason ?? (chetSaving ? switchingDisabledReason : undefined),
             panel:
               canSelectGroup && onSelectGroup ? (
                 <LocalSessionsPicker
@@ -324,6 +340,32 @@ export function CreateGroupModal({
                 </div>
               ) : null,
           },
+          ...(chetOffered && onChetCreated
+            ? [
+                {
+                  id: "chet",
+                  label: "Chet",
+                  disabledReason: creating
+                    ? t("createGroup.creating")
+                    : existingBusy
+                      ? switchingDisabledReason
+                      : undefined,
+                  // Kept while another tab is open, so what was typed stays.
+                  panel: (
+                    <ChetCreateForm
+                      defaultRuntime={defaultChetRuntime}
+                      saving={chetSaving}
+                      onSavingChange={setChetSaving}
+                      onCancel={cancel}
+                      onCreated={(id) => {
+                        onCancelAndReset();
+                        onChetCreated(id);
+                      }}
+                    />
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
     </ModalFrame>

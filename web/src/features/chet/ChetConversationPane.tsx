@@ -5,11 +5,19 @@ import { Button } from "../../components/ui/button";
 import type { ChetStartProblem } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
+import { useChetDomId, useChetName, useChetScope } from "./chetScope";
 import { useVoiceViewedChetResults } from "../codexVoice/useVoiceViewedMessages";
 import { isAcpAuthenticationCode } from "../../utils/runtimeConfirmationKeys";
 import { ChetComposer } from "./ChetComposer";
-import { ChetStopWorkButton } from "./ChetLifecycleKey";
-import { chetConfirmationGeneration, chetDimTipKey, chetPause } from "./chetLifecycle";
+import { ChetLifecycleKey, ChetStopWorkButton } from "./ChetLifecycleKey";
+import {
+  chetConfirmationGeneration,
+  chetDimTipKey,
+  chetLifecycleNoteKey,
+  chetMasked,
+  chetPause,
+} from "./chetLifecycle";
+import { ChetStoppedMask } from "./ChetStoppedMask";
 import { ChetTimeline } from "./ChetTimelineView";
 import { savedTurnsNotYetLoaded } from "./chetTimeline";
 import type { ChetConversation, ChetLifecycleFailure } from "./useChetConversation";
@@ -42,7 +50,10 @@ export function ChetConversationPane({
 }) {
   const { t } = useTranslation("modals");
   const paneRef = useRef<HTMLElement | null>(null);
-  useVoiceViewedChetResults(paneRef, true);
+  const name = useChetName();
+  const domId = useChetDomId();
+  // Only the first Chet has voice, whose notifications skip what was read here.
+  useVoiceViewedChetResults(paneRef, !useChetScope());
   const hasUnknownSend = chet.items.some(
     (item) => item.kind === "request" && item.state === "send_unknown",
   );
@@ -78,7 +89,7 @@ export function ChetConversationPane({
       ? chet.status.fresh_start_token
       : null;
   const startNewSession = () => {
-    if (!freshStartToken || !window.confirm(t("chet.newSessionStartConfirm"))) return;
+    if (!freshStartToken || !window.confirm(t("chet.newSessionStartConfirm", { name }))) return;
     void chet.startNewChet(freshStartToken);
   };
   const notices = [
@@ -91,11 +102,12 @@ export function ChetConversationPane({
     chet.lifecycleError ? lifecycleFailureText(t, chet.lifecycleError) : "",
   ].filter(Boolean);
   const pause = chetPause(chet.lifecycle);
+  const masked = chetMasked(chet);
   return (
     <section
       ref={paneRef}
       className={`${visible ? "flex" : "hidden"} min-h-0 min-w-0 flex-col`}
-      id="codex-voice-conversation-pane"
+      id={domId("codex-voice-conversation-pane")}
       aria-label={t("chet.conversation")}
     >
       {/* Above the scrolling timeline, so a reader at its end still sees them. */}
@@ -124,68 +136,86 @@ export function ChetConversationPane({
           </SettingsNotice>
         </div>
       ) : null}
-      <ChetTimeline
-        items={chet.items}
-        liveTurns={savedTurnsNotYetLoaded(chet.items, controller.conversation)}
-        liveCallId={controller.call?.generation ?? null}
-        loaded={chet.loaded}
-        hasOlder={chet.hasOlder}
-        loadingOlder={chet.loadingOlder}
-        onLoadOlder={chet.loadOlder}
-        isDark={isDark}
-        onOpenGroupMessage={onOpenGroupMessage}
-        onBringToTerminal={onBringToTerminal}
-        notices={
-          chet.skipped ? (
-            <p className="text-xs text-[var(--color-text-muted)]">
-              {t("chet.skipped", { count: chet.skipped })}
-            </p>
-          ) : null
-        }
-        actions={{
-          problems: chet.problems,
-          storageAvailable: chet.storageAvailable,
-          sendAgainDisabled: hasUnknownSend,
-          resentIds: chet.resentIds,
-          onSendAgain: chet.sendAgain,
-          onRetry: chet.retry,
-          onPutBack: chet.putBack,
-          onDismiss: chet.dismiss,
-          onReviewRecovery,
-        }}
-      />
-      {!pause && controller.analystWorking && desktopActivity !== "open" ? (
-        <div
-          className="flex flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-1.5 text-xs text-[var(--color-text-muted)]"
-          data-chet-working
-        >
-          <span
-            aria-hidden="true"
-            data-status-dot="active"
-            data-status-motion="working"
-            className="h-2 w-2 flex-none rounded-full bg-emerald-400"
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ChetTimeline
+          items={chet.items}
+          liveTurns={savedTurnsNotYetLoaded(chet.items, controller.conversation)}
+          liveCallId={controller.call?.generation ?? null}
+          loaded={chet.loaded}
+          hasOlder={chet.hasOlder}
+          loadingOlder={chet.loadingOlder}
+          onLoadOlder={chet.loadOlder}
+          isDark={isDark}
+          onOpenGroupMessage={onOpenGroupMessage}
+          onBringToTerminal={onBringToTerminal}
+          notices={
+            chet.skipped ? (
+              <p className="text-xs text-[var(--color-text-muted)]">
+                {t("chet.skipped", { count: chet.skipped })}
+              </p>
+            ) : null
+          }
+          actions={{
+            problems: chet.problems,
+            storageAvailable: chet.storageAvailable,
+            sendAgainDisabled: hasUnknownSend,
+            resentIds: chet.resentIds,
+            onSendAgain: chet.sendAgain,
+            onRetry: chet.retry,
+            onPutBack: chet.putBack,
+            onDismiss: chet.dismiss,
+            onReviewRecovery,
+          }}
+        />
+        {!pause && controller.analystWorking && desktopActivity !== "open" ? (
+          <div
+            className="flex flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-1.5 text-xs text-[var(--color-text-muted)]"
+            data-chet-working
+          >
+            <span
+              aria-hidden="true"
+              data-status-dot="active"
+              data-status-motion="working"
+              className="h-2 w-2 flex-none rounded-full bg-emerald-400"
+            />
+            <span>{t("chet.assistantWorking", { name })}</span>
+            <ChetStopWorkButton controller={controller} className="ml-auto !min-h-8" />
+          </div>
+        ) : null}
+        {/* Covered: the draft stays, but nothing here can be typed or sent. */}
+        <div inert={masked}>
+          <ChetComposer
+            draft={chet.draft}
+            storageAvailable={chet.storageAvailable}
+            problem={chet.composerProblem}
+            duplicateRisk={chet.duplicateRisk}
+            onText={chet.setText}
+            onSend={chet.send}
+            onDismissProblem={chet.clearComposerProblem}
+            onReviewRecovery={onReviewRecovery}
+            pausedNotice={
+              pause && !masked && chetLifecycleNoteKey(chet.lifecycle)
+                ? {
+                    text: t(chetLifecycleNoteKey(chet.lifecycle)),
+                    warning: pause !== "stopped",
+                    action:
+                      pause === "stopped" ? null : (
+                        <ChetLifecycleKey chet={chet} variant="outline" />
+                      ),
+                  }
+                : undefined
+            }
+            sendBlocked={
+              pause
+                ? t(chetDimTipKey(pause))
+                : chet.status?.restart_required
+                  ? t("chet.restartRequired.composer")
+                  : ""
+            }
           />
-          <span>{t("chet.assistantWorking")}</span>
-          <ChetStopWorkButton controller={controller} className="ml-auto !min-h-8" />
         </div>
-      ) : null}
-      <ChetComposer
-        draft={chet.draft}
-        storageAvailable={chet.storageAvailable}
-        problem={chet.composerProblem}
-        duplicateRisk={chet.duplicateRisk}
-        onText={chet.setText}
-        onSend={chet.send}
-        onDismissProblem={chet.clearComposerProblem}
-        onReviewRecovery={onReviewRecovery}
-        sendBlocked={
-          pause
-            ? t(chetDimTipKey(pause))
-            : chet.status?.restart_required
-              ? t("chet.restartRequired.composer")
-              : ""
-        }
-      />
+        <ChetStoppedMask chet={chet} shown={masked} />
+      </div>
     </section>
   );
 }

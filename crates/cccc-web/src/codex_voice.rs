@@ -29,6 +29,7 @@ pub(crate) use chet_confirmation::{
 };
 mod chet_events;
 pub(crate) mod chet_lifecycle;
+mod further;
 #[cfg(all(test, unix))]
 mod grok_tests;
 mod held;
@@ -231,6 +232,8 @@ pub(crate) struct CodexVoiceSessions {
     /// Claude's own prompt for a refused Chet start, shown in the Chet panel.
     chet_confirmation: Arc<chet_confirmation::ChetConfirmationSlot>,
     process_recovery: Option<crate::VoiceProcessRecovery>,
+    /// The user's further Chets, kept by the first one. See `further`.
+    further: further::Further,
 }
 
 #[derive(Debug)]

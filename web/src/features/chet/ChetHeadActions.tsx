@@ -9,6 +9,7 @@ import { useUnattendedStore } from "../../stores/useUnattendedStore";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { ChetLifecycleKey } from "./ChetLifecycleKey";
 import { chetLaunchShown } from "./chetLifecycle";
+import { useChetName } from "./chetScope";
 import { useChetRestart } from "./useChetRestart";
 import type { ChetConversation } from "./useChetConversation";
 
@@ -83,12 +84,13 @@ const menuTrigger = cn(buttonVariants({ variant: "outline", size: "sm" }), actio
 const itemClass = `${actorMenuItemClass} max-sm:min-h-11`;
 
 export function ChetHeadActions({ controller, chet }: Props) {
+  const name = useChetName();
   const { t } = useTranslation(["modals", "actors"]);
   const actions = useSessionActions({ controller, chet });
   return (
     <ChetLifecycleKey chet={chet} className={actionSize}>
       <ActorMenu
-        label={t("actors:actorControls", { actor: "Chet" })}
+        label={t("actors:actorControls", { actor: name })}
         triggerText={t("modals:chet.lifecycle.actions")}
         triggerClassName={menuTrigger}
         disabled={actions.busy}
@@ -126,7 +128,7 @@ export function ChetHeadActions({ controller, chet }: Props) {
               disabled={actions.busy}
               onClick={() => run(actions.stop)}
             >
-              {t("modals:chet.lifecycle.stop")}
+              {t("modals:chet.lifecycle.stop", { name })}
             </button>
           </>
         )}
@@ -142,6 +144,7 @@ const labelClass = "@max-[520px]/chet:hidden";
 
 export function ChetActionBar({ controller, chet, interrupt }: Props & { interrupt?: () => void }) {
   const { t } = useTranslation(["modals", "actors", "common"]);
+  const name = useChetName();
   const actions = useSessionActions({ controller, chet });
   // 没在运行时底栏无事可做，整条隐藏，不留空条。
   if (chetLaunchShown(chet)) return null;
@@ -162,7 +165,7 @@ export function ChetActionBar({ controller, chet, interrupt }: Props & { interru
             onClick={actions.stop}
           >
             <StopIcon size={16} />
-            {t("modals:chet.lifecycle.stop")}
+            {t("modals:chet.lifecycle.stop", { name })}
           </Button>
           <Button
             type="button"

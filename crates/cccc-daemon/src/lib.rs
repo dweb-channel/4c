@@ -59,7 +59,7 @@ pub mod experimental_codex_voice {
     pub use crate::ops::codex_voice_analyst::{
         AcpAuthenticationRequired, ClaudeConfirmationCommand, LaunchConfig, TurnReceipt,
         claude_confirmation_command, claude_confirmation_signature, hermes_setup_required,
-        untrusted_claude_workspace,
+        remove_claude_chet_settings, untrusted_claude_workspace,
     };
     pub use crate::ops::codex_voice_controller::{
         CodexVoiceAnalyst, CodexVoiceCall, DEFAULT_REALTIME_VOICE, FinalProjection,

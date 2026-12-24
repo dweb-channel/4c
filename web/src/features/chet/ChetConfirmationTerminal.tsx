@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { TerminalIcon } from "../../components/Icons";
 import { getCodexVoiceTerminalWebSocketUrl } from "../../services/api";
 import { NativeSessionTerminal } from "../voice/NativeSessionTerminal";
+import { useChetScope } from "./chetScope";
 
 type Props = { generation: string; isVisible: boolean; workspace?: string };
 
@@ -12,9 +13,10 @@ type Props = { generation: string; isVisible: boolean; workspace?: string };
  */
 export function ChetConfirmationTerminal({ generation, isVisible, workspace }: Props) {
   const { t } = useTranslation("modals");
+  const chet = useChetScope()?.id;
   const buildWebSocketUrl = useCallback(
-    (query: string) => getCodexVoiceTerminalWebSocketUrl(generation, query),
-    [generation],
+    (query: string) => getCodexVoiceTerminalWebSocketUrl(generation, query, chet),
+    [chet, generation],
   );
 
   return (

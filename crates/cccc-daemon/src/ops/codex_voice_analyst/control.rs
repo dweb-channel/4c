@@ -64,6 +64,11 @@ fn only_known_accounts_or_explicitly_disabled_auth_skip_the_codex_hold() {
 }
 
 impl AnalystSession {
+    /// The role text for a Runtime that has no place of its own for it.
+    pub(crate) fn analyst_instructions(&self) -> std::borrow::Cow<'static, str> {
+        super::launch::analyst_instructions(&self.environment)
+    }
+
     /// Check before launching this viewer. A late account change cannot tell
     /// us if the login UI still needs the user's final confirmation.
     pub(crate) async fn hold_codex_viewer(&self) -> bool {

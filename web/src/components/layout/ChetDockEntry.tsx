@@ -24,6 +24,7 @@ export function ChetDockEntry({
   chetDim = null,
   compact = false,
   half = false,
+  listOpen,
   onOpen,
 }: {
   controller: CodexVoiceSessionController;
@@ -34,6 +35,8 @@ export function ChetDockEntry({
   chetDim?: ChetDim | null;
   compact?: boolean;
   half?: boolean;
+  /** With several Chets the entry opens their list; whether it is open. */
+  listOpen?: boolean;
   onOpen: () => void;
 }) {
   const { t } = useTranslation(["layout", "modals", "actors"]);
@@ -70,7 +73,9 @@ export function ChetDockEntry({
     .join(" · ");
   const unreadLabel = chetUnread ? t("modals:chet.unread") : "";
   const title = ["Chet", status, unreadLabel].filter(Boolean).join(" · ");
-  const label = [t("modals:chet.open"), unreadLabel].filter(Boolean).join(" · ");
+  const label = [t(listOpen === undefined ? "modals:chet.open" : "modals:chet.switch"), unreadLabel]
+    .filter(Boolean)
+    .join(" · ");
   const head = (
     <span
       className="relative flex h-8 min-h-[32px] w-8 min-w-[32px] flex-none items-center justify-center rounded-xl bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]"
@@ -108,6 +113,8 @@ export function ChetDockEntry({
             : "flex-1 gap-2.5 px-1.5 py-1",
       )}
       aria-label={label}
+      aria-haspopup={listOpen === undefined ? undefined : "dialog"}
+      aria-expanded={listOpen}
       title={title}
       data-chet-dock-entry={compact ? "compact" : "full"}
     >

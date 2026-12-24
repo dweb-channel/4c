@@ -11,8 +11,11 @@ import { chetWarningNeedsUser } from "./chetWarnings";
 export function useChetAttention(
   controller: Pick<CodexVoiceSessionController, "analyst" | "analystError" | "readiness">,
   blocked: boolean,
+  /** Only the first Chet takes unattended copies. */
+  takesUnattended = true,
 ): boolean {
-  const unattended = useUnattendedStore((state) => state.unattended?.enabled === true);
+  const unattended =
+    useUnattendedStore((state) => state.unattended?.enabled === true) && takesUnattended;
   const analyst = controller.analyst;
   // A plain disconnect that reconnects on its own needs nothing from the user.
   const autoRecovering = isAutoRecoveringAnalystDisconnect(analyst);

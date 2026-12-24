@@ -23,6 +23,8 @@ pub mod capability_legacy;
 mod capability_legacy_tests;
 pub mod capability_recommendations;
 pub mod chet_history;
+pub mod chet_home;
+pub mod chets;
 pub mod cloudflared;
 pub mod codex_voice_settings;
 pub mod connect;
