@@ -6449,7 +6449,7 @@ Args:
   by?: "user";
   active: boolean;                    // true = switch to fallback, false = restore primary
   expected_profile_revision?: number; // optional optimistic check on target Profile revision
-  start?: boolean;                    // default true
+  start?: boolean;                    // default: keeps the Actor's current enabled state
 }
 ```
 
@@ -6488,6 +6488,10 @@ Notes:
   `active: false` while already on primary) returns
   `{ group_id, actor_id, switched: false, fallback_active, completion: "done", actor }`
   without overwriting the stashed primary record.
+- Start behavior: when `start` is omitted (or null), the switch keeps the
+  Actor's current `enabled` state — an enabled Actor starts on the new runtime,
+  while a stopped Actor only swaps its configuration and stays stopped
+  (`start: "stopped"`). Passing `start: true` or `start: false` overrides this.
 - Active fallback read-only protection: while `fallback_active === true`,
   `actor_update` rejects edits to runtime settings, Profile link/action, and
   fallback Profile fields with `fallback_active` (metadata such as `title`,

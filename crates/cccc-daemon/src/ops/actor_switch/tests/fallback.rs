@@ -1,7 +1,4 @@
-//! 备用 Runtime Profile 切换（`actor_fallback_switch`）完整测试：
-//! 覆盖寄存主配置、私有环境变量无损还原、备用进程隔离、Profile 主配置更新/缺失、
-//! 只读保护、权限、Profile 引用与强删保护、永久切换清理、脱敏（group_show/事件/导出复制）、
-//! 成员删除清理，以及停机失败、启动失败与写入后崩溃/重启恢复。
+//! Integration tests for fallback Runtime Profile switching (`actor_fallback_switch`).
 use super::*;
 use cccc_contracts::{ActorRuntime, ActorSubmit, RuntimeMode};
 use cccc_core::fallback_primaries;
@@ -94,7 +91,6 @@ fn custom_primary_with_private_env_switches_to_fallback_and_restores_verbatim() 
     assert!(bind.ok, "bind fallback: {:?}", bind.error);
     let primary_before = fixture.actor();
 
-    // 切至备用（start=false，验证不启动进程时也能完整提交和切换）。
     let switched = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": true, "start": false}),
@@ -116,7 +112,7 @@ fn custom_primary_with_private_env_switches_to_fallback_and_restores_verbatim() 
     assert!(during.env.is_empty());
     assert!(fallback_primaries::is_active(&fixture.group(), &during));
 
-    // 备用进程只能拿到备用 Profile 的环境变量，拿不到主配置的公开 env 和私有 env。
+    // Fallback process must only see fallback Profile secrets, never primary env.
     let effective_during =
         actor_secrets::effective_values(&fixture.home, &fixture.group_id, &during)
             .expect("effective env in fallback");
@@ -131,7 +127,7 @@ fn custom_primary_with_private_env_switches_to_fallback_and_restores_verbatim() 
     assert!(!effective_during.contains_key("PRIMARY_PUBLIC_TOKEN"));
     assert!(!effective_during.contains_key("PRIMARY_API_KEY"));
 
-    // 私有环境变量文件原地保留，没有被删除或改写。
+    // Private env file stays untouched on disk.
     let raw_private =
         actor_secrets::values(&fixture.home, &fixture.group_id, "x").expect("stored private env");
     assert_eq!(
@@ -139,7 +135,7 @@ fn custom_primary_with_private_env_switches_to_fallback_and_restores_verbatim() 
         Some("sk-primary-123")
     );
 
-    // 再次请求 active=true 是幂等的，不得覆盖已寄存的主配置。
+    // Repeated activation must be idempotent and never overwrite the stashed primary.
     let idempotent = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": true, "start": false}),
@@ -154,7 +150,6 @@ fn custom_primary_with_private_env_switches_to_fallback_and_restores_verbatim() 
         ActorRuntime::Claude
     );
 
-    // 切回主配置，逐字段还原，私有环境变量重新生效。
     let restored = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": false, "start": false}),
@@ -233,7 +228,6 @@ fn profile_primary_relinks_latest_revision_and_refuses_when_missing() {
     assert!(linked.ok, "link primary + fallback: {:?}", linked.error);
     assert_eq!(fixture.actor().command, vec!["claude", "--v1"]);
 
-    // 切至备用，然后修改主 Profile（revision 递增，命令变为 --v2）。
     let activated = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": true, "start": false}),
@@ -250,7 +244,7 @@ fn profile_primary_relinks_latest_revision_and_refuses_when_missing() {
         BTreeMap::from([("CLAUDE_KEY".into(), "v2".into())]),
     );
 
-    // 切回主配置应按最新 revision 重新 link。
+    // Restoring a Profile-backed primary re-links its latest revision.
     let restored = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": false, "start": false}),
@@ -262,7 +256,7 @@ fn profile_primary_relinks_latest_revision_and_refuses_when_missing() {
     assert_eq!(actor.command, vec!["claude", "--v2"]);
     assert_eq!(actor.profile_revision_applied, 2);
 
-    // 再次切至备用，模拟主 Profile 意外从存储文件消失。
+    // Simulate out-of-band removal of the primary Profile while fallback is active.
     assert!(
         fixture
             .request(
@@ -287,7 +281,6 @@ fn profile_primary_relinks_latest_revision_and_refuses_when_missing() {
         json!({"actor_id": "x", "active": false, "start": false}),
     );
     assert_eq!(code(missing), "fallback_primary_unavailable");
-    // 成员保持备用态且寄存记录未被破坏。
     assert_eq!(fixture.actor().runtime, ActorRuntime::Antigravity);
     assert!(fallback_primaries::is_active(
         &fixture.group(),
@@ -326,7 +319,6 @@ fn fallback_validation_enforces_different_runtime_and_managed_non_web_model() {
         BTreeMap::new(),
     );
 
-    // 未配备用时切换 -> fallback_not_configured。
     assert_eq!(
         code(fixture.request(
             "actor_fallback_switch",
@@ -335,7 +327,6 @@ fn fallback_validation_enforces_different_runtime_and_managed_non_web_model() {
         "fallback_not_configured"
     );
 
-    // 同运行时配置 -> fallback_same_runtime（actor_update 和 actor_add）。
     assert_eq!(
         code(fixture.request(
             "actor_update",
@@ -355,7 +346,6 @@ fn fallback_validation_enforces_different_runtime_and_managed_non_web_model() {
         "fallback_same_runtime"
     );
 
-    // Web Model 成员不能配备用，Web Model Profile 也不能当备用。
     assert_eq!(
         code(fixture.request(
             "actor_add",
@@ -375,7 +365,7 @@ fn fallback_validation_enforces_different_runtime_and_managed_non_web_model() {
         "invalid_args"
     );
 
-    // 配置时不同运行时，后续备用 Profile 被改回同运行时 -> 激活时拦下 fallback_same_runtime。
+    // Recheck runtime conflict at activation in case the fallback Profile changed later.
     assert!(
         fixture
             .request(
@@ -401,7 +391,6 @@ fn fallback_validation_enforces_different_runtime_and_managed_non_web_model() {
         "fallback_same_runtime"
     );
 
-    // 原生会话成员不能配备用。
     let source = fixture.source("native-fb", true);
     fixture.switch(native_target(&source));
     assert_eq!(
@@ -451,7 +440,6 @@ fn fallback_active_locks_runtime_profile_and_private_env_while_allowing_metadata
             .ok
     );
 
-    // 所有运行配置 / Profile / 备用 Profile 修改都优先返回 fallback_active。
     for args in [
         json!({"actor_id": "x", "patch": {"runtime": "claude"}}),
         json!({"actor_id": "x", "patch": {"command": ["other"]}}),
@@ -460,7 +448,7 @@ fn fallback_active_locks_runtime_profile_and_private_env_while_allowing_metadata
         json!({"actor_id": "x", "profile_id": "other-claude", "patch": {}}),
         json!({"actor_id": "x", "profile_action": "convert_to_custom", "patch": {}}),
         json!({"actor_id": "x", "patch": {"fallback_profile_id": ""}}),
-        // 即使改成与当前相同的备用 Profile，也先返回 fallback_active 而非 fallback_same_runtime。
+        // Must report `fallback_active` rather than `fallback_same_runtime`.
         json!({"actor_id": "x", "patch": {"fallback_profile_id": "fb-agy"}}),
     ] {
         assert_eq!(
@@ -470,7 +458,6 @@ fn fallback_active_locks_runtime_profile_and_private_env_while_allowing_metadata
         );
     }
 
-    // 私有环境变量写操作优先返回 fallback_active。
     assert_eq!(
         code(fixture.request(
             "actor_env_private_update",
@@ -479,7 +466,6 @@ fn fallback_active_locks_runtime_profile_and_private_env_while_allowing_metadata
         "fallback_active"
     );
 
-    // 标题、模型声明、工作目录等非运行元数据照常可改可保存。
     let meta = fixture.request(
         "actor_update",
         json!({
@@ -499,7 +485,6 @@ fn fallback_active_locks_runtime_profile_and_private_env_while_allowing_metadata
     assert_eq!(meta.result["actor"]["fallback_active"], json!(true));
     assert_eq!(meta.result["actor"]["primary_runtime"], json!("codex"));
 
-    // 切回主配置后，备用态改过的标题和模型声明依然保留。
     assert!(
         fixture
             .request(
@@ -535,7 +520,6 @@ fn fallback_requires_admin_and_profile_link_permission() {
         BTreeMap::new(),
     );
 
-    // bob 无权读取 alice 的私有 Profile：配置为备用必须被拒绝。
     let denied_bind = fixture.request(
         "actor_update",
         json!({
@@ -551,7 +535,6 @@ fn fallback_requires_admin_and_profile_link_permission() {
     );
     assert_eq!(code(denied_bind), "permission_denied");
 
-    // 管理员可以配置 global-agy，但非管理员和云连接器不能调用 actor_fallback_switch。
     assert!(
         fixture
             .request(
@@ -621,7 +604,6 @@ fn profile_usage_counts_fallback_and_stashed_primary_and_blocks_force_detach_whe
             .ok
     );
 
-    // 非备用态：usage_ref 计入备用引用；不带 force_detach 删除被拒。
     let profiles = ProfileStore::new(fixture.home.clone()).expect("profiles");
     let fallback_usage = profiles.usage("p-fallback").expect("usage");
     assert_eq!(fallback_usage.len(), 1);
@@ -631,7 +613,6 @@ fn profile_usage_counts_fallback_and_stashed_primary_and_blocks_force_detach_whe
         "profile_in_use"
     );
 
-    // 切至备用态：备用 Profile 和寄存的主 Profile 均计入 usage_ref，且两者均禁止删除（含 force_detach）。
     assert!(
         fixture
             .request(
@@ -661,7 +642,7 @@ fn profile_usage_counts_fallback_and_stashed_primary_and_blocks_force_detach_whe
         );
     }
 
-    // 切回主配置后，对未激活的备用 Profile 执行 force_detach 只清除备用位，不动主配置。
+    // Once restored, force_detach clears only the idle fallback slot.
     assert!(
         fixture
             .request(
@@ -724,7 +705,7 @@ fn permanent_runtime_switch_in_fallback_drops_stash_and_clears_private_env() {
     );
     assert!(!fixture.private_keys().is_empty());
 
-    // 在备用态下执行普通永久切换（即使目标也是 Profile），应清除寄存记录和主配置的私有环境变量。
+    // Even switching permanently to another Profile must drop the stash and clear private env.
     fixture.switch(json!({
         "kind": "managed",
         "profile_id": "perm-codex",
@@ -773,7 +754,6 @@ fn redacts_stashed_env_from_group_show_actor_list_events_and_group_copy_and_prun
             .ok
     );
 
-    // 1. group_show 不得包含 fallback_primaries 或主配置 env 敏感值，但成员行含派生字段。
     let shown = fixture.request("group_show", json!({}));
     assert!(shown.ok, "{:?}", shown.error);
     let shown_json = serde_json::to_string(&shown.result).expect("serialize group_show");
@@ -789,7 +769,6 @@ fn redacts_stashed_env_from_group_show_actor_list_events_and_group_copy_and_prun
         json!("claude")
     );
 
-    // 2. actor_list 不得泄露主配置 env，仅返回 fallback_active 与 primary_runtime。
     let listed = fixture.request("actor_list", json!({}));
     assert!(listed.ok, "{:?}", listed.error);
     let listed_json = serde_json::to_string(&listed.result).expect("serialize actor_list");
@@ -801,7 +780,6 @@ fn redacts_stashed_env_from_group_show_actor_list_events_and_group_copy_and_prun
         json!("claude")
     );
 
-    // 3. ledger 里的切换事件和交接通知也不得泄露主配置 env。
     let ledger_path = fixture
         .store()
         .ledger_path(&fixture.group_id)
@@ -819,8 +797,6 @@ fn redacts_stashed_env_from_group_show_actor_list_events_and_group_copy_and_prun
             .contains("top-secret-public-marker")
     );
 
-    // 4. group_copy::export -> import 到无对应 Profile 的新 Home 后：
-    //    导入后的 group.yaml 不包含主配置 env 敏感值，缺失的 fallback_profile_id 被清理且 env 为空。
     let (zip_bytes, _manifest, _filename) =
         cccc_core::group_copy::export(&fixture.store(), &fixture.group_id).expect("export");
     let other_temp = tempfile::tempdir().expect("other home");
@@ -846,7 +822,6 @@ fn redacts_stashed_env_from_group_show_actor_list_events_and_group_copy_and_prun
         .expect("stashed primary kept without env");
     assert!(imported_stash.env.is_empty());
 
-    // 5. 删除成员时同步清除其寄存记录。
     let removed = fixture.request("actor_remove", json!({"actor_id": "x"}));
     assert!(removed.ok, "remove actor: {:?}", removed.error);
     assert!(fallback_primaries::records(&fixture.group()).is_empty());
@@ -875,7 +850,7 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     );
     let before = fixture.actor();
 
-    // 1. 提交前阻塞（模拟停机/围栏阶段失败，如 browser work lock 被占用）：原配置与私有 env 均不受影响。
+    // Pre-commit busy refusal must leave primary and private env untouched.
     let lock = actor_runtime::hold_browser_work(&fixture.home, &fixture.group_id, "x")
         .expect("acquire browser lock");
     let busy = fixture.request(
@@ -891,7 +866,7 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     ));
     assert!(!fixture.private_keys().is_empty());
 
-    // 2. 停机确认失败场景（incomplete）：不修改主配置也不删私有 env。
+    // Unconfirmed stop failure reports incomplete without touching primary or secrets.
     let hold = Hold {
         _browser_work: actor_runtime::hold_browser_work(&fixture.home, &fixture.group_id, "x")
             .expect("hold"),
@@ -918,7 +893,7 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     assert_eq!(fixture.actor().runtime, ActorRuntime::Claude);
     assert!(!fixture.private_keys().is_empty());
 
-    // 3. 提交成功但启动备用进程失败：切换已生效并报告 start=error，仍可无损切回主配置。
+    // Post-commit start failure keeps the committed fallback and remains restorable.
     let start_fail = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": true, "start": true}),
@@ -939,7 +914,6 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     ));
     assert!(!fixture.private_keys().is_empty());
 
-    // 切回主配置（start=false）后完全复原。
     assert!(
         fixture
             .request(
@@ -952,7 +926,7 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     assert_eq!(fixture.actor().submit, ActorSubmit::Newline);
     assert_eq!(fixture.actor().runtime_mode, RuntimeMode::Default);
 
-    // 4. 提交前交接结算 I/O 失败（ledger 不可读）：安全回滚，原配置与私有 env 丝毫未动。
+    // Pre-commit ledger I/O failure during handoff settlement leaves state unchanged.
     let ledger_path = fixture
         .store()
         .ledger_path(&fixture.group_id)
@@ -976,8 +950,8 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     std::fs::remove_dir(&ledger_path).expect("remove blocker dir");
     std::fs::write(&ledger_path, &saved_ledger).expect("restore ledger");
 
-    // 5. 写入 Group 后、completion 完成前进程崩溃（模拟 commit 落盘后 daemon 退出再重启）：
-    //    先用真实 commit() 原子写入备用态、寄存记录与 pending SwitchRecord，再模拟 daemon 重启执行 complete_stranded。
+    // Simulate a crash right after atomic commit, then recover via daemon startup's
+    // `complete_stranded` and verify primary restore still recovers all fields and secrets.
     let current = fixture.actor();
     let group_before = fixture.group();
     let stashed = fallback_primaries::StashedPrimary::capture(&current);
@@ -1034,7 +1008,6 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
         "private env must stay intact across crash after commit"
     );
 
-    // 模拟 daemon 启动恢复（complete_stranded）。
     complete_stranded(&fixture.home, &fixture.group());
     assert!(
         !runtime_switches::has_pending(&fixture.group(), "x"),
@@ -1046,7 +1019,6 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
     ));
     assert!(!fixture.private_keys().is_empty());
 
-    // 重启恢复后仍能完整切回主配置，逐字段和私有环境变量不丢。
     let restored_after_restart = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": false, "start": false}),
@@ -1074,4 +1046,69 @@ fn handles_pre_commit_busy_start_failure_and_crash_after_commit_restart_restore(
         Some("sk-primary-123")
     );
     assert!(fallback_primaries::records(&fixture.group()).is_empty());
+}
+
+#[test]
+fn omitted_start_preserves_stopped_and_enabled_states() {
+    let fixture = Fixture::new();
+    upsert_profile(
+        &fixture.home,
+        "fb-stopped-check",
+        "antigravity",
+        &["/nonexistent/cccc-fallback-should-not-launch-when-stopped"],
+        "global",
+        "",
+        BTreeMap::new(),
+    );
+    configure_custom_claude_primary(&fixture);
+    assert!(
+        fixture
+            .request(
+                "actor_update",
+                json!({
+                    "actor_id": "x",
+                    "patch": {"fallback_profile_id": "fb-stopped-check", "enabled": false}
+                }),
+            )
+            .ok
+    );
+    assert!(!fixture.actor().enabled);
+
+    // Stopped member switching without `start` stays stopped instead of launching.
+    let to_fallback = fixture.request(
+        "actor_fallback_switch",
+        json!({"actor_id": "x", "active": true}),
+    );
+    assert!(to_fallback.ok, "{:?}", to_fallback.error);
+    assert_eq!(to_fallback.result["start"], json!("stopped"));
+    assert_eq!(to_fallback.result["started"], json!(false));
+    assert!(!fixture.actor().enabled);
+    assert_eq!(fixture.actor().runtime, ActorRuntime::Antigravity);
+
+    let to_primary = fixture.request(
+        "actor_fallback_switch",
+        json!({"actor_id": "x", "active": false}),
+    );
+    assert!(to_primary.ok, "{:?}", to_primary.error);
+    assert_eq!(to_primary.result["start"], json!("stopped"));
+    assert_eq!(to_primary.result["started"], json!(false));
+    assert!(!fixture.actor().enabled);
+    assert_eq!(fixture.actor().runtime, ActorRuntime::Claude);
+
+    // Enabled member switching without `start` stays enabled and attempts startup.
+    assert!(
+        fixture
+            .request(
+                "actor_update",
+                json!({"actor_id": "x", "patch": {"enabled": true}}),
+            )
+            .ok
+    );
+    let enabled_switch = fixture.request(
+        "actor_fallback_switch",
+        json!({"actor_id": "x", "active": true}),
+    );
+    assert!(enabled_switch.ok, "{:?}", enabled_switch.error);
+    assert_eq!(enabled_switch.result["start"], json!("error"));
+    assert!(fixture.actor().enabled);
 }

@@ -74,11 +74,11 @@ enum ConfirmedSource {
 }
 
 enum FallbackMutation {
-    /// 普通永久切换（actor_runtime_switch）：删除寄存主配置记录。
+    /// Permanent switch: drop any stashed primary record.
     Clear,
-    /// 切到备用 Profile：在同一次 mutate 中保存主配置。
+    /// Activate fallback: persist stashed primary in the same Group commit.
     Stash(StashedPrimary),
-    /// 切回主配置：在同一次 mutate 中删除寄存记录。
+    /// Restore primary: remove stashed primary in the same Group commit.
     Restore,
 }
 
@@ -503,7 +503,7 @@ fn plan_managed(
         .validate(actor.runtime)
         .map_err(OpError::invalid)?;
     actor.normalize_runtime_constraints();
-    // 永久切换若变成 Web Model 或与原备用 Profile 同运行时，清除不再适用的备用位。
+    // Clear fallback if a permanent switch makes it invalid (Web Model or same runtime).
     if actor.runtime.is_web_model() {
         actor.clear_fallback_profile();
     } else if actor.has_fallback_profile() {

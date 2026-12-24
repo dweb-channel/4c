@@ -143,8 +143,8 @@ pub(in crate::ops) fn actor_response(
     value
 }
 
-/// 将备用切换派生只读字段（`fallback_active`、`primary_runtime`）注入成员响应对象。
-/// 严禁暴露寄存主配置中的 `env` 或其他内部字段。
+/// Exposes only derived fallback state (`fallback_active`, `primary_runtime`),
+/// never stashed `env` or other internal stash fields.
 pub(in crate::ops) fn apply_fallback_projection(
     group: &GroupDoc,
     actor: &Actor,

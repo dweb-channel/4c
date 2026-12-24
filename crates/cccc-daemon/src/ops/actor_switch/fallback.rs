@@ -1,9 +1,8 @@
-//! 备用 Runtime Profile 一键切换与切回主配置（`actor_fallback_switch`）。
+//! Fallback Runtime Profile switch and primary restore (`actor_fallback_switch`).
 //!
-//! 复用 `actor_switch` 的围栏、停机确认、交接结算、原子提交与 completion 管道：
-//! - 切至备用：在同一次 Group 写入中将主配置存入 `fallback_primaries` 并将成员链接到备用 Profile；
-//! - 切回主配置：在同一次 Group 写入中还原主配置并删除寄存记录（若主配置为 Profile 则按最新版重新 link）；
-//! - 全程不复制也不删除成员私有环境变量文件（`clear_private_env = false`）。
+//! Reuses `actor_switch`'s fence, stop confirmation, handoff settlement, atomic
+//! commit and completion pipeline while keeping the member's private env file
+//! untouched (`clear_private_env = false`).
 use cccc_contracts::{Actor, DaemonRequest, utc_now};
 use cccc_core::fallback_primaries::{self, StashedPrimary};
 use cccc_core::profiles::ProfileStore;
@@ -39,9 +38,9 @@ pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             )
         })?),
     };
-    let start = match request.args.get("start") {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(value)) => *value,
+    let start_arg = match request.args.get("start") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(*value),
         Some(_) => {
             return Err(OpError::new("invalid_args", "start must be a boolean"));
         }
@@ -53,9 +52,12 @@ pub(super) fn switch(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let current = actors::find(&group, &actor_id)
         .cloned()
         .ok_or_else(|| OpError::new("actor_not_found", "actor not found"))?;
+    // Omitting `start` preserves the member's current enabled state so switching
+    // a stopped member only swaps its configuration instead of launching it.
+    let start = start_arg.unwrap_or(current.enabled);
     let stashed = fallback_primaries::for_actor(&group, &current);
 
-    // 幂等处理：已处于目标状态时直接返回最新成员投影，避免重复覆盖寄存的主配置。
+    // Idempotent no-op avoids overwriting the stashed primary on repeated activation.
     if active && stashed.is_some() {
         return object(json!({
             "group_id": group_id,
@@ -297,7 +299,7 @@ fn plan_restore(
         .map_err(OpError::invalid)?;
     actor.normalize_runtime_constraints();
 
-    // 切回自定义主配置时，成员原地保留的私有环境变量将重新生效。
+    // A custom primary resumes reading the member's untouched private env file.
     let stored_private = actor.profile_id.is_empty();
     preflight_managed_start(home, group, &actor, start, stored_private)?;
     actor.enabled = start;

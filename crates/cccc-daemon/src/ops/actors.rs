@@ -20,8 +20,8 @@ use crate::ops::{
 
 const RUNTIME_STATES_KEY: &str = "runtime_states";
 
-/// 处于备用配置运行态（`fallback_active == true`）时禁止修改的字段。
-/// 标题、备注、头像、工作目录等非运行元数据仍可正常修改保存。
+/// Runtime, Profile, and fallback fields locked while `fallback_active` is true;
+/// non-runtime metadata (title, notes, avatar, default scope) stays editable.
 const FALLBACK_ACTIVE_LOCKED_FIELDS: &[&str] = &[
     "runtime",
     "runtime_mode",
@@ -303,7 +303,8 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         ));
     }
     let original_actor = current.clone();
-    // 备用态只读保护：优先返回 `fallback_active`，避免落入 linked readonly 或 same_runtime 误报。
+    // Check active-fallback lock first so callers see `fallback_active` instead
+    // of misleading linked-readonly or same-runtime errors.
     if fallback_primaries::is_active(&group, current) {
         let touches_locked = has_profile_id_arg
             || !profile_action.is_empty()
@@ -317,7 +318,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             ));
         }
     }
-    // 清除备用 Profile 时一并复位 scope/owner，避免残留无效归属字段。
+    // Reset scope/owner when clearing `fallback_profile_id` to avoid stale ownership fields.
     if let Some(raw_fallback_id) = patch.get("fallback_profile_id").and_then(Value::as_str) {
         let trimmed = raw_fallback_id.trim().to_owned();
         if trimmed.is_empty() {
@@ -1545,8 +1546,8 @@ fn normalize_fallback_fields(actor: &mut Actor) {
     }
 }
 
-/// 校验备用 Profile 绑定：仅托管型非 Web Model 成员可配，必须有链接权限，
-/// 且备用 Profile 须为非 Web Model 的活跃运行时，并与主配置运行时不同。
+/// Enforces fallback binding rules: managed non-Web Model actor, caller link
+/// permission, and active non-Web Model fallback Profile with a distinct runtime.
 fn validate_fallback_binding(
     home: &HomeLayout,
     request: &DaemonRequest,

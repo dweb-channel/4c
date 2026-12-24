@@ -169,7 +169,7 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             "Select another Runtime in Chet before deleting this Profile.",
         ));
     }
-    // 备用态下被引用的备用 Profile 或寄存主 Profile 均禁止删除或强制解绑。
+    // Profiles actively used as a fallback or stashed primary cannot be detached until restored.
     if usage
         .iter()
         .any(|linked| linked.get("fallback_active").and_then(Value::as_bool) == Some(true))

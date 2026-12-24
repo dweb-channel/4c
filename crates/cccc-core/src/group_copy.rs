@@ -681,7 +681,7 @@ fn scrub_group(group: &mut GroupDoc) {
     // Only native sources that members left travel with a copy.
     let switches = crate::runtime_switches::for_copy(group);
     crate::runtime_switches::set_records(group, &switches);
-    // 导出/复制时剥离寄存主配置里的 env，避免泄露配置环境变量。
+    // Scrub stashed primary `env` so exported packages carry no secrets.
     let primaries = crate::fallback_primaries::for_copy(group);
     crate::fallback_primaries::set_records(group, &primaries);
     group.extra.remove("im_bridge");

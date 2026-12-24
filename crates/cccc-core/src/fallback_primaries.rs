@@ -1,11 +1,10 @@
-//! 备用 Profile 切换时的主配置寄存记录，存储在 `GroupDoc.extra.fallback_primaries`。
+//! Stashed primary configurations for fallback Profile switches, stored in
+//! `GroupDoc.extra.fallback_primaries`.
 //!
-//! 参照 `runtime_switches` 按 `actor_id` 与 `actor_generation` 匹配：
-//! - 切到备用 Profile 时在同一次 Group 写入中保存主配置（`runtime`、`runtime_mode`、
-//!   `runner`、`submit`、`command`、`env`、`profile_id/scope/owner`）；
-//! - 是否处于备用态由是否存在匹配记录派生，不额外保存布尔值；
-//! - 私有环境变量文件原地保留，不在此处复制或删除；
-//! - `group_show`、成员接口不得暴露本记录；导出/复制群组时必须清空其中的 `env`。
+//! Entries match by `actor_id` and `actor_generation`, like `runtime_switches`.
+//! `fallback_active` is derived from whether a matching entry exists. Unparseable
+//! entries are preserved verbatim on write because a record may be the only copy
+//! of a member's primary configuration.
 use cccc_contracts::{Actor, ActorRuntime, ActorSubmit, RunnerKind, RuntimeMode, utc_now};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,7 +44,8 @@ pub struct StashedPrimary {
 }
 
 impl StashedPrimary {
-    /// 从当前成员捕获主配置快照（不包含私有环境变量文件）。
+    /// Captures the primary fields stored on `Actor`; private env stays in its
+    /// own secret file rather than being duplicated here.
     #[must_use]
     pub fn capture(actor: &Actor) -> Self {
         Self {
@@ -68,13 +68,11 @@ impl StashedPrimary {
         }
     }
 
-    /// 是否匹配指定成员的当前 generation。
     #[must_use]
     pub fn names(&self, actor: &Actor) -> bool {
         self.actor_id == actor.id && self.actor_generation == actors::generation_identity(actor)
     }
 
-    /// 寄存的主配置是否引用了指定 Profile。
     #[must_use]
     pub fn matches_profile(&self, profile_id: &str, scope: &str, owner: &str) -> bool {
         !self.profile_id.is_empty()
@@ -83,7 +81,8 @@ impl StashedPrimary {
             && self.profile_owner == owner
     }
 
-    /// 将自定义主配置还原到成员上（不修改标题、工作目录、备用配置等非运行配置字段）。
+    /// Restores only primary runtime fields so metadata edited during fallback
+    /// (title, notes, avatar, default scope, fallback binding) is preserved.
     pub fn restore_custom_onto(&self, actor: &mut Actor) {
         actor.runtime = self.runtime;
         actor.runtime_mode = self.runtime_mode;
@@ -99,16 +98,30 @@ impl StashedPrimary {
     }
 }
 
-/// 按存储顺序读取所有合法的寄存记录；损坏条目将被忽略。
-#[must_use]
-pub fn records(group: &GroupDoc) -> Vec<StashedPrimary> {
+fn raw_entries(group: &GroupDoc) -> Vec<Value> {
     group
         .extra
         .get(KEY)
         .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn set_raw_entries(group: &mut GroupDoc, entries: Vec<Value>) {
+    if entries.is_empty() {
+        group.extra.remove(KEY);
+    } else {
+        group.extra.insert(KEY.into(), Value::Array(entries));
+    }
+}
+
+/// Valid records in stored order; unparseable entries are skipped on read but
+/// kept intact on targeted mutations.
+#[must_use]
+pub fn records(group: &GroupDoc) -> Vec<StashedPrimary> {
+    raw_entries(group)
         .into_iter()
-        .flatten()
-        .filter_map(|value| serde_json::from_value(value.clone()).ok())
+        .filter_map(|value| serde_json::from_value(value).ok())
         .collect()
 }
 
@@ -123,7 +136,6 @@ pub fn set_records(group: &mut GroupDoc, records: &[StashedPrimary]) {
     }
 }
 
-/// 读取指定成员当前 generation 的寄存主配置记录。
 #[must_use]
 pub fn for_actor(group: &GroupDoc, actor: &Actor) -> Option<StashedPrimary> {
     records(group)
@@ -131,43 +143,71 @@ pub fn for_actor(group: &GroupDoc, actor: &Actor) -> Option<StashedPrimary> {
         .find(|record| record.names(actor))
 }
 
-/// 成员当前是否处于备用配置运行态（由寄存记录派生）。
 #[must_use]
 pub fn is_active(group: &GroupDoc, actor: &Actor) -> bool {
     for_actor(group, actor).is_some()
 }
 
-/// 写入或替换指定成员的寄存主配置记录。
+/// Replaces any parseable entry for `record.actor_id` while keeping unknown or
+/// malformed entries verbatim so unrelated primary data is never lost.
 pub fn stash(group: &mut GroupDoc, record: StashedPrimary) {
-    let mut current = records(group);
-    current.retain(|existing| existing.actor_id != record.actor_id);
-    current.push(record);
-    set_records(group, &current);
-}
-
-/// 移除并返回指定成员的寄存主配置记录。
-pub fn remove(group: &mut GroupDoc, actor_id: &str) -> Option<StashedPrimary> {
-    let mut current = records(group);
-    let position = current
-        .iter()
-        .position(|existing| existing.actor_id == actor_id)?;
-    let removed = current.remove(position);
-    set_records(group, &current);
-    Some(removed)
-}
-
-/// 清理已不存在或 generation 已变更的失效寄存记录。
-pub fn prune(group: &mut GroupDoc) {
-    let kept = records(group)
+    let mut entries = raw_entries(group)
         .into_iter()
-        .filter(|record| {
-            actors::find(group, &record.actor_id).is_some_and(|actor| record.names(actor))
-        })
+        .filter(
+            |value| match serde_json::from_value::<StashedPrimary>(value.clone()) {
+                Ok(existing) => existing.actor_id != record.actor_id,
+                Err(_) => true,
+            },
+        )
         .collect::<Vec<_>>();
-    set_records(group, &kept);
+    if let Ok(encoded) = serde_json::to_value(record) {
+        entries.push(encoded);
+    }
+    set_raw_entries(group, entries);
 }
 
-/// 导出/复制群组时保留的有效寄存记录：剥离所有 `env`，避免泄露配置环境变量。
+/// Removes the parseable entry for `actor_id` while preserving unparseable entries.
+pub fn remove(group: &mut GroupDoc, actor_id: &str) -> Option<StashedPrimary> {
+    let mut removed = None;
+    let mut kept = Vec::new();
+    for value in raw_entries(group) {
+        match serde_json::from_value::<StashedPrimary>(value.clone()) {
+            Ok(existing) if existing.actor_id == actor_id && removed.is_none() => {
+                removed = Some(existing);
+            }
+            Ok(existing) if existing.actor_id == actor_id => {}
+            _ => kept.push(value),
+        }
+    }
+    if removed.is_some() {
+        set_raw_entries(group, kept);
+    }
+    removed
+}
+
+/// Drops parseable entries whose member generation no longer exists; unparseable
+/// entries stay untouched.
+pub fn prune(group: &mut GroupDoc) {
+    let entries = raw_entries(group);
+    if entries.is_empty() {
+        return;
+    }
+    let kept = entries
+        .into_iter()
+        .filter(
+            |value| match serde_json::from_value::<StashedPrimary>(value.clone()) {
+                Ok(record) => {
+                    actors::find(group, &record.actor_id).is_some_and(|actor| record.names(actor))
+                }
+                Err(_) => true,
+            },
+        )
+        .collect::<Vec<_>>();
+    set_raw_entries(group, kept);
+}
+
+/// Scrubbed records for Group export/copy: clears `env` so exported packages
+/// never carry configuration secrets.
 #[must_use]
 pub fn for_copy(group: &GroupDoc) -> Vec<StashedPrimary> {
     records(group)
@@ -182,7 +222,7 @@ pub fn for_copy(group: &GroupDoc) -> Vec<StashedPrimary> {
         .collect()
 }
 
-/// 同实例重置群组时保留仍匹配成员 generation 的寄存记录。
+/// Live records for an in-instance Group reset, which also copies private env.
 #[must_use]
 pub fn for_reset(group: &GroupDoc) -> Vec<StashedPrimary> {
     records(group)
@@ -197,6 +237,7 @@ pub fn for_reset(group: &GroupDoc) -> Vec<StashedPrimary> {
 mod tests {
     use super::*;
     use cccc_contracts::ActorRuntime;
+    use serde_json::json;
 
     fn group_with(actor: &Actor) -> GroupDoc {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -260,5 +301,41 @@ mod tests {
         assert!(in_fallback.profile_id.is_empty());
         assert_eq!(in_fallback.title, "Renamed while in fallback");
         assert_eq!(in_fallback.fallback_profile_id, "p-agy");
+    }
+
+    #[test]
+    fn writes_preserve_unparseable_entries() {
+        let mut actor_a = Actor::new("a");
+        actor_a.runtime = ActorRuntime::Claude;
+        let mut actor_b = Actor::new("b");
+        actor_b.runtime = ActorRuntime::Codex;
+        let mut group = group_with(&actor_a);
+        group.actors.push(actor_b.clone());
+
+        let unknown = json!({
+            "actor_id": "future-member",
+            "actor_generation": "gen-future",
+            "runtime": "future_unknown_runtime_v99",
+            "command": ["future-cli"]
+        });
+        group
+            .extra
+            .insert(KEY.into(), Value::Array(vec![unknown.clone()]));
+
+        stash(&mut group, StashedPrimary::capture(&actor_a));
+        stash(&mut group, StashedPrimary::capture(&actor_b));
+        assert!(raw_entries(&group).contains(&unknown));
+
+        // Stale generation of `b` is pruned without dropping the unparseable entry.
+        group.actors[1].generation = "next".into();
+        prune(&mut group);
+        let after_prune = raw_entries(&group);
+        assert!(after_prune.contains(&unknown));
+        assert_eq!(records(&group).len(), 1);
+        assert_eq!(records(&group)[0].actor_id, "a");
+
+        // Removing `a` leaves the unparseable entry intact.
+        assert!(remove(&mut group, "a").is_some());
+        assert_eq!(raw_entries(&group), vec![unknown]);
     }
 }

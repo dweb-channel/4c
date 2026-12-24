@@ -50,7 +50,7 @@ pub(super) fn require_actor_link(
     )
 }
 
-/// 校验调用方是否有权读取并链接指定 Profile 引用（主 Profile 与备用 Profile 共用）。
+/// Verifies the caller may read and link a Profile reference (shared by primary and fallback links).
 pub(super) fn require_profile_ref_link(
     home: &HomeLayout,
     request: &DaemonRequest,

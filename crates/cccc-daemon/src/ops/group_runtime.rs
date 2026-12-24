@@ -86,7 +86,7 @@ fn group_snapshot(home: &cccc_core::HomeLayout, group: GroupDoc) -> Value {
         object.remove("im");
         object.remove("im_bridge");
         object.remove(actors::WEB_MODEL_BROWSER_TARGETS_KEY);
-        // 寄存主配置含主配置 env，绝不通过 group_show 对外暴露。
+        // Stashed primaries may contain primary `env`; never expose via group_show.
         object.remove(cccc_core::fallback_primaries::KEY);
         object.insert("desired_running".into(), Value::Bool(desired_running));
         object.insert("runtime_status".into(), runtime_status.clone());
