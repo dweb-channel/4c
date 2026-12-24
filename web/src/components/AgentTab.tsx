@@ -4,9 +4,11 @@ import {
   ActorFallbackActionButton,
   ActorFallbackBadge,
   ActorFallbackErrorBanner,
+  ActorFallbackStatusPill,
 } from "../features/runtimeSwitch/ActorFallbackControls";
 import {
   actorHasFallbackProfile,
+  describeFallbackHeaderStatus,
   executeActorFallbackSwitch,
   isActorCurrentlyWorking,
   runtimeDisplayLabel,
@@ -432,6 +434,10 @@ export function AgentTab({
     actor.runtime && RUNTIME_INFO[actor.runtime] ? RUNTIME_INFO[actor.runtime] : RUNTIME_INFO.codex;
   const unreadCount = actor.unread_count ?? 0;
   const [fallbackBusy, setFallbackBusy] = useState(false);
+  const [fallbackPendingDirection, setFallbackPendingDirection] = useState<
+    "activate" | "restore" | null
+  >(null);
+  const [dismissedAutoError, setDismissedAutoError] = useState("");
   const [fallbackError, setFallbackError] = useState<{
     message: string;
     detail?: string;
@@ -439,10 +445,32 @@ export function AgentTab({
     kind?: "start_failed" | "primary_unavailable" | "switch_failed";
     tone?: "error" | "warning";
   } | null>(null);
+  const fallbackTransitioning = fallbackBusy || Boolean(actor.fallback_switching);
+  const fallbackSwitchingText = (() => {
+    if (!fallbackTransitioning) return "";
+    const restoring =
+      fallbackPendingDirection === "restore" ||
+      (!fallbackPendingDirection && Boolean(actor.fallback_active));
+    if (restoring) {
+      const primaryLabel = runtimeDisplayLabel(actor.primary_runtime);
+      return primaryLabel
+        ? t("fallback.restoringPrimary", { name: primaryLabel })
+        : t("fallback.switching");
+    }
+    return t("fallback.switchingToFallback");
+  })();
+  const fallbackHeaderStatus = describeFallbackHeaderStatus(actor, (key, params) => t(key, params));
+  const autoFallbackErrorMessage =
+    !actor.fallback_active &&
+    actor.fallback_auto_error &&
+    actor.fallback_auto_error !== dismissedAutoError
+      ? actor.fallback_auto_error
+      : "";
   const handleFallbackSwitch = useCallback(
     async (active: boolean) => {
       if (fallbackBusy) return;
       setFallbackBusy(true);
+      setFallbackPendingDirection(active ? "activate" : "restore");
       setFallbackError(null);
       try {
         const result = await executeActorFallbackSwitch({
@@ -477,6 +505,7 @@ export function AgentTab({
         }
       } finally {
         setFallbackBusy(false);
+        setFallbackPendingDirection(null);
       }
     },
     [actor, fallbackBusy, groupId, t],
@@ -939,7 +968,16 @@ export function AgentTab({
           className={compactTitleBarClass(Boolean(navigation))}
         >
           <div className={compactIdentityClass(Boolean(navigation))}>
-            <div className="relative h-7 w-7 shrink-0" title={compactIdentityTitle}>
+            <div
+              key={String(actor.runtime || "default")}
+              className={classNames(
+                "relative h-7 w-7 shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+                fallbackTransitioning
+                  ? "scale-[0.95] opacity-75"
+                  : "fallback-settle scale-100 opacity-100",
+              )}
+              title={compactIdentityTitle}
+            >
               <span aria-hidden="true">
                 <ActorAvatar
                   avatarUrl={actor.avatar_url || undefined}
@@ -970,11 +1008,15 @@ export function AgentTab({
               >
                 {actorTitle}
               </span>
-              <ActorFallbackBadge actor={actor} />
+              {fallbackHeaderStatus ? (
+                <ActorFallbackStatusPill actor={actor} compact />
+              ) : (
+                <ActorFallbackBadge actor={actor} />
+              )}
             </span>
             {compactStatusText ? (
               <span
-                className="max-w-[40%] shrink-0 truncate text-[var(--color-text-secondary)]"
+                className="max-w-[32%] shrink-0 truncate text-[var(--color-text-secondary)]"
                 title={[compactStatusText, runtimeStatusDetail].filter(Boolean).join("\n")}
               >
                 {compactStatusText}
@@ -986,7 +1028,8 @@ export function AgentTab({
           {!isNativeSession && !isWebModel ? (
             <ActorFallbackActionButton
               actor={actor}
-              busy={isBusy || fallbackBusy}
+              busy={isBusy || fallbackTransitioning}
+              switchingLabel={fallbackSwitchingText}
               readOnly={!canControl}
               compact
               onSwitch={(active) => void handleFallbackSwitch(active)}
@@ -1035,6 +1078,7 @@ export function AgentTab({
         avatarBadge={actor.avatar_badge}
         name={actorTitle}
         nameId={compact ? undefined : `runtime-inspector-${groupId}-${actor.id}`}
+        transitioning={fallbackTransitioning}
         badge={
           <span className="inline-flex shrink-0 items-center gap-1.5">
             <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
@@ -1065,25 +1109,56 @@ export function AgentTab({
           </>
         }
         mobileDetails={
-          <ActorUsageSummary
-            usage={actor.usage_limits}
-            variant="compact"
-            className="mt-1 sm:hidden"
-          />
+          actor.fallback_active || fallbackTransitioning ? (
+            fallbackHeaderStatus ? (
+              <ActorFallbackStatusPill actor={actor} compact className="mt-1 sm:hidden" />
+            ) : actor.usage_limits ? (
+              <ActorUsageSummary
+                usage={actor.usage_limits}
+                variant="compact"
+                className="mt-1 sm:hidden"
+              />
+            ) : null
+          ) : (
+            <ActorUsageSummary
+              usage={actor.usage_limits}
+              variant="compact"
+              className="mt-1 sm:hidden"
+            />
+          )
         }
         details={
-          <div
-            className={classNames(
-              "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
-              isDark
-                ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
-                : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
-            )}
-            aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
-            data-terminal-usage
-          >
-            <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
-          </div>
+          actor.fallback_active || fallbackTransitioning ? (
+            fallbackHeaderStatus ? (
+              <ActorFallbackStatusPill actor={actor} className="hidden sm:inline-flex" />
+            ) : actor.usage_limits ? (
+              <div
+                className={classNames(
+                  "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
+                  isDark
+                    ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
+                    : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
+                )}
+                aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
+                data-terminal-usage
+              >
+                <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
+              </div>
+            ) : null
+          ) : (
+            <div
+              className={classNames(
+                "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
+                isDark
+                  ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
+                  : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
+              )}
+              aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
+              data-terminal-usage
+            >
+              <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
+            </div>
+          )
         }
         actions={
           !compact ? (
@@ -1091,7 +1166,8 @@ export function AgentTab({
               {!isNativeSession && !isWebModel ? (
                 <ActorFallbackActionButton
                   actor={actor}
-                  busy={isBusy || fallbackBusy}
+                  busy={isBusy || fallbackTransitioning}
+                  switchingLabel={fallbackSwitchingText}
                   readOnly={!canControl}
                   alwaysShowWhenConfigured
                   onSwitch={(active) => void handleFallbackSwitch(active)}
@@ -1112,15 +1188,25 @@ export function AgentTab({
       <ActorRuntimeConfirmationNotice actor={actor} groupId={groupId} readOnly={readOnly} />
       <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
       <ActorFallbackErrorBanner
-        error={fallbackError?.message || ""}
+        error={
+          fallbackError?.message ||
+          (autoFallbackErrorMessage
+            ? t("fallback.autoSwitchFailed", { reason: autoFallbackErrorMessage })
+            : "")
+        }
         detail={fallbackError?.detail}
-        tone={fallbackError?.tone}
+        tone={fallbackError ? fallbackError.tone : "warning"}
         actionLabel={
           fallbackError?.kind === "primary_unavailable"
             ? t("fallback.rechooseRuntime")
             : fallbackError?.kind === "start_failed" && canControl
               ? t("fallback.retryStart")
-              : undefined
+              : !fallbackError &&
+                  autoFallbackErrorMessage &&
+                  canControl &&
+                  actorHasFallbackProfile(actor)
+                ? t("fallback.switchToFallback")
+                : undefined
         }
         onAction={
           fallbackError?.kind === "primary_unavailable"
@@ -1133,9 +1219,20 @@ export function AgentTab({
                   setFallbackError(null);
                   onLaunch();
                 }
-              : undefined
+              : !fallbackError &&
+                  autoFallbackErrorMessage &&
+                  canControl &&
+                  actorHasFallbackProfile(actor)
+                ? () => {
+                    setDismissedAutoError(autoFallbackErrorMessage);
+                    void handleFallbackSwitch(true);
+                  }
+                : undefined
         }
-        onDismiss={() => setFallbackError(null)}
+        onDismiss={() => {
+          if (fallbackError) setFallbackError(null);
+          else if (autoFallbackErrorMessage) setDismissedAutoError(autoFallbackErrorMessage);
+        }}
       />
       {manualStartHintShown(actor, isRunning) ? (
         <div

@@ -1386,3 +1386,41 @@ input.border-none {
   outline: none !important;
   box-shadow: none !important;
 }
+
+/* 备用运行时切换：原位落定与提示条展开微动效（保持高度稳定，遵循 prefers-reduced-motion） */
+@keyframes fallback-settle {
+  from {
+    opacity: 0.68;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fallback-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fallback-settle {
+  animation: fallback-settle 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fallback-banner-enter {
+  animation: fallback-banner-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fallback-settle,
+  .fallback-banner-enter {
+    animation: none !important;
+  }
+}

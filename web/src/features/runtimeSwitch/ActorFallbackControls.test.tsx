@@ -8,6 +8,7 @@ import {
   ActorFallbackActionButton,
   ActorFallbackBadge,
   ActorFallbackErrorBanner,
+  ActorFallbackStatusPill,
 } from "./ActorFallbackControls";
 import { FallbackActiveEditNotice, FallbackProfileField } from "./FallbackProfileField";
 
@@ -307,5 +308,116 @@ describe("ActorFallbackControls & FallbackProfileField", () => {
     expect(untrusted.textContent).toContain("fallback.agyUntrustedHint");
     act(() => host.querySelector<HTMLButtonElement>("[data-fallback-agy-trust-action]")!.click());
     expect(onConfirmTrust).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders auto-switch status pill, recovered compact restore button, and named switching progress", () => {
+    const onSwitch = vi.fn();
+    const recoveredActor: Actor = {
+      id: "claude-1",
+      runtime: "antigravity",
+      fallback_profile_id: "fallback-default-antigravity",
+      fallback_active: true,
+      primary_runtime: "claude",
+      fallback_trigger: "auto",
+      fallback_reason: "usage_limit",
+      fallback_primary_recovered: true,
+    };
+
+    act(() => {
+      root.render(
+        <div>
+          <ActorFallbackStatusPill actor={recoveredActor} />
+          <ActorFallbackActionButton
+            actor={recoveredActor}
+            busy={false}
+            compact
+            onSwitch={onSwitch}
+          />
+          <ActorFallbackActionButton
+            actor={{
+              id: "claude-2",
+              runtime: "claude",
+              fallback_profile_id: "fallback-default-antigravity",
+              fallback_switching: true,
+            }}
+            fallbackProfileName="AGY"
+            busy={false}
+            switchingLabel="正在换成 AGY…"
+            alwaysShowWhenConfigured
+            onSwitch={vi.fn()}
+          />
+        </div>,
+      );
+    });
+
+    const pill = host.querySelector('[data-actor-fallback-status="recovered"]');
+    expect(pill).not.toBeNull();
+    expect(pill?.textContent).toContain("fallback.primaryRecovered");
+
+    const compactRestore = host.querySelector<HTMLButtonElement>(
+      '[data-actor-fallback-trigger="restore"]',
+    )!;
+    expect(compactRestore).not.toBeNull();
+    expect(compactRestore.textContent).toContain("fallback.restoreShort");
+    act(() => compactRestore.click());
+    expect(onSwitch).toHaveBeenCalledWith(false);
+
+    const switchingBtn = host.querySelector<HTMLButtonElement>(
+      '[data-actor-fallback-trigger="activate"]',
+    )!;
+    expect(switchingBtn.disabled).toBe(true);
+    expect(switchingBtn.textContent).toContain("正在换成 AGY…");
+  });
+
+  it("explains manual-only switching strictly from backend supports_auto_fallback field", () => {
+    const runtimes = [
+      {
+        name: "claude",
+        display_name: "Claude Code",
+        available: true,
+        supports_auto_fallback: true,
+      },
+      {
+        name: "antigravity",
+        display_name: "Antigravity",
+        available: true,
+        supports_auto_fallback: false,
+      },
+      { name: "custom", display_name: "Custom", available: true, supports_auto_fallback: false },
+    ];
+
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value=""
+            primaryRuntime="custom"
+            profiles={[]}
+            runtimes={runtimes}
+            busy={false}
+            onChange={vi.fn()}
+          />
+        </div>,
+      );
+    });
+    const manualHint = host.querySelector("[data-fallback-manual-only-hint]");
+    expect(manualHint?.textContent).toContain("fallback.manualOnlyHint");
+    expect(manualHint?.textContent).toContain("Custom");
+
+    act(() => {
+      root.render(
+        <div>
+          <FallbackProfileField
+            value=""
+            primaryRuntime="claude"
+            profiles={[]}
+            runtimes={runtimes}
+            busy={false}
+            onChange={vi.fn()}
+          />
+        </div>,
+      );
+    });
+    expect(host.querySelector("[data-fallback-manual-only-hint]")).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import {
   actorFallbackProfileKey,
   actorHasFallbackProfile,
   actorSupportsFallback,
+  describeFallbackHeaderStatus,
   executeActorFallbackSwitch,
   fallbackProfileCandidates,
   fallbackSwitchErrorMessage,
@@ -215,5 +216,70 @@ describe("fallbackSwitch helpers", () => {
     switchSpy.mockRestore();
     getProfileSpy.mockRestore();
     refreshSpy.mockRestore();
+  });
+
+  it("describes fallback header status strictly from backend fields without guessing manual switches or billing reset times", () => {
+    // 手动切换：不显示额度原因
+    expect(
+      describeFallbackHeaderStatus(
+        { fallback_active: true, primary_runtime: "claude", fallback_trigger: "manual" },
+        t,
+      ),
+    ).toBeNull();
+
+    // 自动切换（usage_limit + resets_at）：显示主配置名 + 本地时区恢复时间
+    const resetDate = new Date();
+    resetDate.setHours(10, 40, 0, 0);
+    const autoQuota = describeFallbackHeaderStatus(
+      {
+        fallback_active: true,
+        primary_runtime: "claude",
+        fallback_trigger: "auto",
+        fallback_reason: "usage_limit",
+        fallback_resets_at: resetDate.toISOString(),
+        fallback_primary_recovered: false,
+      },
+      t,
+    );
+    expect(autoQuota).toMatchObject({ tone: "sky", recovered: false });
+    expect(autoQuota?.text).toContain("Claude Code");
+    expect(autoQuota?.text).toContain("10:40");
+    expect(autoQuota?.compactText).toContain("10:40");
+
+    // 自动切换（billing_error）：绝不显示恢复时间，也不显示已恢复
+    const billing = describeFallbackHeaderStatus(
+      {
+        fallback_active: true,
+        primary_runtime: "claude",
+        fallback_trigger: "auto",
+        fallback_reason: "billing_error",
+        fallback_primary_recovered: false,
+      },
+      t,
+    );
+    expect(billing).toEqual({
+      tone: "amber",
+      text: 'fallback.autoBillingError:{"primary":"Claude Code"}',
+      compactText: "fallback.autoBillingCompact",
+      recovered: false,
+    });
+
+    // 主配置额度恢复：同一位置切换为可切回提醒
+    const recovered = describeFallbackHeaderStatus(
+      {
+        fallback_active: true,
+        primary_runtime: "claude",
+        fallback_trigger: "auto",
+        fallback_reason: "usage_limit",
+        fallback_primary_recovered: true,
+      },
+      t,
+    );
+    expect(recovered).toEqual({
+      tone: "emerald",
+      text: 'fallback.primaryRecovered:{"primary":"Claude Code"}',
+      compactText: "fallback.primaryRecoveredCompact",
+      recovered: true,
+    });
   });
 });

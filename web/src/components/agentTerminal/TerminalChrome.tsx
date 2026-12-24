@@ -12,6 +12,8 @@ type HeaderProps = HTMLAttributes<HTMLDivElement> &
     mobileDetails?: ReactNode;
     details?: ReactNode;
     actions?: ReactNode;
+    /** 正在切换运行时/备用配置时提供轻柔原位过渡，保持顶栏高度不变。 */
+    transitioning?: boolean;
   };
 
 export function TerminalHeader({
@@ -26,12 +28,14 @@ export function TerminalHeader({
   mobileDetails,
   details,
   actions,
+  transitioning = false,
   className,
   ...props
 }: HeaderProps) {
   return (
     <div
       {...props}
+      data-terminal-transitioning={transitioning ? "true" : undefined}
       className={classNames(
         "shrink-0 border-b px-4 py-2 sm:px-5",
         isDark
@@ -42,16 +46,24 @@ export function TerminalHeader({
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-4">
-          <ActorAvatar
-            avatarUrl={avatarUrl}
-            avatarBadge={avatarBadge}
-            runtime={runtime}
-            title={name}
-            isDark={isDark}
-            sizeClassName="h-8 w-8 sm:h-9 sm:w-9"
-            textClassName="text-xs"
-            className="lcd-tile"
-          />
+          <div
+            key={String(runtime || "default")}
+            className={classNames(
+              "shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+              transitioning ? "scale-[0.96] opacity-75" : "fallback-settle scale-100 opacity-100",
+            )}
+          >
+            <ActorAvatar
+              avatarUrl={avatarUrl}
+              avatarBadge={avatarBadge}
+              runtime={runtime}
+              title={name}
+              isDark={isDark}
+              sizeClassName="h-8 w-8 sm:h-9 sm:w-9"
+              textClassName="text-xs"
+              className="lcd-tile"
+            />
+          </div>
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
@@ -64,7 +76,12 @@ export function TerminalHeader({
                 </span>
                 {badge}
               </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-tertiary)]">
+              <div
+                className={classNames(
+                  "mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-tertiary)] transition-opacity duration-200 motion-reduce:transition-none",
+                  transitioning ? "opacity-80" : "opacity-100",
+                )}
+              >
                 {status}
               </div>
               {mobileDetails}

@@ -62,7 +62,7 @@ export function FallbackProfileField({
   fallbackActive?: boolean;
   onChange: (value: string) => void;
 }) {
-  const { t } = useTranslation("actors");
+  const { t } = useTranslation(["actors", "common"]);
   const eligibleRuntimes = useMemo(
     () => fallbackEligibleRuntimes(runtimes, primaryRuntime),
     [primaryRuntime, runtimes],
@@ -100,14 +100,9 @@ export function FallbackProfileField({
         const key = actorProfileIdentityKey(reusable);
         mergedDefaultProfileKeys.add(key);
         const customName = String(reusable.name || "").trim();
-        const description =
-          customName && customName !== label
-            ? `${customName} · ${t("fallback.runtimeOptionDefaultHint")}`
-            : t("fallback.runtimeOptionDefaultHint");
         return {
           value: key,
-          label,
-          description,
+          label: customName || label,
           group: t("fallback.groupInstalledRuntimes"),
           groupKey: "installed-runtimes",
           keywords: [rtName, label, customName].filter(Boolean),
@@ -116,7 +111,6 @@ export function FallbackProfileField({
       return {
         value: encodeFallbackRuntimeValue(rtName),
         label,
-        description: t("fallback.runtimeOptionAutoHint"),
         group: t("fallback.groupInstalledRuntimes"),
         groupKey: "installed-runtimes",
         keywords: [rtName, label].filter(Boolean),
@@ -152,6 +146,30 @@ export function FallbackProfileField({
     return { items: base, hasAnyOption: runtimeItems.length > 0 || profileItems.length > 0 };
   }, [busy, candidates, eligibleRuntimes, profiles, selectedProfile, t, value]);
 
+  const primaryRuntimeKey = String(primaryRuntime || "")
+    .trim()
+    .toLowerCase();
+  const primaryRuntimeInfo = useMemo(
+    () =>
+      runtimes.find(
+        (item) =>
+          String(item.name || "")
+            .trim()
+            .toLowerCase() === primaryRuntimeKey,
+      ) || null,
+    [primaryRuntimeKey, runtimes],
+  );
+  const primaryAutoFallbackUnsupported = Boolean(
+    !fallbackActive &&
+    primaryRuntimeKey &&
+    runtimes.length > 0 &&
+    primaryRuntimeInfo?.supports_auto_fallback !== true,
+  );
+  const primaryRuntimeLabel =
+    String(primaryRuntimeInfo?.display_name || "").trim() ||
+    runtimeDisplayLabel(primaryRuntimeKey) ||
+    primaryRuntime;
+
   const trimmedError = String(error || "").trim();
   const showEmptyGuidance = !busy && !trimmedError && !hasAnyOption && !value && !fallbackActive;
   const showAgyUntrusted =
@@ -173,9 +191,15 @@ export function FallbackProfileField({
         onChange={onChange}
         disabled={busy || disabled || fallbackActive}
         ariaLabel={t("fallback.fieldLabel")}
+        searchPlaceholder={t("common:search")}
         items={items}
         searchable
       />
+      {primaryAutoFallbackUnsupported && !showEmptyGuidance ? (
+        <p data-fallback-manual-only-hint className="text-xs text-[var(--color-text-tertiary)]">
+          {t("fallback.manualOnlyHint", { runtime: primaryRuntimeLabel })}
+        </p>
+      ) : null}
       {showEmptyGuidance ? (
         <div
           data-fallback-empty-guidance
@@ -269,7 +293,7 @@ export function FallbackActiveEditNotice({
   onRestorePrimary: () => void;
   onChooseNewRuntime?: () => void;
 }) {
-  const { t } = useTranslation("actors");
+  const { t } = useTranslation(["actors", "common"]);
   if (!actor.fallback_active) return null;
   const primaryLabel = runtimeDisplayLabel(actor.primary_runtime);
   const currentFallbackName =

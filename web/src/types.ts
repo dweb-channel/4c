@@ -840,6 +840,8 @@ export type RuntimeInfo = {
   available: boolean;
   path?: string | null;
   mode_availability?: Partial<Record<RuntimeMode, boolean>>;
+  /** 该运行时作为主配置时，后端是否支持被动检测额度/余额耗尽并自动切到备用。 */
+  supports_auto_fallback?: boolean;
 };
 
 export type ReplyTarget = {

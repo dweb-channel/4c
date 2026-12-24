@@ -9,6 +9,7 @@ import {
 } from "../../types";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { formatDaemonError } from "../../utils/daemonErrorText";
+import { formatMessageTimestamp } from "../../utils/time";
 import { getTerminalProgramReport } from "../../utils/terminalProgramStatus";
 import { joinRuntimeSentences, runtimeSwitchErrorMessage } from "./runtimeSwitchOutcome";
 import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
@@ -108,6 +109,86 @@ export function runtimeDisplayLabel(runtime: string | null | undefined): string 
   const key = String(runtime || "").trim() as SupportedRuntime;
   if (!key) return "";
   return RUNTIME_INFO[key]?.label || key;
+}
+
+/** 将后端提供的 RFC 3339 恢复时间格式化为用户本地时区短时间（同日 HH:MM，跨日 MM-DD HH:MM）。 */
+export function formatFallbackResetLocalTime(isoStr: string | null | undefined): string {
+  const raw = String(isoStr || "").trim();
+  if (!raw) return "";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatMessageTimestamp(raw);
+}
+
+export interface FallbackHeaderStatus {
+  tone: "sky" | "emerald" | "amber";
+  text: string;
+  compactText: string;
+  recovered: boolean;
+}
+
+/**
+ * 依据后端投影字段生成顶栏备用原因或恢复提醒（不在前端自行推算恢复时间）：
+ * - 手动切换且未进入恢复提醒时返回 null，不显示额度原因；
+ * - billing_error（余额用完）不显示恢复时间，也不显示已恢复提醒；
+ * - usage_limit 自动切换显示「<主引擎> 额度用完，10:40 恢复」，恢复后在同一位置变为可切回提醒。
+ */
+export function describeFallbackHeaderStatus(
+  actor:
+    | Pick<
+        Actor,
+        | "fallback_active"
+        | "primary_runtime"
+        | "fallback_trigger"
+        | "fallback_reason"
+        | "fallback_resets_at"
+        | "fallback_primary_recovered"
+      >
+    | null
+    | undefined,
+  t: FallbackTranslate,
+): FallbackHeaderStatus | null {
+  if (!actor?.fallback_active) return null;
+  const primary = runtimeDisplayLabel(actor.primary_runtime) || t("fallback.restorePrimary");
+
+  if (actor.fallback_primary_recovered && actor.fallback_reason !== "billing_error") {
+    return {
+      tone: "emerald",
+      text: t("fallback.primaryRecovered", { primary }),
+      compactText: t("fallback.primaryRecoveredCompact"),
+      recovered: true,
+    };
+  }
+
+  if (actor.fallback_trigger !== "auto") {
+    return null;
+  }
+
+  if (actor.fallback_reason === "billing_error") {
+    return {
+      tone: "amber",
+      text: t("fallback.autoBillingError", { primary }),
+      compactText: t("fallback.autoBillingCompact"),
+      recovered: false,
+    };
+  }
+
+  const resetTime = formatFallbackResetLocalTime(actor.fallback_resets_at);
+  if (resetTime) {
+    return {
+      tone: "sky",
+      text: t("fallback.autoQuotaResetsAt", { primary, time: resetTime }),
+      compactText: t("fallback.autoQuotaResetsCompact", { time: resetTime }),
+      recovered: false,
+    };
+  }
+
+  return {
+    tone: "sky",
+    text: t("fallback.autoQuotaExhausted", { primary }),
+    compactText: t("fallback.activeBadge"),
+    recovered: false,
+  };
 }
 
 /** 将后端返回的备用切换错误码映射为清晰的人话提示。 */

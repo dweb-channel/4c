@@ -1566,14 +1566,13 @@ function EditActorConfigModal({
     category === "managed" &&
     !fallbackLocked &&
     fallbackProfileKey !== savedFallbackProfileKey;
-  const otherChanges =
+  const runtimeOrOtherChanges =
     scopeUnavailable ||
     hasSecretChanges ||
     defaultScopeKey !== savedDefaultScopeKey ||
     capabilityChanged ||
     grokTargetChanged ||
     pendingConvertToCustom ||
-    fallbackChanged ||
     (editMode === "custom" &&
       (linked ||
         runtime !== savedRuntime ||
@@ -1588,6 +1587,7 @@ function EditActorConfigModal({
             scope: linkedProfileScope || "global",
             owner_id: linkedProfileOwner || "",
           })));
+  const otherChanges = runtimeOrOtherChanges || fallbackChanged;
   const formChanges = basicsChanged || otherChanges || secretEditorOpen;
   const badgePending = Boolean(pendingBadge.badge) || pendingBadge.invalid;
   const hasChanges = formChanges || badgePending;
@@ -2482,7 +2482,7 @@ function EditActorConfigModal({
               )}
               {(fallbackLocked
                 ? defaultScopeKey !== savedDefaultScopeKey
-                : formChanges || linked) &&
+                : basicsChanged || runtimeOrOtherChanges || secretEditorOpen || linked) &&
                 (!applyRunningTarget || stagingGrok) &&
                 // A retired runtime cannot start, so only a plain save applies.
                 !isRetiredRuntime(editMode === "profile" ? selectedProfile?.runtime : runtime) && (
