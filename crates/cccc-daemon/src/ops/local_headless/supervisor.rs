@@ -457,10 +457,17 @@ fn attach_with_diagnostics(
     let scope = workspace.clone().for_actor(actor);
     let prompt =
         cccc_core::system_prompt::render_session_with_scope(home, group, actor, scope.as_ref());
+    let usage_scope_key = super::super::usage_limits::actor_account_scope(
+        home,
+        &group.group_id,
+        actor,
+        actor.runtime,
+    );
     let item = Arc::new(Session {
         home: home.clone(),
         group_id: group.group_id.clone(),
         actor_id: actor.id.clone(),
+        usage_scope_key,
         workspace,
         managed: Arc::clone(&app),
         has_terminal: AtomicBool::new(false),

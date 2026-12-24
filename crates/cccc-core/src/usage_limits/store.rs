@@ -1,9 +1,13 @@
-use super::{REFRESH_INTERVAL_SECONDS, UsageRecord, UsageReport, parse_time};
+use super::{
+    REFRESH_INTERVAL_SECONDS, UsageRecord, UsageReport, UsageWindow, claude_statusline, parse_time,
+    source_matches_runtime,
+};
 use crate::HomeLayout;
+use cccc_contracts::ActorRuntime;
 use chrono::{DateTime, SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -31,6 +35,23 @@ pub fn record_path(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<
     )
 }
 
+/// 账号级共享快照文件路径，按规范化后的 scope_key 哈希落盘。
+#[must_use]
+pub fn account_record_path(home: &HomeLayout, scope_key: &str) -> Option<PathBuf> {
+    let trimmed = scope_key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digest = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
+    Some(
+        home.root()
+            .join("state")
+            .join("usage_limits")
+            .join("accounts")
+            .join(format!("{}.json", &digest[..32])),
+    )
+}
+
 /// The Actor's last report, if it has one that belongs to it.
 #[must_use]
 pub fn read(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<UsageRecord> {
@@ -38,6 +59,51 @@ pub fn read(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<UsageRe
     let record = crate::fs::read_json::<UsageRecord>(&path).ok()?;
     (record.v == SCHEMA_VERSION && record.group_id == group_id && record.actor_id == actor_id)
         .then_some(record)
+}
+
+/// 读取指定账号作用域的最新共享用量记录。
+#[must_use]
+pub fn read_account(home: &HomeLayout, scope_key: &str) -> Option<UsageRecord> {
+    let path = account_record_path(home, scope_key)?;
+    let record = crate::fs::read_json::<UsageRecord>(&path).ok()?;
+    (record.v == SCHEMA_VERSION && record.scope_key.as_deref() == Some(scope_key.trim()))
+        .then_some(record)
+}
+
+/// 删除单个 Actor 残留的用量快照文件（用于切换 runtime 或移除成员后清理）。
+pub fn remove(home: &HomeLayout, group_id: &str, actor_id: &str) -> io::Result<()> {
+    let Some(path) = record_path(home, group_id, actor_id) else {
+        return Ok(());
+    };
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 读取一个成员当前生效的用量记录：
+/// 1. 严格校验记录来源必须匹配当前 runtime，防止切换 runtime 后错显旧数据；
+/// 2. 结合成员自身记录与同账号共享记录，取更新、更完整的窗口快照。
+#[must_use]
+pub fn read_effective(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    runtime: ActorRuntime,
+    scope_key: Option<&str>,
+    now: DateTime<Utc>,
+) -> Option<UsageRecord> {
+    let actor_record = read(home, group_id, actor_id)
+        .filter(|record| source_matches_runtime(&record.source, runtime));
+    let account_record = scope_key
+        .and_then(|key| read_account(home, key))
+        .filter(|record| source_matches_runtime(&record.source, runtime));
+    match (actor_record, account_record) {
+        (None, None) => None,
+        (Some(record), None) | (None, Some(record)) => Some(record),
+        (Some(actor_rec), Some(account_rec)) => Some(merge_records(actor_rec, account_rec, now)),
+    }
 }
 
 /// Store a report for an existing Group's Actor. An unchanged report is
@@ -48,6 +114,18 @@ pub fn record(
     home: &HomeLayout,
     group_id: &str,
     actor_id: &str,
+    report: UsageReport,
+    now: DateTime<Utc>,
+) -> io::Result<bool> {
+    record_for_scope(home, group_id, actor_id, None, report, now)
+}
+
+/// 写入单个成员的用量记录，并在提供 `scope_key` 时同步更新同账号共享快照。
+pub fn record_for_scope(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    scope_key: Option<&str>,
     report: UsageReport,
     now: DateTime<Utc>,
 ) -> io::Result<bool> {
@@ -62,12 +140,63 @@ pub fn record(
     {
         return Err(io::Error::new(io::ErrorKind::NotFound, "group not found"));
     }
-    let previous = read(home, group_id, actor_id);
-    let mut report = report;
+    let preserve_missing = report.source == claude_statusline::SOURCE;
+    let actor_previous = read(home, group_id, actor_id);
+    let actor_written = write_record(
+        &path,
+        actor_previous,
+        group_id.to_owned(),
+        actor_id.to_owned(),
+        None,
+        report.clone(),
+        preserve_missing,
+        now,
+    )?;
+
+    let mut account_written = false;
+    if let Some(scope_key) = scope_key.map(str::trim).filter(|key| !key.is_empty())
+        && let Some(account_path) = account_record_path(home, scope_key)
+    {
+        let account_previous = read_account(home, scope_key);
+        // 账号级共享快照在跨成员合并时保留未过期的缺失窗口，避免单窗上报抹掉另一窗口。
+        account_written = write_record(
+            &account_path,
+            account_previous,
+            group_id.to_owned(),
+            actor_id.to_owned(),
+            Some(scope_key.to_owned()),
+            report,
+            true,
+            now,
+        )?;
+    }
+
+    Ok(actor_written || account_written)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_record(
+    path: &Path,
+    previous: Option<UsageRecord>,
+    group_id: String,
+    actor_id: String,
+    scope_key: Option<String>,
+    mut report: UsageReport,
+    preserve_missing: bool,
+    now: DateTime<Utc>,
+) -> io::Result<bool> {
     if let Some(previous) = previous.as_ref()
         && previous.source == report.source
     {
-        keep_newer_windows(&mut report.windows, &previous.windows);
+        merge_previous_windows(
+            &mut report.windows,
+            &previous.windows,
+            preserve_missing,
+            now,
+        );
+        if report.plan.is_none() {
+            report.plan = previous.plan.clone();
+        }
     }
     if let Some(previous) = previous
         && previous.source == report.source
@@ -80,14 +209,15 @@ pub fn record(
     }
     let record = UsageRecord {
         v: SCHEMA_VERSION,
-        group_id: group_id.to_owned(),
-        actor_id: actor_id.to_owned(),
+        group_id,
+        actor_id,
+        scope_key,
         source: report.source.to_owned(),
         windows: report.windows,
         plan: report.plan,
         updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
     };
-    crate::fs::write_json(&path, &record)?;
+    crate::fs::write_json(path, &record)?;
     Ok(true)
 }
 
@@ -98,23 +228,77 @@ const SAME_PERIOD_SECONDS: i64 = 60;
 /// limits from an earlier response. A window that is older than the stored
 /// one, by an earlier reset time or by lower usage in the same period, keeps
 /// the stored values instead: usage within a period never goes down.
-fn keep_newer_windows(windows: &mut [super::UsageWindow], previous: &[super::UsageWindow]) {
-    for window in windows {
+fn merge_previous_windows(
+    windows: &mut Vec<UsageWindow>,
+    previous: &[UsageWindow],
+    preserve_missing: bool,
+    now: DateTime<Utc>,
+) {
+    for window in windows.iter_mut() {
         let Some(stored) = previous.iter().find(|stored| stored.id == window.id) else {
             continue;
         };
-        let reset = |window: &super::UsageWindow| window.resets_at.as_deref().and_then(parse_time);
-        let (Some(new_reset), Some(stored_reset)) = (reset(window), reset(stored)) else {
-            continue;
-        };
-        let gap = (new_reset - stored_reset).num_seconds();
-        let older_period = gap < -SAME_PERIOD_SECONDS;
-        let lower_in_same_period =
-            gap.abs() <= SAME_PERIOD_SECONDS && window.used_percent < stored.used_percent;
-        if older_period || lower_in_same_period {
+        if is_stored_newer(window, stored) {
             *window = stored.clone();
         }
     }
+    if preserve_missing {
+        for stored in previous {
+            if windows.iter().any(|window| window.id == stored.id) {
+                continue;
+            }
+            if !is_window_expired(stored, now) {
+                windows.push(stored.clone());
+            }
+        }
+    }
+    sort_windows(windows);
+}
+
+fn merge_records(
+    actor_rec: UsageRecord,
+    account_rec: UsageRecord,
+    now: DateTime<Utc>,
+) -> UsageRecord {
+    let actor_at = parse_time(&actor_rec.updated_at);
+    let account_at = parse_time(&account_rec.updated_at);
+    // 优先以更新时间更新的一方为主；时间一致时优先账号共享记录。
+    let (mut primary, secondary) = match (actor_at, account_at) {
+        (Some(a), Some(b)) if a > b => (actor_rec, account_rec),
+        (Some(_), None) => (actor_rec, account_rec),
+        _ => (account_rec, actor_rec),
+    };
+    if primary.source == secondary.source {
+        merge_previous_windows(&mut primary.windows, &secondary.windows, true, now);
+        if primary.plan.is_none() {
+            primary.plan = secondary.plan;
+        }
+    }
+    primary
+}
+
+fn is_stored_newer(incoming: &UsageWindow, stored: &UsageWindow) -> bool {
+    let reset = |window: &UsageWindow| window.resets_at.as_deref().and_then(parse_time);
+    let (Some(new_reset), Some(stored_reset)) = (reset(incoming), reset(stored)) else {
+        return false;
+    };
+    let gap = (new_reset - stored_reset).num_seconds();
+    let older_period = gap < -SAME_PERIOD_SECONDS;
+    let lower_in_same_period =
+        gap.abs() <= SAME_PERIOD_SECONDS && incoming.used_percent < stored.used_percent;
+    older_period || lower_in_same_period
+}
+
+fn is_window_expired(window: &UsageWindow, now: DateTime<Utc>) -> bool {
+    window
+        .resets_at
+        .as_deref()
+        .and_then(parse_time)
+        .is_some_and(|reset| reset <= now)
+}
+
+fn sort_windows(windows: &mut [UsageWindow]) {
+    windows.sort_by_key(|window| (window.window_minutes.unwrap_or(u64::MAX), window.id.clone()));
 }
 
 /// [`record`] at the current time.
@@ -125,4 +309,15 @@ pub fn record_now(
     report: UsageReport,
 ) -> io::Result<bool> {
     record(home, group_id, actor_id, report, Utc::now())
+}
+
+/// [`record_for_scope`] at the current time.
+pub fn record_now_for_scope(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    scope_key: Option<&str>,
+    report: UsageReport,
+) -> io::Result<bool> {
+    record_for_scope(home, group_id, actor_id, scope_key, report, Utc::now())
 }

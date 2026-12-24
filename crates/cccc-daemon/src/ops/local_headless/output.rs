@@ -9,6 +9,7 @@ pub(super) fn handle_message(session: &Session, message: Value) {
         &session.home,
         &session.group_id,
         &session.actor_id,
+        session.usage_scope_key.as_deref(),
         &message,
     ) {
         return;

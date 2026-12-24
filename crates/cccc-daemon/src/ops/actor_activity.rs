@@ -159,7 +159,7 @@ pub(super) fn activity_payload(
     payload.insert("running".into(), Value::Bool(running));
     payload.insert(
         "usage_limits".into(),
-        super::usage_limits::actor_field(home, &group.group_id, &actor.id),
+        super::usage_limits::actor_field(home, &group.group_id, actor),
     );
     if actor.runtime.is_browser_web_model() {
         payload.insert(
