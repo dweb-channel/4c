@@ -128,6 +128,14 @@ Read-only views retain status information without exposing these actions. The co
 When you reply through CCCC Connect, the composer shows the remote Group and
 the people who will receive the reply. Cancel the reply to choose local recipients again.
 
+**Forward** sends a copy of a message as a new message from you. It starts in the same Group
+and can go to another one. Choose who receives it; nobody is selected for you, and changing the
+Group clears the choice. The copy names the original author above the original text, below any
+note you add, and links back to the original. Files sent with the message are listed unticked:
+only the files you tick are attached. A forward to another Group carries only the text.
+Forwarding does not change who can read the original message. An agent's reply comes to you by
+default.
+
 On phones, the chat keeps as much of the screen as possible for messages. An empty
 composer that is not in use is a single row with the attachment button, the message
 box, voice and Send, plus a short label for a chosen recipient; tapping it or one of
@@ -329,8 +337,8 @@ the page, and while the connection is down; **Close the terminal** ends it. **Br
 a supported single-line command in an agent's or Chet's reply places it in a bar under the terminal;
 paste it when the shell is waiting for a command, then press Enter yourself.
 
-On Linux, **Keep agents and Group terminals running** preserves the same shell
-while CCCC restarts. Select the terminal tile to reconnect. To use the current
+**Keep agents and Group terminals running** and `cccc daemon stop --keep-agents`
+preserve the same shell while CCCC restarts. Select the terminal tile to reconnect. To use the current
 build, finish or save your work, choose **Close the terminal** and confirm,
 then select the terminal tile again and choose **Open terminal**. For the first upgrade
 from a build with daemon-owned Group terminals, finish the work in those shells
@@ -2028,11 +2036,17 @@ Enter/Space. Switching sections retains brief and file drafts as well as task fi
   handoff target and individual checklist items, even completed ones. Each
   matching task appears once. If the title and ID don't match, the card
   quotes the first matching field. When only the checklist matches, the
-  excerpt comes from the first matching item.
+  excerpt comes from the first matching item. Opening that card brings
+  the quoted item into view without putting the cursor in its text.
+  Other matches open the task at the top as usual.
 
-  Opening a task shows its editor: title, status, assignee, priority and waiting
-  on first, then the outcome, checklist, notes and subtasks, with **Add subtask**.
-  Parent, handoff, blocking tasks and task type are under **Advanced details**.
+  When you open a done or archived task with an outcome, the outcome appears
+  just below the status. Otherwise it follows the assignee, priority, waiting,
+  handoff and blocking fields. The field stays in place until you close the editor,
+  even if the status changes.
+
+  The checklist, notes and subtasks follow, with **Add subtask**.
+  Find the parent and task type under **Advanced details**.
   The outcome, notes and checklist items grow with their text, so a long record
   scrolls with the editor and long items are not cut off. Text taller than
   10,000 pixels scrolls inside its own box instead.
@@ -2330,6 +2344,11 @@ described below, and serve public access over HTTPS. The daemon's IPC endpoint (
 loopback TCP) is a trusted local interface without application authentication: do not expose it,
 and do not share `CCCC_HOME` with users you do not trust.
 
+While an instance has no access tokens, `cccc im`, `cccc space auth` and `cccc update` (except `cccc im logs`)
+identify themselves to the running Web with a key in `CCCC_HOME/daemon/web_runtime.json`, which
+changes at every start. On Windows that file inherits permissions from its directory. Keep
+`CCCC_HOME` private to trusted users.
+
 Direct browser access through `localhost`, `127.0.0.1`, or `::1` is passwordless and does not
 create an Access Token. CCCC grants that request an in-memory local administrator principal only
 when the connection comes from this computer, its `Host` is a loopback address, and it carries no
@@ -2384,7 +2403,7 @@ Some records need offline review. Stop CCCC safely, then run
 followed by `retry --id <id> --version <version>` or
 `accept --id <id> --version <version> --accept-risk`. While CCCC Web is
 running, these commands refuse to change Web's records. Do not delete files
-under `CCCC_HOME` by hand. On Linux and native arm64 macOS, an agent that CCCC could not confirm after its
+under `CCCC_HOME` by hand. An agent that CCCC could not confirm after its
 launch is reviewed with `--owner session`; see
 [When CCCC cannot confirm an agent](operations.md#when-cccc-cannot-confirm-an-agent).
 

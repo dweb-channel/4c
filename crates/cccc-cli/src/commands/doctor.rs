@@ -92,7 +92,7 @@ fn summary(report: &Value) -> String {
     };
     format!(
         "CCCC {} (build {})\n  Home       {}\n  Command    {command}\n  Daemon     {daemon}\n  \
-         Agents     {agents}\n  Web Model  {web_model}\n\nAdd --json for the full report.",
+         Agents     {agents} (this terminal)\n  Web Model  {web_model}\n\nAdd --json for the full report.",
         text(&report["version"]),
         short(build.as_deref()),
         text(&report["home"]),
@@ -321,6 +321,69 @@ mod tests {
                 assert!(matches, "{case}: {predicate} {expected:?} in {text:?}");
             }
         }
+    }
+
+    #[test]
+    fn summary_does_not_read_as_a_failure_before_the_first_start() {
+        let text = summary(&json!({
+            "version":"1.2.3",
+            "build":{"source_id":"abcdef0123456789"},
+            "home":"/home/a/.cccc",
+            "installation":{"path_status":"ok","resolved_command":"/usr/bin/cccc"},
+            "daemon":{"running":false,"error":"daemon address unavailable"},
+            "runtimes":[
+                {"display_name":"Claude Code","path":"/usr/bin/claude"},
+                {"display_name":"Codex CLI","path":null},
+                {"display_name":"Kiro CLI","path":"/usr/bin/kiro-cli"},
+            ],
+            "projected_browser":{"browser_available":true,"system_browser_available":true},
+        }));
+
+        assert!(text.starts_with("CCCC 1.2.3 (build abcdef01)\n"));
+        assert!(text.contains("Command    /usr/bin/cccc\n"));
+        assert!(text.contains("Daemon     not reachable; normal before"));
+        assert!(text.contains("\n  Agents     Claude Code, Kiro CLI (this terminal)\n"));
+        assert!(text.contains("Web Model  browser available"));
+        assert!(!text.contains("error"));
+    }
+
+    #[test]
+    fn summary_names_what_is_missing_or_out_of_date() {
+        let text = summary(&json!({
+            "version":"1.2.3",
+            "build":{"source_id":"abcdef0123456789"},
+            "home":"/home/a/.cccc",
+            "installation":{
+                "path_status":"conflict",
+                "resolved_command":"/opt/old/cccc",
+                "current_executable":"/usr/bin/cccc",
+            },
+            "daemon":{"running":true,"pid":42,"build":{"source_id":"1234567890abcdef"}},
+            "runtimes":[],
+            "projected_browser":{"browser_available":true,"system_browser_available":false},
+        }));
+
+        assert!(text.contains("`cccc` runs /opt/old/cccc, not this copy (/usr/bin/cccc)"));
+        assert!(text.contains("running, pid 42, build 12345678; not this build"));
+        assert!(text.contains("\n  Agents     no agent CLI found (this terminal)\n"));
+        assert!(text.contains("Web Model  browser found, Xvfb missing"));
+    }
+
+    #[test]
+    fn summary_does_not_call_a_daemon_without_a_build_out_of_date() {
+        let text = summary(&json!({
+            "version":"1.2.3",
+            "build":{"source_id":"abcdef0123456789"},
+            "home":"/home/a/.cccc",
+            "installation":{"path_status":"missing"},
+            "daemon":{"running":true,"pid":42,"build":null},
+            "runtimes":[],
+            "projected_browser":{"browser_available":false,"system_browser_available":false},
+        }));
+
+        assert!(text.contains("running, pid 42, build unknown\n"));
+        assert!(!text.contains("restart"));
+        assert!(text.contains("no Chrome, Edge or Chromium found"));
     }
 
     #[test]

@@ -70,7 +70,14 @@ pub trait UpdateHost: Send + Sync {
 
     /// Whether this host can replace its own installation with a release: only
     /// one the CCCC installer put in place can.
-    fn release_in_place(&self) -> bool;
+    fn release_in_place(&self) -> bool {
+        self.install_dir().is_some()
+    }
+
+    /// The installation a release update of this host replaces, if the CCCC
+    /// installer owns it. A command that asks for an update compares it with
+    /// its own, because two installations can share one CCCC home.
+    fn install_dir(&self) -> Option<std::path::PathBuf>;
 
     /// Whether this host can restart using the program at its launch path.
     fn local_restart(&self) -> bool {
@@ -80,12 +87,6 @@ pub trait UpdateHost: Send + Sync {
     /// Whether this host offers to keep agents running through a release
     /// update. The release itself is checked only once it is downloaded.
     fn release_keep(&self) -> bool {
-        false
-    }
-
-    /// Whether keeping agents through an update also keeps the Group terminals: this
-    /// host holds their shells in session owners. Names the keep choice; offers nothing.
-    fn keeps_group_terminals(&self) -> bool {
         false
     }
 
@@ -105,6 +106,8 @@ pub struct UpdateStatus {
     pub current: String,
     /// `standalone`, `pip`, `unmanaged` or `unrecognized`.
     pub installation: String,
+    /// Built from source rather than published as a release.
+    pub source_build: bool,
     /// The latest attended update's recorded result, if there is one.
     pub last: Option<LastUpdate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,6 +119,9 @@ pub struct UpdateStatus {
 pub struct AutomaticUpdateStatus {
     pub enabled: bool,
     pub disabled_by_environment: bool,
+    /// The newer release last found, also once its notice was dismissed.
+    pub available: Option<ReleaseNotice>,
+    /// The same release while its notice has not been dismissed.
     pub notice: Option<ReleaseNotice>,
 }
 
@@ -247,6 +253,9 @@ pub struct UpdateCheck {
     pub release_notes_url: Option<String>,
     /// The command that updates this installation by hand, when there is one.
     pub command: Option<String>,
+    /// For a source build, which nothing here replaces: the command that
+    /// installs the published release beside it.
+    pub install_command: Option<String>,
     /// The program at the launch path, on a host that can restart using it.
     pub local: Option<LocalBuild>,
 }

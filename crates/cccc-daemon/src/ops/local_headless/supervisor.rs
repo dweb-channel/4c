@@ -286,6 +286,7 @@ pub(crate) fn managed_launch_config(
     cwd: &std::path::Path,
     inherited: Option<BTreeMap<String, String>>,
 ) -> io::Result<ManagedLaunch> {
+    let host = inherited.clone();
     let (mut config, inherit_process_path) = launch_config_view(home, group, actor, cwd, inherited);
     let env = &mut config.environment;
     let (preferred_executable, managed_program) =
@@ -311,13 +312,18 @@ pub(crate) fn managed_launch_config(
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
-                    format!("runtime executable is not installed or not in PATH: {program}"),
+                    format!(
+                        "Could not find {program} when starting this agent. If it isn't installed, \
+                         install it on the computer running CCCC. If the agent or its profile sets \
+                         PATH, include the command's folder there. Otherwise, check the daemon's \
+                         PATH. If you change it, restart CCCC when safe."
+                    ),
                 )
             })?,
         ),
         (preferred, _) => preferred,
     };
-    let private_values = managed_private_values(actor, env);
+    let private_values = managed_private_values(actor, env, host);
     Ok(ManagedLaunch {
         config,
         private_values,
@@ -329,19 +335,35 @@ fn managed_launch_environment(
     actor: &Actor,
     inherited: Option<BTreeMap<String, String>>,
 ) -> (BTreeMap<String, String>, bool) {
+    let mut env = actor.env.clone();
+    cccc_runtime::normalize_pty_launch_path(&mut env, cfg!(windows));
     let Some(mut inherited) = inherited else {
-        return (actor.env.clone(), true);
+        return (env, true);
     };
+    cccc_runtime::normalize_pty_launch_path(&mut inherited, cfg!(windows));
     if actor.runtime == ActorRuntime::Claude {
         // Agent View merges the rest through its own environment allowlist.
-        let mut env = actor.env.clone();
         if let Some(path) = inherited.remove("PATH") {
             env.entry("PATH".into()).or_insert(path);
         }
         (env, false)
     } else {
-        inherited.extend(actor.env.clone());
+        cccc_runtime::extend_launch_env(&mut inherited, env);
         (inherited, false)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_launch_env_member_path_precedence() {
+    let mut actor = Actor::new("member");
+    for runtime in [ActorRuntime::Claude, ActorRuntime::Codex] {
+        actor.runtime = runtime;
+        actor.env.insert("Path".into(), "member".into());
+        for inherited in [None, Some(BTreeMap::from([("PATH".into(), "host".into())]))] {
+            let (env, _) = managed_launch_environment(&actor, inherited);
+            assert_eq!(env, BTreeMap::from([("PATH".into(), "member".into())]));
+        }
     }
 }
 
@@ -369,14 +391,24 @@ fn claude_uses_the_captured_path_without_importing_other_host_values() {
     assert!(env.is_empty());
     assert!(!inherit_process_path);
     assert!(managed_launch_environment(&actor, None).1);
+    let host = BTreeMap::from([("ANTHROPIC_AUTH_TOKEN".into(), "host-credential".into())]);
+    assert!(
+        managed_private_values(&actor, &BTreeMap::new(), Some(host))
+            .contains(&"host-credential".to_owned())
+    );
 }
 
-fn managed_private_values(actor: &Actor, environment: &BTreeMap<String, String>) -> Vec<String> {
-    // The provider inherits this process's environment besides the one it was given.
+fn managed_private_values(
+    actor: &Actor,
+    environment: &BTreeMap<String, String>,
+    host: Option<BTreeMap<String, String>>,
+) -> Vec<String> {
+    // The provider inherits this process's environment besides the one it was
+    // given. Claude also takes values straight from its controller's (`host`).
     super::output::journal_private_values(
         &actor.env,
         environment,
-        cccc_runtime::unicode_environment(),
+        cccc_runtime::unicode_environment().chain(host.into_iter().flatten()),
     )
 }
 
@@ -388,7 +420,11 @@ pub(super) fn attach_managed(
     cwd: std::path::PathBuf,
     app: AnalystSession,
 ) -> io::Result<()> {
-    let journal_private = managed_private_values(actor, &app.tui_environment());
+    let journal_private = managed_private_values(
+        actor,
+        &app.tui_environment(),
+        crate::session_owner::launch_environment(&group.group_id, &actor.id),
+    );
     attach_with_diagnostics(home, group, actor, key, cwd, app, journal_private)
 }
 
@@ -573,7 +609,6 @@ pub fn stop(group_id: &str, actor_id: &str) -> io::Result<()> {
 /// through the managed-session reader. Returns `false` when the actor has no
 /// tracked managed session — the exit then follows the normal record path.
 pub fn detach_after_viewer_exit(group_id: &str, actor_id: &str) -> io::Result<bool> {
-    #[cfg(unix)]
     if let Some(result) = crate::session_owner::control(
         group_id,
         actor_id,
@@ -598,7 +633,6 @@ pub fn detach_after_viewer_exit(group_id: &str, actor_id: &str) -> io::Result<bo
 /// Reopen only the native attachment to a registered, healthy provider.
 /// Called by write/control paths; status reads must never launch a viewer.
 pub fn ensure_viewer(group_id: &str, actor_id: &str) -> io::Result<()> {
-    #[cfg(unix)]
     if crate::session_owner::control(
         group_id,
         actor_id,
@@ -735,7 +769,6 @@ pub fn running(group_id: &str, actor_id: &str) -> bool {
 /// A failed managed session still owns its attached terminal until cleanup
 /// succeeds. Preserve that distinction from an independent PTY session.
 pub(crate) fn registered_running(group_id: &str, actor_id: &str) -> Option<bool> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => {
             return snapshot.owner.as_ref().and_then(|owner| {
@@ -755,7 +788,6 @@ pub(crate) fn registered_running(group_id: &str, actor_id: &str) -> Option<bool>
 
 /// The registered session's generation, and whether it is running.
 pub(crate) fn registered_generation(group_id: &str, actor_id: &str) -> Option<(String, bool)> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => {
             return snapshot.owner.and_then(|owner| match owner.identity {
@@ -779,7 +811,6 @@ pub(crate) fn registered_workspace(
     group_id: &str,
     actor_id: &str,
 ) -> Option<(bool, super::super::actor_runtime::LaunchWorkspace)> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => {
             return snapshot.owner.and_then(|owner| {
@@ -808,7 +839,6 @@ pub(crate) fn registered_workspace(
 
 #[must_use]
 pub fn status(group_id: &str, actor_id: &str) -> Option<HeadlessStatus> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => return snapshot.managed_status,
         Err(_) => return None,
@@ -856,9 +886,6 @@ pub(crate) fn submit_batch_marked(
     started: &AtomicBool,
     target: Option<&crate::session_owner::OwnedTarget>,
 ) -> BatchSubmission {
-    #[cfg(not(unix))]
-    let _ = target;
-    #[cfg(unix)]
     if crate::session_owner::enabled(home) {
         let Some(text) = super::super::actor_delivery_render::render_batch_with_mail_context(
             home,
@@ -917,7 +944,6 @@ pub(crate) fn submit_batch_marked(
 /// notice is admitted. Actors without a managed session report no state and
 /// are never idle.
 pub fn ready_for_mail_notice(group_id: &str, actor_id: &str) -> bool {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group_id, actor_id) {
         Ok(Some(snapshot)) => return snapshot.ready_for_mail_notice,
         Err(_) => return false,
@@ -1194,7 +1220,7 @@ pub(super) fn classify_terminal_handoff(
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 pub(super) fn reconcile_owner_submission(
     outcome: Option<BatchSubmission>,
     reached_input: bool,
@@ -1331,7 +1357,6 @@ fn lookup(key: &Key) -> Option<Arc<Session>> {
 }
 
 pub(crate) fn structured_state(group: &str, actor: &str) -> Option<serde_json::Value> {
-    #[cfg(unix)]
     match crate::session_owner::snapshot(group, actor) {
         Ok(Some(snapshot)) => return snapshot.structured,
         Err(_) => return None,
@@ -1360,7 +1385,6 @@ pub(crate) fn respond_interaction(
     request: &str,
     reply: serde_json::Value,
 ) -> io::Result<()> {
-    #[cfg(unix)]
     if crate::session_owner::control(
         group,
         actor,
@@ -1386,7 +1410,6 @@ pub(crate) fn respond_permission(
     request: &str,
     allow: bool,
 ) -> io::Result<()> {
-    #[cfg(unix)]
     if crate::session_owner::control(
         group,
         actor,
@@ -1406,7 +1429,6 @@ pub(crate) fn respond_permission(
 }
 
 pub(crate) fn cancel_turn(group: &str, actor: &str, generation: &str) -> io::Result<bool> {
-    #[cfg(unix)]
     if let Some(result) = crate::session_owner::control(
         group,
         actor,
@@ -1444,6 +1466,33 @@ fn working_directory(group: &GroupDoc, actor: &Actor) -> io::Result<std::path::P
 mod tests {
     use super::*;
     use cccc_core::{GroupStore, Scope};
+
+    #[test]
+    fn missing_managed_command_explains_which_path_to_check() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let group = GroupStore::new(home.clone())
+            .expect("store")
+            .create("test", "")
+            .expect("group");
+        let mut actor = Actor::new("member");
+        actor.runtime = ActorRuntime::Claude;
+        actor.command = vec!["missing-claude-cli".into()];
+        let Err(error) =
+            managed_launch_config(&home, &group, &actor, temp.path(), Some(BTreeMap::new()))
+        else {
+            panic!("a missing command should fail before launch");
+        };
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            error.to_string(),
+            "Could not find missing-claude-cli when starting this agent. If it isn't installed, \
+             install it on the computer running CCCC. If the agent or its profile sets PATH, \
+             include the command's folder there. Otherwise, check the daemon's PATH. If you \
+             change it, restart CCCC when safe."
+        );
+    }
 
     #[test]
     fn invalid_scope_directory_is_rejected() {

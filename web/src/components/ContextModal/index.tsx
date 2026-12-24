@@ -41,7 +41,13 @@ import { loadTasksView, saveTasksView, type TasksView } from "./backlog/taskView
 import { useBacklog } from "./backlog/useBacklog";
 import { reloadContextAfterWrite } from "../../features/contextModal/contextWriteback";
 import { useTaskBoardData } from "../../features/contextModal/useTaskBoardData";
-import type { GroupContext, AgentsMdInfo, BacklogSource, Task } from "../../types";
+import type {
+  GroupContext,
+  AgentsMdInfo,
+  BacklogSource,
+  Task,
+  TaskChecklistItem,
+} from "../../types";
 import { evaluateTaskWorkflow, getTaskTypeDefinition } from "../../utils/taskWorkflow";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { useScrimEntry } from "../ui/useScrimEntry";
@@ -157,6 +163,7 @@ export function ContextModal({
   const selectedTaskIdRef = useRef(selectedTaskId);
   selectedTaskIdRef.current = selectedTaskId;
   const [taskDraft, setTaskDraft] = useState<TaskDraft | null>(null);
+  const [openingItem, setOpeningItem] = useState<TaskChecklistItem>();
   const taskDraftRef = useRef(taskDraft);
   taskDraftRef.current = taskDraft;
   const taskOpenSeqRef = useRef(0);
@@ -471,7 +478,7 @@ export function ContextModal({
   const readTaskNow = useCallback(
     async (taskId: string) => {
       for (let round = 0; round < 2; round += 1) {
-        await refreshTasks();
+        await refreshTasks(taskId);
         const task = await loadTaskDetail(taskId);
         if (task) return task;
       }
@@ -635,11 +642,14 @@ export function ContextModal({
     [confirmDiscardTaskChanges],
   );
 
-  const showTask = useCallback((task: Task) => {
+  const showTask = useCallback((task: Task, checklistIndex?: number) => {
     editorSessionRef.current += 1;
     setTaskStale("");
     setSelectedTaskId(task.id);
-    setTaskDraft(taskToDraft(task));
+    const draft = taskToDraft(task);
+    // Use the card position only within this snapshot. Draft IDs can be reassigned.
+    setOpeningItem(checklistIndex === undefined ? undefined : draft.checklist[checklistIndex]);
+    setTaskDraft(draft);
     setTaskEditorMode("edit");
     setSyncError("");
     setBoardError("");
@@ -732,10 +742,10 @@ export function ContextModal({
   );
 
   const selectTask = useCallback(
-    (task: Task) => {
+    (task: Task, checklistIndex?: number) => {
       if (selectedTaskId === task.id && taskEditorMode === "edit") return;
       if (!canSwitchTask()) return;
-      showTask(task);
+      showTask(task, checklistIndex);
     },
     [canSwitchTask, selectedTaskId, showTask, taskEditorMode],
   );
@@ -1565,6 +1575,7 @@ export function ContextModal({
   const renderTaskEditor = (singlePane: boolean) => (
     <TaskEditorPanel
       key={editorSessionRef.current}
+      openingItem={openingItem}
       closeLabel={singlePane ? tr("context.backToTasks", "Back to tasks") : undefined}
       tr={tr}
       ui={ui}

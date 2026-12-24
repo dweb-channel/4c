@@ -1,3 +1,4 @@
+use super::commands::with_bot_mention;
 use super::inbound_attachments::{
     AttachmentSpec, MAX_ATTACHMENT_BYTES, finish_upload, stage_stream,
 };
@@ -163,7 +164,7 @@ impl MattermostInbound {
         .await
         {
             InboundDecision::Reply(reply) => {
-                let reply = with_bot_mention(&reply, &self.api.username);
+                let reply = with_bot_mention(&reply, &format!("@{}", self.api.username));
                 // The decision may have changed authorization; remember it before feedback to prevent control-command replay.
                 self.remember(post_id);
                 self.api.post(chat_id, thread_id, &reply, &[]).await?;
@@ -216,11 +217,12 @@ impl MattermostInbound {
                         InboundMetadata {
                             message_id: post_id.to_owned(),
                             thread_id: thread_id.to_owned(),
-                            attachments,
+                            attachments: attachments.into(),
+                            quote: String::new(),
                         },
                     )
                     .await
-                    .map_err(submission_error)?;
+                    .map_err(|error| submission_error(error.message))?;
                     self.reactions.bind(&key, post_id, event_id);
                     Ok(())
                 }
@@ -236,7 +238,7 @@ impl MattermostInbound {
                         } else {
                             self.reactions.fail_post(&key, post_id).await;
                             if error == RECIPIENT_REJECTED {
-                                "CCCC rejected this request. Check that the /send recipient exists and its name is unique, then correct it and try again."
+                                super::state::RECIPIENT_NOTICE
                             } else {
                                 "Could not deliver the message or attachments to CCCC. Check the connector error before trying again."
                             }
@@ -310,25 +312,6 @@ fn eligible_post(post: &Value, bot_id: &str) -> bool {
             .pointer("/props/from_webhook")
             .is_none_or(|v| v != "true" && v != true)
         && post["delete_at"].as_i64().unwrap_or(0) == 0
-}
-
-/// Mattermost intercepts bare slash commands, so a reply names each command after the bot mention.
-fn with_bot_mention(reply: &str, username: &str) -> String {
-    let mut reply = reply.to_owned();
-    for command in [
-        "/subscribe",
-        "/unsubscribe",
-        "/send",
-        "/pause",
-        "/resume",
-        "/verbose",
-        "/relay",
-        "/status",
-        "/help",
-    ] {
-        reply = reply.replace(command, &format!("@{username} {command}"));
-    }
-    reply
 }
 
 fn mention_remainder<'a>(raw: &'a str, username: &str) -> Option<&'a str> {
@@ -421,7 +404,9 @@ async fn stage_file(
             });
         std::future::ready(Some(result))
     });
-    let upload = stage_stream(home, group_id, stream).await?;
+    let upload = stage_stream(home, group_id, stream)
+        .await
+        .map_err(|error| error.to_string())?;
     if size.is_some_and(|size| size != upload.bytes() as u64) {
         return Err("Mattermost attachment size does not match file metadata".into());
     }
@@ -433,6 +418,77 @@ mod tests {
     // Non-ASCII filenames are intentional fixtures for attachment metadata preservation.
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn replies_name_every_chat_command_after_the_bot_mention() {
+        let help = with_bot_mention(
+            &super::super::commands::help_text(PLATFORM, true),
+            "@cccc_bot",
+        );
+        assert!(help.contains("@cccc_bot /relay"), "{help}");
+        // No command is left bare for Mattermost to intercept.
+        assert!(!help.replace("@cccc_bot /", "").contains('/'), "{help}");
+    }
+
+    #[tokio::test]
+    async fn remembered_posts_are_bounded_and_scoped_to_one_worker() {
+        use axum::{Router, routing::get};
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let group = cccc_core::GroupStore::new(home.clone())
+            .expect("store")
+            .create("Dedupe capacity", "")
+            .expect("group")
+            .group_id;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let config =
+            json!({"mattermost_url":format!("http://{}", listener.local_addr().expect("address"))})
+                .as_object()
+                .expect("config")
+                .clone();
+        let app = Router::new().route(
+            "/api/v4/users/me",
+            get(|| async {
+                axum::Json(json!({"id":"b".repeat(26),"username":"cccc_bot","is_bot":true}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        let api = MattermostApi::authenticate(&config, "test-token".into())
+            .await
+            .expect("api");
+        let make = || {
+            MattermostInbound::new(
+                home.clone(),
+                &group,
+                DaemonClient::new(home.clone()),
+                api.clone(),
+                MattermostReactions::new(home.clone(), &group, api.clone()),
+                &Map::new(),
+            )
+        };
+        let mut inbound = make();
+        for id in 0..=8192 {
+            inbound.remember(&format!("{id:026}"));
+        }
+        assert_eq!(inbound.seen.len(), 8192);
+        assert_eq!(inbound.order.len(), 8192);
+        assert!(!inbound.seen.contains(&format!("{:026}", 0)));
+        inbound.remember(&format!("{:026}", 8192));
+        assert_eq!(
+            inbound.order.len(),
+            8192,
+            "duplicate does not consume capacity"
+        );
+        assert!(
+            inbound.seen.contains(&format!("{:026}", 1)),
+            "duplicate does not evict"
+        );
+        let fresh = make();
+        assert!(fresh.seen.is_empty() && fresh.order.is_empty());
+        server.abort();
+    }
 
     #[test]
     fn mentions_are_exact_and_only_a_leading_mention_is_stripped() {

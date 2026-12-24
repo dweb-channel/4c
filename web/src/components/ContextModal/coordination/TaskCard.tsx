@@ -26,7 +26,7 @@ interface TaskCardProps {
   syncBusy: boolean;
   searchQuery?: string;
   selected: boolean;
-  onSelectTask: (task: Task) => void;
+  onSelectTask: (task: Task, checklistIndex?: number) => void;
   onMoveTaskToStatus: (task: Task, nextStatus: BoardStatus) => void;
   onRestoreTask: (task: Task) => void;
 }
@@ -133,6 +133,11 @@ function TaskCardComponent({
           ? { label: tr("context.reopen", "Reopen"), next: "active" as BoardStatus }
           : { label: tr("context.restore", "Restore"), next: "planned" as BoardStatus };
 
+  const open = () => {
+    if (found?.checklistIndex !== undefined) onSelectTask(task, found.checklistIndex);
+    else onSelectTask(task);
+  };
+
   const dragHandle = () => (
     <button
       ref={setActivatorNodeRef}
@@ -169,7 +174,7 @@ function TaskCardComponent({
         data-task-row
         data-selected={selected || undefined}
         data-searching={query ? true : undefined}
-        onClick={() => onSelectTask(task)}
+        onClick={open}
       >
         {/* The body and the actions are siblings: a touch screen keeps the actions
               in a column beside the text, so they never add a line to the row. */}
@@ -179,7 +184,7 @@ function TaskCardComponent({
             title={title}
             onClick={(event) => {
               event.stopPropagation();
-              onSelectTask(task);
+              open();
             }}
             data-task-title
           >

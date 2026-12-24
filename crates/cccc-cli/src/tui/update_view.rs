@@ -185,11 +185,9 @@ fn body(
         "r check again   Esc back"
     } else {
         if !options.is_empty() {
-            let keep_shells = cccc_daemon::session_owner::group_terminal_preservation_supported()
-                && options.iter().any(|(choice, enabled)| {
-                    *enabled
-                        && matches!(choice, UpdateChoice::KeepAgents | UpdateChoice::ReleaseKeep)
-                });
+            let keep_shells = options.iter().any(|(choice, enabled)| {
+                *enabled && matches!(choice, UpdateChoice::KeepAgents | UpdateChoice::ReleaseKeep)
+            });
             let warning = if keep_shells {
                 "Restarting agents also closes all Group terminal shells."
             } else {
@@ -266,6 +264,11 @@ fn release_lines(
     lines.push(labelled("Latest", Span::raw(text::one_line(latest)), theme));
     if !matches!(check.status.as_deref(), Some("newer" | "channel_switch")) {
         lines.push(Line::default());
+        // A source build with the release's version is still not the release.
+        if check.install_command.is_some() {
+            by_hand(lines, check, room);
+            return false;
+        }
         let message = match check.status.as_deref() {
             Some("current") => "CCCC is up to date.",
             Some("installed_newer") => "This CCCC is newer than the latest release.",
@@ -382,9 +385,18 @@ fn local_lines(lines: &mut Vec<Line<'static>>, local: &LocalBuild, theme: Theme,
 
 /// A host that cannot replace itself names the command for this installation.
 fn by_hand(lines: &mut Vec<Line<'static>>, check: &UpdateCheck, room: usize) {
-    match check.command.as_deref() {
+    match check
+        .command
+        .as_deref()
+        .or(check.install_command.as_deref())
+    {
         Some(command) => {
-            paragraph(lines, "Update it from a terminal with:", Style::new(), room);
+            let lead = if check.install_command.is_some() {
+                "You run a source build, which CCCC does not replace. This installs the release beside it. If a release is already installed there, it is updated, and the running CCCC stops together with its agents:"
+            } else {
+                "Update it from a terminal with:"
+            };
+            paragraph(lines, lead, Style::new(), room);
             for line in text::wrap_exact(&text::one_line(command), room.saturating_sub(2)) {
                 lines.push(Line::raw(format!("   {line}")));
             }

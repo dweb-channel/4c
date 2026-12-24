@@ -16,6 +16,7 @@ cccc-contracts = { package = "cccc-pair-contracts", version = "=0.4.86", path = 
 cccc-core = { package = "cccc-pair-core", version = "=0.4.86", path = "../cccc-core" }
 cccc-host-stats = { path = "../cccc-host-stats" }
 cccc-runtime = { package = "cccc-pair-runtime", version = "=0.4.86", path = "../cccc-runtime" }
+cccc-windows-process = { path = "../cccc-windows-process" }
 chrono.workspace = true
 fs2.workspace = true
 futures-util.workspace = true

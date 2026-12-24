@@ -44,6 +44,13 @@ export function getReplyEventId(event: LedgerEvent): string {
   return rawId;
 }
 
+// Counted in whole characters, as the daemon does: a cut through an emoji leaves half a
+// character, and a request carrying one is refused.
+function quotePreview(text: string): string {
+  const characters = Array.from(text);
+  return characters.length > 100 ? `${characters.slice(0, 100).join("")}...` : text;
+}
+
 export function buildReplyComposerState(
   event: LedgerEvent,
   selectedGroupId: string,
@@ -58,9 +65,8 @@ export function buildReplyComposerState(
 
   const data =
     event.data && typeof event.data === "object" ? (event.data as ChatMessageData) : null;
-  const quoteText = data && typeof data.quote_text === "string" ? String(data.quote_text) : "";
+  // The quote is the answered message's own text, never the text that message quotes.
   const messageText = data && typeof data.text === "string" ? String(data.text) : "";
-  const text = quoteText || messageText;
   const by = String(event.by || "").trim();
   // The daemon resolves a Connect reply from the local canonical event. Remote
   // IDs must never be interpreted in this instance's Group namespace.
@@ -79,7 +85,7 @@ export function buildReplyComposerState(
         eventId: replyEventId,
         connectInstanceId: data?.src_instance_id || data?.dst_instance_id,
         by: [group, people].filter(Boolean).join(" · ") || by,
-        text: text.slice(0, 100) + (text.length > 100 ? "..." : ""),
+        text: quotePreview(messageText),
       },
     };
   }
@@ -118,7 +124,7 @@ export function buildReplyComposerState(
       replyTarget: {
         eventId: replyEventId,
         by,
-        text: body.slice(0, 100) + (body.length > 100 ? "..." : ""),
+        text: quotePreview(body),
         crossGroup: { groupId, to, direction: incoming ? "incoming" : "outgoing" },
       },
     };
@@ -175,7 +181,6 @@ export function buildReplyComposerState(
                 ? ["@foreman"]
                 : [];
   // Named Chet only where the message row names it; otherwise the bare principal shows.
-  const body = sharedChat && !currentChet ? messageText : text;
   const replyBy = currentChet
     ? CHET_NAME
     : !sharedChat && by === "user" && defaultTo.length > 0
@@ -188,7 +193,7 @@ export function buildReplyComposerState(
     replyTarget: {
       eventId: replyEventId,
       by: replyBy,
-      text: body.slice(0, 100) + (body.length > 100 ? "..." : ""),
+      text: quotePreview(messageText),
       ...(by === CHET_PRINCIPAL && !correctsAnswer ? { toChet: true } : {}),
     },
   };

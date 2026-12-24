@@ -76,7 +76,6 @@ export function UpdateTab({
   const [localRestart, setLocalRestart] = useState(false);
   const [releaseKeep, setReleaseKeep] = useState(false);
   // The running host says whether keeping agents also keeps Group terminals.
-  const [keepsTerminals, setKeepsTerminals] = useState(false);
   const [unavailable, setUnavailable] = useState("");
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [local, setLocal] = useState<LocalBuild | null>(null);
@@ -85,7 +84,6 @@ export function UpdateTab({
   const [checkError, setCheckError] = useState("");
   const [localError, setLocalError] = useState("");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [copied, setCopied] = useState(false);
   const [savingAutomatic, setSavingAutomatic] = useState(false);
   const [automaticError, setAutomaticError] = useState(false);
   const mounted = useRef(true);
@@ -109,7 +107,6 @@ export function UpdateTab({
     setStatus(response.result.status);
     setInPlace(response.result.in_place);
     setLocalRestart(response.result.local_restart === true);
-    setKeepsTerminals(response.result.keeps_group_terminals === true);
     return response.result.status;
   }, []);
 
@@ -138,7 +135,6 @@ export function UpdateTab({
         setStatus(response.result.status);
         setInPlace(response.result.in_place);
         setLocalRestart(response.result.local_restart === true);
-        setKeepsTerminals(response.result.keeps_group_terminals === true);
         if (isResult(response.result.status.last, updating)) {
           stopped = true;
           window.clearInterval(timer);
@@ -164,7 +160,6 @@ export function UpdateTab({
     const sequence = ++checkSequence.current;
     setChecking(true);
     setCheckError("");
-    setCopied(false);
     setPhase({ kind: "idle" });
     const response = await api.checkForUpdate();
     if (!mounted.current || sequence !== checkSequence.current) return;
@@ -179,7 +174,6 @@ export function UpdateTab({
     setCheck(result.check);
     setInPlace(result.in_place);
     setReleaseKeep(result.release_keep === true);
-    setKeepsTerminals(result.keeps_group_terminals === true);
     if (confirmNewer && result.in_place && result.check.status === "newer" && result.check.latest) {
       setPhase({ kind: "confirming", target: { source: "release", version: result.check.latest } });
     }
@@ -223,7 +217,6 @@ export function UpdateTab({
     const candidate = response.result.check.local;
     setLocal(candidate);
     setLocalRestart(response.result.local_restart);
-    setKeepsTerminals(response.result.keeps_group_terminals === true);
     if (candidate?.state === "current" || candidate?.state === "rebuilt") {
       const { version, token, source_id } = candidate;
       const target = { source: "local" as const, version, token, source_id };
@@ -339,8 +332,9 @@ export function UpdateTab({
           </p>
         ) : null}
         <SettingsRow label={t("update.installed")}>
-          <span className="font-mono text-[13px] text-[var(--color-text-secondary)]">
-            {status?.current || "—"}
+          <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--color-text-secondary)]">
+            <span className="font-mono">{status?.current || "—"}</span>
+            {status?.source_build ? <span>{t("update.sourceBuild")}</span> : null}
           </span>
         </SettingsRow>
         {check?.latest ? (
@@ -381,7 +375,6 @@ export function UpdateTab({
               onCancel={() => setPhase({ kind: "idle" })}
               onStart={(target, mode) => void runUpdate(target, mode)}
               onOpenMember={onOpenMember}
-              keepsTerminals={keepsTerminals}
             />
           </div>
         ) : null}
@@ -395,6 +388,12 @@ export function UpdateTab({
               <SettingsNotice tone="error">
                 {t("update.checkFailed", { reason: check.failure || "—" })}
               </SettingsNotice>
+            ) : check?.install_command ? (
+              <CommandToRun
+                command={check.install_command}
+                lead={t("update.installRelease")}
+                after={t("update.installReleaseAfter")}
+              />
             ) : check && !actionable ? (
               <SettingsNotice>{settledText(check, t)}</SettingsNotice>
             ) : check?.latest ? (
@@ -403,15 +402,12 @@ export function UpdateTab({
                 latest={check.latest}
                 inPlace={inPlace}
                 releaseKeep={releaseKeep}
-                keepsTerminals={keepsTerminals}
                 phase={releasePhase}
                 waiting={
                   checking ||
                   checkingLocal ||
                   (phase.kind !== "idle" && releasePhase.kind === "idle")
                 }
-                copied={copied}
-                onCopy={async (command) => setCopied(await copyTextToClipboard(command))}
                 onConfirm={(version) =>
                   setPhase({ kind: "confirming", target: { source: "release", version } })
                 }
@@ -453,11 +449,8 @@ function UpdateAction({
   latest,
   inPlace,
   releaseKeep,
-  keepsTerminals,
   phase,
   waiting,
-  copied,
-  onCopy,
   onConfirm,
   onCancel,
   onUpdate,
@@ -467,13 +460,9 @@ function UpdateAction({
   inPlace: boolean;
   /** Keeping agents is offered; whether this release can keep them is checked once downloaded. */
   releaseKeep: boolean;
-  /** Keeping agents also keeps the Group terminals on this host. */
-  keepsTerminals: boolean;
   phase: Phase;
   /** The other target's update is under way. */
   waiting: boolean;
-  copied: boolean;
-  onCopy: (command: string) => void;
   onConfirm: (version: string) => void;
   onCancel: () => void;
   onUpdate: (target: UpdateTarget, mode: UpdateMode) => void;
@@ -481,29 +470,15 @@ function UpdateAction({
   const { t } = useTranslation("settings");
   if (!inPlace) {
     if (!check.command) return <SettingsNotice>{t("update.unmanaged")}</SettingsNotice>;
-    const command = check.command;
     return (
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className="text-[13px] leading-5 text-[var(--color-text-secondary)]">
-          {t("update.byHand")}
-        </p>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 basis-64 rounded-lg bg-[var(--glass-tab-bg)] px-3 py-2 font-mono text-xs text-[var(--color-text-primary)]">
-            <CommandWords command={command} />
-          </code>
-          <button
-            type="button"
-            className={secondaryButtonClass("sm")}
-            onClick={() => onCopy(command)}
-          >
-            {copied ? t("common:copied") : t("common:copy")}
-          </button>
-        </div>
-      </div>
+      <CommandToRun
+        command={check.command}
+        lead={t("update.byHand")}
+        after={t("update.byHandAfter")}
+      />
     );
   }
   // The confirmation names the choices by the labels on their buttons.
-  const keepLabel = t(keepsTerminals ? "update.keepAgentsAndTerminals" : "update.keepAgents");
   switch (phase.kind) {
     case "confirming":
       return (
@@ -521,7 +496,7 @@ function UpdateAction({
                     className={primaryButtonClass()}
                     onClick={() => onUpdate(phase.target, "keep")}
                   >
-                    {keepLabel}
+                    {t("update.keepAgents")}
                   </button>
                   <button
                     type="button"
@@ -546,11 +521,11 @@ function UpdateAction({
           {releaseKeep
             ? t("update.confirmKeep", {
                 version: phase.target.version,
-                keep: keepLabel,
+                keep: t("update.keepAgents"),
                 restart: t("update.restartAgents"),
               })
             : t("update.confirmText", { version: phase.target.version })}{" "}
-          {terminalsNote(t, releaseKeep && keepsTerminals)}
+          {terminalsNote(t, releaseKeep)}
         </SettingsNotice>
       );
     case "preparing":
@@ -583,6 +558,30 @@ function UpdateAction({
   }
 }
 
+/** A command the user runs on the machine CCCC runs on. */
+function CommandToRun({ command, lead, after }: { command: string; lead: string; after: string }) {
+  const { t } = useTranslation("settings");
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p className="text-[13px] leading-5 text-[var(--color-text-secondary)]">{lead}</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <code className="min-w-0 flex-1 basis-64 rounded-lg bg-[var(--glass-tab-bg)] px-3 py-2 font-mono text-xs text-[var(--color-text-primary)]">
+          <CommandWords command={command} />
+        </code>
+        <button
+          type="button"
+          className={secondaryButtonClass("sm")}
+          onClick={() => void copyTextToClipboard(command).then(setCopied)}
+        >
+          {copied ? t("common:copied") : t("common:copy")}
+        </button>
+      </div>
+      <p className="text-xs leading-5 text-[var(--color-text-secondary)]">{after}</p>
+    </div>
+  );
+}
+
 /** Restart the selected program, keeping agents running when allowed. */
 function LocalAction({
   local,
@@ -591,7 +590,6 @@ function LocalAction({
   onCancel,
   onStart,
   onOpenMember,
-  keepsTerminals,
 }: {
   local: Extract<LocalBuild, { state: "current" | "rebuilt" }>;
   language: string;
@@ -599,8 +597,6 @@ function LocalAction({
   onCancel: () => void;
   onStart: (target: UpdateTarget, mode: UpdateMode) => void;
   onOpenMember?: (groupId: string, actorId: string) => void;
-  /** Keeping agents also keeps the Group terminals on this host. */
-  keepsTerminals: boolean;
 }) {
   const { t } = useTranslation("settings");
   switch (phase.kind) {
@@ -620,7 +616,7 @@ function LocalAction({
                 onClick={() => onStart(phase.target, "keep")}
                 disabled={!allowed}
               >
-                {t(keepsTerminals ? "update.keepAgentsAndTerminals" : "update.keepAgents")}
+                {t("update.keepAgents")}
               </button>
               <button
                 type="button"
@@ -640,7 +636,7 @@ function LocalAction({
                     time: formatTime(local.built_at, language),
                   })
                 : t("update.confirmCurrent", { version: local.version })}{" "}
-              {terminalsNote(t, keepsTerminals)}
+              {terminalsNote(t, true)}
             </span>
             {allowed ? null : <KeepRefusals refusals={refusals} onOpenMember={onOpenMember} />}
           </span>
@@ -667,8 +663,8 @@ function LocalAction({
 }
 
 /** Whether open Group terminal shells survive the choice, named by the button that ends them. */
-function terminalsNote(t: Translate, keepsTerminals: boolean): string {
-  return keepsTerminals
+function terminalsNote(t: Translate, keepOffered: boolean): string {
+  return keepOffered
     ? t("update.terminalsEndOnRestart", { restart: t("update.restartAgents") })
     : t("update.terminalsEnd");
 }

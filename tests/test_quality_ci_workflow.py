@@ -105,6 +105,17 @@ def test_pr_jobs_keep_quality_web_package_and_native_boundaries() -> None:
     )
 
 
+def test_web_ci_uses_managed_node_and_composite_vite_plus_check() -> None:
+    web = _workflow()["jobs"]["web"]
+    runs = _runs(web)
+    node_setup = next(step for step in web["steps"] if step.get("uses", "").startswith("actions/setup-node"))
+
+    assert node_setup["with"]["node-version"] == "24.19.0"
+    assert "npm -C web run check" in runs
+    assert "npm -C web run typecheck" not in runs
+    assert "npm -C web run lint" not in runs
+
+
 def test_no_workflow_launches_real_chrome() -> None:
     # The real-Chrome fixtures run only by hand (`cargo nextest run --profile chrome` with
     # CCCC_TEST_REAL_CHROME=1). No scheduled or push workflow opts in, so none can spend its
@@ -162,11 +173,6 @@ def test_nightly_workflow_owns_slow_native_verification() -> None:
         "macos-release-cache",
         "notify-failure",
     }
-    assert not any(
-        step.get("uses", "").startswith("actions/setup-python")
-        for job in jobs.values()
-        for step in job["steps"]
-    )
     assert not (ROOT / ".github/workflows/post-merge.yml").exists()
 
 

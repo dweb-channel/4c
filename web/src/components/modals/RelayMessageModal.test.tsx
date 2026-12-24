@@ -38,14 +38,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function render(destinations: GroupMeta[], onSubmit = vi.fn()) {
+async function render(destinations: GroupMeta[], onSubmit = vi.fn(), srcEvent = source) {
   await act(async () => {
     root.render(
       <RelayMessageModal
         isOpen
         busy={false}
         srcGroupId="source"
-        srcEvent={source}
+        srcEvent={srcEvent}
         srcActors={[]}
         groups={destinations}
         onCancel={() => {}}
@@ -75,63 +75,151 @@ async function selectDestination(label: string) {
   await act(async () => option.click());
 }
 
-it("explains the absence of another group and prevents submission", async () => {
+async function click(text: string) {
+  await act(async () => button(text).click());
+}
+
+async function writeNote(value: string) {
+  const note = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, value);
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function fileBoxes() {
+  return [...host.querySelectorAll<HTMLInputElement>('[data-relay-files] input[type="checkbox"]')];
+}
+
+// The second and third files hold the same bytes, so they share one stored path.
+const files = [
+  { path: "state/blobs/a", title: "export.csv" },
+  { path: "state/blobs/b", title: "notes.md" },
+  { path: "state/blobs/b", title: "copy of notes.md" },
+];
+const withFiles = (text: string): LedgerEvent => ({
+  id: "source-event",
+  by: "dev",
+  data: { text, attachments: files },
+});
+
+it("starts in the source group with nobody chosen, and sends only to the chosen", async () => {
+  const onSubmit = await render(groups);
+  expect(host.querySelector('button[role="combobox"]')!.textContent).toBe("relay.thisGroup");
+  expect(api.fetchActors).toHaveBeenCalledExactlyOnceWith("source", false);
+  expect(host.querySelector('[data-relay-recipient-row] [aria-pressed="true"]')).toBeNull();
+  expect(host.textContent).toContain("relay.chooseRecipients");
+  expect(button("relay.relay").disabled).toBe(true);
+  await click("relay.relay");
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  await click("destpeer");
+  await click("@foreman");
+  await click("destpeer");
+  await writeNote("context");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("source", ["@foreman"], "context", []);
+});
+
+it("works in the only group there is", async () => {
   const onSubmit = await render([{ group_id: "source" }]);
-  expect(host.textContent).toContain("relay.noOtherGroups");
-  expect(host.querySelector<HTMLButtonElement>('button[role="combobox"]')?.disabled).toBe(true);
-  expect(button("relay.relay").disabled).toBe(true);
-  await act(async () => button("relay.relay").click());
-  expect(onSubmit).not.toHaveBeenCalled();
+  expect(host.querySelector<HTMLButtonElement>('button[role="combobox"]')?.disabled).toBe(false);
+  await click("destpeer");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledWith("source", ["destpeer"], "", []);
 });
 
-it("keeps recipient review pending through further group changes until an explicit choice", async () => {
-  const onSubmit = await render([...groups, { group_id: "other" }, { group_id: "third" }]);
-  await act(async () => button("@all").click());
-  await act(async () => button("destpeer").click());
-  await selectDestination("other");
-  await selectDestination("other");
-  expect(button("relay.relay").disabled).toBe(true);
-  await selectDestination("third");
-  expect(host.textContent).toContain("relay.reselectRecipients");
-  expect(host.textContent).not.toContain("relay.selectedDefault");
-  expect(button("relay.relay").disabled).toBe(true);
-  await act(async () => button("common:reset").click());
-  expect(button("relay.relay").disabled).toBe(false);
-  await act(async () => button("relay.relay").click());
-  expect(onSubmit).toHaveBeenCalledWith("third", [], "");
+it("keeps the choice when the current group is picked again", async () => {
+  await render(groups);
+  await click("destpeer");
+  await selectDestination("relay.thisGroup");
+  expect(button("destpeer").getAttribute("aria-pressed")).toBe("true");
+  expect(api.fetchActors).toHaveBeenCalledTimes(1);
 });
 
-it("keeps recipient review pending while the new group's actor lookup is slow or fails", async () => {
+it.each(["destpeer", "@all"])("clears %s when the group changes", async (chosen) => {
   const onSubmit = await render([...groups, { group_id: "other" }]);
-  await act(async () => button("@all").click());
-  await act(async () => button("destpeer").click());
-  let finishLookup: (() => void) | undefined;
-  vi.mocked(api.fetchActors).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishLookup = () =>
-          resolve({ ok: false, error: { code: "unavailable", message: "fixture failure" } });
-      }),
-  );
+  await click(chosen);
   await selectDestination("other");
-  expect(host.textContent).toContain("relay.reselectRecipients");
+  // The same ID in the new group is a different member and must not be inherited.
+  expect(button(chosen).getAttribute("aria-pressed")).toBe("false");
   expect(button("relay.relay").disabled).toBe(true);
-  if (!finishLookup) throw new Error("Destination lookup did not start");
-  await act(async () => finishLookup!());
-  expect(host.textContent).toContain("relay.reselectRecipients");
+  await click("otherpeer");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("other", ["otherpeer"], "", []);
+});
+
+it("still offers the group roles when the new group's members cannot be read", async () => {
+  const onSubmit = await render([...groups, { group_id: "other" }]);
+  vi.mocked(api.fetchActors).mockResolvedValueOnce({
+    ok: false,
+    error: { code: "unavailable", message: "fixture failure" },
+  });
+  await selectDestination("other");
   expect(button("relay.relay").disabled).toBe(true);
-  await act(async () => button("relay.relay").click());
-  expect(onSubmit).not.toHaveBeenCalled();
-  await act(async () => button("@all").click());
-  await act(async () => button("relay.relay").click());
-  expect(onSubmit).toHaveBeenCalledWith("other", ["@all"], "");
+  await click("@all");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledWith("other", ["@all"], "", []);
+});
+
+it("Reset clears the recipients, which leaves nothing to send to", async () => {
+  await render(groups);
+  expect(button("common:reset").disabled).toBe(true);
+  await click("destpeer");
+  await click("common:reset");
+  expect(button("destpeer").getAttribute("aria-pressed")).toBe("false");
+  expect(button("relay.relay").disabled).toBe(true);
+});
+
+it("sends no file until one is ticked, telling same-content files apart", async () => {
+  const onSubmit = await render(groups, vi.fn(), withFiles("Done"));
+  await click("destpeer");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenLastCalledWith("source", ["destpeer"], "", []);
+  expect(fileBoxes().map((box) => box.checked)).toEqual([false, false, false]);
+  await act(async () => fileBoxes()[2].click());
+  expect(fileBoxes().map((box) => box.checked)).toEqual([false, false, true]);
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenLastCalledWith("source", ["destpeer"], "", [files[2]]);
+});
+
+it("sends a ticked file alone when neither the message nor the note has text", async () => {
+  const onSubmit = await render(groups, vi.fn(), withFiles(""));
+  expect(host.textContent).not.toContain("relay.emptyMessage");
+  await click("destpeer");
+  expect(button("relay.relay").disabled).toBe(true);
+  await act(async () => fileBoxes()[0].click());
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("source", ["destpeer"], "", [files[0]]);
+});
+
+it("says files stay behind, and sends none, when the forward leaves the group", async () => {
+  const onSubmit = await render(groups, vi.fn(), withFiles("Done"));
+  await act(async () => fileBoxes()[0].click());
+  await selectDestination("destination");
+  expect(fileBoxes()).toHaveLength(0);
+  expect(host.textContent).toContain("relay.filesStay");
+  await click("destpeer");
+  await click("relay.relay");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("destination", ["destpeer"], "", []);
+});
+
+it("previews the text as it is sent, with its author and the sender's perspective", async () => {
+  await render(groups, vi.fn(), {
+    id: "source-event",
+    by: "dev",
+    data: { text: "Done", insight: "Zero totals are skipped" },
+  });
+  expect(host.textContent).toContain(
+    "Original message (from dev):\nDone\n\nOriginal sender perspective (quoted from dev):\nZero totals are skipped",
+  );
 });
 
 it.each([
   { groupTop: 240, fits: true },
   { groupTop: 120, fits: false },
 ])(
-  "keeps the destination visible when revealing the selected recipient (fits: $fits)",
+  "keeps the focused group visible when revealing the recipients (fits: $fits)",
   async ({ groupTop, fits }) => {
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
       matches: query.includes("max-width"),

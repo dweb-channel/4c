@@ -58,6 +58,7 @@ import {
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
 import { RuntimeDock } from "./RuntimeDock";
 import { pinnedEmptyKey } from "../../hooks/chat/chatMessageFilters";
+import { starterFits, startersReachForeman } from "../../hooks/chat/chatStarters";
 import { useChatTab } from "../../hooks/useChatTab";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -333,6 +334,8 @@ export function ChatTab({
     (composerInputFocused || inlineReplyEditor !== null) &&
     shortVisualViewport &&
     !mobileAppHeaderReserved;
+  const selectedGroupActorsSettled =
+    !selectedGroupActorsHydrating && !selectedGroupActorStatusProvisional;
   // Use the refactored hook for business logic
   const {
     // Chat state
@@ -450,8 +453,7 @@ export function ChatTab({
     selectedGroupId,
     selectedGroupRunning,
     selectedGroupRuntimeStatus,
-    selectedGroupActorsSettled:
-      !selectedGroupActorsHydrating && !selectedGroupActorStatusProvisional,
+    selectedGroupActorsSettled,
     actors,
     recipientActors,
     showMentionMenu: showMentionMenu && !readOnly,
@@ -1106,6 +1108,26 @@ export function ChatTab({
       showError,
       t,
     ],
+  );
+
+  const defaultSendTo = useGroupStore((state) => state.groupSettings?.default_send_to);
+  const offersStarters = startersReachForeman({
+    emptyChat: isBusinessEmptyState,
+    readOnly: !!readOnly,
+    composerGroupSettled,
+    destGroupId,
+    selectedGroupId,
+    defaultSendTo,
+    actorsSettled: selectedGroupActorsSettled,
+    actors,
+  });
+  // What the user has already written, attached or chosen stays; the composer takes the focus.
+  const handleUseStarter = useCallback(
+    (text: string) => {
+      if (starterFits(useComposerStore.getState())) setComposerText(text);
+      window.setTimeout(() => composerRef.current?.focus(), 0);
+    },
+    [composerRef, setComposerText],
   );
 
   const handleQuoteVoiceDocumentReference = useCallback(
@@ -2027,6 +2049,7 @@ export function ChatTab({
                                     ? t(pinnedEmpty)
                                     : undefined
                               }
+                              onUseStarter={offersStarters ? handleUseStarter : undefined}
                               onLoadMore={loadMoreHistory}
                             />
                           </MessagePathContext.Provider>

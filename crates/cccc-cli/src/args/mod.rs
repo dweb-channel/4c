@@ -66,6 +66,9 @@ pub struct UpdateArgs {
     /// Show local installation details without requesting release metadata.
     #[arg(long, requires = "check")]
     pub offline: bool,
+    /// Stop running agents and Group terminals for the update. Without it, CCCC tries to keep them.
+    #[arg(long, conflicts_with = "check")]
+    pub stop_agents: bool,
     /// Internal: print this program's update constants as JSON and exit.
     #[arg(long, hide = true, conflicts_with_all = ["check", "channel", "resume", "recover"])]
     pub self_check: bool,
@@ -123,6 +126,27 @@ pub struct Cli {
     pub headless: bool,
     #[command(subcommand)]
     pub command: Option<CommandKind>,
+}
+
+fn update_help() -> String {
+    let mut help = concat!(
+        "Checking for updates leaves agents running. While CCCC runs with its Web, as `cccc` ",
+        "starts it, an update tries to keep running agents and Group terminals and brings the ",
+        "Web back. If it finds beforehand that it cannot keep them, the update does not start. ",
+        "Use --stop-agents to stop them for the update.\n\n",
+        "If only the daemon runs, the update restarts it, so it refuses while it finds an agent ",
+        "or a Group terminal running. One that starts after this check can still be stopped. To ",
+        "keep agents there, run these commands in order:\n",
+        "  cccc daemon stop --keep-agents\n  cccc update\n  cccc daemon start",
+    )
+    .to_owned();
+    // There the installer keeps working after `cccc update` returns.
+    if cfg!(windows) {
+        help.push_str(
+            "\nIf the update says `Started CCCC updater`, wait for `Installed CCCC` before the last one.",
+        );
+    }
+    help
 }
 
 #[derive(Debug, Subcommand)]
@@ -214,7 +238,7 @@ pub enum CommandKind {
     Setup(SetupArgs),
     /// Update CCCC through the installer that owns this executable.
     #[command(
-        after_help = "Checking for updates leaves agents running. Installing an update while the daemon is running stops its agents. To keep agents running on Linux or native arm64 macOS, run these commands in order:\n  cccc daemon stop --keep-agents\n  cccc update\n  cccc daemon start"
+        after_help = update_help()
     )]
     Update(UpdateArgs),
     /// Print the CCCC version.
@@ -404,9 +428,9 @@ pub enum DaemonAction {
     Start,
     /// Stop the daemon. Running agents stop too unless --keep-agents is given.
     Stop {
-        /// Keep running agents for a maintenance restart: only the daemon exits, and the
-        /// next start reattaches the agents. A daemon that cannot keep them refuses, and
-        /// nothing is stopped.
+        /// Keep managed agents, Chet and Group terminals running while you restart CCCC or
+        /// install a compatible update; the next start reconnects to them. A daemon that cannot
+        /// keep them refuses, and nothing is stopped.
         #[arg(long)]
         keep_agents: bool,
     },
@@ -471,7 +495,7 @@ pub enum RecoveryAction {
 
 #[derive(Debug, Subcommand)]
 pub enum RuntimeAction {
-    /// List supported agent runtimes and their availability.
+    /// List supported agent runtimes and their availability in this terminal.
     List {
         /// Also include the custom runtime.
         #[arg(long)]
@@ -564,7 +588,25 @@ mod tests {
     }
 
     #[test]
-    fn update_help_says_when_agents_stop_and_how_to_keep_them() {
+    fn runtime_list_help_identifies_the_terminal_being_checked() {
+        for command in ["cccc runtime --help", "cccc runtime list --help"] {
+            let help = Cli::try_parse_from(command.split_whitespace()).expect_err("help exits");
+            assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+            let text = help
+                .to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                text.contains(
+                    "List supported agent runtimes and their availability in this terminal"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn update_help_says_when_agents_are_kept_and_how_to_stop_them() {
         let error = Cli::try_parse_from(["cccc", "update", "--help"]).expect_err("help exits");
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
         let help = error.to_string();
@@ -572,8 +614,9 @@ mod tests {
         for sentence in [
             "Update CCCC through the installer that owns this executable",
             "Checking for updates leaves agents running.",
-            "Installing an update while the daemon is running stops its agents.",
-            "To keep agents running on Linux or native arm64 macOS, run these commands in order:",
+            "If it finds beforehand that it cannot keep them, the update does not start.",
+            "Use --stop-agents to stop them for the update.",
+            "To keep agents there, run these commands in order:",
         ] {
             assert!(prose.contains(sentence), "missing {sentence:?} in:\n{help}");
         }
@@ -681,6 +724,7 @@ mod tests {
                 check: true,
                 channel: None,
                 offline: false,
+                stop_agents: false,
                 self_check: false,
                 installer_check: false,
                 resume: None,

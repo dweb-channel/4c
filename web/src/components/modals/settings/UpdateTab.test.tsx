@@ -107,8 +107,42 @@ it("uses the pip command from the new check and never offers an in-place update"
   expect(api.startUpdate).not.toHaveBeenCalled();
 });
 
+it("tells a source build how to install the release, also at the same version", async () => {
+  vi.mocked(api.fetchUpdateStatus).mockResolvedValue(
+    status({ installation: "unmanaged", source_build: true }),
+  );
+  vi.mocked(api.checkForUpdate).mockResolvedValue({
+    ok: true,
+    result: {
+      check: {
+        ...newer,
+        installation: "unmanaged",
+        latest: "0.4.58",
+        status: "current",
+        command: null,
+        install_command: "install the release",
+      },
+      in_place: false,
+      local_restart: true,
+    },
+  });
+  await render();
+  expect(text()).toContain("update.sourceBuild");
+  await click("update.check");
+  expect(text()).toContain("update.installRelease");
+  expect(text()).toContain("install the release");
+  expect(text()).toContain("update.installReleaseAfter");
+  expect(text()).not.toContain("update.upToDate");
+  expect(button("update.updateNow")).toBeUndefined();
+});
+
 it("turns off automatic checking with the instance preference and keeps manual checks", async () => {
-  const automatic = { enabled: true, disabled_by_environment: false, notice: null };
+  const automatic = {
+    enabled: true,
+    disabled_by_environment: false,
+    available: null,
+    notice: null,
+  };
   vi.mocked(api.fetchUpdateStatus).mockResolvedValue(status({ automatic }));
   vi.mocked(api.setAutomaticUpdateCheck).mockResolvedValue({
     ok: true,
@@ -122,6 +156,27 @@ it("turns off automatic checking with the instance preference and keeps manual c
   expect(control?.checked).toBe(false);
   expect(button("update.check")?.disabled).toBe(false);
   expect(api.checkForUpdate).not.toHaveBeenCalled();
+});
+
+it("explains the missing automatic toggle when the installation cannot schedule checks", async () => {
+  vi.mocked(api.fetchUpdateStatus).mockResolvedValue(status());
+  await render();
+  expect(text()).toContain("update.automaticUnavailable");
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(button("update.check")?.disabled).toBe(false);
+});
+
+it("hides the unavailable note when automatic checking exists", async () => {
+  const automatic = {
+    enabled: true,
+    disabled_by_environment: false,
+    available: null,
+    notice: null,
+  };
+  vi.mocked(api.fetchUpdateStatus).mockResolvedValue(status({ automatic }));
+  await render();
+  expect(text()).not.toContain("update.automaticUnavailable");
+  expect(host.querySelector('[role="switch"]')).not.toBeNull();
 });
 
 it("shows a failed check as failed, never as up to date", async () => {
@@ -187,50 +242,25 @@ it("offers keeping agents through a release update when the host can, checked on
   expect(text()).toContain(
     'update.confirmKeep {"version":"0.4.59","keep":"update.keepAgents","restart":"update.restartAgents"}',
   );
-  // Keeping agents alone still ends the shells.
-  expect(text()).toContain("update.terminalsEnd");
+  expect(text()).toContain('update.terminalsEndOnRestart {"restart":"update.restartAgents"}');
   expect(button("update.updateNow")).toBeUndefined();
-  expect(button("update.keepAgentsAndTerminals")).toBeUndefined();
   await click("update.keepAgents");
   expect(api.startUpdate).toHaveBeenCalledWith({ source: "release", version: "0.4.59" }, "keep");
 });
 
-it("names the Group terminals on the keep choice when the host keeps them too", async () => {
-  vi.mocked(api.checkForUpdate).mockResolvedValue({
-    ok: true,
-    result: {
-      check: newer,
-      in_place: true,
-      local_restart: false,
-      release_keep: true,
-      keeps_group_terminals: true,
-    },
-  });
-  await render();
-  await click("update.check");
-  await click("update.updateNow");
-  expect(button("update.keepAgents")).toBeUndefined();
-  expect(button("update.keepAgentsAndTerminals")).toBeDefined();
-  expect(text()).toContain('"keep":"update.keepAgentsAndTerminals"');
-  expect(text()).toContain('update.terminalsEndOnRestart {"restart":"update.restartAgents"}');
-
-  // The restart into a rebuilt program asks the same host.
+it("offers the same keep choice for a restart into a rebuilt program", async () => {
   vi.mocked(api.checkForUpdate).mockResolvedValue({
     ok: true,
     result: {
       check: { ...rebuilt({ allowed: true, refusals: [] }), installation: "standalone" },
       in_place: true,
       local_restart: true,
-      keeps_group_terminals: true,
     },
   });
   vi.mocked(api.fetchUpdateStatus).mockResolvedValue(status({}, true));
-  root.unmount();
-  root = createRoot(host);
   await render();
   await click("update.restart");
-  expect(button("update.keepAgents")).toBeUndefined();
-  expect(button("update.keepAgentsAndTerminals")?.disabled).toBe(false);
+  expect(button("update.keepAgents")?.disabled).toBe(false);
   expect(text()).toContain('update.terminalsEndOnRestart {"restart":"update.restartAgents"}');
 });
 

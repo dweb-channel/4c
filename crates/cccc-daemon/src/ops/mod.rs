@@ -66,6 +66,7 @@ mod membership;
 mod owned_process_recovery;
 pub(crate) use membership::ReachRestore;
 pub(crate) use membership::validated_live_web_binding;
+pub use membership::web_bearer;
 mod mail_advisory;
 mod mcp_identity_notice;
 mod membership_account;
@@ -91,14 +92,11 @@ pub(crate) mod runtime_delivery;
 mod runtime_mcp;
 pub(crate) mod runtime_restore;
 mod runtime_session;
-#[cfg(unix)]
 pub(crate) use runtime_session::decision::Conflict as ResumeConflict;
 pub(crate) use runtime_session::decision::refused as resume_refused;
-#[cfg(unix)]
 pub(crate) use runtime_session::resume_failure::ResumeBlocked;
 pub(crate) use runtime_session::{LAUNCH_RESUME, actor_resume_enabled};
 // Only the Unix session owner reads these.
-#[cfg(unix)]
 pub(crate) use runtime_session::{ClaudeResumeBlocked, resume_enabled as runtime_resume_enabled};
 pub use runtime_session::{GrokWorkspaceKey, grok_provider_cwd};
 #[cfg(test)]

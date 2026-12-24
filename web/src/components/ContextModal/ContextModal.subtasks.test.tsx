@@ -152,9 +152,10 @@ function editor(): EditorProps {
 }
 
 // A new element each time: React skips rendering an element it already has.
-const modal = () => (
+const modal = (initialTaskId?: string) => (
   <ContextModal
     isOpen
+    initialTaskId={initialTaskId}
     onClose={mocks.close}
     groupId="g_subtasks"
     groupTitle="g_subtasks"
@@ -233,6 +234,50 @@ it("offers every member of the Group as an assignee, and keeps IDs tasks already
   // Members held for another Group are not offered here.
   await act(async () => useGroupStore.setState({ groupDoc: { group_id: "g_other" } as GroupDoc }));
   expect(editor().assigneeChoices).toEqual(["former-member"]);
+});
+
+it("opens a linked task outside the page with its outcome on the first render", async () => {
+  const pending = deferred();
+  const linked = { ...first, status: "done", outcome: "Reviewed" };
+  mocks.loadTaskDetail.mockReturnValue(pending.promise);
+  root = createRoot(host);
+  await act(async () => root.render(modal(linked.id)));
+  expect(mocks.loadTaskDetail).toHaveBeenCalledWith(linked.id);
+  expect(mocks.editor).toBeNull();
+  await resolveDetail(pending, linked);
+  expect(editor().taskDraft).toMatchObject({ status: "done", outcome: linked.outcome });
+});
+
+it("keeps parent edits made while an unloaded subtask is still loading", async () => {
+  await openParent();
+  const pending = deferred();
+  mocks.loadTaskDetail.mockReturnValue(pending.promise);
+
+  await act(async () => editor().onOpenTask(first.id));
+  await act(async () =>
+    editor().setTaskDraft((draft) => (draft ? { ...draft, title: "Unsaved edit" } : draft)),
+  );
+  await resolveDetail(pending, first);
+
+  expect(editor().selectedTask?.id).toBe(parent.id);
+  expect(editor().taskDraft?.title).toBe("Unsaved edit");
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it("opens the most recently clicked subtask when an earlier load finishes first", async () => {
+  await openParent();
+  const loads = new Map([
+    [first.id, deferred()],
+    [second.id, deferred()],
+  ]);
+  mocks.loadTaskDetail.mockImplementation((taskId: string) => loads.get(taskId)?.promise);
+
+  await act(async () => editor().onOpenTask(first.id));
+  await act(async () => editor().onOpenTask(second.id));
+  await resolveDetail(loads.get(first.id)!, first);
+  await resolveDetail(loads.get(second.id)!, second);
+
+  expect(editor().selectedTask?.id).toBe(second.id);
 });
 
 it("asks about unsaved edits when the subtask is clicked, not when it arrives", async () => {

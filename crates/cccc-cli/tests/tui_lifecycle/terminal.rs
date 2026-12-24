@@ -2,7 +2,7 @@
 #[path = "terminal_process.rs"]
 mod process;
 
-use portable_pty::{CommandBuilder, ExitStatus, MasterPty, PtyPair};
+use portable_pty::{CommandBuilder, ExitStatus, MasterPty, PtyPair, PtySize};
 use retach::screen::Screen;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -244,6 +244,14 @@ impl Terminal {
         let writer = self.writer.as_mut().expect("input after host exit");
         writer.write_all(bytes).expect("terminal input");
         writer.flush().expect("flush");
+    }
+
+    pub(super) fn resize(&self, size: PtySize) {
+        self.master
+            .as_ref()
+            .expect("terminal already closed")
+            .resize(size)
+            .expect("resize terminal");
     }
 
     pub(super) fn finish_output(&mut self) -> ExitStatus {

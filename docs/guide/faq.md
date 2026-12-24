@@ -76,7 +76,11 @@ upgrading server-side metadata cannot change that already installed code.
 
 Starting in CCCC 0.4.64, official builds check the public release index about
 once a day while serving the normal Web interface. The Web and terminal
-interface share one check and one dismissible notice per CCCC instance.
+interface share one check and one dismissible notice per CCCC instance. Newer
+versions also check shortly after they start, unless they had an answer within
+the last hour. They keep a small marker in the Web's sidebar and beside the
+version in the terminal interface after you dismiss the notice, until you
+update.
 Choose **View update** in the Web or run `/update` in the terminal interface
 to check again and review the available action. In-place updates from these
 screens download the selected release after you confirm. For a pip
@@ -89,7 +93,8 @@ stable release explicitly, use `cccc update --check --channel stable`.
 
 Turn off **Check for updates automatically** in **Settings → Update**, or
 start CCCC with `CCCC_DISABLE_UPDATE_CHECK=1`. Manual checks remain available.
-Development builds, CI and read-only exhibit mode skip scheduled checks.
+Debug builds, CI and read-only exhibit mode skip scheduled checks. A release
+build you compiled yourself checks only after you turn the setting on.
 
 ### Why does `cccc` still start an older installation after an upgrade?
 
@@ -239,10 +244,12 @@ See [Supported Runtimes](runtimes.md) for setup details and runtime modes.
 cccc actor add my-agent --runtime custom --command "my-custom-cli"
 ```
 
-### Agent won't start?
+### Agent won't start? {#agent-wont-start}
 
-1. Open the agent's Runtime inspector in the Web and read the reported error
-2. Ensure the CLI is installed on the CCCC host, in PATH and signed in (`cccc doctor` shows which runtime CLIs it finds)
+1. Read the error shown when you try to start the agent. If it started and then stopped, check its terminal for saved output.
+2. Check that the agent CLI is installed on the computer running CCCC and that you're signed in. The agent CLI list in `cccc doctor` (including `runtimes` in JSON) reflects the terminal where you ran it. If the command works there but CCCC can't find it:
+   - If the agent or its profile sets `PATH`, make sure it includes the command's folder.
+   - Otherwise, check how the CCCC daemon starts. Wait until it's safe to [interrupt running work](operations.md#what-a-daemon-restart-keeps). For a service, include that folder in the service's `PATH` and restart the service. See [Running under systemd](operations.md#running-under-systemd). For a manual launch, stop CCCC first, then start it from the terminal where the command works. Starting a new Web interface alone won't change a running daemon's `PATH`.
 3. Try: `cccc actor restart <actor_id>`
 
 ## Messaging
@@ -326,9 +333,8 @@ CCCC supports snapshot/compaction. Large blobs are stored separately in the `blo
 
 Groups, messages and tasks are kept. With a normal `cccc daemon stop`, agents that CCCC started stop
 with the daemon, and CCCC tries to start a running Group's agents again, though a turn that was running
-does not continue. On Linux and Apple Silicon Macs running the native arm64 build, `cccc daemon stop --keep-agents`
-(or **Keep agents running** on restart/update) keeps local managed agents and active turns running across the
-restart. ChatGPT Dots and Grok Bot Web Model agents run in the provider's cloud: CCCC keeps their saved
+does not continue. `cccc daemon stop --keep-agents`, `cccc update` while CCCC runs with its Web, or
+**Keep agents and Group terminals running** on restart/update, keeps local managed agents and active turns running across the restart. ChatGPT Dots and Grok Bot Web Model agents run in the provider's cloud: CCCC keeps their saved
 connection, but marks unfinished work as unconfirmed during a restart because tool calls back to CCCC can
 fail while the daemon is down. Sessions you started yourself always keep running. See
 [What a daemon restart keeps](operations.md#what-a-daemon-restart-keeps).
@@ -369,7 +375,7 @@ cccc web --port 9000
 
 ```bash
 cccc actor restart <actor_id>  # Each start sets up CCCC's MCP connection again
-cccc doctor                    # Check the installation and which runtime CLIs it finds
+cccc doctor                    # Check the installation and agent CLIs found in this terminal
 ```
 
 Restarting sets up MCP again for the built-in CLI runtimes. A `custom` command

@@ -119,10 +119,10 @@ impl Fixture {
     }
 
     async fn download(&self, message: &ChatbotMessage) -> Vec<Value> {
-        self.download_counted(message).await.stored
+        self.download_counted(message).await.files
     }
 
-    async fn download_counted(&self, message: &ChatbotMessage) -> Materialized {
+    async fn download_counted(&self, message: &ChatbotMessage) -> ReceivedFiles {
         self.downloader
             .materialize(&self.home, &self.group_id, message)
             .await
@@ -180,10 +180,11 @@ async fn a_failed_attachment_keeps_the_others() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["picture", "broken"]);
     let result = fixture.download_counted(&message).await;
-    let stored = result.stored;
+    let failed = result.failed();
+    let stored = result.files;
 
     assert_eq!(stored.len(), 1, "{stored:?}");
-    assert_eq!(result.failed, 1);
+    assert_eq!(failed, 1);
     let picture = &stored[0];
     assert_eq!(picture["kind"], "image");
     assert_eq!(picture["sha256"], sha256(PICTURE));
@@ -219,10 +220,11 @@ async fn every_download_failure_is_contained() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["no-url", "refused", "broken", "report"]);
     let result = fixture.download_counted(&message).await;
-    let stored = result.stored;
+    let failed = result.failed();
+    let stored = result.files;
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0]["sha256"], sha256(REPORT));
-    assert_eq!(result.failed, 3);
+    assert_eq!(failed, 3);
     assert_eq!(fixture.blob_files(), vec![sha256(REPORT)]);
 }
 
@@ -257,10 +259,11 @@ async fn an_oversized_attachment_is_refused_and_not_stored() {
     let fixture = Fixture::new().await;
     let message = rich_text(&["huge", "picture"]);
     let result = fixture.download_counted(&message).await;
-    let stored = result.stored;
+    let failed = result.failed();
+    let stored = result.files;
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0]["sha256"], sha256(PICTURE));
-    assert_eq!(result.failed, 1);
+    assert_eq!(failed, 1);
     assert_eq!(
         fixture.blob_files(),
         vec![sha256(PICTURE)],
