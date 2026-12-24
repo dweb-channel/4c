@@ -6,17 +6,24 @@
 //! on targeted writes. Transient passive signals (such as Claude Code `StopFailure`
 //! hooks or managed session turn failures) live under
 //! `groups/<group_id>/state/fallback_signals/<actor_id>.json`.
-use cccc_contracts::{Actor, ActorRuntime, Event, utc_now};
+use cccc_contracts::{Actor, ActorRuntime};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use serde_json::Value;
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::fs::{read_json, write_json};
 use crate::usage_limits::{UsageRecord, source_matches_runtime};
-use crate::{GroupDoc, HomeLayout, actors};
+use crate::{GroupDoc, actors};
+
+#[path = "fallback_auto_io.rs"]
+mod io_store;
+
+pub use self::io_store::{
+    append_diagnostic, build_user_notice_event, diagnostics_path, read_signal, remove_signal,
+    signal_path, write_signal,
+};
 
 pub const KEY: &str = "fallback_auto_states";
 const SIGNAL_SCHEMA_VERSION: u32 = 1;
@@ -52,6 +59,22 @@ pub enum WorkspaceTrustStatus {
     Unknown,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WindowSnapshot {
+    pub id: String,
+    pub used_percent: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<String>,
+    #[serde(default)]
+    pub reached: bool,
+}
+
+impl Eq for WindowSnapshot {}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AutoSwitchState {
     pub actor_id: String,
@@ -68,6 +91,10 @@ pub struct AutoSwitchState {
     /// Primary account scope captured at switch time for recovery checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_account_scope: Option<String>,
+    /// Snapshot of primary usage windows at switch time to verify real recovery
+    /// evidence when `resets_at` is unknown or before reset time elapses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switched_windows: Vec<WindowSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switched_at: Option<String>,
     /// Timestamp when the member was restored to its primary runtime (used to
@@ -85,11 +112,17 @@ pub struct AutoSwitchState {
     /// a turn after this timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppressed_until_turn_after: Option<String>,
-    /// Cycle key where automatic switching already failed (prevents retry loops).
+    /// Cycle key where automatic switching exhausted retries (prevents retry loops).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_cycle_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_resets_at: Option<String>,
+    /// Number of consecutive transient switch failures for the current attempt.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub failed_attempts: u8,
+    /// Earliest timestamp allowed for retrying after a transient switch failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_retry_after: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +158,7 @@ impl AutoSwitchState {
             cycle_key: String::new(),
             resets_at: None,
             primary_account_scope: None,
+            switched_windows: Vec::new(),
             switched_at: None,
             restored_at: None,
             suppressed_cycle_key: None,
@@ -132,6 +166,8 @@ impl AutoSwitchState {
             suppressed_until_turn_after: None,
             failed_cycle_key: None,
             failed_resets_at: None,
+            failed_attempts: 0,
+            failed_retry_after: None,
             last_error: None,
             switched_notified_cycle: None,
             recovered_notified_cycle: None,
@@ -157,9 +193,19 @@ impl AutoSwitchState {
             && self.suppressed_cycle_key.is_none()
             && self.suppressed_until_turn_after.is_none()
             && self.failed_cycle_key.is_none()
+            && self.failed_attempts == 0
+            && self.failed_retry_after.is_none()
             && self.last_error.is_none()
             && self.ambiguous_notified_at.is_none()
             && self.not_ready_notified_session.is_none()
+    }
+
+    #[must_use]
+    pub fn is_retry_backoff_active(&self, now: DateTime<Utc>) -> bool {
+        self.failed_retry_after
+            .as_deref()
+            .and_then(parse_time)
+            .is_some_and(|until| now < until)
     }
 
     #[must_use]
@@ -336,6 +382,9 @@ fn text_indicates_transient_throttle(text: &str) -> bool {
         "try again in a few",
         "retry after",
         "concurrency limit",
+        "resets in ",
+        "rate limit reached",
+        "rate limit exceeded",
     ]
     .iter()
     .any(|needle| lower.contains(needle))
@@ -343,26 +392,28 @@ fn text_indicates_transient_throttle(text: &str) -> bool {
 
 fn text_indicates_quota_window_exhausted(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    // Heuristic phrases from common Claude subscription/quota exhaustion messages
-    // (not backed by a local real-world Claude exhaustion capture).
-    [
-        "usage limit",
-        "limit reached",
-        "hit your limit",
-        "out of extra usage",
+    // Require explicit subscription/quota window or billing wording. Broad phrases
+    // such as "limit reached", "usage limit", or bare "resets " are excluded because
+    // generic 429 / official StopFailure examples ("API Error: Rate limit reached")
+    // must fall through to `RateLimitGeneric` (notify-only, never auto-switch).
+    if [
         "5-hour",
         "5 hour",
+        "five-hour",
         "five hour",
         "weekly limit",
         "session limit",
+        "out of extra usage",
         "spend limit",
         "credit balance",
         "out of credits",
-        "resets ",
-        "resets at",
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+    {
+        return true;
+    }
+    lower.contains("hit your limit") && lower.contains("resets ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +435,85 @@ pub enum ExhaustionOutcome {
     },
 }
 
+/// Snapshot of usage windows matching `runtime`, stored at switch time so later
+/// recovery checks can require concrete evidence of a reset.
+#[must_use]
+pub fn snapshot_windows(runtime: ActorRuntime, usage: Option<&UsageRecord>) -> Vec<WindowSnapshot> {
+    let Some(record) = usage.filter(|rec| source_matches_runtime(&rec.source, runtime)) else {
+        return Vec::new();
+    };
+    record
+        .windows
+        .iter()
+        .map(|window| WindowSnapshot {
+            id: window.id.clone(),
+            used_percent: window.used_percent,
+            resets_at: window.resets_at.clone(),
+            reached: window.reached,
+        })
+        .collect()
+}
+
+/// Result when passive `usage_limits` reports at least one active reached window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReachedQuota {
+    /// Latest known future `resets_at` among reached windows; `None` when reached
+    /// windows omitted their reset timestamps.
+    pub latest_resets_at: Option<String>,
+}
+
+/// Checks whether `usage` reports any active reached window for `runtime`.
+///
+/// A reached window that lacks `resets_at` still counts (when the record itself
+/// is fresh) and never short-circuits other windows that do carry `resets_at`.
+#[must_use]
+pub fn find_reached_quota(
+    runtime: ActorRuntime,
+    usage: Option<&UsageRecord>,
+    now: DateTime<Utc>,
+) -> Option<ReachedQuota> {
+    let record = usage.filter(|rec| source_matches_runtime(&rec.source, runtime))?;
+    let record_is_fresh = parse_time(&record.updated_at)
+        .is_some_and(|updated| now - updated <= Duration::minutes(SIGNAL_MAX_AGE_MINUTES));
+    let mut any_reached = false;
+    let mut latest: Option<(DateTime<Utc>, String)> = None;
+    for window in &record.windows {
+        if !window.reached {
+            continue;
+        }
+        if let Some(resets_raw) = window.resets_at.as_deref()
+            && let Some(resets_at) = parse_time(resets_raw)
+        {
+            if resets_at <= now {
+                continue;
+            }
+            any_reached = true;
+            if latest.as_ref().is_none_or(|(best, _)| resets_at > *best) {
+                latest = Some((resets_at, resets_raw.to_owned()));
+            }
+        } else if record_is_fresh {
+            any_reached = true;
+        }
+    }
+    any_reached.then(|| ReachedQuota {
+        latest_resets_at: latest.map(|(_, raw)| raw),
+    })
+}
+
+/// True when `signal` belongs to `runtime` and arrived within the freshness window.
+#[must_use]
+pub fn is_signal_fresh(
+    runtime: ActorRuntime,
+    signal: Option<&FallbackSignal>,
+    now: DateTime<Utc>,
+) -> bool {
+    signal.is_some_and(|sig| {
+        sig.runtime == runtime
+            && parse_time(&sig.recorded_at)
+                .is_some_and(|recorded| now - recorded <= Duration::minutes(SIGNAL_MAX_AGE_MINUTES))
+    })
+}
+
 /// Evaluates passive usage limits and optional failure signals to decide whether
 /// the member should automatically switch, emit an ambiguous-rate-limit notice,
 /// or take no action.
@@ -398,18 +528,18 @@ pub fn evaluate_outcome(
     now: DateTime<Utc>,
 ) -> ExhaustionOutcome {
     let runtime_name = runtime.wire_name();
-    let fresh_signal = signal.filter(|sig| {
-        sig.runtime == runtime
-            && parse_time(&sig.recorded_at)
-                .is_some_and(|recorded| now - recorded <= Duration::minutes(SIGNAL_MAX_AGE_MINUTES))
-    });
+    let fresh_signal = signal.filter(|sig| is_signal_fresh(runtime, Some(sig), now));
     let interrupted_event_id = fresh_signal.and_then(|sig| sig.interrupted_event_id.clone());
 
     // 1. Check active reached windows in `usage_limits` (strictly matching runtime).
-    if let Some(resets_at) = latest_reached_resets_at(runtime, usage, now) {
+    if let Some(reached) = find_reached_quota(runtime, usage, now) {
+        let cycle_key = match reached.latest_resets_at.as_deref() {
+            Some(at) => format!("{runtime_name}:reset:{at}"),
+            None => format!("{runtime_name}:reached_unknown"),
+        };
         return ExhaustionOutcome::Switch(ExhaustionDecision {
-            cycle_key: format!("{runtime_name}:reset:{resets_at}"),
-            resets_at: Some(resets_at),
+            cycle_key,
+            resets_at: reached.latest_resets_at,
             reason: FallbackReason::UsageLimit,
             interrupted_event_id,
         });
@@ -475,29 +605,18 @@ pub fn latest_reached_resets_at(
     usage: Option<&UsageRecord>,
     now: DateTime<Utc>,
 ) -> Option<String> {
-    let record = usage.filter(|rec| source_matches_runtime(&rec.source, runtime))?;
-    let mut latest: Option<(DateTime<Utc>, String)> = None;
-    for window in &record.windows {
-        if !window.reached {
-            continue;
-        }
-        let resets_raw = window.resets_at.as_deref()?;
-        let resets_at = parse_time(resets_raw)?;
-        if resets_at <= now {
-            continue;
-        }
-        if latest.as_ref().is_none_or(|(best, _)| resets_at > *best) {
-            latest = Some((resets_at, resets_raw.to_owned()));
-        }
-    }
-    latest.map(|(_, raw)| raw)
+    find_reached_quota(runtime, usage, now).and_then(|reached| reached.latest_resets_at)
 }
 
 /// Determines whether the stashed primary's quota has recovered.
 ///
 /// `BillingError` has no reset window and never emits a recovery reminder.
-/// If a shared account usage report is available and still shows any active
-/// reached window, returns `false` even if an earlier window's reset time passed.
+/// If a shared account usage report still shows any active reached window,
+/// returns `false` even if an earlier window's reset time passed. When no
+/// `resets_at` was known at switch time, requires concrete evidence of a reset
+/// (a newer window `resets_at` or a substantial drop in `used_percent` from a
+/// previously high/reached window) rather than treating any routine statusline
+/// refresh from a sibling member as recovery.
 #[must_use]
 pub fn is_primary_recovered(
     primary_runtime: ActorRuntime,
@@ -511,21 +630,14 @@ pub fn is_primary_recovered(
     let valid_usage =
         primary_usage.filter(|rec| source_matches_runtime(&rec.source, primary_runtime));
     if let Some(record) = valid_usage {
-        let still_capped = record.windows.iter().any(|window| {
-            window.reached
-                && window
-                    .resets_at
-                    .as_deref()
-                    .and_then(parse_time)
-                    .is_some_and(|at| at > now)
-        });
-        if still_capped {
+        if find_reached_quota(primary_runtime, Some(record), now).is_some() {
             return false;
         }
         if let (Some(updated), Some(switched)) = (
             parse_time(&record.updated_at),
             state.switched_at.as_deref().and_then(parse_time),
         ) && updated > switched
+            && has_recovery_evidence(&state.switched_windows, record)
         {
             return true;
         }
@@ -537,8 +649,41 @@ pub fn is_primary_recovered(
         .is_some_and(|at| now >= at)
 }
 
+fn has_recovery_evidence(switched: &[WindowSnapshot], current: &UsageRecord) -> bool {
+    if switched.is_empty() {
+        return false;
+    }
+    for before in switched {
+        let Some(after) = current.windows.iter().find(|window| window.id == before.id) else {
+            continue;
+        };
+        if after.reached {
+            continue;
+        }
+        // Evidence 1: this window advanced to a new reset period (> tolerance later).
+        if let (Some(prev_reset), Some(next_reset)) = (
+            before.resets_at.as_deref().and_then(parse_time),
+            after.resets_at.as_deref().and_then(parse_time),
+        ) && (next_reset - prev_reset).num_seconds() > RESET_CYCLE_TOLERANCE_MINUTES * 60
+        {
+            return true;
+        }
+        // Evidence 2: a previously reached/high-usage window dropped substantially.
+        if (before.reached || before.used_percent >= 80.0)
+            && before.used_percent - after.used_percent >= 20.0
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Read-only inspection of Antigravity CLI's `trustedWorkspaces` configuration.
 /// Never creates or mutates user settings files.
+///
+/// Only exact normalized path matches return `Trusted`. Because Antigravity's
+/// subdirectory inheritance semantics for `trustedWorkspaces` are undocumented,
+/// a parent-directory match conservatively returns `Unknown`.
 #[must_use]
 pub fn check_antigravity_workspace_trust(
     agy_home: &Path,
@@ -565,16 +710,24 @@ pub fn check_antigravity_workspace_trust(
         return WorkspaceTrustStatus::Unknown;
     };
     let target = normalize_path(workspace);
+    let mut parent_matched = false;
     for entry in trusted_list {
         let Some(path_str) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
         };
         let trusted = normalize_path(Path::new(path_str));
-        if target == trusted || target.starts_with(&trusted) {
+        if target == trusted {
             return WorkspaceTrustStatus::Trusted;
         }
+        if target.starts_with(&trusted) {
+            parent_matched = true;
+        }
     }
-    WorkspaceTrustStatus::Untrusted
+    if parent_matched {
+        WorkspaceTrustStatus::Unknown
+    } else {
+        WorkspaceTrustStatus::Untrusted
+    }
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -708,164 +861,6 @@ pub fn set_records(group: &mut GroupDoc, records: &[AutoSwitchState]) {
             serde_json::to_value(records).unwrap_or(Value::Array(Vec::new())),
         );
     }
-}
-
-fn single_component(value: &str) -> bool {
-    let mut parts = Path::new(value).components();
-    matches!(
-        (parts.next(), parts.next()),
-        (Some(Component::Normal(_)), None)
-    )
-}
-
-#[must_use]
-pub fn signal_path(home: &HomeLayout, group_id: &str, actor_id: &str) -> Option<PathBuf> {
-    if !single_component(group_id) || !single_component(actor_id) {
-        return None;
-    }
-    Some(
-        home.groups_dir()
-            .join(group_id)
-            .join("state")
-            .join("fallback_signals")
-            .join(format!("{actor_id}.json")),
-    )
-}
-
-#[must_use]
-pub fn diagnostics_path(home: &HomeLayout, group_id: &str) -> Option<PathBuf> {
-    if !single_component(group_id) {
-        return None;
-    }
-    Some(
-        home.groups_dir()
-            .join(group_id)
-            .join("state")
-            .join("fallback_signals")
-            .join("diagnostics.jsonl"),
-    )
-}
-
-/// Appends one local diagnostic record capturing raw failure fields and the
-/// resulting classification/decision so first live quota events can be audited.
-#[allow(clippy::too_many_arguments)]
-pub fn append_diagnostic(
-    home: &HomeLayout,
-    group_id: &str,
-    actor_id: &str,
-    source: &str,
-    error: &str,
-    error_details: Option<&str>,
-    last_assistant_message: Option<&str>,
-    decision: &str,
-) {
-    let Some(path) = diagnostics_path(home, group_id) else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if fs::metadata(&path).is_ok_and(|meta| meta.len() >= DIAGNOSTICS_MAX_BYTES) {
-        let backup = path.with_extension("jsonl.prev");
-        let _ = fs::rename(&path, backup);
-    }
-    let truncate = |opt: Option<&str>| {
-        opt.map(str::trim).filter(|s| !s.is_empty()).map(|s| {
-            s.chars()
-                .take(DIAGNOSTIC_FIELD_MAX_CHARS)
-                .collect::<String>()
-        })
-    };
-    let entry = json!({
-        "at": utc_now(),
-        "actor_id": actor_id,
-        "source": source,
-        "error": error,
-        "error_details": truncate(error_details),
-        "last_assistant_message": truncate(last_assistant_message),
-        "decision": decision,
-    });
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{entry}");
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn write_signal(
-    home: &HomeLayout,
-    group_id: &str,
-    actor_id: &str,
-    actor_generation: &str,
-    runtime: ActorRuntime,
-    source: &str,
-    error: &str,
-    error_details: Option<String>,
-    last_assistant_message: Option<String>,
-    interrupted_event_id: Option<String>,
-) -> io::Result<()> {
-    let path = signal_path(home, group_id, actor_id)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid signal owner"))?;
-    let signal = FallbackSignal {
-        v: SIGNAL_SCHEMA_VERSION,
-        group_id: group_id.to_owned(),
-        actor_id: actor_id.to_owned(),
-        actor_generation: actor_generation.to_owned(),
-        runtime,
-        source: source.to_owned(),
-        error: error.to_owned(),
-        error_details,
-        last_assistant_message,
-        interrupted_event_id,
-        recorded_at: utc_now(),
-    };
-    write_json(&path, &signal)
-}
-
-#[must_use]
-pub fn read_signal(home: &HomeLayout, group_id: &str, actor: &Actor) -> Option<FallbackSignal> {
-    let path = signal_path(home, group_id, &actor.id)?;
-    let signal = read_json::<FallbackSignal>(&path).ok()?;
-    let gen_matches = signal.actor_generation.is_empty()
-        || signal.actor_generation == actors::generation_identity(actor);
-    (signal.v == SIGNAL_SCHEMA_VERSION
-        && signal.group_id == group_id
-        && signal.actor_id == actor.id
-        && gen_matches)
-        .then_some(signal)
-}
-
-pub fn remove_signal(home: &HomeLayout, group_id: &str, actor_id: &str) -> io::Result<()> {
-    let Some(path) = signal_path(home, group_id, actor_id) else {
-        return Ok(());
-    };
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Builds the user-facing `chat.message` event for automatic fallback notices.
-/// Sets `sender_title: "CCCC"` so IM bridges (including DingTalk) display CCCC
-/// rather than `system`, and keeps `to: ["user"]` so all IM relay modes forward it.
-#[must_use]
-pub fn build_user_notice_event(group_id: &str, event_id: String, text: &str, meta: Value) -> Event {
-    let mut event = Event::new("chat.message", group_id);
-    event.id = event_id;
-    event.by = "system".into();
-    let mut data = json!({
-        "text": text,
-        "to": ["user"],
-        "sender_title": "CCCC",
-        "message_mode": "send",
-        "format": "plain",
-    })
-    .as_object()
-    .cloned()
-    .unwrap_or_default();
-    data.insert("fallback_notice".into(), meta);
-    event.data = data;
-    event
 }
 
 #[cfg(test)]

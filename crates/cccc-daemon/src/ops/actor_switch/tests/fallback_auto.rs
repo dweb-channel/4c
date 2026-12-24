@@ -351,6 +351,7 @@ fn manual_restore_before_reset_suppresses_same_cycle_and_allows_next_cycle() {
         &["sh", "-c", "exec sleep 30"],
         BTreeMap::new(),
     );
+    let idle_script = "printf '\\033]7501;state=idle\\007'; exec sleep 30";
     assert!(
         fixture
             .request(
@@ -359,7 +360,7 @@ fn manual_restore_before_reset_suppresses_same_cycle_and_allows_next_cycle() {
                     "actor_id": "x",
                     "patch": {
                         "runtime": "claude",
-                        "command": ["sh", "-c", "exec sleep 30"],
+                        "command": ["sh", "-c", idle_script],
                         "env": {"CLAUDE_CONFIG_DIR": claude_dir.to_string_lossy()},
                         "fallback_profile_id": "fb-agy",
                         "enabled": true,
@@ -399,14 +400,25 @@ fn manual_restore_before_reset_suppresses_same_cycle_and_allows_next_cycle() {
         &fixture.actor()
     ));
 
-    // User manually restores before reset (keeping enabled/running) -> must suppress
-    // automatic re-switch for this cycle.
+    // User manually restores before reset (keeping enabled/running) -> wait for restored
+    // PTY to report idle, then verify automatic re-switch stays suppressed for this cycle.
     let restored = fixture.request(
         "actor_fallback_switch",
         json!({"actor_id": "x", "active": false}),
     );
     assert!(restored.ok, "{:?}", restored.error);
     assert!(fixture.group().running);
+    let idle_deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        crate::ops::working_state::readiness(&fixture.home, &fixture.group(), &fixture.actor()),
+        crate::ops::working_state::Readiness::Free { .. }
+    ) {
+        assert!(
+            Instant::now() < idle_deadline,
+            "restored PTY did not report idle"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert!(
         fallback_auto::scan_actions(&fixture.home).is_empty(),
         "manual restore must suppress auto-switch for the same quota cycle"
@@ -637,12 +649,16 @@ fn auto_switch_failure_notifies_once_and_does_not_retry_same_cycle() {
     );
     let messages = user_messages(&fixture);
     assert_eq!(messages.len(), 1);
+    let text = messages[0].data["text"].as_str().expect("text");
+    assert!(text.contains("运行时相同"));
     assert!(
-        messages[0].data["text"]
-            .as_str()
-            .expect("text")
-            .contains("失败")
+        !text.contains("Fallback Profile must use"),
+        "user notice must not expose raw English error text: {text}"
     );
+    let diag = core_auto::diagnostics_path(&fixture.home, &fixture.group_id).expect("diag");
+    let diag_text = std::fs::read_to_string(diag).expect("diag text");
+    assert!(diag_text.contains("fallback_same_runtime"));
+    assert!(diag_text.contains("Fallback Profile must use"));
 
     // Must not retry in the same cycle.
     assert!(fallback_auto::scan_actions(&fixture.home).is_empty());
