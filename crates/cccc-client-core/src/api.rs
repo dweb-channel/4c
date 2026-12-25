@@ -1,8 +1,10 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use cccc_contracts::companion::PairingExchangeRequest;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use url::Url;
@@ -52,25 +54,27 @@ impl Http {
     }
 }
 
+/// Seconds to add to this device's clock to match the Host's.
+pub(crate) type ClockOffset = Arc<AtomicI64>;
+
 /// One Host as this device sees it.
 #[derive(Clone)]
 pub(crate) struct HostApi {
-    http: Http,
-    base: Url,
-    device_id: String,
-    credential: Arc<Credential>,
+    pub http: Http,
+    pub base: Url,
+    pub host_id: String,
+    pub device_id: String,
+    pub credential: Arc<Credential>,
+    pub clock: ClockOffset,
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    host_id: String,
+    server_time: i64,
 }
 
 impl HostApi {
-    pub fn new(http: Http, base: Url, device_id: String, credential: Arc<Credential>) -> Self {
-        Self {
-            http,
-            base,
-            device_id,
-            credential,
-        }
-    }
-
     pub async fn get<T: DeserializeOwned>(
         &self,
         path: &[&str],
@@ -80,7 +84,7 @@ impl HostApi {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        decode(send(self.signed(&self.http.calls, Method::GET, url)).await?).await
+        decode(self.call(&self.http.calls, Method::GET, &url, None).await?).await
     }
 
     pub async fn post<T: DeserializeOwned>(
@@ -89,32 +93,65 @@ impl HostApi {
         body: &Value,
     ) -> Result<T, ClientError> {
         let url = endpoint(&self.base, path)?;
-        let request = self.signed(&self.http.calls, Method::POST, url).json(body);
-        decode(send(request).await?).await
+        decode(
+            self.call(&self.http.calls, Method::POST, &url, Some(body))
+                .await?,
+        )
+        .await
     }
 
     pub async fn delete(&self, path: &[&str]) -> Result<Value, ClientError> {
         let url = endpoint(&self.base, path)?;
-        decode(send(self.signed(&self.http.calls, Method::DELETE, url)).await?).await
+        decode(
+            self.call(&self.http.calls, Method::DELETE, &url, None)
+                .await?,
+        )
+        .await
     }
 
     pub async fn events(&self) -> Result<EventStream, ClientError> {
         let url = endpoint(&self.base, &["events", "stream"])?;
-        let request = self
-            .signed(&self.http.streams, Method::GET, url)
-            .header("accept", "text/event-stream");
-        let response = send(request).await?;
-        if response.status() != StatusCode::OK {
-            return Err(refusal(response).await);
-        }
+        let response = self
+            .call(&self.http.streams, Method::GET, &url, None)
+            .await?;
         Ok(EventStream {
             response,
             decoder: Decoder::default(),
         })
     }
 
-    fn signed(&self, client: &Client, method: Method, url: Url) -> RequestBuilder {
-        let timestamp = chrono::Utc::now().timestamp();
+    /// Sends a request and returns only a successful response. `Revoked` clears
+    /// local data, so a refused signature first has to prove that this is the
+    /// paired Host and that the clocks agree.
+    async fn call(
+        &self,
+        client: &Client,
+        method: Method,
+        url: &Url,
+        body: Option<&Value>,
+    ) -> Result<Response, ClientError> {
+        let first = self.attempt(client, &method, url, body).await;
+        if !matches!(first, Err(ClientError::Revoked)) {
+            return first;
+        }
+        let identity = self.identity().await?;
+        if identity.host_id != self.host_id {
+            return Err(ClientError::HostMismatch);
+        }
+        let offset = identity.server_time - chrono::Utc::now().timestamp();
+        self.clock.store(offset, Ordering::Relaxed);
+        // The Host refused before doing anything, so repeating a write is safe.
+        self.attempt(client, &method, url, body).await
+    }
+
+    async fn attempt(
+        &self,
+        client: &Client,
+        method: &Method,
+        url: &Url,
+        body: Option<&Value>,
+    ) -> Result<Response, ClientError> {
+        let timestamp = chrono::Utc::now().timestamp() + self.clock.load(Ordering::Relaxed);
         let target = match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_owned(),
@@ -122,12 +159,27 @@ impl HostApi {
         let signature = self
             .credential
             .sign_request(method.as_str(), &target, timestamp);
-        client
-            .request(method, url)
-            .bearer_auth(self.credential.token())
+        let mut request = client
+            .request(method.clone(), url.clone())
             .header("x-cccc-device-id", &self.device_id)
             .header("x-cccc-device-timestamp", timestamp)
-            .header("x-cccc-device-signature", signature)
+            .header("x-cccc-device-signature", signature);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = send(request).await?;
+        if response.status() == StatusCode::OK {
+            Ok(response)
+        } else {
+            Err(refusal(response).await)
+        }
+    }
+
+    async fn identity(&self) -> Result<Identity, ClientError> {
+        let url = endpoint(&self.base, &["host", "identity"])?;
+        let identity = decode(send(self.http.calls.get(url)).await?).await;
+        // Whatever goes wrong here, a refusal included, proves nothing.
+        identity.map_err(|_| ClientError::unavailable("the Host could not be identified"))
     }
 }
 

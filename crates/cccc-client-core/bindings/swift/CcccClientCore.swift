@@ -639,15 +639,22 @@ public protocol ClientCoreProtocol: AnyObject, Sendable {
     func inbox() throws  -> Inbox
 
     /**
+     * Marks a Group as read up to `event_id`, which clears its unread entry.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    func markRead(hostId: String, groupId: String, eventId: String) async throws
+
+    /**
      * Cached messages of one Group, oldest first.
      */
     func messages(hostId: String, groupId: String, limit: UInt32) throws  -> [Message]
 
     /**
-     * Pairs with the Host whose QR code was scanned. The code does not carry
-     * the Host's address, so the caller supplies it.
+     * Pairs with the Host whose QR code was scanned. `base_url` replaces the
+     * address in the code; it is needed when the code has none that this device
+     * can reach, for example because the Host's page was opened as `localhost`.
      */
-    func pair(baseUrl: String, qrPayload: String, deviceName: String, label: String) async throws  -> HostView
+    func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: String) async throws  -> HostView
 
     /**
      * Updates every Host at once and returns the inbox. A Host that fails only
@@ -828,6 +835,26 @@ open func inbox()throws  -> Inbox  {
 }
 
     /**
+     * Marks a Group as read up to `event_id`, which clears its unread entry.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+open func markRead(hostId: String, groupId: String, eventId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cccc_client_core_fn_method_clientcore_mark_read(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(hostId),FfiConverterString.lower(groupId),FfiConverterString.lower(eventId)
+                )
+            },
+            pollFunc: ffi_cccc_client_core_rust_future_poll_void,
+            completeFunc: ffi_cccc_client_core_rust_future_complete_void,
+            freeFunc: ffi_cccc_client_core_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientError_lift
+        )
+}
+
+    /**
      * Cached messages of one Group, oldest first.
      */
 open func messages(hostId: String, groupId: String, limit: UInt32)throws  -> [Message]  {
@@ -843,15 +870,16 @@ open func messages(hostId: String, groupId: String, limit: UInt32)throws  -> [Me
 }
 
     /**
-     * Pairs with the Host whose QR code was scanned. The code does not carry
-     * the Host's address, so the caller supplies it.
+     * Pairs with the Host whose QR code was scanned. `base_url` replaces the
+     * address in the code; it is needed when the code has none that this device
+     * can reach, for example because the Host's page was opened as `localhost`.
      */
-open func pair(baseUrl: String, qrPayload: String, deviceName: String, label: String)async throws  -> HostView  {
+open func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: String)async throws  -> HostView  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cccc_client_core_fn_method_clientcore_pair(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(baseUrl),FfiConverterString.lower(qrPayload),FfiConverterString.lower(deviceName),FfiConverterString.lower(label)
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(baseUrl),FfiConverterString.lower(qrPayload),FfiConverterString.lower(deviceName),FfiConverterString.lower(label)
                 )
             },
             pollFunc: ffi_cccc_client_core_rust_future_poll_rust_buffer,
@@ -1247,7 +1275,7 @@ public func FfiConverterTypeEventListener_lift(_ handle: UInt64) throws -> Event
 
 /**
  * The platform's own secret storage: Keychain on Apple, Keystore on Android.
- * Private keys and device tokens go here and nowhere else.
+ * Private keys go here and nowhere else.
  */
 public protocol SecureStore: AnyObject, Sendable {
 
@@ -1263,7 +1291,7 @@ public protocol SecureStore: AnyObject, Sendable {
 }
 /**
  * The platform's own secret storage: Keychain on Apple, Keystore on Android.
- * Private keys and device tokens go here and nowhere else.
+ * Private keys go here and nowhere else.
  */
 open class SecureStoreImpl: SecureStore, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -3322,10 +3350,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cccc_client_core_checksum_method_clientcore_inbox() != 31709) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cccc_client_core_checksum_method_clientcore_mark_read() != 17430) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cccc_client_core_checksum_method_clientcore_messages() != 13831) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cccc_client_core_checksum_method_clientcore_pair() != 7274) {
+    if (uniffi_cccc_client_core_checksum_method_clientcore_pair() != 23028) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cccc_client_core_checksum_method_clientcore_refresh() != 22963) {
