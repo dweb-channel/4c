@@ -56,11 +56,36 @@ describe("Chet's Hermes failures", () => {
       }),
     ).toBe(`${t("chet.previousRuntime.unchanged")}\n${t("chet.hermes.hermes_mcp_entry_conflict")}`);
   });
+
+  it.each([
+    ["en", en],
+    ["zh", zh],
+    ["ja", ja],
+  ] as const)(
+    "translates codex_voice_settings_invalid by details.previous_runtime_status in %s and keeps raw validation detail when absent",
+    (_language, locale) => {
+      const t = translator(locale);
+      for (const status of ["restored", "unchanged", "stopped", "none"] as const) {
+        expect(
+          codexVoiceSettingsErrorText(
+            t,
+            "codex_voice_settings_invalid",
+            "raw english backend text",
+            { previous_runtime_status: status },
+          ),
+        ).toBe(t(`chet.settingsRejected.${status}`));
+      }
+      expect(
+        codexVoiceSettingsErrorText(t, "codex_voice_settings_invalid", "invalid command", {}),
+      ).toBe(t("codexVoiceAnalystSettingsInvalid", { detail: "invalid command" }));
+    },
+  );
 });
 
 describe("Chet warnings", () => {
-  it("does not ask for the user over a new session the user already confirmed", () => {
+  it("does not ask for the user over a confirmed new session or automatic rollback", () => {
     expect(chetWarningNeedsUser("analyst_configuration_started_new_session")).toBe(false);
+    expect(chetWarningNeedsUser("analyst_configuration_rollback")).toBe(false);
     expect(chetWarningNeedsUser("")).toBe(false);
     expect(chetWarningNeedsUser(null)).toBe(false);
     expect(chetWarningNeedsUser("analyst_workspace_migrated")).toBe(true);

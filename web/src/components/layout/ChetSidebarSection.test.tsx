@@ -228,4 +228,51 @@ describe("ChetSidebarSection", () => {
     await act(async () => collapsedRows[1].click());
     expect(onSelect).toHaveBeenCalledWith("ops");
   });
+
+  it("does not mark a running Chet as needing attention after settings automatically rolled back", async () => {
+    const voice = makeVoice();
+    voice.controller.analyst = {
+      generation: "g-restored",
+      phase: "ready",
+      tui_ready: false,
+      structured: true,
+      last_result: "",
+      warning: "analyst_configuration_rollback",
+    } as never;
+    await act(async () =>
+      root.render(
+        <ChetSidebarSection voice={voice} isCollapsed={false} isDark onSelectChet={vi.fn()} />,
+      ),
+    );
+    const row = host.querySelector('[data-sidebar-chet-id="default"]')!;
+    expect(row.textContent).not.toContain("layout:codexVoiceAttention");
+    expect(row.querySelector("[data-chet-head]")).not.toBeNull();
+  });
+
+  it("still marks a stopped Chet as needing attention when restoration failed with a start problem", async () => {
+    const voice = makeVoice();
+    voice.chet = {
+      ...voice.chet,
+      lifecycle: "stopped",
+      status: {
+        generation: null,
+        preparing: [],
+        queued: [],
+        working: [],
+        history_write_failed: false,
+        start_problem: { code: "start_failed" },
+        owner_busy: false,
+        manually_stopped: false,
+        restart_required: false,
+      },
+    };
+    await act(async () =>
+      root.render(
+        <ChetSidebarSection voice={voice} isCollapsed={false} isDark onSelectChet={vi.fn()} />,
+      ),
+    );
+    const row = host.querySelector('[data-sidebar-chet-id="default"]')!;
+    expect(row.textContent).toContain("layout:codexVoiceAttention");
+    expect(row.querySelector("[data-chet-head]")).toBeNull();
+  });
 });

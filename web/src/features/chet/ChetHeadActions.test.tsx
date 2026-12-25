@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { chetConversationStub } from "./chetTestSupport";
-import { ChetActionBar, ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
+import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import type { ChetConversation } from "./useChetConversation";
 import type { ChetStatus } from "../../services/api/chet";
 
@@ -47,18 +47,21 @@ const runningStatus = (restartRequired = false): ChetStatus => ({
   restart_required: restartRequired,
 });
 
-async function openMenu(voice: CodexVoiceSessionController, chet: ChetConversation) {
-  await act(async () => root.render(<ChetHeadActions controller={voice} chet={chet} />));
-  const trigger = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="actors:actorControls"]',
+async function openMenu(
+  voice: CodexVoiceSessionController,
+  chet: ChetConversation,
+  onEdit?: () => void,
+) {
+  await act(async () =>
+    root.render(<ChetHeadActions controller={voice} chet={chet} onEdit={onEdit} />),
   );
-  if (!trigger) throw new Error("menu trigger missing");
+  const trigger = host.querySelector<HTMLButtonElement>("button[data-group-run-controls]");
+  if (!trigger) throw new Error("header status menu trigger missing");
   await act(async () => {
-    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     trigger.click();
   });
   const item = (name: string) =>
-    document.querySelector<HTMLButtonElement>(`[data-chet-menu="${name}"]`);
+    document.querySelector<HTMLButtonElement>(`[data-menu-action="${name}"]`);
   return { item, trigger };
 }
 
@@ -115,15 +118,15 @@ it("leaves restart and new session to the call while one holds Chet", async () =
   }
 });
 
-it("groups session actions together and stops Chet without cancelling a single task", async () => {
+it("reuses the Group status pill and menu, stopping Chet without cancelling a single task", async () => {
   const voice = controller({ analystWorking: true });
   const running = chetConversationStub({ lifecycle: "running", status: runningStatus() });
   const { item, trigger } = await openMenu(voice, running);
-  expect(trigger.textContent).toContain("modals:chet.lifecycle.actions");
-  expect(host.querySelector("[data-chet-stop]")).toBeNull();
+  expect(trigger.getAttribute("data-group-run-control")).toBe("chet:default");
+  expect(trigger.querySelector('.lcd-group-symbol[data-lcd-shape="run"]')).not.toBeNull();
   expect(
-    [...document.querySelectorAll("[data-chet-menu]")].map((el) =>
-      el.getAttribute("data-chet-menu"),
+    [...document.querySelectorAll("[data-menu-action]")].map((el) =>
+      el.getAttribute("data-menu-action"),
     ),
   ).toEqual(["new-session", "restart", "stop"]);
   expect(item("stop")?.textContent).toBe("modals:chet.lifecycle.stop");
@@ -133,20 +136,71 @@ it("groups session actions together and stops Chet without cancelling a single t
   expect(running.restartChet).not.toHaveBeenCalled();
 });
 
-it("keeps Actions disabled while status is uncertain and retries an unconfirmed stop directly", async () => {
+it("offers launch inside the status pill menu when stopped without adding a separate Launch button", async () => {
+  const stopped = chetConversationStub({ lifecycle: "stopped" });
+  const { item, trigger } = await openMenu(controller({ analyst: null }), stopped);
+  expect(host.querySelector("[data-chet-start]")).toBeNull();
+  expect(trigger.querySelector('.lcd-group-symbol[data-lcd-shape="stop"]')).not.toBeNull();
+  expect(item("start")?.textContent).toBe("actors:launch");
+  await act(async () => item("start")!.click());
+  expect(stopped.startChet).toHaveBeenCalledOnce();
+});
+
+it("disables the status pill with immediate transition feedback while a lifecycle action is in flight", async () => {
+  for (const [action, expectedLabel] of [
+    ["start", "actors:launching"],
+    ["stop", "modals:codexVoicePhase.stopping"],
+    ["restart", "modals:chet.restarting"],
+  ] as const) {
+    const chet = chetConversationStub({
+      lifecycle: "running",
+      settledLifecycle: "running",
+      lifecycleAction: action,
+      status: runningStatus(),
+    });
+    await act(async () => root.render(<ChetHeadActions controller={controller()} chet={chet} />));
+    const trigger = host.querySelector<HTMLButtonElement>("button[data-group-run-controls]")!;
+    expect(trigger.disabled).toBe(true);
+    expect(trigger.getAttribute("aria-busy")).toBe("true");
+    expect(trigger.textContent).toContain(expectedLabel);
+    await act(async () => trigger.click());
+    expect(document.querySelector("[data-group-menu]")).toBeNull();
+  }
+
+  const running = chetConversationStub({
+    lifecycle: "running",
+    settledLifecycle: "running",
+    status: runningStatus(),
+  });
+  await act(async () =>
+    root.render(
+      <ChetHeadActions controller={controller({ startingNewAnalyst: true })} chet={running} />,
+    ),
+  );
+  const newSessionTrigger = host.querySelector<HTMLButtonElement>(
+    "button[data-group-run-controls]",
+  )!;
+  expect(newSessionTrigger.disabled).toBe(true);
+  expect(newSessionTrigger.getAttribute("aria-busy")).toBe("true");
+  expect(newSessionTrigger.textContent).toContain("modals:chet.startingNewSession");
+  expect(newSessionTrigger.className).toContain("focus-visible:outline-offset-1");
+  expect(newSessionTrigger.parentElement?.className).toContain("ml-1");
+  await act(async () => newSessionTrigger.click());
+  expect(document.querySelector("[data-group-menu]")).toBeNull();
+});
+
+it("disables the status pill while status is uncertain and retries an unconfirmed stop from the menu", async () => {
   const voice = controller({ analystWorking: true });
   const held = chetConversationStub({ lifecycle: "busy", settledLifecycle: "running" });
   await act(async () => root.render(<ChetHeadActions controller={voice} chet={held} />));
-  const trigger = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="actors:actorControls"]',
-  );
-  expect(trigger?.disabled).toBe(true);
+  const heldTrigger = host.querySelector<HTMLButtonElement>("button[data-group-run-controls]")!;
+  expect(heldTrigger.disabled).toBe(true);
+
   const pending = chetConversationStub({ lifecycle: "stop_pending" });
-  await act(async () => root.render(<ChetHeadActions controller={voice} chet={pending} />));
-  expect(host.querySelector('button[aria-label="actors:actorControls"]')).toBeNull();
-  const retry = host.querySelector<HTMLButtonElement>("[data-chet-stop]")!;
-  expect(retry.textContent).toContain("modals:chet.lifecycle.retryStop");
-  await act(async () => retry.click());
+  const { item, trigger } = await openMenu(voice, pending);
+  expect(trigger.querySelector('.lcd-group-symbol[data-lcd-shape="paused"]')).not.toBeNull();
+  expect(item("stop")?.textContent).toBe("modals:chet.lifecycle.retryStop");
+  await act(async () => item("stop")!.click());
   expect(pending.stopChet).toHaveBeenCalledOnce();
   expect(voice.cancelInvestigation).not.toHaveBeenCalled();
 });
@@ -156,97 +210,25 @@ it("offers no new session while Chet works, which the session would refuse", asy
   const { item } = await openMenu(controller({ analystWorking: true }), chet);
   expect(item("new-session")?.disabled).toBe(true);
   expect(item("new-session")?.title).toBe("modals:chet.newSessionWorking");
-  expect(item("cancel-work")).toBeNull();
 });
 
-it("keeps the last Launch key in the title bar, unusable, while a start is under way", async () => {
-  const chet = chetConversationStub({
-    lifecycle: "busy",
-    settledLifecycle: "stopped",
-    lifecycleAction: "start",
-  });
-  await act(async () =>
-    root.render(<ChetHeadActions controller={controller({ analyst: null })} chet={chet} />),
-  );
-  const start = host.querySelectorAll<HTMLButtonElement>("[data-chet-start]");
-  expect(start).toHaveLength(1);
-  expect(start[0]?.disabled).toBe(true);
-  expect(host.querySelector("[data-chet-stop]")).toBeNull();
-});
-
-it("keeps the full member order and sends each desktop action only to its own handler", async () => {
-  const voice = controller();
+it("includes Edit before destructive Stop in the status menu when provided for compact headers", async () => {
+  const onEdit = vi.fn();
   const chet = chetConversationStub({ lifecycle: "running", status: runningStatus() });
-  const interrupt = vi.fn();
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal("confirm", confirm);
-  await act(async () =>
-    root.render(<ChetActionBar controller={voice} chet={chet} interrupt={interrupt} />),
-  );
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>("[data-chet-actions] button")];
-  expect(buttons.map((b) => b.textContent)).toEqual([
-    "modals:chet.lifecycle.stop",
-    "⌃C",
-    "actors:relaunch",
-    "actors:newSession",
-  ]);
-  const [stop, signal, restart, fresh] = buttons;
-  await act(async () => signal!.click());
-  expect(interrupt).toHaveBeenCalledOnce();
-  expect(voice.cancelInvestigation).not.toHaveBeenCalled();
-  expect(chet.stopChet).not.toHaveBeenCalled();
-  await act(async () => {
-    restart!.click();
-    fresh!.click();
-  });
-  expect(chet.restartChet).not.toHaveBeenCalled();
-  expect(voice.startNewAnalyst).not.toHaveBeenCalled();
-  confirm.mockReturnValue(true);
-  await act(async () => {
-    restart!.click();
-    fresh!.click();
-    stop!.click();
-  });
-  expect(chet.restartChet).toHaveBeenCalledWith(false, expect.any(Function));
-  expect(voice.startNewAnalyst).toHaveBeenCalledOnce();
-  expect(chet.stopChet).toHaveBeenCalledOnce();
-  expect(voice.cancelInvestigation).not.toHaveBeenCalled();
-});
-
-it("keeps desktop actions subject to the same busy, call, work and restart restrictions", async () => {
-  const render = async (voice: CodexVoiceSessionController, chet: ChetConversation) => {
-    await act(async () => root.render(<ChetActionBar controller={voice} chet={chet} />));
-    return [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .filter((b) => !b.disabled)
-      .map((b) => b.textContent);
-  };
-  const running = chetConversationStub({ lifecycle: "running", status: runningStatus() });
-  const stop = "modals:chet.lifecycle.stop";
+  const { item } = await openMenu(controller(), chet, onEdit);
   expect(
-    await render(controller(), { ...running, lifecycle: "busy", settledLifecycle: "running" }),
-  ).toEqual([]);
-  expect(await render(controller({ isEngaged: true }), running)).toEqual([stop]);
-  expect(await render(controller({ analystWorking: true }), running)).toEqual([
-    stop,
-    "actors:relaunch",
-  ]);
-  expect(await render(controller(), { ...running, status: runningStatus(true) })).toEqual([
-    stop,
-    "actors:relaunch",
-  ]);
-  // 打开即自动启动，停止后由终端空状态重新启动：底栏整条隐藏。
-  for (const lifecycle of ["not_started", "stopped"] as const) {
-    await render(controller(), chetConversationStub({ lifecycle }));
-    expect(host.querySelector("[data-chet-actions]")).toBeNull();
-  }
-  expect(await render(controller(), { ...running, lifecycle: "stop_pending" })).toEqual([
-    "modals:chet.lifecycle.retryStop",
-  ]);
-  expect(await render(controller(), { ...running, lifecycleAction: "stop" })).toEqual([]);
+    [...document.querySelectorAll("[data-menu-action]")].map((el) =>
+      el.getAttribute("data-menu-action"),
+    ),
+  ).toEqual(["edit", "new-session", "restart", "stop"]);
+  expect(item("edit")?.textContent).toBe("modals:chet.edit.menu");
+  await act(async () => item("edit")!.click());
+  expect(onEdit).toHaveBeenCalledOnce();
 });
 
 it("keeps clear spacing between the unattended label and the switch focus ring on narrow headers", async () => {
   await act(async () => root.render(<ChetUnattendedSwitch />));
   const label = host.querySelector<HTMLLabelElement>("label[data-unattended]");
-  expect(label?.className).toContain("gap-2");
+  expect(label?.className).toContain("gap-1.5");
+  expect(label?.className).toContain("sm:gap-2");
 });

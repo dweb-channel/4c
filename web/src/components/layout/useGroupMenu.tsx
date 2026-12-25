@@ -20,6 +20,10 @@ export type GroupMenuActionItem = {
   detail?: string;
   /** Accessible name when it should say more than the visible text. */
   ariaLabel?: string;
+  /** Optional tooltip explaining the item or why it is currently disabled. */
+  title?: string;
+  /** Stable identifier exposed as data-menu-action on the menuitem. */
+  itemKey?: string;
   onClick: () => void;
   icon?: ReactNode;
   disabled?: boolean;
@@ -104,6 +108,8 @@ export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
                   label={action.label}
                   detail={action.detail}
                   ariaLabel={action.ariaLabel}
+                  title={action.title}
+                  itemKey={action.itemKey}
                   icon={action.icon}
                   iconSlot={hasIcons}
                   tone={action.tone}

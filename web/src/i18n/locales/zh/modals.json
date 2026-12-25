@@ -1028,6 +1028,7 @@
     "newSessionWorking": "Chet 正在工作。先停止当前工作，再新建会话。",
     "restartConfirm": "重启 {{name}}？设置有变化时，可能会新建会话。",
     "restarting": "正在重启…",
+    "startingNewSession": "正在开新会话…",
     "restartFailed": "重启没有完成：{{error}}",
     "restartGenerationChanged": "Chet 在这期间换了会话，没有重启。需要的话请再试一次。",
     "resumeRefused": "这次没能恢复 Chet 原来的会话。",
@@ -1082,6 +1083,12 @@
       "unchanged": "原来的 Chet 没有受影响，仍在运行。",
       "restored": "已恢复原来的设置和 Chet。",
       "stopped": "原来的 Chet 也没能恢复，现在没有运行；改好设置后可以重新启动。"
+    },
+    "settingsRejected": {
+      "restored": "新设置用不了，已恢复原来的设置。",
+      "unchanged": "新设置用不了，当前会话没有变。",
+      "stopped": "新设置用不了，原来的也没能恢复，Chet 已停止。",
+      "none": "新设置用不了，请检查后再试。"
     },
     "lifecycle": {
       "actions": "操作",

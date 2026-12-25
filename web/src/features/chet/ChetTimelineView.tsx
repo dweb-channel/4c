@@ -940,6 +940,19 @@ export function ChetTimeline({
     if (followRef.current) element.scrollTop = element.scrollHeight;
   }, [contentKey, firstId, items]);
 
+  // When the timeline viewport shrinks (e.g. composer reserves headroom for floating attachments),
+  // readers already pinned at the bottom stay pinned while readers scrolled up keep their place.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (anchorRef.current || !followRef.current) return;
+      element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const loadOlder = () => {
     const element = scrollRef.current;
     const anchor = element
@@ -981,7 +994,7 @@ export function ChetTimeline({
   return (
     <div
       ref={scrollRef}
-      className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6"
+      className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-5 sm:px-6"
       // The containing block of the screen-reader-only labels inside it, so they cannot
       // stretch Chet's outer body into a second scroll area that hides the composer.
       style={{ position: "relative" }}

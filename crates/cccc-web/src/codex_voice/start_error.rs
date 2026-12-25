@@ -41,7 +41,7 @@ pub(crate) struct StartDiagnostic {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum PreviousRuntime {
+pub(crate) enum PreviousRuntime {
     None,
     Unchanged,
     Restored,
@@ -72,6 +72,16 @@ impl std::fmt::Display for GenerationChanged {
 
 impl std::error::Error for GenerationChanged {}
 
+pub(crate) fn previous_runtime_status(error: &Error) -> Option<&'static str> {
+    match error.downcast_ref::<PreviousRuntime>() {
+        Some(PreviousRuntime::Unchanged) => Some("unchanged"),
+        Some(PreviousRuntime::Restored) => Some("restored"),
+        Some(PreviousRuntime::Stopped) => Some("stopped"),
+        Some(PreviousRuntime::None) => Some("none"),
+        None => None,
+    }
+}
+
 pub(crate) fn replacement_api_error(error: &Error) -> Option<ApiError> {
     if let Some(gate) = super::chet_lifecycle::api_error(error) {
         return Some(gate);
@@ -84,12 +94,7 @@ pub(crate) fn replacement_api_error(error: &Error) -> Option<ApiError> {
         ));
     }
     let problem = error.downcast_ref::<HermesLaunchFailure>()?;
-    let previous = match error.downcast_ref::<PreviousRuntime>() {
-        Some(PreviousRuntime::Unchanged) => "unchanged",
-        Some(PreviousRuntime::Restored) => "restored",
-        Some(PreviousRuntime::Stopped) => "stopped",
-        Some(PreviousRuntime::None) | None => "none",
-    };
+    let previous = previous_runtime_status(error).unwrap_or("none");
     Some(ApiError::bad_code(
         problem.code(),
         problem.to_string(),

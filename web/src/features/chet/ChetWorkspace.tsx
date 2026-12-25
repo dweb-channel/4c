@@ -30,9 +30,9 @@ import { chetPreviewPanelGroupId, hasDragTransferFiles } from "./chetDraftAttach
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
 import { ChetHead } from "./ChetHead";
-import { ChetActionBar, ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
+import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
-import { chetConfirmationGeneration, chetMasked } from "./chetLifecycle";
+import { chetConfirmationGeneration } from "./chetLifecycle";
 import { isChetNetworkError } from "./chetText";
 import { ChetReadinessRows } from "./ChetReadinessRows";
 import { useChetDomId, useChetName, useChetScope } from "./chetScope";
@@ -127,7 +127,8 @@ export function ChetWorkspace({
   }, [chet]);
 
   // Register control handles for the sidebar menu so this Chet can be edited or controlled from any view.
-  const lifecycleBusy = chet.lifecycleAction !== null;
+  const startingNewSession = Boolean(controller.startingNewAnalyst);
+  const lifecycleBusy = chet.lifecycleAction !== null || startingNewSession;
   const hasSession = Boolean(chet.status?.generation);
   const hasAnalyst = Boolean(controller.analyst);
   const restartRequired = Boolean(chet.status?.restart_required);
@@ -138,6 +139,7 @@ export function ChetWorkspace({
       starting: chet.lifecycleAction === "start",
       stopping: chet.lifecycleAction === "stop",
       restarting: chet.lifecycleAction === "restart",
+      startingNewSession,
       callEngaged: controller.isEngaged,
       restartRequired,
       analystWorking: controller.analystWorking,
@@ -165,6 +167,7 @@ export function ChetWorkspace({
     restart,
     restartRequired,
     setControls,
+    startingNewSession,
   ]);
 
   useEffect(() => () => clearControls(controlKey), [clearControls, controlKey]);
@@ -260,9 +263,14 @@ export function ChetWorkspace({
     Boolean(analystErrorText) ||
     hasNewResult;
 
-  const showCompactHeadActions =
-    !(confirmation && analystVisible) && !(chetMasked(chet) && !analystVisible);
-  const showCompactEditButton = !showCompactHeadActions || chet.lifecycle !== "running";
+  const activeInterrupt =
+    !confirmation &&
+    terminalVisible &&
+    interrupt &&
+    interrupt.generation === chet.status?.generation &&
+    !chet.status.restart_required
+      ? interrupt.sendInterrupt
+      : undefined;
 
   const hasNetworkReadError = Boolean(
     (controller.refreshError && !controller.owned) ||
@@ -299,22 +307,40 @@ export function ChetWorkspace({
             event.preventDefault();
           }}
         >
-          {/* Header matching AppHeader and PendingInbox height and border. */}
-          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] px-3 md:h-11 sm:px-4">
-            <div className="flex min-w-0 flex-1 items-center gap-2 @container/chetTitle">
+          {/* Header matching AppHeader height, identity layout, and status menu. */}
+          <header className="@container/chet-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] px-3 md:h-10 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 md:gap-2 @container/chetTitle">
               <MobileSidebarKey onOpenSidebar={onOpenSidebar} chetAttention={chetAttention} />
               {voiceMenuKey}
               <ChetHead
                 size={isSmallScreen ? 16 : 32}
                 working={chet.working || controller.analystWorking}
-                className="shrink-0 max-[350px]:hidden"
+                className="shrink-0 max-[350px]:hidden md:h-7 md:w-7"
               />
               <h1
                 id={domId("codex-voice-analyst-title")}
-                className="min-w-0 truncate text-base font-semibold text-[var(--color-text-primary)]"
+                className="min-w-0 truncate text-sm font-semibold leading-tight text-[var(--color-text-primary)]"
               >
                 {name}
               </h1>
+              {!isSmallScreen ? (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
+                  onClick={openEditor}
+                  label={t("modals:chet.edit.menu")}
+                  data-chet-header-edit
+                >
+                  <EditIcon size={15} strokeWidth={1.35} aria-hidden="true" />
+                </IconButton>
+              ) : null}
+              <ChetHeadActions
+                controller={controller}
+                chet={chet}
+                onEdit={isSmallScreen ? openEditor : undefined}
+              />
               <ChetImChannelsBadge
                 channels={chet.status?.im_channels || []}
                 onOpenSettings={openImChannelSettings}
@@ -340,20 +366,9 @@ export function ChetWorkspace({
                   {further ? null : (
                     <span
                       aria-hidden="true"
-                      className="mx-0.5 h-4 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+                      className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
                     />
                   )}
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                    onClick={openEditor}
-                    label={t("modals:chet.edit.menu")}
-                    data-chet-header-edit
-                  >
-                    <EditIcon size={16} aria-hidden="true" />
-                  </IconButton>
                   <ChetActivityToggle
                     controller={controller}
                     analystPhase={analystPhase}
@@ -365,26 +380,7 @@ export function ChetWorkspace({
                     lifecycle={chet.lifecycle}
                   />
                 </>
-              ) : (
-                <>
-                  {showCompactEditButton ? (
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                      onClick={openEditor}
-                      label={t("modals:chet.edit.menu")}
-                      data-chet-header-edit
-                    >
-                      <EditIcon size={16} aria-hidden="true" />
-                    </IconButton>
-                  ) : null}
-                  {showCompactHeadActions ? (
-                    <ChetHeadActions controller={controller} chet={chet} onEdit={openEditor} />
-                  ) : null}
-                </>
-              )}
+              ) : null}
             </div>
           </header>
 
@@ -582,7 +578,8 @@ export function ChetWorkspace({
                     analystPhase={analystPhase}
                     visible={analystVisible}
                     terminalVisible={terminalVisible}
-                    onInterruptChange={splitLayout ? setInterrupt : undefined}
+                    onInterruptChange={setInterrupt}
+                    interrupt={activeInterrupt}
                     isDark={isDark}
                     notReady={Boolean(analystProblem)}
                     chet={chet}
@@ -593,21 +590,6 @@ export function ChetWorkspace({
             </div>
           </div>
 
-          {splitLayout ? (
-            <ChetActionBar
-              controller={controller}
-              chet={chet}
-              interrupt={
-                !confirmation &&
-                terminalVisible &&
-                interrupt &&
-                interrupt.generation === chet.status?.generation &&
-                !chet.status.restart_required
-                  ? interrupt.sendInterrupt
-                  : undefined
-              }
-            />
-          ) : null}
           <AttachmentLightbox
             groupId={chetPreviewPanelGroupId(further?.id)}
             isDark={isDark}

@@ -103,6 +103,7 @@ function controller(): CodexVoiceSessionController {
     isEngaged: true,
     externalCall: false,
     analystWorking: false,
+    startingNewAnalyst: false,
     analystWarning: "",
     preferences: { voice: "cove", inputDeviceId: "", outputDeviceId: "" },
     supportedVoices: ["cove"],
@@ -271,25 +272,27 @@ describe("ChetWorkspace settings navigation", () => {
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     expect(host.querySelector("[data-visible]")).toBe(terminal);
     const toggle = host.querySelector('header button[aria-controls="codex-voice-analyst-pane"]');
-    const actions = host.querySelector("[data-chet-actions]");
+    const statusTrigger = host.querySelector("header button[data-group-run-controls]");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(actions?.querySelector("[data-chet-edit-key]")).toBeNull();
+    expect(statusTrigger).not.toBeNull();
+    expect(host.querySelector("[data-chet-actions]")).toBeNull();
     expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
     await act(async () => buttonByLabel(host, "codexVoiceShowAnalyst").click());
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("#codex-voice-analyst-pane")?.classList.contains("flex")).toBe(true);
     expect(host.querySelector('[role="tablist"]')).toBeNull();
-    expect(host.querySelector("[data-chet-actions]")).toBe(actions);
+    expect(host.querySelector("[data-chet-actions]")).toBeNull();
+    expect(host.querySelector("header button[data-group-run-controls]")).toBe(statusTrigger);
     expect(terminal?.getAttribute("data-visible")).toBe("true");
     await act(async () => buttonByLabel(host, "codexVoiceHideAnalyst").click());
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector("[data-chet-actions]")).toBe(actions);
+    expect(host.querySelector("[data-chet-actions]")).toBeNull();
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     await act(async () => root.unmount());
   });
 
   it.each([false, true])(
-    "only interrupts the visible terminal for the current Chet (structured %s)",
+    "only shows and sends Ctrl+C inside the Activity pane when the current terminal is visible (structured %s)",
     async (structured) => {
       vi.stubGlobal("matchMedia", () => ({
         matches: true,
@@ -302,7 +305,8 @@ describe("ChetWorkspace settings navigation", () => {
       const root = createRoot(host);
       const voice = controller();
       voice.analyst = { ...voice.analyst!, structured };
-      const render = async (generation: string, restart = false) => {
+      const render = async (generation: string, restart = false, analystWorking = false) => {
+        voice.analystWorking = analystWorking;
         const chet = chetConversationStub({
           lifecycle: "running",
           status: {
@@ -332,22 +336,35 @@ describe("ChetWorkspace settings navigation", () => {
           ),
         );
       };
-      await render("analyst-1");
-      const signal = buttonByLabel(host, "actors:sendInterruptLabel");
+      await render("analyst-1", false, true);
       const toggle = buttonByLabel(host, "codexVoiceShowAnalyst");
-      expect(signal.disabled).toBe(true);
+      // While Activity is closed, no disabled Ctrl+C clutters the chat pane, and the chat cancel button stays available.
+      expect(host.querySelector("[data-chet-interrupt]")).toBeNull();
+      expect(host.querySelector("[data-chet-working]")).not.toBeNull();
+      expect(host.querySelector("[data-chet-working] button")?.textContent).toBe(
+        "actors:acpControls.cancel",
+      );
+
       await act(async () => toggle.click());
+      const signal = host.querySelector<HTMLButtonElement>(
+        "#codex-voice-analyst-pane [data-chet-interrupt]",
+      )!;
+      expect(signal).not.toBeNull();
       expect(signal.disabled).toBe(false);
       await act(async () => signal.click());
       expect(interrupt).toHaveBeenCalledOnce();
+
       await render("another-generation");
-      expect(signal.disabled).toBe(true);
+      expect(host.querySelector("[data-chet-interrupt]")).toBeNull();
       await render("analyst-1", true);
-      expect(signal.disabled).toBe(true);
+      expect(host.querySelector("[data-chet-interrupt]")).toBeNull();
       await render("analyst-1");
-      expect(signal.disabled).toBe(false);
+      expect(
+        host.querySelector<HTMLButtonElement>("#codex-voice-analyst-pane [data-chet-interrupt]")
+          ?.disabled,
+      ).toBe(false);
       await act(async () => toggle.click());
-      expect(signal.disabled).toBe(true);
+      expect(host.querySelector("[data-chet-interrupt]")).toBeNull();
       expect(voice.cancelInvestigation).not.toHaveBeenCalled();
       await act(async () => root.unmount());
     },

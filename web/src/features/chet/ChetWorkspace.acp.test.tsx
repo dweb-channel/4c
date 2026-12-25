@@ -58,6 +58,7 @@ function fixtureController(): CodexVoiceSessionController {
     isEngaged: true,
     externalCall: false,
     analystWorking: true,
+    startingNewAnalyst: false,
     analystWarning: "",
     preferences: { voice: "cove", inputDeviceId: "", outputDeviceId: "" },
     supportedVoices: ["cove"],

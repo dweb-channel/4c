@@ -29,6 +29,7 @@ export function voiceController(
     isEngaged: false,
     externalCall: false,
     analystWorking: false,
+    startingNewAnalyst: false,
     analystWarning: "",
     preferences: { voice: "cove", inputDeviceId: "", outputDeviceId: "" },
     supportedVoices: ["cove"],

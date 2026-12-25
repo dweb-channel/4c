@@ -915,8 +915,11 @@ running owner in place. Launch still checks the profile it actually uses.
 The Web API distinguishes `hermes_mcp_entry_conflict`, `hermes_cli_missing`,
 `hermes_profile_unavailable`, `hermes_setup_required`,
 `hermes_gateway_unavailable` and `hermes_start_failed`. Save and Restart
-errors in these categories include `details.previous_runtime_status`
-(`unchanged`, `restored`, `stopped` or `none`). Start uses `start_problem.code`.
+errors in these categories—and `codex_voice_settings_invalid` responses whose
+failure carries a rollback or replacement outcome—include
+`details.previous_runtime_status` (`unchanged`, `restored`, `stopped` or
+`none`); plain parameter validation errors omit it. Start uses
+`start_problem.code`.
 These errors MUST NOT include raw provider output or private configuration.
 
 While explicitly paused, Chet does not start for private text, a voice handoff,

@@ -74,6 +74,8 @@ export function useCodexVoiceSessionController(enabled = true, chet?: string) {
   const [error, setError] = useState("");
   const [endReason, setEndReason] = useState<CodexVoiceEndReason | null>(null);
   const [analystError, setAnalystError] = useState("");
+  const [startingNewAnalyst, setStartingNewAnalyst] = useState(false);
+  const startingNewAnalystRef = useRef(false);
   // Owners belong to the message that named them; any other error hides the review entry.
   const [recovery, setRecovery] = useState<{ text: string; owners: ProcessRecoveryOwner[] } | null>(
     null,
@@ -454,27 +456,40 @@ export function useCodexVoiceSessionController(enabled = true, chet?: string) {
   }, []);
 
   const startNewAnalyst = useCallback(async () => {
-    if (!analyst || call || analystWorking) return false;
+    if (!analyst || call || analystWorking || startingNewAnalystRef.current) return false;
+    startingNewAnalystRef.current = true;
+    setStartingNewAnalyst(true);
     refreshGenerationRef.current += 1;
     setChecking(false);
     setAnalystError("");
-    const response = await resetCodexVoiceAnalyst(analyst.generation, chet);
-    if (!mountedRef.current) return false;
-    if (!response.ok) {
-      // A failed reset may still have stopped the old session, so read the state again.
-      setAnalystError(
-        codexVoiceErrorText(
-          t,
-          response.error.code === "codex_voice_recovery_pending"
-            ? "codex_voice_reset_recovery_pending"
-            : response.error.code,
-        ),
-      );
-      void refresh();
+    try {
+      const response = await resetCodexVoiceAnalyst(analyst.generation, chet);
+      if (!mountedRef.current) return false;
+      if (!response.ok) {
+        // A failed reset may still have stopped the old session, so read the state again.
+        setAnalystError(
+          codexVoiceErrorText(
+            t,
+            response.error.code === "codex_voice_recovery_pending"
+              ? "codex_voice_reset_recovery_pending"
+              : response.error.code,
+          ),
+        );
+        void refresh();
+        return false;
+      }
+      setAnalyst(response.result.analyst);
+      return true;
+    } catch {
+      if (mountedRef.current) {
+        setAnalystError(codexVoiceErrorText(t, "unknown"));
+        void refresh();
+      }
       return false;
+    } finally {
+      startingNewAnalystRef.current = false;
+      if (mountedRef.current) setStartingNewAnalyst(false);
     }
-    setAnalyst(response.result.analyst);
-    return true;
   }, [analyst, analystWorking, call, refresh, t, chet]);
 
   const clearError = useCallback(() => {
@@ -508,6 +523,7 @@ export function useCodexVoiceSessionController(enabled = true, chet?: string) {
       isEngaged: call !== null || owned || ENGAGED_PHASES.includes(phase),
       externalCall: call !== null && !owned,
       analystWorking,
+      startingNewAnalyst,
       analystWarning: analyst?.warning ? codexVoiceWarningText(t, analyst.warning) : "",
       refresh,
       readiness,
@@ -566,6 +582,7 @@ export function useCodexVoiceSessionController(enabled = true, chet?: string) {
       callLog,
       syncUnboundAnalyst,
       launchCount,
+      startingNewAnalyst,
       startNewAnalyst,
       supportedVoices,
       toggleMicrophone,

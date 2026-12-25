@@ -451,6 +451,68 @@ it("names an unconfirmed reset and refreshes the Voice status instead of retryin
   expect(fixture.active.mock.calls.length).toBeGreaterThan(reads);
 });
 
+it("exposes startingNewAnalyst while a new-session request is in flight and blocks duplicate calls", async () => {
+  fixture.active.mockResolvedValue(snapshot("last result", false, "ready"));
+  let resolveReset!: (value: unknown) => void;
+  fixture.reset.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveReset = resolve;
+      }),
+  );
+  await mount();
+  expect(current.startingNewAnalyst).toBe(false);
+
+  let firstPromise!: Promise<boolean>;
+  let duplicateResult = true;
+  await act(async () => {
+    firstPromise = current.startNewAnalyst();
+    duplicateResult = await current.startNewAnalyst();
+  });
+  expect(duplicateResult).toBe(false);
+  expect(fixture.reset).toHaveBeenCalledOnce();
+  expect(current.startingNewAnalyst).toBe(true);
+
+  await act(async () => {
+    resolveReset({
+      ok: true,
+      result: {
+        analyst: {
+          generation: "analyst-2",
+          phase: "ready",
+          tui_ready: true,
+          last_result: "",
+          warning: "",
+        },
+      },
+    });
+    expect(await firstPromise).toBe(true);
+  });
+  expect(current.startingNewAnalyst).toBe(false);
+  expect(current.analyst?.generation).toBe("analyst-2");
+});
+
+it("clears startingNewAnalyst after a failed or rejected new-session request so the pill does not stay stuck", async () => {
+  fixture.active.mockResolvedValue(snapshot("last result", false, "ready"));
+  await mount();
+
+  fixture.reset.mockResolvedValueOnce({
+    ok: false,
+    error: { code: "codex_voice_analyst_start_timeout", message: "timed out", details: {} },
+  });
+  await act(async () => {
+    expect(await current.startNewAnalyst()).toBe(false);
+  });
+  expect(current.startingNewAnalyst).toBe(false);
+
+  fixture.reset.mockRejectedValueOnce(new Error("request timed out"));
+  await act(async () => {
+    expect(await current.startNewAnalyst()).toBe(false);
+  });
+  expect(current.startingNewAnalyst).toBe(false);
+  expect(current.analystError).toBe("codexVoiceErrors.unknown");
+});
+
 it("keeps another window's member call current without a Chet session until that call ends", async () => {
   const memberCall = (actor: string) => ({
     ...snapshot(),
