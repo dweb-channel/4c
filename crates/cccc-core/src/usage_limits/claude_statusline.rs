@@ -12,30 +12,47 @@ pub const SOURCE: &str = "claude_statusline";
 /// `rate_limit_info`. Such a session has no status line.
 pub const STREAM_NOTIFICATION: &str = "cccc/claudeRateLimit";
 
-/// One window from a `rate_limit_event`, with the other windows as last
-/// reported. `None` when the event says nothing about how much is used.
+/// The windows a `rate_limit_event` reports, with the others as last reported.
+/// Claude Code 2.1.358 lists them in `unifiedWindows`; the event itself names
+/// the one that decided its `status`. `None` when it says nothing about use.
 #[must_use]
 pub fn merge_rate_limit(previous: Option<&UsageRecord>, info: &Value) -> Option<UsageReport> {
-    let id = info["rateLimitType"]
-        .as_str()
-        .filter(|id| matches!(*id, "five_hour" | "seven_day"))?;
-    let used = if info["status"] == "rejected" {
-        100.0
-    } else {
-        // A fraction, where the status line gives a percentage.
-        info["utilization"].as_f64()? * 100.0
-    };
-    let current = window(
-        id,
-        &json!({"used_percentage":used,"resets_at":info["resetsAt"]}),
-    )?;
+    const WINDOWS: [&str; 2] = ["five_hour", "seven_day"];
+    let deciding = info["rateLimitType"].as_str();
+    let current = WINDOWS
+        .into_iter()
+        .filter_map(|id| {
+            let listed = &info["unifiedWindows"][id];
+            let own = if deciding == Some(id) {
+                info
+            } else {
+                &Value::Null
+            };
+            let used = if listed["status"] == "rejected" || own["status"] == "rejected" {
+                100.0
+            } else {
+                // A fraction, where the status line gives a percentage.
+                let used = listed["utilization"]
+                    .as_f64()
+                    .or_else(|| own["utilization"].as_f64())?;
+                used * 100.0
+            };
+            let resets_at = [&listed["resetsAt"], &own["resetsAt"]]
+                .into_iter()
+                .find(|value| !value.is_null());
+            window(id, &json!({"used_percentage":used,"resets_at":resets_at}))
+        })
+        .collect::<Vec<_>>();
+    if current.is_empty() {
+        return None;
+    }
     let mut windows = previous
         .into_iter()
         .flat_map(|record| record.windows.iter())
-        .filter(|window| window.id != id)
+        .filter(|window| current.iter().all(|new| new.id != window.id))
         .cloned()
-        .chain([current])
         .collect::<Vec<_>>();
+    windows.extend(current);
     sort(&mut windows);
     Some(UsageReport {
         source: SOURCE,
@@ -133,6 +150,17 @@ mod tests {
             used(json!({"status":"rejected","rateLimitType":"seven_day"})),
             Some(vec![
                 ("five_hour".into(), 10.0, false),
+                ("seven_day".into(), 100.0, true)
+            ])
+        );
+        assert_eq!(
+            used(
+                json!({"status":"rejected","rateLimitType":"seven_day","unifiedWindows":{
+                "five_hour":{"utilization":0.2,"status":"allowed"},
+                "seven_day":{"utilization":0.99,"status":"rejected"}}})
+            ),
+            Some(vec![
+                ("five_hour".into(), 20.0, false),
                 ("seven_day".into(), 100.0, true)
             ])
         );

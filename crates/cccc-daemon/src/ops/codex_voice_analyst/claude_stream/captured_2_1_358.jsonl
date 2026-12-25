@@ -1,0 +1,14 @@
+{"type": "command_lifecycle", "state": "queued", "command_uuid": "INPUT", "session_id": "SESSION"}
+{"type": "command_lifecycle", "state": "started", "command_uuid": "INPUT", "session_id": "SESSION"}
+{"type": "system", "subtype": "init", "user_message_uuids": ["INPUT"], "session_id": "SESSION", "mcp_servers": [{"name": "cccc", "status": "connected", "source": "dynamic"}], "claude_code_version": "2.1.358"}
+{"type": "system", "subtype": "status", "user_message_uuids": ["INPUT"], "status": "requesting", "session_id": "SESSION"}
+{"type": "stream_event", "parent_tool_use_id": null, "user_message_uuid": "INPUT", "user_message_uuids": ["INPUT"], "session_id": "SESSION", "event": {"type": "message_start", "message": {"id": "msg_1", "role": "assistant", "content": []}}}
+{"type": "stream_event", "parent_tool_use_id": null, "session_id": "SESSION", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}}
+{"type": "stream_event", "parent_tool_use_id": null, "session_id": "SESSION", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "OK-7421"}}}
+{"type": "assistant", "parent_tool_use_id": null, "user_message_uuid": "INPUT", "user_message_uuids": ["INPUT"], "session_id": "SESSION", "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "OK-7421"}]}}
+{"type": "stream_event", "parent_tool_use_id": null, "session_id": "SESSION", "event": {"type": "content_block_stop", "index": 0}}
+{"type": "stream_event", "parent_tool_use_id": null, "session_id": "SESSION", "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null, "stop_details": null, "container": null}}}
+{"type": "stream_event", "parent_tool_use_id": null, "session_id": "SESSION", "event": {"type": "message_stop"}}
+{"type": "rate_limit_event", "session_id": "SESSION", "rate_limit_info": {"status": "allowed", "resetsAt": 1900000000, "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": false, "unifiedWindows": {"five_hour": {"utilization": 0.25, "resetsAt": 1900000000, "status": "allowed"}, "seven_day": {"utilization": 0.5, "resetsAt": 1900400000, "status": "allowed"}}}}
+{"type": "result", "subtype": "success", "user_message_uuid": "INPUT", "user_message_uuids": ["INPUT"], "is_error": false, "num_turns": 1, "terminal_reason": "completed", "stop_reason": "end_turn", "result": "OK-7421", "session_id": "SESSION"}
+{"type": "command_lifecycle", "state": "completed", "command_uuid": "INPUT", "session_id": "SESSION"}
