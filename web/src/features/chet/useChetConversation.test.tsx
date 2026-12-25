@@ -5,6 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { ApiResponse } from "../../services/api/base";
 import type { ChetGroupContext, ChetPage, ChetRecord, ChetStatus } from "../../services/api/chet";
 
+vi.mock("../../services/api/chetPersonal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/api/chetPersonal")>()),
+  fetchChetPersonal: vi.fn(() => new Promise(() => {})),
+}));
+
 vi.mock("../../services/api/chet", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/api/chet")>();
   return {

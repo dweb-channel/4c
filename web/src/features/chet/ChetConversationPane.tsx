@@ -221,6 +221,7 @@ export function ChetConversationPane({
       <div className="relative flex min-h-0 flex-1 flex-col">
         <ChetTimeline
           items={chet.items}
+          briefings={chet.personal.data?.briefings}
           liveTurns={savedTurnsNotYetLoaded(chet.items, controller.conversation)}
           liveCallId={controller.call?.generation ?? null}
           loaded={chet.loaded}

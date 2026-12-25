@@ -24,6 +24,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/chet/personal", get(overview))
         .route("/api/v1/chet/personal/files/{file}", put(save))
+        .route("/api/v1/chet/personal/changes/{id}", get(snapshot))
         .route("/api/v1/chet/personal/changes/{id}/restore", post(restore))
         .route("/api/v1/chet/personal/proactive", put(update_proactive))
 }
@@ -67,16 +68,24 @@ async fn answer(
     state: &AppState,
     change: impl FnOnce(&HomeLayout) -> Result<(), documents::Error> + Send + 'static,
 ) -> ApiResult {
-    require_interactive_web(state)?;
-    let home = state.home.clone();
-    tokio::task::spawn_blocking(move || {
-        change(&home)?;
-        view(&home)
+    blocking(state, |home| {
+        change(home)?;
+        view(home)
     })
     .await
-    .map_err(|_| map_error(io::Error::other("task failed").into()))?
-    .map(success)
-    .map_err(map_error)
+}
+
+async fn blocking(
+    state: &AppState,
+    work: impl FnOnce(&HomeLayout) -> Result<Value, documents::Error> + Send + 'static,
+) -> ApiResult {
+    require_interactive_web(state)?;
+    let home = state.home.clone();
+    tokio::task::spawn_blocking(move || work(&home))
+        .await
+        .map_err(|_| map_error(io::Error::other("task failed").into()))?
+        .map(success)
+        .map_err(map_error)
 }
 
 fn view(home: &HomeLayout) -> Result<Value, documents::Error> {
@@ -86,10 +95,25 @@ fn view(home: &HomeLayout) -> Result<Value, documents::Error> {
         .find(|document| document.file == File::Goals)
         .map(|document| documents::open_goals(&document.text))
         .unwrap_or_default();
+    // Each text is read on its own, when the user looks at that change.
+    let changes = documents::history(home)?
+        .into_iter()
+        .map(|change| {
+            json!({
+                "id":change.id,
+                "at":change.at,
+                "file":change.file,
+                "origin":change.origin,
+                "excerpt":change.excerpt,
+                "added":change.added,
+                "removed":change.removed,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(json!({
         "files":files,
         "goals":goals,
-        "changes":documents::history(home)?,
+        "changes":changes,
         "proactive":proactive::settings(home)?,
         "checked_at":proactive::patrol(home)?.checked_at,
         "briefings":proactive::briefings(home)?,
@@ -107,6 +131,18 @@ async fn save(
 ) -> ApiResult {
     answer(&state, move |home| {
         documents::save(home, file, &body.text, &body.base_revision)
+    })
+    .await
+}
+
+/// The text that restoring this change brings back.
+async fn snapshot(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult {
+    blocking(&state, move |home| {
+        documents::history(home)?
+            .into_iter()
+            .find(|change| change.id == id)
+            .map(|change| json!({"text":change.snapshot}))
+            .ok_or(documents::Error::UnknownChange)
     })
     .await
 }

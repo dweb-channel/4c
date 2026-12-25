@@ -13,6 +13,8 @@ import {
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import type { ChetTextRequest } from "../../services/api/chet";
+import type { ChetBriefing } from "../../services/api/chetPersonal";
+import { ChetBriefingLines } from "./ChetBriefingLines";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { classNames } from "../../utils/classNames";
 import { formatFullTime, formatMessageTimestamp } from "../../utils/time";
@@ -841,7 +843,8 @@ function VoiceRun({
 
 type TimelineRow =
   | { kind: "entry"; item: ChetRequestItem | ChetTranscriptItem }
-  | { kind: "voice"; turns: ChetTranscriptItem[] };
+  | { kind: "voice"; turns: ChetTranscriptItem[] }
+  | { kind: "briefing"; briefing: ChetBriefing };
 
 /** Groups each run of Chet's adjacent voice turns from one call into a single row. */
 function timelineRows(items: readonly ChetTimelineItem[]): TimelineRow[] {
@@ -859,6 +862,35 @@ function timelineRows(items: readonly ChetTimelineItem[]): TimelineRow[] {
   return rows;
 }
 
+const rowTime = (row: TimelineRow) =>
+  Date.parse(
+    row.kind === "entry"
+      ? row.item.createdAt
+      : row.kind === "voice"
+        ? row.turns[0].createdAt
+        : row.briefing.created_at,
+  );
+
+/** Puts each report after the last entry older than it; one older than the loaded page waits. */
+function withBriefings(
+  rows: readonly TimelineRow[],
+  briefings: readonly ChetBriefing[],
+  hasOlder: boolean,
+): TimelineRow[] {
+  const all = [...rows];
+  for (const briefing of briefings) {
+    const row: TimelineRow = { kind: "briefing", briefing };
+    const at = rowTime(row);
+    let place = all.length;
+    // An entry without a time says nothing about the order.
+    while (place > 0 && !(rowTime(all[place - 1]) <= at)) place -= 1;
+    if (place > 0 || !hasOlder) all.splice(place, 0, row);
+  }
+  return all;
+}
+
+const NO_BRIEFINGS: readonly ChetBriefing[] = [];
+
 /**
  * One timeline for typed requests, voice requests and transcripts, read like a document.
  * Follows new entries while the reader is at the end, and keeps the reading place when
@@ -866,6 +898,7 @@ function timelineRows(items: readonly ChetTimelineItem[]): TimelineRow[] {
  */
 export function ChetTimeline({
   items,
+  briefings = NO_BRIEFINGS,
   liveTurns,
   liveCallId = null,
   loaded,
@@ -880,6 +913,8 @@ export function ChetTimeline({
   onBringToTerminal,
 }: {
   items: readonly ChetTimelineItem[];
+  /** Chet's own reports, oldest first. */
+  briefings?: readonly ChetBriefing[];
   /** The current call's captions, until history holds them. */
   liveTurns: readonly VoiceConversationTurn[];
   /** The call in progress, whose latest run of Chet's turns stays open: its audio may still play. */
@@ -913,7 +948,7 @@ export function ChetTimeline({
     items[items.length - 1]?.kind === "request"
       ? (items[items.length - 1] as ChetRequestItem).state
       : ""
-  }:${liveTurns.map((turn) => turn.text.length).join(",")}`;
+  }:${liveTurns.map((turn) => turn.text.length).join(",")}:${briefings[briefings.length - 1]?.id || ""}`;
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -976,8 +1011,8 @@ export function ChetTimeline({
     }
   };
 
-  const empty = loaded && !items.length && !liveTurns.length;
-  const rows = timelineRows(items);
+  const empty = loaded && !items.length && !liveTurns.length && !briefings.length;
+  const rows = loaded ? withBriefings(timelineRows(items), briefings, hasOlder) : [];
   // A turn's transcript can be saved after a later one, so the latest run is the one holding
   // the call's highest turn, not the last row.
   let speakingRow = -1;
@@ -1037,6 +1072,23 @@ export function ChetTimeline({
           </div>
         ) : null}
         {rows.map((row, index) => {
+          if (row.kind === "briefing") {
+            const { briefing } = row;
+            return (
+              <ChetBlock
+                key={briefing.id}
+                meta={
+                  <>
+                    <span className="font-semibold">{chetName}</span>
+                    <span>{t("chet.personal.briefing")}</span>
+                    <Time value={briefing.created_at} />
+                  </>
+                }
+              >
+                <ChetBriefingLines briefing={briefing} onOpenGroup={onOpenGroup} />
+              </ChetBlock>
+            );
+          }
           if (row.kind === "voice") {
             let chosen: boolean | undefined;
             for (const turn of row.turns) chosen = turnChoices.get(turn.id) ?? chosen;
