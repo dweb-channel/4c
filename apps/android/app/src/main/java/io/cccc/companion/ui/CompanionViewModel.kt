@@ -202,6 +202,7 @@ class CompanionViewModel(
                 text = text,
                 optionId = optionId,
                 resolutionEventId = item.resolutionEventId,
+                actionPayload = item.actionPayload,
                 createdAt = Instant.now().toString()
             )
             val result = adapter.submitAction(action)

@@ -228,6 +228,7 @@ fun PairHostScreen(
     // 解析成功后的权限审查与确认弹窗
     val payload = pendingPayload
     if (payload != null) {
+        var hostBaseUrl by remember(payload.pairingId) { mutableStateOf(payload.baseUrl) }
         ModalBottomSheet(
             onDismissRequest = {
                 if (!isSubmitting) pendingPayload = null
@@ -267,12 +268,26 @@ fun PairHostScreen(
                             text = payload.label.ifBlank { payload.hostId },
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Text(
-                            text = payload.baseUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (hostBaseUrl.isNotBlank()) {
+                            Text(
+                                text = hostBaseUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                }
+
+                if (payload.baseUrl.isBlank()) {
+                    OutlinedTextField(
+                        value = hostBaseUrl,
+                        onValueChange = { hostBaseUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("主机地址") },
+                        placeholder = { Text("http://192.168.1.10:8848") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -300,6 +315,7 @@ fun PairHostScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
 
+                val validUrl = hostBaseUrl.startsWith("http://") || hostBaseUrl.startsWith("https://")
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -316,7 +332,8 @@ fun PairHostScreen(
                     Button(
                         onClick = {
                             isSubmitting = true
-                            onConfirmPairing(payload, deviceName.ifBlank { "Android 伴侣" }) { ok ->
+                            val finalPayload = payload.copy(baseUrl = hostBaseUrl.trim())
+                            onConfirmPairing(finalPayload, deviceName.ifBlank { "Android 伴侣" }) { ok ->
                                 isSubmitting = false
                                 if (ok) {
                                     pendingPayload = null
@@ -324,7 +341,7 @@ fun PairHostScreen(
                                 }
                             }
                         },
-                        enabled = !isSubmitting,
+                        enabled = !isSubmitting && validUrl,
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isSubmitting) {

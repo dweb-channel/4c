@@ -108,8 +108,10 @@ object PairingPayloadParser {
         require(payload.hostId.isNotBlank()) { "配对码缺少 host_id" }
         require(payload.pairingId.isNotBlank()) { "配对码缺少 pairing_id" }
         require(payload.pairingCode.isNotBlank()) { "配对码缺少 pairing_code" }
-        require(payload.baseUrl.startsWith("http://") || payload.baseUrl.startsWith("https://")) {
-            "主机地址必须以 http:// 或 https:// 开头"
+        if (payload.baseUrl.isNotBlank()) {
+            require(payload.baseUrl.startsWith("http://") || payload.baseUrl.startsWith("https://")) {
+                "主机地址必须以 http:// 或 https:// 开头"
+            }
         }
         require(payload.scopes.isNotEmpty()) { "至少需要授予一项设备权限" }
 

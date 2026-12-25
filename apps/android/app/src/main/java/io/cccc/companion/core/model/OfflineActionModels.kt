@@ -49,6 +49,7 @@ data class OfflineAction(
     val text: String? = null,
     @SerialName("option_id") val optionId: String? = null,
     @SerialName("resolution_event_id") val resolutionEventId: String? = null,
+    @SerialName("action_payload") val actionPayload: JsonObject = JsonObject(emptyMap()),
     @SerialName("created_at") val createdAt: String,
     val status: OfflineActionStatus = OfflineActionStatus.QUEUED,
     val retryCount: Int = 0,

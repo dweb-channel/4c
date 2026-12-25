@@ -6,16 +6,27 @@ import io.cccc.companion.core.model.HostRecord
 import io.cccc.companion.core.model.IdempotentActionReceipt
 import io.cccc.companion.core.model.NeedsYouSummary
 import io.cccc.companion.core.model.OfflineAction
+import io.cccc.companion.core.model.OfflineActionKind
 import io.cccc.companion.core.model.PairingExchangeRequest
 import io.cccc.companion.core.model.PairingExchangeResponse
 import io.cccc.companion.core.model.PushDeviceRegisterRequest
 import io.cccc.companion.core.model.PushPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
+import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,13 +36,18 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 class HostRevokedException(val hostId: String, message: String) : IOException(message)
+class HostPermissionDeniedException(val hostId: String, message: String) : IOException(message)
 class HostUnreachableException(val hostId: String, message: String, cause: Throwable? = null) :
     IOException(message, cause)
 
 /**
- * 真实局域网 / 隧道 HTTP 传输层。
- * 对齐 Phase 0 (Issue #22) Companion REST API，所有请求附加 per-device Bearer token
- * 与规范请求签名头，单 Host 401/403 或超时异常均精确隔离。
+ * 真实局域网 / 隧道 HTTP 传输层（字节级对齐 Issue #22 后端 REST 契约）。
+ *
+ * - 所有 REST 成功响应统一剥离 `{"ok": true, "result": ...}` 外壳（同时兼容无外壳夹具）；
+ * - 鉴权请求携带 `Authorization: Bearer dev_...` 及完整 Ed25519 签名头：
+ *   `X-CCCC-Device-Id`、`X-CCCC-Device-Timestamp`、`X-CCCC-Device-Signature`；
+ * - 严格区分 `401` / 明确 `revoked`（`HostRevokedException`）与普通 `403 scope_denied`
+ *   （`HostPermissionDeniedException`），防止只读设备尝试审批时被误标为“已撤销”。
  */
 class LanHttpTransport(
     private val tokenStore: TokenStore,
@@ -48,19 +64,22 @@ class LanHttpTransport(
 
     suspend fun fetchNeedsYou(host: HostRecord): Result<NeedsYouSummary> = withContext(Dispatchers.IO) {
         executeSignedRequest(host, "GET", "/api/v1/needs-you", null) { body ->
-            json.decodeFromString(NeedsYouSummary.serializer(), body)
+            decodeResultEnvelope(body, NeedsYouSummary.serializer())
         }
     }
 
+    /**
+     * 按需懒加载单群聊消息：`GET /api/v1/groups/{group_id}/ledger/tail?kind=chat&limit=30`，
+     * 解析 `result.events` 并仅保留 `kind == "chat.message"`。
+     */
     suspend fun fetchGroupTranscript(
         host: HostRecord,
         groupId: String,
         limit: Int = 30
     ): Result<List<GroupTranscriptMessage>> = withContext(Dispatchers.IO) {
-        val path = "/api/v1/groups/$groupId/messages?limit=$limit"
+        val path = "/api/v1/groups/$groupId/ledger/tail?kind=chat&limit=$limit"
         executeSignedRequest(host, "GET", path, null) { body ->
-            val envelope = json.decodeFromString(TranscriptEnvelope.serializer(), body)
-            envelope.messages
+            parseLedgerTailMessages(body)
         }
     }
 
@@ -68,25 +87,15 @@ class LanHttpTransport(
         host: HostRecord,
         action: OfflineAction
     ): Result<IdempotentActionReceipt> = withContext(Dispatchers.IO) {
-        val payload = json.encodeToString(
-            CompanionActionRequest(
-                idempotencyKey = action.idempotencyKey,
-                groupId = action.groupId,
-                actorId = action.actorId,
-                action = action.kind.wireName,
-                text = action.text,
-                optionId = action.optionId,
-                resolutionEventId = action.resolutionEventId
-            )
-        )
+        val (path, bodyJson) = buildActionRequest(action)
         executeSignedRequest(
             host = host,
             method = "POST",
-            pathAndQuery = "/api/v1/companion/actions",
-            bodyJson = payload,
+            pathAndQuery = path,
+            bodyJson = bodyJson,
             extraHeaders = mapOf("Idempotency-Key" to action.idempotencyKey)
         ) { body ->
-            json.decodeFromString(IdempotentActionReceipt.serializer(), body)
+            parseActionReceipt(body, action)
         }
     }
 
@@ -95,6 +104,7 @@ class LanHttpTransport(
         deviceName: String
     ): Result<PairingExchangeResponse> = withContext(Dispatchers.IO) {
         runCatching {
+            require(payload.baseUrl.isNotBlank()) { "请填写主机地址（例如 http://192.168.1.10:8848）" }
             val proof = tokenStore.signPairingProof(
                 pairingId = payload.pairingId,
                 pairingCode = payload.pairingCode,
@@ -109,7 +119,7 @@ class LanHttpTransport(
                     signature = proof.signatureBase64
                 )
             )
-            val url = "${payload.baseUrl.trimEnd('/')}/api/v1/companion/pair/exchange"
+            val url = "${payload.baseUrl.trimEnd('/')}/api/v1/devices/pairing/exchange"
             val request = Request.Builder()
                 .url(url)
                 .post(requestBody.toRequestBody(JSON_MEDIA_TYPE))
@@ -120,7 +130,7 @@ class LanHttpTransport(
                 if (!response.isSuccessful) {
                     throw IOException("配对失败（HTTP ${response.code}）：${text.take(120)}")
                 }
-                json.decodeFromString(PairingExchangeResponse.serializer(), text)
+                decodeResultEnvelope(text, PairingExchangeResponse.serializer())
             }
         }
     }
@@ -128,16 +138,16 @@ class LanHttpTransport(
     suspend fun revokeDevice(host: HostRecord): Result<Unit> = withContext(Dispatchers.IO) {
         executeSignedRequest(
             host = host,
-            method = "POST",
-            pathAndQuery = "/api/v1/companion/devices/${host.deviceId}/revoke",
-            bodyJson = "{}"
+            method = "DELETE",
+            pathAndQuery = "/api/v1/devices/${host.deviceId}",
+            bodyJson = null
         ) { Unit }
     }
 
     suspend fun registerWakePushToken(
         host: HostRecord,
         fcmToken: String
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<String?> = withContext(Dispatchers.IO) {
         val body = json.encodeToString(
             PushDeviceRegisterRequest(
                 platform = PushPlatform.FCM,
@@ -149,9 +159,190 @@ class LanHttpTransport(
         executeSignedRequest(
             host = host,
             method = "POST",
-            pathAndQuery = "/api/v1/companion/push/register",
+            pathAndQuery = "/api/v1/push/devices",
             bodyJson = body
+        ) { raw ->
+            val result = unwrapResultElement(raw) as? JsonObject
+            val pushDevice = (result?.get("push_device") as? JsonObject) ?: result
+            pushDevice?.get("push_device_id")?.jsonPrimitive?.contentOrNull
+        }
+    }
+
+    suspend fun unregisterWakePushDevice(
+        host: HostRecord,
+        pushDeviceId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        executeSignedRequest(
+            host = host,
+            method = "DELETE",
+            pathAndQuery = "/api/v1/push/devices/$pushDeviceId",
+            bodyJson = null
         ) { Unit }
+    }
+
+    /**
+     * 按动作类型分派至 Issue #22 真实后端路径与请求体。
+     * 设为 internal 便于单元测试直接验证路由与字段。
+     */
+    internal fun buildActionRequest(action: OfflineAction): Pair<String, String> {
+        val payload = action.actionPayload
+        return when (action.kind) {
+            OfflineActionKind.APPROVE, OfflineActionKind.REJECT -> {
+                val generation = payload["generation"]?.jsonPrimitive?.longOrNull ?: 0L
+                val requestId = payload["request_id"]?.jsonPrimitive?.contentOrNull
+                    ?: action.resolutionEventId.orEmpty()
+                val interactionKind = payload["interaction_kind"]?.jsonPrimitive?.contentOrNull
+                    ?: "permission"
+                val allow = action.kind == OfflineActionKind.APPROVE
+
+                val body = buildJsonObject {
+                    put("generation", generation)
+                    put("action", interactionKind)
+                    put("request_id", requestId)
+                    put("allow", allow)
+                    put("idempotency_key", action.idempotencyKey)
+                }
+                "/api/v1/groups/${action.groupId}/actors/${action.actorId}/headless/control" to
+                    json.encodeToString(JsonObject.serializer(), body)
+            }
+
+            OfflineActionKind.SELECT_OPTION -> {
+                val sourceEventId = payload["source_event_id"]?.jsonPrimitive?.contentOrNull
+                    ?: action.resolutionEventId.orEmpty()
+                val body = buildJsonObject {
+                    put("idempotency_key", action.idempotencyKey)
+                    put(
+                        "answer",
+                        buildJsonObject {
+                            put("v", 1)
+                            put("option_id", action.optionId.orEmpty())
+                        }
+                    )
+                }
+                "/api/v1/groups/${action.groupId}/messages/$sourceEventId/reply-request/answer" to
+                    json.encodeToString(JsonObject.serializer(), body)
+            }
+
+            OfflineActionKind.REPLY -> {
+                val replyTo = payload["source_event_id"]?.jsonPrimitive?.contentOrNull
+                    ?: action.resolutionEventId?.takeIf { it.isNotBlank() }
+                val text = action.text?.takeIf { it.isNotBlank() } ?: "收到"
+                if (!replyTo.isNullOrBlank()) {
+                    val body = buildJsonObject {
+                        put("reply_to", replyTo)
+                        put("text", text)
+                        put("to", buildJsonArray { add(action.actorId) })
+                        put("idempotency_key", action.idempotencyKey)
+                    }
+                    "/api/v1/groups/${action.groupId}/reply" to
+                        json.encodeToString(JsonObject.serializer(), body)
+                } else {
+                    val body = buildJsonObject {
+                        put("text", text)
+                        put("to", buildJsonArray { add(action.actorId) })
+                        put("idempotency_key", action.idempotencyKey)
+                    }
+                    "/api/v1/groups/${action.groupId}/send" to
+                        json.encodeToString(JsonObject.serializer(), body)
+                }
+            }
+
+            OfflineActionKind.ACKNOWLEDGE -> {
+                val eventId = payload["event_id"]?.jsonPrimitive?.contentOrNull
+                    ?: action.resolutionEventId.orEmpty()
+                val body = buildJsonObject {
+                    put("event_id", eventId)
+                }
+                "/api/v1/groups/${action.groupId}/inbox/user/read" to
+                    json.encodeToString(JsonObject.serializer(), body)
+            }
+        }
+    }
+
+    internal fun parseLedgerTailMessages(raw: String): List<GroupTranscriptMessage> {
+        val result = unwrapResultElement(raw) as? JsonObject ?: return emptyList()
+        val events = (result["events"] as? JsonArray)
+            ?: (result["messages"] as? JsonArray)
+            ?: return emptyList()
+
+        return events.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val kind = obj["kind"]?.jsonPrimitive?.contentOrNull
+            if (kind != null && kind != "chat.message") return@mapNotNull null
+
+            val data = (obj["data"] as? JsonObject) ?: obj
+            val text = data["text"]?.jsonPrimitive?.contentOrNull
+                ?: data["content"]?.jsonPrimitive?.contentOrNull
+                ?: return@mapNotNull null
+            val by = obj["by"]?.jsonPrimitive?.contentOrNull
+                ?: data["actor_id"]?.jsonPrimitive?.contentOrNull
+                ?: data["sender"]?.jsonPrimitive?.contentOrNull
+                ?: "unknown"
+            val senderTitle = data["sender_title"]?.jsonPrimitive?.contentOrNull
+            val isUser = by.equals("user", ignoreCase = true) ||
+                (data["isUser"] as? JsonPrimitive)?.contentOrNull == "true"
+
+            GroupTranscriptMessage(
+                id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "${by}_${obj["ts"]}",
+                sender = if (isUser) "你" else (senderTitle?.takeIf { it.isNotBlank() } ?: by),
+                role = if (isUser) "user" else (data["role"]?.jsonPrimitive?.contentOrNull ?: "peer"),
+                content = text,
+                timestamp = obj["ts"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["timestamp"]?.jsonPrimitive?.contentOrNull
+                    ?: Instant.now().toString(),
+                isUser = isUser
+            )
+        }
+    }
+
+    private fun parseActionReceipt(raw: String, action: OfflineAction): IdempotentActionReceipt {
+        val unwrapped = unwrapResultElement(raw)
+        return runCatching {
+            json.decodeFromJsonElement(IdempotentActionReceipt.serializer(), unwrapped)
+        }.getOrElse {
+            IdempotentActionReceipt(
+                idempotencyKey = action.idempotencyKey,
+                action = action.kind.wireName,
+                replayed = false,
+                receipt = (unwrapped as? JsonObject) ?: JsonObject(emptyMap()),
+                recordedAt = Instant.now().toString()
+            )
+        }
+    }
+
+    internal fun <T> decodeResultEnvelope(
+        raw: String,
+        deserializer: DeserializationStrategy<T>
+    ): T {
+        val element = unwrapResultElement(raw)
+        return json.decodeFromJsonElement(deserializer, element)
+    }
+
+    internal fun unwrapResultElement(raw: String): JsonElement {
+        if (raw.isBlank()) return JsonObject(emptyMap())
+        val root = json.parseToJsonElement(raw)
+        val obj = root as? JsonObject ?: return root
+        val okFlag = (obj["ok"] as? JsonPrimitive)?.contentOrNull
+        if (okFlag == "false") {
+            val errorMsg = obj["error"]?.toString() ?: "请求被主机拒绝"
+            throw IOException(errorMsg)
+        }
+        return obj["result"] ?: root
+    }
+
+    internal fun classifyHttpError(hostId: String, statusCode: Int, responseBody: String): IOException {
+        val bodyLower = responseBody.lowercase()
+        val isExplicitRevoked = bodyLower.contains("revoked") || bodyLower.contains("device_revoked")
+        return when {
+            statusCode == 401 || (statusCode == 403 && isExplicitRevoked) ->
+                HostRevokedException(hostId, "该主机已撤销此设备授权（HTTP $statusCode）")
+
+            statusCode == 403 ->
+                HostPermissionDeniedException(hostId, "当前设备权限不足，无法执行此操作（HTTP 403）")
+
+            else ->
+                HostUnreachableException(hostId, "主机返回 HTTP $statusCode")
+        }
     }
 
     private fun <T> executeSignedRequest(
@@ -173,13 +364,18 @@ class LanHttpTransport(
             .url(url)
             .header("Authorization", "Bearer $token")
             .header("X-CCCC-Device-Id", host.deviceId)
-            .header("X-CCCC-Timestamp", timestamp.toString())
-            .header("X-CCCC-Signature", proof.signatureBase64)
+            .header("X-CCCC-Device-Timestamp", timestamp.toString())
+            .header("X-CCCC-Device-Signature", proof.signatureBase64)
 
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
 
         when (method.uppercase()) {
             "GET" -> builder.get()
+            "DELETE" -> if (bodyJson != null) {
+                builder.delete(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            } else {
+                builder.delete()
+            }
             "POST" -> builder.post((bodyJson ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
             else -> builder.method(method, bodyJson?.toRequestBody(JSON_MEDIA_TYPE))
         }
@@ -187,14 +383,10 @@ class LanHttpTransport(
         return try {
             client.newCall(builder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
-                when (response.code) {
-                    in 200..299 -> Result.success(parser(raw))
-                    401, 403 -> Result.failure(
-                        HostRevokedException(host.hostId, "该主机已撤销此设备授权（HTTP ${response.code}）")
-                    )
-                    else -> Result.failure(
-                        HostUnreachableException(host.hostId, "主机返回 HTTP ${response.code}")
-                    )
+                if (response.code in 200..299) {
+                    Result.success(parser(raw))
+                } else {
+                    Result.failure(classifyHttpError(host.hostId, response.code, raw))
                 }
             }
         } catch (e: IOException) {
@@ -203,22 +395,6 @@ class LanHttpTransport(
             Result.failure(e)
         }
     }
-
-    @Serializable
-    private data class TranscriptEnvelope(
-        val messages: List<GroupTranscriptMessage> = emptyList()
-    )
-
-    @Serializable
-    private data class CompanionActionRequest(
-        @SerialName("idempotency_key") val idempotencyKey: String,
-        @SerialName("group_id") val groupId: String,
-        @SerialName("actor_id") val actorId: String,
-        val action: String,
-        val text: String? = null,
-        @SerialName("option_id") val optionId: String? = null,
-        @SerialName("resolution_event_id") val resolutionEventId: String? = null
-    )
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

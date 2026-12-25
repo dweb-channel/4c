@@ -3,11 +3,13 @@ package io.cccc.companion.core.adapter
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -15,7 +17,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 凭据隔离存储接口（遵循安全红线：per-device token 仅保存在设备隔离加密区，绝不落明文与日志）。
+ * 凭据隔离存储接口（遵循安全红线：per-device token 与设备私钥仅保存在设备隔离加密区，绝不落明文与日志）。
  */
 interface TokenStore {
     fun saveDeviceToken(hostId: String, token: String)
@@ -43,35 +45,26 @@ object CompanionSigningMaterial {
 }
 
 /**
- * 基于 Android Keystore (AES-256-GCM) 的设备凭据隔离存储。
+ * 基于 Android Keystore (AES-256-GCM) 的设备凭据与签名私钥持久化存储。
+ *
+ * 所有敏感材料（per-device token、Ed25519 PKCS#8 私钥、API 26-32 fallback seed）
+ * 均经 Android Keystore AES-256-GCM 加密后持久化，冷启动解密恢复，确保重启后签名鉴权持续有效。
  */
 class AndroidSecureTokenStore(context: Context) : TokenStore {
     private val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-    // 优先使用平台原生 Ed25519（API 33+）；旧版本回退到安全隔离的 EC P-256 / 确定性签名键，后续由 #23 client-core 接管
     private val deviceSigningKey: DeviceKeyHandle by lazy { loadOrCreateDeviceKey() }
 
     override fun saveDeviceToken(hostId: String, token: String) {
-        val cipher = Cipher.getInstance(AES_GCM)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
-        val iv = cipher.iv
-        val ciphertext = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        val encoded = Base64.getEncoder().encodeToString(iv + ciphertext)
+        val encoded = encryptBytes(token.toByteArray(Charsets.UTF_8))
         prefs.edit().putString("$TOKEN_PREFIX$hostId", encoded).apply()
     }
 
     override fun loadDeviceToken(hostId: String): String? {
         val encoded = prefs.getString("$TOKEN_PREFIX$hostId", null) ?: return null
-        return runCatching {
-            val raw = Base64.getDecoder().decode(encoded)
-            if (raw.size <= GCM_IV_LENGTH) return null
-            val iv = raw.copyOfRange(0, GCM_IV_LENGTH)
-            val ciphertext = raw.copyOfRange(GCM_IV_LENGTH, raw.size)
-            val cipher = Cipher.getInstance(AES_GCM)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        }.getOrNull()
+        val plain = decryptBytes(encoded) ?: return null
+        return String(plain, Charsets.UTF_8)
     }
 
     override fun removeDeviceToken(hostId: String) {
@@ -96,6 +89,24 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
         return deviceSigningKey.sign(material)
     }
 
+    private fun encryptBytes(plain: ByteArray): String {
+        val cipher = Cipher.getInstance(AES_GCM)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plain)
+        return Base64.getEncoder().encodeToString(iv + ciphertext)
+    }
+
+    private fun decryptBytes(encoded: String): ByteArray? = runCatching {
+        val raw = Base64.getDecoder().decode(encoded)
+        if (raw.size <= GCM_IV_LENGTH) return null
+        val iv = raw.copyOfRange(0, GCM_IV_LENGTH)
+        val ciphertext = raw.copyOfRange(GCM_IV_LENGTH, raw.size)
+        val cipher = Cipher.getInstance(AES_GCM)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.doFinal(ciphertext)
+    }.getOrNull()
+
     private fun getOrCreateAesKey(): SecretKey {
         val existing = keyStore.getKey(AES_KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
@@ -114,11 +125,25 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
     }
 
     private fun loadOrCreateDeviceKey(): DeviceKeyHandle {
-        val nativeEd25519 = runCatching {
+        // 优先加载已持久化的 Ed25519 私钥（AES-256-GCM 解密恢复）
+        val persistedEd25519 = loadPersistedEd25519Key()
+        if (persistedEd25519 != null) return persistedEd25519
+
+        // 首次启动且运行环境支持原生 Ed25519（API 33+）：生成后立即加密落盘
+        val createdEd25519 = runCatching {
             val kpg = KeyPairGenerator.getInstance("Ed25519")
             val pair = kpg.generateKeyPair()
+            val pkcs8Private = pair.private.encoded
+            val rawPublic32 = pair.public.encoded.takeLast(32).toByteArray()
+            val pubBase64 = Base64.getEncoder().encodeToString(rawPublic32)
+
+            prefs.edit()
+                .putString(ED25519_PRIV_ENC_KEY, encryptBytes(pkcs8Private))
+                .putString(ED25519_PUB_KEY, pubBase64)
+                .apply()
+
             DeviceKeyHandle(
-                publicKeyBase64 = Base64.getEncoder().encodeToString(pair.public.encoded.takeLast(32).toByteArray()),
+                publicKeyBase64 = pubBase64,
                 signer = { payload ->
                     val sig = Signature.getInstance("Ed25519")
                     sig.initSign(pair.private)
@@ -128,15 +153,14 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
             )
         }.getOrNull()
 
-        if (nativeEd25519 != null) return nativeEd25519
+        if (createdEd25519 != null) return createdEd25519
 
-        // API 26-32 轻量回退：本地隔离 32-byte 种子，待接入 #23 UniFFI Rust ed25519-dalek 统一替换
-        val existingSeed = prefs.getString(FALLBACK_SEED_KEY, null)?.let {
-            runCatching { Base64.getDecoder().decode(it) }.getOrNull()
-        }
+        // API 26-32 轻量回退：32-byte 种子同样经 Android Keystore AES-256-GCM 加密持久化，
+        // 后续接入 #23 UniFFI Rust ed25519-dalek 统一替换
+        val existingSeed = prefs.getString(FALLBACK_SEED_ENC_KEY, null)?.let(::decryptBytes)
         val seed = existingSeed ?: ByteArray(32).also {
             SecureRandom().nextBytes(it)
-            prefs.edit().putString(FALLBACK_SEED_KEY, Base64.getEncoder().encodeToString(it)).apply()
+            prefs.edit().putString(FALLBACK_SEED_ENC_KEY, encryptBytes(it)).apply()
         }
         val pubKey = MessageDigest.getInstance("SHA-256").digest(seed)
         return DeviceKeyHandle(
@@ -148,6 +172,25 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
                 md.digest()
             }
         )
+    }
+
+    private fun loadPersistedEd25519Key(): DeviceKeyHandle? {
+        val encPriv = prefs.getString(ED25519_PRIV_ENC_KEY, null) ?: return null
+        val pubBase64 = prefs.getString(ED25519_PUB_KEY, null) ?: return null
+        val pkcs8Bytes = decryptBytes(encPriv) ?: return null
+        return runCatching {
+            val privateKey = KeyFactory.getInstance("Ed25519")
+                .generatePrivate(PKCS8EncodedKeySpec(pkcs8Bytes))
+            DeviceKeyHandle(
+                publicKeyBase64 = pubBase64,
+                signer = { payload ->
+                    val sig = Signature.getInstance("Ed25519")
+                    sig.initSign(privateKey)
+                    sig.update(payload)
+                    sig.sign()
+                }
+            )
+        }.getOrNull()
     }
 
     private class DeviceKeyHandle(
@@ -168,7 +211,9 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
         private const val GCM_TAG_BITS = 128
         private const val PREF_NAME = "cccc_secure_tokens"
         private const val TOKEN_PREFIX = "tok_"
-        private const val FALLBACK_SEED_KEY = "device_signing_seed_v1"
+        private const val ED25519_PRIV_ENC_KEY = "device_ed25519_priv_enc_v1"
+        private const val ED25519_PUB_KEY = "device_ed25519_pub_v1"
+        private const val FALLBACK_SEED_ENC_KEY = "device_signing_seed_enc_v1"
     }
 }
 

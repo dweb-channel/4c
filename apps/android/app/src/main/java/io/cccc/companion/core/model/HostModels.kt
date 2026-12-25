@@ -59,11 +59,12 @@ data class HostRecord(
  */
 @Serializable
 data class DevicePairingPayload(
+    val v: Int = 1,
     @SerialName("pairing_id") val pairingId: String,
     @SerialName("pairing_code") val pairingCode: String,
     @SerialName("host_id") val hostId: String,
     @SerialName("host_public_key") val hostPublicKey: String = "",
-    @SerialName("base_url") val baseUrl: String,
+    @SerialName("base_url") val baseUrl: String = "",
     val label: String = "",
     val scopes: List<DeviceScope> = listOf(DeviceScope.READ, DeviceScope.REPLY, DeviceScope.APPROVE),
     @SerialName("allowed_groups") val allowedGroups: List<String> = emptyList(),

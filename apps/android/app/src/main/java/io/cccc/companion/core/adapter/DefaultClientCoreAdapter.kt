@@ -1,5 +1,6 @@
 package io.cccc.companion.core.adapter
 
+import io.cccc.companion.core.model.ActionOption
 import io.cccc.companion.core.model.CompanionSnapshot
 import io.cccc.companion.core.model.DevicePairingPayload
 import io.cccc.companion.core.model.FlushReport
@@ -19,6 +20,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.util.UUID
 
@@ -133,7 +138,16 @@ class DefaultClientCoreAdapter(
                 val enrichedItems = summary.items.map { item ->
                     val groupTitle = summary.groups.firstOrNull { it.groupId == item.groupId }?.title
                         ?: item.groupId
-                    item.copy(hostName = host.label, groupTitle = groupTitle)
+                    val parsedOptions = if (item.options.isNotEmpty()) {
+                        item.options
+                    } else {
+                        extractQuestionOptions(item.actionPayload)
+                    }
+                    item.copy(
+                        hostName = host.label,
+                        groupTitle = groupTitle,
+                        options = parsedOptions
+                    )
                 }
                 val enrichedGroups = summary.groups.map { it.copy(hostId = host.hostId) }
                 updateSnapshot { snap ->
@@ -157,14 +171,26 @@ class DefaultClientCoreAdapter(
                 }
             },
             onFailure = { err ->
-                val nextState = if (err is HostRevokedException) {
-                    tokenStore.removeDeviceToken(host.hostId)
-                    HostConnectionState.REVOKED
-                } else {
-                    HostConnectionState.OFFLINE
-                }
-                updateHost(host.hostId) {
-                    it.copy(state = nextState, lastError = err.message)
+                when (err) {
+                    is HostRevokedException -> {
+                        tokenStore.removeDeviceToken(host.hostId)
+                        updateHost(host.hostId) {
+                            it.copy(state = HostConnectionState.REVOKED, lastError = err.message)
+                        }
+                    }
+
+                    is HostPermissionDeniedException -> {
+                        // 普通 403 scope_denied 保持主机在线状态，仅透传错误，不误判为撤销
+                        updateHost(host.hostId) {
+                            it.copy(state = HostConnectionState.ONLINE, lastError = err.message)
+                        }
+                    }
+
+                    else -> {
+                        updateHost(host.hostId) {
+                            it.copy(state = HostConnectionState.OFFLINE, lastError = err.message)
+                        }
+                    }
                 }
             }
         )
@@ -236,25 +262,34 @@ class DefaultClientCoreAdapter(
                 Result.success(receipt)
             },
             onFailure = { err ->
-                if (err is HostRevokedException) {
-                    tokenStore.removeDeviceToken(host.hostId)
-                    updateHost(host.hostId) {
-                        it.copy(state = HostConnectionState.REVOKED, lastError = err.message)
+                when (err) {
+                    is HostRevokedException -> {
+                        tokenStore.removeDeviceToken(host.hostId)
+                        updateHost(host.hostId) {
+                            it.copy(state = HostConnectionState.REVOKED, lastError = err.message)
+                        }
+                        Result.failure(err)
                     }
-                    Result.failure(err)
-                } else {
-                    // 网络瞬断：自动落入幂等队列，保证用户操作不丢
-                    val queued = queue.enqueue(action)
-                    queue.clearDraft(action.itemKey)
-                    markItemQueued(action.itemKey, queued.idempotencyKey)
-                    Result.success(
-                        IdempotentActionReceipt(
-                            idempotencyKey = queued.idempotencyKey,
-                            action = queued.kind.wireName,
-                            replayed = false,
-                            recordedAt = Instant.now().toString()
+
+                    is HostPermissionDeniedException -> {
+                        // 权限不足（403 scope_denied）直接提示用户，不撤销设备也不无限重试入队
+                        Result.failure(err)
+                    }
+
+                    else -> {
+                        // 网络瞬断：自动落入幂等队列，保证用户操作不丢
+                        val queued = queue.enqueue(action)
+                        queue.clearDraft(action.itemKey)
+                        markItemQueued(action.itemKey, queued.idempotencyKey)
+                        Result.success(
+                            IdempotentActionReceipt(
+                                idempotencyKey = queued.idempotencyKey,
+                                action = queued.kind.wireName,
+                                replayed = false,
+                                recordedAt = Instant.now().toString()
+                            )
                         )
-                    )
+                    }
                 }
             }
         )
@@ -399,7 +434,7 @@ class DefaultClientCoreAdapter(
         val host = _snapshot.value.hosts.firstOrNull { it.hostId == hostId }
             ?: return Result.failure(IllegalStateException("未找到对应主机"))
         if (host.isDemo) return Result.success(Unit)
-        return transport.registerWakePushToken(host, fcmToken)
+        return transport.registerWakePushToken(host, fcmToken).map { Unit }
     }
 
     private suspend fun executeActionNow(
@@ -512,5 +547,29 @@ class DefaultClientCoreAdapter(
     private fun updateSnapshot(transform: (CompanionSnapshot) -> CompanionSnapshot) {
         _snapshot.update(transform)
         onSnapshotChanged(_snapshot.value)
+    }
+
+    internal fun extractQuestionOptions(actionPayload: JsonObject): List<ActionOption> {
+        val question = actionPayload["question"] as? JsonObject
+        val recommendedId = (question?.get("recommended") as? JsonObject)
+            ?.get("option_id")
+            ?.jsonPrimitive
+            ?.contentOrNull
+        // 优先读取 action_payload["question"]["options"]，同时兼容顶层 action_payload["options"]
+        val rawOptions = (question?.get("options") as? JsonArray)
+            ?: (actionPayload["options"] as? JsonArray)
+            ?: return emptyList()
+        val labels = listOf("A", "B", "C", "D")
+        return rawOptions.mapIndexedNotNull { idx, elem ->
+            val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
+            val label = obj["label"]?.jsonPrimitive?.contentOrNull ?: return@mapIndexedNotNull null
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: labels.getOrElse(idx) { "${idx + 1}" }
+            ActionOption(
+                id = id,
+                label = label,
+                consequence = obj["consequence"]?.jsonPrimitive?.contentOrNull,
+                recommended = id == recommendedId
+            )
+        }
     }
 }

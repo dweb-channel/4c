@@ -25,6 +25,15 @@ class PairingAndWakePushParserTest {
         val expiredUri = validUri.replace("12:10:00Z", "11:55:00Z")
         val expiredResult = PairingPayloadParser.parse(expiredUri, now)
         assertTrue(expiredResult.isFailure)
+
+        // 对齐 Issue #22 后端 qr_payload 精确 JSON（可能不含 base_url，由用户补充）
+        val backendQrJson = """
+            {"v":1,"host_id":"mac_studio","host_public_key":"pk_base64","pairing_id":"pair_1","pairing_code":"998877","expires_at":"2026-12-25T12:10:00Z"}
+        """.trimIndent()
+        val parsedJson = PairingPayloadParser.parse(backendQrJson, now).getOrThrow()
+        assertEquals("mac_studio", parsedJson.hostId)
+        assertEquals("pair_1", parsedJson.pairingId)
+        assertEquals("998877", parsedJson.pairingCode)
     }
 
     @Test
