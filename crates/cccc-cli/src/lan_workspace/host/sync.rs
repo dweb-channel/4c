@@ -644,6 +644,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(launch(&group, &id, "owner-old", false).await, old);
+        // A terminal member is told apart by the conversation it saved there.
+        let keeps_folder = || {
+            let doc = store.load(&id).unwrap();
+            let mut actor = actors::find(&doc, "owner-old").unwrap().clone();
+            actor.runtime = cccc_contracts::ActorRuntime::Antigravity;
+            cccc_daemon::shared_workspace::has_workspace_session(&home, &doc, &actor)
+        };
+        assert!(!keeps_folder());
+        let conversation = "11111111-1111-4111-8111-111111111111";
+        for saved in [conversation, ""] {
+            cccc_core::terminal_conversation::begin(&home, &id, "owner-old", "launch", saved, &old)
+                .unwrap();
+            assert_eq!(keeps_folder(), !saved.is_empty());
+        }
+        cccc_core::terminal_conversation::begin(
+            &home,
+            &id,
+            "owner-old",
+            "launch",
+            conversation,
+            &old,
+        )
+        .unwrap();
+        assert_eq!(launch(&group, &id, "owner-old", !keeps_folder()).await, old);
 
         let project = upgrade::project(&group).unwrap();
         assert_eq!(launch(&group, &id, "owner-one", true).await, project);
