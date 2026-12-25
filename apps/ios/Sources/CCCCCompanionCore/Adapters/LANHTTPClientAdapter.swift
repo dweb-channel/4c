@@ -203,17 +203,17 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
 
         case .selectOption(let sourceEventId, let optionId, let note):
             let eventId = sourceEventId ?? action.targetItemId
+            let escapedEvent = eventId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? eventId
             var answer: [String: JSONValue] = [
                 "v": .integer(note == nil ? 1 : 2),
                 "option_id": .string(optionId),
             ]
             if let note, !note.isEmpty { answer["note"] = .string(note) }
             let body: JSONValue = .object([
-                "source_event_id": .string(eventId),
                 "idempotency_key": .string(action.idempotencyKey),
                 "answer": .object(answer),
             ])
-            return ("/api/v1/groups/\(escapedGroup)/reply-request/answer", body)
+            return ("/api/v1/groups/\(escapedGroup)/messages/\(escapedEvent)/reply-request/answer", body)
 
         case .reply(let sourceEventId, let actorId, let text):
             var payload: [String: JSONValue] = [
@@ -245,7 +245,7 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         limit: Int
     ) async throws -> [ThreadMessage] {
         let escapedGroup = groupId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? groupId
-        let path = "/api/v1/groups/\(escapedGroup)/ledger?limit=\(max(1, min(limit, 30)))"
+        let path = "/api/v1/groups/\(escapedGroup)/ledger/tail?kind=chat&limit=\(max(1, min(limit, 30)))"
         let (data, _) = try await performAuthenticatedRequest(
             host: host,
             method: "GET",
