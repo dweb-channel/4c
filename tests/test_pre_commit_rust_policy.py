@@ -52,11 +52,15 @@ def _hook_env(binaries: Path, calls: Path) -> dict[str, str]:
 
 
 def _rust_precommit_plan(
-    tmp_path: Path, *changed_files: str, nextest: bool = False
+    tmp_path: Path, *changed_files: str, nextest: bool = False, full: bool = False
 ) -> dict[str, str]:
     binaries = _stand_in_cargo(tmp_path / "bin", nextest=nextest)
+    cmd = ["scripts/pre_commit_rust.sh", "--dry-run"]
+    if full:
+        cmd.append("--full")
+    cmd.extend(["--", *changed_files])
     result = subprocess.run(
-        ["scripts/pre_commit_rust.sh", "--dry-run", "--", *changed_files],
+        cmd,
         cwd=ROOT,
         env=_hook_env(binaries, tmp_path / "calls"),
         check=True,
@@ -68,80 +72,90 @@ def _rust_precommit_plan(
     )
 
 
-def test_process_global_runtime_tests_are_isolated_from_workspace_parallelism(
+def test_fast_precommit_compiles_heavy_suites_and_runs_fast_lib_tests(
     tmp_path: Path,
 ) -> None:
-    workspace = _rust_precommit_plan(tmp_path, "Cargo.toml")
     daemon = _rust_precommit_plan(
-        tmp_path,
+        tmp_path / "daemon",
         "crates/cccc-daemon/src/lib.rs",
         "crates/cccc-daemon/tests/message_delivery.rs",
+        nextest=True,
     )
-    runtime = _rust_precommit_plan(
-        tmp_path,
-        "crates/cccc-runtime/src/lib.rs",
-        "crates/cccc-runtime/tests/terminal_replay.rs",
-    )
-
-    for commands in (workspace, daemon, runtime):
-        assert (
-            "cargo test --workspace --exclude cccc-pair-daemon --exclude cccc-pair-runtime --locked"
-            in commands["rust_test"]
-        )
-        assert (
-            "cargo test --package cccc-pair-runtime --locked"
-            in commands["rust_runtime_test"]
-        )
-        assert "-- --test-threads=1" in commands["rust_runtime_test"]
-        assert (
-            "cargo test --package cccc-pair-daemon --locked"
-            in commands["rust_daemon_test"]
-        )
-        assert "-- --test-threads=1" in commands["rust_daemon_test"]
-    changed_test = daemon["rust_changed_test[cccc-pair-daemon:message_delivery]"]
+    assert daemon["rust_targets"] == "fast"
     assert (
-        "cargo test --package cccc-pair-daemon --test message_delivery --locked"
-        in changed_test
+        "cargo clippy --package cccc-pair-daemon --locked --jobs 2 -- -D warnings"
+        in daemon["rust_clippy"]
     )
-    assert "-- --test-threads=1" in changed_test
-    changed_runtime_test = runtime[
-        "rust_changed_test[cccc-pair-runtime:terminal_replay]"
-    ]
     assert (
-        "cargo test --package cccc-pair-runtime --test terminal_replay --locked"
-        in changed_runtime_test
+        "cargo check --package cccc-pair-daemon --tests --locked --jobs 2"
+        in daemon["rust_test_compile"]
     )
-    assert "-- --test-threads=1" in changed_runtime_test
-    # cargo test runs the daemon doctests itself on this path.
-    assert "rust_daemon_doc_test" not in daemon
+    assert "rust_daemon_test" not in daemon
+    assert "rust_runtime_test" not in daemon
+    assert "rust_test" not in daemon
+    assert (
+        "cargo check --package cccc-pair-daemon --test message_delivery --locked --jobs 2"
+        in daemon["rust_changed_test[cccc-pair-daemon:message_delivery]"]
+    )
+
+    contracts = _rust_precommit_plan(
+        tmp_path / "contracts",
+        "crates/cccc-contracts/src/actor.rs",
+    )
+    assert (
+        "cargo test --package cccc-pair-contracts --lib --locked --jobs 2"
+        in contracts["rust_fast_lib_test"]
+    )
 
 
-def test_daemon_suite_uses_nextest_like_ci_when_it_is_installed(tmp_path: Path) -> None:
-    fallback = _rust_precommit_plan(tmp_path / "without", "Cargo.toml")
-    plan = _rust_precommit_plan(tmp_path / "with", "Cargo.toml", nextest=True)
+def test_full_gate_isolates_runtime_and_daemon_suites_and_uses_nextest(
+    tmp_path: Path,
+) -> None:
+    without_nextest = _rust_precommit_plan(
+        tmp_path / "without", "Cargo.toml", nextest=False, full=True
+    )
+    with_nextest = _rust_precommit_plan(
+        tmp_path / "with", "Cargo.toml", nextest=True, full=True
+    )
 
-    # One process per test, as many at once as CI's 4-core runners.
-    assert plan["rust_daemon_test"].split() == [
+    assert (
+        "cargo test --workspace --exclude cccc-pair-daemon --exclude cccc-pair-runtime --locked"
+        in without_nextest["rust_test"]
+    )
+    assert (
+        "cargo test --package cccc-pair-runtime --locked"
+        in without_nextest["rust_runtime_test"]
+    )
+    assert "-- --test-threads=1" in without_nextest["rust_runtime_test"]
+    assert (
+        "cargo test --package cccc-pair-daemon --locked"
+        in without_nextest["rust_daemon_test"]
+    )
+    assert "-- --test-threads=1" in without_nextest["rust_daemon_test"]
+    assert "rust_daemon_doc_test" not in without_nextest
+
+    # One process per test, matching CI's 4-core runners.
+    assert with_nextest["rust_daemon_test"].split() == [
         "cargo", "nextest", "run", "--package", "cccc-pair-daemon", "--locked",
         "--build-jobs", "2", "--test-threads", "4",
     ]
-    # nextest does not run doctests, so the hook still does.
-    assert plan["rust_daemon_doc_test"].split() == [
+    assert with_nextest["rust_daemon_doc_test"].split() == [
         "cargo", "test", "--package", "cccc-pair-daemon", "--doc", "--locked", "--jobs", "2",
     ]
-    # Everything outside the daemon suite is planned exactly as before.
     for key in ("rust_clippy", "rust_test", "rust_runtime_test"):
-        assert plan[key] == fallback[key]
+        assert with_nextest[key] == without_nextest[key]
 
 
-def test_a_failing_nextest_run_fails_the_hook_without_falling_back(tmp_path: Path) -> None:
+def test_a_failing_nextest_run_fails_the_full_gate_without_falling_back(
+    tmp_path: Path,
+) -> None:
     def run(failing: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         case = tmp_path / (failing.replace(" ", "-") or "passing")
         case.mkdir()
         binaries = _stand_in_cargo(case / "bin", nextest=True, failing=failing)
         calls = case / "calls"
         result = subprocess.run(
-            ["scripts/pre_commit_rust.sh", "--", "crates/cccc-daemon/src/lib.rs"],
+            ["scripts/pre_commit_rust.sh", "--full", "--", "crates/cccc-daemon/src/lib.rs"],
             cwd=ROOT,
             env=_hook_env(binaries, calls),
             capture_output=True,
@@ -151,6 +165,7 @@ def test_a_failing_nextest_run_fails_the_hook_without_falling_back(tmp_path: Pat
 
     passed, passed_calls = run("")
     assert passed.returncode == 0, passed.stdout + passed.stderr
+
     def daemon_runs(calls: list[str]) -> list[str]:
         return [
             call for call in calls
@@ -165,7 +180,6 @@ def test_a_failing_nextest_run_fails_the_hook_without_falling_back(tmp_path: Pat
 
     failed, failed_calls = run("nextest run")
     assert failed.returncode != 0
-    # Nothing ran after the failure: no cargo test retry, no doctests.
     assert daemon_runs(failed_calls) == [
         "nextest run --package cccc-pair-daemon --locked --build-jobs 2 --test-threads 4"
     ]

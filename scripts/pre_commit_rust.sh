@@ -6,6 +6,9 @@ cd "$ROOT"
 
 full=0
 dry_run=0
+if [[ "${CCCC_PRE_COMMIT_FULL:-}" == "1" || "${CCCC_PRECOMMIT_FULL:-}" == "1" || "${PRECOMMIT_FULL:-}" == "1" ]]; then
+  full=1
+fi
 rust_files=()
 reading_files=0
 for arg in "$@"; do
@@ -37,6 +40,20 @@ if [[ ! "$cargo_jobs" =~ ^[1-9][0-9]*$ ]]; then
   echo "CCCC_CARGO_JOBS must be a positive integer" >&2
   exit 2
 fi
+
+# Pure, sub-second library crates whose `--lib` unit tests stay inside the
+# <60s local pre-commit budget. Heavy process/network/integration suites run in
+# `--full` (`CCCC_PRE_COMMIT_FULL=1` / `scripts/quality_gate.sh full`) and CI.
+is_fast_lib_package() {
+  case "$1" in
+    cccc-pair-contracts|cccc-pair-client|cccc-host-stats|cccc-system-proxy|cccc-linux-memory|cccc-windows-console|cccc-windows-process)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
 
 rust_packages=()
 rust_source_packages=()
@@ -160,10 +177,13 @@ elif [[ ${#rust_packages[@]} -gt 0 ]]; then
 fi
 
 rust_lint_command=()
+rust_test_compile_command=()
+rust_fast_lib_test_command=()
 rust_test_command=()
 rust_runtime_test_command=()
 rust_daemon_test_command=()
 rust_daemon_doc_test_command=()
+skipped_heavy_suites=0
 
 # Git exports repository-local variables to hooks. Tests create their own
 # repositories, so those variables must not redirect fixture Git commands
@@ -174,20 +194,17 @@ while IFS= read -r variable; do
 done < <(git rev-parse --local-env-vars)
 
 # CI runs the daemon suite through nextest, one process per test, on 4-core
-# runners. When nextest is installed the hook does the same; it is chosen
-# before anything runs, so a failing nextest run fails the hook and never
-# falls back to cargo test. nextest skips doctests, so they run separately.
+# runners. When nextest is installed the full gate does the same; it is chosen
+# before anything runs, so a failing nextest run fails the gate and never falls
+# back to cargo test. nextest skips doctests, so they run separately.
 daemon_nextest_threads=4
 nextest_available=0
-if "${clean_env[@]}" cargo nextest --version >/dev/null 2>&1; then
+if [[ "$full" == "1" ]] && "${clean_env[@]}" cargo nextest --version >/dev/null 2>&1; then
   nextest_available=1
 fi
+
 if [[ "$full" == "1" ]]; then
   rust_lint_command=(cargo clippy --workspace --all-targets --locked --jobs "$cargo_jobs" -- -D warnings)
-elif [[ ${#rust_source_scope_args[@]} -gt 0 ]]; then
-  rust_lint_command=(cargo clippy "${rust_source_scope_args[@]}" --locked --jobs "$cargo_jobs" -- -D warnings)
-fi
-if [[ "$full" == "1" || "$rust_workspace" == "1" || "$daemon_impacted" == "1" || "$runtime_impacted" == "1" ]]; then
   rust_test_command=(cargo test --workspace --exclude cccc-pair-daemon --exclude cccc-pair-runtime --locked --jobs "$cargo_jobs")
   rust_runtime_test_command=(cargo test --package cccc-pair-runtime --locked --jobs "$cargo_jobs" -- --test-threads=1)
   if [[ "$nextest_available" == "1" ]]; then
@@ -197,7 +214,24 @@ if [[ "$full" == "1" || "$rust_workspace" == "1" || "$daemon_impacted" == "1" ||
     rust_daemon_test_command=(cargo test --package cccc-pair-daemon --locked --jobs "$cargo_jobs" -- --test-threads=1)
   fi
 elif [[ ${#rust_source_scope_args[@]} -gt 0 ]]; then
-  rust_test_command=(cargo test "${rust_source_scope_args[@]}" --locked --jobs "$cargo_jobs")
+  rust_lint_command=(cargo clippy "${rust_source_scope_args[@]}" --locked --jobs "$cargo_jobs" -- -D warnings)
+  rust_test_compile_command=(cargo check "${rust_source_scope_args[@]}" --tests --locked --jobs "$cargo_jobs")
+  fast_lib_args=()
+  if [[ "$rust_workspace" == "1" ]]; then
+    fast_lib_args+=(--package cccc-pair-contracts)
+    skipped_heavy_suites=1
+  else
+    for package_name in "${rust_source_packages[@]}"; do
+      if is_fast_lib_package "$package_name"; then
+        fast_lib_args+=(--package "$package_name")
+      else
+        skipped_heavy_suites=1
+      fi
+    done
+  fi
+  if [[ ${#fast_lib_args[@]} -gt 0 ]]; then
+    rust_fast_lib_test_command=(cargo test "${fast_lib_args[@]}" --lib --locked --jobs "$cargo_jobs")
+  fi
 fi
 
 changed_test_lint_command=()
@@ -207,9 +241,16 @@ plan_changed_test() {
   local package_name="${test_spec%%:*}"
   local test_name="${test_spec#*:}"
   changed_test_lint_command=(cargo clippy --package "$package_name" --test "$test_name" --locked --jobs "$cargo_jobs" -- -D warnings)
-  changed_test_command=(cargo test --package "$package_name" --test "$test_name" --locked --jobs "$cargo_jobs")
-  if [[ "$package_name" == "cccc-pair-daemon" || "$package_name" == "cccc-pair-runtime" ]]; then
-    changed_test_command+=(-- --test-threads=1)
+  if [[ "$full" == "1" ]]; then
+    changed_test_command=(cargo test --package "$package_name" --test "$test_name" --locked --jobs "$cargo_jobs")
+    if [[ "$package_name" == "cccc-pair-daemon" || "$package_name" == "cccc-pair-runtime" ]]; then
+      changed_test_command+=(-- --test-threads=1)
+    fi
+  elif is_fast_lib_package "$package_name"; then
+    changed_test_command=(cargo test --package "$package_name" --test "$test_name" --locked --jobs "$cargo_jobs")
+  else
+    changed_test_command=(cargo check --package "$package_name" --test "$test_name" --locked --jobs "$cargo_jobs")
+    skipped_heavy_suites=1
   fi
 }
 
@@ -228,10 +269,12 @@ print_plan() {
   if [[ "$full" == "1" ]]; then
     echo "rust_targets=all"
   else
-    echo "rust_targets=default,changed-tests"
+    echo "rust_targets=fast"
   fi
   # Bash 3.2 treats an empty array as unset under nounset.
   print_command rust_clippy ${rust_lint_command[@]+"${rust_lint_command[@]}"}
+  print_command rust_test_compile ${rust_test_compile_command[@]+"${rust_test_compile_command[@]}"}
+  print_command rust_fast_lib_test ${rust_fast_lib_test_command[@]+"${rust_fast_lib_test_command[@]}"}
   print_command rust_test ${rust_test_command[@]+"${rust_test_command[@]}"}
   print_command rust_runtime_test ${rust_runtime_test_command[@]+"${rust_runtime_test_command[@]}"}
   print_command rust_daemon_test ${rust_daemon_test_command[@]+"${rust_daemon_test_command[@]}"}
@@ -258,12 +301,18 @@ run_timed() {
   echo "✓ $label completed in $((SECONDS - started))s"
 }
 
-echo "Running Rust format, lint, and tests for: $scope_label"
+echo "Running Rust format, lint, and $([[ "$full" == "1" ]] && echo "full tests" || echo "fast checks") for: $scope_label"
 echo "Cargo build jobs: $cargo_jobs"
 run_timed "Rust format" cargo fmt --all --check
 
 if [[ ${#rust_lint_command[@]} -gt 0 ]]; then
   run_timed "Rust lint" "${rust_lint_command[@]}"
+fi
+if [[ ${#rust_test_compile_command[@]} -gt 0 ]]; then
+  run_timed "Rust test compile" "${rust_test_compile_command[@]}"
+fi
+if [[ ${#rust_fast_lib_test_command[@]} -gt 0 ]]; then
+  run_timed "Rust fast lib tests" "${rust_fast_lib_test_command[@]}"
 fi
 if [[ ${#rust_test_command[@]} -gt 0 ]]; then
   run_timed "Rust tests" "${rust_test_command[@]}"
@@ -284,8 +333,12 @@ if [[ ${#rust_test_specs[@]} -gt 0 ]]; then
     test_name="${test_spec#*:}"
     plan_changed_test "$test_spec"
     run_timed "$package_name/$test_name lint" "${changed_test_lint_command[@]}"
-    run_timed "$package_name/$test_name test" "${changed_test_command[@]}"
+    run_timed "$package_name/$test_name $([[ "$full" == "1" ]] || is_fast_lib_package "$package_name" && echo "test" || echo "test compile")" "${changed_test_command[@]}"
   done
+fi
+
+if [[ "$full" != "1" && "$skipped_heavy_suites" == "1" ]]; then
+  echo "ℹ Fast pre-commit checked tests (cargo check --tests) and skipped slow integration/process suites; run CCCC_PRE_COMMIT_FULL=1 or scripts/quality_gate.sh full for full verification."
 fi
 
 echo "Rust checks passed"

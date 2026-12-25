@@ -45,6 +45,13 @@ export async function fetchRuntimes() {
   return { ok: true as const, result: { runtimes: result.runtimes, available: result.available } };
 }
 
+const VALID_RUNTIME_MODES = new Set(["default", "acp", "structured"]);
+const VALID_RUNTIME_CATEGORIES = new Set(["cli", "web_model", "plugin", "custom"]);
+
+function isValidRuntimeMode(value: unknown): boolean {
+  return typeof value === "string" && VALID_RUNTIME_MODES.has(value);
+}
+
 function isRuntimeInfo(value: unknown): value is RuntimeInfo {
   const info = asRecord(value);
   if (
@@ -54,13 +61,40 @@ function isRuntimeInfo(value: unknown): value is RuntimeInfo {
     typeof info.available !== "boolean"
   )
     return false;
+  if (
+    info.supported_modes !== undefined &&
+    (!Array.isArray(info.supported_modes) || !info.supported_modes.every(isValidRuntimeMode))
+  ) {
+    return false;
+  }
+  if (info.default_mode !== undefined && !isValidRuntimeMode(info.default_mode)) {
+    return false;
+  }
+  if (
+    info.voice_mode !== undefined &&
+    info.voice_mode !== null &&
+    !isValidRuntimeMode(info.voice_mode)
+  ) {
+    return false;
+  }
+  if (
+    info.category !== undefined &&
+    (typeof info.category !== "string" || !VALID_RUNTIME_CATEGORIES.has(info.category))
+  ) {
+    return false;
+  }
+  if (
+    info.supports_auto_fallback !== undefined &&
+    typeof info.supports_auto_fallback !== "boolean"
+  ) {
+    return false;
+  }
   if (info.mode_availability === undefined) return true;
   const modes = asRecord(info.mode_availability);
   return (
     !!modes &&
     Object.entries(modes).every(
-      ([mode, available]) =>
-        ["default", "acp", "structured"].includes(mode) && typeof available === "boolean",
+      ([mode, available]) => isValidRuntimeMode(mode) && typeof available === "boolean",
     )
   );
 }

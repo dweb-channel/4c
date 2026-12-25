@@ -1,9 +1,9 @@
-import { supportsAcpMode, supportsStructuredMode } from "../../types";
 import { useEffect } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { RefreshCw } from "lucide-react";
 import { useGroupStore } from "../../stores";
 import type { RuntimeMode } from "../../types";
+import { runtimeAlternateMode } from "../../utils/runtimeCapabilities";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
 import { runtimeSetupHintKey } from "../../utils/runtimeModes";
 import { runtimeSelectorItems } from "./runtimeSelectorModel";
@@ -57,17 +57,19 @@ export function RuntimeSelector({
   const showDetection = !quietWhenDetected || !["web", "custom"].includes(captionKey);
   const showStatus = !quietWhenDetected || captionKey !== "detected";
   const setupHintKey = runtimeSetupHintKey(value);
-  const modeLabel = supportsAcpMode(value)
-    ? runtimeMode === "acp"
-      ? "ACP"
-      : "TUI"
-    : supportsStructuredMode(value)
-      ? runtimeMode === "structured"
-        ? t("structuredMode.badge")
+  const altMode = runtimeAlternateMode(value, selectedInfo);
+  const modeLabel =
+    altMode === "acp"
+      ? runtimeMode === "acp"
+        ? "ACP"
         : "TUI"
-      : value === "pi"
-        ? "RPC"
-        : "";
+      : altMode === "structured"
+        ? runtimeMode === "structured"
+          ? t("structuredMode.badge")
+          : "TUI"
+        : value === "pi"
+          ? "RPC"
+          : "";
 
   const showRecheck = showDetection && captionKey !== "retired";
 

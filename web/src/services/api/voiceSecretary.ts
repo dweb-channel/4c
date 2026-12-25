@@ -2,6 +2,7 @@ import type {
   ActorProfile,
   AssistantVoiceDocument,
   AssistantVoiceTranscriptSegmentResult,
+  RuntimeMode,
   SecretaryTaskSummary,
   AssistantStateResult,
 } from "../../types";
@@ -23,7 +24,7 @@ export type SecretaryPreferences = {
 };
 export type GlobalVoiceSecretarySettings = {
   runtime?: string | null;
-  runtime_mode?: "default" | "acp";
+  runtime_mode?: RuntimeMode;
   command?: string[] | string;
   profile_id: string;
   profile_scope?: "global" | "user";

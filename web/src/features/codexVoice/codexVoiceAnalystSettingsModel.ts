@@ -3,12 +3,16 @@ import {
   formatRuntimeCommand,
 } from "../../components/modals/runtimeProfileControlsModel";
 import type { CodexVoiceAnalystSettings } from "../../services/api";
-import { isRetiredRuntime, type ActorProfile } from "../../types";
-import { structuredVoiceRuntimes, voiceRuntimeUsesAcp } from "../voice/voiceRuntimeOptions";
+import { isRetiredRuntime, type ActorProfile, type RuntimeMode } from "../../types";
+import {
+  structuredVoiceRuntimes,
+  voiceRuntimeMode,
+  voiceRuntimeUsesAcp,
+} from "../voice/voiceRuntimeOptions";
 
 export type VoiceAnalystDraftSettings = {
   runtime: string;
-  runtime_mode?: "default" | "acp";
+  runtime_mode?: RuntimeMode;
   command: string;
   profile_id: string;
   profile_scope: "global" | "user";
@@ -17,6 +21,7 @@ export type VoiceAnalystDraftSettings = {
 
 export const emptyVoiceAnalystSettings: VoiceAnalystDraftSettings = {
   runtime: "codex",
+  runtime_mode: "structured",
   command: "",
   profile_id: "",
   profile_scope: "global",
@@ -82,9 +87,11 @@ export function commandAfterRuntimeChange(settings: VoiceAnalystDraftSettings): 
 export function normalizeVoiceAnalystSettings(
   settings?: CodexVoiceAnalystSettings,
 ): VoiceAnalystDraftSettings {
+  const runtime = String(settings?.runtime || "codex");
+  const runtimeMode = voiceRuntimeMode(runtime);
   return {
-    runtime: String(settings?.runtime || "codex"),
-    ...(voiceRuntimeUsesAcp(settings?.runtime) ? { runtime_mode: "acp" as const } : {}),
+    runtime,
+    ...(runtimeMode ? { runtime_mode: runtimeMode } : {}),
     command: formatRuntimeCommand(settings?.command),
     profile_id: String(settings?.profile_id || "").trim(),
     profile_scope: settings?.profile_scope === "user" ? "user" : "global",

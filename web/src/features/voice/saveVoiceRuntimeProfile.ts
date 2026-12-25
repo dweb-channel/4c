@@ -6,7 +6,7 @@ import {
 import type { ActorProfile } from "../../types";
 import type { VoiceAnalystDraftSettings } from "../codexVoice/codexVoiceAnalystSettingsModel";
 import type { buildActorSecretSaveChanges } from "../../components/modals/actorSecretManagerModel";
-import { voiceRuntimeUsesAcp } from "./voiceRuntimeOptions";
+import { voiceRuntimeMode } from "./voiceRuntimeOptions";
 
 export type VoiceProfileCheckpoint = { profile: ActorProfile; copied: boolean };
 
@@ -20,12 +20,13 @@ export async function saveVoiceRuntimeProfile(
   checkpoint: { current: VoiceProfileCheckpoint | null },
   copySecrets: typeof copyVoiceAnalystPrivateEnvToProfile,
 ): Promise<ActorProfile> {
+  const runtimeMode = voiceRuntimeMode(settings.runtime);
   const response = await upsertActorProfile(
     {
       id: checkpoint.current?.profile.id,
       name: name.trim(),
       runtime: settings.runtime,
-      ...(voiceRuntimeUsesAcp(settings.runtime) ? { runtime_mode: "acp" } : {}),
+      ...(runtimeMode ? { runtime_mode: runtimeMode } : {}),
       command: settings.command.trim(),
       submit: "enter",
       env: {},

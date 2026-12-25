@@ -230,8 +230,15 @@ fn runtime_catalog_value(runtimes: Vec<Value>) -> Value {
                 value["mode_availability"] =
                     json!({"default":value["available"],"acp":value["available"]});
             }
-            value["supports_auto_fallback"] =
-                json!(parsed.is_some_and(ActorRuntime::supports_auto_fallback));
+            if let Some(runtime) = parsed {
+                value["supported_modes"] = json!(runtime.supported_modes());
+                value["default_mode"] = json!(runtime.default_mode());
+                value["voice_mode"] = json!(runtime.voice_mode());
+                value["category"] = json!(runtime.category());
+                value["supports_auto_fallback"] = json!(runtime.supports_auto_fallback());
+            } else {
+                value["supports_auto_fallback"] = json!(false);
+            }
             value
         })
         .collect::<Vec<_>>();
@@ -350,14 +357,42 @@ mod tests {
                 .await
                 .expect("body");
             let value: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-            let info = value["result"]["runtimes"]
-                .as_array()
-                .expect("catalog")
+            let catalog = value["result"]["runtimes"].as_array().expect("catalog");
+            let info = catalog
                 .iter()
                 .find(|item| item["name"] == "antigravity")
                 .expect("Antigravity");
             assert_eq!(info["mode_availability"]["acp"], info["available"]);
             assert_eq!(info["mode_availability"]["default"], info["available"]);
+            assert_eq!(info["supported_modes"], json!(["default", "acp"]));
+            assert_eq!(info["default_mode"], "default");
+            assert_eq!(info["voice_mode"], "acp");
+            assert_eq!(info["category"], "cli");
+            assert_eq!(info["supports_auto_fallback"], false);
+
+            let codex = catalog
+                .iter()
+                .find(|item| item["name"] == "codex")
+                .expect("Codex");
+            assert_eq!(codex["supported_modes"], json!(["default", "structured"]));
+            assert_eq!(codex["default_mode"], "default");
+            assert_eq!(codex["voice_mode"], "structured");
+            assert_eq!(codex["category"], "cli");
+            assert_eq!(codex["supports_auto_fallback"], true);
+
+            let qoder = catalog
+                .iter()
+                .find(|item| item["name"] == "qoder")
+                .expect("Qoder");
+            assert_eq!(qoder["default_mode"], "acp");
+            assert_eq!(qoder["voice_mode"], "acp");
+
+            let web_model = catalog
+                .iter()
+                .find(|item| item["name"] == "web_model")
+                .expect("WebModel");
+            assert_eq!(web_model["category"], "web_model");
+            assert_eq!(web_model["voice_mode"], serde_json::Value::Null);
         }
         assert!(!home.root().join("runtimes/antigravity-acp").exists());
         assert!(!home.root().join("state/antigravity-acp").exists());

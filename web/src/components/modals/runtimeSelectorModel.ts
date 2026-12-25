@@ -1,5 +1,6 @@
 import type { GroupState } from "../../stores/groupStoreTypes";
 import { RUNTIME_INFO, SUPPORTED_RUNTIMES, isRetiredRuntime, type RuntimeInfo } from "../../types";
+import { runtimeCatalogCategory } from "../../utils/runtimeCapabilities";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
 import { detectsModesSeparately } from "../../utils/runtimeModes";
 
@@ -34,7 +35,9 @@ export function runtimeSelectorItems({
         ? runtimeDetectionKey(runtime, info, status, "acp")
         : null;
       const missing =
-        runtime === "acp_plugin" ? false : key === "missing" && (acp === null || acp === "missing");
+        runtimeCatalogCategory(runtime, info) === "plugin"
+          ? false
+          : key === "missing" && (acp === null || acp === "missing");
       const description =
         acp !== null
           ? `TUI: ${detectionLabel(key)} · ACP: ${detectionLabel(acp)}`
