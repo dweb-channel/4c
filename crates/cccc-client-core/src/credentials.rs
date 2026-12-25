@@ -112,6 +112,7 @@ impl Credential {
             device_name: device_name.to_owned(),
             public_key: STANDARD.encode(self.0.verifying_key().as_bytes()),
             signature: self.sign(&material),
+            issue_device_token: Some(false),
         }
     }
 

@@ -62,6 +62,10 @@ pub struct PairingExchangeRequest {
     pub device_name: String,
     pub public_key: String,
     pub signature: String,
+    /// Set to `Some(false)` for signature-only clients that do not want a
+    /// bearer `dev_...` token minted or hashed on the host.
+    #[serde(default)]
+    pub issue_device_token: Option<bool>,
 }
 
 /// Non-sensitive metadata describing a paired companion device.

@@ -92,9 +92,11 @@ async fn create_pairing(
 }
 
 /// Derives a clean `http(s)://...` base URL from `Origin` or `Host` + TLS state
-/// when the pairing request omits an explicit `base_url`.
+/// when the pairing request omits an explicit `base_url`, automatically replacing
+/// loopback/unspecified hosts (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`) with
+/// a phone-reachable LAN IPv4 address when available.
 fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    if let Some(origin) = headers
+    let raw = if let Some(origin) = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.trim().trim_end_matches('/'))
@@ -104,24 +106,78 @@ fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> Option<Stri
                 && !value
                     .chars()
                     .any(|ch| ch.is_control() || ch.is_whitespace())
-        })
-    {
-        return Some(origin.to_owned());
-    }
-    if let Some(origin) = crate::request_origin::served_origin(state, headers) {
-        return Some(origin.trim_end_matches('/').to_owned());
-    }
-    let host = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())?;
-    let scheme = if crate::request_origin::is_https(state, headers) {
-        "https"
+        }) {
+        origin.to_owned()
+    } else if let Some(origin) = crate::request_origin::served_origin(state, headers) {
+        origin.trim_end_matches('/').to_owned()
     } else {
-        "http"
+        let host = headers
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())?;
+        let scheme = if crate::request_origin::is_https(state, headers) {
+            "https"
+        } else {
+            "http"
+        };
+        format!("{scheme}://{host}")
     };
-    Some(format!("{scheme}://{host}"))
+    Some(rewrite_loopback_base_url(&raw, preferred_lan_ipv4()))
+}
+
+/// Picks an active non-loopback RFC1918 IPv4 address (`192.168.*` > `10.*` >
+/// `172.16-31.*`) via `cccc_core::local_network`, falling back to `detect_lan_ipv4`.
+fn preferred_lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    if let Ok(addrs) = cccc_core::local_network::addresses() {
+        let mut best: Option<(u8, std::net::Ipv4Addr)> = None;
+        for addr in addrs {
+            let std::net::IpAddr::V4(ip) = addr.ip else {
+                continue;
+            };
+            let [a, b, _, _] = ip.octets();
+            let rank = if a == 192 && b == 168 {
+                0
+            } else if a == 10 {
+                1
+            } else if a == 172 && (16..=31).contains(&b) {
+                2
+            } else {
+                continue;
+            };
+            if best.is_none_or(|(best_rank, _)| rank < best_rank) {
+                best = Some((rank, ip));
+            }
+        }
+        if let Some((_, ip)) = best {
+            return Some(ip);
+        }
+    }
+    crate::network::detect_lan_ipv4()
+}
+
+fn rewrite_loopback_base_url(raw: &str, lan_ip: Option<std::net::Ipv4Addr>) -> String {
+    let Some(lan_ip) = lan_ip else {
+        return raw.to_owned();
+    };
+    let Ok(mut parsed) = url::Url::parse(raw) else {
+        return raw.to_owned();
+    };
+    let is_unspecified = matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(ip)) if ip.is_unspecified()
+    ) || matches!(
+        parsed.host(),
+        Some(url::Host::Ipv6(ip)) if ip.is_unspecified()
+    );
+    if !cccc_core::local_network::is_loopback_url(&parsed) && !is_unspecified {
+        return raw.to_owned();
+    }
+    if parsed.set_ip_host(std::net::IpAddr::V4(lan_ip)).is_ok() {
+        parsed.as_str().trim_end_matches('/').to_owned()
+    } else {
+        raw.to_owned()
+    }
 }
 
 async fn exchange_pairing(
@@ -357,6 +413,25 @@ mod tests {
         assert_eq!(id_body["host_id"], host_id);
         assert_eq!(id_body["host_public_key"], pairing["host_public_key"]);
         assert!(id_body["server_time"].as_i64().is_some_and(|ts| ts > 0));
+
+        // 1c. Loopback hosts rewrite to LAN IPv4 while preserving scheme/port; LAN hosts stay intact.
+        let lan = Some(std::net::Ipv4Addr::new(192, 168, 1, 23));
+        assert_eq!(
+            super::rewrite_loopback_base_url("http://localhost:8848", lan),
+            "http://192.168.1.23:8848"
+        );
+        assert_eq!(
+            super::rewrite_loopback_base_url("https://127.0.0.1:9443", lan),
+            "https://192.168.1.23:9443"
+        );
+        assert_eq!(
+            super::rewrite_loopback_base_url("http://0.0.0.0:8848", lan),
+            "http://192.168.1.23:8848"
+        );
+        assert_eq!(
+            super::rewrite_loopback_base_url("http://10.0.0.8:8848", lan),
+            "http://10.0.0.8:8848"
+        );
 
         // 2. Companion device exchanges pairing publicly using its Ed25519 keypair.
         let signing = SigningKey::from_bytes(&[7u8; 32]);

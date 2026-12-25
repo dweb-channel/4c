@@ -239,14 +239,21 @@ impl CompanionDeviceStore {
 
         let device_name = sanitize_label(&request.device_name, &session.label);
         let device_id = format!("dev_{}", Uuid::new_v4().simple());
-        let device_token = format!("dev_{}", random_hex(32));
+        let issue_token = request.issue_device_token.unwrap_or(true);
+        let (device_token, token_hash) = if issue_token {
+            let token = format!("dev_{}", random_hex(32));
+            let hash = sha256_hex(&token);
+            (token, hash)
+        } else {
+            (String::new(), String::new())
+        };
         let now_str = utc_now();
 
         let stored = StoredDevice {
             device_id: device_id.clone(),
             device_name,
             public_key: public_key_b64.to_owned(),
-            token_hash: sha256_hex(&device_token),
+            token_hash,
             scopes: session.scopes,
             allowed_groups: session.allowed_groups,
             paired_at: now_str,
@@ -572,6 +579,7 @@ mod tests {
                 device_name: "My iPhone".into(),
                 public_key: pub_b64,
                 signature: sig_b64.clone(),
+                issue_device_token: None,
             })
             .expect("exchange");
 
@@ -584,6 +592,7 @@ mod tests {
                     device_name: "Replay".into(),
                     public_key: paired.device.public_key.clone(),
                     signature: sig_b64,
+                    issue_device_token: None,
                 })
                 .is_err()
         );
@@ -648,6 +657,41 @@ mod tests {
                 )
                 .expect("post-revoke sig")
                 .is_none()
+        );
+
+        // Signature-only pairing (issue_device_token = Some(false)) mints no bearer token.
+        let sig_only_session = store
+            .create_pairing_session(PairingSessionCreateRequest::default())
+            .expect("sig-only session");
+        let sig_only_mat = pairing_signing_material(
+            &sig_only_session.pairing_id,
+            &sig_only_session.pairing_code,
+            &sig_only_session.host_id,
+        );
+        let sig_only_sig =
+            base64::engine::general_purpose::STANDARD.encode(keypair.sign(&sig_only_mat));
+        let sig_only = store
+            .exchange_pairing(PairingExchangeRequest {
+                pairing_id: sig_only_session.pairing_id,
+                pairing_code: sig_only_session.pairing_code,
+                device_name: "Signature Only".into(),
+                public_key: paired.device.public_key,
+                signature: sig_only_sig,
+                issue_device_token: Some(false),
+            })
+            .expect("sig-only exchange");
+        assert!(sig_only.device_token.is_empty());
+        assert!(
+            store
+                .authenticate_signed_request(
+                    &sig_only.device.device_id,
+                    ts,
+                    &req_sig,
+                    "GET",
+                    "/api/v1/needs-you",
+                )
+                .expect("sig-only auth")
+                .is_some()
         );
     }
 }
