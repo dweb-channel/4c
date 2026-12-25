@@ -20,7 +20,7 @@ fn append(transcript: &Path, records: &[serde_json::Value]) {
 /// A message from another Claude session is answered in a turn Claude starts itself; the
 /// managed session stays connected and keeps serving deliveries afterwards.
 pub(super) async fn verify_hidden_input_turn(client: &ClaudeClient, transcript: &Path) {
-    let mut events = client.subscribe();
+    let mut events = client.events.subscribe();
     append(
         transcript,
         &[json!({

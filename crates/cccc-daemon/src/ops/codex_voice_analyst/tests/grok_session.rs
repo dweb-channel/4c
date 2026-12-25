@@ -170,7 +170,7 @@ async fn provider_specific_bounded_drain_can_preserve_immediately_late_output() 
         PromptCompletion::BoundedPostResponseDrain,
     )
     .await;
-    let mut events = protocol.subscribe();
+    let mut events = protocol.events.subscribe();
 
     let turn_id = protocol
         .start_prompt(FAKE_SESSION_ID, "delivery-late-output", "owned prompt")

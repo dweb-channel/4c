@@ -126,15 +126,6 @@ impl PiRpcClient {
             .is_ok_and(|receipt| receipt.as_ref().is_some_and(|receipt| receipt.resumable()))
     }
 
-    #[cfg(test)]
-    pub(super) fn publish_for_test(&self, event: AnalystEvent) {
-        let _ = self.events.send(event);
-    }
-
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
     pub(super) fn running(&self) -> bool {
         self.running.load(std::sync::atomic::Ordering::Acquire)
     }

@@ -1,8 +1,10 @@
+use super::managed_protocol::{
+    NATIVE_PERMISSIONS, NO_INTERACTIONS, NO_PENDING_CANCEL, unsupported,
+};
 use super::*;
 use serde_json::json;
 use std::time::Duration;
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The whole cancel, from asking the loop to seeing the turn end. Hermes
 /// ended a cancelled turn in about 0.3 s in real runs.
 const HERMES_STOP_SETTLE: Duration = Duration::from_secs(2);
@@ -88,51 +90,17 @@ impl AnalystSession {
     ) -> io::Result<()> {
         self.require_generation(generation)?;
         let delegation_id = required_value(delegation_id, "delegation_id")?;
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol
-                .cancel_input(&self.thread_id, Some(delegation_id))
-                .await
-                .map(|_| ()),
-            ManagedProtocol::Pi(protocol) => protocol
-                .cancel_input(&self.thread_id, Some(delegation_id))
-                .await
-                .map(|_| ()),
-            ManagedProtocol::ClaudeStream(protocol) => {
-                protocol.cancel(Some(delegation_id), None).await.map(drop)
-            }
-            ManagedProtocol::Hermes(protocol) => {
-                protocol.cancel_pending(delegation_id).await.map(drop)
-            }
-            // Codex names the turn when it accepts the input; a start holds
-            // this lock until then.
-            ManagedProtocol::Codex(_) if self.owns_conversation() => {
-                let turn = match self.delegations.lock().await.get(delegation_id) {
-                    Some(DelegationState::Started(receipt)) => receipt.turn_id.clone(),
-                    _ => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::NotFound,
-                            "Codex is not running this input",
-                        ));
-                    }
-                };
-                self.interrupt(generation, &turn).await
-            }
-            _ => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Runtime does not support pending managed input cancellation",
-            )),
+        if !self.owns_conversation() {
+            return unsupported(NO_PENDING_CANCEL);
         }
+        dispatch!(&self.protocol, cancel_input(self, delegation_id).await)
     }
 
     pub(crate) fn permissions(&self) -> Vec<Value> {
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol.permissions(),
-            ManagedProtocol::Codex(protocol) if self.owns_conversation() => protocol.permissions(),
-            ManagedProtocol::Pi(protocol) => protocol.permissions(),
-            ManagedProtocol::ClaudeStream(protocol) => protocol.permissions(),
-            ManagedProtocol::Hermes(protocol) => protocol.permissions(),
-            _ => Vec::new(),
+        if !self.owns_conversation() {
+            return Vec::new();
         }
+        dispatch!(&self.protocol, permissions())
     }
 
     pub(crate) async fn respond_permission(
@@ -142,26 +110,12 @@ impl AnalystSession {
         allow: bool,
     ) -> io::Result<()> {
         self.require_generation(generation)?;
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
-                protocol.respond_permission(request_id, allow).await
-            }
-            ManagedProtocol::Codex(protocol) if self.owns_conversation() => {
-                protocol.respond_permission(request_id, allow).await
-            }
-            ManagedProtocol::Pi(protocol) => protocol.respond_permission(request_id, allow).await,
-            ManagedProtocol::ClaudeStream(protocol) => {
-                protocol.respond_permission(request_id, allow).await
-            }
-            ManagedProtocol::Hermes(protocol) => {
-                protocol.respond_permission(request_id, allow).await
-            }
-            _ => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "This Runtime handles permissions in its native terminal",
-            )),
+        if !self.owns_conversation() {
+            return unsupported(NATIVE_PERMISSIONS);
         }
+        dispatch!(&self.protocol, respond_permission(request_id, allow).await)
     }
+
     pub(crate) async fn respond_interaction(
         &self,
         generation: &str,
@@ -169,31 +123,10 @@ impl AnalystSession {
         reply: Value,
     ) -> io::Result<()> {
         self.require_generation(generation)?;
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
-                protocol.respond_interaction(request_id, reply).await
-            }
-            ManagedProtocol::Codex(protocol) if self.owns_conversation() => {
-                protocol.respond_interaction(request_id, reply).await
-            }
-            ManagedProtocol::Pi(protocol) => protocol.respond_interaction(request_id, reply).await,
-            ManagedProtocol::ClaudeStream(protocol) => {
-                protocol.respond_interaction(request_id, reply).await
-            }
-            ManagedProtocol::Hermes(protocol) => {
-                let allow = reply["allow"].as_bool().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "Hermes approval requires an allow or deny decision",
-                    )
-                })?;
-                protocol.respond_permission(request_id, allow).await
-            }
-            _ => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Runtime does not expose managed interactions",
-            )),
+        if !self.owns_conversation() {
+            return unsupported(NO_INTERACTIONS);
         }
+        dispatch!(&self.protocol, respond_interaction(request_id, reply).await)
     }
 
     pub(crate) async fn register_native_input(
@@ -205,9 +138,10 @@ impl AnalystSession {
         self.require_generation(expected_generation)?;
         let delegation_id = required_value(delegation_id, "delegation_id")?;
         let text = required_value(text, "text")?;
-        self.protocol
-            .register_native_input(delegation_id, text)
-            .await
+        dispatch!(
+            &self.protocol,
+            register_native_input(delegation_id, text).await
+        )
     }
 
     pub(crate) async fn forget_native_input(
@@ -217,7 +151,7 @@ impl AnalystSession {
     ) -> io::Result<()> {
         self.require_generation(expected_generation)?;
         let delegation_id = required_value(delegation_id, "delegation_id")?;
-        self.protocol.forget_native_input(delegation_id).await
+        dispatch!(&self.protocol, forget_native_input(delegation_id).await)
     }
 
     pub(crate) async fn steer(
@@ -229,32 +163,7 @@ impl AnalystSession {
         self.require_generation(expected_generation)?;
         let turn_id = required_value(turn_id, "turn_id")?;
         let text = required_value(text, "text")?;
-        match &self.protocol {
-            ManagedProtocol::Codex(protocol) => protocol
-                .request(
-                    "turn/steer",
-                    json!({
-                        "threadId":self.thread_id,
-                        "expectedTurnId":turn_id,
-                        "input":[{"type":"text","text":text}],
-                    }),
-                    REQUEST_TIMEOUT,
-                )
-                .await
-                .map(|_| ()),
-            ManagedProtocol::Acp(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this managed Runtime does not support safe in-turn steering",
-            )),
-            ManagedProtocol::Claude(_)
-            | ManagedProtocol::ClaudeStream(_)
-            | ManagedProtocol::Pi(_)
-            | ManagedProtocol::OpenCode(_)
-            | ManagedProtocol::Hermes(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this managed Runtime does not support safe in-turn steering",
-            )),
-        }
+        dispatch!(&self.protocol, steer(self, turn_id, text).await)
     }
 
     /// Cancels the ACP or stream-json prompt this session wrote even before the provider
@@ -265,26 +174,15 @@ impl AnalystSession {
         expected_generation: &str,
     ) -> io::Result<bool> {
         self.require_generation(expected_generation)?;
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
-                protocol.cancel_current(&self.thread_id).await
-            }
-            ManagedProtocol::Hermes(protocol) => protocol.cancel_current().await,
-            ManagedProtocol::ClaudeStream(protocol) => protocol.cancel(None, None).await,
-            _ => Ok(false),
+        if !self.owns_conversation() {
+            return Ok(false);
         }
+        dispatch!(&self.protocol, cancel_written(self).await)
     }
 
     /// Whether `cancel_written_prompt` had a prompt to cancel when read.
     pub(crate) fn has_cancellable_prompt(&self) -> bool {
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
-                protocol.has_open_prompt()
-            }
-            ManagedProtocol::Hermes(protocol) => protocol.has_open_prompt(),
-            ManagedProtocol::ClaudeStream(protocol) => protocol.has_open_prompt(),
-            _ => false,
-        }
+        self.owns_conversation() && dispatch!(&self.protocol, has_open_prompt())
     }
 
     pub(crate) fn hermes_execution(&self) -> Option<(bool, String)> {
@@ -301,24 +199,7 @@ impl AnalystSession {
     ) -> io::Result<()> {
         self.require_generation(expected_generation)?;
         let turn_id = required_value(turn_id, "turn_id")?;
-        match &self.protocol {
-            ManagedProtocol::Codex(protocol) => protocol
-                .request(
-                    "turn/interrupt",
-                    json!({"threadId":self.thread_id,"turnId":turn_id}),
-                    REQUEST_TIMEOUT,
-                )
-                .await
-                .map(|_| ()),
-            ManagedProtocol::Acp(protocol) => protocol.cancel(&self.thread_id).await,
-            ManagedProtocol::Hermes(protocol) => protocol.cancel_turn(turn_id).await,
-            ManagedProtocol::OpenCode(protocol) => protocol.cancel(turn_id).await,
-            ManagedProtocol::Claude(protocol) => protocol.cancel(turn_id).await,
-            ManagedProtocol::Pi(protocol) => protocol.cancel(&self.thread_id, turn_id).await,
-            ManagedProtocol::ClaudeStream(protocol) => {
-                protocol.cancel(None, Some(turn_id)).await.map(drop)
-            }
-        }
+        dispatch!(&self.protocol, interrupt(self, turn_id).await)
     }
 
     pub(crate) async fn respond_mcp_elicitation(
@@ -349,15 +230,14 @@ impl AnalystSession {
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "elicitation has no id"))?;
         let content = (action == ElicitationAction::Accept).then(|| json!({}));
-        self.protocol
-            .respond(id, json!({"action":action.as_str(),"content":content}))
-            .await
+        let answer = json!({"action":action.as_str(),"content":content});
+        dispatch!(&self.protocol, respond(id, answer).await)
     }
 
     /// Ask the provider to stop without waiting for confirmation or cleaning
-    /// owned resources; see `ManagedProtocol::kill_request`.
+    /// owned resources; see `RuntimeProtocol::kill_request`.
     pub(crate) async fn kill_request(&self) -> io::Result<()> {
-        self.protocol.kill_request().await
+        dispatch!(&self.protocol, kill_request().await)
     }
 
     pub(crate) async fn stop(&self, expected_generation: &str) -> io::Result<()> {
@@ -396,7 +276,10 @@ impl AnalystSession {
     async fn close_for_stop(&self, expected_generation: &str) -> io::Result<StopInterrupt> {
         self.require_generation(expected_generation)?;
         let interrupt = self.interrupt_gateway_turn().await;
-        lifecycle_timing::run("runtime.protocol_close", self.protocol.close()).await?;
+        lifecycle_timing::run("runtime.protocol_close", async {
+            dispatch!(&self.protocol, close().await)
+        })
+        .await?;
         Ok(interrupt)
     }
 
@@ -408,17 +291,10 @@ impl AnalystSession {
         if self.runtime != ActorRuntime::Hermes {
             return StopInterrupt::None;
         }
-        let outcome = match &self.protocol {
-            ManagedProtocol::Acp(protocol) => {
-                protocol
-                    .cancel_and_settle(&self.thread_id, HERMES_STOP_SETTLE)
-                    .await
-            }
-            ManagedProtocol::Hermes(protocol) => {
-                protocol.cancel_and_settle(HERMES_STOP_SETTLE).await
-            }
-            _ => return StopInterrupt::None,
-        };
+        let outcome = dispatch!(
+            &self.protocol,
+            cancel_and_settle(self, HERMES_STOP_SETTLE).await
+        );
         match outcome {
             acp::CancelOutcome::NoTurn => StopInterrupt::None,
             acp::CancelOutcome::Settled => StopInterrupt::Settled,

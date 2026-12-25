@@ -114,7 +114,7 @@ async fn queued_native_output_survives_early_rpc_and_previous_idle() {
     let executable = fake_acp_without_user_echo(temp.path(), true);
     let (protocol, process) =
         launch_fake_acp(temp.path(), &executable, PromptCompletion::SessionEvents).await;
-    let mut events = protocol.subscribe();
+    let mut events = protocol.events.subscribe();
     let control = protocol.lifecycle_control();
     let mut stream = SessionStream::default();
     let prompt = protocol.start_prompt(FAKE_SESSION_ID, "controlled", "owned prompt");
@@ -202,7 +202,7 @@ async fn native_consumption_and_provider_failure_follow_the_same_stream() {
     let executable = fake_acp_without_user_echo(temp.path(), true);
     let (protocol, process) =
         launch_fake_acp(temp.path(), &executable, PromptCompletion::SessionEvents).await;
-    let mut events = protocol.subscribe();
+    let mut events = protocol.events.subscribe();
     let control = protocol.lifecycle_control();
     let mut stream = SessionStream::default();
     for (id, error_name, expected_status) in [

@@ -1,5 +1,5 @@
 use super::tool_results::{publish_mcp_result, remember_tool_call};
-use crate::ops::codex_voice_analyst::AnalystEvent;
+use crate::ops::codex_voice_analyst::{AnalystEvent, ProtocolEvent, ToolActivity};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
@@ -210,15 +210,17 @@ fn publish_tool_activity(
     } else {
         title
     };
-    let mut params = json!({"threadId":session_id,"turnId":turn.turn_id,"title":title});
-    if let Some(phase) = tool_phase(update) {
-        params["itemId"] = json!(id);
-        params["phase"] = json!(phase);
-    }
+    let phase = tool_phase(update);
+    let activity = ProtocolEvent::Tool(ToolActivity {
+        title,
+        item: phase.map(|_| id),
+        phase,
+        ..ToolActivity::default()
+    });
     publish(
         events,
         generation,
-        json!({"method":"cccc/toolActivity","params":params}),
+        activity.frame(session_id, &turn.turn_id),
     );
 }
 
@@ -266,19 +268,12 @@ fn publish_agent_delta(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !text.is_empty() {
-        publish(
-            events,
-            generation,
-            json!({
-                "method":"item/agentMessage/delta",
-                "params":{
-                    "threadId":session_id,
-                    "turnId":turn.turn_id,
-                    "itemId":format!("{}-message", turn.turn_id),
-                    "delta":text,
-                }
-            }),
-        );
+        let event = ProtocolEvent::MessageDelta {
+            item: Some(&format!("{}-message", turn.turn_id)),
+            delta: text,
+        }
+        .frame(session_id, &turn.turn_id);
+        publish(events, generation, event);
     }
 }
 
@@ -299,14 +294,7 @@ fn publish_thought_delta(
         publish(
             events,
             generation,
-            json!({
-                "method":"cccc/agentThought/delta",
-                "params":{
-                    "threadId":session_id,
-                    "turnId":turn.turn_id,
-                    "delta":text,
-                }
-            }),
+            ProtocolEvent::ThoughtDelta(text).frame(session_id, &turn.turn_id),
         );
     }
 }
@@ -363,14 +351,7 @@ fn publish_plan_update(
     publish(
         events,
         generation,
-        json!({
-            "method":"cccc/planUpdated",
-            "params":{
-                "threadId":session_id,
-                "turnId":turn.turn_id,
-                "entries":entries,
-            }
-        }),
+        ProtocolEvent::Plan(entries.into()).frame(session_id, &turn.turn_id),
     );
 }
 
@@ -488,37 +469,12 @@ pub(super) fn settle_report(
         return;
     }
     let turn = active.take().expect("checked active ACP turn");
-    publish(
-        events,
-        generation,
-        json!({
-            "method":"item/completed",
-            "params":{
-                "threadId":session_id,
-                "turnId":turn.turn_id,
-                "item":{
-                    "id":format!("{}-message", turn.turn_id),
-                    "type":"agentMessage",
-                    "text":"",
-                }
-            }
-        }),
-    );
-    publish(
-        events,
-        generation,
-        json!({
-            "method":"turn/completed",
-            "params":{
-                "threadId":session_id,
-                "turn":{
-                    "id":turn.turn_id,
-                    "status":status,
-                    "error":error,
-                }
-            }
-        }),
-    );
+    for event in [
+        ProtocolEvent::message(Some(&format!("{}-message", turn.turn_id)), ""),
+        ProtocolEvent::completed(status, error),
+    ] {
+        publish(events, generation, event.frame(session_id, &turn.turn_id));
+    }
 }
 
 pub(super) fn publish_started(
@@ -530,10 +486,7 @@ pub(super) fn publish_started(
 ) {
     let _ = events.send(AnalystEvent {
         generation: generation.to_owned(),
-        message: json!({
-            "method":"turn/started",
-            "params":{"threadId":session_id,"turn":{"id":turn_id}}
-        }),
+        message: ProtocolEvent::TurnStarted.frame(session_id, turn_id),
         requested_delegation_id: delegation_id,
     });
 }

@@ -1,7 +1,9 @@
 //! OpenCode V2's public HTTP/SSE API and an attached native TUI share one
 //! CCCC-owned backend. V2 ACP owns a separate private server and cannot host
 //! this topology. No provider database, global server or private socket is used.
-use super::super::{AnalystEvent, ManagedProtocol, SessionPurpose, native_input, process};
+use super::super::{
+    AnalystEvent, ManagedProtocol, ProtocolEvent, SessionPurpose, native_input, process,
+};
 use super::{LaunchedOpenCode, PreparedOpenCode, STARTUP_TIMEOUT, lifecycle};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -128,6 +130,10 @@ impl Inner {
         })
     }
 
+    fn tell(&self, turn: &str, event: ProtocolEvent<'_>, delegation: Option<String>) {
+        self.publish(event.frame(&self.session_id, turn), delegation);
+    }
+
     fn publish(&self, message: Value, delegation: Option<String>) {
         let _ = self.events.send(AnalystEvent {
             generation: self.generation.clone(),
@@ -138,10 +144,10 @@ impl Inner {
 }
 
 impl OpenCodeClient {
-    pub(in crate::ops::codex_voice_analyst) fn subscribe(
+    pub(in crate::ops::codex_voice_analyst) fn event_sender(
         &self,
-    ) -> broadcast::Receiver<AnalystEvent> {
-        self.inner.events.subscribe()
+    ) -> &broadcast::Sender<AnalystEvent> {
+        &self.inner.events
     }
     pub(in crate::ops::codex_voice_analyst) fn has_resumed_inbox(&self) -> bool {
         self.inner.resumed_inbox.load(Ordering::Acquire)
@@ -290,11 +296,6 @@ impl OpenCodeClient {
             io::ErrorKind::Unsupported,
             "OpenCode V2 does not support fenced turn interruption; interrupt in its native TUI, or stop the Actor's owned backend",
         ))
-    }
-
-    #[cfg(test)]
-    pub(in crate::ops::codex_voice_analyst) fn publish_for_test(&self, event: AnalystEvent) {
-        let _ = self.inner.events.send(event);
     }
 }
 

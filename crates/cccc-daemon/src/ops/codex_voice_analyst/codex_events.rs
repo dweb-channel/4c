@@ -5,6 +5,7 @@
 //! actor or a voice role. Default TUI Codex keeps raw `app-server` frames
 //! untouched.
 
+use crate::ops::codex_voice_analyst::{ProtocolEvent, ToolActivity};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -120,23 +121,13 @@ impl CodexStreamNormalizer {
             if text.is_empty() {
                 return Vec::new();
             }
-            let thread_id = params
-                .get("threadId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let turn_id = params
-                .get("turnId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            return vec![json!({
-                "method": "item/agentMessage/delta",
-                "params": {
-                    "threadId": thread_id,
-                    "turnId": turn_id,
-                    "itemId": item_id,
-                    "delta": text,
-                }
-            })];
+            return vec![frame(
+                params,
+                ProtocolEvent::MessageDelta {
+                    item: Some(item_id),
+                    delta: text,
+                },
+            )];
         }
         let phase = if item_failed(item_type, item) {
             "failed"
@@ -180,22 +171,7 @@ impl CodexStreamNormalizer {
         if inserted || summary_index <= 0 {
             return Vec::new();
         }
-        let thread_id = params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let turn_id = params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        vec![json!({
-            "method": "cccc/agentThought/delta",
-            "params": {
-                "threadId": thread_id,
-                "turnId": turn_id,
-                "delta": "\n\n",
-            }
-        })]
+        vec![frame(params, ProtocolEvent::ThoughtDelta("\n\n"))]
     }
 
     fn handle_reasoning_text_delta(&mut self, params: &Value) -> Vec<Value> {
@@ -214,22 +190,7 @@ impl CodexStreamNormalizer {
         {
             self.reasoning_parts_seen.insert(item_id.to_owned());
         }
-        let thread_id = params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let turn_id = params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        vec![json!({
-            "method": "cccc/agentThought/delta",
-            "params": {
-                "threadId": thread_id,
-                "turnId": turn_id,
-                "delta": delta,
-            }
-        })]
+        vec![frame(params, ProtocolEvent::ThoughtDelta(delta))]
     }
 
     fn handle_plan_updated(&self, params: &Value) -> Vec<Value> {
@@ -255,22 +216,7 @@ impl CodexStreamNormalizer {
         if entries.is_empty() {
             return Vec::new();
         }
-        let thread_id = params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let turn_id = params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        vec![json!({
-            "method": "cccc/planUpdated",
-            "params": {
-                "threadId": thread_id,
-                "turnId": turn_id,
-                "entries": entries,
-            }
-        })]
+        vec![frame(params, ProtocolEvent::Plan(entries.into()))]
     }
 }
 
@@ -400,29 +346,22 @@ fn tool_activity_event(params: &Value, item: &Value, phase: &str) -> Option<Valu
         _ => return None,
     };
 
-    let thread_id = params
-        .get("threadId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let turn_id = params
-        .get("turnId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let mut payload = json!({
-        "threadId": thread_id,
-        "turnId": turn_id,
-        "itemId": item_id,
-        "itemType": item_type,
-        "phase": phase,
-        "title": title,
-    });
-    if !detail.is_empty() {
-        payload["detail"] = json!(detail);
-    }
-    Some(json!({
-        "method": "cccc/toolActivity",
-        "params": payload,
-    }))
+    Some(frame(
+        params,
+        ProtocolEvent::Tool(ToolActivity {
+            title: &title,
+            item: Some(item_id),
+            phase: Some(phase),
+            item_type: Some(item_type),
+            detail: (!detail.is_empty()).then_some(detail.as_str()),
+        }),
+    ))
+}
+
+/// CCCC's own event, in the thread and turn a Codex notification names.
+fn frame(params: &Value, event: ProtocolEvent<'_>) -> Value {
+    let id = |field: &str| params[field].as_str().unwrap_or_default();
+    event.frame(id("threadId"), id("turnId"))
 }
 
 fn extract_command(value: Option<&Value>) -> String {
@@ -531,14 +470,12 @@ impl CodexPendingInteractions {
                 descriptor,
             },
         );
-        Some(json!({
-            "method": "cccc/approvalRequired",
-            "params": {
-                "threadId": thread_id,
-                "turnId": turn_id,
-                "requestId": request_id,
+        Some(
+            ProtocolEvent::ApprovalRequired {
+                request_id: Some(&request_id),
             }
-        }))
+            .frame(thread_id, turn_id),
+        )
     }
 
     pub(super) fn descriptors(&self) -> Vec<Value> {

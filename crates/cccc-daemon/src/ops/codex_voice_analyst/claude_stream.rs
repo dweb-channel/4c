@@ -115,10 +115,6 @@ impl ClaudeStreamClient {
         })
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
     pub(super) fn running(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
