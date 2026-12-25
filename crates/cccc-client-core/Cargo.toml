@@ -1,0 +1,52 @@
+[package]
+name = "cccc-client-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared multi-Host client logic for the CCCC Mac, iOS and Android apps"
+publish = false
+
+[features]
+# UniFFI surface for iOS and Android. The Mac app calls the Rust API directly.
+mobile = ["dep:uniffi"]
+bindgen = ["mobile", "uniffi/cli"]
+
+[dependencies]
+base64.workspace = true
+cccc-contracts = { package = "cccc-pair-contracts", version = "=0.4.87", path = "../cccc-contracts" }
+chrono.workspace = true
+ed25519-dalek.workspace = true
+futures-util.workspace = true
+getrandom = "0.3"
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uniffi = { workspace = true, features = ["cargo-metadata", "macro-scaffolding", "tokio"], optional = true }
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+cccc-client = { package = "cccc-pair-client", version = "=0.4.87", path = "../cccc-client" }
+cccc-core = { package = "cccc-pair-core", version = "=0.4.87", path = "../cccc-core" }
+cccc-daemon = { package = "cccc-pair-daemon", version = "=0.4.87", path = "../cccc-daemon" }
+cccc-web = { package = "cccc-pair-web", version = "=0.4.87", path = "../cccc-web" }
+tempfile.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "cccc_client_core"
+
+[[bin]]
+name = "cccc-client-core-bindgen"
+path = "src/bin/bindgen.rs"
+required-features = ["bindgen"]
