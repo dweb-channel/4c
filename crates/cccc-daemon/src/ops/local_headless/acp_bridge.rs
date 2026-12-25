@@ -16,12 +16,17 @@
 use cccc_contracts::{ActorRuntime, DaemonRequest, Event};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::path::Path;
 
 const MAX_ACCUMULATED_BYTES: usize = 256 * 1024;
 const LEDGER_TAIL_SCAN: usize = 500;
 const MAX_REVERSE_SCAN_EVENTS: usize = 10_000;
+/// Minimum UTF-8 byte length (~20 CJK chars or ~60 ASCII chars) for pre-tool
+/// text to count as a substantive answer rather than a brief conversational lead-in.
+const SUBSTANTIVE_PRE_TOOL_MIN_BYTES: usize = 60;
+const SHORT_TRAILING_ACK_MAX_CHARS: usize = 80;
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct TurnTextSegments {
@@ -127,18 +132,72 @@ pub(super) fn is_pre_tool_transitional_preamble(text: &str) -> bool {
         || lower.starts_with("inspecting ")
 }
 
+/// Returns true when text written before a trailing memory/coordination tool is
+/// substantive enough (>= 60 UTF-8 bytes, i.e. ~20 CJK or ~60 ASCII chars, and
+/// not a transitional preamble) that a brief post-tool acknowledgement must never
+/// overwrite or discard it.
+#[must_use]
+fn is_substantive_pre_tool_body(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && !is_pre_tool_transitional_preamble(trimmed)
+        && trimmed.len() >= SUBSTANTIVE_PRE_TOOL_MIN_BYTES
+}
+
+/// Returns true when text emitted after a trailing memory/coordination tool is
+/// only a brief single-line closing acknowledgement rather than a full
+/// replacement answer.
+#[must_use]
+fn is_short_trailing_acknowledgement(pre_body: &str, post_text: &str) -> bool {
+    let pre = pre_body.trim();
+    let post = post_text.trim();
+    if post.is_empty() || post.contains('\n') || !is_substantive_pre_tool_body(pre) {
+        return false;
+    }
+    if post.chars().count() > SHORT_TRAILING_ACK_MAX_CHARS {
+        return false;
+    }
+    post.len().saturating_mul(2) <= pre.len() || (pre.contains('\n') && post.len() < pre.len())
+}
+
+/// Combines a substantive pre-tool body with a brief post-tool acknowledgement
+/// without duplicating text or appending pure housekeeping/silent tokens.
+fn merge_pre_body_and_short_tail<'a>(pre_body: &'a str, short_tail: &str) -> Cow<'a, str> {
+    let pre = pre_body.trim();
+    let tail = short_tail.trim();
+    if tail.is_empty() || is_silent_or_housekeeping(tail) || pre.contains(tail) {
+        return Cow::Borrowed(pre);
+    }
+    Cow::Owned(format!("{pre}\n\n{tail}"))
+}
+
 /// Rolls text segments when a tool call begins:
 /// - External/work tools archive pre-tool scatter so only post-tool conclusions win.
-/// - Trailing internal memory tools (`cccc_agent_state`, `cccc_actor_notes`) preserve
-///   an already-written substantive body so a closing state update never swallows it.
+/// - Trailing internal memory/coordination tools (`cccc_agent_state`, `cccc_task`,
+///   `cccc_backlog`, etc.) preserve an already-written substantive body so a closing
+///   tool call (or consecutive closing tool calls with short acknowledgements) never
+///   swallows it.
 pub(super) fn on_tool_started(segments: &mut TurnTextSegments, tool_title: &str) {
     if is_housekeeping_memory_tool(tool_title) {
-        if !segments.current_segment.trim().is_empty()
-            && !is_pre_tool_transitional_preamble(&segments.current_segment)
-        {
-            segments.pre_memory_tool_body = std::mem::take(&mut segments.current_segment);
-        } else {
-            segments.current_segment.clear();
+        let current = std::mem::take(&mut segments.current_segment);
+        let current_trimmed = current.trim();
+        if !current_trimmed.is_empty() && !is_pre_tool_transitional_preamble(current_trimmed) {
+            if segments.trailing_tool_is_memory_only
+                && is_substantive_pre_tool_body(&segments.pre_memory_tool_body)
+                && (is_silent_or_housekeeping(current_trimmed)
+                    || is_short_trailing_acknowledgement(
+                        &segments.pre_memory_tool_body,
+                        current_trimmed,
+                    ))
+            {
+                let merged =
+                    merge_pre_body_and_short_tail(&segments.pre_memory_tool_body, current_trimmed);
+                if let Cow::Owned(combined) = merged {
+                    segments.pre_memory_tool_body = combined;
+                }
+            } else {
+                segments.pre_memory_tool_body = current;
+            }
         }
         segments.trailing_tool_is_memory_only = true;
     } else {
@@ -153,28 +212,35 @@ pub(super) fn on_tool_started(segments: &mut TurnTextSegments, tool_title: &str)
     }
 }
 
-/// Picks the post-tool final segment while protecting against two failure modes:
-/// 1. A trailing `cccc_agent_state` call followed by silence or housekeeping must not
-///    swallow the substantive answer written right before it.
-/// 2. A work tool followed by silence must not publish a half-sentence transitional
+/// Picks the post-tool final segment while protecting against three failure modes:
+/// 1. A trailing memory/coordination tool followed by silence or housekeeping must
+///    not swallow the substantive answer written right before it.
+/// 2. A trailing memory/coordination tool followed by an arbitrary short single-line
+///    acknowledgement (e.g. "已登记任务", "Logged task T001.") must keep the
+///    substantive pre-tool body instead of publishing only the short closing note.
+/// 3. A work tool followed by silence must not publish a half-sentence transitional
 ///    preamble ("我先查一下...") as if it were the final reply.
 #[must_use]
-pub(super) fn select_final_reply_text(segments: &TurnTextSegments) -> &str {
+pub(super) fn select_final_reply_text(segments: &TurnTextSegments) -> Cow<'_, str> {
     let current = segments.current_segment.trim();
-    if segments.trailing_tool_is_memory_only && !segments.pre_memory_tool_body.trim().is_empty() {
+    let pre_body = segments.pre_memory_tool_body.trim();
+    if segments.trailing_tool_is_memory_only && !pre_body.is_empty() {
         if current.is_empty() || is_silent_or_housekeeping(current) {
-            return segments.pre_memory_tool_body.trim();
+            return Cow::Borrowed(pre_body);
         }
-        return current;
+        if is_short_trailing_acknowledgement(pre_body, current) {
+            return merge_pre_body_and_short_tail(pre_body, current);
+        }
+        return Cow::Borrowed(current);
     }
     if !current.is_empty() {
-        return current;
+        return Cow::Borrowed(current);
     }
     let pre = segments.last_pre_tool_segment.trim();
     if pre.is_empty() || is_pre_tool_transitional_preamble(pre) {
-        ""
+        Cow::Borrowed("")
     } else {
-        pre
+        Cow::Borrowed(pre)
     }
 }
 
@@ -520,6 +586,81 @@ mod tests {
         append_text(&mut segs.current_segment, multiline);
         on_tool_started(&mut segs, "cccc_task");
         assert_eq!(select_final_reply_text(&segs), multiline);
+    }
+
+    #[test]
+    fn retains_substantive_conclusion_when_trailing_task_tool_emits_arbitrary_short_ack() {
+        let full_conclusion = "本次排查已完成，根因在本地 ACP 桥接的分段策略：\n1. 模型在输出完 150+ 字完整技术结论后调用了 cccc_task 创建任务 T001；\n2. 工具返回后模型仅自然输出一句简短收尾确认；\n3. 桥接层不能仅靠静态词表判断，否则任意未列举的短尾句都会吞掉前段完整结论。";
+
+        for short_ack in [
+            "已登记任务",
+            "任务已创建",
+            "好的，已记录",
+            "Logged task T001.",
+        ] {
+            let mut segs = TurnTextSegments::default();
+            append_text(&mut segs.current_segment, full_conclusion);
+            on_tool_started(&mut segs, "Run mcp_cccc_cccc_task");
+            append_text(&mut segs.current_segment, short_ack);
+
+            let selected = select_final_reply_text(&segs);
+            assert!(
+                selected.contains(full_conclusion),
+                "must retain full conclusion for trailing ack `{short_ack}`, got: {selected}"
+            );
+            assert!(
+                selected.ends_with(short_ack),
+                "should keep brief trailing ack `{short_ack}` cleanly appended, got: {selected}"
+            );
+        }
+
+        // Consecutive trailing housekeeping calls (e.g. cccc_task -> "已登记任务" -> cccc_agent_state -> "状态已更新。")
+        // must also retain the substantive body without letting the short ack overwrite it.
+        let mut chained = TurnTextSegments::default();
+        append_text(&mut chained.current_segment, full_conclusion);
+        on_tool_started(&mut chained, "Run mcp_cccc_cccc_task");
+        append_text(&mut chained.current_segment, "已登记任务");
+        on_tool_started(&mut chained, "Run mcp_cccc_cccc_agent_state");
+        append_text(&mut chained.current_segment, "状态已更新。");
+        let chained_selected = select_final_reply_text(&chained);
+        assert!(chained_selected.contains(full_conclusion));
+        assert!(!chained_selected.contains("状态已更新"));
+    }
+
+    #[test]
+    fn does_not_duplicate_when_post_tool_text_is_full_answer_or_pre_text_was_transitional() {
+        // Case 1: Brief transitional preamble before cccc_task -> returns only the post-tool answer.
+        let mut transitional = TurnTextSegments::default();
+        append_text(&mut transitional.current_segment, "我先查一下任务列表");
+        on_tool_started(&mut transitional, "Run mcp_cccc_cccc_task");
+        let post_answer = "当前有 2 个进行中任务：T1224 与 T1225，均在正常推进。";
+        append_text(&mut transitional.current_segment, post_answer);
+        assert_eq!(select_final_reply_text(&transitional), post_answer);
+
+        // Case 2: Brief non-prefix lead-in (<40 chars) before cccc_task -> returns post-tool answer.
+        let mut brief_lead = TurnTextSegments::default();
+        append_text(&mut brief_lead.current_segment, "好的，马上登记。");
+        on_tool_started(&mut brief_lead, "Run mcp_cccc_cccc_task");
+        append_text(&mut brief_lead.current_segment, post_answer);
+        assert_eq!(select_final_reply_text(&brief_lead), post_answer);
+
+        // Case 3: Substantive replacement answer after cccc_task (multiline / full summary)
+        // must NOT concatenate the earlier draft with the full replacement.
+        let mut replacement = TurnTextSegments::default();
+        let draft = "初步排查看到两处配置偏差，准备登记任务并整理最终修复清单以供团队确认，同时核对测试覆盖范围。";
+        let full_replacement = "任务 T001 已创建，完整结论汇总如下：\n1. 已修正配置偏差并补齐回归单测；\n2. 全量验证通过，可以直接合入主线。";
+        append_text(&mut replacement.current_segment, draft);
+        on_tool_started(&mut replacement, "Run mcp_cccc_cccc_task");
+        append_text(&mut replacement.current_segment, full_replacement);
+        assert_eq!(select_final_reply_text(&replacement), full_replacement);
+
+        // Case 4: Trailing short sentence already present in pre-tool body is not duplicated.
+        let mut dup = TurnTextSegments::default();
+        let with_tail = "排查完毕，根因已确认并完成修复，相关改动与单测均已落盘。已登记任务 T001。";
+        append_text(&mut dup.current_segment, with_tail);
+        on_tool_started(&mut dup, "Run mcp_cccc_cccc_task");
+        append_text(&mut dup.current_segment, "已登记任务 T001。");
+        assert_eq!(select_final_reply_text(&dup), with_tail);
     }
 
     #[test]
