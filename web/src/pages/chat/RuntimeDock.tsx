@@ -696,6 +696,7 @@ export function RuntimeDock({
           key={groupId}
           groupId={groupId}
           entries={tickerEntries}
+          suppressed={Boolean(liveTurnSync)}
           settledActorIds={settledActorIds}
         />
         {row}
@@ -741,6 +742,7 @@ export function RuntimeDock({
             key={groupId}
             groupId={groupId}
             entries={tickerEntries}
+            suppressed={Boolean(liveTurnSync)}
             settledActorIds={settledActorIds}
           />
           <div className="flex min-w-0 max-w-full items-end gap-2" data-dock-plate>

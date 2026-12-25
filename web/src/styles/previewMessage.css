@@ -90,6 +90,11 @@
   margin-inline-start: 2rem;
 }
 
+/* AI 文档式平铺回复保持稳定阅读栏宽，避免流式吐出标题/代码块/表格时横向伸缩跳动；用户气泡仍保持 fit-content。 */
+:root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
+  width: min(100% - 2rem, 50rem);
+}
+
 :root[data-ui-style="preview"] .lcd-row[data-lcd-user] .lcd-row-body {
   max-width: min(85%, 38rem);
   margin-inline: 0;
@@ -244,6 +249,10 @@
   :root[data-ui-style="preview"] .lcd-row-body {
     max-width: 100%;
     margin-inline-start: 0;
+  }
+
+  :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
+    width: 100%;
   }
 
   :root[data-ui-style="preview"] .lcd-row-who > .lcd-tile {

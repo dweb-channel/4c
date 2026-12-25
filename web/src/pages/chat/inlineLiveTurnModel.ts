@@ -49,6 +49,8 @@ export type InlineLiveActorTurn = {
   actorId: string;
   actorLabel: string;
   runtime: string;
+  avatarUrl?: string;
+  avatarBadge?: Actor["avatar_badge"];
   mode: "structured" | "pty";
   phase: "thinking" | "working" | "queued" | "waiting" | "error";
   startedAtMs: number | null;
@@ -650,6 +652,8 @@ export function buildInlineLiveTurnModel(args: {
         actorId,
         actorLabel,
         runtime,
+        avatarUrl: String(actor.avatar_url || "").trim() || undefined,
+        avatarBadge: actor.avatar_badge,
         mode: "structured",
         phase,
         startedAtMs,
@@ -704,6 +708,8 @@ export function buildInlineLiveTurnModel(args: {
       actorId,
       actorLabel,
       runtime,
+      avatarUrl: String(actor.avatar_url || "").trim() || undefined,
+      avatarBadge: actor.avatar_badge,
       mode: "pty",
       phase: ptyPhase,
       startedAtMs: parseTsMs(actor.effective_working_updated_at) ?? lastUser.tsMs,
@@ -740,6 +746,8 @@ export function buildInlineLiveTurnModel(args: {
         actorId: target.id,
         actorLabel: String(target.title || target.id),
         runtime: String(target.runtime || "custom").trim() || "custom",
+        avatarUrl: String(target.avatar_url || "").trim() || undefined,
+        avatarBadge: target.avatar_badge,
         mode: managed ? "structured" : "pty",
         phase: "thinking",
         startedAtMs: lastUser.tsMs,
