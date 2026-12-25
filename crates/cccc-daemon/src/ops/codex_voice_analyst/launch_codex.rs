@@ -8,29 +8,6 @@ use std::time::Duration;
 
 impl AnalystSession {
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn launch_prepared(
-        binding: WorkspaceBinding,
-        remote_tui_prefix: Vec<String>,
-        command: Vec<String>,
-        env: BTreeMap<String, String>,
-        resume_thread_id: Option<String>,
-        expected: Option<Change>,
-        purpose: SessionPurpose,
-    ) -> io::Result<Self> {
-        Self::launch_prepared_with_mode(
-            binding,
-            remote_tui_prefix,
-            command,
-            env,
-            resume_thread_id,
-            expected,
-            purpose,
-            cccc_contracts::RuntimeMode::Default,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn launch_prepared_with_mode(
         binding: WorkspaceBinding,
         remote_tui_prefix: Vec<String>,
@@ -160,7 +137,7 @@ impl AnalystSession {
             purpose,
             runtime_mode,
         } = config;
-        let structured_stream = purpose == SessionPurpose::Actor
+        let structured_stream = purpose != SessionPurpose::VoiceSecretary
             && runtime_mode == cccc_contracts::RuntimeMode::Structured;
         process::validate_loopback_endpoint(&endpoint)?;
         let socket =
@@ -291,7 +268,9 @@ impl AnalystSession {
             resume_params["threadId"] = json!(thread_id);
             // Like the model, a reasoning effort given before `app-server`
             // does not reach a resumed thread unless the request names it.
-            if purpose == SessionPurpose::Actor && !reasoning_effort.is_empty() {
+            if (purpose == SessionPurpose::Actor || structured_stream)
+                && !reasoning_effort.is_empty()
+            {
                 resume_params["config"]["model_reasoning_effort"] = json!(reasoning_effort);
             }
             // Only the thread id is used. Full history arrives as one websocket

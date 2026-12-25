@@ -1,3 +1,4 @@
+use super::launch_claude_stream::StreamOwner;
 use super::*;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -59,6 +60,7 @@ impl AnalystSession {
             &host,
             std::iter::empty(),
         );
+        let own_environment = config.environment.clone();
         host.append(&mut config.environment);
         config.environment = host;
         let further = cccc_core::chets::scoped(home)?;
@@ -85,12 +87,6 @@ impl AnalystSession {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "This Voice Analyst Runtime requires ACP mode",
-            ));
-        }
-        if config.runtime_mode == RuntimeMode::Structured {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Voice Analyst does not support runtime_mode=structured",
             ));
         }
         // Messages marked as Chet's belong to the first Chet: Groups can only answer it.
@@ -173,7 +169,7 @@ impl AnalystSession {
                         "CCCC executable is unavailable for Voice Analyst MCP binding",
                     ));
                 }
-                Self::launch_prepared(
+                Self::launch_prepared_with_mode(
                     binding,
                     prepared.remote_tui_prefix,
                     command,
@@ -181,6 +177,23 @@ impl AnalystSession {
                     config.resume_thread_id,
                     None,
                     SessionPurpose::VoiceAnalyst,
+                    config.runtime_mode,
+                )
+                .await
+            }
+            cccc_contracts::ActorRuntime::Claude
+                if config.runtime_mode == RuntimeMode::Structured =>
+            {
+                Self::launch_claude_stream(
+                    home,
+                    binding,
+                    config.command,
+                    config.environment,
+                    StreamOwner::Chet {
+                        own_environment,
+                        private_values: permission_private_values.clone(),
+                        resume: config.resume_thread_id,
+                    },
                 )
                 .await
             }
@@ -297,7 +310,7 @@ impl AnalystSession {
                 binding,
                 config.command,
                 config.environment,
-                actor,
+                StreamOwner::Member(actor),
             )
             .await;
         }
@@ -572,6 +585,8 @@ impl AnalystSession {
             ManagedProtocol::Acp(protocol) => protocol.resumable(),
             ManagedProtocol::Hermes(protocol) => protocol.resumable(),
             ManagedProtocol::Pi(protocol) => protocol.resumable(),
+            // Claude saves a conversation with its first input.
+            ManagedProtocol::ClaudeStream(protocol) => self.thread_resumed || protocol.prompted(),
             _ => true,
         }
     }

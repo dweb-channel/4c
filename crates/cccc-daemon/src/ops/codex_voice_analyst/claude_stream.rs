@@ -77,6 +77,8 @@ pub(super) struct ClaudeStreamClient {
     running: Arc<AtomicBool>,
     /// A submitted input or a turn has not ended.
     busy: Arc<AtomicBool>,
+    /// Claude accepted an input, so it has a conversation to resume.
+    prompted: AtomicBool,
 }
 
 impl ClaudeStreamClient {
@@ -109,6 +111,7 @@ impl ClaudeStreamClient {
             cards,
             running,
             busy,
+            prompted: AtomicBool::new(false),
         })
     }
 
@@ -122,6 +125,10 @@ impl ClaudeStreamClient {
 
     pub(super) fn has_open_prompt(&self) -> bool {
         self.busy.load(Ordering::Acquire)
+    }
+
+    pub(super) fn prompted(&self) -> bool {
+        self.prompted.load(Ordering::Acquire)
     }
 
     async fn call<T>(
@@ -153,16 +160,19 @@ impl ClaudeStreamClient {
     /// Answers once the input is written. Claude queues it, so the turn that
     /// answers it is announced on its own.
     pub(super) async fn start_prompt(&self, delegation_id: &str, text: &str) -> io::Result<String> {
-        self.call(
-            REQUEST_TIMEOUT,
-            "Claude Code's input could not be confirmed; it was not sent again",
-            |response| Command::Prompt {
-                delegation_id: delegation_id.into(),
-                text: text.into(),
-                response,
-            },
-        )
-        .await
+        let turn = self
+            .call(
+                REQUEST_TIMEOUT,
+                "Claude Code's input could not be confirmed; it was not sent again",
+                |response| Command::Prompt {
+                    delegation_id: delegation_id.into(),
+                    text: text.into(),
+                    response,
+                },
+            )
+            .await?;
+        self.prompted.store(true, Ordering::Release);
+        Ok(turn)
     }
 
     /// Whether there was a turn or a submitted input to cancel.

@@ -424,7 +424,7 @@ impl CodexVoiceSessions {
         }
         if let Some(owner) = state.analyst.as_ref()
             && owner.profile_home.is_some()
-            && !owner.matches_launch(analyst_runtime.fingerprint())
+            && !owner.matches_launch(&analyst_runtime)
         {
             return Err(chet_lifecycle::ChetAdmissionGate::RestartRequired.into());
         }
@@ -436,8 +436,7 @@ impl CodexVoiceSessions {
                 .analyst
                 .as_ref()
                 .is_some_and(|analyst| {
-                    analyst.reusable_for_call()
-                        && analyst.matches_launch(analyst_runtime.fingerprint())
+                    analyst.reusable_for_call() && analyst.matches_launch(&analyst_runtime)
                 })
                 .then(|| Arc::clone(state.analyst.as_ref().expect("reusable Voice Analyst")));
             let analyst = if let Some(analyst) = analyst {

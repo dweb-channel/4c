@@ -37,6 +37,7 @@ async fn in_flight_snapshot_includes_starting_native_and_active_inputs_without_w
         origin: AnalystTurnOrigin::Terminal,
         cancelling: false,
         deltas: String::new(),
+        message: String::new(),
         completed_text: String::new(),
         result_overflowed: false,
     });
@@ -671,6 +672,7 @@ async fn inconsistent_opencode_association_suppresses_all_result_text_and_drains
             origin: AnalystTurnOrigin::Group,
             cancelling: false,
             deltas: String::new(),
+            message: String::new(),
             completed_text: "fixture result".into(),
             result_overflowed: false,
         });

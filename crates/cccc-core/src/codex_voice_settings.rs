@@ -1,7 +1,7 @@
 use crate::HomeLayout;
 use crate::fs::{read_json, with_exclusive_lock, write_secret_json};
 use crate::profiles::ProfileStore;
-use cccc_contracts::{ActorRuntime, AgentRuntimeSettings};
+use cccc_contracts::{ActorRuntime, AgentRuntimeSettings, RuntimeMode};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ mod validation;
 pub struct ResolvedAgentRuntime {
     pub runtime: ActorRuntime,
     #[serde(skip_serializing_if = "cccc_contracts::RuntimeMode::is_default")]
-    pub runtime_mode: cccc_contracts::RuntimeMode,
+    pub runtime_mode: RuntimeMode,
     pub command: Vec<String>,
     pub environment: BTreeMap<String, String>,
 }
@@ -26,6 +26,25 @@ impl ResolvedAgentRuntime {
     pub fn fingerprint(&self) -> [u8; 32] {
         let encoded = serde_json::to_vec(self).expect("resolved runtime serializes");
         Sha256::digest(encoded).into()
+    }
+
+    /// The launch behind `fingerprint` when it is this one, or this one as an
+    /// earlier version started it: Chet's Claude and Codex ran in a terminal.
+    #[must_use]
+    pub fn launched_as(&self, fingerprint: [u8; 32]) -> Option<Self> {
+        [self.clone(), self.in_shared_mode()]
+            .into_iter()
+            .find(|launch| launch.fingerprint() == fingerprint)
+    }
+
+    /// A Claude or Codex conversation goes on in either mode, so its mode
+    /// never tells two conversations apart.
+    fn in_shared_mode(&self) -> Self {
+        let mut launch = self.clone();
+        if launch.runtime_mode == RuntimeMode::Structured {
+            launch.runtime_mode = RuntimeMode::Default;
+        }
+        launch
     }
 
     #[must_use]
@@ -57,7 +76,8 @@ impl ResolvedAgentRuntime {
             // in the background job. Resuming the exact session cannot apply
             // changed launch configuration, so any resolved setting change
             // intentionally selects a fresh session.
-            let encoded = serde_json::to_vec(self).expect("resolved Claude runtime serializes");
+            let encoded = serde_json::to_vec(&self.in_shared_mode())
+                .expect("resolved Claude runtime serializes");
             return format!("{:x}", Sha256::digest(encoded));
         }
         identity_fingerprint(self.runtime, &self.environment)
@@ -75,11 +95,12 @@ impl ResolvedAgentRuntime {
         match self.runtime {
             ActorRuntime::Claude => {
                 let files = claude_launch_file_fingerprints(&self.command, cwd)?;
-                let encoded = serde_json::to_vec(&(self, &files))
+                let launch = self.in_shared_mode();
+                let encoded = serde_json::to_vec(&(&launch, &files))
                     .expect("resolved Claude runtime serializes");
                 Ok((
                     format!("{:x}", Sha256::digest(encoded)),
-                    Some(self.launch_parts(&files)),
+                    Some(launch.launch_parts(&files)),
                 ))
             }
             ActorRuntime::Pi => {
@@ -158,13 +179,9 @@ impl LaunchParts {
 
 /// Structured adapters available to Chet. The Secretary checks its own isolation requirements.
 /// Native-terminal-only runtimes and native ACP providers in TUI mode are excluded.
-/// Members alone can use `structured` mode for now.
 /// Grok and Hermes voice roles can use Profiles saved for either member mode.
 #[must_use]
-pub fn supports_structured_runtime(
-    runtime: ActorRuntime,
-    mode: cccc_contracts::RuntimeMode,
-) -> bool {
+pub fn supports_structured_runtime(runtime: ActorRuntime, mode: RuntimeMode) -> bool {
     matches!(
         runtime,
         ActorRuntime::Antigravity
@@ -183,12 +200,11 @@ pub fn supports_structured_runtime(
             | ActorRuntime::Pi
             | ActorRuntime::Qoder
             | ActorRuntime::Vibe
-    ) && mode != cccc_contracts::RuntimeMode::Structured
-        && mode.validate(runtime).is_ok()
+    ) && mode.validate(runtime).is_ok()
         && !requires_explicit_acp(runtime, mode)
 }
 
-pub fn requires_explicit_acp(runtime: ActorRuntime, mode: cccc_contracts::RuntimeMode) -> bool {
+pub fn requires_explicit_acp(runtime: ActorRuntime, mode: RuntimeMode) -> bool {
     !matches!(runtime, ActorRuntime::Grok | ActorRuntime::Hermes)
         && runtime.supports_acp_mode()
         && !runtime.is_headless_acp(mode)
@@ -245,7 +261,25 @@ pub fn resolve(
     settings: &AgentRuntimeSettings,
     custom_environment: &BTreeMap<String, String>,
 ) -> io::Result<ResolvedAgentRuntime> {
+    resolve_runtime(home, settings, custom_environment, true).map(for_chet)
+}
+
+/// The settings as the Secretary launches them, in the mode they name.
+pub(crate) fn resolve_for_secretary(
+    home: &HomeLayout,
+    settings: &AgentRuntimeSettings,
+    custom_environment: &BTreeMap<String, String>,
+) -> io::Result<ResolvedAgentRuntime> {
     resolve_runtime(home, settings, custom_environment, true)
+}
+
+/// Chet has no terminal of its own in Claude and Codex: CCCC shows the
+/// conversation, whatever mode the settings or a Profile name.
+fn for_chet(mut resolved: ResolvedAgentRuntime) -> ResolvedAgentRuntime {
+    if matches!(resolved.runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
+        resolved.runtime_mode = RuntimeMode::Structured;
+    }
+    resolved
 }
 
 /// Compare with a live launch without creating directories or migrating secrets.
@@ -254,7 +288,7 @@ pub fn resolve_existing(
     settings: &AgentRuntimeSettings,
     custom_environment: &BTreeMap<String, String>,
 ) -> io::Result<ResolvedAgentRuntime> {
-    resolve_runtime(home, settings, custom_environment, false)
+    resolve_runtime(home, settings, custom_environment, false).map(for_chet)
 }
 
 fn resolve_runtime(
@@ -302,12 +336,6 @@ fn resolve_runtime(
             "This Voice Analyst Runtime requires runtime_mode=acp",
         ));
     }
-    if resolved.runtime_mode == cccc_contracts::RuntimeMode::Structured {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Voice Analyst does not support runtime_mode=structured",
-        ));
-    }
     if !supports_structured_runtime(resolved.runtime, resolved.runtime_mode) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -319,7 +347,7 @@ fn resolve_runtime(
     }
     validation::validate_private_environment(&resolved.environment)?;
     if matches!(resolved.runtime, ActorRuntime::Grok | ActorRuntime::Hermes) {
-        resolved.runtime_mode = cccc_contracts::RuntimeMode::Acp;
+        resolved.runtime_mode = RuntimeMode::Acp;
     }
     Ok(resolved)
 }

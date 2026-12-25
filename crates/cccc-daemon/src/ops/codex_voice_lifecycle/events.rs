@@ -177,6 +177,7 @@ impl AnalystLifecycle {
                 .as_ref()
                 .is_some_and(|pending| pending.cancelling),
             deltas: String::new(),
+            message: String::new(),
             completed_text: String::new(),
             result_overflowed: false,
         });
@@ -229,6 +230,16 @@ impl AnalystLifecycle {
         };
         if method == "item/agentMessage/delta" && params["turnId"] == active.turn_id {
             if let Some(delta) = params["delta"].as_str() {
+                // Structured Codex sends no final message: its last one is the
+                // answer, as it is for the terminal.
+                let message = params["itemId"].as_str().unwrap_or_default();
+                if self.session.runtime() == cccc_contracts::ActorRuntime::Codex
+                    && active.message != message
+                {
+                    active.message = message.to_owned();
+                    active.deltas.clear();
+                    active.result_overflowed = false;
+                }
                 if active.result_overflowed
                     || active.deltas.len().saturating_add(delta.len()) > MAX_RESULT_BYTES
                 {

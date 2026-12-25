@@ -1633,7 +1633,12 @@ fn profiles_match_analyst_structured_runtimes_including_both_grok_and_hermes_mod
         )
         .expect("Analyst parity");
         assert_eq!(analyst.runtime, resolved.runtime);
-        assert_eq!(analyst.runtime_mode, effective_mode);
+        let analyst_mode = if matches!(runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
+            RuntimeMode::Structured
+        } else {
+            effective_mode
+        };
+        assert_eq!(analyst.runtime_mode, analyst_mode);
         if runtime.supports_acp_mode() && !both_modes {
             profiles
                 .upsert(

@@ -301,11 +301,14 @@ impl AnalystLifecycle {
             cancelling: false,
         });
         state.settled_pending = None;
-        // Grok already receives these instructions in the session's rules.
-        let text = if self.session.owns_conversation()
-            && self.session.runtime() != cccc_contracts::ActorRuntime::Grok
-            && !state.host_context_sent
-        {
+        // These receive the instructions when their session starts.
+        let instructed = matches!(
+            self.session.runtime(),
+            cccc_contracts::ActorRuntime::Grok
+                | cccc_contracts::ActorRuntime::Claude
+                | cccc_contracts::ActorRuntime::Codex
+        );
+        let text = if self.session.owns_conversation() && !instructed && !state.host_context_sent {
             format!("{}\n\n{text}", self.session.analyst_instructions())
         } else {
             text.to_owned()
@@ -646,6 +649,8 @@ impl AnalystLifecycle {
                 return Err(error);
             }
         }
+        // An input refused while the Runtime was stopping can go now.
+        self.queue_notify.notify_one();
         Ok(())
     }
 
@@ -727,6 +732,7 @@ fn active_from(receipt: &TurnReceipt, origin: AnalystTurnOrigin) -> ActiveTurn {
         origin,
         cancelling: false,
         deltas: String::new(),
+        message: String::new(),
         completed_text: String::new(),
         result_overflowed: false,
     }

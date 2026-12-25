@@ -90,7 +90,7 @@ impl AnalystRuntime {
         let current = cccc_core::codex_voice_settings::load(home).and_then(|settings| {
             cccc_core::codex_voice_settings::resolve_existing(home, &settings, &Default::default())
         });
-        !current.is_ok_and(|runtime| self.matches_launch(runtime.fingerprint()))
+        !current.is_ok_and(|runtime| self.matches_launch(&runtime))
     }
 
     pub(super) fn require_current_profile(&self) -> Result<(), chet_lifecycle::ChetAdmissionGate> {
@@ -100,11 +100,12 @@ impl AnalystRuntime {
         Ok(())
     }
 
-    pub(super) fn matches_launch(&self, fingerprint: [u8; 32]) -> bool {
-        self.analyst.held_launch().map_or_else(
+    pub(super) fn matches_launch(&self, runtime: &ResolvedAgentRuntime) -> bool {
+        let running = self.analyst.held_launch().map_or_else(
             || self.launch_runtime.fingerprint(),
             |held| held.fingerprint,
-        ) == fingerprint
+        );
+        runtime.launched_as(running).is_some()
     }
 
     pub(super) fn launch_runtime(&self) -> ResolvedAgentRuntime {

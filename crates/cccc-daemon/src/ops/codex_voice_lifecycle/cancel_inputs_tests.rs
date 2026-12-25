@@ -73,6 +73,7 @@ fn active(turn_id: &str, ids: &[&str]) -> ActiveTurn {
         origin: AnalystTurnOrigin::Terminal,
         cancelling: false,
         deltas: String::new(),
+        message: String::new(),
         completed_text: String::new(),
         result_overflowed: false,
     }
