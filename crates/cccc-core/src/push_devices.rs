@@ -117,11 +117,35 @@ impl PushDeviceStore {
     }
 
     pub fn unregister(&self, push_device_id: &str) -> io::Result<bool> {
+        self.unregister_checked(push_device_id, None)
+    }
+
+    /// Unregisters a push target, enforcing device ownership when called by a
+    /// paired companion device (`owner_device_id = Some(...)`).
+    pub fn unregister_checked(
+        &self,
+        push_device_id: &str,
+        owner_device_id: Option<&str>,
+    ) -> io::Result<bool> {
         let id = push_device_id.trim();
         if id.is_empty() {
             return Ok(false);
         }
-        self.mutate(|doc| Ok(doc.devices.remove(id).is_some()))
+        self.mutate(|doc| {
+            let Some(existing) = doc.devices.get(id) else {
+                return Ok(false);
+            };
+            if let Some(caller_device) = owner_device_id
+                && existing.device_id.as_deref() != Some(caller_device)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "cannot unregister another device's push token",
+                ));
+            }
+            doc.devices.remove(id);
+            Ok(true)
+        })
     }
 
     /// Removes all push targets bound to a companion `device_id` (called on device revocation).

@@ -127,9 +127,14 @@ fn collect_group_needs(
                     if request_id.is_empty() {
                         continue;
                     }
-                    let title = perm["title"]
-                        .as_str()
-                        .or_else(|| perm["summary"].as_str())
+                    let title = ["title", "summary", "reason", "command", "tool", "tool_name"]
+                        .iter()
+                        .find_map(|key| {
+                            perm.get(*key)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                        })
                         .unwrap_or("Approval required");
                     let since = perm["created_at"]
                         .as_str()

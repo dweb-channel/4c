@@ -156,11 +156,13 @@ async fn register_push_device(
 
 async fn unregister_push_device(
     State(state): State<AppState>,
+    device: Option<Extension<AuthenticatedDevice>>,
     Path(push_device_id): Path<String>,
 ) -> ApiResult {
     let home = state.home.clone();
+    let owner_device_id = device.map(|Extension(caller)| caller.device_id);
     let removed = tokio::task::spawn_blocking(move || {
-        PushDeviceStore::new(home)?.unregister(&push_device_id)
+        PushDeviceStore::new(home)?.unregister_checked(&push_device_id, owner_device_id.as_deref())
     })
     .await
     .map_err(|_| ApiError::unavailable("push_unregister_failed", "push unregister failed"))?
@@ -315,6 +317,33 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let push_body = json_body(res).await;
         assert_eq!(push_body["result"]["push_device"]["device_id"], device_id);
+
+        // 3b. Companion device cannot delete another device's push token (403).
+        let other_push = cccc_core::push_devices::PushDeviceStore::new(home.clone())
+            .expect("push store")
+            .register(cccc_contracts::companion::PushDeviceRegisterRequest {
+                platform: cccc_contracts::companion::PushPlatform::Fcm,
+                device_token: "other-device-token".into(),
+                device_id: Some("dev_other".into()),
+                sandbox: false,
+            })
+            .expect("register other");
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!(
+                        "/api/v1/push/devices/{}",
+                        other_push.push_device_id
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {device_token}"))
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
         // 4. Read-only device is blocked (403 scope_denied) from reply and approval endpoints.
         for (uri, payload) in [

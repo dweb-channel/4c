@@ -91,6 +91,7 @@ async fn send(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let mut args = body_object(body)?;
+    normalize_idempotency_alias(&mut args)?;
     web_authority::prepare_user_message(&mut args, &principal)?;
     oversized_text::dispatch(&state, group_id, "send", &mut args).await
 }
