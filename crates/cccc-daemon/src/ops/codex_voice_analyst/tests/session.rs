@@ -73,6 +73,7 @@ async fn a_resumed_actor_thread_must_report_the_new_model_and_effort() {
             process: None,
             delegations: HashMap::new(),
             purpose: SessionPurpose::Actor,
+            runtime_mode: cccc_contracts::RuntimeMode::Default,
         })
         .await;
         match result {
@@ -163,6 +164,7 @@ async fn new_codex_sessions_fail_before_attach_if_durable_history_is_unavailable
                 process: None,
                 delegations: HashMap::new(),
                 purpose,
+                runtime_mode: cccc_contracts::RuntimeMode::Default,
             })
             .await;
             assert!(
@@ -197,6 +199,7 @@ async fn one_delegation_maps_to_one_turn_and_supports_steer_interrupt_and_tui() 
         process: None,
         delegations: HashMap::new(),
         purpose: SessionPurpose::VoiceAnalyst,
+        runtime_mode: cccc_contracts::RuntimeMode::Default,
     })
     .await
     .expect("connect");
@@ -356,6 +359,7 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
         process: None,
         delegations: HashMap::new(),
         purpose: SessionPurpose::VoiceAnalyst,
+        runtime_mode: cccc_contracts::RuntimeMode::Default,
     })
     .await
     .expect("connect");
@@ -411,33 +415,28 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
 const DECLARED_MODEL_CAPTURE: &str =
     include_str!("../../fixtures/codex_thread_model_0_159_1.jsonl");
 
-/// Remove with the first structured adapter: until then neither runtime may
-/// start its session with a terminal under the new mode's name.
+/// Keep Claude gated until its ClaudeStream adapter lands so it never starts
+/// with a terminal under `structured`.
 #[tokio::test]
-async fn structured_mode_starts_nothing_until_its_adapter_exists() {
+async fn structured_mode_keeps_unimplemented_claude_gated() {
     let temp = tempfile::tempdir().expect("workspace");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
-    for runtime in [
-        cccc_contracts::ActorRuntime::Claude,
-        cccc_contracts::ActorRuntime::Codex,
-    ] {
-        let refused = AnalystSession::launch_actor(
-            &home,
-            ActorLaunchConfig {
-                member_environment: Default::default(),
-                workdir: temp.path().into(),
-                group_id: "g_fixture".into(),
-                actor_id: "member".into(),
-                runtime,
-                runtime_mode: cccc_contracts::RuntimeMode::Structured,
-                command: vec![temp.path().join("must-not-run").display().to_string()],
-                environment: Default::default(),
-            },
-        )
-        .await
-        .err()
-        .expect("structured launch is refused");
-        assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
-        assert!(refused.to_string().contains("structured"), "{refused}");
-    }
+    let refused = AnalystSession::launch_actor(
+        &home,
+        ActorLaunchConfig {
+            member_environment: Default::default(),
+            workdir: temp.path().into(),
+            group_id: "g_fixture".into(),
+            actor_id: "member".into(),
+            runtime: cccc_contracts::ActorRuntime::Claude,
+            runtime_mode: cccc_contracts::RuntimeMode::Structured,
+            command: vec![temp.path().join("must-not-run").display().to_string()],
+            environment: Default::default(),
+        },
+    )
+    .await
+    .err()
+    .expect("structured launch is refused for Claude until ClaudeStream lands");
+    assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+    assert!(refused.to_string().contains("structured"), "{refused}");
 }

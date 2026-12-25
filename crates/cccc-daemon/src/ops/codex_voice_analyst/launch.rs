@@ -284,8 +284,9 @@ impl AnalystSession {
             .runtime_mode
             .validate(config.runtime)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        // Neither adapter may fall through to the session with a terminal.
-        if config.runtime_mode == RuntimeMode::Structured {
+        // Only Codex supports `structured` in this branch; keep Claude gated until
+        // the ClaudeStream adapter lands so it never falls through to TUI launch.
+        if config.runtime_mode == RuntimeMode::Structured && config.runtime != ActorRuntime::Codex {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "runtime_mode=structured is not available in this version",
@@ -424,7 +425,7 @@ impl AnalystSession {
                 "CCCC executable is unavailable for Codex Actor MCP binding",
             ));
         }
-        let session = Self::launch_prepared(
+        let session = Self::launch_prepared_with_mode(
             binding,
             prepared.remote_tui_prefix,
             command,
@@ -436,6 +437,7 @@ impl AnalystSession {
                 .as_ref()
                 .and_then(|attempt| attempt.change.clone()),
             SessionPurpose::Actor,
+            config.runtime_mode,
         )
         .await;
         let session = super::super::runtime_session::resume_failure::finish_launch(

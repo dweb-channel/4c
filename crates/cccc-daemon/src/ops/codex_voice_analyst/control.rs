@@ -110,6 +110,7 @@ impl AnalystSession {
     pub(crate) fn permissions(&self) -> Vec<Value> {
         match &self.protocol {
             ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol.permissions(),
+            ManagedProtocol::Codex(protocol) if self.owns_conversation() => protocol.permissions(),
             ManagedProtocol::Pi(protocol) => protocol.permissions(),
             ManagedProtocol::Hermes(protocol) => protocol.permissions(),
             _ => Vec::new(),
@@ -125,6 +126,9 @@ impl AnalystSession {
         self.require_generation(generation)?;
         match &self.protocol {
             ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
+                protocol.respond_permission(request_id, allow).await
+            }
+            ManagedProtocol::Codex(protocol) if self.owns_conversation() => {
                 protocol.respond_permission(request_id, allow).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_permission(request_id, allow).await,
@@ -146,6 +150,9 @@ impl AnalystSession {
         self.require_generation(generation)?;
         match &self.protocol {
             ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
+                protocol.respond_interaction(request_id, reply).await
+            }
+            ManagedProtocol::Codex(protocol) if self.owns_conversation() => {
                 protocol.respond_interaction(request_id, reply).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_interaction(request_id, reply).await,
