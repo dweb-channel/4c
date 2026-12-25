@@ -557,13 +557,18 @@ fn claude_launch_file_fingerprint(
     ))
 }
 
+/// Where Chet's own folder is, whether or not it exists yet.
+pub fn workdir_path(home: &HomeLayout) -> io::Result<PathBuf> {
+    Ok(match crate::chets::scoped(home)? {
+        Some(chet) => crate::chets::folder(home, &chet.id),
+        None => home.root().join("state/codex_voice/analyst-workdir"),
+    })
+}
+
 /// Chet's own folder. The path predates its files and stays: saved conversations and a
 /// Runtime's trust decision are tied to it.
 pub fn workdir(home: &HomeLayout) -> io::Result<PathBuf> {
-    let path = match crate::chets::scoped(home)? {
-        Some(chet) => crate::chets::folder(home, &chet.id),
-        None => home.root().join("state/codex_voice/analyst-workdir"),
-    };
+    let path = workdir_path(home)?;
     std::fs::create_dir_all(&path)?;
     crate::chet_home::prepare(&path, &crate::chets::name(home)?)?;
     path.canonicalize()

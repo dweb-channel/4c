@@ -756,6 +756,7 @@ dependencies = [
  "if-addrs",
  "ignore",
  "mime_guess",
+ "regex",
  "renamore",
  "reqwest 0.12.28",
  "rustix",
