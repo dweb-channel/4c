@@ -49,6 +49,8 @@ export type InlineLiveActorTurn = {
   actorId: string;
   actorLabel: string;
   runtime: string;
+  /** 本回合对应的触发消息 ID，供实时态与落盘后的 WorkRhythmBar 共享展开态键。 */
+  turnEventId: string;
   avatarUrl?: string;
   avatarBadge?: Actor["avatar_badge"];
   mode: "structured" | "pty";
@@ -672,6 +674,7 @@ export function buildInlineLiveTurnModel(args: {
         actorId,
         actorLabel,
         runtime,
+        turnEventId: lastUser.id || String(card?.pendingEventId || "").trim(),
         avatarUrl: String(actor.avatar_url || "").trim() || undefined,
         avatarBadge: actor.avatar_badge,
         mode: "structured",
@@ -729,6 +732,7 @@ export function buildInlineLiveTurnModel(args: {
       actorId,
       actorLabel,
       runtime,
+      turnEventId: lastUser.id,
       avatarUrl: String(actor.avatar_url || "").trim() || undefined,
       avatarBadge: actor.avatar_badge,
       mode: "pty",
@@ -766,6 +770,7 @@ export function buildInlineLiveTurnModel(args: {
         actorId: target.id,
         actorLabel: String(target.title || target.id),
         runtime: String(target.runtime || "custom").trim() || "custom",
+        turnEventId: lastUser.id,
         avatarUrl: String(target.avatar_url || "").trim() || undefined,
         avatarBadge: target.avatar_badge,
         mode: managed ? "structured" : "pty",

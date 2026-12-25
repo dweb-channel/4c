@@ -1,11 +1,12 @@
 import type { Actor } from "../types";
-import { supportsAcpMode } from "../types";
+import { supportsAcpMode, supportsStructuredMode } from "../types";
 
 export function actorSupportsNewSession(
   runtime: Actor["runtime"],
   mode?: Actor["runtime_mode"],
 ): boolean {
   if (supportsAcpMode(runtime) && mode === "acp") return true;
+  if (supportsStructuredMode(runtime) && mode === "structured") return true;
   return ["claude", "codex", "grok", "hermes", "pi", "opencode", "kilo"].includes(
     String(runtime || "")
       .trim()

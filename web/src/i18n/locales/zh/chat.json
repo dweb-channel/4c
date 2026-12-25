@@ -1468,6 +1468,7 @@
   "workRhythm": {
     "elapsed": "用时 {{duration}}",
     "failedPrefix": "失败: {{label}}",
+    "thoughtSummary": "已思考",
     "tools": {
       "actor": "查看成员",
       "actor_notes": "成员备注",
@@ -1509,6 +1510,8 @@
     "responding": "生成回复中",
     "openTerminal": "查看终端",
     "planProgress": "执行计划 · {{done}}/{{total}}",
+    "showAllSteps": "展开全部（{{count}}）",
+    "collapseSteps": "收起",
     "delegationDone": "{{name}} 已完成",
     "delegationSent": "已派发 {{name}}"
   }

@@ -1,5 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { RUNTIME_INFO, type RuntimeMode } from "../../types";
+import {
+  RUNTIME_INFO,
+  normalizeRuntimeModeForRuntime,
+  supportsStructuredMode,
+  type RuntimeMode,
+} from "../../types";
 import { SelectCombobox } from "../SelectCombobox";
 import { useGroupStore } from "../../stores";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
@@ -19,20 +24,28 @@ export function AcpRuntimeMode({
 }) {
   const { t } = useTranslation("actors");
   const runtimeName = runtime;
-  const info = useGroupStore((s) => s.runtimes.find((runtime) => runtime.name === runtimeName));
+  const info = useGroupStore((s) => s.runtimes.find((item) => item.name === runtimeName));
   const status = useGroupStore((s) => s.runtimeDetectionStatus);
+  const isStructuredFamily = supportsStructuredMode(runtime);
+  const altMode: RuntimeMode = isStructuredFamily ? "structured" : "acp";
+  const normalizedValue = normalizeRuntimeModeForRuntime(runtime, value);
+  const runtimeLabel = RUNTIME_INFO[runtime]?.label || runtime;
+  const labelText = isStructuredFamily
+    ? t("structuredMode.label", { runtime: runtimeLabel })
+    : t("acpMode.label", { runtime: runtimeLabel });
+
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-3 space-y-2" data-runtime-mode-selector={altMode}>
       <label className="block text-xs font-medium text-[var(--color-text-muted)]">
-        {t("acpMode.label", { runtime: RUNTIME_INFO[runtime]?.label || runtime })}
+        {labelText}
       </label>
       <SelectCombobox
         className="w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-xl border px-4 py-2.5 text-sm glass-input text-[var(--color-text-primary)] [&>span]:whitespace-normal"
         contentClassName="[&_[role=option]_.truncate]:whitespace-normal"
-        value={value}
-        onChange={(mode) => onChange(mode as RuntimeMode)}
+        value={normalizedValue}
+        onChange={(mode) => onChange(normalizeRuntimeModeForRuntime(runtime, mode as RuntimeMode))}
         disabled={disabled}
-        ariaLabel={t("acpMode.label", { runtime: RUNTIME_INFO[runtime]?.label || runtime })}
+        ariaLabel={labelText}
         items={[
           {
             value: "default",
@@ -40,13 +53,15 @@ export function AcpRuntimeMode({
             description: t(`runtimeDetection.${runtimeDetectionKey(runtime, info, status)}`),
           },
           {
-            value: "acp",
-            label: t("antigravityMode.acp"),
-            description: t(`runtimeDetection.${runtimeDetectionKey(runtime, info, status, "acp")}`),
+            value: altMode,
+            label: isStructuredFamily ? t("structuredMode.option") : t("antigravityMode.acp"),
+            description: t(
+              `runtimeDetection.${runtimeDetectionKey(runtime, info, status, altMode)}`,
+            ),
           },
         ]}
       />
-      {value === "acp" && (
+      {normalizedValue === "acp" && (
         <p className="text-xs leading-5 text-[var(--color-text-muted)]">
           {t(runtime === "antigravity" ? "antigravityMode.hint" : "acpMode.hint")}
           {runtime === "antigravity" && (
@@ -57,6 +72,11 @@ export function AcpRuntimeMode({
               </code>
             </>
           )}
+        </p>
+      )}
+      {normalizedValue === "structured" && (
+        <p className="text-xs leading-5 text-[var(--color-text-muted)]">
+          {t("structuredMode.hint")}
         </p>
       )}
     </div>

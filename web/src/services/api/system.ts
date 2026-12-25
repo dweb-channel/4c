@@ -59,7 +59,8 @@ function isRuntimeInfo(value: unknown): value is RuntimeInfo {
   return (
     !!modes &&
     Object.entries(modes).every(
-      ([mode, available]) => ["default", "acp"].includes(mode) && typeof available === "boolean",
+      ([mode, available]) =>
+        ["default", "acp", "structured"].includes(mode) && typeof available === "boolean",
     )
   );
 }

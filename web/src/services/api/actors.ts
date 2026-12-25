@@ -4,6 +4,7 @@ import type {
   ActorAvatarBadgeColor,
   ActorProfile,
   ActorProfileUsage,
+  RuntimeMode,
 } from "../../types";
 import { normalizeAvatarBadge } from "../../utils/actorAvatarBadge";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
@@ -35,7 +36,7 @@ export type ActorRuntimeSwitchTarget =
       kind: "managed";
       patch: {
         runtime: string;
-        runtime_mode?: "default" | "acp";
+        runtime_mode?: RuntimeMode;
         acp_plugin_id?: string;
         command?: string | string[];
         env?: Record<string, string>;
@@ -228,7 +229,7 @@ export async function addActor(
   command: string,
   envPrivate?: Record<string, string>,
   options?: {
-    runtimeMode?: "default" | "acp";
+    runtimeMode?: RuntimeMode;
     acpPluginId?: string;
     profileId?: string;
     profileScope?: ProfileScope;
@@ -284,7 +285,7 @@ export async function updateActor(
   command?: string,
   title?: string,
   opts?: {
-    runtimeMode?: "default" | "acp";
+    runtimeMode?: RuntimeMode;
     acpPluginId?: string;
     profileId?: string;
     profileScope?: ProfileScope;

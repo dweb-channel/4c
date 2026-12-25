@@ -488,6 +488,12 @@
     "label": "{{runtime}} mode",
     "hint": "ACP uses the native CLI login and its own managed session. There is no terminal; inputs queue until the current task finishes."
   },
+  "structuredMode": {
+    "label": "{{runtime}} mode",
+    "option": "Structured chat · live stream",
+    "badge": "Structured",
+    "hint": "Streams thinking, tool steps, and replies directly in chat using the CLI's native protocol. There is no terminal; new messages queue while busy."
+  },
   "selectRuntime": "Not configured",
   "dotsPause": "Pause CCCC access",
   "dotsPauseHint": "Pauses CCCC delivery and tool access. A task already running in the provider's service may continue.",

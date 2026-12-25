@@ -1468,6 +1468,7 @@
   "workRhythm": {
     "elapsed": "{{duration}}",
     "failedPrefix": "失敗: {{label}}",
+    "thoughtSummary": "思考済み",
     "tools": {
       "actor": "メンバー確認",
       "actor_notes": "メンバーメモ",
@@ -1509,6 +1510,8 @@
     "responding": "応答を生成中",
     "openTerminal": "ターミナルを開く",
     "planProgress": "実行計画 · {{done}}/{{total}}",
+    "showAllSteps": "すべて表示（{{count}}）",
+    "collapseSteps": "折りたたむ",
     "delegationDone": "{{name}} が完了しました",
     "delegationSent": "{{name}} に送信しました"
   }

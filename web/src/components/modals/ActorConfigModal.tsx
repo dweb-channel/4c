@@ -24,7 +24,11 @@ import {
   hasPendingActorSwitch,
   openWebSetup,
 } from "../../features/runtimeSwitch/runtimeSwitchState";
-import { isRetiredRuntime, supportsAcpMode } from "../../types";
+import {
+  isRetiredRuntime,
+  normalizeRuntimeModeForRuntime,
+  supportsRuntimeModeSelection,
+} from "../../types";
 import { GrokActorSetup } from "../webModel/GrokActorSetup";
 import { isWebModelRuntime } from "../../types";
 import { actorGenerationIdentity } from "../../utils/actorIdentity";
@@ -696,7 +700,7 @@ function CreateActorConfigModal({
         onChangeError(t("acpPlugin.requiredError"));
         return;
       }
-      const resolvedRuntimeMode = supportsAcpMode(runtime) ? runtimeMode : "default";
+      const resolvedRuntimeMode = normalizeRuntimeModeForRuntime(runtime, runtimeMode);
       const ok = await Promise.resolve(
         runtime === "deepseek" && !useProfile
           ? avatarBadgeDraft || effectiveFallbackKey
@@ -1071,7 +1075,7 @@ function CreateActorConfigModal({
                                 onChange={setAcpPluginId}
                               />
                             ) : (
-                              supportsAcpMode(runtime) &&
+                              supportsRuntimeModeSelection(runtime) &&
                               !isRetiredRuntime(runtime) && (
                                 <AcpRuntimeMode
                                   runtime={runtime}
@@ -1276,7 +1280,7 @@ function CreateActorConfigModal({
                                             runtime === "deepseek"
                                               ? deepSeekSaveChanges
                                               : undefined,
-                                            supportsAcpMode(runtime) ? runtimeMode : "default",
+                                            normalizeRuntimeModeForRuntime(runtime, runtimeMode),
                                           )
                                         }
                                         disabled={
@@ -1712,7 +1716,7 @@ function EditActorConfigModal({
         runtime !== savedRuntime ||
         (runtime === "acp_plugin" &&
           acpPluginId.trim() !== String(savedActor?.acp_plugin_id || "").trim()) ||
-        (supportsAcpMode(runtime) ? runtimeMode : "default") !==
+        normalizeRuntimeModeForRuntime(runtime, runtimeMode) !==
           (savedActor?.runtime_mode || "default") ||
         (!isWebModelRuntime(runtime) && command.trim() !== baseline.current.command.trim()))) ||
     (editMode === "profile" &&
@@ -2072,7 +2076,7 @@ function EditActorConfigModal({
               ? normalizeDeepSeekSettings(secretChanges)
               : secretChanges,
         ),
-        supportsAcpMode(runtime) ? runtimeMode : "default",
+        normalizeRuntimeModeForRuntime(runtime, runtimeMode),
       );
       const profileId = String(result?.profileId || "").trim();
       if (profileId && result?.useNow) {
@@ -2281,7 +2285,7 @@ function EditActorConfigModal({
             nextRuntime !== savedRuntime ||
             (nextRuntime === "acp_plugin" &&
               acpPluginId.trim() !== String(savedActor?.acp_plugin_id || "").trim()) ||
-            (supportsAcpMode(nextRuntime) ? runtimeMode : "default") !==
+            normalizeRuntimeModeForRuntime(nextRuntime, runtimeMode) !==
               (savedActor?.runtime_mode || "default"))));
     const invoke = async (payload: EditActorSavePayload) => {
       if (needsSwitch && nextRuntime) {
@@ -2416,8 +2420,7 @@ function EditActorConfigModal({
     try {
       await invoke({
         mode: "custom",
-        runtimeMode:
-          runtime === "acp_plugin" ? "acp" : supportsAcpMode(runtime) ? runtimeMode : "default",
+        runtimeMode: normalizeRuntimeModeForRuntime(runtime, runtimeMode),
         ...(runtime === "acp_plugin" ? { acpPluginId: acpPluginId.trim() } : {}),
         setVars: secretSaveChanges.setVars,
         unsetKeys: secretSaveChanges.unsetKeys,
@@ -2955,7 +2958,7 @@ function EditActorConfigModal({
                                 onChange={setAcpPluginId}
                               />
                             ) : (
-                              supportsAcpMode(runtime) &&
+                              supportsRuntimeModeSelection(runtime) &&
                               !isRetiredRuntime(runtime) && (
                                 <AcpRuntimeMode
                                   runtime={runtime}

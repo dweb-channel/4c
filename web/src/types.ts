@@ -400,7 +400,7 @@ export type WebModelDeliveryStatusPayload = {
   recovery_closed?: boolean;
 };
 
-export type RuntimeMode = "default" | "acp";
+export type RuntimeMode = "default" | "acp" | "structured";
 
 export type ActorAvatarBadgeColor =
   | "slate"
@@ -1840,6 +1840,27 @@ export function supportsAcpMode(runtime?: string | null): boolean {
     "vibe",
     "acp_plugin",
   ].includes(runtime || "");
+}
+
+/** Claude Code 与 Codex 支持原生结构化聊天模式（`structured`），与 ACP 家族独立。 */
+export function supportsStructuredMode(runtime?: string | null): boolean {
+  return runtime === "claude" || runtime === "codex";
+}
+
+/** 是否支持在默认 TUI 之外切换结构化模式（ACP 或原生 Structured）。 */
+export function supportsRuntimeModeSelection(runtime?: string | null): boolean {
+  return supportsAcpMode(runtime) || supportsStructuredMode(runtime);
+}
+
+/** 按运行时能力将模式规范化，避免切换运行时后携带不合法模式值。 */
+export function normalizeRuntimeModeForRuntime(
+  runtime: string | null | undefined,
+  mode?: RuntimeMode | null,
+): RuntimeMode {
+  if (runtime === "acp_plugin") return "acp";
+  if (supportsAcpMode(runtime)) return mode === "acp" ? "acp" : "default";
+  if (supportsStructuredMode(runtime)) return mode === "structured" ? "structured" : "default";
+  return "default";
 }
 
 export type SessionSourceKind = "local" | "device";

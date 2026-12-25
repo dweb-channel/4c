@@ -23,7 +23,8 @@ import { fetchDeviceSessionSources } from "../../services/api/sessionNodes";
 import { useGroupStore } from "../../stores";
 import {
   isWebModelRuntime,
-  supportsAcpMode,
+  normalizeRuntimeModeForRuntime,
+  supportsRuntimeModeSelection,
   SUPPORTED_RUNTIMES,
   type Actor,
   type ActorProfile,
@@ -240,9 +241,7 @@ export function RuntimeSwitchControls({
                 runtime,
                 ...(targetKind === "managed"
                   ? {
-                      runtime_mode: supportsAcpMode(runtime)
-                        ? runtimeMode
-                        : ("default" as RuntimeMode),
+                      runtime_mode: normalizeRuntimeModeForRuntime(runtime, runtimeMode),
                       command: savedCommand,
                     }
                   : {}),
@@ -406,7 +405,7 @@ export function RuntimeSwitchControls({
                 }}
                 ariaLabel={t("runtimeSwitch.targetRuntime")}
               />
-              {targetKind === "managed" && supportsAcpMode(runtime) ? (
+              {targetKind === "managed" && supportsRuntimeModeSelection(runtime) ? (
                 <AcpRuntimeMode
                   runtime={runtime}
                   value={runtimeMode}

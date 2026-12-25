@@ -1468,6 +1468,7 @@
   "workRhythm": {
     "elapsed": "{{duration}}",
     "failedPrefix": "Failed: {{label}}",
+    "thoughtSummary": "Thought",
     "tools": {
       "actor": "Inspect members",
       "actor_notes": "Member notes",
@@ -1509,6 +1510,8 @@
     "responding": "Responding",
     "openTerminal": "Open terminal",
     "planProgress": "Plan · {{done}}/{{total}}",
+    "showAllSteps": "Show all ({{count}})",
+    "collapseSteps": "Collapse",
     "delegationDone": "{{name}} finished",
     "delegationSent": "Dispatched to {{name}}"
   }

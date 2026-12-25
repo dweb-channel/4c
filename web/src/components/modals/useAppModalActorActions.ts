@@ -7,8 +7,10 @@ import {
   isWebModelRuntime,
   RUNTIME_INFO,
   type RuntimeInfo,
+  type RuntimeMode,
   type SupportedRuntime,
-  supportsAcpMode,
+  normalizeRuntimeModeForRuntime,
+  supportsRuntimeModeSelection,
 } from "../../types";
 import * as api from "../../services/api";
 import { useGroupStore, useUIStore } from "../../stores";
@@ -418,12 +420,7 @@ export function useAppModalActorActions(args: {
     if (grokBotUrl !== undefined && !isGrokBotUrl(grokBotUrl)) {
       throw new Error(t("settings:grokActor.invalidUrl"));
     }
-    const nextRuntimeMode =
-      nextRuntime === "acp_plugin"
-        ? "acp"
-        : supportsAcpMode(nextRuntime)
-          ? payload.runtimeMode || "default"
-          : "default";
+    const nextRuntimeMode = normalizeRuntimeModeForRuntime(nextRuntime, payload.runtimeMode);
     const currentAcpPluginId = String(savedActor.acp_plugin_id || "").trim();
     const nextAcpPluginId =
       nextRuntime === "acp_plugin" ? String(payload.acpPluginId ?? currentAcpPluginId).trim() : "";
@@ -773,7 +770,7 @@ export function useAppModalActorActions(args: {
               ...(nextRuntime === "acp_plugin" && nextAcpPluginId
                 ? { acpPluginId: nextAcpPluginId }
                 : {}),
-              ...(supportsAcpMode(nextRuntime) || actorSnapshot.runtime_mode === "acp"
+              ...(nextRuntimeMode !== (actorSnapshot.runtime_mode || "default")
                 ? { runtimeMode: nextRuntimeMode }
                 : {}),
             },
@@ -988,7 +985,7 @@ export function useAppModalActorActions(args: {
 
   const handleSaveEditActorAsProfile = async (
     secrets?: ActorSecretSaveChanges,
-    runtimeMode?: "default" | "acp",
+    runtimeMode?: RuntimeMode,
     options?: { savedActor?: boolean },
   ): Promise<SaveActorProfileResult | void> => {
     if (!editingActor || !selectedGroupId) return;
@@ -1024,7 +1021,9 @@ export function useAppModalActorActions(args: {
           id: editProfileSaveRef.current?.profile.id,
           name: name.trim(),
           runtime: profileRuntime,
-          ...(supportsAcpMode(profileRuntime) ? { runtime_mode: profileMode } : {}),
+          ...(supportsRuntimeModeSelection(profileRuntime)
+            ? { runtime_mode: normalizeRuntimeModeForRuntime(profileRuntime, profileMode) }
+            : {}),
           command: isWebModelRuntime(profileRuntime) ? "" : profileCommand,
           submit: String(editingActor.submit || "enter"),
           env: {},
@@ -1165,7 +1164,7 @@ export function useAppModalActorActions(args: {
 
   const handleAddActor = async (
     avatarFile?: File | null,
-    runtimeMode?: "default" | "acp",
+    runtimeMode?: RuntimeMode,
     defaultScopeKey = "",
     environment?: ActorSecretSaveChanges,
     avatarBadge?: ActorAvatarBadge | null,
@@ -1277,7 +1276,9 @@ export function useAppModalActorActions(args: {
               ...fallbackCreateOpts,
               capabilityAutoload,
               defaultScopeKey,
-              ...(supportsAcpMode(newActorRuntime) ? { runtimeMode } : {}),
+              ...(supportsRuntimeModeSelection(newActorRuntime)
+                ? { runtimeMode: normalizeRuntimeModeForRuntime(newActorRuntime, runtimeMode) }
+                : {}),
               ...(newActorRuntime === "acp_plugin" && acpPluginId
                 ? { acpPluginId: acpPluginId.trim() }
                 : {}),
@@ -1356,7 +1357,7 @@ export function useAppModalActorActions(args: {
 
   const handleSaveNewActorAsProfile = async (
     secrets?: ActorSecretSaveChanges,
-    runtimeMode?: "default" | "acp",
+    runtimeMode?: RuntimeMode,
   ) => {
     if (newActorUseProfile) return;
     const parsed = parsePrivateEnvSetText(
@@ -1382,7 +1383,9 @@ export function useAppModalActorActions(args: {
           id: newProfileSaveRef.current?.id,
           name: name.trim(),
           runtime: newActorRuntime,
-          ...(supportsAcpMode(newActorRuntime) ? { runtime_mode: runtimeMode || "default" } : {}),
+          ...(supportsRuntimeModeSelection(newActorRuntime)
+            ? { runtime_mode: normalizeRuntimeModeForRuntime(newActorRuntime, runtimeMode) }
+            : {}),
           command: commandToUse,
           submit: "enter",
           env: {},

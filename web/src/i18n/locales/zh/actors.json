@@ -488,6 +488,12 @@
     "label": "{{runtime}} 模式",
     "hint": "ACP 使用本机 CLI 登录和独立的受管会话。没有原生终端；输入在当前任务结束后执行。"
   },
+  "structuredMode": {
+    "label": "{{runtime}} 模式",
+    "option": "结构化聊天 · 实时流直出",
+    "badge": "结构化",
+    "hint": "使用本机 CLI 原生协议直接流式输出思考、工具步骤和回复，无需原生终端；忙时新消息自动排队。"
+  },
   "selectRuntime": "未配置",
   "dotsPause": "暂停 CCCC 访问",
   "dotsPauseHint": "暂停 CCCC 投递及工具访问；外部服务中已经运行的任务可能继续执行。",

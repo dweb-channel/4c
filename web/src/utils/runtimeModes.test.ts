@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runtimeSelectorItems } from "../components/modals/runtimeSelectorModel";
+import { supportsRuntimeModeSelection, supportsStructuredMode } from "../types";
 import { runtimeDetectionKey } from "./runtimeDetection";
 import { commandChangesWithMode, initialRuntimeMode } from "./runtimeModes";
 
@@ -52,5 +53,33 @@ describe("runtimeModes", () => {
     expect(pluginItem?.disabled).toBe(false);
     expect(pluginItem?.group).toBeUndefined();
     expect(pluginItem?.description).toBeUndefined();
+  });
+
+  it("exposes structured mode only for Claude Code and Codex and detects it via CLI availability", () => {
+    expect(supportsStructuredMode("claude")).toBe(true);
+    expect(supportsStructuredMode("codex")).toBe(true);
+    expect(supportsStructuredMode("antigravity")).toBe(false);
+    expect(supportsStructuredMode("opencode")).toBe(false);
+    expect(supportsRuntimeModeSelection("claude")).toBe(true);
+    expect(supportsRuntimeModeSelection("codex")).toBe(true);
+    expect(supportsRuntimeModeSelection("antigravity")).toBe(true);
+    expect(supportsRuntimeModeSelection("opencode")).toBe(false);
+
+    expect(
+      runtimeDetectionKey(
+        "claude",
+        { name: "claude", display_name: "Claude Code", available: true },
+        "ready",
+        "structured",
+      ),
+    ).toBe("detected");
+    expect(
+      runtimeDetectionKey(
+        "codex",
+        { name: "codex", display_name: "Codex CLI", available: false },
+        "ready",
+        "structured",
+      ),
+    ).toBe("missing");
   });
 });

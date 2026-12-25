@@ -1,10 +1,15 @@
 import { useModalA11y } from "../../../hooks/useModalA11y";
-import { isRetiredRuntime, supportsAcpMode } from "../../../types";
+import {
+  isRetiredRuntime,
+  normalizeRuntimeModeForRuntime,
+  supportsAcpMode,
+  supportsRuntimeModeSelection,
+} from "../../../types";
 import { AcpRuntimeMode } from "../AcpRuntimeMode";
 import { isWebModelRuntime } from "../../../types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActorProfile, ActorProfileUsage } from "../../../types";
+import { ActorProfile, ActorProfileUsage, type RuntimeMode } from "../../../types";
 import * as api from "../../../services/api";
 import { parsePrivateEnvSetText, parsePrivateEnvUnsetText } from "../../../utils/privateEnvInput";
 import { formatCapabilityIdInput, parseCapabilityIdInput } from "../../../utils/capabilityAutoload";
@@ -56,7 +61,7 @@ type EditorState = {
   revision: number;
   name: string;
   runtime: string;
-  runtimeMode: "default" | "acp";
+  runtimeMode: RuntimeMode;
   command: string;
   useDefaultCommand: boolean;
   submit: "enter" | "newline" | "none";
@@ -301,7 +306,7 @@ export function ActorProfilesTab({
           </div>
 
           {!structuredOnly &&
-            supportsAcpMode(editor.runtime) &&
+            supportsRuntimeModeSelection(editor.runtime) &&
             !isRetiredRuntime(editor.runtime) && (
               <AcpRuntimeMode
                 runtime={editor.runtime}
@@ -852,7 +857,9 @@ export function ActorProfilesTab({
         scope: profileScope,
         owner_id: ownerId,
         runtime: editor.runtime,
-        ...(supportsAcpMode(editor.runtime) ? { runtime_mode: editor.runtimeMode } : {}),
+        ...(supportsRuntimeModeSelection(editor.runtime)
+          ? { runtime_mode: normalizeRuntimeModeForRuntime(editor.runtime, editor.runtimeMode) }
+          : {}),
         command:
           isWebModelRuntime(editor.runtime) ||
           (editorSupportsDefaultCommand && editor.useDefaultCommand)

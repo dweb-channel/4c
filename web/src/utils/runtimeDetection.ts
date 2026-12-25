@@ -2,6 +2,7 @@ import {
   isRetiredRuntime,
   isWebModelRuntime,
   supportsAcpMode,
+  supportsStructuredMode,
   type RuntimeInfo,
   type RuntimeMode,
 } from "../types";
@@ -20,7 +21,9 @@ export function runtimeDetectionKey(
   if (status === "error") return "failed";
   const available = supportsAcpMode(runtime)
     ? (info?.mode_availability?.[mode] ?? (mode === "default" ? info?.available : undefined))
-    : info?.available;
+    : supportsStructuredMode(runtime)
+      ? (info?.mode_availability?.[mode] ?? info?.available)
+      : info?.available;
   if (available === undefined) return "unknown";
   return available ? "detected" : "missing";
 }

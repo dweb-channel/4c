@@ -1002,7 +1002,9 @@ export function AgentTab({
       isHeadless
         ? (actor.effective_runtime_mode ?? actor.runtime_mode) === "acp"
           ? "ACP"
-          : ""
+          : (actor.effective_runtime_mode ?? actor.runtime_mode) === "structured"
+            ? t("actors:structuredMode.badge")
+            : ""
         : "TUI",
     ]
       .filter(Boolean)

@@ -1,4 +1,4 @@
-import { supportsAcpMode } from "../../types";
+import { supportsAcpMode, supportsStructuredMode } from "../../types";
 import { useEffect } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { RefreshCw } from "lucide-react";
@@ -61,9 +61,13 @@ export function RuntimeSelector({
     ? runtimeMode === "acp"
       ? "ACP"
       : "TUI"
-    : value === "pi"
-      ? "RPC"
-      : "";
+    : supportsStructuredMode(value)
+      ? runtimeMode === "structured"
+        ? t("structuredMode.badge")
+        : "TUI"
+      : value === "pi"
+        ? "RPC"
+        : "";
 
   const showRecheck = showDetection && captionKey !== "retired";
 

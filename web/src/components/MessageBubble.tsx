@@ -31,7 +31,8 @@ import { getDelegationDisplayText, isDelegationSourceOutbound } from "./messageB
 import { MessagePathContext, messagePathTarget } from "./messageBubble/messagePathContext";
 import { MessageHeadActions, MessageRowFooter } from "./messageBubble/MessageRowActions";
 import { WorkRhythmBar } from "./messageBubble/WorkRhythmBar";
-import { resolveBubbleRhythmActivities } from "./messageBubble/workRhythmActivities";
+import { resolveBubbleTurnTrace } from "./messageBubble/workRhythmActivities";
+import { buildTurnDisclosureKey } from "../stores/turnDisclosureStore";
 import {
   sendQuickReply,
   type QuickReplySource,
@@ -824,9 +825,11 @@ export const MessageBubble = memo(
         ? state.chatByGroup[groupId]?.latestActorActivitiesByActorId?.[senderActorId]
         : undefined,
     );
-    const rhythmActivities = useMemo(() => {
-      if (isUserMessage || ev._streaming) return [];
-      return resolveBubbleRhythmActivities({
+    const bubbleTurnTrace = useMemo(() => {
+      if (isUserMessage || ev._streaming) {
+        return { activities: [], thoughtText: "", turnEventId: "" };
+      }
+      return resolveBubbleTurnTrace({
         msgActivities: msgData?.activities,
         replyToEventId,
         pendingEventId:
@@ -847,6 +850,11 @@ export const MessageBubble = memo(
       msgData,
       replyToEventId,
     ]);
+    const turnDisclosureKey = buildTurnDisclosureKey(
+      groupId,
+      senderActorId,
+      bubbleTurnTrace.turnEventId,
+    );
     const lcdAuthorName = fromReader
       ? t("messageAuthorYou")
       : isUserMessage
@@ -879,8 +887,13 @@ export const MessageBubble = memo(
     ]);
     const bubbleContent = (
       <>
-        {rhythmActivities.length > 0 ? (
-          <WorkRhythmBar activities={rhythmActivities} messageTs={String(ev.ts || "")} />
+        {bubbleTurnTrace.activities.length > 0 || bubbleTurnTrace.thoughtText ? (
+          <WorkRhythmBar
+            activities={bubbleTurnTrace.activities}
+            thoughtText={bubbleTurnTrace.thoughtText}
+            disclosureKey={turnDisclosureKey}
+            messageTs={String(ev.ts || "")}
+          />
         ) : null}
         <MessageBubbleBody
           event={ev}

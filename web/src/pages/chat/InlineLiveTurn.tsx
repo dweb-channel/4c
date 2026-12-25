@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { ActorAvatar } from "../../components/ActorAvatar";
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { ActorAcpControls } from "../../components/headless/ActorAcpControls";
+import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
+import { buildTurnDisclosureKey, useTurnDisclosure } from "../../stores/turnDisclosureStore";
 import { getActorAccentIndex } from "../../types";
 import { normalizeAvatarBadge } from "../../utils/actorAvatarBadge";
 import { classNames } from "../../utils/classNames";
@@ -24,38 +26,114 @@ type InlineLiveTurnProps = {
 };
 
 const RHYTHM_BAR_HEIGHTS = [5, 9, 6, 11, 8, 5];
+const LONG_STREAM_THRESHOLD_CHARS = 3000;
+const SHORT_STREAM_STEP_MS = 40;
+const LONG_STREAM_STEP_MS = 90;
+const CALM_HEADLINE_MS = 500;
+const COMPACT_PLAN_STEP_LIMIT = 4;
 
 /**
- * Coalesces rapid token deltas to ~48ms animation frames so live Markdown
- * grows smoothly in place without per-token layout thrash or flicker.
+ * 基于 rAF 与正文长度自适应节流的流式正文追帧：
+ * 短正文 ~40ms 顺滑跟手，超过 3000 字符自动退让至 ~90ms 保滚动与交互流畅，
+ * 同时在当前正文内存在用户文字选区时温和延后刷新，避免打断复制选中。
  */
-function useSmoothedStreamText(rawText: string, intervalMs = 48): string {
+function useSmoothedStreamText(
+  rawText: string,
+  containerRef: React.RefObject<HTMLElement | null>,
+): string {
   const [displayed, setDisplayed] = useState(rawText);
   const latestRef = useRef(rawText);
   const lastFlushMsRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
     latestRef.current = rawText;
+    const cancelPending = () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    cancelPending();
+
     if (!rawText) {
       setDisplayed("");
       lastFlushMsRef.current = 0;
       return;
     }
-    const now = performance.now();
-    const elapsed = now - lastFlushMsRef.current;
-    if (lastFlushMsRef.current === 0 || elapsed >= intervalMs) {
-      lastFlushMsRef.current = now;
-      setDisplayed(rawText);
-      return;
-    }
-    const timer = window.setTimeout(() => {
+
+    const flush = () => {
+      rafRef.current = null;
+      timerRef.current = null;
+      const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+      const anchorNode = sel && !sel.isCollapsed ? sel.anchorNode : null;
+      if (anchorNode && containerRef.current?.contains(anchorNode)) {
+        // 用户正在选中流式正文时暂缓重绘，待稍后再试，防止选区丢失。
+        timerRef.current = window.setTimeout(() => {
+          rafRef.current = requestAnimationFrame(flush);
+        }, 120);
+        return;
+      }
       lastFlushMsRef.current = performance.now();
       setDisplayed(latestRef.current);
-    }, intervalMs - elapsed);
-    return () => window.clearTimeout(timer);
-  }, [rawText, intervalMs]);
+    };
+
+    const stepMs =
+      rawText.length > LONG_STREAM_THRESHOLD_CHARS ? LONG_STREAM_STEP_MS : SHORT_STREAM_STEP_MS;
+    const now = performance.now();
+    const elapsed = now - lastFlushMsRef.current;
+    if (lastFlushMsRef.current === 0 || elapsed >= stepMs) {
+      rafRef.current = requestAnimationFrame(flush);
+    } else {
+      timerRef.current = window.setTimeout(() => {
+        rafRef.current = requestAnimationFrame(flush);
+      }, stepMs - elapsed);
+    }
+
+    return cancelPending;
+  }, [containerRef, rawText]);
 
   return displayed;
+}
+
+/**
+ * 冷静摘要节流：首个状态 0ms 立即展示，高频工具切换最多每 `calmMs`（默认 500ms）更新一次，
+ * 避免 1 秒内连续调多个工具时头部摘要高频闪烁；最终状态在窗口到期时必落地。
+ */
+function useCalmLiveHeadline(rawHeadline: string, calmMs = CALM_HEADLINE_MS): string {
+  const [shown, setShown] = useState(rawHeadline);
+  const lastChangedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!rawHeadline) {
+      setShown("");
+      lastChangedAtRef.current = 0;
+      return;
+    }
+    if (shown === rawHeadline) return;
+    const now = performance.now();
+    const elapsed = now - lastChangedAtRef.current;
+    if (lastChangedAtRef.current === 0 || elapsed >= calmMs) {
+      lastChangedAtRef.current = now;
+      setShown(rawHeadline);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => {
+        lastChangedAtRef.current = performance.now();
+        setShown(rawHeadline);
+      },
+      Math.max(0, calmMs - elapsed),
+    );
+    return () => window.clearTimeout(timer);
+  }, [calmMs, rawHeadline, shown]);
+
+  return shown;
 }
 
 function statusTextForTurn(
@@ -67,24 +145,26 @@ function statusTextForTurn(
   if (activePlan) return activePlan.content;
   switch (turn.statusKey) {
     case "thinking":
-      return t("inlineLive.statusThinking", { defaultValue: "思考中" });
+      return t("inlineLive.statusThinking", { defaultValue: "Thinking" });
     case "queued":
-      return t("inlineLive.statusQueued", { defaultValue: "排队等待处理" });
+      return t("inlineLive.statusQueued", { defaultValue: "Queued" });
     case "waiting":
-      return t("inlineLive.statusWaiting", { defaultValue: "等待输入或确认" });
+      return t("inlineLive.statusWaiting", { defaultValue: "Waiting for input or confirmation" });
     case "error":
-      return t("inlineLive.statusError", { defaultValue: "运行遇到异常，可查看终端" });
+      return t("inlineLive.statusError", { defaultValue: "Runtime error, check terminal" });
     case "ptyPermission":
-      return t("inlineLive.statusPtyPermission", { defaultValue: "等待终端权限确认" });
+      return t("inlineLive.statusPtyPermission", {
+        defaultValue: "Waiting for terminal permission",
+      });
     case "ptyAuth":
-      return t("inlineLive.statusPtyAuth", { defaultValue: "等待终端登录授权" });
+      return t("inlineLive.statusPtyAuth", { defaultValue: "Waiting for terminal sign-in" });
     case "ptyQuestion":
-      return t("inlineLive.statusPtyQuestion", { defaultValue: "等待终端输入" });
+      return t("inlineLive.statusPtyQuestion", { defaultValue: "Waiting for terminal input" });
     case "ptyWorking":
-      return t("inlineLive.statusPtyWorking", { defaultValue: "终端执行中" });
+      return t("inlineLive.statusPtyWorking", { defaultValue: "Running in terminal" });
     case "working":
     default:
-      return t("inlineLive.statusWorking", { defaultValue: "处理中" });
+      return t("inlineLive.statusWorking", { defaultValue: "Working" });
   }
 }
 
@@ -96,6 +176,7 @@ function DelegationInlineRow({ row, isDark }: { row: InlineDelegationRow; isDark
     <div className="my-1 ml-8" data-inline-delegation={row.actorId}>
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
         className="group flex w-full items-start gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] leading-5 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-bg-hover)]"
       >
@@ -117,11 +198,11 @@ function DelegationInlineRow({ row, isDark }: { row: InlineDelegationRow; isDark
             {isDone
               ? t("inlineLive.delegationDone", {
                   name: row.actorLabel,
-                  defaultValue: `${row.actorLabel} 已完成`,
+                  defaultValue: `${row.actorLabel} finished`,
                 })
               : t("inlineLive.delegationSent", {
                   name: row.actorLabel,
-                  defaultValue: `已派发 ${row.actorLabel}`,
+                  defaultValue: `Dispatched to ${row.actorLabel}`,
                 })}
           </span>
           <span className="ml-1.5 text-[var(--color-text-tertiary)]">{row.summary}</span>
@@ -134,11 +215,11 @@ function DelegationInlineRow({ row, isDark }: { row: InlineDelegationRow; isDark
           )}
         </span>
       </button>
-      {expanded && (
-        <div className="ml-6 mt-1 border-l border-[var(--color-border-secondary)] pl-3 text-xs leading-5 whitespace-pre-wrap text-[var(--color-text-secondary)]">
+      <SmoothDisclosure open={expanded}>
+        <div className="ml-6 mt-1 border-l border-[var(--color-border-secondary)] pl-3 text-xs leading-5 whitespace-pre-wrap break-words text-[var(--color-text-secondary)]">
           {row.fullText}
         </div>
-      )}
+      </SmoothDisclosure>
     </div>
   );
 }
@@ -159,7 +240,10 @@ function ActorLiveTurnRow({
   onOpenRuntimeActor: (actorId: string) => void;
 }) {
   const { t } = useTranslation("chat");
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const disclosureKey = buildTurnDisclosureKey(groupId, turn.actorId, turn.turnEventId);
+  const [detailsExpanded, setDetailsExpanded] = useTurnDisclosure(disclosureKey, false);
+  const [planExpanded, setPlanExpanded] = useState(false);
+  const markdownContainerRef = useRef<HTMLDivElement | null>(null);
   const elapsed = formatElapsedSeconds(turn.startedAtMs, nowMs);
   const completedCount = turn.completedTools.length;
   const completedPlanCount = turn.planSteps.filter((step) => step.status === "completed").length;
@@ -173,16 +257,13 @@ function ActorLiveTurnRow({
         .join("\n\n"),
     [turn.narrativeBlocks],
   );
-  const smoothedMarkdown = useSmoothedStreamText(rawMarkdown, 48);
-  const hasDetails = completedCount > 0 || Boolean(turn.thoughtText);
+  const smoothedMarkdown = useSmoothedStreamText(rawMarkdown, markdownContainerRef);
+  const hasDetails = completedCount > 0 || Boolean(turn.activeTool) || Boolean(turn.thoughtText);
 
-  // Build the 1-line rhythm summary positioned identically to the settled WorkRhythmBar
-  // so transition to the finalized MessageBubble produces zero vertical or horizontal shift.
-  const rhythmHeadline = useMemo(() => {
-    const parts: string[] = [];
-    if (turn.activeTool) {
-      parts.push(turn.activeTool.summary);
-    } else if (rawMarkdown) {
+  // 冷静节流仅作用于变化频繁的动作文本；耗时秒数直接拼接，保证计时顺畅不卡顿。
+  const rawActionHeadline = useMemo(() => {
+    if (turn.activeTool) return turn.activeTool.summary;
+    if (rawMarkdown) {
       if (completedCount > 0) {
         const unique: string[] = [];
         for (const step of turn.completedTools) {
@@ -192,20 +273,27 @@ function ActorLiveTurnRow({
           }
           if (unique.length >= 2) break;
         }
-        if (unique.length > 0) parts.push(...unique);
-        else parts.push(t("inlineLive.responding", { defaultValue: "生成回复中" }));
-      } else {
-        parts.push(t("inlineLive.responding", { defaultValue: "生成回复中" }));
+        if (unique.length > 0) return unique.join(" · ");
       }
-    } else if (turn.thoughtText && !turn.planSteps.length) {
-      const snippet = turn.thoughtText.replace(/\s+/g, " ").trim();
-      parts.push(snippet.length > 44 ? `${snippet.slice(0, 43)}…` : snippet);
-    } else {
-      parts.push(statusTextForTurn(turn, t));
+      return t("inlineLive.responding", { defaultValue: "Responding" });
     }
-    if (elapsed) parts.push(elapsed);
-    return parts.join(" · ");
-  }, [completedCount, elapsed, rawMarkdown, t, turn]);
+    if (turn.thoughtText && !turn.planSteps.length) {
+      return t("inlineLive.statusThinking", { defaultValue: "Thinking" });
+    }
+    return statusTextForTurn(turn, t);
+  }, [completedCount, rawMarkdown, t, turn]);
+  const calmActionHeadline = useCalmLiveHeadline(rawActionHeadline, CALM_HEADLINE_MS);
+  const rhythmHeadline = elapsed ? `${calmActionHeadline} · ${elapsed}` : calmActionHeadline;
+
+  // 超过 4 步的执行计划默认折叠为当前进行中与相邻步骤，避免长计划挤占过多垂直空间。
+  const canCompactPlan = turn.planSteps.length > COMPACT_PLAN_STEP_LIMIT;
+  const visiblePlanSteps = useMemo(() => {
+    if (!canCompactPlan || planExpanded) return turn.planSteps;
+    const activeIdx = turn.planSteps.findIndex((step) => step.status === "in_progress");
+    const pivot = activeIdx >= 0 ? activeIdx : Math.max(0, completedPlanCount - 1);
+    const start = Math.max(0, Math.min(pivot - 1, turn.planSteps.length - 3));
+    return turn.planSteps.slice(start, start + 3);
+  }, [canCompactPlan, completedPlanCount, planExpanded, turn.planSteps]);
 
   return (
     <div data-message-row="true" className="pb-4">
@@ -216,7 +304,7 @@ function ActorLiveTurnRow({
         data-inline-live-actor={turn.actorId}
         data-inline-live-mode={turn.mode}
       >
-        {/* Identical header geometry to MessageBubble (.lcd-row-head) */}
+        {/* 与 MessageBubble (.lcd-row-head) 保持完全同几何，落盘切换 0px 跳动 */}
         <div className="lcd-row-head">
           <span className="lcd-row-who">
             <ActorAvatar
@@ -238,22 +326,23 @@ function ActorLiveTurnRow({
               className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-bg-hover)] hover:text-[var(--color-text-primary)]"
             >
               <Terminal className="h-3 w-3" />
-              <span>{t("inlineLive.openTerminal", { defaultValue: "查看终端" })}</span>
+              <span>{t("inlineLive.openTerminal", { defaultValue: "Open terminal" })}</span>
             </button>
           )}
         </div>
 
-        {/* Identical body indentation (margin-inline-start: 2rem) and content typography to MessageBubble */}
+        {/* 与 MessageBubble 保持相同左缩进（2rem）与正文阅读宽度 */}
         <div className="lcd-row-body">
           <div className="lcd-row-content">
-            {/* 1:1 counterpart of settled WorkRhythmBar: 6 micro 2px bars + quiet tabular summary */}
+            {/* 6 根 2px 呼吸节奏条 + 一行冷静摘要，与落盘 WorkRhythmBar 1:1 几何对齐 */}
             <div className="mb-1.5" data-inline-live-rhythm>
               <button
                 type="button"
                 disabled={!hasDetails}
+                aria-expanded={hasDetails ? detailsExpanded : undefined}
                 onClick={() => hasDetails && setDetailsExpanded((prev) => !prev)}
                 className={classNames(
-                  "group/rhythm inline-flex max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[11.5px] text-[var(--color-text-tertiary)] transition-colors",
+                  "group/rhythm inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[11.5px] leading-4 text-[var(--color-text-tertiary)] transition-colors",
                   hasDetails
                     ? "cursor-pointer hover:text-[var(--color-text-secondary)]"
                     : "cursor-default",
@@ -284,52 +373,99 @@ function ActorLiveTurnRow({
                 ) : null}
               </button>
 
-              {detailsExpanded && hasDetails && (
-                <div className="mt-1 ml-1 space-y-1.5 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">
-                  {turn.thoughtText && (
+              <SmoothDisclosure open={detailsExpanded && hasDetails}>
+                <div className="mt-1 ml-1 space-y-2 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">
+                  {turn.thoughtText ? (
                     <div
-                      className="whitespace-pre-wrap leading-5 text-[var(--color-text-tertiary)]"
+                      className="max-h-60 overflow-y-auto pr-1 whitespace-pre-wrap break-words leading-5 text-[var(--color-text-tertiary)]"
                       data-inline-live-thought
                     >
                       {turn.thoughtText}
                     </div>
-                  )}
-                  {completedCount > 0 && (
+                  ) : null}
+                  {completedCount > 0 || turn.activeTool ? (
                     <ul className="space-y-1" data-inline-live-tools>
                       {turn.completedTools.map((step) => (
-                        <li key={step.id} className="leading-5">
-                          <span>{step.summary}</span>
-                          {step.detail && step.detail !== step.summary && (
-                            <span className="ml-1.5 font-mono text-[11px] text-[var(--color-text-tertiary)]">
-                              {step.detail}
+                        <li key={step.id} className="flex min-w-0 items-start gap-1.5 leading-5">
+                          <span
+                            aria-hidden="true"
+                            className="mt-1 flex h-3 w-3 shrink-0 items-center justify-center text-[var(--color-text-tertiary)] opacity-75"
+                          >
+                            <Check className="h-2.5 w-2.5" strokeWidth={2.2} />
+                          </span>
+                          <span className="min-w-0 flex-1 break-words">
+                            <span className="text-[var(--color-text-tertiary)]">
+                              {step.summary}
                             </span>
-                          )}
+                            {step.detail && step.detail !== step.summary ? (
+                              <span className="ml-1.5 font-mono text-[11px] break-all text-[var(--color-text-secondary)]">
+                                {step.detail}
+                              </span>
+                            ) : null}
+                          </span>
                         </li>
                       ))}
+                      {turn.activeTool ? (
+                        <li
+                          key={`active:${turn.activeTool.id}`}
+                          data-inline-live-active-tool
+                          className="flex min-w-0 items-start gap-1.5 leading-5"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="mt-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-text-primary)] animate-pulse motion-reduce:animate-none"
+                          />
+                          <span className="min-w-0 flex-1 break-words">
+                            <span className="font-medium text-[var(--color-text-secondary)]">
+                              {turn.activeTool.summary}
+                            </span>
+                            {turn.activeTool.detail &&
+                            turn.activeTool.detail !== turn.activeTool.summary ? (
+                              <span className="ml-1.5 font-mono text-[11px] break-all text-[var(--color-text-tertiary)]">
+                                {turn.activeTool.detail}
+                              </span>
+                            ) : null}
+                          </span>
+                        </li>
+                      ) : null}
                     </ul>
-                  )}
+                  ) : null}
                 </div>
-              )}
+              </SmoothDisclosure>
             </div>
 
-            {/* Native ACP plan checklist (clean static typography, no shimmer sweep) */}
+            {/* 去重卡片框后的轻量执行计划：1.5px 细竖线 + 一行进度，超过 4 步可收折 */}
             {turn.planSteps.length > 0 && (
               <div
-                className="mb-2 rounded-lg border border-[var(--color-border-secondary)]/70 bg-[var(--color-bg-secondary)]/45 px-3 py-2 text-xs"
+                className="mb-2 ml-1 border-l-[1.5px] border-[var(--color-border-secondary)] pl-2.5 text-xs"
                 data-inline-live-plan
               >
-                <div className="mb-1.5 flex items-center gap-1.5 font-medium text-[var(--color-text-secondary)]">
+                <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--color-text-secondary)]">
                   <ListChecks className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-tertiary)]" />
-                  <span>
+                  <span className="tabular-nums">
                     {t("inlineLive.planProgress", {
                       done: completedPlanCount,
                       total: turn.planSteps.length,
-                      defaultValue: `执行计划 · ${completedPlanCount}/${turn.planSteps.length}`,
+                      defaultValue: `Plan · ${completedPlanCount}/${turn.planSteps.length}`,
                     })}
                   </span>
+                  {canCompactPlan ? (
+                    <button
+                      type="button"
+                      onClick={() => setPlanExpanded((prev) => !prev)}
+                      className="ml-1 text-[11px] font-normal text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
+                    >
+                      {planExpanded
+                        ? t("inlineLive.collapseSteps", { defaultValue: "Collapse" })
+                        : t("inlineLive.showAllSteps", {
+                            count: turn.planSteps.length,
+                            defaultValue: `Show all (${turn.planSteps.length})`,
+                          })}
+                    </button>
+                  ) : null}
                 </div>
                 <ul className="space-y-1">
-                  {turn.planSteps.map((step, idx) => (
+                  {visiblePlanSteps.map((step, idx) => (
                     <li
                       key={`${idx}:${step.content}`}
                       className="flex items-start gap-2 leading-5"
@@ -365,21 +501,23 @@ function ActorLiveTurnRow({
               </div>
             )}
 
-            {/* Live Markdown body: identical renderer, width, font-size, and spacing as settled MessageBubble */}
+            {/* 流式 Markdown 正文：与落盘 MessageBubble 同渲染器、同宽度、同字号 */}
             {smoothedMarkdown ? (
-              <LazyMarkdownRenderer
-                content={smoothedMarkdown}
-                isDark={isDark}
-                className="max-w-full"
-                fallback={
-                  <div className="max-w-full break-words whitespace-pre-wrap text-[var(--color-text-primary)]">
-                    {smoothedMarkdown}
-                  </div>
-                }
-              />
+              <div ref={markdownContainerRef}>
+                <LazyMarkdownRenderer
+                  content={smoothedMarkdown}
+                  isDark={isDark}
+                  className="max-w-full"
+                  fallback={
+                    <div className="max-w-full break-words whitespace-pre-wrap text-[var(--color-text-primary)]">
+                      {smoothedMarkdown}
+                    </div>
+                  }
+                />
+              </div>
             ) : null}
 
-            {/* Inline ACP permission / interaction confirmation when blocked */}
+            {/* 结构化权限与交互确认控件（适用于 ACP 与原生 Structured 模式） */}
             {turn.mode === "structured" && !readOnly && (
               <ActorAcpControls
                 groupId={groupId}

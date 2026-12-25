@@ -1,7 +1,9 @@
-import { memo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { memo } from "react";
+import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { StreamingActivity } from "../../types";
+import { useTurnDisclosure } from "../../stores/turnDisclosureStore";
+import { SmoothDisclosure } from "../ui/SmoothDisclosure";
 
 const DEFAULT_CCCC_TOOL_LABELS: Record<string, string> = {
   actor: "Inspect members",
@@ -59,6 +61,22 @@ function isInternalReplyTool(item: StreamingActivity): boolean {
   return /cccc_message_(?:reply|send)|cccc_inbox_read|cccc_bootstrap/.test(raw);
 }
 
+function isPureThinkingItem(item: StreamingActivity): boolean {
+  const kind = String(item.kind || "")
+    .trim()
+    .toLowerCase();
+  const rawType = String(item.raw_item_type || "")
+    .trim()
+    .toLowerCase();
+  const hasToolTarget = Boolean(
+    String(item.tool_name || "").trim() ||
+    String(item.command || "").trim() ||
+    (Array.isArray(item.file_paths) && item.file_paths.length > 0),
+  );
+  if (hasToolTarget) return false;
+  return kind === "thinking" || rawType === "reasoning";
+}
+
 function formatDurationSeconds(activities: StreamingActivity[], messageTs?: string): string {
   const times = activities
     .map((item) => Date.parse(String(item.ts || "")))
@@ -72,34 +90,51 @@ function formatDurationSeconds(activities: StreamingActivity[], messageTs?: stri
   return `${Math.floor(sec / 60)}m ${sec % 60}s`;
 }
 
+function formatToolTarget(item: StreamingActivity): string {
+  if (item.command) return String(item.command).replace(/\s+/g, " ").trim();
+  if (Array.isArray(item.file_paths) && item.file_paths.length > 0) {
+    return item.file_paths.slice(0, 3).join(", ");
+  }
+  if (item.query) return String(item.query).replace(/\s+/g, " ").trim();
+  return "";
+}
+
 /**
- * 2px monochrome "work rhythm bar" (inspired by Cindy & visual baseline v2):
- * folds completed background steps of an AI turn into one quiet horizontal rhythm strip
- * with 6 micro vertical bars, concise step labels, and elapsed time.
+ * 2px 单色节奏条：将本轮收口后的思考摘要与工具步骤折叠为一行静默入口，
+ * 与 `InlineLiveTurn` 共享 `disclosureKey`（实时态点开则落盘后延续展开），
+ * 展开区使用纯 CSS 高度平滑过渡且思考正文限高独立滚动。
  */
 export const WorkRhythmBar = memo(function WorkRhythmBar({
   activities,
+  thoughtText = "",
+  disclosureKey = null,
   messageTs,
 }: {
   activities: StreamingActivity[];
+  thoughtText?: string;
+  disclosureKey?: string | null;
   messageTs?: string;
 }) {
   const { t } = useTranslation("chat");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useTurnDisclosure(disclosureKey, false);
   const resolveToolLabel = (key: string, fallback: string) =>
     t(`workRhythm.tools.${key}`, { defaultValue: fallback });
   const formatFailed = (label: string) =>
     t("workRhythm.failedPrefix", { label, defaultValue: `Failed: ${label}` });
+  const trimmedThought = String(thoughtText || "").trim();
+
   const rawItems = Array.isArray(activities)
     ? activities.filter(
         (item) =>
           item &&
           item.kind !== "plan" &&
+          !isPureThinkingItem(item) &&
           !isInternalReplyTool(item) &&
           cleanStep(item.summary || item.tool_name, resolveToolLabel).label,
       )
     : [];
-  if (rawItems.length === 0) return null;
+
+  if (rawItems.length === 0 && !trimmedThought) return null;
 
   const succeededLabels = new Set<string>();
   const parsedItems = rawItems.map((item) => {
@@ -118,25 +153,33 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
     }
     if (uniqueLabels.length >= 3) break;
   }
-  const duration = formatDurationSeconds(rawItems, messageTs);
+  const duration = formatDurationSeconds(
+    rawItems.length > 0 ? rawItems : Array.isArray(activities) ? activities : [],
+    messageTs,
+  );
   const durationLabel = duration
     ? t("workRhythm.elapsed", { duration, defaultValue: duration })
     : "";
-  const summaryLine = [
-    ...uniqueLabels,
-    ...(items.length > uniqueLabels.length ? [`+${items.length - uniqueLabels.length}`] : []),
-    ...(durationLabel ? [durationLabel] : []),
-  ].join(" · ");
+  const summaryParts =
+    uniqueLabels.length > 0
+      ? [
+          ...uniqueLabels,
+          ...(items.length > uniqueLabels.length ? [`+${items.length - uniqueLabels.length}`] : []),
+        ]
+      : [t("workRhythm.thoughtSummary", { defaultValue: "Thought" })];
+  if (durationLabel) summaryParts.push(durationLabel);
+  const summaryLine = summaryParts.join(" · ");
 
-  // 6 micro 2px vertical rhythm bars whose heights reflect step density.
+  // 6 micro 2px vertical rhythm bars aligned identically with InlineLiveTurn.
   const barHeights = [5, 9, 6, 11, 8, 5];
 
   return (
     <div className="mb-1.5" data-work-rhythm-bar>
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="group inline-flex max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[11.5px] text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-secondary)]"
+        className="group inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[11.5px] leading-4 text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-secondary)]"
       >
         <span
           aria-hidden="true"
@@ -158,20 +201,51 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
         )}
       </button>
 
-      {expanded && (
-        <ul className="mt-1 ml-1 space-y-1 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">
-          {items.map(({ item, label, failed }) => (
-            <li key={item.id} className="leading-5">
-              <span>{failed ? formatFailed(label) : label}</span>
-              {item.command && (
-                <span className="ml-1.5 font-mono text-[11px] text-[var(--color-text-tertiary)]">
-                  {String(item.command).replace(/\s+/g, " ").trim()}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <SmoothDisclosure open={expanded}>
+        <div className="mt-1 ml-1 space-y-2 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">
+          {trimmedThought ? (
+            <div
+              data-work-rhythm-thought
+              className="max-h-60 overflow-y-auto pr-1 whitespace-pre-wrap break-words leading-5 text-[var(--color-text-tertiary)]"
+            >
+              {trimmedThought}
+            </div>
+          ) : null}
+          {items.length > 0 ? (
+            <ul className="space-y-1">
+              {items.map(({ item, label, failed }) => {
+                const target = formatToolTarget(item);
+                return (
+                  <li key={item.id} className="flex min-w-0 items-start gap-1.5 leading-5">
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 flex h-3 w-3 shrink-0 items-center justify-center text-[var(--color-text-tertiary)] opacity-75"
+                    >
+                      <Check className="h-2.5 w-2.5" strokeWidth={2.2} />
+                    </span>
+                    <span className="min-w-0 flex-1 break-words">
+                      <span
+                        className={
+                          failed
+                            ? "text-amber-700 dark:text-amber-300"
+                            : "text-[var(--color-text-tertiary)]"
+                        }
+                      >
+                        {failed ? formatFailed(label) : label}
+                      </span>
+                      {target ? (
+                        <span className="ml-1.5 font-mono text-[11px] break-all text-[var(--color-text-secondary)]">
+                          {target}
+                        </span>
+                      ) : null}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
+      </SmoothDisclosure>
     </div>
   );
 });
