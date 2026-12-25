@@ -126,4 +126,67 @@ describe("ChatMembers invite entry", () => {
     await act(async () => useUIStore.setState({ isWebAdmin: true, webReadOnly: true }));
     expect(host.querySelector("[data-chat-members-invite]")).toBeNull();
   });
+
+  it("renders custom avatars for own actors, runtime logos for shared peers, fallback Bot for unknown runtimes, and dimmed style when disabled", async () => {
+    const customActors: Actor[] = [
+      {
+        id: "w-helper1",
+        title: "Helper 1",
+        runtime: "codex",
+        enabled: true,
+        avatar_url: "/api/v1/avatars/w-helper1.png",
+      },
+      { id: "w-helper2", title: "Helper 2", runtime: "claude", enabled: false },
+    ];
+    useGroupStore.setState({
+      groupDoc: {
+        group_id: "g-shared",
+        shared_group: {
+          handle: "waterbang",
+          owner: true,
+          read_only: false,
+          people: [{ handle: "andy", name: "Andy", owner: false, removed: false }],
+          agents: [
+            {
+              id: "andy-agy",
+              handle: "andy",
+              title: "z-helper",
+              enabled: true,
+              runtime: "antigravity",
+            },
+            {
+              id: "andy-unknown",
+              handle: "andy",
+              title: "legacy-bot",
+              enabled: true,
+              runtime: "mystery_ai",
+            },
+          ],
+        },
+      },
+    });
+    await act(async () =>
+      root.render(
+        <ChatMembers
+          groupId="g-shared"
+          actors={customActors}
+          header={header}
+          compact={false}
+          canSelect
+          selected={[]}
+          composer={createRef<HTMLTextAreaElement>()}
+        />,
+      ),
+    );
+    const imgs = [...host.querySelectorAll("img")].map((img) => img.getAttribute("src") || "");
+    expect(imgs.some((src) => src.includes("/api/v1/avatars/w-helper1.png"))).toBe(true);
+    expect(imgs.some((src) => src.includes("logos/antigravity.svg"))).toBe(true);
+    // Only andy-unknown falls back to the generic Bot icon.
+    expect(host.querySelectorAll("[data-shared-agent-fallback]")).toHaveLength(1);
+    // Disabled own actor keeps dimmed styling.
+    const disabledRow = [...host.querySelectorAll("div")].find((el) =>
+      el.textContent?.includes("Helper 2"),
+    );
+    expect(disabledRow?.querySelector(".opacity-55")).not.toBeNull();
+  });
 });

@@ -80,7 +80,14 @@ export type WorkspaceFile = {
   sha256: string;
 };
 
-export type SharedGroupAgent = { id: string; handle: string; title: string; enabled: boolean };
+export type SharedGroupAgent = {
+  id: string;
+  handle: string;
+  title: string;
+  enabled: boolean;
+  runtime?: string;
+  foreman?: boolean;
+};
 export type SharedGroupPerson = { handle: string; name: string; removed: boolean; owner?: boolean };
 
 export type GroupDoc = {
