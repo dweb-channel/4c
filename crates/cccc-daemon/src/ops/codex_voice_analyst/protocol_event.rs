@@ -68,6 +68,16 @@ impl<'a> ProtocolEvent<'a> {
         Self::ItemCompleted(Cow::Owned(item))
     }
 
+    /// The text of a finished message, when that is what this is.
+    pub(crate) fn finished_message(&self) -> Option<&str> {
+        match self {
+            Self::ItemCompleted(item) if item["type"] == "agentMessage" => {
+                Some(item["text"].as_str().unwrap_or_default())
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn frame(&self, thread: &str, turn: &str) -> Value {
         let mut params = json!({"turnId":turn});
         let method = match self {
@@ -120,7 +130,8 @@ impl<'a> ProtocolEvent<'a> {
         Some(match message["method"].as_str()? {
             TURN_STARTED => Self::TurnStarted,
             TURN_COMPLETED => Self::TurnCompleted {
-                status: params["turn"]["status"].as_str().unwrap_or_default(),
+                // A turn that ended without saying how did not succeed.
+                status: params["turn"]["status"].as_str().unwrap_or("failed"),
                 error: Cow::Borrowed(&params["turn"]["error"]),
             },
             MESSAGE_DELTA => Self::MessageDelta {

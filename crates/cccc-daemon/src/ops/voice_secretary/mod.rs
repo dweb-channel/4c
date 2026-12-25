@@ -17,7 +17,8 @@ use std::time::Duration;
 use tokio::sync::{Notify, watch};
 
 use super::codex_voice_analyst::{
-    AnalystSession, LaunchConfig, PendingManagedStartup, managed_runtime,
+    AnalystSession, LaunchConfig, PendingManagedStartup, ProtocolEvent, event_turn_id,
+    managed_runtime,
 };
 use super::operation::{Operation, Policy};
 use crate::dispatch::{OpError, OpResult, object, required_arg, string_arg};
@@ -1181,7 +1182,9 @@ impl Manager {
                     let raw_request = event.message.get("id").is_some() && method.is_some();
                     // ACP keeps provider request IDs inside its adapter. Its
                     // normalized notifications still require an owner outcome.
-                    if raw_request || matches!(method, Some("cccc/approvalRequired" | "mcpServer/elicitation/request")) {
+                    let told = ProtocolEvent::parse(&event.message);
+                    if raw_request || method == Some("mcpServer/elicitation/request")
+                        || matches!(told, Some(ProtocolEvent::ApprovalRequired { .. })) {
                         let pending = session.permissions();
                         let questions = event.message.pointer("/params/questions")
                             .and_then(Value::as_array)
@@ -1217,12 +1220,12 @@ impl Manager {
                     if event.message["method"] == super::codex_voice_analyst::MANAGED_AGENT_DISCONNECTED_METHOD {
                         return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Secretary provider disconnected; prompt was not replayed"));
                     }
-                    if event.message["method"] == "turn/completed"
-                        && event.message["params"]["turn"]["id"] == receipt.turn_id {
+                    if let Some(ProtocolEvent::TurnCompleted { error, .. }) = &told
+                        && event_turn_id(&event.message) == Some(receipt.turn_id.as_str()) {
                         execution.quiescent.store(true, Ordering::Release);
                         let saved = self.store.load(&task.task_id)?;
                         if let Some(receipt) = saved.receipt { return Ok(receipt.status); }
-                        let reason = event.message["params"]["turn"]["error"]["message"].as_str()
+                        let reason = error["message"].as_str()
                             .unwrap_or("Provider turn ended without a terminal secretary submission");
                         self.store.update(&task.task_id, |t| { t.diagnostic = safe_diagnostic(&io::Error::other(reason), config, token); Ok(()) })?;
                         return Ok(SecretaryTaskPhase::Failed);
