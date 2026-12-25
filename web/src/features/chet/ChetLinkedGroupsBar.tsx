@@ -11,7 +11,11 @@ import { Check, Link2, Plus, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { useOrderedGroups } from "../../hooks/useOrderedGroups";
-import { buildChetGroupMentionSuggestions } from "../../pages/chat/chatMentionSuggestions";
+import {
+  buildChetGroupMentionSuggestions,
+  disambiguateGroupLabels,
+  getGroupRouteDisplayName,
+} from "../../pages/chat/chatMentionSuggestions";
 import { CHET_MAX_GROUPS, type ChetGroupContext } from "../../services/api/chet";
 import { useGroupStore, useUIStore } from "../../stores";
 import { classNames } from "../../utils/classNames";
@@ -338,11 +342,33 @@ export function ChetLinkedGroupsStrip({
   onDismissError: () => void;
 }) {
   const { t } = useTranslation(["modals", "common"]);
+  const orderedGroups = useOrderedGroups();
   const webReadOnly = useUIStore((state) => state.webReadOnly);
   const addRef = useRef<HTMLButtonElement | null>(null);
   const loadFailed = loadState === "error";
   const showChipsRow = linkedGroups.length > 0 || pickerOpen;
   const shown = showChipsRow || loadFailed || error !== null;
+
+  const chipQualifiers = useMemo(() => {
+    const byId = new Map(
+      orderedGroups.map((group) => [String(group.group_id || "").trim(), group]),
+    );
+    const items = orderedGroups.map((group) => ({
+      groupId: String(group.group_id || "").trim(),
+      label: getGroupRouteDisplayName(group),
+      scopeUrl: group.active_scope_url,
+    }));
+    // Include any linked Group not yet in orderedGroups so early renders stay consistent.
+    for (const group of linkedGroups) {
+      if (byId.has(group.group_id)) continue;
+      items.push({
+        groupId: group.group_id,
+        label: group.group_title?.trim() || group.group_id,
+        scopeUrl: undefined,
+      });
+    }
+    return disambiguateGroupLabels(items, { onlyWhenDuplicateName: true });
+  }, [linkedGroups, orderedGroups]);
 
   return (
     <div
@@ -368,10 +394,25 @@ export function ChetLinkedGroupsStrip({
               role="list"
               aria-label={t("modals:chet.linkedGroups.title")}
               data-chet-linked-groups-scroll
-              className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap scrollbar-none"
+              className="-my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-0.5 py-1 pr-1 whitespace-nowrap scrollbar-none"
             >
               {linkedGroups.map((group) => {
                 const label = group.group_title?.trim() || group.group_id;
+                const qualifier = chipQualifiers.get(group.group_id);
+                const accessibleName = qualifier ? `${label} (${qualifier})` : label;
+                const labelContent = (
+                  <>
+                    <span className="truncate">{label}</span>
+                    {qualifier ? (
+                      <span
+                        data-chet-linked-qualifier={group.group_id}
+                        className="ml-1 shrink-0 max-w-[7rem] truncate font-normal text-[var(--color-text-muted)]"
+                      >
+                        {qualifier}
+                      </span>
+                    ) : null}
+                  </>
+                );
                 return (
                   <div
                     key={group.group_id}
@@ -384,30 +425,31 @@ export function ChetLinkedGroupsStrip({
                         type="button"
                         data-chet-linked-open={group.group_id}
                         onClick={() => onOpenGroup(group.group_id)}
-                        title={t("modals:chet.linkedGroups.open", { name: label })}
+                        title={t("modals:chet.linkedGroups.open", { name: accessibleName })}
                         className={classNames(
-                          "max-w-[12rem] truncate py-0.5 pl-2.5 text-left font-medium text-[var(--color-text-primary)] transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-[var(--color-text-secondary)]",
+                          "inline-flex max-w-[15rem] items-baseline py-0.5 pl-2.5 text-left font-medium text-[var(--color-text-primary)] transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-[var(--color-text-secondary)]",
                           webReadOnly ? "pr-2.5 rounded-full" : "pr-1 rounded-l-full",
                         )}
                       >
-                        {label}
+                        {labelContent}
                       </button>
                     ) : (
                       <span
+                        title={accessibleName}
                         className={classNames(
-                          "max-w-[12rem] truncate py-0.5 pl-2.5 font-medium text-[var(--color-text-primary)]",
+                          "inline-flex max-w-[15rem] items-baseline py-0.5 pl-2.5 font-medium text-[var(--color-text-primary)]",
                           webReadOnly ? "pr-2.5" : "pr-1",
                         )}
                       >
-                        {label}
+                        {labelContent}
                       </span>
                     )}
                     {!webReadOnly ? (
                       <button
                         type="button"
                         data-chet-linked-remove={group.group_id}
-                        aria-label={t("modals:chet.linkedGroups.remove", { name: label })}
-                        title={t("modals:chet.linkedGroups.remove", { name: label })}
+                        aria-label={t("modals:chet.linkedGroups.remove", { name: accessibleName })}
+                        title={t("modals:chet.linkedGroups.remove", { name: accessibleName })}
                         onClick={() => onRemove(group.group_id)}
                         className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-r-full pr-0.5 text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-[var(--color-text-secondary)]"
                       >
