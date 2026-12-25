@@ -709,10 +709,7 @@ export function useChetConversation({
   const send = useCallback(
     async (options?: { allowUnloadedLinkedGroups?: boolean }) => {
       if (uploadingRef.current || sendingDraftRef.current) return;
-      const text = draftRef.current;
-      const currentTokens = groupTokensRef.current;
-      const currentFiles = filesRef.current;
-      if (!text.trim() && currentFiles.length === 0) return;
+      if (!draftRef.current.trim() && filesRef.current.length === 0) return;
 
       let pinnedIds: readonly string[] = [];
       if (!options?.allowUnloadedLinkedGroups) {
@@ -720,8 +717,12 @@ export function useChetConversation({
         if (lg.loadState === "ready") pinnedIds = lg.groupIds;
         else {
           sendingDraftRef.current = true;
-          const loadedResult = await lg.ensureLoaded();
-          sendingDraftRef.current = false;
+          let loadedResult: { ok: boolean; groupIds: string[] };
+          try {
+            loadedResult = await lg.ensureLoaded();
+          } finally {
+            sendingDraftRef.current = false;
+          }
           if (!mountedRef.current) return;
           if (!loadedResult.ok) {
             setComposerProblem({
@@ -735,13 +736,20 @@ export function useChetConversation({
         }
       }
 
-      const { groups: storeGroups, groupDoc } = useGroupStore.getState();
+      // Re-read the latest draft, @mentions, and files after waiting for linked Groups.
+      const text = draftRef.current;
+      const currentTokens = groupTokensRef.current;
+      const currentFiles = filesRef.current;
+      if (!text.trim() && currentFiles.length === 0) return;
+
+      const { groups: storeGroups, groupDoc, groupsLoaded } = useGroupStore.getState();
       const { groups, overflow } = mergeChetRequestGroups(
         pinnedIds,
         text,
         currentTokens,
         storeGroups,
         groupDoc,
+        groupsLoaded,
       );
       if (overflow > 0) {
         setComposerProblem({ code: "chet_group_limit", message: "", recoveryOwners: [] });

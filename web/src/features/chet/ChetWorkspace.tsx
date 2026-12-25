@@ -103,7 +103,7 @@ export function ChetWorkspace({
   const [bringing, setBringing] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("conversation");
   const [editing, setEditing] = useState(false);
-  const [linkedPickerOpen, setLinkedPickerOpen] = useState(false);
+  const [linkedPickerOrigin, setLinkedPickerOrigin] = useState<"header" | "strip" | null>(null);
 
   const further = useChetScope();
   const controlKey = further?.id ?? DEFAULT_CHET_CONTROL_KEY;
@@ -111,13 +111,16 @@ export function ChetWorkspace({
   const domId = useChetDomId();
   const terminalAvailable = useGroupTerminalAvailable();
   const orderedGroups = useOrderedGroups();
+  const groupsLoaded = useGroupStore((state) => state.groupsLoaded);
   const groupDoc = useGroupStore((state) => state.groupDoc);
   const webReadOnly = useUIStore((state) => state.webReadOnly);
   const hasGroups = orderedGroups.length > 0;
   const linkedGroups = useMemo(
-    () => resolveChetLinkedGroups(chet.linkedGroups.groupIds, orderedGroups, groupDoc),
-    [chet.linkedGroups.groupIds, groupDoc, orderedGroups],
+    () =>
+      resolveChetLinkedGroups(chet.linkedGroups.groupIds, orderedGroups, groupDoc, groupsLoaded),
+    [chet.linkedGroups.groupIds, groupDoc, groupsLoaded, orderedGroups],
   );
+  const showHeaderLinkedPicker = linkedGroups.length === 0 || linkedPickerOrigin === "header";
   const openSettingsTarget = useModalStore((state) => state.openSettingsTarget);
   const refreshUnattended = useUnattendedStore((state) => state.refresh);
   const setControls = useChetsStore((state) => state.setControls);
@@ -374,15 +377,17 @@ export function ChetWorkspace({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <ChetLinkedGroupsPicker
-                open={linkedPickerOpen}
-                onOpenChange={setLinkedPickerOpen}
-                linkedGroups={linkedGroups}
-                saving={chet.linkedGroups.saving}
-                disabled={webReadOnly || chet.linkedGroups.loadState !== "ready"}
-                compact={isSmallScreen}
-                onToggle={chet.linkedGroups.toggleGroup}
-              />
+              {showHeaderLinkedPicker ? (
+                <ChetLinkedGroupsPicker
+                  open={linkedPickerOrigin === "header"}
+                  onOpenChange={(nextOpen) => setLinkedPickerOrigin(nextOpen ? "header" : null)}
+                  linkedGroups={linkedGroups}
+                  saving={chet.linkedGroups.saving}
+                  disabled={webReadOnly || chet.linkedGroups.loadState !== "ready"}
+                  compact={isSmallScreen}
+                  onToggle={chet.linkedGroups.toggleGroup}
+                />
+              ) : null}
               {further ? null : <ChetUnattendedSwitch />}
               {splitLayout ? (
                 <>
@@ -410,10 +415,13 @@ export function ChetWorkspace({
           <ChetLinkedGroupsStrip
             linkedGroups={linkedGroups}
             loadState={chet.linkedGroups.loadState}
+            saving={chet.linkedGroups.saving}
             error={chet.linkedGroups.error}
+            pickerOpen={linkedPickerOrigin === "strip"}
+            onPickerOpenChange={(nextOpen) => setLinkedPickerOrigin(nextOpen ? "strip" : null)}
+            onToggleGroup={chet.linkedGroups.toggleGroup}
             onOpenGroup={onOpenGroup}
             onRemove={chet.linkedGroups.removeGroup}
-            onOpenPicker={() => setLinkedPickerOpen(true)}
             onRetryLoad={() => void chet.linkedGroups.refresh()}
             onDismissError={chet.linkedGroups.clearError}
           />

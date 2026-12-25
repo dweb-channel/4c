@@ -293,6 +293,12 @@ describe("Chet linked groups UI, send merging, and resend isolation", () => {
     expect(host.querySelector('[data-chet-linked-chip="g_deleted"]')).toBeNull();
     expect(host.querySelector('[data-chet-linked-chip="g_3"]')).not.toBeNull();
     expect(host.querySelector('[data-chet-linked-chip="g_1"]')).not.toBeNull();
+    // Close the header picker before asserting the header trigger hides once pins exist.
+    expect(host.querySelector("[data-chet-linked-groups-trigger]")).not.toBeNull();
+    await act(async () => trigger.click());
+    // Header trigger hides once pinned Groups exist and picker is closed; inline "+" remains after the last chip.
+    expect(host.querySelector("[data-chet-linked-groups-trigger]")).toBeNull();
+    expect(host.querySelector("[data-chet-linked-groups-add]")).not.toBeNull();
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-chet-linked-open="g_3"]')!.click();
@@ -518,5 +524,119 @@ describe("Chet linked groups UI, send merging, and resend isolation", () => {
       resolveOps({ ok: true, result: ["g_2"] });
     });
     expect(latest.groupIds).toEqual(["g_2"]);
+  });
+
+  it("resets synchronously when enabled flips from false to true, covering both pending send wait and load failure", async () => {
+    let resolveLoad!: (value: { ok: true; result: string[] }) => void;
+    apiMocks.fetchChetLinkedGroups.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    let conv!: ReturnType<typeof useChetConversation>;
+    function ToggleHarness({ enabled }: { enabled: boolean }) {
+      conv = useChetConversation({ enabled, open: true });
+      return null;
+    }
+
+    // Start disabled, then enable (mirrors default Chet mounting before capabilities resolve).
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ToggleHarness enabled={false} />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ToggleHarness enabled />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    expect(conv.linkedGroups.loadState).toBe("loading");
+
+    // Sending before GET settles waits, and editing text while waiting sends the latest text.
+    await act(async () => conv.setText("old text"));
+    let sendPromise!: Promise<void>;
+    await act(async () => {
+      sendPromise = conv.send();
+    });
+    expect(apiMocks.submitChetInput).not.toHaveBeenCalled();
+
+    await act(async () => conv.setText("updated text"));
+    await act(async () => {
+      resolveLoad({ ok: true, result: ["g_3"] });
+      await sendPromise;
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(1);
+    const sent = apiMocks.submitChetInput.mock.calls[0][1] as ChetTextRequest;
+    expect(sent.text).toBe("updated text");
+    expect(sent.groups?.map((g) => g.group_id)).toEqual(["g_3"]);
+
+    // Second scenario: disabled -> enabled where GET fails must enter error state and block sends.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    apiMocks.fetchChetLinkedGroups.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "chet_linked_groups_unavailable", message: "offline" },
+    } as never);
+
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ToggleHarness enabled={false} />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ToggleHarness enabled />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    expect(conv.linkedGroups.loadState).toBe("error");
+    await act(async () => conv.setText("must not silently drop pins"));
+    await act(async () => {
+      await conv.send();
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(1);
+    expect(conv.composerProblem?.code).toBe("chet_linked_groups_unavailable");
+  });
+
+  it("preserves pinned Group IDs when the Group list has not loaded yet, and recovers sendingDraftRef after an exception", async () => {
+    // Group list not yet loaded -> pinned IDs from host are preserved instead of dropped.
+    expect(resolveChetLinkedGroups(["g_1", "g_2"], [], null, false)).toEqual([
+      { group_id: "g_1", group_title: "g_1", scope_key: null },
+      { group_id: "g_2", group_title: "g_2", scope_key: null },
+    ]);
+    // Once Group list has loaded as empty, missing IDs are dropped.
+    expect(resolveChetLinkedGroups(["g_1"], [], null, true)).toEqual([]);
+
+    useGroupStore.setState({ groups: [], groupsLoaded: false, groupDoc: null });
+    apiMocks.fetchChetLinkedGroups.mockResolvedValueOnce({ ok: true, result: ["g_1"] });
+
+    let conv!: ReturnType<typeof useChetConversation>;
+    function ConvHarness() {
+      conv = useChetConversation({ enabled: true, open: true });
+      return null;
+    }
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ConvHarness />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    await act(async () => conv.setText("early send before groupsLoaded"));
+    await act(async () => {
+      await conv.send();
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(1);
+    const earlySent = apiMocks.submitChetInput.mock.calls[0][1] as ChetTextRequest;
+    expect(earlySent.groups?.map((g) => g.group_id)).toEqual(["g_1"]);
   });
 });

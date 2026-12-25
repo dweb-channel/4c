@@ -1209,7 +1209,7 @@
       "addMore": "Manage linked Groups",
       "limitReached": "You can link up to {{max}} Groups",
       "saveFailed": "Couldn't save linked Groups; restored the previous list.",
-      "invalid": "Linked Groups are invalid or over the limit; restored the previous list.",
+      "invalid": "A Group was deleted; the list has been updated.",
       "readOnly": "Linked Groups can't be changed in read-only mode.",
       "loadFailed": "Couldn't load linked Groups. Retry to check them.",
       "sendBlocked": "Linked Groups haven't loaded yet, so this message wasn't sent.",

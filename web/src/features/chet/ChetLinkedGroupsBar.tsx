@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Check, Link2, Plus, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
@@ -23,25 +31,29 @@ function errorMessageKey(error: ChetLinkedGroupsError): string {
 }
 
 /**
- * Header trigger + searchable multi-select Popover for pinning Groups to the current Chet.
+ * Shared searchable multi-select Popover for pinning Groups to the current Chet.
  * Reuses the exact local Group ordering and duplicate-directory disambiguation from @ mentions.
  */
-export function ChetLinkedGroupsPicker({
+function ChetLinkedGroupsPopover({
   open,
   onOpenChange,
   linkedGroups,
   saving,
   disabled = false,
-  compact = false,
+  align = "end",
   onToggle,
+  trigger,
+  returnFocusRef,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   linkedGroups: readonly ChetGroupContext[];
   saving: boolean;
   disabled?: boolean;
-  compact?: boolean;
+  align?: "start" | "center" | "end";
   onToggle: (groupId: string) => void;
+  trigger: ReactNode;
+  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation(["modals", "common"]);
   const orderedGroups = useOrderedGroups();
@@ -49,7 +61,6 @@ export function ChetLinkedGroupsPicker({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const linkedSet = useMemo(
     () => new Set(linkedGroups.map((group) => group.group_id)),
@@ -103,50 +114,12 @@ export function ChetLinkedGroupsPicker({
   };
 
   const count = linkedGroups.length;
-  const label = t("modals:chet.linkedGroups.button");
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          ref={triggerRef}
-          type="button"
-          disabled={disabled}
-          data-chet-linked-groups-trigger
-          aria-label={count > 0 ? `${label} (${count})` : label}
-          title={label}
-          className={classNames(
-            "relative inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] disabled:pointer-events-none disabled:opacity-45",
-            compact
-              ? "h-7 w-7 px-0 pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
-              : "h-7 px-2.5",
-            count > 0 || open
-              ? "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)] hover:border-[var(--color-border-focus)]/40"
-              : "border-transparent text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
-          )}
-        >
-          <Link2 size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-          {!compact ? <span className="whitespace-nowrap">{label}</span> : null}
-          {!compact && count > 0 ? (
-            <span
-              data-chet-linked-groups-count
-              className="tabular-nums text-[11px] text-[var(--color-text-secondary)]"
-            >
-              {count}
-            </span>
-          ) : null}
-          {compact && count > 0 ? (
-            <span
-              data-chet-linked-groups-count
-              className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--color-text-primary)] px-1 text-[9px] font-semibold leading-none tabular-nums text-[var(--color-bg-primary)]"
-            >
-              {count}
-            </span>
-          ) : null}
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
-        align="end"
+        align={align}
         sideOffset={6}
         collisionPadding={12}
         data-chet-linked-groups-popover
@@ -157,7 +130,7 @@ export function ChetLinkedGroupsPicker({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          triggerRef.current?.focus();
+          returnFocusRef.current?.focus();
         }}
         onKeyDown={handleKeyDown}
       >
@@ -274,32 +247,102 @@ export function ChetLinkedGroupsPicker({
 }
 
 /**
+ * Header trigger shown only when no Groups are pinned yet (or while opened from the header).
+ * Once Groups are pinned, the inline "+" beside the last chip serves as the sole entry point.
+ */
+export function ChetLinkedGroupsPicker({
+  open,
+  onOpenChange,
+  linkedGroups,
+  saving,
+  disabled = false,
+  compact = false,
+  onToggle,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  linkedGroups: readonly ChetGroupContext[];
+  saving: boolean;
+  disabled?: boolean;
+  compact?: boolean;
+  onToggle: (groupId: string) => void;
+}) {
+  const { t } = useTranslation(["modals"]);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const label = t("modals:chet.linkedGroups.button");
+
+  return (
+    <ChetLinkedGroupsPopover
+      open={open}
+      onOpenChange={onOpenChange}
+      linkedGroups={linkedGroups}
+      saving={saving}
+      disabled={disabled}
+      align="end"
+      onToggle={onToggle}
+      returnFocusRef={triggerRef}
+      trigger={
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={disabled}
+          data-chet-linked-groups-trigger
+          aria-label={label}
+          title={label}
+          className={classNames(
+            "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] disabled:pointer-events-none disabled:opacity-45",
+            compact
+              ? "h-7 w-7 px-0 pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
+              : "h-7 px-2.5",
+            open
+              ? "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+              : "border-transparent text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
+          )}
+        >
+          <Link2 size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+          {!compact ? <span className="whitespace-nowrap">{label}</span> : null}
+        </button>
+      }
+    />
+  );
+}
+
+/**
  * Single-row, horizontally scrollable strip pinned below the Chet header.
- * Collapses smoothly to 0px height when no Groups are linked and no save error is shown.
+ * Collapses smoothly to 0px height when no Groups are linked and no load/save error is shown.
+ * Places the "+" picker trigger directly after the last pinned Group chip.
  */
 export function ChetLinkedGroupsStrip({
   linkedGroups,
   loadState = "ready",
+  saving = false,
   error,
+  pickerOpen = false,
+  onPickerOpenChange,
+  onToggleGroup,
   onOpenGroup,
   onRemove,
-  onOpenPicker,
   onRetryLoad,
   onDismissError,
 }: {
   linkedGroups: readonly ChetGroupContext[];
   loadState?: ChetLinkedGroupsLoadState;
+  saving?: boolean;
   error: ChetLinkedGroupsError | null;
+  pickerOpen?: boolean;
+  onPickerOpenChange?: (open: boolean) => void;
+  onToggleGroup: (groupId: string) => void;
   onOpenGroup?: (groupId: string) => void;
   onRemove: (groupId: string) => void;
-  onOpenPicker: () => void;
   onRetryLoad?: () => void;
   onDismissError: () => void;
 }) {
   const { t } = useTranslation(["modals", "common"]);
   const webReadOnly = useUIStore((state) => state.webReadOnly);
+  const addRef = useRef<HTMLButtonElement | null>(null);
   const loadFailed = loadState === "error";
-  const shown = linkedGroups.length > 0 || loadFailed || error !== null;
+  const showChipsRow = linkedGroups.length > 0 || pickerOpen;
+  const shown = showChipsRow || loadFailed || error !== null;
 
   return (
     <div
@@ -314,7 +357,7 @@ export function ChetLinkedGroupsStrip({
       )}
     >
       <div className="min-h-0 overflow-hidden">
-        {linkedGroups.length > 0 ? (
+        {showChipsRow ? (
           <div className="flex items-center gap-1.5 px-3 py-1.5 sm:px-4">
             <Link2
               size={13}
@@ -374,19 +417,37 @@ export function ChetLinkedGroupsStrip({
                   </div>
                 );
               })}
+              {!webReadOnly && onPickerOpenChange ? (
+                <ChetLinkedGroupsPopover
+                  open={pickerOpen}
+                  onOpenChange={onPickerOpenChange}
+                  linkedGroups={linkedGroups}
+                  saving={saving}
+                  disabled={loadState !== "ready"}
+                  align="start"
+                  onToggle={onToggleGroup}
+                  returnFocusRef={addRef}
+                  trigger={
+                    <button
+                      ref={addRef}
+                      type="button"
+                      disabled={loadState !== "ready"}
+                      data-chet-linked-groups-add
+                      aria-label={t("modals:chet.linkedGroups.addMore")}
+                      title={t("modals:chet.linkedGroups.addMore")}
+                      className={classNames(
+                        "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[var(--color-text-muted)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] disabled:pointer-events-none disabled:opacity-45",
+                        pickerOpen
+                          ? "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+                          : "border-transparent hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
+                      )}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                    </button>
+                  }
+                />
+              ) : null}
             </div>
-            {!webReadOnly ? (
-              <button
-                type="button"
-                data-chet-linked-groups-add
-                aria-label={t("modals:chet.linkedGroups.addMore")}
-                title={t("modals:chet.linkedGroups.addMore")}
-                onClick={onOpenPicker}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)]"
-              >
-                <Plus size={14} aria-hidden="true" />
-              </button>
-            ) : null}
           </div>
         ) : null}
 

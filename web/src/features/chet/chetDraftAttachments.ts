@@ -102,11 +102,17 @@ export type ChetLifecycleFailure = {
   generation?: string;
 };
 
-/** Resolves pinned Group IDs against local groups, dropping deleted or unknown IDs so only sendable groups show. */
+/**
+ * Resolves pinned Group IDs against local groups.
+ * Once the Group list is loaded, deleted/unknown IDs are omitted so only sendable groups show.
+ * While the Group list has not finished loading yet, pinned IDs from the host are preserved
+ * as-is (the host GET already strips deleted Groups) so early sends never silently drop pins.
+ */
 export function resolveChetLinkedGroups(
   linkedGroupIds: readonly string[],
   groups: readonly GroupMeta[],
   groupDoc: GroupDoc | null,
+  groupsLoaded = true,
 ): ChetGroupContext[] {
   if (!linkedGroupIds.length) return [];
   const byId = new Map<string, GroupMeta>();
@@ -114,6 +120,7 @@ export function resolveChetLinkedGroups(
     const id = String(group.group_id || "").trim();
     if (id) byId.set(id, group);
   }
+  const listResolved = groupsLoaded || byId.size > 0;
   const seen = new Set<string>();
   const resolved: ChetGroupContext[] = [];
   for (const rawId of linkedGroupIds) {
@@ -121,7 +128,7 @@ export function resolveChetLinkedGroups(
     if (!id || seen.has(id)) continue;
     const doc = groupDoc?.group_id === id ? groupDoc : null;
     const meta = byId.get(id);
-    if (!meta && !doc) continue;
+    if (listResolved && !meta && !doc) continue;
     seen.add(id);
     const title = doc?.title?.trim() || meta?.title?.trim() || id;
     resolved.push({ group_id: id, group_title: title, scope_key: doc?.active_scope_key || null });
@@ -140,8 +147,9 @@ export function mergeChetRequestGroups(
   tokens: readonly ComposerGroupMentionToken[],
   groups: readonly GroupMeta[],
   groupDoc: GroupDoc | null,
+  groupsLoaded = true,
 ): { groups: ChetGroupContext[]; overflow: number } {
-  const pinned = resolveChetLinkedGroups(linkedGroupIds, groups, groupDoc);
+  const pinned = resolveChetLinkedGroups(linkedGroupIds, groups, groupDoc, groupsLoaded);
   const mentioned = resolveChetMentionedGroups(text, tokens, groups, groupDoc);
   const seen = new Set<string>();
   const merged: ChetGroupContext[] = [];
