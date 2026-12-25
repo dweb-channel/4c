@@ -1178,11 +1178,16 @@
     "assistantWorking": "{{name}} が作業中",
     "composer": {
       "inputLabel": "{{name}} へのメッセージ",
-      "placeholder": "{{name}} に質問、または作業を依頼…",
+      "placeholder": "{{name}} に質問、@ でグループを関連付け…",
       "send": "送信",
       "refused": "送信されませんでした：{{error}}",
+      "networkOffline": "ネットワークが切断されたため送信できませんでした。内容は残っているので、復旧後に再送してください。",
       "duplicateRisk": "前のメッセージはすでに送信されている可能性があります。新しいメッセージとして送ると二重に実行されることがあります。",
-      "storageUnavailable": "このブラウザーは下書きと送信記録を保存できません。再読み込み後、送信済みメッセージは自動確認されません。"
+      "storageUnavailable": "このブラウザーは下書きと送信記録を保存できません。再読み込み後、送信済みメッセージは自動確認されません。",
+      "uploading": "添付ファイルをアップロード中（{{completed}}/{{total}}）…",
+      "maxGroups": "1 件のメッセージに関連付けできるグループは最大 {{max}} 件です。",
+      "maxAttachments": "添付ファイルは最大 {{max}} 件です（{{skipped}} 件をスキップしました）。",
+      "dropFiles": "ドロップして {{name}} に添付"
     },
     "errors": {
       "recoveryPending": "以前の Chet のプロセスが終了したと確認できていないため、今は Chet を起動できません。",

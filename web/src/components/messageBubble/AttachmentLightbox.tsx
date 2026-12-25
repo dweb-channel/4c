@@ -41,10 +41,15 @@ export function AttachmentLightbox({
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
   const [missingResourceKey, setMissingResourceKey] = useState("");
 
-  // Another conversation has its own attachments; a preview does not follow there.
-  useEffect(() => {
-    if (viewing && viewing.panelGroupId !== groupId) close();
-  }, [close, groupId, viewing]);
+  // Close a preview owned by this surface when it switches to another conversation or unmounts,
+  // without closing previews opened by other mounted surfaces (such as Chet over a hidden Group).
+  useEffect(
+    () => () => {
+      const current = useAttachmentPreviewStore.getState().viewing;
+      if (current && current.panelGroupId === groupId) close();
+    },
+    [close, groupId],
+  );
 
   const item =
     viewing?.panelGroupId === groupId
@@ -71,6 +76,8 @@ export function AttachmentLightbox({
     path: resource.blobPath,
     title,
     localPreviewUrl: resource.localPreviewUrl,
+    directUrl: resource.directUrl,
+    downloadUrl: resource.downloadUrl,
     fallbackLabel: resource.media,
   });
   const openInPanel = () => {

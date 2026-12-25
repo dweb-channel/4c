@@ -5,6 +5,8 @@ type AttachmentLinkInput = {
   path?: string;
   title?: string;
   localPreviewUrl?: string;
+  directUrl?: string;
+  downloadUrl?: string;
   fallbackLabel: string;
 };
 
@@ -43,6 +45,11 @@ export function buildMessageAttachmentLinks(input: AttachmentLinkInput): Message
   // Until the upload is stored, the local copy is the only one.
   if (local && !blobName) {
     return { label, downloadName, previewHref: local, downloadHref: local };
+  }
+  const directUrl = String(input.directUrl || "").trim();
+  if (directUrl) {
+    const downloadUrl = String(input.downloadUrl || "").trim() || directUrl;
+    return { label, downloadName, previewHref: directUrl, downloadHref: downloadUrl };
   }
 
   const base = `/api/v1/groups/${encodeURIComponent(input.groupId)}/blobs/${encodeURIComponent(blobName || "")}`;

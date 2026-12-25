@@ -19,6 +19,7 @@ export function FurtherChet({
   chetAttention,
   voiceMenuKey,
   voiceStatusBar,
+  onOpenGroup,
   onOpenGroupTerminal,
 }: {
   chet: Chet;
@@ -30,16 +31,14 @@ export function FurtherChet({
   chetAttention?: boolean;
   voiceMenuKey?: ReactNode;
   voiceStatusBar?: ReactNode;
+  onOpenGroup?: (groupId: string) => void;
   onOpenGroupTerminal?: (groupId: string, command: string, beforeLeave?: () => void) => void;
 }) {
-  const {
-    controller,
-    analystSettings,
-    setAnalystSettingsActive,
-    chet,
-    attachedGroupContext,
-    dismissGroupContext,
-  } = useChetSession({ enabled: true, open: isOpen, further });
+  const { controller, analystSettings, setAnalystSettingsActive, chet } = useChetSession({
+    enabled: true,
+    open: isOpen,
+    further,
+  });
   const report = useChetsStore((state) => state.report);
   const attention = useChetAttention(
     controller,
@@ -70,13 +69,12 @@ export function FurtherChet({
         chet={chet}
         settingsForm={analystSettings}
         onSettingsActiveChange={setAnalystSettingsActive}
-        attachedGroupContext={attachedGroupContext}
-        onDismissGroupContext={dismissGroupContext}
         onOpenSidebar={onOpenSidebar}
         chetAttention={chetAttention}
         voiceMenuKey={voiceMenuKey}
         voiceStatusBar={voiceStatusBar}
         onLeave={() => voice.closeDetails()}
+        onOpenGroup={onOpenGroup}
         onOpenSource={voice.openSourceMessage}
         onOpenGroupTerminal={onOpenGroupTerminal}
       />

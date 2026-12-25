@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useGroupStore, useUIStore } from "../../stores";
-import type { ChetGroupContext } from "../../services/api/chet";
+import { useEffect, useRef, useState } from "react";
+import { useUIStore } from "../../stores";
 import type { FurtherChet } from "../../services/api/chets";
 import { useCodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { useCodexVoiceAnalystSettings } from "../codexVoice/useCodexVoiceAnalystSettings";
@@ -28,36 +27,6 @@ export function useChetSession({
     controller,
     further,
   );
-  const selectedGroupId = useGroupStore((state) => state.selectedGroupId);
-  const groupDoc = useGroupStore((state) => state.groupDoc);
-  const groups = useGroupStore((state) => state.groups);
-  // The open group, as a label Chet carries with a message; it grants nothing.
-  const currentContext = useMemo<ChetGroupContext | null>(() => {
-    const groupId = String(selectedGroupId || "").trim();
-    if (!groupId) return null;
-    const doc = groupDoc?.group_id === groupId ? groupDoc : null;
-    const title =
-      doc?.title?.trim() ||
-      groups.find((group) => group.group_id === groupId)?.title?.trim() ||
-      groupId;
-    return { group_id: groupId, group_title: title, scope_key: doc?.active_scope_key || null };
-  }, [groupDoc, groups, selectedGroupId]);
-  // Attach the current Group by default when switching from a Group; users can dismiss the tag per turn.
-  const [contextDismissed, setContextDismissed] = useState(false);
-  const prevOpenRef = useRef(open);
-  const currentGroupId = currentContext?.group_id ?? "";
-  const prevGroupIdRef = useRef(currentGroupId);
-  useEffect(() => {
-    const justOpened = open && !prevOpenRef.current;
-    const groupChanged = currentGroupId !== prevGroupIdRef.current;
-    prevOpenRef.current = open;
-    prevGroupIdRef.current = currentGroupId;
-    if (justOpened || groupChanged) {
-      setContextDismissed(false);
-    }
-  }, [currentGroupId, open]);
-  const attachedGroupContext = contextDismissed ? null : currentContext;
-  const dismissGroupContext = useCallback(() => setContextDismissed(true), []);
   // Only a confirmed administrator's page reads Chet's history in the background; any other
   // page would be refused each time.
   const isWebAdmin = useUIStore((state) => state.isWebAdmin);
@@ -66,7 +35,6 @@ export function useChetSession({
     enabled,
     open,
     followClosed: isWebAdmin === true,
-    currentContext: attachedGroupContext,
     // The first send can start the shared Analyst; read it so its status shows.
     onRegistered: () => void controller.refresh(false),
   });
@@ -125,12 +93,5 @@ export function useChetSession({
       syncRefreshInFlightRef.current = false;
     });
   }, [analystGeneration, chetStatus, chetStatusSeq, controllerOwned, enabled, refreshController]);
-  return {
-    controller,
-    analystSettings,
-    setAnalystSettingsActive,
-    chet,
-    attachedGroupContext,
-    dismissGroupContext,
-  };
+  return { controller, analystSettings, setAnalystSettingsActive, chet };
 }

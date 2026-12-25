@@ -1,4 +1,5 @@
 import type {
+  ChetAttachment,
   ChetGroupContext,
   ChetGroupInput,
   ChetGroupSource,
@@ -49,6 +50,8 @@ export type ChetRequestItem = {
   createdAt: string;
   text: string;
   context: ChetGroupContext | null;
+  groups?: ChetGroupContext[];
+  attachments?: ChetAttachment[];
   state: ChetRequestState;
   outcome: ChetOutcome | null;
   resultAt: string;
@@ -86,6 +89,8 @@ export type ChetLocalRequest = {
   id: string;
   text: string;
   context: ChetGroupContext | null;
+  groups?: ChetGroupContext[];
+  attachments?: ChetAttachment[];
   createdAt: string;
   phase: "sending" | "registered" | "unknown" | "conflict";
 };
@@ -267,6 +272,8 @@ export function buildChetTimeline(
                 ? message.text
                 : "",
       context: source?.kind === "input" ? source.request.context : null,
+      groups: source?.kind === "input" ? (source.request.groups ?? []) : [],
+      attachments: source?.kind === "input" ? (source.request.attachments ?? []) : [],
       state: result
         ? TERMINAL[result.outcome.status] || "ended"
         : reason !== undefined
@@ -351,6 +358,8 @@ export function buildChetTimeline(
       createdAt: request.createdAt,
       text: request.text,
       context: request.context,
+      groups: request.groups ?? [],
+      attachments: request.attachments ?? [],
       state:
         request.phase === "sending"
           ? "sending"

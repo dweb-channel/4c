@@ -1,3 +1,13 @@
+const NETWORK_FAILURE_RE =
+  /failed to fetch|networkerror|load failed|network request failed|err_internet_disconnected|fetch failed|net::err_/i;
+
+/** Returns true when a Chet API error represents a transport/offline failure rather than a host refusal. */
+export function isChetNetworkError(code?: string | null, message?: string | null): boolean {
+  const normalizedCode = String(code || "").trim();
+  if (normalizedCode === "NETWORK_ERROR") return true;
+  return NETWORK_FAILURE_RE.test(String(message || ""));
+}
+
 /** Host refusals in the user's language; anything else keeps the host's detail. */
 export function chetRefusalText(
   t: (key: string, options?: Record<string, unknown>) => string,
