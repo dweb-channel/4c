@@ -13,6 +13,11 @@ import { ChetWorkspace } from "./ChetWorkspace";
 import { useChetConversation } from "./useChetConversation";
 import { useChetLinkedGroups } from "./useChetLinkedGroups";
 
+vi.mock("../../services/api/chetPersonal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/api/chetPersonal")>()),
+  fetchChetPersonal: vi.fn(() => new Promise(() => {})),
+}));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>

@@ -11,6 +11,7 @@ mod capabilities;
 mod chet;
 mod chet_attachments;
 mod chet_linked_groups;
+mod chet_personal;
 mod chets;
 mod codex_voice;
 mod companion;

@@ -56,6 +56,7 @@ import {
 export type { ChetComposerProblem, ChetLifecycleAction, ChetLifecycleFailure, ChetSendProblem };
 import { useChetDraftState } from "./useChetDraftState";
 import { useChetLinkedGroups } from "./useChetLinkedGroups";
+import { useChetPersonal } from "./useChetPersonal";
 import {
   buildChetTimeline,
   hasLiveWork,
@@ -154,6 +155,7 @@ export function useChetConversation({
   const markStorageUnavailable = useCallback(() => setStorageAvailable(false), []);
   const draftState = useChetDraftState(keys, markStorageUnavailable);
   const linkedGroups = useChetLinkedGroups({ chet, enabled, open });
+  const personal = useChetPersonal({ chet, enabled, open });
   const linkedGroupsRef = useRef(linkedGroups);
   linkedGroupsRef.current = linkedGroups;
   const sendingDraftRef = useRef(false);
@@ -966,6 +968,8 @@ export function useChetConversation({
     groupTokens,
     setGroupTokens: updateGroupTokens,
     linkedGroups,
+    /** Its goals, style, memory and reports. */
+    personal,
     files,
     appendFiles,
     removeFile,
@@ -986,8 +990,8 @@ export function useChetConversation({
     clearComposerProblem: () => setComposerProblem(null),
     duplicateRisk,
     working,
-    /** History holds something new since the conversation was last open here. */
-    unread,
+    /** History or a report holds something new since the conversation was last open here. */
+    unread: unread || personal.unread,
   };
 }
 

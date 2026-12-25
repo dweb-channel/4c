@@ -26,6 +26,7 @@ mod backlog;
 pub(crate) mod capabilities;
 mod chet_group_wait;
 pub(crate) mod chet_history;
+pub(crate) mod chet_proactive;
 pub(crate) mod codex_mcp;
 pub(crate) mod codex_voice_analyst;
 pub(crate) mod codex_voice_controller;

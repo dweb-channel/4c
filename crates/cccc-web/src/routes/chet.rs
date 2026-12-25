@@ -33,6 +33,7 @@ pub(super) fn further_routes() -> Router<AppState> {
         .route("/api/v1/chet/inputs/{id}", get(find))
         .merge(super::chet_attachments::routes())
         .merge(super::chet_linked_groups::routes())
+        .merge(super::chet_personal::routes())
 }
 
 #[derive(Deserialize)]

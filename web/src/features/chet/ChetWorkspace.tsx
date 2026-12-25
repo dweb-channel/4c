@@ -34,6 +34,8 @@ import {
 } from "./chetDraftAttachments";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
+import { ChetFocusBar, type ChetPersonalTab } from "./ChetFocusBar";
+import { ChetPersonalDialog } from "./ChetPersonalDialog";
 import { ChetHead } from "./ChetHead";
 import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
@@ -103,6 +105,7 @@ export function ChetWorkspace({
   const [bringing, setBringing] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("conversation");
   const [editing, setEditing] = useState(false);
+  const [personalTab, setPersonalTab] = useState<ChetPersonalTab | null>(null);
   const [linkedPickerOrigin, setLinkedPickerOrigin] = useState<"header" | "strip" | null>(null);
 
   const further = useChetScope();
@@ -412,6 +415,8 @@ export function ChetWorkspace({
 
           {voiceStatusBar}
 
+          <ChetFocusBar personal={chet.personal} onOpen={setPersonalTab} />
+
           <ChetLinkedGroupsStrip
             linkedGroups={linkedGroups}
             loadState={chet.linkedGroups.loadState}
@@ -651,6 +656,13 @@ export function ChetWorkspace({
           setEditing(false);
           if (isActive) onLeave();
         }}
+      />
+      <ChetPersonalDialog
+        personal={chet.personal}
+        tab={isActive ? personalTab : null}
+        isDark={isDark}
+        onTab={setPersonalTab}
+        onClose={() => setPersonalTab(null)}
       />
       <ProcessRecoveryDialog
         isOpen={recoveryOwners !== null}

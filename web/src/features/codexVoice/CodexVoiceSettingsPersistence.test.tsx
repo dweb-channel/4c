@@ -16,6 +16,11 @@ const controller = vi.hoisted(() => ({
   callLog: [] as unknown[],
   start: vi.fn(),
 }));
+vi.mock("../../services/api/chetPersonal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/api/chetPersonal")>()),
+  fetchChetPersonal: vi.fn(() => new Promise(() => {})),
+}));
+
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: api.t }) }));
 vi.mock("../../services/api", () => ({
   fetchCodexVoiceAnalystSettings: api.fetch,

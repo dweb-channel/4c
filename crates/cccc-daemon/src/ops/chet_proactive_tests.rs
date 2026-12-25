@@ -1,0 +1,149 @@
+use super::*;
+
+const ON: Settings = Settings {
+    enabled: true,
+    interval_minutes: 15,
+    max_nudges: 2,
+};
+
+fn task(member: Member, moved_at: DateTime<Utc>) -> Task {
+    Task {
+        id: "T1".into(),
+        title: "Ship".into(),
+        revision: 1,
+        done: false,
+        assignee: "worker".into(),
+        worker: Some((member, moved_at)),
+    }
+}
+
+/// Check every 15 minutes for `hours`; what was asked and what went to the user.
+fn watch(task: &Task, start: DateTime<Utc>, hours: i64) -> (usize, usize) {
+    let mut memory = GroupMemory::default();
+    let mut counts = (0, 0);
+    for check in 1..=hours * 4 {
+        let now = start + Duration::minutes(15 * check);
+        let (next, found) = judge(std::slice::from_ref(task), Some(&memory), true, ON, now);
+        counts.0 += found.ask.len();
+        counts.1 += found.escalate.len();
+        memory = next;
+    }
+    counts
+}
+
+#[test]
+fn reminders_stop_at_the_limit_and_then_reach_the_user_once() {
+    let start = Utc::now();
+    assert_eq!(watch(&task(Member::Quiet, start), start, 12), (2, 1));
+    assert_eq!(watch(&task(Member::Stopped, start), start, 12), (2, 1));
+    // Only a person can answer a prompt, so the foreman is not asked.
+    let waiting = task(Member::WaitingForPerson, start);
+    assert_eq!(watch(&waiting, start, 12), (0, 1));
+    // Work under way, work held up elsewhere and work left behind long ago stay quiet.
+    assert_eq!(watch(&task(Member::Working, start), start, 12), (0, 0));
+    let held = Task {
+        worker: None,
+        ..task(Member::Quiet, start)
+    };
+    assert_eq!(watch(&held, start, 12), (0, 0));
+    let old = task(Member::Quiet, start - Duration::days(3));
+    assert_eq!(watch(&old, start, 12), (0, 0));
+}
+
+#[test]
+fn progress_starts_the_count_over_and_the_first_check_only_remembers() {
+    let start = Utc::now();
+    let first = task(Member::Quiet, start - Duration::hours(1));
+    let done = Task {
+        id: "T2".into(),
+        done: true,
+        ..first.clone()
+    };
+    let (memory, found) = judge(&[first.clone(), done.clone()], None, true, ON, start);
+    assert!(found.done.is_empty() && found.ask.is_empty());
+
+    let (memory, found) = judge(&[first.clone(), done], Some(&memory), true, ON, start);
+    assert_eq!((found.done.len(), found.ask.len()), (0, 1));
+    assert_eq!(memory.stalled["T1"].nudges, 1);
+
+    let moved = Task {
+        revision: 2,
+        worker: Some((Member::Quiet, start)),
+        ..first.clone()
+    };
+    let (memory, _) = judge(&[moved], Some(&memory), true, ON, start);
+    assert!(memory.stalled.is_empty());
+
+    let finished = Task {
+        done: true,
+        ..first
+    };
+    let (_, found) = judge(&[finished], Some(&memory), true, ON, start);
+    assert_eq!(found.done.len(), 1);
+}
+
+#[test]
+fn a_check_asks_the_foreman_inside_the_group_and_only_while_it_is_on() {
+    let temp = tempfile::tempdir().expect("home");
+    let home = HomeLayout::from_path(temp.path()).expect("layout");
+    let store = GroupStore::new(home.clone()).expect("store");
+    let mut group = store.create("Release", "").expect("group");
+    group.running = true;
+    for id in ["lead", "worker"] {
+        let mut actor = cccc_contracts::Actor::new(id);
+        actor.runtime = ActorRuntime::WebModel;
+        group.actors.push(actor);
+    }
+    store.save(&group).expect("save");
+    let group_id = group.group_id;
+    let sync = |operation: Value| {
+        let response = crate::dispatch::dispatch(
+            &home,
+            &cccc_contracts::DaemonRequest {
+                v: 1,
+                op: "context_sync".into(),
+                args: json!({"group_id":group_id,"by":"user","ops":[operation]})
+                    .as_object()
+                    .expect("args")
+                    .clone(),
+            },
+        );
+        assert!(response.ok, "{response:?}");
+    };
+    sync(json!({"op":"task.create","title":"Ship","status":"active","assignee":"worker"}));
+    let notices = || {
+        ledger::read_all(&store.ledger_path(&group_id).expect("path"))
+            .expect("ledger")
+            .into_iter()
+            .filter(|event| event.kind == "system.notify")
+            .collect::<Vec<_>>()
+    };
+    let now = Utc::now();
+    let later = now + Duration::hours(1);
+
+    assert!(check(&home, later).expect("off").is_empty());
+    proactive::save_settings(&home, ON).expect("on");
+    assert!(check(&home, now).expect("first look").is_empty());
+    let found = check(&home, later).expect("stalled");
+    assert_eq!(found.len(), 1);
+    assert!(check(&home, later).expect("not due").is_empty());
+
+    proactive::save_settings(
+        &home,
+        Settings {
+            enabled: false,
+            ..ON
+        },
+    )
+    .expect("pause");
+    assert!(!ask(&home, &found[0]).expect("paused"));
+    assert!(notices().is_empty());
+    proactive::save_settings(&home, ON).expect("on");
+    assert!(ask(&home, &found[0]).expect("asked"));
+    assert!(!ask(&home, &found[0]).expect("asked once"));
+    let sent = notices();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].data["to"], json!(["lead"]));
+    assert_eq!(sent[0].data["im_visibility"], "internal");
+    assert!(proactive::briefings(&home).expect("quiet").is_empty());
+}
