@@ -1,4 +1,4 @@
-import { apiJson, type ApiResponse } from "./base";
+import { apiForm, apiJson, withAuthToken, type ApiResponse } from "./base";
 import { chetRoute } from "./chets";
 import type { CodexVoiceAnalystInfo } from "./codexVoice";
 import {
@@ -9,7 +9,27 @@ import {
 /** A label captured with an input. It is not an authorization or a workspace path. */
 export type ChetGroupContext = { group_id: string; group_title: string; scope_key: string | null };
 
-export type ChetTextRequest = { text: string; context: ChetGroupContext | null };
+/** One file uploaded to a Chet's private storage and attached to a text request. */
+export type ChetAttachment = {
+  path: string;
+  title: string;
+  mime_type: string;
+  bytes: number;
+  sha256: string;
+};
+
+export const CHET_MAX_GROUPS = 10;
+export const CHET_MAX_ATTACHMENTS = 10;
+
+export type ChetTextRequest = {
+  text: string;
+  /** Legacy single-group label kept for reading older records; new messages send null. */
+  context: ChetGroupContext | null;
+  /** Groups explicitly mentioned via @ in this request (omitted when empty). */
+  groups?: ChetGroupContext[];
+  /** Uploaded attachments belonging to this Chet (omitted when empty). */
+  attachments?: ChetAttachment[];
+};
 
 export type ChetOutcome = {
   generation: string;
@@ -245,13 +265,29 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(isString);
 
-function isContext(value: unknown): value is ChetGroupContext | null {
+function isGroupContext(value: unknown): value is ChetGroupContext {
   return (
-    value === null ||
-    (isObject(value) &&
-      isString(value.group_id) &&
-      isString(value.group_title) &&
-      (value.scope_key === null || isString(value.scope_key)))
+    isObject(value) &&
+    isString(value.group_id) &&
+    isString(value.group_title) &&
+    (value.scope_key === null || value.scope_key === undefined || isString(value.scope_key))
+  );
+}
+
+function isContext(value: unknown): value is ChetGroupContext | null {
+  return value === null || isGroupContext(value);
+}
+
+export function isChetAttachment(value: unknown): value is ChetAttachment {
+  return (
+    isObject(value) &&
+    isString(value.path) &&
+    isString(value.title) &&
+    isString(value.mime_type) &&
+    typeof value.bytes === "number" &&
+    Number.isFinite(value.bytes) &&
+    value.bytes >= 0 &&
+    isString(value.sha256)
   );
 }
 
@@ -378,7 +414,14 @@ export function isChetRecord(value: unknown): value is ChetRecord {
   switch (value.kind) {
     case "input":
       return (
-        isObject(value.request) && isString(value.request.text) && isContext(value.request.context)
+        isObject(value.request) &&
+        isString(value.request.text) &&
+        isContext(value.request.context) &&
+        (value.request.groups === undefined ||
+          (Array.isArray(value.request.groups) && value.request.groups.every(isGroupContext))) &&
+        (value.request.attachments === undefined ||
+          (Array.isArray(value.request.attachments) &&
+            value.request.attachments.every(isChetAttachment)))
       );
     case "voice_delegation":
       return (
@@ -590,6 +633,37 @@ export async function restartChet(
  */
 export async function stopChet(chet?: string): Promise<ApiResponse<ChetStatus>> {
   return chetStatus(await apiJson<unknown>(chetRoute("/chet/stop", chet), { method: "POST" }));
+}
+
+/** Builds the authenticated URL for reading or downloading one Chet attachment by sha256. */
+export function chetAttachmentUrl(
+  sha256: string,
+  chet?: string,
+  options?: { download?: boolean; filename?: string },
+): string {
+  const base = chetRoute(`/chet/attachments/${encodeURIComponent(sha256)}`, chet);
+  const query = new URLSearchParams();
+  if (options?.filename) query.set("filename", options.filename);
+  if (options?.download) query.set("download", "true");
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return withAuthToken(`${base}${suffix}`);
+}
+
+/** Uploads one file to the specified Chet's private attachment directory. */
+export async function uploadChetAttachment(
+  file: File,
+  chet?: string,
+  signal?: AbortSignal,
+): Promise<ApiResponse<ChetAttachment>> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const response = await apiForm<unknown>(chetRoute("/chet/attachments", chet), form, { signal });
+  if (!response.ok) return response;
+  const raw = response.result;
+  const candidate = isObject(raw) && isObject(raw.attachment) ? raw.attachment : raw;
+  return isChetAttachment(candidate)
+    ? { ok: true, result: candidate }
+    : invalid("Chet attachment upload response is malformed");
 }
 
 /**

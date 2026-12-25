@@ -1178,11 +1178,15 @@
     "assistantWorking": "{{name}} is working",
     "composer": {
       "inputLabel": "Message to {{name}}",
-      "placeholder": "Ask {{name}}, or hand over a task…",
+      "placeholder": "Ask {{name}}, or type @ to mention a Group…",
       "send": "Send",
       "refused": "Not sent: {{error}}",
       "duplicateRisk": "The earlier message may already have been sent; sending this as a new message may run it twice.",
-      "storageUnavailable": "This browser can't keep drafts or sends; sent messages won't be checked after a reload."
+      "storageUnavailable": "This browser can't keep drafts or sends; sent messages won't be checked after a reload.",
+      "uploading": "Uploading attachments ({{completed}}/{{total}})…",
+      "maxGroups": "Up to {{max}} Groups per message.",
+      "maxAttachments": "Up to {{max}} attachments per message ({{skipped}} skipped).",
+      "dropFiles": "Drop files to attach to {{name}}"
     },
     "errors": {
       "recoveryPending": "Earlier Chet processes aren't confirmed as ended, so Chet can't start now.",

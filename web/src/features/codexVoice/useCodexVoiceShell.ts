@@ -57,14 +57,10 @@ export function useCodexVoiceShell(
     );
   }, [shownGone]);
 
-  const {
-    controller,
-    analystSettings,
-    setAnalystSettingsActive,
-    chet,
-    attachedGroupContext,
-    dismissGroupContext,
-  } = useChetSession({ enabled, open: detailsOpen });
+  const { controller, analystSettings, setAnalystSettingsActive, chet } = useChetSession({
+    enabled,
+    open: detailsOpen,
+  });
   const { call, owned: controllerOwned, phase } = controller;
   // The owning page reaches a media phase locally. The host's connected flag comes from
   // the status read on other pages; the target in both cases is the host's call target.
@@ -173,8 +169,6 @@ export function useCodexVoiceShell(
     analystSettings,
     setAnalystSettingsActive,
     chet,
-    attachedGroupContext,
-    dismissGroupContext,
     detailsOpen,
     /** The Chet workspace is open, whichever Chet it shows. */
     chetPanelOpen,

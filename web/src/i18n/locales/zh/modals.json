@@ -1178,11 +1178,15 @@
     "assistantWorking": "{{name}} 工作中",
     "composer": {
       "inputLabel": "给 {{name}} 的消息",
-      "placeholder": "问 {{name}}，或交代要做的事…",
+      "placeholder": "问 {{name}}，输入 @ 关联工作组…",
       "send": "发送",
       "refused": "没有发送：{{error}}",
       "duplicateRisk": "上一条可能已经发出；作为新消息再发送可能重复执行。",
-      "storageUnavailable": "这个浏览器不能保存草稿和发送记录；刷新后不会自动核对已发送的消息。"
+      "storageUnavailable": "这个浏览器不能保存草稿和发送记录；刷新后不会自动核对已发送的消息。",
+      "uploading": "正在上传附件（{{completed}}/{{total}}）…",
+      "maxGroups": "每条消息最多关联 {{max}} 个工作组。",
+      "maxAttachments": "每条消息最多添加 {{max}} 个附件（已跳过 {{skipped}} 个）。",
+      "dropFiles": "松开以添加到 {{name}}"
     },
     "errors": {
       "recoveryPending": "之前的 Chet 进程尚未确认结束，现在不能启动 Chet。",

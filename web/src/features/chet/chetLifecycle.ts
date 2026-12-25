@@ -97,3 +97,16 @@ export function chetLaunchShown(
     (lifecycleAction === null && (shown === "stopped" || shown === "not_started"))
   );
 }
+
+/** The next status shows this failure: a start's recognised reason, or a stop to try again. */
+export function chetStatusShowsFailure(error: { code: string; details?: unknown }): boolean {
+  const details =
+    error.details && typeof error.details === "object"
+      ? (error.details as Record<string, unknown>)
+      : {};
+  if (error.code === "chet_start_failed") return details.start_problem != null;
+  if (error.code === "chet_stop_failed") {
+    return details.manually_stopped === true && details.retryable === true;
+  }
+  return false;
+}

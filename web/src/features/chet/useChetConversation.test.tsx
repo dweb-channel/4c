@@ -14,6 +14,7 @@ vi.mock("../../services/api/chet", async (importOriginal) => {
     fetchChetInput: vi.fn(),
     fetchChetStatus: vi.fn(),
     submitChetInput: vi.fn(),
+    uploadChetAttachment: vi.fn(),
     startChet: vi.fn(),
     stopChet: vi.fn(),
     restartChet: vi.fn(),
@@ -21,7 +22,9 @@ vi.mock("../../services/api/chet", async (importOriginal) => {
 });
 
 import * as api from "../../services/api/chet";
-import { CHET_DRAFT_KEY, CHET_PENDING_PREFIX } from "./chetDraft";
+import { useGroupStore } from "../../stores";
+import type { GroupMeta } from "../../types";
+import { CHET_DRAFT_KEY, CHET_GROUPS_KEY, CHET_PENDING_PREFIX } from "./chetDraft";
 import type { ChetRequestItem } from "./chetTimeline";
 import { useChetConversation, type ChetConversation } from "./useChetConversation";
 import { resendId } from "./chetResend";
@@ -32,12 +35,13 @@ let host: HTMLDivElement;
 let root: Root;
 let chet: ChetConversation;
 
-function Harness(props: {
-  open: boolean;
-  currentContext: ChetGroupContext | null;
-  followClosed?: boolean;
-}) {
-  chet = useChetConversation({ enabled: true, ...props });
+function Harness(props: { open: boolean; followClosed?: boolean; chetId?: string }) {
+  chet = useChetConversation({
+    enabled: true,
+    open: props.open,
+    followClosed: props.followClosed,
+    chet: props.chetId,
+  });
   return null;
 }
 
@@ -82,14 +86,13 @@ function deferred<T>() {
 }
 
 async function render(
-  currentContext: ChetGroupContext | null = GROUP_A,
+  _legacyContext: ChetGroupContext | null = null,
   open = true,
   followClosed = false,
+  chetId?: string,
 ) {
   await act(async () =>
-    root.render(
-      <Harness open={open} currentContext={currentContext} followClosed={followClosed} />,
-    ),
+    root.render(<Harness open={open} followClosed={followClosed} chetId={chetId} />),
   );
   await act(async () => vi.advanceTimersByTimeAsync(0));
 }
@@ -165,7 +168,7 @@ it("keeps a send with a lost response and retries it with the same ID", async ()
   await act(async () => chet.retry(id));
   expect(vi.mocked(api.submitChetInput).mock.calls[1]).toEqual([
     id,
-    { text: "hand this over", context: GROUP_A },
+    { text: "hand this over", context: null },
     undefined,
   ]);
   expect(requests()[0].state).toBe("preparing");
@@ -726,4 +729,129 @@ it("takes a busy answer that names its session as it is", async () => {
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(chet.status).toMatchObject({ generation: "g2", runtime: "hermes" });
   expect(chet.status?.restart_required).toBeFalsy();
+});
+
+it("sends @-mentioned Groups in groups with context null, never auto-attaching current Group", async () => {
+  useGroupStore.setState({
+    groups: [
+      { group_id: "g-a", title: "Design", state: "active", running: true } as GroupMeta,
+      { group_id: "g-b", title: "Ops", state: "active", running: false } as GroupMeta,
+    ],
+    selectedGroupId: "g-a",
+    groupDoc: { group_id: "g-a", title: "Design", active_scope_key: "s1" } as never,
+  });
+  vi.mocked(api.submitChetInput).mockResolvedValue(ok("inserted"));
+  await render();
+
+  // Plain message does not auto-attach selectedGroupId.
+  await act(async () => chet.setText("hello"));
+  await act(async () => {
+    await chet.send();
+  });
+  expect(vi.mocked(api.submitChetInput).mock.calls[0]![1]).toEqual({
+    text: "hello",
+    context: null,
+  });
+
+  // Message with @Design and @Ops sends both in groups and omits empty attachments.
+  await act(async () => {
+    chet.setText("check @Design and @Ops");
+    chet.setGroupTokens([
+      { groupId: "g-a", token: "@Design", start: 6, end: 13 },
+      { groupId: "g-b", token: "@Ops", start: 18, end: 22 },
+    ]);
+  });
+  await act(async () => {
+    await chet.send();
+  });
+  expect(vi.mocked(api.submitChetInput).mock.calls[1]![1]).toEqual({
+    text: "check @Design and @Ops",
+    context: null,
+    groups: [
+      { group_id: "g-a", group_title: "Design", scope_key: "s1" },
+      { group_id: "g-b", group_title: "Ops", scope_key: null },
+    ],
+  });
+  expect(chet.draft).toBe("");
+  expect(chet.groupTokens).toEqual([]);
+});
+
+it("uploads attachments sequentially, preserves draft and files on failure, and reuses uploaded files on retry", async () => {
+  const fileA = new File(["aaa"], "a.png", { type: "image/png" });
+  const fileB = new File(["bbb"], "b.txt", { type: "text/plain" });
+  const attA = {
+    path: "attachments/sha-a-a.png",
+    title: "a.png",
+    mime_type: "image/png",
+    bytes: 3,
+    sha256: "sha-a",
+  };
+  const attB = {
+    path: "attachments/sha-b-b.txt",
+    title: "b.txt",
+    mime_type: "text/plain",
+    bytes: 3,
+    sha256: "sha-b",
+  };
+
+  vi.mocked(api.uploadChetAttachment)
+    .mockResolvedValueOnce(ok(attA))
+    .mockResolvedValueOnce(fail("upload_failed"))
+    .mockResolvedValueOnce(ok(attB));
+  vi.mocked(api.submitChetInput).mockResolvedValueOnce(ok("inserted"));
+
+  await render();
+  await act(async () => {
+    await chet.appendFiles([fileA, fileB]);
+  });
+  expect(chet.files).toEqual([fileA, fileB]);
+
+  // First send fails on second file: files and draft remain intact for retry.
+  await act(async () => {
+    await chet.send();
+  });
+  expect(api.submitChetInput).not.toHaveBeenCalled();
+  expect(chet.files).toEqual([fileA, fileB]);
+  expect(chet.composerProblem?.code).toBe("upload_failed");
+
+  // Retry reuses cached attA without re-uploading fileA, uploads fileB, and submits attachment-only input.
+  await act(async () => {
+    await chet.send();
+  });
+  expect(api.uploadChetAttachment).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(api.submitChetInput).mock.calls[0]![1]).toEqual({
+    text: "",
+    context: null,
+    attachments: [attA, attB],
+  });
+  expect(chet.files).toEqual([]);
+});
+
+it("persists draft and @group tokens across reload, isolates Chets, and never fakes unuploaded files after reload", async () => {
+  const file = new File(["x"], "temp.png", { type: "image/png" });
+  await render();
+  await act(async () => {
+    chet.setText("@Design check");
+    chet.setGroupTokens([{ groupId: "g-a", token: "@Design", start: 0, end: 7 }]);
+    await chet.appendFiles([file]);
+  });
+  expect(window.localStorage.getItem(CHET_DRAFT_KEY)).toBe("@Design check");
+  expect(window.localStorage.getItem(CHET_GROUPS_KEY)).toContain("g-a");
+  expect(chet.files).toHaveLength(1);
+
+  // Simulate full reload by remounting the default Chet.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(chet.draft).toBe("@Design check");
+  expect(chet.groupTokens).toEqual([{ groupId: "g-a", token: "@Design", start: 0, end: 7 }]);
+  expect(chet.files).toEqual([]);
+
+  // Switching to an added Chet sees isolated empty state.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await render(null, true, false, "ops");
+  expect(chet.draft).toBe("");
+  expect(chet.groupTokens).toEqual([]);
+  expect(chet.files).toEqual([]);
 });

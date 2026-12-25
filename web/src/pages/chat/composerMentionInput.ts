@@ -9,12 +9,24 @@ export type ComposerInputSelection = { text: string; start: number; end: number 
 
 export type ComposerTextEdit = { start: number; oldEnd: number; newEnd: number };
 
-export function findComposerMentionAtCaret(text: string, caret: number, selectionEnd = caret) {
+export type ComposerMentionFindOptions = {
+  triggers?: readonly ("@" | "#")[];
+  atKind?: ComposerMentionKind;
+};
+
+export function findComposerMentionAtCaret(
+  text: string,
+  caret: number,
+  selectionEnd = caret,
+  options?: ComposerMentionFindOptions,
+) {
   const end = Math.max(0, Math.min(text.length, caret));
   if (end !== selectionEnd) return null;
+  const triggers = options?.triggers ?? ["@", "#"];
+  const atKind = options?.atKind ?? "agent";
   const prefix = text.slice(0, end);
-  const at = prefix.lastIndexOf("@");
-  const hash = prefix.lastIndexOf("#");
+  const at = triggers.includes("@") ? prefix.lastIndexOf("@") : -1;
+  const hash = triggers.includes("#") ? prefix.lastIndexOf("#") : -1;
   const start = Math.max(at, hash);
   if (start < 0) return null;
   if (!isComposerMentionStartBoundary(prefix[start - 1] || "")) return null;
@@ -24,7 +36,7 @@ export function findComposerMentionAtCaret(text: string, caret: number, selectio
   if (/(?:https?:\/\/|www\.)/iu.test(prefix.slice(segmentStart, start))) return null;
   const filter = prefix.slice(start + 1);
   if (/\s/u.test(filter)) return null;
-  return { kind: (at > hash ? "agent" : "group") as ComposerMentionKind, start, end, filter };
+  return { kind: (at > hash ? atKind : "group") as ComposerMentionKind, start, end, filter };
 }
 
 export function getComposerTextEdit(

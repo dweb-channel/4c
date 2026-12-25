@@ -392,7 +392,7 @@ describe("ChetWorkspace settings navigation", () => {
       )!;
       expect(edit).not.toBeNull();
       expect(edit.textContent).toContain("common:edit");
-      expect(document.querySelector("[data-lcd-menu]")).toBeNull();
+      expect(document.querySelector("[data-lcd-menu]:not([hidden])")).toBeNull();
       const nextFrame = () =>
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       await nextFrame();
@@ -490,7 +490,7 @@ it("shows a saved unattended copy again after turning the mode off and reopening
 
   const voice = controller();
   function Panel() {
-    const chet = useChetConversation({ enabled: true, open: true, currentContext: null });
+    const chet = useChetConversation({ enabled: true, open: true });
     return (
       <ChetWorkspace
         {...chetPanelSettingsProps()}

@@ -39,8 +39,6 @@ vi.mock("./features/chet/useChetSession", async () => {
         analystSettings: chetSettingsFormStub(),
         setAnalystSettingsActive: noop,
         chet: chetConversationStub({ lifecycle: "running", unread: chetUnreadState.unread }),
-        attachedGroupContext: null,
-        dismissGroupContext: noop,
       };
     },
   };

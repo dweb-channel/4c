@@ -1,4 +1,10 @@
-import type { ChetGroupContext, ChetTextRequest } from "../../services/api/chet";
+import type { ComposerGroupMentionToken } from "../../hooks/composerGroupMentions";
+import {
+  isChetAttachment,
+  type ChetAttachment,
+  type ChetGroupContext,
+  type ChetTextRequest,
+} from "../../services/api/chet";
 
 /**
  * A sent request this browser has not yet seen in history. `unknown`: the registration may
@@ -15,14 +21,16 @@ export type ChetPendingRequest = {
 
 /** The unsent text, kept only in this browser. Its tabs share one draft. */
 export const CHET_DRAFT_KEY = "cccc.chet.draft.v1";
+export const CHET_GROUPS_KEY = "cccc.chet.groups.v1";
 export const CHET_PENDING_PREFIX = "cccc.chet.pending.";
 /** Where this browser had read history to with the conversation open: the host's cursor. */
 export const CHET_SEEN_KEY = "cccc.chet.seen.v2";
 
 /** Where one Chet's draft, sends and place in history are kept; the first keeps its old keys. */
-export type ChetStorageKeys = { draft: string; pending: string; seen: string };
+export type ChetStorageKeys = { draft: string; groups: string; pending: string; seen: string };
 export const FIRST_CHET_KEYS: ChetStorageKeys = {
   draft: CHET_DRAFT_KEY,
+  groups: CHET_GROUPS_KEY,
   pending: CHET_PENDING_PREFIX,
   seen: CHET_SEEN_KEY,
 };
@@ -30,7 +38,12 @@ export function chetStorageKeys(chet?: string): ChetStorageKeys {
   if (!chet) return FIRST_CHET_KEYS;
   // Outside the first Chet's prefixes, so neither reads the other's sends.
   const prefix = `cccc.chets.${chet}.`;
-  return { draft: `${prefix}draft`, pending: `${prefix}pending.`, seen: `${prefix}seen` };
+  return {
+    draft: `${prefix}draft`,
+    groups: `${prefix}groups`,
+    pending: `${prefix}pending.`,
+    seen: `${prefix}seen`,
+  };
 }
 
 /** Null when nothing was seen here, or this browser gives no storage access. */
@@ -83,8 +96,66 @@ function isContext(value: unknown): value is ChetGroupContext {
   return (
     typeof context.group_id === "string" &&
     typeof context.group_title === "string" &&
-    (context.scope_key === null || typeof context.scope_key === "string")
+    (context.scope_key === null ||
+      context.scope_key === undefined ||
+      typeof context.scope_key === "string")
   );
+}
+
+function isGroupMentionToken(value: unknown): value is ComposerGroupMentionToken {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.groupId === "string" &&
+    entry.groupId.trim().length > 0 &&
+    typeof entry.token === "string" &&
+    entry.token.trim().length > 0 &&
+    typeof entry.start === "number" &&
+    Number.isFinite(entry.start) &&
+    entry.start >= 0 &&
+    typeof entry.end === "number" &&
+    Number.isFinite(entry.end) &&
+    entry.end > entry.start
+  );
+}
+
+export function parseChetGroupTokens(raw: string | null): ComposerGroupMentionToken[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(isGroupMentionToken)
+      .map((token) => ({
+        groupId: token.groupId,
+        token: token.token,
+        start: token.start,
+        end: token.end,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function loadChetGroupTokens(keys = FIRST_CHET_KEYS): ComposerGroupMentionToken[] {
+  try {
+    return parseChetGroupTokens(window.localStorage.getItem(keys.groups));
+  } catch {
+    return [];
+  }
+}
+
+export function saveChetGroupTokens(
+  tokens: readonly ComposerGroupMentionToken[],
+  keys = FIRST_CHET_KEYS,
+): boolean {
+  try {
+    if (!tokens.length) window.localStorage.removeItem(keys.groups);
+    else window.localStorage.setItem(keys.groups, JSON.stringify(tokens));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function parseChetPending(id: string, raw: string | null): ChetPendingRequest | null {
@@ -99,9 +170,26 @@ export function parseChetPending(id: string, raw: string | null): ChetPendingReq
     ) {
       return null;
     }
+    const groups = Array.isArray(request.groups)
+      ? request.groups
+          .filter(isContext)
+          .map((group) => ({
+            group_id: group.group_id,
+            group_title: group.group_title,
+            scope_key: group.scope_key ?? null,
+          }))
+      : undefined;
+    const attachments: ChetAttachment[] | undefined = Array.isArray(request.attachments)
+      ? request.attachments.filter(isChetAttachment)
+      : undefined;
     return {
       id,
-      request: { text: request.text, context: request.context },
+      request: {
+        text: request.text,
+        context: request.context,
+        ...(groups?.length ? { groups } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+      },
       state: value.state === "registered" ? "registered" : "unknown",
       createdAt: typeof value.createdAt === "string" ? value.createdAt : "",
     };

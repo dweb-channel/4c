@@ -1,8 +1,12 @@
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
-import type { ChetGroupContext, ChetStartProblem } from "../../services/api/chet";
+import {
+  formatAttachmentsTooLargeError,
+  formatFolderAttachmentsError,
+} from "../../hooks/useDragDrop";
+import { CHET_MAX_ATTACHMENTS, type ChetStartProblem } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { useChetDomId, useChetName, useChetScope } from "./chetScope";
@@ -32,10 +36,9 @@ export function ChetConversationPane({
   desktopActivity,
   activityError,
   onReviewRecovery,
+  onOpenGroup,
   onOpenGroupMessage,
   onBringToTerminal,
-  attachedGroupContext,
-  onDismissGroupContext,
 }: {
   controller: CodexVoiceSessionController;
   chet: ChetConversation;
@@ -45,17 +48,28 @@ export function ChetConversationPane({
   desktopActivity?: "open" | "closed";
   activityError?: string;
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
+  /** Opens a local Working Group when a @group chip is clicked. */
+  onOpenGroup?: (groupId: string) => void;
   /** Opens a message in its Group; without it, Group messages offer no way there. */
   onOpenGroupMessage?: (groupId: string, eventId: string) => void;
   /** Brings a command from an answer to a Group terminal; absent where none can open. */
   onBringToTerminal?: (command: string, groupId: string | null) => void;
-  attachedGroupContext?: ChetGroupContext | null;
-  onDismissGroupContext?: () => void;
 }) {
-  const { t } = useTranslation("modals");
+  const { t } = useTranslation(["modals", "chat"]);
   const paneRef = useRef<HTMLElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const [dropActive, setDropActive] = useState(false);
   const name = useChetName();
   const domId = useChetDomId();
+  const fileFormatters = useMemo(
+    () => ({
+      folders: (folders: File[]) => formatFolderAttachmentsError(folders),
+      tooLarge: (tooLarge: File[]) => formatAttachmentsTooLargeError(tooLarge),
+      overflow: (skipped: number) =>
+        t("modals:chet.composer.maxAttachments", { max: CHET_MAX_ATTACHMENTS, skipped }),
+    }),
+    [t],
+  );
   // Only the first Chet has voice, whose notifications skip what was read here.
   useVoiceViewedChetResults(paneRef, !useChetScope());
   const hasUnknownSend = chet.items.some(
@@ -107,12 +121,47 @@ export function ChetConversationPane({
   ].filter(Boolean);
   const pause = chetPause(chet.lifecycle);
   const masked = chetMasked(chet);
+  const hasDragFiles = (event: React.DragEvent<HTMLElement>) => {
+    const dt = event.dataTransfer;
+    if (!dt) return false;
+    if (dt.types && Array.from(dt.types).includes("Files")) return true;
+    if (dt.items && Array.from(dt.items).some((item) => item.kind === "file")) return true;
+    return dt.files && dt.files.length > 0;
+  };
   return (
     <section
       ref={paneRef}
-      className={`${visible ? "flex" : "hidden"} min-h-0 min-w-0 flex-col`}
+      className={`${visible ? "flex" : "hidden"} relative min-h-0 min-w-0 flex-col`}
       id={domId("codex-voice-conversation-pane")}
       aria-label={t("chet.conversation")}
+      onDragEnter={(event) => {
+        if (masked || chet.uploading || !hasDragFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepthRef.current += 1;
+        setDropActive(true);
+      }}
+      onDragOver={(event) => {
+        if (masked || chet.uploading || !hasDragFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onDragLeave={(event) => {
+        if (!hasDragFiles(event)) return;
+        event.stopPropagation();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDropActive(false);
+      }}
+      onDrop={(event) => {
+        if (!hasDragFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepthRef.current = 0;
+        setDropActive(false);
+        if (masked || chet.uploading) return;
+        const dropped = Array.from(event.dataTransfer?.files || []);
+        if (dropped.length > 0) void chet.appendFiles(dropped, fileFormatters);
+      }}
     >
       {/* Above the scrolling timeline, so a reader at its end still sees them. */}
       {notices.length ? (
@@ -150,6 +199,7 @@ export function ChetConversationPane({
           loadingOlder={chet.loadingOlder}
           onLoadOlder={chet.loadOlder}
           isDark={isDark}
+          onOpenGroup={onOpenGroup}
           onOpenGroupMessage={onOpenGroupMessage}
           onBringToTerminal={onBringToTerminal}
           notices={
@@ -190,15 +240,21 @@ export function ChetConversationPane({
         <div inert={masked}>
           <ChetComposer
             draft={chet.draft}
+            groupTokens={chet.groupTokens}
+            files={chet.files}
+            uploading={chet.uploading}
+            attachmentNotice={chet.attachmentNotice}
             storageAvailable={chet.storageAvailable}
             problem={chet.composerProblem}
             duplicateRisk={chet.duplicateRisk}
             onText={chet.setText}
-            onSend={chet.send}
+            onGroupTokens={chet.setGroupTokens}
+            onAppendFiles={chet.appendFiles}
+            onRemoveFile={chet.removeFile}
+            onDismissAttachmentNotice={() => chet.setAttachmentNotice("")}
+            onSend={() => void chet.send()}
             onDismissProblem={chet.clearComposerProblem}
             onReviewRecovery={onReviewRecovery}
-            attachedGroupContext={attachedGroupContext}
-            onDismissGroupContext={onDismissGroupContext}
             pausedNotice={
               pause && !masked && chetLifecycleNoteKey(chet.lifecycle)
                 ? {
@@ -220,6 +276,14 @@ export function ChetConversationPane({
             }
           />
         </div>
+        {dropActive ? (
+          <div
+            data-chet-drop-overlay
+            className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-[var(--color-border-focus)] bg-[var(--glass-panel-bg)]/90 text-sm font-medium text-[var(--color-text-primary)] backdrop-blur-sm"
+          >
+            {t("modals:chet.composer.dropFiles", { name })}
+          </div>
+        ) : null}
         <ChetStoppedMask chet={chet} shown={masked} />
       </div>
     </section>

@@ -527,6 +527,7 @@ export function AppShell({
               chetAttention={chetAttention}
               voiceMenuKey={voiceMenuKey}
               voiceStatusBar={voiceStatusBar}
+              onOpenGroup={openGroupFromInbox}
               onOpenGroupTerminal={onOpenGroupTerminal}
             />
           ) : null}

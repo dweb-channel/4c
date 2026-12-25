@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ComposerGroupMentionToken } from "../../hooks/composerGroupMentions";
+import { useGroupStore } from "../../stores";
 import {
   CHET_ID_CONFLICT,
   chetSubmissionRefused,
@@ -11,32 +13,44 @@ import {
   stopChet,
   submitChetInput,
   type ChetApplyOutcome,
-  type ChetGroupContext,
+  type ChetAttachment,
   type ChetRecord,
   type ChetSources,
   type ChetStatus,
   type ChetTextRequest,
 } from "../../services/api/chet";
-import { chetLifecycle, chetLifecycleHeld, type ChetLifecycle } from "./chetLifecycle";
+import {
+  chetLifecycle,
+  chetLifecycleHeld,
+  chetStatusShowsFailure,
+  type ChetLifecycle,
+} from "./chetLifecycle";
 import {
   processRecoveryOwnersFromDetails,
   type ProcessRecoveryOwner,
 } from "../../services/api/processRecovery";
-import { newClientId } from "../../utils/clientId";
 import { resendId } from "./chetResend";
 import {
   chetStorageKeys,
-  loadChetDraft,
   loadChetPending,
   forgetChetSeen,
   loadChetSeen,
   parseChetPending,
   removeChetPending,
-  saveChetDraft,
   saveChetPending,
   saveChetSeen,
   type ChetPendingRequest,
 } from "./chetDraft";
+import {
+  appendDraftText as appendText,
+  chetStorageWorks as storageWorks,
+  createPendingEntry as newEntry,
+  extractRequestIds as requestIds,
+  mergeAppendedRecords as mergeAppended,
+  resolveChetMentionedGroups,
+  uploadChetAttachments,
+} from "./chetDraftAttachments";
+import { useChetDraftState } from "./useChetDraftState";
 import {
   buildChetTimeline,
   hasLiveWork,
@@ -79,41 +93,6 @@ export type ChetSendProblem =
   | { kind: "retry_refused"; code: string; message: string; recoveryOwners: ProcessRecoveryOwner[] }
   | { kind: "conflict"; code: string; message: string };
 
-function mergeAppended(current: ChetRecord[], appended: ChetRecord[]): ChetRecord[] {
-  if (!appended.length) return current;
-  const known = new Set(current.map((record) => record.id));
-  const fresh = appended.filter((record) => !known.has(record.id));
-  return fresh.length ? [...current, ...fresh] : current;
-}
-
-function requestIds(records: readonly ChetRecord[]): Set<string> {
-  return new Set(
-    records
-      .filter((record) => record.kind === "input" || record.kind === "voice_delegation")
-      .map((record) => record.id),
-  );
-}
-
-function storageWorks(): boolean {
-  try {
-    // Outside the pending prefix, so other tabs do not take the probe for a send.
-    const probe = "cccc.chet.storage-probe";
-    window.localStorage.setItem(probe, "1");
-    window.localStorage.removeItem(probe);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function newEntry(request: ChetTextRequest, id = newClientId()): ChetPendingRequest {
-  return { id, request, state: "unknown", createdAt: new Date().toISOString() };
-}
-
-function appendText(current: string, text: string): string {
-  return current.trim() ? `${current.replace(/\s+$/, "")}\n\n${text}` : text;
-}
-
 /**
  * The global assistant's conversation for this page: durable history from the host, live
  * status, and what this browser holds itself (the draft and sends history does not show
@@ -123,7 +102,6 @@ export function useChetConversation({
   enabled,
   open,
   followClosed = false,
-  currentContext,
   onRegistered,
   chet,
 }: {
@@ -133,8 +111,6 @@ export function useChetConversation({
   open: boolean;
   /** Read new history while the conversation is closed, so its entry can mark it. */
   followClosed?: boolean;
-  /** The group open when a message is sent; it travels with the message as a label. */
-  currentContext: ChetGroupContext | null;
   onRegistered?: () => void;
 }) {
   const keys = useMemo(() => chetStorageKeys(chet), [chet]);
@@ -183,7 +159,28 @@ export function useChetConversation({
   const earlierKeyRef = useRef("");
   const openRef = useRef(open);
   openRef.current = open;
-  const [draft, setDraft] = useState(() => loadChetDraft(keys) ?? "");
+  const [storageAvailable, setStorageAvailable] = useState(storageWorks);
+  const markStorageUnavailable = useCallback(() => setStorageAvailable(false), []);
+  const draftState = useChetDraftState(keys, markStorageUnavailable);
+  const {
+    draft,
+    draftRef,
+    updateDraft,
+    groupTokens,
+    groupTokensRef,
+    setGroupTokens: updateGroupTokens,
+    files,
+    filesRef,
+    replaceFiles,
+    appendFiles,
+    removeFile,
+    uploading,
+    setUploading,
+    attachmentNotice,
+    setAttachmentNotice,
+    uploadedByFileRef,
+    syncFromStorageEvent,
+  } = draftState;
   const [pending, setPending] = useState<ReadonlyMap<string, ChetPendingRequest>>(
     () => new Map(loadChetPending(keys).map((entry) => [entry.id, entry])),
   );
@@ -194,7 +191,6 @@ export function useChetConversation({
   const [problems, setProblems] = useState<ReadonlyMap<string, ChetSendProblem>>(() => new Map());
   const [composerProblem, setComposerProblem] = useState<ChetComposerProblem | null>(null);
   const [duplicateRisk, setDuplicateRisk] = useState(false);
-  const [storageAvailable, setStorageAvailable] = useState(storageWorks);
 
   const afterRef = useRef<string | null>(null);
   const statusSeqRef = useRef(0);
@@ -209,8 +205,8 @@ export function useChetConversation({
   const historyIdsRef = useRef(new Set<string>());
   /** Moves the next read forward, keeping one polling schedule. */
   const readSoonRef = useRef<(() => void) | null>(null);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+  const pendingFilesByIdRef = useRef(new Map<string, File[]>());
+  const uploadingRef = useRef(false);
   const recordsRef = useRef(records);
   recordsRef.current = records;
 
@@ -220,17 +216,6 @@ export function useChetConversation({
       mountedRef.current = false;
     };
   }, []);
-
-  /** Applies a change to the newest draft, including one another tab just stored. */
-  const updateDraft = useCallback(
-    (change: (current: string) => string) => {
-      const next = change(loadChetDraft(keys) ?? draftRef.current);
-      draftRef.current = next;
-      setDraft(next);
-      if (!saveChetDraft(next, keys)) setStorageAvailable(false);
-    },
-    [keys],
-  );
 
   const commitPending = useCallback((next: ReadonlyMap<string, ChetPendingRequest>) => {
     pendingRef.current = next;
@@ -262,17 +247,12 @@ export function useChetConversation({
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      syncFromStorageEvent(event);
       if (event.key === null) {
-        draftRef.current = "";
-        setDraft("");
         commitPending(new Map());
         return;
       }
-      if (event.key === keys.draft) {
-        const next = event.newValue ?? "";
-        draftRef.current = next;
-        setDraft(next);
-      } else if (event.key === keys.seen) {
+      if (event.key === keys.seen) {
         // Another tab read further with the conversation open.
         setSeenCursor(event.newValue || null);
       } else if (event.key.startsWith(keys.pending)) {
@@ -286,7 +266,7 @@ export function useChetConversation({
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commitPending, keys]);
+  }, [commitPending, keys, syncFromStorageEvent]);
 
   const applyStatus = useCallback((seq: number, next: ChetStatus | null) => {
     // A busy owner that names no session cannot say which Runtime runs or whether it needs a
@@ -411,6 +391,8 @@ export function useChetConversation({
         id: entry.id,
         text: entry.request.text,
         context: entry.request.context,
+        groups: entry.request.groups ?? [],
+        attachments: entry.request.attachments ?? [],
         createdAt: entry.createdAt,
         phase: sendingIds.has(entry.id)
           ? "sending"
@@ -628,14 +610,23 @@ export function useChetConversation({
     if (response.result.skipped) setSkipped((count) => count + response.result.skipped);
   }, [applySources, before, loadingOlder, chet]);
 
-  const setText = useCallback((text: string) => updateDraft(() => text), [updateDraft]);
+  const setText = useCallback(
+    (text: string | ((current: string) => string)) =>
+      updateDraft((current) => (typeof text === "function" ? text(current) : text)),
+    [updateDraft],
+  );
 
   const submit = useCallback(
-    async (entry: ChetPendingRequest, mode: "draft" | "retry" | "again") => {
+    async (
+      entry: ChetPendingRequest,
+      mode: "draft" | "retry" | "again",
+      draftRestore?: { groupTokens: ComposerGroupMentionToken[]; files: File[] },
+    ) => {
       // This page knows its own sends; only sends stored by an earlier page are looked up.
       lookedUpRef.current.add(entry.id);
       // Store the ID first: a page closed mid-request must retry it, not send a second one.
       putPending({ ...entry, state: "unknown" });
+      if (draftRestore?.files.length) pendingFilesByIdRef.current.set(entry.id, draftRestore.files);
       setSendingIds((previous) => new Set(previous).add(entry.id));
       setProblems((previous) => {
         if (!previous.has(entry.id)) return previous;
@@ -655,6 +646,7 @@ export function useChetConversation({
         return next;
       });
       if (response.ok) {
+        pendingFilesByIdRef.current.delete(entry.id);
         setRegisteredAt((previous) => new Map(previous).set(entry.id, statusSeqRef.current));
         // History may have shown it before this response came back.
         if (historyIdsRef.current.has(entry.id)) dropPending([entry.id]);
@@ -678,27 +670,108 @@ export function useChetConversation({
           setProblem({ kind: "retry_refused", code, message, recoveryOwners });
           return;
         }
-        // Nothing was registered: the text goes back to the composer.
+        // Nothing was registered: text, group mentions, and files return to the composer.
         dropPending([entry.id]);
-        if (mode === "draft") updateDraft((current) => appendText(current, entry.request.text));
+        const restoredFiles = pendingFilesByIdRef.current.get(entry.id) ?? [];
+        pendingFilesByIdRef.current.delete(entry.id);
+        if (mode === "draft") {
+          if (entry.request.text) {
+            updateDraft((current) => appendText(current, entry.request.text));
+          }
+          if (draftRestore?.groupTokens.length) {
+            updateGroupTokens((current) => (current.length ? current : draftRestore.groupTokens));
+          }
+          if (restoredFiles.length) {
+            replaceFiles([...restoredFiles, ...filesRef.current].slice(0, 10));
+          }
+        }
         setComposerProblem({ code, message, recoveryOwners });
         return;
       }
       setProblem({ kind: "unknown", code, message });
     },
-    [dropPending, onRegistered, putPending, tick, updateDraft, chet],
+    [
+      dropPending,
+      filesRef,
+      onRegistered,
+      putPending,
+      replaceFiles,
+      tick,
+      updateDraft,
+      updateGroupTokens,
+      chet,
+    ],
   );
 
-  /** Sends the draft as a new request. */
-  const send = useCallback(() => {
+  /** Uploads any pending files and sends the draft as a new request. */
+  const send = useCallback(async () => {
+    if (uploadingRef.current) return;
     const text = draftRef.current;
-    if (!text.trim()) return;
-    const entry = newEntry({ text, context: currentContext });
-    // Another tab may have stored a newer draft that this page has not heard about yet.
-    // Storage gives no atomic swap, so a write between this read and the clear can still win.
+    const currentTokens = groupTokensRef.current;
+    const currentFiles = filesRef.current;
+    if (!text.trim() && currentFiles.length === 0) return;
+
+    const { groups: storeGroups, groupDoc } = useGroupStore.getState();
+    const groups = resolveChetMentionedGroups(text, currentTokens, storeGroups, groupDoc);
+
+    let attachments: ChetAttachment[] = [];
+    if (currentFiles.length > 0) {
+      uploadingRef.current = true;
+      setComposerProblem(null);
+      setAttachmentNotice("");
+      try {
+        const result = await uploadChetAttachments(
+          currentFiles,
+          uploadedByFileRef.current,
+          chet,
+          (progress) => {
+            if (mountedRef.current) setUploading(progress);
+          },
+        );
+        if (!mountedRef.current) return;
+        if (!result.ok) {
+          // Keep text, mentions, and files intact so the user can retry without re-picking.
+          setComposerProblem({
+            code: result.code,
+            message: result.message || result.fileName,
+            recoveryOwners: [],
+          });
+          return;
+        }
+        attachments = result.attachments;
+      } finally {
+        uploadingRef.current = false;
+        if (mountedRef.current) setUploading(null);
+      }
+    }
+
+    const request: ChetTextRequest = {
+      text,
+      context: null,
+      ...(groups.length ? { groups } : {}),
+      ...(attachments.length ? { attachments } : {}),
+    };
+    const entry = newEntry(request);
+    // Clear draft, group mentions, and files only once uploads succeed and submission starts.
     updateDraft((current) => (current === text ? "" : current));
-    void submit(entry, "draft");
-  }, [currentContext, submit, updateDraft]);
+    if (groupTokensRef.current === currentTokens) updateGroupTokens([]);
+    if (filesRef.current === currentFiles) {
+      replaceFiles([]);
+    }
+    void submit(entry, "draft", { groupTokens: currentTokens, files: currentFiles });
+  }, [
+    chet,
+    draftRef,
+    filesRef,
+    groupTokensRef,
+    replaceFiles,
+    setAttachmentNotice,
+    setUploading,
+    submit,
+    updateDraft,
+    updateGroupTokens,
+    uploadedByFileRef,
+  ]);
 
   /** Retries a send whose registration is unknown. The same ID cannot run twice. */
   const retry = useCallback(
@@ -762,7 +835,7 @@ export function useChetConversation({
         // Numbered after the answer: a read already under way when it came is older.
         const seq = ++statusSeqRef.current;
         if (response.ok) setLifecycleAnswer({ seq, status: response.result });
-        else if (!statusShowsFailure(response.error)) {
+        else if (!chetStatusShowsFailure(response.error)) {
           setLifecycleError({
             action,
             code: response.error.code,
@@ -884,6 +957,14 @@ export function useChetConversation({
       setLifecycleError(null);
     },
     draft,
+    groupTokens,
+    setGroupTokens: updateGroupTokens,
+    files,
+    appendFiles,
+    removeFile,
+    uploading,
+    attachmentNotice,
+    setAttachmentNotice,
     storageAvailable,
     setText,
     send,
@@ -914,16 +995,3 @@ export type ChetLifecycleFailure = {
   /** The session a restart failed on; another running session later makes the failure stale. */
   generation?: string;
 };
-
-/** The next status shows this failure: a start's recognised reason, or a stop to try again. */
-function statusShowsFailure(error: { code: string; details?: unknown }): boolean {
-  const details =
-    error.details && typeof error.details === "object"
-      ? (error.details as Record<string, unknown>)
-      : {};
-  if (error.code === "chet_start_failed") return details.start_problem != null;
-  if (error.code === "chet_stop_failed") {
-    return details.manually_stopped === true && details.retryable === true;
-  }
-  return false;
-}

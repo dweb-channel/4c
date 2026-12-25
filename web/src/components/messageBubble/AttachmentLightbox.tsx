@@ -71,6 +71,8 @@ export function AttachmentLightbox({
     path: resource.blobPath,
     title,
     localPreviewUrl: resource.localPreviewUrl,
+    directUrl: resource.directUrl,
+    downloadUrl: resource.downloadUrl,
     fallbackLabel: resource.media,
   });
   const openInPanel = () => {

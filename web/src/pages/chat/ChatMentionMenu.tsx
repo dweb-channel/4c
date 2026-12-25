@@ -9,6 +9,7 @@ import { MENTION_SELECTORS, type ComposerMentionSuggestion } from "./chatMention
 type ChatMentionMenuProps = {
   items: ComposerMentionSuggestion[];
   status?: "loading" | "incomplete";
+  groupTrigger?: "#" | "@";
   onPickRecipient?: (item: ComposerMentionSuggestion) => void;
 };
 
@@ -23,7 +24,12 @@ function taskStatusLabelKey(status: string | undefined) {
   }
 }
 
-export function ChatMentionMenu({ items, status, onPickRecipient }: ChatMentionMenuProps) {
+export function ChatMentionMenu({
+  items,
+  status,
+  groupTrigger = "#",
+  onPickRecipient,
+}: ChatMentionMenuProps) {
   const { t } = useTranslation("chat");
   const hasTasks = items.some((item) => item.kind === "task");
 
@@ -79,7 +85,7 @@ export function ChatMentionMenu({ items, status, onPickRecipient }: ChatMentionM
                   aria-hidden={!isTask || undefined}
                   className="opacity-70 flex-shrink-0 font-semibold"
                 >
-                  {isTask ? item.value : item.kind === "group" ? "#" : "@"}
+                  {isTask ? item.value : item.kind === "group" ? groupTrigger : "@"}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">

@@ -325,6 +325,34 @@ export function resolveComposerMentionContext({
   return { scope: "selected", mentionTargetGroupId: "" };
 }
 
+/** Local Working Groups for Chet "@" mentions: current Group first, then sidebar order. */
+export function buildChetGroupMentionSuggestions(
+  groups: readonly GroupMeta[],
+  selectedGroupId: string,
+  filter: string,
+): ComposerMentionSuggestion[] {
+  const needle = String(filter || "")
+    .trim()
+    .toLowerCase();
+  const currentId = String(selectedGroupId || "").trim();
+  const ordered: GroupMeta[] = [];
+  const seen = new Set<string>();
+  const current = currentId
+    ? groups.find((group) => String(group.group_id || "").trim() === currentId)
+    : undefined;
+  if (current) {
+    ordered.push(current);
+    seen.add(currentId);
+  }
+  for (const group of groups) {
+    const groupId = String(group.group_id || "").trim();
+    if (!groupId || seen.has(groupId)) continue;
+    seen.add(groupId);
+    ordered.push(group);
+  }
+  return buildGroupMentionSuggestions(ordered, needle, []);
+}
+
 export function buildComposerMentionSuggestions({
   kind,
   filter,
