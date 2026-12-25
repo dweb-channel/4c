@@ -115,7 +115,14 @@ struct CoreEngineTests {
             hostId: hostOffline.hostId,
             groupId: "g1",
             targetItemId: "item1",
-            payload: .approve(approvalId: "apr1", sourceEventId: nil, note: nil)
+            payload: .approve(
+                actorId: "release-bot",
+                approvalId: "apr1",
+                generation: "gen_1",
+                interactionKind: "permission",
+                sourceEventId: nil,
+                note: nil
+            )
         )
         let actionB = OfflineAction(
             idempotencyKey: "idem-key-2",
@@ -185,6 +192,78 @@ struct CoreEngineTests {
         let items = byId["host_healthy"]?.summary?.items ?? []
         let sorted = items.sorted { $0.kind.priorityRank < $1.kind.priorityRank }
         #expect(sorted.map(\.kind) == [.waitingApproval, .waitingReply, .memberError])
+    }
+
+    @Test("NeedsYouItem parses #22 waiting_approval and nested question action_payload")
+    func parsesIssue22ActionPayloads() {
+        let approval = NeedsYouItem(
+            hostId: "h1",
+            groupId: "g1",
+            actorId: "bot",
+            kind: .waitingApproval,
+            since: ISO8601DateParser.format(),
+            summary: "Run deploy",
+            actionPayload: .object([
+                "generation": .string("gen_9"),
+                "request_id": .string("req_42"),
+                "interaction_kind": .string("permission"),
+                "title": .string("cargo publish --dry-run"),
+            ])
+        )
+        #expect(approval.generation == "gen_9")
+        #expect(approval.approvalId == "req_42")
+        #expect(approval.interactionKind == "permission")
+        #expect(approval.detailPrompt == "cargo publish --dry-run")
+
+        let reply = NeedsYouItem(
+            hostId: "h1",
+            groupId: "g1",
+            actorId: "arch",
+            kind: .waitingReply,
+            since: ISO8601DateParser.format(),
+            summary: "Choose mode",
+            actionPayload: .object([
+                "source_event_id": .string("evt_7"),
+                "question": .object([
+                    "prompt": .string("Which transport?"),
+                    "recommended": .object(["option_id": .string("A")]),
+                    "options": .array([
+                        .object(["id": .string("A"), "label": .string("Direct")]),
+                        .object(["id": .string("B"), "label": .string("Relay")]),
+                    ]),
+                ]),
+            ])
+        )
+        #expect(reply.sourceEventId == "evt_7")
+        #expect(reply.detailPrompt == "Which transport?")
+        #expect(reply.quickOptions.count == 2)
+        #expect(reply.quickOptions.first?.isRecommended == true)
+    }
+
+    @Test("Push registration unwraps #22 result.push_device and Keychain sanitizes unsigned access group")
+    func pushUnwrapAndKeychainAccessGroupSanitization() throws {
+        let wrappedJSON = """
+        {
+          "ok": true,
+          "result": {
+            "push_device": {
+              "push_device_id": "pd_1",
+              "device_id": "dev_1",
+              "platform": "apns",
+              "sandbox": true,
+              "registered_at": "2026-12-25T17:50:00Z",
+              "updated_at": "2026-12-25T17:50:00Z"
+            }
+          }
+        }
+        """
+        let decoded = try LANHTTPClientAdapter.decodePushDeviceView(from: Data(wrappedJSON.utf8))
+        #expect(decoded.pushDeviceId == "pd_1")
+        #expect(decoded.platform == .apns)
+        #expect(decoded.sandbox == true)
+
+        #expect(KeychainSecretStore.sanitizeAccessGroup("$(AppIdentifierPrefix)io.cccc.companion.shared") == nil)
+        #expect(KeychainSecretStore.sanitizeAccessGroup("TEAMID1234.io.cccc.companion.shared") == "TEAMID1234.io.cccc.companion.shared")
     }
 }
 

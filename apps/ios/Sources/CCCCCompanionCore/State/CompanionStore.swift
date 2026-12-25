@@ -329,7 +329,10 @@ public final class CompanionStore {
             groupId: item.groupId,
             targetItemId: item.id,
             payload: .approve(
+                actorId: item.actorId,
                 approvalId: item.approvalId,
+                generation: item.generation,
+                interactionKind: item.interactionKind,
                 sourceEventId: item.sourceEventId,
                 note: note
             )
@@ -343,7 +346,10 @@ public final class CompanionStore {
             groupId: item.groupId,
             targetItemId: item.id,
             payload: .deny(
+                actorId: item.actorId,
                 approvalId: item.approvalId,
+                generation: item.generation,
+                interactionKind: item.interactionKind,
                 sourceEventId: item.sourceEventId,
                 reason: reason
             )
@@ -399,9 +405,23 @@ public final class CompanionStore {
         let payload: OfflineActionPayload?
         switch actionIdentifier {
         case CompanionNotificationIdentifiers.approveAction:
-            payload = .approve(approvalId: approvalId, sourceEventId: eventId, note: nil)
+            payload = .approve(
+                actorId: actorId,
+                approvalId: approvalId,
+                generation: userInfo[CompanionNotificationIdentifiers.userInfoGeneration],
+                interactionKind: userInfo[CompanionNotificationIdentifiers.userInfoInteractionKind],
+                sourceEventId: eventId,
+                note: nil
+            )
         case CompanionNotificationIdentifiers.denyAction:
-            payload = .deny(approvalId: approvalId, sourceEventId: eventId, reason: nil)
+            payload = .deny(
+                actorId: actorId,
+                approvalId: approvalId,
+                generation: userInfo[CompanionNotificationIdentifiers.userInfoGeneration],
+                interactionKind: userInfo[CompanionNotificationIdentifiers.userInfoInteractionKind],
+                sourceEventId: eventId,
+                reason: nil
+            )
         case CompanionNotificationIdentifiers.quickReplyAction:
             if let replyText, !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 payload = .reply(

@@ -16,6 +16,8 @@ public enum CompanionNotificationIdentifiers {
     public static let userInfoItemId = "cccc_item_id"
     public static let userInfoEventId = "cccc_event_id"
     public static let userInfoApprovalId = "cccc_approval_id"
+    public static let userInfoGeneration = "cccc_generation"
+    public static let userInfoInteractionKind = "cccc_interaction_kind"
     public static let userInfoKind = "cccc_event_kind"
 }
 
@@ -123,6 +125,12 @@ public struct WakeNotificationEnricher: Sendable {
         }
         if let approvalId = item.approvalId {
             info[CompanionNotificationIdentifiers.userInfoApprovalId] = approvalId
+        }
+        if let generation = item.generation {
+            info[CompanionNotificationIdentifiers.userInfoGeneration] = generation
+        }
+        if let interactionKind = item.interactionKind {
+            info[CompanionNotificationIdentifiers.userInfoInteractionKind] = interactionKind
         }
 
         return EnrichedNotificationPayload(

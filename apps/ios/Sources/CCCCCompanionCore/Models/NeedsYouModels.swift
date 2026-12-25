@@ -217,8 +217,16 @@ public struct NeedsYouItem: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var approvalId: String? {
-        actionPayload["approval_id"]?.stringValue
-            ?? actionPayload["request_id"]?.stringValue
+        actionPayload["request_id"]?.stringValue
+            ?? actionPayload["approval_id"]?.stringValue
+    }
+
+    public var generation: String? {
+        actionPayload["generation"]?.stringValue
+    }
+
+    public var interactionKind: String? {
+        actionPayload["interaction_kind"]?.stringValue
     }
 
     public var groupTitleHint: String? {
@@ -226,20 +234,28 @@ public struct NeedsYouItem: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var detailPrompt: String? {
-        actionPayload["prompt"]?.stringValue
+        actionPayload["question"]?["prompt"]?.stringValue
+            ?? actionPayload["prompt"]?.stringValue
             ?? actionPayload["command"]?.stringValue
+            ?? actionPayload["title"]?.stringValue
             ?? actionPayload["detail"]?.stringValue
             ?? actionPayload["error"]?.stringValue
     }
 
     public var toolName: String? {
-        actionPayload["tool"]?.stringValue ?? actionPayload["tool_name"]?.stringValue
+        actionPayload["tool"]?.stringValue
+            ?? actionPayload["tool_name"]?.stringValue
+            ?? actionPayload["interaction_kind"]?.stringValue
     }
 
-    /// 解析可选的快捷选项列表（对齐 question.options 契约）。
+    /// 解析可选的快捷选项列表（同时兼容顶层 `options` 与 #22 `action_payload.question.options`）。
     public var quickOptions: [QuickOption] {
-        guard let rawOptions = actionPayload["options"]?.arrayValue else { return [] }
-        let recommendedId = actionPayload["recommended"]?["option_id"]?.stringValue
+        let questionContainer = actionPayload["question"] ?? actionPayload
+        guard let rawOptions = questionContainer["options"]?.arrayValue
+            ?? actionPayload["options"]?.arrayValue
+        else { return [] }
+        let recommendedId = questionContainer["recommended"]?["option_id"]?.stringValue
+            ?? actionPayload["recommended"]?["option_id"]?.stringValue
             ?? actionPayload["recommended_option_id"]?.stringValue
         let fallbackLabels = ["A", "B", "C", "D"]
         return rawOptions.enumerated().compactMap { index, element in

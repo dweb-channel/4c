@@ -90,18 +90,81 @@ public protocol SecretStore: Sendable {
     func deleteSecret(account: String)
 }
 
-/// 基于系统 Keychain 的隔离凭据存储（凭据绝不落盘明文，支持 App Group 扩展共享）。
+/// 基于系统 Keychain 的隔离凭据存储（凭据绝不落盘明文，支持主 App 与 NotificationServiceExtension 共享 access group，并在未签名/模拟器环境下优雅回退）。
 public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
+    public static let infoPlistAccessGroupKey = "CCCCKeychainAccessGroup"
+
     private let service: String
     private let accessGroup: String?
 
-    public init(service: String = "io.cccc.companion.secrets", accessGroup: String? = nil) {
+    public init(
+        service: String = "io.cccc.companion.secrets",
+        accessGroup: String? = KeychainSecretStore.resolveBundleAccessGroup()
+    ) {
         self.service = service
-        self.accessGroup = accessGroup
+        self.accessGroup = Self.sanitizeAccessGroup(accessGroup)
+    }
+
+    public static func resolveBundleAccessGroup(bundle: Bundle = .main) -> String? {
+        let raw = bundle.object(forInfoDictionaryKey: infoPlistAccessGroupKey) as? String
+        return sanitizeAccessGroup(raw)
+    }
+
+    public static func sanitizeAccessGroup(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.contains("$("),
+              !trimmed.hasPrefix(".")
+        else {
+            return nil
+        }
+        return trimmed
     }
 
     public func readSecret(account: String) -> Data? {
-        var query = baseQuery(account: account)
+        if let accessGroup {
+            if let shared = readItem(account: account, accessGroup: accessGroup) {
+                return shared
+            }
+        }
+        return readItem(account: account, accessGroup: nil)
+    }
+
+    public func writeSecret(_ data: Data, account: String) throws {
+        if let accessGroup {
+            let status = writeItem(data, account: account, accessGroup: accessGroup)
+            if status == errSecSuccess {
+                return
+            }
+            // 未签名/模拟器缺少 keychain-access-groups entitlement 时优雅回退到默认隔离区
+            if status != errSecMissingEntitlement {
+                throw NSError(
+                    domain: NSOSStatusErrorDomain,
+                    code: Int(status),
+                    userInfo: [NSLocalizedDescriptionKey: "Keychain write failed (\(status))"]
+                )
+            }
+        }
+
+        let fallbackStatus = writeItem(data, account: account, accessGroup: nil)
+        guard fallbackStatus == errSecSuccess else {
+            throw NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(fallbackStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Keychain write failed (\(fallbackStatus))"]
+            )
+        }
+    }
+
+    public func deleteSecret(account: String) {
+        if let accessGroup {
+            SecItemDelete(baseQuery(account: account, accessGroup: accessGroup) as CFDictionary)
+        }
+        SecItemDelete(baseQuery(account: account, accessGroup: nil) as CFDictionary)
+    }
+
+    private func readItem(account: String, accessGroup: String?) -> Data? {
+        var query = baseQuery(account: account, accessGroup: accessGroup)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
@@ -110,27 +173,16 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
         return result as? Data
     }
 
-    public func writeSecret(_ data: Data, account: String) throws {
-        deleteSecret(account: account)
-        var query = baseQuery(account: account)
+    private func writeItem(_ data: Data, account: String, accessGroup: String?) -> OSStatus {
+        let deleteQuery = baseQuery(account: account, accessGroup: accessGroup)
+        SecItemDelete(deleteQuery as CFDictionary)
+        var query = deleteQuery
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw NSError(
-                domain: NSOSStatusErrorDomain,
-                code: Int(status),
-                userInfo: [NSLocalizedDescriptionKey: "Keychain write failed (\(status))"]
-            )
-        }
+        return SecItemAdd(query as CFDictionary, nil)
     }
 
-    public func deleteSecret(account: String) {
-        let query = baseQuery(account: account)
-        SecItemDelete(query as CFDictionary)
-    }
-
-    private func baseQuery(account: String) -> [String: Any] {
+    private func baseQuery(account: String, accessGroup: String?) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

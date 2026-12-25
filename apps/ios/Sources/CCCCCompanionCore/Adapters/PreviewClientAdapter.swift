@@ -206,11 +206,13 @@ public actor PreviewClientAdapter: ClientCoreAdapter {
                 since: ISO8601DateParser.format(now.addingTimeInterval(-190)),
                 summary: "Run cargo release dry-run & sign macOS universal artifact",
                 actionPayload: .object([
-                    "approval_id": .string("apr_901"),
+                    "generation": .string("gen_42"),
+                    "request_id": .string("apr_901"),
+                    "interaction_kind": .string("permission"),
+                    "title": .string("./scripts/package_macos.sh --sign --notarize-dry-run"),
                     "event_id": .string("evt_101"),
                     "group_title": .string("cccc-core"),
                     "tool": .string("shell.exec"),
-                    "command": .string("./scripts/package_macos.sh --sign --notarize-dry-run"),
                 ])
             ),
             NeedsYouItem(
@@ -221,20 +223,22 @@ public actor PreviewClientAdapter: ClientCoreAdapter {
                 since: ISO8601DateParser.format(now.addingTimeInterval(-540)),
                 summary: "Choose push relay mode for iOS wake-only delivery",
                 actionPayload: .object([
-                    "event_id": .string("evt_102"),
+                    "source_event_id": .string("evt_102"),
                     "group_title": .string("mobile-companion"),
-                    "prompt": .string("Should the host push directly via APNs HTTP/2 using your .p8 key, or route through a self-hosted relay?"),
-                    "recommended_option_id": .string("A"),
-                    "options": .array([
-                        .object([
-                            "id": .string("A"),
-                            "label": .string("Direct APNs HTTP/2"),
-                            "consequence": .string("Zero extra servers; wake-only payload leaves host directly."),
-                        ]),
-                        .object([
-                            "id": .string("B"),
-                            "label": .string("Self-hosted relay"),
-                            "consequence": .string("Easier key rotation across multiple hosts."),
+                    "question": .object([
+                        "prompt": .string("Should the host push directly via APNs HTTP/2 using your .p8 key, or route through a self-hosted relay?"),
+                        "recommended": .object(["option_id": .string("A")]),
+                        "options": .array([
+                            .object([
+                                "id": .string("A"),
+                                "label": .string("Direct APNs HTTP/2"),
+                                "consequence": .string("Zero extra servers; wake-only payload leaves host directly."),
+                            ]),
+                            .object([
+                                "id": .string("B"),
+                                "label": .string("Self-hosted relay"),
+                                "consequence": .string("Easier key rotation across multiple hosts."),
+                            ]),
                         ]),
                     ]),
                 ])

@@ -2,8 +2,22 @@ import Foundation
 
 /// 伴侣客户端可离线入队的幂等操作类型。
 public enum OfflineActionPayload: Codable, Sendable, Hashable {
-    case approve(approvalId: String?, sourceEventId: String?, note: String?)
-    case deny(approvalId: String?, sourceEventId: String?, reason: String?)
+    case approve(
+        actorId: String,
+        approvalId: String?,
+        generation: String?,
+        interactionKind: String?,
+        sourceEventId: String?,
+        note: String?
+    )
+    case deny(
+        actorId: String,
+        approvalId: String?,
+        generation: String?,
+        interactionKind: String?,
+        sourceEventId: String?,
+        reason: String?
+    )
     case selectOption(sourceEventId: String?, optionId: String, note: String?)
     case reply(sourceEventId: String?, actorId: String, text: String)
     case markRead(actorId: String, eventId: String?)

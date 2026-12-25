@@ -173,39 +173,47 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         let escapedGroup = action.groupId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? action.groupId
 
         switch action.payload {
-        case .approve(let approvalId, let sourceEventId, let note):
+        case .approve(let actorId, let approvalId, let generation, let interactionKind, let sourceEventId, let note):
+            let escapedActor = actorId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? actorId
+            let controlAction = (interactionKind == "interaction") ? "interaction" : "permission"
             var payload: [String: JSONValue] = [
-                "decision": .string("approve"),
+                "action": .string(controlAction),
+                "allow": .bool(true),
                 "idempotency_key": .string(action.idempotencyKey),
             ]
-            if let approvalId { payload["approval_id"] = .string(approvalId) }
-            if let sourceEventId { payload["source_event_id"] = .string(sourceEventId) }
-            if let note, !note.isEmpty { payload["note"] = .string(note) }
-            return ("/api/v1/groups/\(escapedGroup)/approvals/respond", .object(payload))
+            if let generation, !generation.isEmpty { payload["generation"] = .string(generation) }
+            if let approvalId, !approvalId.isEmpty { payload["request_id"] = .string(approvalId) }
+            if let sourceEventId, !sourceEventId.isEmpty { payload["source_event_id"] = .string(sourceEventId) }
+            if let note, !note.isEmpty { payload["response"] = .string(note) }
+            return ("/api/v1/groups/\(escapedGroup)/actors/\(escapedActor)/headless/control", .object(payload))
 
-        case .deny(let approvalId, let sourceEventId, let reason):
+        case .deny(let actorId, let approvalId, let generation, let interactionKind, let sourceEventId, let reason):
+            let escapedActor = actorId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? actorId
+            let controlAction = (interactionKind == "interaction") ? "interaction" : "permission"
             var payload: [String: JSONValue] = [
-                "decision": .string("deny"),
+                "action": .string(controlAction),
+                "allow": .bool(false),
                 "idempotency_key": .string(action.idempotencyKey),
             ]
-            if let approvalId { payload["approval_id"] = .string(approvalId) }
-            if let sourceEventId { payload["source_event_id"] = .string(sourceEventId) }
-            if let reason, !reason.isEmpty { payload["reason"] = .string(reason) }
-            return ("/api/v1/groups/\(escapedGroup)/approvals/respond", .object(payload))
+            if let generation, !generation.isEmpty { payload["generation"] = .string(generation) }
+            if let approvalId, !approvalId.isEmpty { payload["request_id"] = .string(approvalId) }
+            if let sourceEventId, !sourceEventId.isEmpty { payload["source_event_id"] = .string(sourceEventId) }
+            if let reason, !reason.isEmpty { payload["response"] = .string(reason) }
+            return ("/api/v1/groups/\(escapedGroup)/actors/\(escapedActor)/headless/control", .object(payload))
 
         case .selectOption(let sourceEventId, let optionId, let note):
             let eventId = sourceEventId ?? action.targetItemId
-            let escapedEvent = eventId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? eventId
             var answer: [String: JSONValue] = [
                 "v": .integer(note == nil ? 1 : 2),
                 "option_id": .string(optionId),
             ]
             if let note, !note.isEmpty { answer["note"] = .string(note) }
             let body: JSONValue = .object([
+                "source_event_id": .string(eventId),
                 "idempotency_key": .string(action.idempotencyKey),
                 "answer": .object(answer),
             ])
-            return ("/api/v1/groups/\(escapedGroup)/messages/\(escapedEvent)/reply-request/answer", body)
+            return ("/api/v1/groups/\(escapedGroup)/reply-request/answer", body)
 
         case .reply(let sourceEventId, let actorId, let text):
             var payload: [String: JSONValue] = [
@@ -292,7 +300,7 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         )
 
         let bodyData = try encoder.encode(requestModel)
-        let url = buildURL(base: endpoint, pathAndQuery: "/api/v1/pairing/exchange")
+        let url = buildURL(base: endpoint, pathAndQuery: "/api/v1/devices/pairing/exchange")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = bodyData
@@ -314,8 +322,8 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         let escaped = deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? deviceId
         _ = try await performAuthenticatedRequest(
             host: host,
-            method: "POST",
-            pathAndQuery: "/api/v1/devices/\(escaped)/revoke"
+            method: "DELETE",
+            pathAndQuery: "/api/v1/devices/\(escaped)"
         )
     }
 
@@ -332,6 +340,19 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             pathAndQuery: "/api/v1/push/devices",
             bodyData: bodyData
         )
+        return try Self.decodePushDeviceView(from: data, decoder: decoder)
+    }
+
+    /// 兼容解析 #22 `{"ok": true, "result": {"push_device": ...}}`，并回退 `result` 与顶层结构。
+    public static func decodePushDeviceView(
+        from data: Data,
+        decoder: JSONDecoder = JSONDecoder()
+    ) throws -> PushDeviceView {
+        if let wrapped = try? decoder.decode(APIResultEnvelope<PushDeviceResultWrapper>.self, from: data),
+           let view = wrapped.result?.pushDevice
+        {
+            return view
+        }
         if let envelope = try? decoder.decode(APIResultEnvelope<PushDeviceView>.self, from: data),
            let view = envelope.result
         {
@@ -370,8 +391,8 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(host.deviceId, forHTTPHeaderField: "X-CCCC-Device-Id")
-        request.setValue(String(timestamp), forHTTPHeaderField: "X-CCCC-Timestamp")
-        request.setValue(signature, forHTTPHeaderField: "X-CCCC-Signature")
+        request.setValue(String(timestamp), forHTTPHeaderField: "X-CCCC-Device-Timestamp")
+        request.setValue(signature, forHTTPHeaderField: "X-CCCC-Device-Signature")
         for (header, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: header)
         }
@@ -430,4 +451,12 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
 private struct APIResultEnvelope<T: Decodable>: Decodable {
     let ok: Bool?
     let result: T?
+}
+
+private struct PushDeviceResultWrapper: Decodable {
+    let pushDevice: PushDeviceView
+
+    enum CodingKeys: String, CodingKey {
+        case pushDevice = "push_device"
+    }
 }

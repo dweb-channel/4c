@@ -6,6 +6,7 @@ CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 CCCC_BUNDLE_ID_PREFIX = io.cccc.companion
 CCCC_APP_GROUP_ID = group.io.cccc.companion
+CCCC_KEYCHAIN_GROUP_SUFFIX = io.cccc.companion.shared
 CCCC_APS_ENVIRONMENT = development
 
 #include? "Signing.local.xcconfig"
