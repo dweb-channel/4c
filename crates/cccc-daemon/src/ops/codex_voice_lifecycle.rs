@@ -160,6 +160,8 @@ struct ActiveTurn {
     origin: AnalystTurnOrigin,
     cancelling: bool,
     deltas: String,
+    /// The message `deltas` belongs to.
+    message: String,
     completed_text: String,
     result_overflowed: bool,
 }

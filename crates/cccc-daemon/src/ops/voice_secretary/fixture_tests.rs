@@ -37,7 +37,7 @@ async fn resident_session_serializes_tasks_and_quarantines_uncertain_admission()
     let provider = temp.path().join("provider");
     std::fs::create_dir(&provider).expect("provider state");
     let executable = temp.path().join("codex");
-    std::fs::write(&executable,format!("#!/bin/sh\ncase \" $* \" in *' --remote '*) stty raw -echo; printf 'SECRETARY NATIVE VIEWER\\n'; touch ../viewer-started; cat; exit 0;; esac\nexec {} --ignored --exact ops::voice_secretary::tests::fixture_tests::offline_provider_child --nocapture\n",
+    std::fs::write(&executable,format!("#!/bin/sh\nexec {} --ignored --exact ops::voice_secretary::tests::fixture_tests::offline_provider_child --nocapture\n",
         shell_quote(&std::env::current_exe().expect("test exe").to_string_lossy()))).expect("wrapper");
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).expect("mode");
@@ -134,11 +134,6 @@ async fn resident_session_serializes_tasks_and_quarantines_uncertain_admission()
             .as_object().expect("terminal args").clone(),
     }
     };
-    let viewer_marker = jobs
-        .runtime_workspace()
-        .parent()
-        .expect("secretary")
-        .join("viewer-started");
     let status_request = DaemonRequest {
         v: 1,
         op: "voice_secretary_tasks".into(),
@@ -147,109 +142,19 @@ async fn resident_session_serializes_tasks_and_quarantines_uncertain_admission()
     let status = client.call(&status_request).await.expect("status");
     assert_eq!(
         status.result["tasks"][0]["execution"]["native_terminal"],
-        true
+        false
     );
     assert_eq!(
         status.result["tasks"][0]["execution"]["generation"],
         active.generation
     );
-    assert!(
-        !viewer_marker.exists(),
-        "status polling must not open a terminal"
-    );
-    for denied in [
-        view_request(&a, "stale-generation", "user"),
-        view_request(&a, &active.generation, "peer"),
-    ] {
-        let (response, _stream) = client.upgrade(&denied).await.expect("denied attachment");
-        assert!(!response.ok);
-    }
-    let (attached, mut terminal_stream) = client
+    let (response, _stream) = client
         .upgrade(&view_request(&a, &active.generation, "user"))
         .await
-        .expect("terminal upgrade");
-    assert!(attached.ok, "{:?}", attached.error);
-    assert_eq!(attached.result["terminal_mode"], "control");
-    assert_eq!(attached.result["terminal_writable"], true);
-    wait_until(|| viewer_marker.exists()).await;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let mut output = [0; 1024];
-        let mut received = Vec::new();
-        loop {
-            let bytes = terminal_stream
-                .read(&mut output)
-                .await
-                .expect("viewer output");
-            assert!(bytes > 0, "native viewer closed before its output");
-            received.extend_from_slice(&output[..bytes]);
-            if String::from_utf8_lossy(&received).contains("SECRETARY NATIVE VIEWER") {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("viewer output deadline");
-    terminal_stream
-        .write_all(b"native keys\r")
-        .await
-        .expect("native input");
-    tokio::time::timeout(Duration::from_secs(3), async {
-        let mut bytes = [0; 1024];
-        let mut received = Vec::new();
-        while !String::from_utf8_lossy(&received).contains("native keys") {
-            let count = terminal_stream.read(&mut bytes).await.expect("echo");
-            assert!(count > 0);
-            received.extend_from_slice(&bytes[..count]);
-        }
-    })
-    .await
-    .expect("native input reaches the PTY");
-    let resized = client.call(&DaemonRequest { v:1, op:"voice_secretary_terminal_resize".into(), args:json!({"group_id":a,"task_id":hold_id,"generation":active.generation,"attachment_id":attached.result["attachment_id"],"cols":50,"rows":12}).as_object().expect("resize args").clone() }).await.expect("resize");
-    assert!(resized.ok, "{:?}", resized.error);
-    let writer_status_request = |generation: &str, attachment_id: &Value| DaemonRequest {
-        v: 1,
-        op: "voice_secretary_terminal_attachment_status".into(),
-        args: json!({"generation":generation,"attachment_id":attachment_id,"by":"user"})
-            .as_object()
-            .expect("status args")
-            .clone(),
-    };
-    let original_status =
-        writer_status_request(&active.generation, &attached.result["attachment_id"]);
-    let state = client.call(&original_status).await.expect("writer status");
-    assert_eq!(state.result["terminal_writable"], true);
-
-    let mut take_control = view_request(&a, &active.generation, "user");
-    take_control.args.insert("takeover".into(), json!(true));
-    let (new_writer, new_stream) = client.upgrade(&take_control).await.expect("takeover");
-    assert!(new_writer.ok, "{:?}", new_writer.error);
-    let state = client
-        .call(&original_status)
-        .await
-        .expect("old writer status");
-    assert_eq!(state.result["terminal_writable"], false);
-    let state = client
-        .call(&writer_status_request(
-            &active.generation,
-            &new_writer.result["attachment_id"],
-        ))
-        .await
-        .expect("new writer status");
-    assert_eq!(state.result["terminal_writable"], true);
-    let state = client
-        .call(&writer_status_request(
-            "stale-generation",
-            &new_writer.result["attachment_id"],
-        ))
-        .await
-        .expect("stale writer status");
-    assert!(!state.ok);
-    drop(new_stream);
-    drop(terminal_stream);
+        .expect("denied attachment");
     assert!(
-        jobs.load(&hold_id).expect("still active").phase.executing(),
-        "closing a viewer must not cancel its task"
+        !response.ok,
+        "a structured Secretary has no terminal to open"
     );
     let ask = client
         .call(&call(&b, "B question", "ask", ""))
@@ -295,16 +200,6 @@ async fn resident_session_serializes_tasks_and_quarantines_uncertain_admission()
             .is_ok_and(|t| t.phase == SecretaryTaskPhase::Cancelled && t.cleanup_confirmed)
     })
     .await;
-    assert!(
-        !cccc_runtime::status("voice-secretary-terminal", &active.generation)
-            .is_ok_and(|status| status.running),
-        "task cancellation must clean up its native viewer"
-    );
-    let (ended, _stream) = client
-        .upgrade(&view_request(&a, &active.generation, "user"))
-        .await
-        .expect("ended task");
-    assert!(!ended.ok, "a stale viewer cannot restart a completed task");
     wait_until(|| {
         jobs.load(&next_id)
             .is_ok_and(|t| t.phase == SecretaryTaskPhase::Done && t.cleanup_confirmed)
@@ -365,13 +260,7 @@ async fn resident_session_serializes_tasks_and_quarantines_uncertain_admission()
         .load(&again_id)
         .expect("isolated fixture invariant")
         .generation;
-    let (idle_attached, stream) = client
-        .upgrade(&view_request(&a, &generation, "user"))
-        .await
-        .expect("idle viewer");
-    assert!(idle_attached.ok, "idle Secretary keeps its native terminal");
-    drop(stream);
-    // The runtime owns native/manual turns even with the viewer detached.
+    // The runtime owns turns that no task started.
     let owner = lookup(&home).expect("owner");
     let resident = owner.resident().expect("resident");
     let emit = |method: &str, turn: &str, thread: &str| {

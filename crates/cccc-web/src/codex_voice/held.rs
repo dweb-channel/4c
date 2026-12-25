@@ -45,7 +45,7 @@ impl CodexVoiceSessions {
         // no longer match, keep the real identity and require explicit Apply.
         let resolved = persistence::analyst_runtime(home)
             .ok()
-            .filter(|c| c.fingerprint() == held.fingerprint);
+            .and_then(|current| current.launched_as(held.fingerprint));
         let stale = resolved.is_none();
         let launch = resolved.unwrap_or_else(|| ResolvedAgentRuntime {
             runtime: held.runtime,

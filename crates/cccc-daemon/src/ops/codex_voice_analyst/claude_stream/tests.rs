@@ -234,6 +234,7 @@ async fn a_turn_can_be_cancelled_before_and_after_it_starts() {
     );
     assert!(f.client.cancel(Some("input-1"), None).await.expect("stop"));
     assert!(!f.client.has_open_prompt());
+    assert_eq!(f.turn().await.status, "interrupted");
 
     let turn = f
         .client
@@ -536,6 +537,52 @@ async fn a_member_goes_on_with_one_conversation_in_either_mode() {
     let switched = member.launch().await.expect("start after the terminal");
     assert_eq!(switched.thread_id(), SESSION);
     switched.stop(switched.generation()).await.expect("stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chet_runs_without_a_terminal_and_resumes_its_conversation() {
+    let Some(root) = isolated("chet_runs_without_a_terminal_and_resumes_its_conversation") else {
+        return;
+    };
+    let member = Member::new(root, true);
+    let mut config = super::super::LaunchConfig::new(&member.config.workdir);
+    config.runtime = ActorRuntime::Claude;
+    config.runtime_mode = RuntimeMode::Structured;
+    config.command = member.config.command.clone();
+    config.environment = member.config.environment.clone();
+    config.environment.remove("CLAUDECODE");
+    let first = AnalystSession::launch(&member.home, config.clone())
+        .await
+        .expect("first start");
+    assert!(first.owns_conversation() && !first.has_native_tui());
+    assert!(!first.resumable(), "nothing was said yet");
+    let arguments = member.arguments();
+    assert!(arguments.contains(&"--append-system-prompt".to_owned()));
+    assert!(arguments.contains(&"--dangerously-skip-permissions".to_owned()));
+    let tools: Value =
+        serde_json::from_str(option(&arguments, "--mcp-config").expect("MCP")).expect("MCP JSON");
+    let tools = &tools["mcpServers"]["cccc"]["env"];
+    assert_eq!(tools["CCCC_ACTOR_ID"], "user");
+    assert_eq!(tools["CCCC_MCP_TOOL_PROFILE"], "full");
+    assert!(tools["CCCC_VOICE_ORIGIN"].is_string());
+
+    let mut events = first.subscribe();
+    first
+        .start_turn(first.generation(), "input-1", "hi")
+        .await
+        .expect("accepted");
+    while events.recv().await.expect("event").message["method"] != "turn/completed" {}
+    assert!(first.resumable());
+    let id = first.thread_id().to_owned();
+    first.stop(first.generation()).await.expect("stop");
+
+    config.resume_thread_id = Some(id.clone());
+    let again = AnalystSession::launch(&member.home, config)
+        .await
+        .expect("second start");
+    assert!(again.thread_resumed);
+    assert_eq!(option(&member.arguments(), "--resume"), Some(id.as_str()));
+    again.stop(again.generation()).await.expect("stop");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

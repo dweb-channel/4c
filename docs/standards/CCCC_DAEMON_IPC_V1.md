@@ -3407,7 +3407,7 @@ is no per-Group Voice setting or enable toggle.
   by?: "user"
   settings: {
     runtime?: ActorRuntime | null // absent/null with no Profile pauses model admission
-    runtime_mode?: "default" | "acp"
+    runtime_mode?: "default" | "acp" | "structured"
     command?: string[] // Web also accepts a shell command string and parses it at its port
     profile_id?: string
     profile_scope?: "global" | "user"
@@ -3550,13 +3550,13 @@ configuration prevents new admission. Closing owners report `phase="stopping"`. 
 so the Web endpoint `/api/v1/voice-secretary/runtime` is administrator-only.
 Reads never start a provider, open its terminal, or replay work.
 With Grok Build, Voice Secretary submits its tasks through the resident ACP
-connection. An attached Runtime reports `native_terminal=false`. Its terminal
+connection; with Claude Code and Codex it uses structured mode. Each of them reports `native_terminal=false`. Its terminal
 attach refuses with `voice_secretary_terminal_unavailable`.
 `process_recovery_pending` reports only the daemon's owned-process guard; it
 does not summarize independent Voice, lease, task or reset cleanup gates.
 When a Claude launch is refused for workspace trust or its bypass-permissions
 disclaimer, the owner opens the configured Claude interactively in the Secretary
-workspace with the same settings and reports `confirmation_terminal: true` with
+workspace with the same executable and settings directory and reports `confirmation_terminal: true` with
 `phase="not_started"` and a `generation` naming that terminal. Clients attach to it
 with `voice_secretary_terminal_attach` and resize it with
 `voice_secretary_terminal_resize`. Only Claude records the user's answer. While it
@@ -5443,7 +5443,8 @@ Antigravity conversations are not recorded.
 Runtime is rejected with `invalid_args`. The derived runner is `headless`, with
 `runtime_state_source=managed_session` and no native terminal. An adapter that is
 not available yet MUST refuse the start and MUST NOT fall back to another mode.
-Voice settings do not accept this mode.
+Chet and the Voice Secretary always run Claude Code and Codex this way, whichever
+mode their settings or a Profile name. The Secretary never resumes a conversation.
 
 For Claude Code, structured mode runs `claude -p` with stream-json input and output,
 and requires Claude Code 2.1.265 or newer:

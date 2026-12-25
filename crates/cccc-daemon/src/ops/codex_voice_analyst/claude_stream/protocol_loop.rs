@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc};
 
 const TOOLS_MISSING: &str =
-    "Claude Code could not connect to CCCC's tools. Restart this member and try again.";
+    "Claude Code could not connect to CCCC's tools. Restart it and try again.";
 const CLOSED: &str = "the Claude Code session was closed";
 const ENDED: &str = "Claude Code exited or its output became unreadable";
 const WRITE_FAILED: &str = "Claude Code stopped reading its input";
@@ -410,9 +410,18 @@ impl Session {
                 let _ = reply.send(error.map_or(Ok(()), |error| Err(io::Error::other(error))));
             }
             Pending::Interrupt(replies) => {
-                if error.is_none() && self.submitted.take().is_some() && self.turn.is_none() {
+                if error.is_none()
+                    && let Some(input) = self.submitted.take()
+                {
                     // The input was dropped before any turn took it up.
-                    self.status("idle");
+                    self.feed.publish(
+                        "turn/completed",
+                        json!({"turn":{"id":input.turn_id,"status":"interrupted","error":null}}),
+                        None,
+                    );
+                    if self.turn.is_none() {
+                        self.status("idle");
+                    }
                 }
                 self.note_busy();
                 for reply in replies {

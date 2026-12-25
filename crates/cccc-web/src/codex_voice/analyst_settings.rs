@@ -177,7 +177,7 @@ impl CodexVoiceSessions {
         let analyst_matches = state
             .analyst
             .as_ref()
-            .is_none_or(|analyst| analyst.matches_launch(candidate_runtime.fingerprint()));
+            .is_none_or(|analyst| analyst.matches_launch(&candidate_runtime));
         if !restart && same_configuration && analyst_matches {
             return Ok(AnalystSettingsOutcome {
                 analyst: state.analyst.as_ref().map(|analyst| analyst.info()),
@@ -258,7 +258,7 @@ impl CodexVoiceSessions {
 
         let materialized = (previous.analyst.tui_ready() || previous.analyst.structured_only())
             && previous.analyst.resumable();
-        let launch_known = previous.matches_launch(previous_runtime.fingerprint());
+        let launch_known = previous.matches_launch(&previous_runtime);
         let identity_changed = !launch_known
             || cccc_core::codex_voice_settings::runtime_identity_changed(
                 &previous_runtime,

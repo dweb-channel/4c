@@ -90,15 +90,20 @@ pub(super) fn spawn_piped_quiet(
 }
 
 /// As [`spawn_piped_quiet`], handing the caller the error output as well.
+/// `isolated` gives the process `env` alone, without this process's own values.
 pub(super) fn spawn_piped_with_errors(
     command: &[String],
     cwd: &Path,
     env: &BTreeMap<String, String>,
+    isolated: bool,
 ) -> io::Result<(ChildOwner, ChildStdin, ChildStdout, ChildStderr)> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty managed command"))?;
     let mut process = cccc_runtime::background_command(program);
+    if isolated {
+        process.env_clear();
+    }
     process
         .args(args)
         .current_dir(cwd)

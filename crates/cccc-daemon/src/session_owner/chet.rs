@@ -330,7 +330,11 @@ fn prepare_launch(
         grok_workspace: workspace,
         attempt,
     };
-    let mut host = if resolved.runtime == ActorRuntime::Claude {
+    // A terminal Claude job stores its launch environment; a structured one
+    // takes the host's like every other Runtime.
+    let mut host = if resolved.runtime == ActorRuntime::Claude
+        && resolved.runtime_mode != cccc_contracts::RuntimeMode::Structured
+    {
         codex_voice_analyst::claude_host_environment(cccc_runtime::unicode_environment())
     } else {
         cccc_runtime::unicode_environment()

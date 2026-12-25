@@ -11,6 +11,7 @@ const MAX_PROGRESS_BYTES: usize = 8192;
 pub(super) struct Progress {
     visible: String,
     pending: String,
+    item: String,
     completed: bool,
 }
 
@@ -101,7 +102,23 @@ pub(super) fn open_confirmation(manager: &Manager, error: &io::Error) -> bool {
     }
     let id = format!("{CONFIRMATION_PREFIX}{}", uuid::Uuid::new_v4().simple());
     let mut command = vec![launch.executable.clone()];
-    command.extend(launch.arguments.clone());
+    // The refused launch's settings held its task grant and are gone by now;
+    // Claude does not open with a settings file it cannot find.
+    let missing = launch
+        .arguments
+        .first()
+        .is_some_and(|flag| flag == "--settings")
+        && launch
+            .arguments
+            .get(1)
+            .is_some_and(|path| !std::path::Path::new(path).exists());
+    command.extend(
+        launch
+            .arguments
+            .iter()
+            .skip(if missing { 2 } else { 0 })
+            .cloned(),
+    );
     // The Secretary runs with bypassed permissions, which Claude confirms separately.
     command.push("--dangerously-skip-permissions".into());
     let started = cccc_runtime::start(LaunchSpec {
@@ -397,9 +414,13 @@ impl Execution {
             .chain(config.environment.values().map(String::as_str))
             .filter(|secret| !secret.is_empty())
             .collect::<Vec<_>>();
-        self.progress
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .append(text, replace, &secrets);
+        let mut progress = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        // Structured Codex does not close a message before the next one.
+        let item = params["itemId"].as_str().unwrap_or_default();
+        if config.runtime == ActorRuntime::Codex && !replace && progress.item != item {
+            progress.item = item.to_owned();
+            progress.completed = true;
+        }
+        progress.append(text, replace, &secrets);
     }
 }

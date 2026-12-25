@@ -91,16 +91,28 @@ fn qoder_and_vibe_use_explicit_acp_in_chet_and_only_qoder_is_available_to_the_se
 }
 
 #[test]
-fn structured_mode_is_not_available_to_voice_roles() {
+fn voice_roles_run_claude_and_codex_structured_and_keep_their_conversation() {
     use cccc_contracts::RuntimeMode;
 
     for runtime in [ActorRuntime::Claude, ActorRuntime::Codex] {
         assert!(supports_structured_runtime(runtime, RuntimeMode::Default));
-        assert!(!supports_structured_runtime(
+        assert!(supports_structured_runtime(
             runtime,
             RuntimeMode::Structured
         ));
-        assert!(!crate::voice_secretary_settings::supports_runtime(
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let settings = AgentRuntimeSettings {
+            runtime,
+            ..Default::default()
+        };
+        let resolved = resolve_existing(&home, &settings, &BTreeMap::new()).expect("resolve");
+        assert_eq!(resolved.runtime_mode, RuntimeMode::Structured);
+        let mut terminal = resolved.clone();
+        terminal.runtime_mode = RuntimeMode::Default;
+        assert!(!runtime_identity_changed(&terminal, &resolved));
+        assert_eq!(resolved.launched_as(terminal.fingerprint()), Some(terminal));
+        assert!(crate::voice_secretary_settings::supports_runtime(
             runtime,
             RuntimeMode::Structured
         ));

@@ -1,3 +1,4 @@
+use super::launch_claude_stream::StreamOwner;
 use super::*;
 use serde_json::json;
 use std::path::Path;
@@ -156,14 +157,14 @@ impl AnalystSession {
                     .await
                 }
                 ActorRuntime::Claude => {
-                    Self::launch_claude(
+                    Self::launch_claude_stream(
                         home,
                         binding,
                         config.command,
-                        config.environment,
-                        None,
-                        SessionPurpose::VoiceSecretary,
-                        None,
+                        config.environment.clone(),
+                        StreamOwner::Secretary {
+                            own_environment: config.environment,
+                        },
                     )
                     .await
                 }
@@ -275,6 +276,7 @@ impl AnalystSession {
             config.resume_thread_id,
             None,
             SessionPurpose::VoiceSecretary,
+            config.runtime_mode,
             Some(cancellation),
         )
         .await

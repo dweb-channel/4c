@@ -103,6 +103,20 @@ impl AnalystSession {
             ManagedProtocol::Hermes(protocol) => {
                 protocol.cancel_pending(delegation_id).await.map(drop)
             }
+            // Codex names the turn when it accepts the input; a start holds
+            // this lock until then.
+            ManagedProtocol::Codex(_) if self.owns_conversation() => {
+                let turn = match self.delegations.lock().await.get(delegation_id) {
+                    Some(DelegationState::Started(receipt)) => receipt.turn_id.clone(),
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::NotFound,
+                            "Codex is not running this input",
+                        ));
+                    }
+                };
+                self.interrupt(generation, &turn).await
+            }
             _ => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Runtime does not support pending managed input cancellation",

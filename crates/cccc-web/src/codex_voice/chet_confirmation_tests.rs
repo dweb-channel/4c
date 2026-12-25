@@ -3,9 +3,9 @@ use cccc_contracts::{ActorRuntime, AgentRuntimeSettings, RuntimeMode};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 
-/// A Claude that refuses every background launch as untrusted and otherwise waits, like
-/// its interactive trust prompt. Each refused launch is counted in `$CLAUDE_CONFIG_DIR`.
-const FAKE_CLAUDE: &str = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '2.1.286 (Claude Code)\\n'\n  exit 0\nfi\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--bg\" ]; then\n    printf 'launch\\n' >> \"$CLAUDE_CONFIG_DIR/launches\"\n    printf 'Workspace not trusted\\n' >&2\n    exit 1\n  fi\ndone\nprintf 'Fixture workspace confirmation\\n'\nexec sleep 60\n";
+/// A Claude that waits like its interactive trust prompt. Each start for Chet itself is
+/// counted in `$CLAUDE_CONFIG_DIR`; CCCC must refuse before one in an untrusted folder.
+const FAKE_CLAUDE: &str = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '2.1.286 (Claude Code)\\n'\n  exit 0\nfi\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-p\" ]; then\n    printf 'launch\\n' >> \"$CLAUDE_CONFIG_DIR/launches\"\n    exit 1\n  fi\ndone\nprintf 'Fixture workspace confirmation\\n'\nexec sleep 60\n";
 
 /// Runs the named test alone in a child process. Other tests in this binary may leave the
 /// process-wide ownership guard pointing at a removed temporary ledger, after which no PTY
@@ -122,7 +122,11 @@ async fn a_trust_refusal_opens_claude_once_and_holds_chet_until_claude_records_a
             .is_err(),
         "an untrusted workspace refuses Chet"
     );
-    assert_eq!(fixture.launches(), 1);
+    assert_eq!(
+        fixture.launches(),
+        0,
+        "Claude ran in an untrusted workspace"
+    );
     let status = sessions.chet_status().await;
     assert_eq!(
         status["start_problem"]["code"],
@@ -141,7 +145,7 @@ async fn a_trust_refusal_opens_claude_once_and_holds_chet_until_claude_records_a
             .is_none()
     );
 
-    // While the prompt waits, retries neither launch Chet nor open a second prompt, and the
+    // While the prompt waits, retries do not open a second prompt, and the
     // start problem stays reported for the IM notice.
     for _ in 0..2 {
         assert!(
@@ -151,11 +155,6 @@ async fn a_trust_refusal_opens_claude_once_and_holds_chet_until_claude_records_a
                 .is_err()
         );
     }
-    assert_eq!(
-        fixture.launches(),
-        1,
-        "no Chet start while the prompt is open"
-    );
     let status = sessions.chet_status().await;
     assert_eq!(status_generation(&status).as_deref(), Some(first.as_str()));
     assert_eq!(
@@ -175,9 +174,8 @@ async fn a_trust_refusal_opens_claude_once_and_holds_chet_until_claude_records_a
             .prepare_chet_for_group_input(&fixture.home)
             .await
             .is_err(),
-        "the fake Claude still refuses"
+        "the answer did not trust the workspace"
     );
-    assert_eq!(fixture.launches(), 2, "a recorded answer retries the start");
     assert!(!running(&first), "the answered prompt is closed");
     let retried = status_generation(&sessions.chet_status().await)
         .expect("a fresh refusal opens a fresh prompt");
@@ -216,11 +214,9 @@ async fn closing_the_prompt_without_an_answer_keeps_the_problem_and_retries_the_
             .await
             .is_err()
     );
-    assert_eq!(
-        fixture.launches(),
-        2,
-        "a closed prompt no longer holds Chet"
-    );
+    let retried = status_generation(&sessions.chet_status().await)
+        .expect("a closed prompt no longer holds Chet");
+    assert_ne!(retried, generation);
 }
 
 #[test]
