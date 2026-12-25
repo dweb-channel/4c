@@ -132,6 +132,37 @@ async fn a_submitted_turn_names_its_input_and_streams_its_text_once() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_real_answer_is_read_with_its_limits() {
+    let mut f = Fixture::new(&[("captured.jsonl", include_str!("captured_2_1_358.jsonl"))]).await;
+    let mut limits = f.client.subscribe();
+    f.client
+        .start_prompt("input-1", "captured")
+        .await
+        .expect("accepted");
+    let shown = f.turn().await;
+    assert_eq!(shown.input.as_deref(), Some("input-1"));
+    assert_eq!(shown.text, "OK-7421");
+    assert_eq!(shown.status, "completed");
+    let report = loop {
+        let message = limits.recv().await.expect("event").message;
+        if message["method"] == cccc_core::usage_limits::claude_statusline::STREAM_NOTIFICATION {
+            break cccc_core::usage_limits::claude_statusline::merge_rate_limit(
+                None,
+                &message["params"]["info"],
+            )
+            .expect("limits");
+        }
+    };
+    let used: Vec<_> = report
+        .windows
+        .iter()
+        .map(|window| (window.id.as_str(), window.used_percent))
+        .collect();
+    assert_eq!(used, [("five_hour", 25.0), ("seven_day", 50.0)]);
+    f.stop().await;
+}
+
 /// The Group only receives the answer to a message it sent. What Claude does on
 /// its own is shown, and must not take the place of an answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

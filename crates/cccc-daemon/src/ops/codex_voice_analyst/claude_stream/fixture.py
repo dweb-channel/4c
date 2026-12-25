@@ -130,6 +130,11 @@ for line in sys.stdin:
         say("yours", uuid)
         result(uuid)
         continue
+    if text == "captured":
+        # A real answer of Claude Code 2.1.358, cut to the fields that tell nothing about its user.
+        for frame in (HERE / "captured.jsonl").read_text().splitlines():
+            print(frame.replace("INPUT", uuid).replace("SESSION", SESSION), flush=True)
+        continue
     init()
     if text == "hold":
         delta("working", uuid)
