@@ -156,6 +156,9 @@ impl AnalystSession {
             ManagedProtocol::Claude(protocol) => {
                 protocol.start_prompt(delegation_id, text).await
             }
+            ManagedProtocol::ClaudeStream(protocol) => {
+                protocol.start_prompt(delegation_id, text).await
+            }
             ManagedProtocol::Pi(protocol) => protocol
                 .start_prompt(&self.thread_id, delegation_id, text)
                 .await,

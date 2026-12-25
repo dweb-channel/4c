@@ -7,7 +7,7 @@
 
 use super::runtime_mcp;
 use super::usage_limits::claude_statusline::shell_quote;
-use cccc_contracts::{Actor, ActorRuntime, utc_now};
+use cccc_contracts::{Actor, ActorRuntime, RuntimeMode, utc_now};
 use cccc_core::fallback_primaries::StashedClaudeSession;
 use cccc_core::terminal_conversation::{self, Record, Replaced};
 use cccc_core::{GroupDoc, HomeLayout, claude_pty_session};
@@ -26,17 +26,51 @@ fn enabled() -> bool {
     super::runtime_session::resume_enabled()
 }
 
+/// Whether the member has one Claude conversation in its terminal and in a
+/// structured session. Agent View keeps its own.
+pub(super) fn shares_claude(actor: &Actor) -> bool {
+    actor.runtime == ActorRuntime::Claude
+        && (actor.runtime_mode == RuntimeMode::Structured
+            || !super::local_headless::supports(actor))
+}
+
+/// Whether a launch in this folder and configuration can open the conversation.
+pub(super) fn claude_opens(saved: &StashedClaudeSession, cwd: &Path, config_dir: &Path) -> bool {
+    let same = |recorded: &str, current: &Path| {
+        claude_pty_session::normalize_path(Path::new(recorded))
+            == claude_pty_session::normalize_path(current)
+    };
+    claude_pty_session::is_valid_session_id(&saved.session_id)
+        && same(&saved.cwd, cwd)
+        && same(&saved.config_dir, config_dir)
+        && claude_pty_session::session_file_exists(
+            config_dir,
+            &saved.session_id,
+            saved.transcript_path.as_deref(),
+        )
+}
+
 /// The conversation a Claude member had in its own terminal.
 pub(super) fn claude(
     home: &HomeLayout,
     group: &GroupDoc,
     actor: &Actor,
 ) -> Option<StashedClaudeSession> {
+    let generation = cccc_core::actors::generation_identity(actor);
+    claude_of(home, &group.group_id, &actor.id, &generation)
+}
+
+/// As [`claude`], for a member known by its ids.
+pub(super) fn claude_of(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+    generation: &str,
+) -> Option<StashedClaudeSession> {
     if !enabled() {
         return None;
     }
-    let saved = claude_pty_session::read(home, &group.group_id, &actor.id)?;
-    let generation = cccc_core::actors::generation_identity(actor);
+    let saved = claude_pty_session::read(home, group_id, actor_id)?;
     (saved.actor_generation.is_empty() || saved.actor_generation == generation).then_some(
         StashedClaudeSession {
             session_id: saved.session_id,
@@ -70,7 +104,59 @@ pub(super) fn claude_left(
     })
 }
 
+/// Leave the record a structured start opens its conversation from: none for New Session, the
+/// stashed one for a return from a fallback, else the last one. Returns what it held.
+pub(super) fn before_structured(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    actor: &Actor,
+    returning: Option<&StashedClaudeSession>,
+    fresh: bool,
+) -> Option<StashedClaudeSession> {
+    let changed = if fresh {
+        claude_pty_session::remove(home, &group.group_id, &actor.id).map(drop)
+    } else if let Some(saved) = returning {
+        claude_pty_session::record(
+            home,
+            &group.group_id,
+            &actor.id,
+            &cccc_core::actors::generation_identity(actor),
+            claude_pty_session::ObservedClaudeSession {
+                session_id: saved.session_id.clone(),
+                cwd: saved.cwd.clone(),
+                config_dir: saved.config_dir.clone(),
+                transcript_path: saved.transcript_path.clone(),
+            },
+        )
+        .map(drop)
+    } else {
+        Ok(())
+    };
+    if let Err(error) = changed {
+        tracing::warn!(%error, group_id = %group.group_id, actor_id = %actor.id,
+            "could not prepare the conversation of a structured Claude member");
+    }
+    claude(home, group, actor)
+}
+
 impl Launch {
+    /// Note a structured start that opened another conversation than the saved one.
+    pub(super) fn structured(
+        &mut self,
+        home: &HomeLayout,
+        group: &GroupDoc,
+        actor: &Actor,
+        saved: Option<&StashedClaudeSession>,
+        cwd: &Path,
+    ) {
+        let opened = claude(home, group, actor).map(|current| current.session_id);
+        self.left(
+            saved
+                .filter(|saved| opened.as_ref() != Some(&saved.session_id))
+                .and_then(|saved| claude_left(saved, &actor.command, cwd)),
+        );
+    }
+
     pub(super) fn left(&mut self, reason: Option<&'static str>) {
         self.replaced = reason;
     }
@@ -164,10 +250,11 @@ impl Launch {
 }
 
 /// After a member started: a conversation under another runtime is over for it. A switch back
-/// begins a new one with a handoff.
+/// begins a new one with a handoff. `terminal` also covers a structured Claude member, which
+/// shares its terminal's conversation.
 pub(super) fn forget_others(home: &HomeLayout, group_id: &str, actor: &Actor, terminal: bool) {
     let mut done = Vec::new();
-    if !(terminal && actor.runtime == ActorRuntime::Claude) {
+    if !shares_claude(actor) {
         done.push(claude_pty_session::remove(home, group_id, &actor.id));
     }
     if !(terminal && actor.runtime == ActorRuntime::Antigravity) {
@@ -185,7 +272,7 @@ pub(super) fn forget_others(home: &HomeLayout, group_id: &str, actor: &Actor, te
 
 /// Whether the member has a conversation that belongs to the folder it ran in.
 pub(super) fn saved(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> bool {
-    if super::local_headless::supports(actor) {
+    if super::local_headless::supports(actor) && !shares_claude(actor) {
         return false;
     }
     match actor.runtime {

@@ -344,6 +344,7 @@ cccc actor add <actor_id> --runtime custom --command "my-agent"
 Options:
 - `--runtime`: Agent runtime (claude, codex, web_model, droid, etc.)
 - `--command`: Custom command (for custom runtime)
+- `--runtime-mode`: `default`, `acp`, or `structured` (Claude Code and Codex: live output without a terminal)
 - `--title`: Display title
 - `--model-label`: Optional model name the operator declares for people and external tools; CCCC does not check it or use it to launch the runtime
 

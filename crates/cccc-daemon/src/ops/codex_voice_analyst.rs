@@ -11,6 +11,7 @@ mod acp;
 pub(crate) use acp::{sanitize_diagnostic, sanitize_multiline as sanitize_multiline_diagnostic};
 mod antigravity;
 mod claude;
+mod claude_stream;
 pub(crate) use claude::analyst_confirmation_error;
 pub(crate) use claude::capture_host_environment as claude_host_environment;
 pub(super) use claude::config_dir as managed_claude_config_dir;
@@ -33,6 +34,7 @@ pub(crate) use native_acp::{
     hermes_profile, hermes_setup, name as native_acp_name, valid_id as valid_native_acp_id,
 };
 mod launch_claude;
+mod launch_claude_stream;
 mod launch_codex;
 mod launch_command;
 pub(super) use launch_command::{
@@ -474,6 +476,7 @@ enum ManagedProtocol {
     Hermes(hermes_gateway::HermesGateway),
     OpenCode(opencode::v2::OpenCodeClient),
     Claude(ClaudeClient),
+    ClaudeStream(claude_stream::ClaudeStreamClient),
     Pi(PiRpcClient),
 }
 
@@ -551,6 +554,7 @@ impl ManagedProtocol {
             Self::Hermes(protocol) => protocol.subscribe(),
             Self::OpenCode(protocol) => protocol.subscribe(),
             Self::Claude(protocol) => protocol.subscribe(),
+            Self::ClaudeStream(protocol) => protocol.subscribe(),
             Self::Pi(protocol) => protocol.subscribe(),
         }
     }
@@ -559,12 +563,14 @@ impl ManagedProtocol {
         match self {
             Self::Codex(protocol) => protocol.respond(id, result).await,
             Self::Acp(protocol) => protocol.respond(id, result).await,
-            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
-                Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "This managed Runtime does not expose generic JSON-RPC responses",
-                ))
-            }
+            Self::Claude(_)
+            | Self::ClaudeStream(_)
+            | Self::Pi(_)
+            | Self::OpenCode(_)
+            | Self::Hermes(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "This managed Runtime does not expose generic JSON-RPC responses",
+            )),
         }
     }
 
@@ -572,12 +578,14 @@ impl ManagedProtocol {
         match self {
             Self::Codex(protocol) => protocol.respond_error(id, error).await,
             Self::Acp(protocol) => protocol.respond_error(id, error).await,
-            Self::Claude(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
-                Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "This managed Runtime does not expose generic JSON-RPC responses",
-                ))
-            }
+            Self::Claude(_)
+            | Self::ClaudeStream(_)
+            | Self::Pi(_)
+            | Self::OpenCode(_)
+            | Self::Hermes(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "This managed Runtime does not expose generic JSON-RPC responses",
+            )),
         }
     }
 
@@ -598,6 +606,10 @@ impl ManagedProtocol {
                 Ok(())
             }
             Self::Claude(protocol) => protocol.close().await,
+            Self::ClaudeStream(protocol) => {
+                protocol.close().await;
+                Ok(())
+            }
             Self::OpenCode(protocol) => {
                 protocol.close().await;
                 Ok(())
@@ -613,9 +625,12 @@ impl ManagedProtocol {
     /// Process-backed providers are children and die with this process.
     async fn kill_request(&self) -> io::Result<()> {
         match self {
-            Self::Codex(_) | Self::Acp(_) | Self::Pi(_) | Self::OpenCode(_) | Self::Hermes(_) => {
-                Ok(())
-            }
+            Self::Codex(_)
+            | Self::Acp(_)
+            | Self::ClaudeStream(_)
+            | Self::Pi(_)
+            | Self::OpenCode(_)
+            | Self::Hermes(_) => Ok(()),
             Self::Claude(protocol) => protocol.kill_request().await,
         }
     }
@@ -629,6 +644,10 @@ impl ManagedProtocol {
             Self::Acp(protocol) => protocol.register_native_input(delegation_id, text).await,
             Self::OpenCode(protocol) => protocol.register_native_input(delegation_id, text).await,
             Self::Claude(protocol) => protocol.register_native_input(delegation_id, text).await,
+            Self::ClaudeStream(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "A structured Claude session has no native terminal",
+            )),
             Self::Pi(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Pi RPC has no native terminal attachment",
@@ -646,13 +665,14 @@ impl ManagedProtocol {
             Self::Acp(protocol) => protocol.forget_native_input(delegation_id).await,
             Self::OpenCode(protocol) => protocol.forget_native_input(delegation_id).await,
             Self::Claude(protocol) => protocol.forget_native_input(delegation_id).await,
-            Self::Pi(_) | Self::Hermes(_) => Ok(()),
+            Self::ClaudeStream(_) | Self::Pi(_) | Self::Hermes(_) => Ok(()),
         }
     }
 
     fn running(&self) -> bool {
         match self {
             Self::Claude(protocol) => protocol.running(),
+            Self::ClaudeStream(protocol) => protocol.running(),
             Self::Pi(protocol) => protocol.running(),
             Self::Hermes(protocol) => protocol.running(),
             Self::OpenCode(protocol) => protocol.running(),
@@ -670,6 +690,9 @@ impl ManagedProtocol {
                 let _ = protocol.events.send(event);
             }
             Self::Claude(protocol) => {
+                let _ = protocol.events.send(event);
+            }
+            Self::ClaudeStream(protocol) => {
                 let _ = protocol.events.send(event);
             }
             Self::Pi(protocol) => protocol.publish_for_test(event),

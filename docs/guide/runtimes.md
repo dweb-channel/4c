@@ -338,6 +338,13 @@ agent stops, because Claude Code does not select a model with it. Wrappers, rena
 prompt tails, print mode, and user-owned session topology fail explicitly;
 there is no Hook, PTY-paste, or `claude -p` fallback.
 
+A Claude Code agent can also run in the `structured` runtime mode
+(`cccc actor add <id> --runtime claude --runtime-mode structured`). It has no
+terminal: replies, tool calls and questions show live in the Web. It needs
+Claude Code 2.1.265 or newer and continues the conversation the agent had in its
+own terminal, so you can switch between the two. Remove
+`--dangerously-skip-permissions` from the command to approve each tool in the Web.
+
 A Claude session stopped before its first input can also resume the same ID
 without a transcript. CCCC requires positive empty-job evidence; a zero output-token
 counter is still empty. Existing input, output, nonzero usage, or a published

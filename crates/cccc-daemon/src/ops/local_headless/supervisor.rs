@@ -6,7 +6,7 @@ use super::{
     run_managed_launch,
 };
 use cccc_contracts::event::DeliveryEvidence;
-use cccc_contracts::{Actor, ActorRuntime, Event, RunnerKind, utc_now};
+use cccc_contracts::{Actor, ActorRuntime, Event, RunnerKind, RuntimeMode, utc_now};
 use cccc_core::{GroupDoc, HomeLayout};
 use serde_json::{Map, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -343,7 +343,7 @@ fn managed_launch_environment(
     let Some(mut inherited) = inherited else {
         return (actor.env.clone(), true);
     };
-    if actor.runtime == ActorRuntime::Claude {
+    if actor.runtime == ActorRuntime::Claude && actor.runtime_mode != RuntimeMode::Structured {
         // Agent View merges the rest through its own environment allowlist.
         let mut env = actor.env.clone();
         if let Some(path) = inherited.remove("PATH") {
@@ -1487,7 +1487,7 @@ pub(crate) fn cancel_turn(group: &str, actor: &str, generation: &str) -> io::Res
         .as_ref()
         .map(|turn| turn.turn_id.clone());
     let Some(turn) = turn else {
-        // An ACP prompt can be cancelled from the moment it is written,
+        // An ACP or stream-json prompt can be cancelled from the moment it is written,
         // before the provider reports the turn started.
         return super::block_on_managed(item.managed.cancel_written_prompt(generation));
     };

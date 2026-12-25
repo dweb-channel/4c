@@ -5340,7 +5340,7 @@ Args:
   title?: string
   model_label?: string // optional operator-maintained declaration; at most 128 characters, no control characters
   runtime?: string
-  runtime_mode?: "default" | "acp" // optional headless ACP for Antigravity, Auggie, Copilot, Devin, Grok Build, Kimi Code, Kiro, Hermes, Droid, Qoder CLI and Mistral Vibe
+  runtime_mode?: "default" | "acp" | "structured" // acp: headless ACP for Antigravity, Auggie, Copilot, Devin, Grok Build, Kimi Code, Kiro, Hermes, Droid, Qoder CLI and Mistral Vibe; structured: Claude Code and Codex, see actor_update
   command?: string[]
   env?: Record<string, string>
   capability_autoload?: string[] // actor startup autoload capability ids
@@ -5438,6 +5438,30 @@ conversation, the member starts a new one, and CCCC MUST say so with the
 `runtime_session_replaced` notice and `runtime_session_replaced_at`. After a start
 under another runtime, the earlier terminal conversation is not resumed. On Windows,
 Antigravity conversations are not recorded.
+
+`runtime_mode="structured"` is available for Claude Code and Codex only; any other
+Runtime is rejected with `invalid_args`. The derived runner is `headless`, with
+`runtime_state_source=managed_session` and no native terminal. An adapter that is
+not available yet MUST refuse the start and MUST NOT fall back to another mode.
+Voice settings do not accept this mode.
+
+For Claude Code, structured mode runs `claude -p` with stream-json input and output,
+and requires Claude Code 2.1.265 or newer:
+
+- It shares one conversation with the member's terminal on CCCC's own PTY, under the
+  resume rules above. The previous process MUST have ended before the next starts.
+  The background session (`--bg`) keeps its own conversation.
+- `claude -p` never asks whether to trust a workspace. CCCC MUST check Claude's own
+  record first and, when the workspace is not trusted, refuse with
+  `claude_workspace_untrusted` and open Claude's prompt in the member's terminal.
+- Session options in the member's command are refused. Permissions are skipped only
+  when the command has `--dangerously-skip-permissions`; otherwise each request
+  waits in `headless_control_state`.
+- A turn belongs to a message only when Claude repeats the ID CCCC gave that input. A
+  turn Claude starts itself is shown and MUST NOT be sent as a reply. Text a subagent
+  writes MUST NOT enter the answer.
+- When Claude reports that the CCCC MCP server is not connected, the turn MUST be
+  stopped and end as failed with that reason.
 
 `model_label` is declared metadata only. Absence means undeclared, not a detected
 or default model. It neither configures launch nor verifies the serving model;
@@ -6291,7 +6315,7 @@ type Endpoint = { kind: "native" | "managed"; runtime: string; source_id?: strin
     | {
         kind: "managed";
         patch?: {                     // only these fields; anything else is invalid_args
-          runtime?: string; runtime_mode?: "default" | "acp"; command?: string[];
+          runtime?: string; runtime_mode?: "default" | "acp" | "structured"; command?: string[];
           env?: Record<string, string>; submit?: string; default_scope_key?: string;
         };
         profile_id?: string;
@@ -7204,7 +7228,7 @@ Args:
     scope?: "global" | "user"
     owner_id?: string
     runtime: string
-    runtime_mode?: "default" | "acp"
+    runtime_mode?: "default" | "acp" | "structured"
     command?: string[] | string
     submit?: "enter" | "newline" | "none"
     env?: Record<string, string> // deprecated legacy input; values are migrated into profile secrets
@@ -9833,6 +9857,11 @@ It MUST reject a boolean, an out-of-range index or an ambiguous ID without
 answering or retiring the request. Neither Actor nor Chet controls can grant
 a persistent permission through this choice. Ordinary allow/deny requests and
 automatic policies retain their existing behavior.
+
+A structured Claude member lists its tool permissions as `kind="permission"`,
+`AskUserQuestion` as `kind="question"` and `ExitPlanMode` as `kind="plan"`. They are
+answered with `allow`, and with the same `response` as the ACP question and plan
+entries. Questions are answered only from the options Claude offered.
 
 For Pi, `permissions` lists only interactions whose provider-supplied timeout
 has yet to elapse, together with interactions that have no timeout. Expired

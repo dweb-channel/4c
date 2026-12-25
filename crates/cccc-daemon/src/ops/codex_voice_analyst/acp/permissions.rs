@@ -24,7 +24,7 @@ pub(super) fn pending_request(message: Value, turn_id: &str) -> (String, Pending
     )
 }
 
-fn redact_details(value: &mut Value, private: &[String]) {
+pub(in crate::ops::codex_voice_analyst) fn redact_details(value: &mut Value, private: &[String]) {
     match value {
         Value::String(text) => *text = super::diagnostic::redact(text, private),
         Value::Array(items) => items.iter_mut().for_each(|v| redact_details(v, private)),

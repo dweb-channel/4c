@@ -284,8 +284,9 @@ impl AnalystSession {
             .runtime_mode
             .validate(config.runtime)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        // Neither adapter may fall through to the session with a terminal.
-        if config.runtime_mode == RuntimeMode::Structured {
+        let structured = config.runtime_mode == RuntimeMode::Structured;
+        // It may not fall through to the session with a terminal.
+        if structured && config.runtime != ActorRuntime::Claude {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "runtime_mode=structured is not available in this version",
@@ -297,6 +298,16 @@ impl AnalystSession {
             diagnostic_values,
             preferred_executable,
         };
+        if structured {
+            return Self::launch_claude_stream(
+                home,
+                binding,
+                config.command,
+                config.environment,
+                actor,
+            )
+            .await;
+        }
         if config.runtime == ActorRuntime::Antigravity && config.runtime_mode == RuntimeMode::Acp {
             return Self::launch_antigravity(
                 home,

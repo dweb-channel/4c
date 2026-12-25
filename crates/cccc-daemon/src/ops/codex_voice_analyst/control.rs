@@ -97,6 +97,9 @@ impl AnalystSession {
                 .cancel_input(&self.thread_id, Some(delegation_id))
                 .await
                 .map(|_| ()),
+            ManagedProtocol::ClaudeStream(protocol) => {
+                protocol.cancel(Some(delegation_id), None).await.map(drop)
+            }
             ManagedProtocol::Hermes(protocol) => {
                 protocol.cancel_pending(delegation_id).await.map(drop)
             }
@@ -111,6 +114,7 @@ impl AnalystSession {
         match &self.protocol {
             ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol.permissions(),
             ManagedProtocol::Pi(protocol) => protocol.permissions(),
+            ManagedProtocol::ClaudeStream(protocol) => protocol.permissions(),
             ManagedProtocol::Hermes(protocol) => protocol.permissions(),
             _ => Vec::new(),
         }
@@ -128,6 +132,9 @@ impl AnalystSession {
                 protocol.respond_permission(request_id, allow).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_permission(request_id, allow).await,
+            ManagedProtocol::ClaudeStream(protocol) => {
+                protocol.respond_permission(request_id, allow).await
+            }
             ManagedProtocol::Hermes(protocol) => {
                 protocol.respond_permission(request_id, allow).await
             }
@@ -149,6 +156,9 @@ impl AnalystSession {
                 protocol.respond_interaction(request_id, reply).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_interaction(request_id, reply).await,
+            ManagedProtocol::ClaudeStream(protocol) => {
+                protocol.respond_interaction(request_id, reply).await
+            }
             ManagedProtocol::Hermes(protocol) => {
                 let allow = reply["allow"].as_bool().ok_or_else(|| {
                     io::Error::new(
@@ -216,6 +226,7 @@ impl AnalystSession {
                 "this managed Runtime does not support safe in-turn steering",
             )),
             ManagedProtocol::Claude(_)
+            | ManagedProtocol::ClaudeStream(_)
             | ManagedProtocol::Pi(_)
             | ManagedProtocol::OpenCode(_)
             | ManagedProtocol::Hermes(_) => Err(io::Error::new(
@@ -225,7 +236,7 @@ impl AnalystSession {
         }
     }
 
-    /// Cancels the ACP prompt this session wrote even before the provider
+    /// Cancels the ACP or stream-json prompt this session wrote even before the provider
     /// reports it started; answers whether there was one. Other protocols
     /// only cancel a started turn (`interrupt`).
     pub(crate) async fn cancel_written_prompt(
@@ -238,6 +249,7 @@ impl AnalystSession {
                 protocol.cancel_current(&self.thread_id).await
             }
             ManagedProtocol::Hermes(protocol) => protocol.cancel_current().await,
+            ManagedProtocol::ClaudeStream(protocol) => protocol.cancel(None, None).await,
             _ => Ok(false),
         }
     }
@@ -249,6 +261,7 @@ impl AnalystSession {
                 protocol.has_open_prompt()
             }
             ManagedProtocol::Hermes(protocol) => protocol.has_open_prompt(),
+            ManagedProtocol::ClaudeStream(protocol) => protocol.has_open_prompt(),
             _ => false,
         }
     }
@@ -281,6 +294,9 @@ impl AnalystSession {
             ManagedProtocol::OpenCode(protocol) => protocol.cancel(turn_id).await,
             ManagedProtocol::Claude(protocol) => protocol.cancel(turn_id).await,
             ManagedProtocol::Pi(protocol) => protocol.cancel(&self.thread_id, turn_id).await,
+            ManagedProtocol::ClaudeStream(protocol) => {
+                protocol.cancel(None, Some(turn_id)).await.map(drop)
+            }
         }
     }
 

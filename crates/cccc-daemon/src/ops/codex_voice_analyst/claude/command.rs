@@ -23,6 +23,61 @@ pub(in crate::ops::codex_voice_analyst) struct PreparedClaude {
     pub(super) settings_path: PathBuf,
 }
 
+/// What a session outside Agent View needs from the same preparation.
+impl PreparedClaude {
+    pub(in crate::ops::codex_voice_analyst) fn executable(&self) -> &str {
+        &self.executable
+    }
+
+    pub(in crate::ops::codex_voice_analyst) fn arguments(&self) -> &[String] {
+        &self.arguments
+    }
+
+    pub(in crate::ops::codex_voice_analyst) fn launch_environment(
+        &self,
+    ) -> &BTreeMap<String, String> {
+        &self.launch_environment
+    }
+
+    pub(in crate::ops::codex_voice_analyst) fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    /// Refuse a workspace the user has not trusted in Claude, as Agent View does.
+    pub(in crate::ops::codex_voice_analyst) fn require_trusted(
+        &self,
+        workspace: &Path,
+    ) -> io::Result<()> {
+        if super::super::claude_stream::trust::trusted(
+            &self.launch_environment,
+            &self.config_dir,
+            workspace,
+        ) {
+            return Ok(());
+        }
+        Err(super::workspace_trust::WorkspaceUntrusted::error(
+            workspace,
+            super::confirmation::ConfirmationLaunch::from_prepared(self),
+        ))
+    }
+
+    pub(in crate::ops::codex_voice_analyst) async fn require_version(
+        &self,
+        cwd: &Path,
+        minimum: Version,
+    ) -> io::Result<()> {
+        let found =
+            require_supported_version(&self.executable, cwd, &self.launch_environment).await?;
+        if found < minimum {
+            return invalid(format!(
+                "Claude Code {}.{}.{} is too old for this mode; upgrade to {}.{}.{} or newer",
+                found.0, found.1, found.2, minimum.0, minimum.1, minimum.2
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn resolve_command(
     configured: &[String],
     environment: &BTreeMap<String, String>,
