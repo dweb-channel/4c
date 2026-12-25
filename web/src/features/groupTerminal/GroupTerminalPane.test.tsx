@@ -397,7 +397,7 @@ async function collaborate(
   );
 }
 
-it("distinguishes invitees before a switch and keeps the selected ID for the request", async () => {
+it("shows plain member names without IDs while keeping each selected ID for the request", async () => {
   const roster = [
     { id: "a", title: "Editor", running: true },
     { id: "b", title: "Editor", running: true },
@@ -406,9 +406,19 @@ it("distinguishes invitees before a switch and keeps the selected ID for the req
   ];
   await collaborate({ invited: null }, roster);
   await act(async () => button("groupTerminal.invite").click());
-  expect(button("Chet")).toBeTruthy();
-  expect(button("Editor · d").getAttribute("aria-disabled")).toBe("true");
-  await act(async () => button("Chet · c").click());
+  const allButtons = (text: string) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (candidate) => candidate.textContent?.trim() === text,
+    );
+  const editorButtons = allButtons("Editor");
+  expect(editorButtons).toHaveLength(3);
+  expect(editorButtons[2].getAttribute("aria-disabled")).toBe("true");
+  const chetButtons = allButtons("Chet");
+  expect(chetButtons).toHaveLength(2);
+  expect(document.body.textContent).not.toContain("Editor ·");
+  expect(document.body.textContent).not.toContain("Chet ·");
+  // 同名成员 "c" 排在全局 Chet 之前，点击仍精确提交 actor_id="c"。
+  await act(async () => chetButtons[0].click());
   expect(api.inviteToGroupTerminal).toHaveBeenCalledWith("g1", "gen-1", {
     kind: "member",
     actor_id: "c",
@@ -416,15 +426,19 @@ it("distinguishes invitees before a switch and keeps the selected ID for the req
 
   await collaborate({ invited: { kind: "member", actor_id: "a" } }, roster.slice(0, 2));
   const details = host.querySelector<HTMLButtonElement>("[data-group-terminal-invitee] button")!;
-  expect(details.textContent).toContain("Editor · a");
+  expect(details.textContent).toContain("Editor");
+  expect(details.textContent).not.toContain("Editor · a");
   await act(async () => details.click());
-  expect(document.querySelector("[data-group-terminal-recent]")?.textContent).toContain(
-    "Editor · a",
+  expect(document.querySelector("[data-group-terminal-recent]")?.textContent).toContain("Editor");
+  const switchButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("[data-group-terminal-switch] button"),
   );
-  expect(document.querySelector("[data-group-terminal-switch]")?.textContent).not.toContain(
-    "Editor · a",
+  const switchEditorButtons = switchButtons.filter(
+    (candidate) => candidate.textContent?.trim() === "Editor",
   );
-  await act(async () => button("Editor · b").click());
+  // 当前已邀请的 "a" 不在切换列表里，仅剩同名的 "b"。
+  expect(switchEditorButtons).toHaveLength(1);
+  await act(async () => switchEditorButtons[0].click());
   expect(api.inviteToGroupTerminal).toHaveBeenLastCalledWith("g1", "gen-1", {
     kind: "member",
     actor_id: "b",
@@ -440,15 +454,18 @@ it("keeps the hidden invitee's name and lock without adding it to the switch lis
     held: true,
   };
   await collaborate({ invited: { kind: "member", actor_id: "chet" }, lock }, []);
-  expect(host.querySelector("[data-group-terminal-lock-held]")?.textContent).toContain("ID chet");
+  const lockBannerText = host.querySelector("[data-group-terminal-lock-held]")?.textContent ?? "";
+  expect(lockBannerText).toContain("chet");
+  expect(lockBannerText).not.toContain("ID chet");
   await typed("x");
   expect(sent).toEqual([""]);
   await act(async () =>
     host.querySelector<HTMLButtonElement>("[data-group-terminal-invitee] button")!.click(),
   );
-  expect(document.querySelector("[data-group-terminal-switch]")?.textContent).not.toContain(
-    "ID chet",
-  );
+  const switchButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("[data-group-terminal-switch] button"),
+  ).map((candidate) => candidate.textContent?.trim());
+  expect(switchButtons).toEqual(["Chet"]);
   expect(button("Chet")).toBeTruthy();
 });
 

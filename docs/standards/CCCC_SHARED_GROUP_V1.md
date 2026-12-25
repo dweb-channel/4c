@@ -244,7 +244,10 @@ once everyone has joined.
   is a peer: the first-agent-is-foreman rule of an ordinary Group applies only
   on the owner's instance. A card's `foreman` flag counts only when the owner
   authored it. Local functions that need a foreman, such as managing notify
-  rules or snippets, are done by the member's person on its own instance. **`@all`** and **`@peers`** span all members' agents.
+  rules or snippets, are done by the member's person on its own instance. The
+  exception is agent lifecycle: a member's first agent may add, start, stop and
+  remove that member's own agents, unless the replica is read-only or leaving.
+  It stays a peer everywhere else. **`@all`** and **`@peers`** span all members' agents.
 
 ## 7. Events and authorship
 
@@ -665,7 +668,7 @@ Members exchange the folder over the same authenticated connection as the chat.
   the same lines, all members show the same choice and keep the other one as an
   open conflict. Settling it is another signed save.
 - **Merging.** One agent at a time gets copies of both versions and their common base
-  in `.cccc/conflicts/<id>/` of its own folder, which is never shared, and a notice. It
+  in its own place under `.cccc/conflicts/` of the folder it works in, which is never shared, and a notice. It
   writes the result to `merged` there. Where a folder or another spelling of the name is
   involved, it can only keep both or leave things as they are. The save names the agent and builds on the version
   the agent got, so later edits merge with it.
@@ -685,6 +688,11 @@ Members exchange the folder over the same authenticated connection as the chat.
   Records carry no time; the time shown is when the record reached this instance.
 - **Exchange.** Any member can serve all records, including those of others. The owner
   does not have to be online.
+- **One folder per person.** All agents of a person in a Group work in the same folder,
+  `workspaces/<wire-group-id>/project` on that computer. An agent that got a folder of its
+  own from an earlier version keeps it as long as its conversation, which belongs to that
+  folder. A new session moves it to the common one. The earlier folder syncs until its last
+  edits are shared; its files stay.
 - **Local folders.** A folder is saved after five quiet seconds. A large deletion
   waits for confirmation. Files that `.gitignore` excludes, credentials, build output
   and new files under `vendor/` stay local. Files that the project already tracked

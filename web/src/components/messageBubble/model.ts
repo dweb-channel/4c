@@ -1,5 +1,5 @@
 import type { Actor, LedgerEvent } from "../../types";
-import { CHAT_RESERVED_NAMES, labelWithId, memberLabel } from "../../utils/memberDisplayNames";
+import { memberLabel } from "../../utils/memberDisplayNames";
 import { getRecipientDisplayName } from "../../hooks/useActorDisplayName";
 
 const NO_NAMES: Map<string, string> = new Map();
@@ -62,7 +62,6 @@ export function buildToLabel({
 export function getSenderDisplayName({
   senderId,
   senderActor,
-  actors,
   senderTitle,
   remoteSourceName,
   groupLabelById = {},
@@ -70,7 +69,6 @@ export function getSenderDisplayName({
 }: {
   senderId: string;
   senderActor: Actor | null;
-  actors: readonly Actor[];
   senderTitle?: string;
   remoteSourceName?: string;
   groupLabelById?: Record<string, string>;
@@ -87,26 +85,11 @@ export function getSenderDisplayName({
       String(senderTitle || "").trim() || String(senderActor?.title || "").trim() || senderActorId;
     return `${senderGroupLabel}::${senderActorLabel}`;
   }
+  // 优先保留消息发送时记录的 sender_title 快照，后续改名不改写历史；不拼接 ID。
   const snapshot = String(senderTitle || "").trim();
-  const current = displayNameMap.get(senderId);
-  // Only qualify the exact recorded name. A later rename must not rewrite history.
-  if (snapshot && current === labelWithId(snapshot, senderId)) return current;
-  // A local sender can have been renamed or removed. Keep the recorded name and
-  // distinguish it from a different member who uses that name today.
-  if (!senderId.includes(":") && !senderId.startsWith("@") && senderId !== "system") {
-    const label = memberLabel({ id: senderId, title: snapshot || senderActor?.title });
-    if (senderActor && memberLabel(senderActor) === label) {
-      // An alias must not replace the member's title. Use the map only to qualify it.
-      return current === labelWithId(label, senderId) ? current : label;
-    }
-    const key = label.toLowerCase();
-    if (
-      CHAT_RESERVED_NAMES.some((name) => name.toLowerCase() === key) ||
-      actors.some((actor) => actor.id !== senderId && memberLabel(actor).toLowerCase() === key)
-    )
-      return labelWithId(label, senderId);
-  }
-  return snapshot || String(senderActor?.title || "").trim() || current || senderId;
+  if (snapshot) return memberLabel({ id: senderId, title: snapshot });
+  if (senderActor) return memberLabel(senderActor);
+  return displayNameMap.get(senderId) || senderId;
 }
 
 export function buildVisibleReadStatusEntries(

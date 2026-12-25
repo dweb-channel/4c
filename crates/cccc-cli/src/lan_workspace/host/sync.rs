@@ -97,7 +97,7 @@ fn managed(group: &Group, doc: &GroupDoc, actor: &Actor) -> bool {
         return false;
     }
     // Explicit local pins, including other checkouts of this project, are
-    // never watched or redirected. Only a 4C-created draft may upload.
+    // never watched or redirected. Only a 4C-created folder may upload.
     if actor.default_scope_key.is_empty() {
         return !cccc_daemon::shared_workspace::has_workspace_session(&group.home, doc, actor);
     }
@@ -106,7 +106,16 @@ fn managed(group: &Group, doc: &GroupDoc, actor: &Actor) -> bool {
             || draft(group, actor)
                 .canonicalize()
                 .is_ok_and(|p| p == Path::new(&scope.url))
-    })
+    }) || in_project(group, doc, actor)
+}
+
+/// Works in the folder that all of this person's agents share.
+fn in_project(group: &Group, doc: &GroupDoc, actor: &Actor) -> bool {
+    !actor.default_scope_key.is_empty()
+        && shared_group_net::has_folder(&group.home, &group.wire)
+        && group_scope::effective_scope(doc, Some(actor)).is_some_and(|scope| {
+            upgrade::project(group).is_ok_and(|path| path == Path::new(&scope.url))
+        })
 }
 
 async fn watched(
@@ -169,15 +178,26 @@ fn uploaded(group: &Group, agent: &str, folder: &Path) -> Result<String> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    /// The agent is not starting now.
+    Background,
+    /// It goes on with a conversation.
+    Resume,
+    /// It has no conversation to go on with.
+    Fresh,
+}
+
 async fn watch(
     group: &Group,
     doc: &GroupDoc,
     actor: &Actor,
     state: &mut Session,
     remote: Option<SocketAddr>,
-    starting: bool,
+    launch: Launch,
 ) -> Result<PathBuf> {
     let id = &doc.group_id;
+    let mut own = !actor.default_scope_key.is_empty();
     let path = if shared_group_net::has_folder(&group.home, &group.wire) {
         let dest = draft(group, actor);
         let known = shared_group_net::has_agent_folder(&group.home, &group.wire, &actor.id);
@@ -191,8 +211,34 @@ async fn watch(
             })
             .await??;
         }
+        // One person's agents work in one folder. An agent that has its own from an earlier
+        // version keeps it as long as its conversation, which belongs to that folder.
+        own &= !in_project(group, doc, actor) && launch != Launch::Fresh;
+        if !own {
+            open_project(group, id).await?;
+            let (home, wire, agent) = (group.home.clone(), group.wire.clone(), actor.id.clone());
+            let project = upgrade::project(group)?;
+            let folder = project.clone();
+            let pinned = in_project(group, doc, actor);
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                if launch != Launch::Background {
+                    shared_group_net::open_agent_folder(&home, &wire, "user", &folder)?;
+                } else if pinned
+                    && shared_group_net::has_agent_folder(&home, &wire, &agent)
+                    && shared_group_net::close_agent_folder(&home, &wire, &agent)?
+                {
+                    // Only an empty one goes away.
+                    let _ = fs::remove_dir(dest);
+                }
+                Ok(())
+            })
+            .await??;
+            let path = checkout_path(&project)?;
+            pin(group, id, actor, &path)?;
+            return Ok(path);
+        }
         // Later updates run in the background.
-        if starting || !known && !earlier {
+        if launch != Launch::Background || !known && !earlier {
             let (home, wire, agent) = (group.home.clone(), group.wire.clone(), actor.id.clone());
             let folder = dest.clone();
             tokio::task::spawn_blocking(move || {
@@ -204,45 +250,66 @@ async fn watch(
     } else {
         watched(group, actor, state, remote).await?
     };
-    if actor.default_scope_key.is_empty() {
-        let scope = cccc_core::scope::detect(&path)?;
-        ensure!(Path::new(&scope.url) == path, "invalid draft root");
-        group.current()?;
-        let store = GroupStore::new(group.home.clone())?;
-        let generation = actors::generation_identity(actor);
-        store.mutate(id, |current| {
-            let target = current
-                .actors
-                .iter_mut()
-                .find(|a| {
-                    a.id == actor.id
-                        && actors::generation_identity(a) == generation
-                        && a.enabled
-                        && a.external_session_id.is_empty()
-                        && a.default_scope_key.is_empty()
-                })
-                .ok_or_else(|| std::io::Error::other("agent configuration changed"))?;
-            if current.extra.get("shared_group").is_none_or(|s| {
-                s["read_only"] == true || s["wire_group"].as_str().unwrap_or(id) != group.wire
-            }) {
-                return Err(std::io::Error::other("sharing session changed"));
-            }
-            if let Some(existing) = current
-                .scopes
-                .iter()
-                .find(|s| s.scope_key == scope.scope_key)
-            {
-                if existing.url != scope.url {
-                    return Err(std::io::Error::other("draft path changed"));
-                }
-            } else {
-                current.scopes.push(scope.clone());
-            }
-            target.default_scope_key = scope.scope_key.clone();
-            Ok(())
-        })?;
+    if !own {
+        pin(group, id, actor, &path)?;
     }
     Ok(path)
+}
+
+/// Let the agent work in `path` from now on.
+fn pin(group: &Group, id: &str, actor: &Actor, path: &Path) -> Result<()> {
+    let scope = cccc_core::scope::detect(path)?;
+    ensure!(Path::new(&scope.url) == path, "invalid folder root");
+    if actor.default_scope_key == scope.scope_key {
+        return Ok(());
+    }
+    group.current()?;
+    let store = GroupStore::new(group.home.clone())?;
+    let generation = actors::generation_identity(actor);
+    let previous = actor.default_scope_key.as_str();
+    let updated = store.mutate(id, |current| {
+        let target = current
+            .actors
+            .iter_mut()
+            .find(|a| {
+                a.id == actor.id
+                    && actors::generation_identity(a) == generation
+                    && a.enabled
+                    && a.external_session_id.is_empty()
+                    && a.default_scope_key == previous
+            })
+            .ok_or_else(|| std::io::Error::other("agent configuration changed"))?;
+        if current.extra.get("shared_group").is_none_or(|s| {
+            s["read_only"] == true || s["wire_group"].as_str().unwrap_or(id) != group.wire
+        }) {
+            return Err(std::io::Error::other("sharing session changed"));
+        }
+        if let Some(existing) = current
+            .scopes
+            .iter()
+            .find(|s| s.scope_key == scope.scope_key)
+        {
+            if existing.url != scope.url {
+                return Err(std::io::Error::other("draft path changed"));
+            }
+        } else {
+            current.scopes.push(scope.clone());
+        }
+        target.default_scope_key = scope.scope_key.clone();
+        Ok(current.clone())
+    })?;
+    // Its own folder is no project of the Group any more.
+    if !previous.is_empty()
+        && updated.active_scope_key != previous
+        && updated
+            .actors
+            .iter()
+            .all(|a| a.default_scope_key != previous)
+    {
+        // If this fails, the folder only stays listed.
+        let _ = group_scope::detach(&store, id, previous);
+    }
+    Ok(())
 }
 
 pub(super) async fn prepare(
@@ -269,11 +336,16 @@ pub(super) async fn prepare(
     if group.is_owner() && !direct {
         start(group, id, state).await?;
     }
+    let launch = if body["fresh"] == true {
+        Launch::Fresh
+    } else {
+        Launch::Resume
+    };
     // During a start immediately following add, the owner's replica may
     // still be receiving the signed agent card.
     let start = std::time::Instant::now();
     loop {
-        match watch(group, &doc, actor, state, remote, true).await {
+        match watch(group, &doc, actor, state, remote, launch).await {
             Ok(path) => return Ok(json!({"managed":true,"path":path})),
             Err(e)
                 if remote.is_some()
@@ -319,7 +391,7 @@ async fn maintain(group: &Group, id: &str, state: &mut Session) -> Result<()> {
         let doc = GroupStore::new(group.home.clone())?.load(id)?;
         let mut failure = open_project(group, id).await.err();
         for actor in actors::visible(&doc).filter(|a| managed(group, &doc, a)) {
-            if let Err(error) = watch(group, &doc, actor, state, None, false).await {
+            if let Err(error) = watch(group, &doc, actor, state, None, Launch::Background).await {
                 failure = Some(error);
             }
         }
@@ -387,7 +459,7 @@ async fn maintain(group: &Group, id: &str, state: &mut Session) -> Result<()> {
     }
     let mut failure = None;
     for actor in active {
-        if let Err(error) = watch(group, &doc, actor, state, remote, false).await {
+        if let Err(error) = watch(group, &doc, actor, state, remote, Launch::Background).await {
             failure = Some(error);
         }
     }
@@ -438,7 +510,7 @@ pub(super) async fn reconcile(home: &HomeLayout, wire: &str, retiring: bool) -> 
         );
         state.stop().await;
         let owner = roster.owner_key == identity.public_key_b64;
-        detach(home, &id, wire, owner || direct)?;
+        detach(home, &id, wire, owner, direct)?;
         if !owner {
             let home = home.clone();
             let wire = wire.to_owned();
@@ -459,30 +531,42 @@ pub(super) async fn reconcile(home: &HomeLayout, wire: &str, retiring: bool) -> 
     Ok(())
 }
 
-/// Agents go back to the Group's own project. `keep` leaves the project folder attached.
-fn detach(home: &HomeLayout, id: &str, wire: &str, keep: bool) -> Result<()> {
+/// Agents go back to the Group's own project. The folder that members exchanged directly stays
+/// attached where it is that project.
+fn detach(home: &HomeLayout, id: &str, wire: &str, owner: bool, direct: bool) -> Result<()> {
     let store = GroupStore::new(home.clone())?;
     let doc = store.load(id)?;
     let local = home.root().canonicalize()?.join("workspaces").join(wire);
     let mut remove = Vec::new();
+    let mut unpin = Vec::new();
     for scope in &doc.scopes {
         let path = Path::new(&scope.url);
         if path.parent() != Some(local.as_path()) {
             continue;
         }
-        let managed = (!keep && path == local.join("project"))
+        let project = path == local.join("project");
+        if project {
+            unpin.push(scope.scope_key.clone());
+        }
+        let keep = if owner {
+            doc.active_scope_key == scope.scope_key
+        } else {
+            direct
+        };
+        let managed = (project && !keep)
             || actors::visible(&doc)
                 .any(|a| a.id.is_ascii() && path == local.join(draft_key(&a.id)));
         if managed {
             remove.push(scope.scope_key.clone());
         }
     }
-    if remove.is_empty() {
+    unpin.extend(remove.iter().cloned());
+    if unpin.is_empty() {
         return Ok(());
     }
     store.mutate(id, |g| {
         for a in &mut g.actors {
-            if remove.contains(&a.default_scope_key) {
+            if unpin.contains(&a.default_scope_key) {
                 a.default_scope_key.clear();
             }
         }
@@ -492,4 +576,112 @@ fn detach(home: &HomeLayout, id: &str, wire: &str, keep: bool) -> Result<()> {
         group_scope::detach(&store, id, &key)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn launch(group: &Group, id: &str, agent: &str, fresh: bool) -> PathBuf {
+        let doc = GroupStore::new(group.home.clone())
+            .unwrap()
+            .load(id)
+            .unwrap();
+        let actor = actors::find(&doc, agent).unwrap();
+        let body = json!({"action":"launch","group_id":id,"actor":agent,"restoring":false,
+            "fresh":fresh,"generation":actors::generation_identity(actor)});
+        let reply = handle(group.home.clone(), body)
+            .await
+            .expect("the launch folder");
+        assert_eq!(reply["managed"], true);
+        let doc = GroupStore::new(group.home.clone())
+            .unwrap()
+            .load(id)
+            .unwrap();
+        let actor = actors::find(&doc, agent).unwrap();
+        let path = PathBuf::from(reply["path"].as_str().unwrap());
+        let scope = group_scope::effective_scope(&doc, Some(actor)).unwrap();
+        assert_eq!(Path::new(&scope.url), path);
+        path
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_persons_agents_work_in_one_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = HomeLayout::from_path(temp.path().join("home")).unwrap();
+        home.initialize().unwrap();
+        InstanceIdentity::load_or_create(&home).unwrap();
+        let store = GroupStore::new(home.clone()).unwrap();
+        let id = store.create("Team", "").unwrap().group_id;
+        let source = temp.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let source = cccc_core::scope::detect(&source.canonicalize().unwrap()).unwrap();
+        group_scope::attach(&store, &id, source.clone()).unwrap();
+        SharedGroupStore::share(&home, &id, "owner").unwrap();
+        let group = Group::open(home.clone(), &id).unwrap();
+        upgrade::create(&group).await.unwrap();
+
+        // From an earlier version, with a conversation in its own folder.
+        store
+            .mutate(&id, |doc| {
+                for name in ["owner-old", "owner-one", "owner-two"] {
+                    actors::add(doc, Actor::new(name))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let doc = store.load(&id).unwrap();
+        let old = draft(&group, actors::find(&doc, "owner-old").unwrap());
+        fs::create_dir_all(&old).unwrap();
+        let old = old.canonicalize().unwrap();
+        let scope = cccc_core::scope::detect(&old).unwrap();
+        store
+            .mutate(&id, |doc| {
+                doc.scopes.push(scope.clone());
+                let actor = doc.actors.iter_mut().find(|a| a.id == "owner-old").unwrap();
+                actor.default_scope_key.clone_from(&scope.scope_key);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(launch(&group, &id, "owner-old", false).await, old);
+
+        let project = upgrade::project(&group).unwrap();
+        assert_eq!(launch(&group, &id, "owner-one", true).await, project);
+        assert_eq!(launch(&group, &id, "owner-two", true).await, project);
+        assert_eq!(launch(&group, &id, "owner-two", false).await, project);
+        let folder = project.parent().unwrap();
+        assert!(!folder.join("agent-owner-one").exists());
+
+        // Without that conversation it joins the others. Its unshared work is not lost.
+        fs::write(old.join("draft.txt"), "work").unwrap();
+        assert_eq!(launch(&group, &id, "owner-old", true).await, project);
+        let doc = store.load(&id).unwrap();
+        assert!(doc.scopes.iter().all(|s| s.scope_key != scope.scope_key));
+        assert_eq!(doc.active_scope_key, source.scope_key);
+        reconcile(&home, &group.wire, false).await.unwrap();
+        assert!(shared_group_net::has_agent_folder(
+            &home,
+            &group.wire,
+            "owner-old"
+        ));
+        let shared = async {
+            while shared_group_net::has_agent_folder(&home, &group.wire, "owner-old")
+                || !project.join("draft.txt").is_file()
+            {
+                reconcile(&home, &group.wire, false).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), shared)
+            .await
+            .expect("the last edits are shared");
+        assert!(old.join("draft.txt").is_file());
+
+        // After sharing the agents work in the owner's own project again.
+        detach(&home, &id, &group.wire, true, true).unwrap();
+        let doc = store.load(&id).unwrap();
+        assert!(doc.actors.iter().all(|a| a.default_scope_key.is_empty()));
+        assert_eq!(doc.scopes.len(), 1);
+        assert_eq!(doc.active_scope_key, source.scope_key);
+    }
 }

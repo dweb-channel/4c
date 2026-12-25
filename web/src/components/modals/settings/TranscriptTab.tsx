@@ -71,7 +71,7 @@ export function TranscriptTab({
   const { t } = useTranslation("settings");
   const ids = { visibility: useId(), maxChars: useId() };
   const ghost = secondaryButtonClass("sm");
-  const memberNames = memberDisplayNames(devActors, []);
+  const memberNames = memberDisplayNames(devActors);
 
   return (
     <SettingsPage

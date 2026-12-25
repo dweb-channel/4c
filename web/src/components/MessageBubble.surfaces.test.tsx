@@ -673,7 +673,7 @@ it("uses current shared names for chat, keeping previous shares and recorded tit
     names: new Map([
       ["user:alice", "Alice"],
       ["reviewer", "代码审阅"],
-      ["evan-qa", "测试 · evan-qa"],
+      ["evan-qa", "测试"],
     ]),
   };
   const show = (by: string, data: Record<string, unknown>, shared = true) => {
@@ -693,7 +693,7 @@ it("uses current shared names for chat, keeping previous shares and recorded tit
   expect(human.avatar).toBe("A");
   expect(human.route).toContain("代码审阅");
   expect(show("user:ghost", { sg })).toMatchObject({ name: "user:ghost", avatar: "G" });
-  expect(show("evan-qa", { sg, sender_title: "测试" }).name).toBe("测试 · evan-qa");
+  expect(show("evan-qa", { sg, sender_title: "测试" }).name).toBe("测试");
   expect(show("evan-qa", { sg, sender_title: "原署名" }).name).toBe("原署名");
   expect(show("user:alice", { sg: { wire_group: "wg_old" } }).name).toBe("user:alice");
   expect(show("user:alice", {}).name).toBe("user:alice");

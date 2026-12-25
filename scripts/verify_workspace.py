@@ -201,7 +201,9 @@ def run(root):
             return wait_for("folder for " + actor, current)
 
         alice, bob = agent(owner, group, "alice-dev"), agent(member, local, "bob-dev")
-        everyone = [ours, theirs, alice, bob]
+        if not alice.samefile(ours) or not bob.samefile(theirs):
+            raise AssertionError("Each person's agents must share that person's project folder")
+        everyone = [ours, theirs]
         expected = dict(SEED)
 
         def agree(description):
@@ -245,6 +247,8 @@ def run(root):
         everyone.remove(theirs)
         agree("the save after a private file, without that file")
         everyone.append(theirs)
+        if (theirs / ".env").read_bytes() != b"private\n":
+            raise AssertionError("Private file on the member's computer was lost")
 
         kept = {folder: contents(folder) for folder in everyone}
         peer("leave", group_id=local)

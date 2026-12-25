@@ -37,10 +37,7 @@ it("reads the daemon's collaboration state and ignores what it does not know", (
 });
 
 it("names the invited agent as the user knows it", () => {
-  const members = memberDisplayNames(
-    [{ id: "peer", title: "Reviewer" }, { id: "plain" }],
-    ["Chet"],
-  );
+  const members = memberDisplayNames([{ id: "peer", title: "Reviewer" }, { id: "plain" }]);
   const state = (invited: unknown) => parseGroupTerminalCollaboration({ invited });
   expect(inviteeName(state({ kind: "member", actor_id: "peer" }), members, "Chet")).toBe(
     "Reviewer",
@@ -52,24 +49,21 @@ it("names the invited agent as the user knows it", () => {
   expect(inviteeName(null, members, "Chet")).toBeNull();
 });
 
-it("adds the full ID only to member names that collide with another choice or Chet", () => {
-  const names = memberDisplayNames(
-    [
-      { id: "east", title: " Review  team " },
-      { id: "west", title: "review team" },
-      { id: "chet" },
-      { id: "writer", title: "  " },
-      { id: "other", title: "Writer" },
-      { id: "unique", title: "Editor" },
-    ],
-    ["Chet"],
-  );
+it("keeps only normalized member names without appending IDs on collisions", () => {
+  const names = memberDisplayNames([
+    { id: "east", title: " Review  team " },
+    { id: "west", title: "review team" },
+    { id: "chet" },
+    { id: "writer", title: "  " },
+    { id: "other", title: "Writer" },
+    { id: "unique", title: "Editor" },
+  ]);
   expect([...names.values()]).toEqual([
-    "Review team · east",
-    "review team · west",
-    "ID chet",
-    "ID writer",
-    "Writer · other",
+    "Review team",
+    "review team",
+    "chet",
+    "writer",
+    "Writer",
     "Editor",
   ]);
 });
