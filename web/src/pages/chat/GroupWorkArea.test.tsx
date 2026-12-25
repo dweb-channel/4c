@@ -66,12 +66,13 @@ function FixtureActor({
   groupId,
   isVisible,
   density,
+  navigation,
   onMaximize,
   onRestoreLayout,
   restoreLayout,
 }: RuntimeActorView & { id: string; groupId: string }) {
   return (
-    <div data-pane-density={density}>
+    <div data-pane-density={density} data-has-navigation={String(Boolean(navigation))}>
       <span id={`runtime-inspector-${groupId}-${id}`}>{id}</span>
       {onMaximize ? (
         <button data-maximize={id} onClick={onMaximize}>
@@ -358,13 +359,15 @@ describe("Group work area", () => {
     await act(async () => setTerminalPaneLimit(1));
     const fromMenu = outcome();
     expect(fromMenu).toEqual({ limit: "1", page: 6, shown: ["actor-7"] });
+    // 通过外观菜单主动选「单页」时，不显示「恢复分屏」按钮。
+    expect(host.querySelector('[data-restore-layout="actor-7"]')).toBeNull();
 
     await act(async () => setTerminalPaneLimit(2));
     useUIStore.getState().setGroupTerminalPage("g1", 3);
     await render();
     await click('[data-maximize="actor-7"]');
     expect(outcome()).toEqual(fromMenu);
-    // The layout it replaced, two panes, is where its restore key goes.
+    // 只有从分屏点窗格「最大化」进入单页时，才显示指向原分屏数的「恢复分屏」按钮。
     expect(
       host.querySelector<HTMLElement>('[data-restore-layout="actor-7"]')?.dataset.restoreTo,
     ).toBe("2");
@@ -719,13 +722,17 @@ describe("Terminal view with the message composer and member bar", () => {
     });
   });
 
-  it("on a phone focuses the pane itself, and offers no layout keys where one pane fits", async () => {
+  it("on a phone focuses the pane itself, omits duplicate pane pager, and offers no layout keys where one pane fits", async () => {
     width = 390;
     height = 700;
     useUIStore.getState().setGroupWorkView("g1", "terminals");
     await render({ smallScreen: true });
     expect(host.querySelector("[data-maximize]")).toBeNull();
     expect(host.querySelector("[data-restore-layout]")).toBeNull();
+    expect(
+      host.querySelector<HTMLElement>('[data-runtime-actor-id="actor-1"] [data-has-navigation]')
+        ?.dataset.hasNavigation,
+    ).toBe("false");
     await act(async () => useUIStore.getState().revealTerminal("g1", "actor-2"));
     await nextFrame();
     expect(document.activeElement).toBe(

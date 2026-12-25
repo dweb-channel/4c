@@ -19,8 +19,8 @@ import { ChevronLeftIcon, ChevronRightIcon } from "../../components/Icons";
 import { framedTouchIconKey, framedTouchTextKey } from "../../components/ui/toolbarKey";
 import {
   setTerminalPaneLimit,
+  useTerminalMaximizedFrom,
   useTerminalPaneLimit,
-  useTerminalRestoreLimit,
   type TerminalPaneLimit,
 } from "../../stores/terminalPaneLimit";
 import { terminalCapacity, terminalPageLayout } from "./groupWorkLayout";
@@ -156,7 +156,7 @@ export function GroupWorkArea({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const tiled = session.workView === "terminals";
   const paneLimit = useTerminalPaneLimit();
-  const restoreLimit = useTerminalRestoreLimit();
+  const maximizedFrom = useTerminalMaximizedFrom();
   // The Group terminal is not a member: it joins the grid after them while it runs, or once
   // its key asked for it, so its panel can start the shell; that panel can be put away.
   const terminalAvailable = useGroupTerminalAvailable() && !readOnly;
@@ -426,7 +426,11 @@ export function GroupWorkArea({
   // One way to change the layout for the menu and the panes' own keys: 「一屏 1 个」 on a member
   // is the menu's choice with that member kept in view, and its restore key the menu's choice
   // of the layout it replaced.
-  const applyLimit = (next: TerminalPaneLimit, keepActorId: string | null) => {
+  const applyLimit = (
+    next: TerminalPaneLimit,
+    keepActorId: string | null,
+    options?: { fromMaximize?: boolean },
+  ) => {
     const nextSize = terminalPageLayout(
       paneIds.length,
       0,
@@ -435,22 +439,25 @@ export function GroupWorkArea({
       next,
     ).pageSize;
     const index = keepActorId ? paneIds.indexOf(keepActorId) : -1;
-    setTerminalPaneLimit(next);
+    setTerminalPaneLimit(next, options);
     setPage(groupId, Math.floor((index >= 0 ? index : start) / nextSize));
   };
-  // A pane offers 「一屏 1 个」 while its page shows others beside it, and the way back while the
-  // layout is 1; neither where the work area only fits one pane, as on a phone.
+  // 仅当本次从分屏窗格点击「最大化」进入单页时才提供「恢复分屏」按钮；
+  // 默认单页或通过外观菜单主动选择单页时不显示该按钮。
   const layoutKeys = (actorId: string, shown: boolean): LayoutKeys => {
     const offered = shown && capacity > 1 && paneIds.length > 1;
-    if (offered && paneLimit === 1) {
+    if (offered && paneLimit === 1 && maximizedFrom !== null) {
       return {
         onMaximize: undefined,
-        onRestoreLayout: () => applyLimit(restoreLimit, actorId),
-        restoreLayout: restoreLimit,
+        onRestoreLayout: () => applyLimit(maximizedFrom, actorId),
+        restoreLayout: maximizedFrom,
       };
     }
     return {
-      onMaximize: offered && shownPaneIds.length > 1 ? () => applyLimit(1, actorId) : undefined,
+      onMaximize:
+        offered && shownPaneIds.length > 1
+          ? () => applyLimit(1, actorId, { fromMaximize: true })
+          : undefined,
       onRestoreLayout: undefined,
       restoreLayout: undefined,
     };
@@ -631,7 +638,7 @@ export function GroupWorkArea({
                       isDark,
                       isSmallScreen,
                       readOnly,
-                      navigation: shown && isSmallScreen ? pager : undefined,
+                      navigation: undefined,
                       onPage: shown ? pageBy : undefined,
                       ...layoutKeys(actorId, shown),
                     })}
@@ -668,7 +675,7 @@ export function GroupWorkArea({
                           titleId={titleId}
                           isVisible={visible}
                           density={shown && roomyPanes ? "full" : "compact"}
-                          navigation={shown && isSmallScreen ? pager : undefined}
+                          navigation={undefined}
                           onPage={shown ? pageBy : undefined}
                           onMaximize={keys.onMaximize}
                           onRestoreLayout={keys.onRestoreLayout}
