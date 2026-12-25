@@ -69,6 +69,17 @@ describe("resolveBubbleRhythmActivities & resolveBubbleTurnTrace", () => {
         fallbackActorActivities: [turn1Tool],
       }),
     ).toEqual({ activities: [], thoughtText: "", turnEventId: "user-msg-3" });
+
+    // 同一时间窗口内不带 reply_to 的独立消息也绝不能反向借用绑定了 pendingEventId 的回合缓存。
+    expect(
+      resolveBubbleTurnTrace({
+        msgActivities: [],
+        replyToEventId: "",
+        eventTs: "2026-12-25T10:00:08Z",
+        actorPreviewSessions: sessions,
+        fallbackActorActivities: [turn1Tool],
+      }),
+    ).toEqual({ activities: [], thoughtText: "", turnEventId: "" });
   });
 
   it("respects an empty exact-match session for the current turn instead of falling back", () => {

@@ -96,8 +96,9 @@ export function resolveBubbleTurnTrace(args: {
       let best: { session: HeadlessPreviewSession; delta: number } | null = null;
       for (const session of sessions) {
         const sessionPendingId = String(session.pendingEventId || "").trim();
-        // 已有明确轮次归属且与本消息轮次不符的历史 session 绝不跨轮借用。
-        if (turnEventId && sessionPendingId && sessionPendingId !== turnEventId) continue;
+        // 已有明确轮次归属（pendingEventId 非空）的 session 仅允许精确匹配同一轮次（已在上方处理），
+        // 绝不借用给无 reply_to 的普通消息或其他轮次的回复，杜绝跨消息误贴。
+        if (sessionPendingId) continue;
         const hasActivities = Array.isArray(session.activities) && session.activities.length > 0;
         const hasThought = Boolean(extractThoughtFromSession(session, session.activities ?? []));
         if (!hasActivities && !hasThought) continue;
@@ -124,11 +125,9 @@ export function resolveBubbleTurnTrace(args: {
     }
   }
 
-  // 若消息具备明确轮次 ID 且该成员已有按轮次追踪的 previewSessions，说明本轮确实无工具/思考记录，不再穿透到无轮次归属的全局活动缓存。
-  if (
-    turnEventId &&
-    sessions.some((session) => Boolean(String(session.pendingEventId || "").trim()))
-  ) {
+  // 若该成员已有按轮次追踪（带 pendingEventId）的 previewSessions，说明其活动严格按回合归属，
+  // 未命中精确轮次（包括无 reply_to 的独立消息）时绝不穿透到无轮次归属的全局活动缓存。
+  if (sessions.some((session) => Boolean(String(session.pendingEventId || "").trim()))) {
     return { activities: [], thoughtText: "", turnEventId };
   }
 
