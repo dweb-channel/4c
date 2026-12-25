@@ -1037,6 +1037,8 @@ async fn prompt_for(state: &AppState, input: &GroupInput, event: &Event) -> Resu
             }
         ),
         context: None,
+        groups: Vec::new(),
+        attachments: Vec::new(),
     })
 }
 

@@ -9,6 +9,7 @@ mod blob_download;
 mod browser_delivery_view;
 mod capabilities;
 mod chet;
+mod chet_attachments;
 mod chets;
 mod codex_voice;
 mod connect;

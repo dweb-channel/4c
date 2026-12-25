@@ -31,6 +31,7 @@ pub(super) fn further_routes() -> Router<AppState> {
         .route("/api/v1/chet/stop", post(stop))
         .route("/api/v1/chet/inputs", post(submit))
         .route("/api/v1/chet/inputs/{id}", get(find))
+        .merge(super::chet_attachments::routes())
 }
 
 #[derive(Deserialize)]
@@ -54,7 +55,7 @@ struct SubmitInput {
     request: TextRequest,
 }
 
-fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {
+pub(super) fn require_interactive_web(state: &AppState) -> Result<(), ApiError> {
     if state.web_mode.is_read_only() {
         return Err(ApiError::forbidden_code(
             "read_only",
@@ -200,14 +201,51 @@ async fn reconcile_refused(
     }
 }
 
-async fn submit(State(state): State<AppState>, Json(input): Json<SubmitInput>) -> ApiResult {
+async fn submit(State(state): State<AppState>, Json(mut input): Json<SubmitInput>) -> ApiResult {
     require_interactive_web(&state)?;
     if input.id.is_nil()
-        || input.request.text.trim().is_empty()
         || input.request.text.len() > 64 * 1024
+        || (input.request.text.trim().is_empty() && input.request.attachments.is_empty())
     {
-        return Err(ApiError::bad("A nonempty input and ID are required"));
+        return Err(ApiError::bad(
+            "An input ID and either nonempty text or attachments are required",
+        ));
     }
+    if input.request.groups.len() > cccc_core::chet_attachments::MAX_GROUPS_PER_INPUT {
+        return Err(ApiError::bad("At most 10 Groups may be referenced"));
+    }
+    if input.request.attachments.len() > cccc_core::chet_attachments::MAX_ATTACHMENTS_PER_INPUT {
+        return Err(ApiError::bad("At most 10 attachments may be submitted"));
+    }
+    if input
+        .request
+        .context
+        .as_ref()
+        .is_some_and(|context| !cccc_core::chet_history::valid_group_context(context))
+        || input
+            .request
+            .groups
+            .iter()
+            .any(|group| !cccc_core::chet_history::valid_group_context(group))
+    {
+        return Err(ApiError::bad("Invalid Group context"));
+    }
+    if !input.request.attachments.is_empty() {
+        let home = state.home.clone();
+        let submitted = input.request.attachments.clone();
+        // Verify ownership under this Chet and derive bytes/sha256 from disk.
+        let verified = tokio::task::spawn_blocking(move || {
+            submitted
+                .iter()
+                .map(|attachment| cccc_core::chet_attachments::verify_owned(&home, attachment))
+                .collect::<std::io::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(|_| ApiError::bad("Attachment verification failed"))?
+        .map_err(|error| ApiError::bad_code("invalid_attachment", error.to_string(), json!({})))?;
+        input.request.attachments = verified;
+    }
+    cccc_core::chet_history::validate_text_request(&input.request).map_err(ApiError::bad)?;
     let epoch = state.codex_voice.chet_epoch();
     if !chet_lifecycle::manually_stopped(&state.home).map_err(ChetAdmissionGate::api_error)? {
         // Both owners must be reconciled before a new Analyst can be launched.

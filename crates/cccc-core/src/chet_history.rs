@@ -32,9 +32,83 @@ pub struct GroupContext {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TextAttachment {
+    pub path: String,
+    pub title: String,
+    pub mime_type: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TextRequest {
     pub text: String,
     pub context: Option<GroupContext>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupContext>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<TextAttachment>,
+}
+
+/// Validate a Group label carried by a Chet text input.
+#[must_use]
+pub fn valid_group_context(context: &GroupContext) -> bool {
+    !context.group_id.trim().is_empty()
+        && context.group_id.len() <= 4096
+        && context.group_title.len() <= 4096
+        && context
+            .scope_key
+            .as_ref()
+            .is_none_or(|key| !key.trim().is_empty() && key.len() <= 4096)
+}
+
+/// Validate a Chet text input shape and bounds.
+pub fn validate_text_request(request: &TextRequest) -> Result<(), &'static str> {
+    if request.text.len() > 64 * 1024 {
+        return Err("input text is too long");
+    }
+    if request.text.trim().is_empty() && request.attachments.is_empty() {
+        return Err("a nonempty input or attachment is required");
+    }
+    if request
+        .context
+        .as_ref()
+        .is_some_and(|context| !valid_group_context(context))
+    {
+        return Err("invalid Group context");
+    }
+    if request.groups.len() > crate::chet_attachments::MAX_GROUPS_PER_INPUT {
+        return Err("too many referenced Groups");
+    }
+    if request
+        .groups
+        .iter()
+        .any(|group| !valid_group_context(group))
+    {
+        return Err("invalid Group context");
+    }
+    if request.attachments.len() > crate::chet_attachments::MAX_ATTACHMENTS_PER_INPUT {
+        return Err("too many attachments");
+    }
+    for attachment in &request.attachments {
+        let Some(digest) = crate::chet_attachments::parse_attachment_path(&attachment.path) else {
+            return Err("invalid attachment path");
+        };
+        if !crate::chet_attachments::valid_sha256(&attachment.sha256)
+            || attachment.sha256 != digest
+            || attachment.title.trim().is_empty()
+            || attachment.title.len() > crate::chet_attachments::MAX_TITLE_BYTES
+            || attachment.title.chars().any(char::is_control)
+            || attachment.mime_type.trim().is_empty()
+            || attachment.mime_type.len() > crate::chet_attachments::MAX_MIME_TYPE_BYTES
+            || attachment.mime_type.chars().any(char::is_control)
+            || attachment.bytes > crate::chet_attachments::MAX_ATTACHMENT_BYTES as u64
+        {
+            return Err("invalid attachment metadata");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -498,20 +572,10 @@ impl Store {
         request: TextRequest,
         write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
     ) -> Result<Registration, Error> {
-        if id.is_nil() || request.text.trim().is_empty() || request.text.len() > 64 * 1024 {
-            return Err(Error::Invalid("a nonempty input and ID are required"));
+        if id.is_nil() {
+            return Err(Error::Invalid("an input ID is required"));
         }
-        if request.context.as_ref().is_some_and(|context| {
-            context.group_id.trim().is_empty()
-                || context.group_id.len() > 4096
-                || context.group_title.len() > 4096
-                || context
-                    .scope_key
-                    .as_ref()
-                    .is_some_and(|key| key.trim().is_empty() || key.len() > 4096)
-        }) {
-            return Err(Error::Invalid("invalid Group context"));
-        }
+        validate_text_request(&request).map_err(Error::Invalid)?;
         let mut lock = self.writer()?;
         self.initialize(&mut lock)?;
         let mut found = false;
@@ -2176,6 +2240,8 @@ mod tests {
                 group_title: "Fixture Group".into(),
                 scope_key: None,
             }),
+            groups: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -3009,5 +3075,124 @@ mod tests {
         drop(writer);
         assert!(store.reader().expect("uninitialized history").is_none());
         assert!(!store.journal().exists());
+    }
+
+    #[test]
+    fn text_request_keeps_legacy_history_readable_and_omits_empty_new_fields() {
+        let (_temp, store) = fixture();
+        let legacy_id = Uuid::new_v4();
+        // Write a record in the exact pre-T1219 shape without `groups` or `attachments`.
+        let legacy_line = format!(
+            "{{\"kind\":\"input\",\"id\":\"{legacy_id}\",\"created_at\":\"2026-01-01T00:00:00Z\",\"request\":{{\"text\":\"legacy text\",\"context\":null}}}}\n"
+        );
+        let mut lock = store.writer().expect("writer");
+        store.initialize(&mut lock).expect("init");
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(store.journal())
+            .expect("open journal");
+        file.write_all(legacy_line.as_bytes()).expect("write");
+        drop(file);
+        drop(lock);
+
+        let found = store
+            .find_input(legacy_id)
+            .expect("find")
+            .expect("legacy record");
+        match &found[0] {
+            Record::Input { request, .. } => {
+                assert_eq!(request.text, "legacy text");
+                assert!(request.groups.is_empty());
+                assert!(request.attachments.is_empty());
+            }
+            other => panic!("unexpected record: {other:?}"),
+        }
+
+        // Plain request omits empty `groups` and `attachments` on wire/disk.
+        let serialized = serde_json::to_value(TextRequest {
+            text: "plain".into(),
+            context: None,
+            groups: Vec::new(),
+            attachments: Vec::new(),
+        })
+        .expect("serialize");
+        let obj = serialized.as_object().expect("object");
+        assert!(!obj.contains_key("groups"));
+        assert!(!obj.contains_key("attachments"));
+    }
+
+    #[test]
+    fn text_request_supports_groups_and_attachments_only_with_bounds_and_idempotency() {
+        let (_temp, store) = fixture();
+        let sha = "a".repeat(64);
+        let attachment = TextAttachment {
+            path: format!("attachments/{sha}"),
+            title: "shot.png".into(),
+            mime_type: "image/png".into(),
+            bytes: 128,
+            sha256: sha,
+        };
+        let group = GroupContext {
+            group_id: "g_one".into(),
+            group_title: "Group One".into(),
+            scope_key: Some("s_one".into()),
+        };
+
+        // Empty text and empty attachments must be rejected.
+        assert!(matches!(
+            store.register_input(
+                Uuid::new_v4(),
+                TextRequest {
+                    text: "   ".into(),
+                    context: None,
+                    groups: vec![group.clone()],
+                    attachments: Vec::new(),
+                }
+            ),
+            Err(Error::Invalid(_))
+        ));
+
+        // Attachment-only request with referenced groups succeeds and is idempotent.
+        let id = Uuid::new_v4();
+        let req = TextRequest {
+            text: String::new(),
+            context: None,
+            groups: vec![group.clone()],
+            attachments: vec![attachment.clone()],
+        };
+        assert_eq!(
+            store.register_input(id, req.clone()).expect("first"),
+            Registration::Inserted
+        );
+        assert_eq!(
+            store.register_input(id, req).expect("retry"),
+            Registration::Existing
+        );
+
+        // Exceeding 10 groups or 10 attachments must be rejected.
+        assert!(matches!(
+            store.register_input(
+                Uuid::new_v4(),
+                TextRequest {
+                    text: "too many groups".into(),
+                    context: None,
+                    groups: vec![group; 11],
+                    attachments: Vec::new(),
+                }
+            ),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            store.register_input(
+                Uuid::new_v4(),
+                TextRequest {
+                    text: String::new(),
+                    context: None,
+                    groups: Vec::new(),
+                    attachments: vec![attachment; 11],
+                }
+            ),
+            Err(Error::Invalid(_))
+        ));
     }
 }

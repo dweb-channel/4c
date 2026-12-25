@@ -853,6 +853,8 @@ async fn chet_manual_stop_keeps_history_and_resume_fenced_to_the_owner() {
                 &cccc_core::chet_history::TextRequest {
                     text: "a request waiting on the old epoch".into(),
                     context: None,
+                    groups: Vec::new(),
+                    attachments: Vec::new(),
                 },
                 epoch
             )
@@ -1112,6 +1114,8 @@ async fn chet_manual_stop_records_a_group_expiry_before_it_can_be_lost() {
                     &cccc_core::chet_history::TextRequest {
                         text: text.into(),
                         context: None,
+                        groups: Vec::new(),
+                        attachments: Vec::new(),
                     },
                     (&input, &wait),
                 )

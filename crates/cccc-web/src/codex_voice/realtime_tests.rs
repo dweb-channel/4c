@@ -1196,6 +1196,8 @@ async fn formal_notification_preflight_uses_the_owner_and_exact_viewed_result() 
             TextRequest {
                 text: "Check the fixture".into(),
                 context: None,
+                groups: Vec::new(),
+                attachments: Vec::new(),
             },
         )
         .expect("fixture request");
