@@ -325,6 +325,15 @@ export function resolveComposerMentionContext({
   return { scope: "selected", mentionTargetGroupId: "" };
 }
 
+function extractGroupDirectoryName(scopeUrl?: string): string {
+  const cleaned = String(scopeUrl || "")
+    .trim()
+    .replace(/[\\/]+$/u, "");
+  if (!cleaned) return "";
+  const parts = cleaned.split(/[\\/]+/u).filter(Boolean);
+  return parts[parts.length - 1] || "";
+}
+
 /** Local Working Groups for Chet "@" mentions: current Group first, then sidebar order. */
 export function buildChetGroupMentionSuggestions(
   groups: readonly GroupMeta[],
@@ -350,7 +359,42 @@ export function buildChetGroupMentionSuggestions(
     seen.add(groupId);
     ordered.push(group);
   }
-  return buildGroupMentionSuggestions(ordered, needle, []);
+
+  // Count (displayName, directoryName) pairs so internal group IDs only show when two Groups
+  // share both the same name and the same directory (including both having no directory).
+  const entries = ordered.map((group) => {
+    const groupId = String(group.group_id || "").trim();
+    const title = String(group.title || "").trim();
+    const topic = String(group.topic || "").trim();
+    const label = getGroupRouteDisplayName(group);
+    const dirName = extractGroupDirectoryName(group.active_scope_url);
+    return { groupId, title, topic, label, dirName };
+  });
+  const pairCounts = new Map<string, number>();
+  for (const entry of entries) {
+    const key = `${entry.label}\u0000${entry.dirName}`;
+    pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
+  }
+
+  return entries
+    .map((entry): ComposerMentionSuggestion => {
+      const pairKey = `${entry.label}\u0000${entry.dirName}`;
+      const ambiguous = (pairCounts.get(pairKey) || 0) > 1;
+      const meta = ambiguous
+        ? entry.dirName
+          ? `${entry.dirName} · ${entry.groupId}`
+          : entry.groupId
+        : entry.dirName || undefined;
+      return {
+        kind: "group",
+        value: entry.groupId,
+        label: entry.label,
+        description: entry.topic || undefined,
+        meta,
+        keywords: [entry.groupId, entry.title, entry.topic, entry.dirName].filter(Boolean),
+      };
+    })
+    .filter((item) => matchesMentionFilter(item, needle));
 }
 
 export function buildComposerMentionSuggestions({

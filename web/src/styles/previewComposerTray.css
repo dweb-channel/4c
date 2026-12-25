@@ -7,7 +7,7 @@
     position: relative;
   }
 
-  :root[data-ui-style="preview"] [data-composer-file-tray] {
+  :root[data-ui-style="preview"] [data-composer-file-tray]:not([data-composer-file-tray-inline]) {
     position: absolute;
     left: 0.5rem;
     bottom: calc(100% - 0.5rem);
@@ -26,7 +26,9 @@
     pointer-events: none;
   }
 
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li {
     flex: none;
     max-width: 14rem;
     pointer-events: auto;
@@ -40,21 +42,31 @@
   }
 
   /* Each file leans and drifts a little differently, so a row does not move as one block. */
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li:nth-child(3n + 1) {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li:nth-child(3n + 1) {
     --tray-lean: -1.6deg;
   }
 
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li:nth-child(3n) {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li:nth-child(3n) {
     --tray-lean: 1.6deg;
     animation-delay: 0ms, -1.4s;
   }
 
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li:nth-child(3n + 2) {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li:nth-child(3n + 2) {
     animation-delay: 0ms, -2.8s;
   }
 
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li:hover,
-  :root[data-ui-style="preview"] [data-composer-file-tray] > li:focus-within {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li:hover,
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li:focus-within {
     z-index: 1;
     rotate: 0deg;
     translate: 0 -3px;
@@ -62,7 +74,9 @@
   }
 
   /* Over the conversation a file needs an opaque face and a shadow to read as lifted. */
-  :root[data-ui-style="preview"] [data-composer-file-tray] [data-composer-file-preview] {
+  :root[data-ui-style="preview"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    [data-composer-file-preview] {
     background: var(--color-bg-primary);
     box-shadow:
       0 6px 16px -6px rgb(0 0 0 / 0.28),
@@ -71,7 +85,9 @@
 
   /* Motion turned off in the appearance settings, or reduced by the system: files still
      float, but hold still. */
-  :root[data-ui-style="preview"][data-lcd-motion="off"] [data-composer-file-tray] > li {
+  :root[data-ui-style="preview"][data-lcd-motion="off"]
+    [data-composer-file-tray]:not([data-composer-file-tray-inline])
+    > li {
     rotate: none;
     animation: none;
     transition: none;

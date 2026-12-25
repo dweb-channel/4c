@@ -33,6 +33,7 @@ import { ChetHead } from "./ChetHead";
 import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
 import { chetConfirmationGeneration } from "./chetLifecycle";
+import { isChetNetworkError } from "./chetText";
 import { ChetReadinessRows } from "./ChetReadinessRows";
 import { useChetDomId, useChetName, useChetScope } from "./chetScope";
 import type { ChetConversation } from "./useChetConversation";
@@ -268,6 +269,12 @@ export function ChetWorkspace({
       ? interrupt.sendInterrupt
       : undefined;
 
+  const hasNetworkReadError = Boolean(
+    (controller.refreshError && !controller.owned) ||
+    (chet.historyError && isChetNetworkError("", chet.historyError)) ||
+    (chet.statusError && isChetNetworkError(chet.statusError.code, chet.statusError.message)),
+  );
+
   const openSource = onOpenSource
     ? (groupId: string, eventId: string) => {
         onLeave();
@@ -377,10 +384,14 @@ export function ChetWorkspace({
           {voiceStatusBar}
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-            {controller.refreshError && !controller.owned ? (
+            {hasNetworkReadError ? (
               <div data-codex-voice-status-read className={NOTICE_ROW_CLASS} role="status">
                 <SettingsNotice tone="warning" className="flex-1 basis-60 break-words">
-                  {controller.refreshError}
+                  {controller.refreshError &&
+                  controller.refreshError !== t("codexVoiceStatusStale") &&
+                  !isChetNetworkError("", controller.refreshError)
+                    ? controller.refreshError
+                    : t("codexVoiceStatusStaleLabel")}
                 </SettingsNotice>
                 <Button
                   type="button"
@@ -551,6 +562,7 @@ export function ChetWorkspace({
                         ? analystErrorText
                         : undefined
                     }
+                    suppressNetworkReadErrors={hasNetworkReadError}
                     onReviewRecovery={setRecoveryOwners}
                     onOpenGroup={onOpenGroup}
                     onOpenGroupMessage={openSource}

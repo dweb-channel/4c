@@ -32,7 +32,7 @@ import { classNames } from "../../utils/classNames";
 import { clipboardFiles } from "../../utils/clipboardFiles";
 import { chetPreviewPanelGroupId, type ChetUploadProgress } from "./chetDraftAttachments";
 import { useChetName, useChetScope } from "./chetScope";
-import { chetRefusalText } from "./chetText";
+import { chetRefusalText, isChetNetworkError } from "./chetText";
 import type { ChetComposerProblem } from "./useChetConversation";
 import type { ChetFileFormatters } from "./useChetDraftState";
 
@@ -300,9 +300,11 @@ export function ChetComposer({
           </>
         }
       >
-        {t("modals:chet.composer.refused", {
-          error: chetRefusalText(t, problem.code, problem.message),
-        })}
+        {isChetNetworkError(problem.code, problem.message)
+          ? t("modals:chet.composer.networkOffline")
+          : t("modals:chet.composer.refused", {
+              error: chetRefusalText(t, problem.code, problem.message),
+            })}
       </Notice>
     );
   } else if (attachmentNotice) {
@@ -391,6 +393,7 @@ export function ChetComposer({
             onRemove={isUploading ? undefined : onRemoveFile}
             removeLabel={(file) => t("chat:removeAttachment", { name: file.name })}
             draftKey={draftKey}
+            inline
           />
           <div className="relative min-w-0">
             {liveGroupTokens.length > 0 ? (
