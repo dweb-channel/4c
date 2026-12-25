@@ -317,3 +317,72 @@ fn manages_user_input_and_mcp_elicitation_interactions() {
     assert_eq!(rpc_id, json!(99));
     assert_eq!(payload, json!({"action": "accept", "content": {}}));
 }
+
+#[test]
+fn clears_pending_interactions_by_rpc_id_and_turn_completion() {
+    let mut pending = CodexPendingInteractions::default();
+
+    // Register two requests on turn-1, one unscoped elicitation, and one on turn-2.
+    pending
+        .register(&json!({
+            "id": 11,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": "th-1",
+                "turnId": "turn-1",
+                "questions": [{"id": "q1", "header": "One", "question": "Pick", "options": [{"label": "A"}]}]
+            }
+        }))
+        .expect("q1");
+    pending
+        .register(&json!({
+            "id": "rpc-12",
+            "method": "mcpServer/elicitation/request",
+            "params": {
+                "threadId": "th-1",
+                "turnId": "turn-1",
+                "serverName": "github",
+                "mode": "url",
+                "message": "Auth"
+            }
+        }))
+        .expect("el1");
+    pending
+        .register(&json!({
+            "id": 13,
+            "method": "mcpServer/elicitation/request",
+            "params": {
+                "threadId": "th-1",
+                "serverName": "slack",
+                "mode": "url",
+                "message": "Unscoped auth"
+            }
+        }))
+        .expect("el_unscoped");
+    pending
+        .register(&json!({
+            "id": 14,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": "th-1",
+                "turnId": "turn-2",
+                "questions": [{"id": "q2", "header": "Two", "question": "Name", "options": null}]
+            }
+        }))
+        .expect("q2");
+    assert_eq!(pending.descriptors().len(), 4);
+
+    // serverRequest/resolved clears only the matching rpc_id.
+    pending.clear_by_rpc_id(&json!("rpc-12"));
+    assert_eq!(pending.descriptors().len(), 3);
+
+    // Completing/cancelling turn-1 clears turn-1 and unscoped entries, keeping turn-2.
+    pending.clear_for_turn("turn-1");
+    let remaining = pending.descriptors();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["title"], "Two");
+
+    // Completing turn-2 empties the table.
+    pending.clear_for_turn("turn-2");
+    assert!(pending.descriptors().is_empty());
+}

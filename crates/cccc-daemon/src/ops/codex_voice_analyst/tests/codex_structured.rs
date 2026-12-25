@@ -507,3 +507,187 @@ async fn codex_structured_normalizes_stream_filters_commentary_and_answers_inter
     session.stop(session.generation()).await.expect("stop");
     server.await.expect("server");
 }
+
+#[tokio::test]
+async fn codex_structured_clears_pending_interactions_on_turn_completed_and_server_resolved() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let endpoint = format!("ws://{}", listener.local_addr().expect("addr"));
+    let (gate_tx, mut gate_rx) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
+
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream)
+            .await
+            .expect("ws accept");
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let msg: Value = serde_json::from_str(&text).expect("json");
+            let method = msg
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match method {
+                "initialize" | "thread/name/set" => {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"id": msg["id"], "result": {}}).to_string().into(),
+                        ))
+                        .await;
+                }
+                "thread/start" => {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"id": msg["id"], "result": {"thread": {"id": "th-cleanup"}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                }
+                "thread/read" => {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"id": msg["id"], "result": {"thread": {"id": "th-cleanup", "turns": []}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                }
+                "turn/start" => {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"id": msg["id"], "result": {"turn": {"id": "turn-cancel"}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                    let initial_frames = [
+                        json!({"method": "turn/started", "params": {"threadId": "th-cleanup", "turn": {"id": "turn-cancel", "status": "inProgress"}}}),
+                        // Interaction 1: will be resolved out-of-band by `serverRequest/resolved`
+                        json!({
+                            "id": 201,
+                            "method": "item/tool/requestUserInput",
+                            "params": {
+                                "threadId": "th-cleanup",
+                                "turnId": "turn-cancel",
+                                "itemId": "ui-201",
+                                "questions": [{
+                                    "id": "q_resolve",
+                                    "header": "Resolved externally",
+                                    "question": "Pick one",
+                                    "options": [{"label": "yes"}]
+                                }]
+                            }
+                        }),
+                        // Interaction 2: left unanswered when the turn is cancelled
+                        json!({
+                            "id": 202,
+                            "method": "mcpServer/elicitation/request",
+                            "params": {
+                                "threadId": "th-cleanup",
+                                "turnId": "turn-cancel",
+                                "serverName": "github",
+                                "mode": "url",
+                                "message": "Authorize"
+                            }
+                        }),
+                    ];
+                    for frame in initial_frames {
+                        let _ = socket.send(Message::Text(frame.to_string().into())).await;
+                    }
+                    // Wait for test to observe both pending cards, then send `serverRequest/resolved` for 201.
+                    if gate_rx.recv().await == Some("resolve_201") {
+                        let _ = socket
+                            .send(Message::Text(
+                                json!({
+                                    "method": "serverRequest/resolved",
+                                    "params": {"threadId": "th-cleanup", "requestId": 201}
+                                })
+                                .to_string()
+                                .into(),
+                            ))
+                            .await;
+                        // Emit a reasoning delta as a synchronization fence after serverRequest/resolved.
+                        let _ = socket
+                            .send(Message::Text(
+                                json!({
+                                    "method": "item/reasoning/summaryTextDelta",
+                                    "params": {"threadId": "th-cleanup", "turnId": "turn-cancel", "itemId": "r-fence", "summaryIndex": 0, "delta": "fence"}
+                                })
+                                .to_string()
+                                .into(),
+                            ))
+                            .await;
+                    }
+                    // Wait for test to verify only 202 remains, then cancel/complete the turn.
+                    if gate_rx.recv().await == Some("cancel_turn") {
+                        let _ = socket
+                            .send(Message::Text(
+                                json!({
+                                    "method": "turn/completed",
+                                    "params": {"threadId": "th-cleanup", "turn": {"id": "turn-cancel", "status": "interrupted"}}
+                                })
+                                .to_string()
+                                .into(),
+                            ))
+                            .await;
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let session = AnalystSession::connect_structured_actor_for_test(
+        WorkspaceBinding { root },
+        "gen-codex-cleanup".into(),
+        endpoint,
+        vec!["codex".into()],
+        None,
+    )
+    .await
+    .expect("connect codex structured");
+    let mut events = session.subscribe();
+
+    session
+        .start_turn(session.generation(), "actor-delivery:ev-cancel", "deploy")
+        .await
+        .expect("start_turn");
+
+    assert_eq!(
+        recv_event(&mut events).await.message["method"],
+        "turn/started"
+    );
+    assert_eq!(
+        recv_event(&mut events).await.message["method"],
+        "cccc/approvalRequired"
+    );
+    assert_eq!(
+        recv_event(&mut events).await.message["method"],
+        "cccc/approvalRequired"
+    );
+    assert_eq!(session.permissions().len(), 2);
+
+    // 1. serverRequest/resolved removes rpc_id=201, leaving only elicitation 202.
+    gate_tx.send("resolve_201").expect("gate resolve");
+    let fence = recv_event(&mut events).await;
+    assert_eq!(fence.message["method"], "cccc/agentThought/delta");
+    let after_resolve = session.permissions();
+    assert_eq!(after_resolve.len(), 1);
+    assert_eq!(after_resolve[0]["kind"], "mcp_elicitation");
+
+    // 2. Cancelled/completed turn clears remaining unanswered interactions automatically.
+    gate_tx.send("cancel_turn").expect("gate cancel");
+    let done = recv_event(&mut events).await;
+    assert_eq!(done.message["method"], "turn/completed");
+    assert!(
+        session.permissions().is_empty(),
+        "permissions() must be empty after turn/completed"
+    );
+
+    session.stop(session.generation()).await.expect("stop");
+    server.await.expect("server");
+}

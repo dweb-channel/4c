@@ -522,6 +522,26 @@ fn dispatch_inbound_message(
         publish_event(events, generation, message, turn_delegations);
         return;
     }
+    match message.get("method").and_then(Value::as_str) {
+        Some("serverRequest/resolved") => {
+            if let Some(request_id) = message.pointer("/params/requestId")
+                && let Ok(mut pending) = interactions.lock()
+            {
+                pending.clear_by_rpc_id(request_id);
+            }
+            return;
+        }
+        Some("turn/completed") => {
+            if let Ok(mut pending) = interactions.lock() {
+                let turn_id = message
+                    .pointer("/params/turn/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                pending.clear_for_turn(turn_id);
+            }
+        }
+        _ => {}
+    }
     for normalized in normalizer.normalize(message) {
         publish_event(events, generation, normalized, turn_delegations);
     }

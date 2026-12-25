@@ -482,6 +482,7 @@ enum PendingKind {
 #[derive(Debug, Clone)]
 struct PendingEntry {
     rpc_id: Value,
+    turn_id: Option<String>,
     kind: PendingKind,
     descriptor: Value,
 }
@@ -510,6 +511,7 @@ impl CodexPendingInteractions {
         let turn_id = params
             .get("turnId")
             .and_then(Value::as_str)
+            .map(str::trim)
             .unwrap_or_default();
 
         self.next_id = self.next_id.wrapping_add(1);
@@ -524,6 +526,7 @@ impl CodexPendingInteractions {
             request_id.clone(),
             PendingEntry {
                 rpc_id,
+                turn_id: (!turn_id.is_empty()).then(|| turn_id.to_owned()),
                 kind,
                 descriptor,
             },
@@ -547,6 +550,27 @@ impl CodexPendingInteractions {
 
     pub(super) fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Removes pending interactions belonging to a completed/cancelled turn (plus
+    /// any turn-unscoped requests on the same thread, e.g. MCP elicitations
+    /// emitted without `turnId`), so stale cards never linger in the UI.
+    pub(super) fn clear_for_turn(&mut self, turn_id: &str) {
+        let turn_id = turn_id.trim();
+        if turn_id.is_empty() {
+            self.entries.clear();
+            return;
+        }
+        self.entries
+            .retain(|_, entry| entry.turn_id.as_deref().is_some_and(|id| id != turn_id));
+    }
+
+    /// Removes a pending interaction when Codex emits `serverRequest/resolved`.
+    pub(super) fn clear_by_rpc_id(&mut self, rpc_id: &Value) {
+        if rpc_id.is_null() {
+            return;
+        }
+        self.entries.retain(|_, entry| &entry.rpc_id != rpc_id);
     }
 
     pub(super) fn take_permission_response(
