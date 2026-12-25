@@ -1,0 +1,332 @@
+package io.cccc.companion
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import io.cccc.companion.core.model.NeedsYouItem
+import io.cccc.companion.nativecap.push.WakePushCoordinator
+import io.cccc.companion.nativecap.security.BiometricLockManager
+import io.cccc.companion.ui.CompanionViewModel
+import io.cccc.companion.ui.hosts.HostsScreen
+import io.cccc.companion.ui.inbox.GroupDetailSheet
+import io.cccc.companion.ui.inbox.InboxScreen
+import io.cccc.companion.ui.lock.BiometricLockOverlay
+import io.cccc.companion.ui.pairing.PairHostScreen
+import io.cccc.companion.ui.settings.SettingsScreen
+import io.cccc.companion.ui.theme.CcccCompanionTheme
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private object Routes {
+    const val INBOX = "inbox"
+    const val HOSTS = "hosts"
+    const val PAIR = "pair"
+    const val SETTINGS = "settings"
+}
+
+class MainActivity : FragmentActivity() {
+
+    private val viewModel: CompanionViewModel by viewModels {
+        val app = application as CcccCompanionApplication
+        CompanionViewModel.Factory(app.adapter, app.biometricPreferences)
+    }
+
+    private var pendingPairDeepLink by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        consumeDeepLink(intent)
+
+        setContent {
+            CcccCompanionTheme {
+                CompanionAppRoot(
+                    activity = this,
+                    viewModel = viewModel,
+                    deepLinkPairPayload = pendingPairDeepLink,
+                    onDeepLinkConsumed = { pendingPairDeepLink = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        consumeDeepLink(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.lockIfNeeded()
+    }
+
+    private fun consumeDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme.equals("cccc", ignoreCase = true) &&
+            data.host.equals("pair", ignoreCase = true)
+        ) {
+            pendingPairDeepLink = data.toString()
+        }
+    }
+}
+
+@Composable
+private fun CompanionAppRoot(
+    activity: FragmentActivity,
+    viewModel: CompanionViewModel,
+    deepLinkPairPayload: String?,
+    onDeepLinkConsumed: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val detailState by viewModel.detailSheet.collectAsStateWithLifecycle()
+    val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
+    val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
+
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    var voiceTargetItem by remember { mutableStateOf<NeedsYouItem?>(null) }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val target = voiceTargetItem
+        voiceTargetItem = null
+        if (result.resultCode == Activity.RESULT_OK && target != null) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                val existing = uiState.snapshot.drafts[target.stableKey].orEmpty()
+                val merged = if (existing.isBlank()) spoken else "$existing $spoken"
+                viewModel.saveDraft(target.stableKey, merged)
+                viewModel.emitFeedback("已填入语音文字")
+            }
+        }
+    }
+
+    fun launchVoiceInput(item: NeedsYouItem) {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "回复 @${item.actorId}")
+        }
+        val canHandle = intent.resolveActivity(activity.packageManager) != null
+        if (!canHandle) {
+            viewModel.emitFeedback("当前设备未安装系统语音识别服务")
+            return
+        }
+        voiceTargetItem = item
+        speechLauncher.launch(intent)
+    }
+
+    fun requestUnlock() {
+        BiometricLockManager.authenticate(
+            activity = activity,
+            onSuccess = { viewModel.unlock() },
+            onFailure = { err -> viewModel.emitFeedback(err) }
+        )
+    }
+
+    // 统一消费一次性操作反馈
+    LaunchedEffect(Unit) {
+        viewModel.feedback.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // 处理来自外部扫码/链接拉起的 cccc://pair 深链
+    LaunchedEffect(deepLinkPairPayload) {
+        if (!deepLinkPairPayload.isNullOrBlank()) {
+            navController.navigate(Routes.PAIR) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    // 若冷启动或回前台处于锁定态，自动拉起生物识别弹窗
+    LaunchedEffect(isLocked) {
+        if (isLocked) {
+            requestUnlock()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.INBOX,
+            enterTransition = {
+                slideInHorizontally(animationSpec = tween(260)) { it / 4 } + fadeIn(tween(220))
+            },
+            exitTransition = {
+                fadeOut(tween(180))
+            },
+            popEnterTransition = {
+                slideInHorizontally(animationSpec = tween(240)) { -it / 5 } + fadeIn(tween(200))
+            },
+            popExitTransition = {
+                slideOutHorizontally(animationSpec = tween(240)) { it / 4 } + fadeOut(tween(180))
+            }
+        ) {
+            composable(Routes.INBOX) {
+                InboxScreen(
+                    state = uiState,
+                    snackbarHostState = snackbarHostState,
+                    onSelectBucket = viewModel::selectBucket,
+                    onSelectHost = viewModel::selectHost,
+                    onSelectGroup = viewModel::selectGroup,
+                    onToggleSearch = viewModel::toggleSearch,
+                    onSearchQueryChange = viewModel::updateSearchQuery,
+                    onRefresh = viewModel::refreshAll,
+                    onApprove = viewModel::approveItem,
+                    onReject = viewModel::rejectItem,
+                    onSelectOption = viewModel::selectOption,
+                    onReply = viewModel::replyItem,
+                    onAcknowledge = viewModel::acknowledgeItem,
+                    onSaveDraft = viewModel::saveDraft,
+                    onRequestVoiceInput = ::launchVoiceInput,
+                    onOpenDetail = viewModel::openItemDetail,
+                    onFlushOfflineQueue = viewModel::flushOfflineQueue,
+                    onOpenHosts = { navController.navigate(Routes.HOSTS) },
+                    onOpenPair = { navController.navigate(Routes.PAIR) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                )
+            }
+
+            composable(Routes.HOSTS) {
+                HostsScreen(
+                    hosts = uiState.snapshot.hosts,
+                    onRefreshHost = viewModel::refreshHost,
+                    onToggleOffline = viewModel::toggleHostOffline,
+                    onRevokeHost = viewModel::revokeHost,
+                    onRemoveHost = viewModel::removeHost,
+                    onOpenPair = { navController.navigate(Routes.PAIR) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.PAIR) {
+                PairHostScreen(
+                    initialRawPayload = deepLinkPairPayload,
+                    onParsePayload = { raw ->
+                        if (raw == deepLinkPairPayload) onDeepLinkConsumed()
+                        viewModel.parsePairingRaw(raw)
+                    },
+                    onConfirmPairing = { payload, deviceName, onDone ->
+                        onDeepLinkConsumed()
+                        viewModel.confirmPairing(payload, deviceName, onDone)
+                    },
+                    onBack = {
+                        onDeepLinkConsumed()
+                        navController.popBackStack()
+                    }
+                )
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    biometricEnabled = biometricEnabled,
+                    isOfflineSimulated = uiState.snapshot.isOfflineSimulated,
+                    queuedActionCount = uiState.snapshot.offlineQueue.size,
+                    hostCount = uiState.snapshot.hosts.size,
+                    onToggleBiometric = { enable ->
+                        if (enable) {
+                            BiometricLockManager.authenticate(
+                                activity = activity,
+                                title = "启用生物识别锁",
+                                subtitle = "验证通过后开启锁定保护",
+                                onSuccess = { viewModel.setBiometricLockEnabled(true) },
+                                onFailure = { err -> viewModel.emitFeedback(err) }
+                            )
+                        } else {
+                            viewModel.setBiometricLockEnabled(false)
+                        }
+                    },
+                    onToggleOffline = viewModel::setGlobalOffline,
+                    onFlushQueue = viewModel::flushOfflineQueue,
+                    onTriggerWakeTest = {
+                        val firstHost = uiState.snapshot.hosts.firstOrNull()?.hostId
+                        if (firstHost == null) {
+                            viewModel.emitFeedback("暂无已配对主机")
+                        } else {
+                            val app = activity.application as CcccCompanionApplication
+                            scope.launch {
+                                val res = WakePushCoordinator.handleWakeSignal(
+                                    context = activity.applicationContext,
+                                    adapter = app.adapter,
+                                    rawPayloadMap = mapOf(
+                                        "host_id" to firstHost,
+                                        "event_kind" to "waiting_approval"
+                                    )
+                                )
+                                viewModel.emitFeedback(
+                                    if (res.isSuccess) "已执行 wake-only 唤醒并拉取主机状态"
+                                    else res.exceptionOrNull()?.message ?: "唤醒测试失败"
+                                )
+                            }
+                        }
+                    },
+                    onOpenHosts = { navController.navigate(Routes.HOSTS) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+
+        // 按需懒加载单群聊详情抽屉
+        val activeDetailItem = detailState.item
+        if (activeDetailItem != null) {
+            GroupDetailSheet(
+                detailState = detailState,
+                draft = uiState.snapshot.drafts[activeDetailItem.stableKey].orEmpty(),
+                onDismiss = viewModel::closeItemDetail,
+                onDraftChange = { viewModel.saveDraft(activeDetailItem.stableKey, it) },
+                onReply = viewModel::replyItem,
+                onApprove = viewModel::approveItem,
+                onReject = viewModel::rejectItem,
+                onRequestVoiceInput = ::launchVoiceInput
+            )
+        }
+
+        // 生物识别锁屏遮罩
+        AnimatedVisibility(
+            visible = isLocked,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(200))
+        ) {
+            BiometricLockOverlay(onRequestUnlock = ::requestUnlock)
+        }
+    }
+}
