@@ -848,15 +848,18 @@ downloads, user-selected paths, the owner's source tree and history remain.
     (verified directly under `CCCC_HOME/workspaces`, never following symlinks,
     never touching user-chosen `add_folder` directories) is eligible. After
     stopping agents and sync, if the owner is verified to hold every saved
-    change and no unsaved, `.gitignore`-excluded or skipped entries remain, the
-    member's `workspaces/<wire>` (including `project`, legacy `agent-*`, and
-    `.cccc`) is removed automatically when the caller opts into `auto`. If any
-    unsynced or excluded content exists (ignored directories collapsed per
-    directory), the UI lists it and asks the user to delete or keep the folder.
-    Before deleting, the daemon re-verifies the folder fingerprint and keeps
-    the folder with a notice if anything changed in between; direct calls
-    without an explicit `workspace_action` default to keeping the folder, and a
-    folder deletion error never fails Group deletion.
+    change and no unsaved, `.git` (directory or file at any depth), `.cccc-*`
+    temp backup, unfinished `.cccc/conflicts/*/merged`, `.gitignore`-excluded
+    or skipped entries remain, the member's `workspaces/<wire>` (including
+    `project`, legacy `agent-*`, and other `.cccc` internals) is removed
+    automatically when the caller opts into `auto`. If any unsynced or local-only
+    content exists (`.git` and ignored directories collapsed per directory), the
+    UI lists it and asks the user to delete or keep the folder. Before deleting,
+    the daemon re-verifies the file-only fingerprint (independent of background
+    sync sequence progress) for `delete`, and additionally re-verifies full sync
+    for `auto`, keeping the folder with a notice if files changed in between;
+    direct calls without an explicit `workspace_action` default to keeping the
+    folder, and a folder deletion error never fails Group deletion.
   - The owner deletes as stopping sharing: it signs a final `dissolved` roster
     and invalidates invitations, attempts a bounded push to online members, and
     persists only that signed final roster and unconfirmed member targets under

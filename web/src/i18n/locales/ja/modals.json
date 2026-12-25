@@ -116,6 +116,9 @@
   "groupDelete": {
     "title": "グループを削除",
     "delete": "削除",
+    "plainBody": "「{{name}}」を削除しますか？",
+    "checkingBody": "「{{name}}」のローカルフォルダを確認中…",
+    "previewFailedBody": "「{{name}}」を削除しますか？フォルダを確認できなかったため、そのまま残します。",
     "syncedBody": "「{{name}}」を削除しますか？ローカルの変更は同期済みのため、同期フォルダも一緒に削除します。",
     "unsyncedBody": "「{{name}}」のローカルフォルダに未送信の項目が {{count}} 件あります：",
     "ownerOfflineBody": "オーナーがオフラインのため、「{{name}}」の {{count}} 件は未確認です：",

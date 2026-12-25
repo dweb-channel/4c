@@ -116,6 +116,9 @@
   "groupDelete": {
     "title": "删除工作组",
     "delete": "删除",
+    "plainBody": "删除「{{name}}」？",
+    "checkingBody": "正在检查「{{name}}」的本机文件夹…",
+    "previewFailedBody": "删除「{{name}}」？没能检查文件夹，会先保留。",
     "syncedBody": "删除「{{name}}」？本地改动已全部同步，将一并删除本机同步文件夹。",
     "unsyncedBody": "「{{name}}」的本机文件夹还有 {{count}} 项未送达内容：",
     "ownerOfflineBody": "群主当前不在线，「{{name}}」的本机文件夹有 {{count}} 项未确认送达：",

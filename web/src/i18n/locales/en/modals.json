@@ -116,6 +116,9 @@
   "groupDelete": {
     "title": "Delete group",
     "delete": "Delete",
+    "plainBody": "Delete \"{{name}}\"?",
+    "checkingBody": "Checking local folder for \"{{name}}\"…",
+    "previewFailedBody": "Delete \"{{name}}\"? Could not check the local folder, so it will be kept.",
     "syncedBody": "Delete \"{{name}}\"? All local changes are synced; the local folder will be removed too.",
     "unsyncedBody": "\"{{name}}\" has {{count}} unsynced item(s) in its local folder:",
     "ownerOfflineBody": "The owner is offline; {{count}} item(s) in \"{{name}}\" are not confirmed synced:",

@@ -846,8 +846,10 @@ export default function App({
         isOpen={!!deleteDialog}
         isDark={isDark}
         busy={busy === "group-delete"}
+        phase={deleteDialog?.phase ?? "checking"}
         groupTitle={deleteDialog?.title || ""}
         preview={deleteDialog?.preview || null}
+        onConfirmPlain={() => void confirmDeleteDialog()}
         onConfirmAuto={() => void confirmDeleteDialog("auto")}
         onConfirmDeleteFolder={() => void confirmDeleteDialog("delete")}
         onConfirmKeepFolder={() => void confirmDeleteDialog("keep")}

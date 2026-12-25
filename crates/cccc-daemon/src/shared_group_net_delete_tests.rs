@@ -816,3 +816,90 @@ async fn member_leave_keeps_retrying_on_still_catching_up_and_rejoin_waits_for_i
     shutdown(&bob).await;
     shutdown(&carol).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explicit_delete_succeeds_when_background_save_runs_without_file_changes() {
+    use cccc_core::shared_workspace_v2::checkout::Checkout;
+    use cccc_core::shared_workspace_v2::store::WorkspaceStore;
+
+    let temp = tempfile::tempdir().expect("temp");
+    let (alice, bob, carol, group_id) = setup_three_members(&temp, "bg-save-delete").await;
+    let src = temp.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("README.md"), b"v1").unwrap();
+    start_folder(&alice, &group_id, &[src], &Default::default()).expect("start folder");
+
+    let alice_id = InstanceIdentity::load(&alice).unwrap();
+    let alice_key = key_bytes(&alice_id.public_key_b64).unwrap();
+    let bob_peers = load_peers(&bob, &group_id);
+    let alice_addrs = bob_peers
+        .addresses
+        .get("alice")
+        .cloned()
+        .unwrap_or_default();
+    workspace::pull(&bob, &group_id, alice_key, &alice_addrs)
+        .await
+        .expect("bob pull");
+    workspace::close(&bob);
+
+    let bob_managed = bob.root().join("workspaces").join(&group_id);
+    let bob_project = bob_managed.join("project");
+    std::fs::create_dir_all(&bob_project).unwrap();
+    std::fs::write(bob_project.join("README.md"), b"v1").unwrap();
+    std::fs::write(bob_project.join("draft.txt"), b"unsaved local edit").unwrap();
+    let bob_folder_root = shared_dir(&bob).join(&group_id).join("folder");
+    let bob_roster = store(&bob, &group_id).roster().unwrap();
+    let ws = WorkspaceStore::open(&bob_folder_root, bob_roster.clone()).unwrap();
+    let base_heads = ws.engine().heads().to_vec();
+    drop(ws);
+    cccc_core::fs::write_secret_json(
+        &bob_folder_root.join("checkouts.json"),
+        &vec![Checkout {
+            agent: String::new(),
+            root: std::fs::canonicalize(&bob_project).unwrap(),
+            base_heads: base_heads.clone(),
+        }],
+    )
+    .unwrap();
+
+    let preview = delete_preview(&bob, &group_id);
+    assert_eq!(preview["safe_to_delete_workspace"], false);
+    let fp = preview["workspace_fingerprint"]
+        .as_str()
+        .expect("fp")
+        .to_owned();
+
+    // Background sync saves `draft.txt` while the dialog stays open; files on disk do not change.
+    let mut ws = WorkspaceStore::open(&bob_folder_root, bob_roster).unwrap();
+    let bob_identity = InstanceIdentity::load(&bob).unwrap();
+    let _ = ws
+        .engine_mut()
+        .create_save_from_dir(
+            &bob_identity,
+            "bob",
+            "bob-dev",
+            base_heads,
+            &bob_project,
+            Vec::new(),
+            true,
+        )
+        .unwrap();
+    ws.persist().unwrap();
+    drop(ws);
+
+    let res = delete_group_with(
+        &bob,
+        &group_id,
+        json!({"workspace_action": "delete", "workspace_fingerprint": fp}),
+    );
+    assert_eq!(res["deleted"], true);
+    assert_eq!(res["workspace"]["status"], "deleted", "{res}");
+    assert!(
+        !bob_managed.exists(),
+        "explicit delete must succeed when only background sync state advanced"
+    );
+
+    shutdown(&alice).await;
+    shutdown(&bob).await;
+    shutdown(&carol).await;
+}

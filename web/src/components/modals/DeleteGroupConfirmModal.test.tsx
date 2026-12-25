@@ -33,6 +33,67 @@ afterEach(() => {
   host.remove();
 });
 
+it("disables delete while checking and allows cancel", () => {
+  const onCancel = vi.fn();
+  const onPlain = vi.fn();
+  act(() =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <DeleteGroupConfirmModal
+          isOpen
+          isDark={false}
+          busy={false}
+          phase="checking"
+          groupTitle="ts-im"
+          preview={null}
+          onConfirmPlain={onPlain}
+          onConfirmAuto={vi.fn()}
+          onConfirmDeleteFolder={vi.fn()}
+          onConfirmKeepFolder={vi.fn()}
+          onCancel={onCancel}
+        />
+      </I18nextProvider>,
+    ),
+  );
+  expect(host.textContent).toContain("正在检查");
+  const buttons = [...host.querySelectorAll("button")];
+  const deleteBtn = buttons.find((b) => b.textContent === modals.groupDelete.delete)!;
+  const cancelBtn = buttons.find((b) => b.textContent === common.cancel)!;
+  expect(deleteBtn.disabled).toBe(true);
+  act(() => cancelBtn.click());
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(onPlain).not.toHaveBeenCalled();
+});
+
+it("explains that the folder will be kept when preview fails", () => {
+  const onKeep = vi.fn();
+  act(() =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <DeleteGroupConfirmModal
+          isOpen
+          isDark={false}
+          busy={false}
+          phase="preview_failed"
+          groupTitle="ts-im"
+          preview={null}
+          onConfirmPlain={vi.fn()}
+          onConfirmAuto={vi.fn()}
+          onConfirmDeleteFolder={vi.fn()}
+          onConfirmKeepFolder={onKeep}
+          onCancel={vi.fn()}
+        />
+      </I18nextProvider>,
+    ),
+  );
+  expect(host.textContent).toContain("没能检查文件夹，会先保留");
+  const buttons = [...host.querySelectorAll("button")];
+  const deleteBtn = buttons.find((b) => b.textContent === modals.groupDelete.delete)!;
+  expect(deleteBtn.disabled).toBe(false);
+  act(() => deleteBtn.click());
+  expect(onKeep).toHaveBeenCalledOnce();
+});
+
 it("lists unsynced files and collapsed directories with delete-together and keep-folder choices", () => {
   const onDeleteFolder = vi.fn();
   const onKeepFolder = vi.fn();
@@ -45,13 +106,17 @@ it("lists unsynced files and collapsed directories with delete-together and keep
     owner_reachable: true,
     unsynced_total: 8,
     unsynced_items: [
+      { path: ".git/", kind: "dir", reason: "ignored" },
       { path: "node_modules/", kind: "dir", reason: "ignored" },
       { path: ".env", kind: "file", reason: "ignored" },
-      { path: "src/a.ts", kind: "file", reason: "unsaved" },
+      {
+        path: "packages/very-long-workspace-name/src/components/nested/deeply/ComponentA.tsx",
+        kind: "file",
+        reason: "unsaved",
+      },
       { path: "src/b.ts", kind: "file", reason: "unsaved" },
       { path: "src/c.ts", kind: "file", reason: "unsaved" },
       { path: "src/d.ts", kind: "file", reason: "unsaved" },
-      { path: "src/e.ts", kind: "file", reason: "unsaved" },
     ],
     workspace_fingerprint: "fp123",
   };
@@ -62,8 +127,10 @@ it("lists unsynced files and collapsed directories with delete-together and keep
           isOpen
           isDark={false}
           busy={false}
+          phase="ready"
           groupTitle="ts-im"
           preview={preview}
+          onConfirmPlain={vi.fn()}
           onConfirmAuto={vi.fn()}
           onConfirmDeleteFolder={onDeleteFolder}
           onConfirmKeepFolder={onKeepFolder}
@@ -72,9 +139,10 @@ it("lists unsynced files and collapsed directories with delete-together and keep
       </I18nextProvider>,
     ),
   );
+  expect(host.textContent).toContain(".git/");
   expect(host.textContent).toContain("node_modules/");
   expect(host.textContent).toContain(".env");
-  expect(host.textContent).not.toContain("src/e.ts");
+  expect(host.textContent).not.toContain("src/d.ts");
   expect(host.textContent).toContain("2");
 
   const buttons = [...host.querySelectorAll("button")];
@@ -106,8 +174,10 @@ it("shows compact auto-delete confirmation when everything is synced", () => {
           isOpen
           isDark={false}
           busy={false}
+          phase="ready"
           groupTitle="ts-im"
           preview={preview}
+          onConfirmPlain={vi.fn()}
           onConfirmAuto={onAuto}
           onConfirmDeleteFolder={vi.fn()}
           onConfirmKeepFolder={vi.fn()}

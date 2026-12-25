@@ -31,6 +31,20 @@ function Probe() {
 function success(groupId: string, running = true) {
   return { ok: true as const, result: { group: { group_id: groupId, running } } };
 }
+function plainPreview(groupId: string) {
+  return {
+    ok: true as const,
+    result: {
+      group_id: groupId,
+      shared_member: false,
+      is_owner: false,
+      has_managed_workspace: false,
+      safe_to_delete_workspace: false,
+      owner_reachable: true,
+      unsynced_total: 0,
+    },
+  };
+}
 
 describe("Group run actions", () => {
   beforeEach(async () => {
@@ -49,18 +63,7 @@ describe("Group run actions", () => {
     vi.mocked(api.startGroup).mockResolvedValue(success("g2"));
     vi.mocked(api.stopGroup).mockResolvedValue(success("g2", false));
     vi.mocked(api.setGroupState).mockResolvedValue(success("g2"));
-    vi.mocked(api.previewDeleteGroup).mockResolvedValue({
-      ok: true,
-      result: {
-        group_id: "g2",
-        shared_member: false,
-        is_owner: false,
-        has_managed_workspace: false,
-        safe_to_delete_workspace: false,
-        owner_reachable: true,
-        unsynced_total: 0,
-      },
-    });
+    vi.mocked(api.previewDeleteGroup).mockImplementation(async (gid) => plainPreview(gid));
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -127,19 +130,19 @@ describe("Group run actions", () => {
       const pending = new Promise<Awaited<ReturnType<typeof api.setGroupState>>>((r) => {
         resolve = r;
       });
-      vi.stubGlobal(
-        "confirm",
-        vi.fn(() => true),
-      );
       vi.mocked(api.setGroupState).mockReturnValue(pending);
       vi.mocked(api.deleteGroup).mockReturnValue(pending as ReturnType<typeof api.deleteGroup>);
       let task!: Promise<void>;
-      await act(async () => {
-        task =
-          action === "pause"
-            ? result.handleGroupControl("g1", "pause")
-            : result.handleDeleteGroup("g1");
-      });
+      if (action === "pause") {
+        await act(async () => {
+          task = result.handleGroupControl("g1", "pause");
+        });
+      } else {
+        await act(async () => result.handleDeleteGroup("g1"));
+        await act(async () => {
+          task = result.confirmDeleteDialog();
+        });
+      }
       await act(async () => {
         useGroupStore.setState({
           selectedGroupId: "g2",
@@ -152,7 +155,6 @@ describe("Group run actions", () => {
       });
       expect(useGroupStore.getState().selectedGroupId).toBe("g2");
       expect(useGroupStore.getState().groupDoc).toEqual({ group_id: "g2", state: "active" });
-      vi.unstubAllGlobals();
     },
   );
 
@@ -187,50 +189,83 @@ describe("Group run actions", () => {
       expect(launchMessage).not.toContain("project root path does not exist");
       expect(launchMessage).toContain("（invalid_project_root）");
 
-      vi.stubGlobal(
-        "confirm",
-        vi.fn(() => true),
-      );
       vi.mocked(api.deleteGroup).mockResolvedValueOnce({
         ok: false,
         error: { code: "actor_browser_busy", message: "delivering to browser" },
       });
       await act(async () => result.handleDeleteGroup("g2"));
+      await act(async () => result.confirmDeleteDialog());
       expect(showError).toHaveBeenCalledTimes(2);
       const deleteMessage = showError.mock.calls[1]?.[0] as string;
       expect(deleteMessage.startsWith("Background: ")).toBe(true);
       expect(deleteMessage).not.toContain("delivering to browser");
       expect(deleteMessage).toContain("（actor_browser_busy）");
     } finally {
-      vi.unstubAllGlobals();
       await i18n.changeLanguage("en");
     }
   });
 
   it("closes the dialog that asked for a deletion only after the deletion is confirmed", async () => {
-    const confirm = vi.fn(() => false);
     const afterConfirm = vi.fn();
-    vi.stubGlobal("confirm", confirm);
     vi.mocked(api.deleteGroup).mockResolvedValue(
       success("g2") as Awaited<ReturnType<typeof api.deleteGroup>>,
     );
-    try {
-      await act(async () => result.handleDeleteGroup("g2", afterConfirm));
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(afterConfirm).not.toHaveBeenCalled();
-      expect(api.deleteGroup).not.toHaveBeenCalled();
+    await act(async () => result.handleDeleteGroup("g2", afterConfirm));
+    expect(result.deleteDialog?.phase).toBe("ready");
+    expect(afterConfirm).not.toHaveBeenCalled();
+    expect(api.deleteGroup).not.toHaveBeenCalled();
 
-      confirm.mockReturnValue(true);
-      await act(async () => result.handleDeleteGroup("g2", afterConfirm));
-      expect(afterConfirm).toHaveBeenCalledOnce();
-      expect(api.deleteGroup).toHaveBeenCalledExactlyOnceWith("g2");
-      // The dialog closes when the deletion starts, not when the daemon answers.
-      expect(afterConfirm.mock.invocationCallOrder[0]).toBeLessThan(
-        vi.mocked(api.deleteGroup).mock.invocationCallOrder[0]!,
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await act(async () => result.cancelDeleteDialog());
+    expect(result.deleteDialog).toBeNull();
+    expect(afterConfirm).not.toHaveBeenCalled();
+
+    await act(async () => result.handleDeleteGroup("g2", afterConfirm));
+    await act(async () => result.confirmDeleteDialog());
+    expect(afterConfirm).toHaveBeenCalledOnce();
+    expect(api.deleteGroup).toHaveBeenCalledExactlyOnceWith("g2");
+    expect(afterConfirm.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(api.deleteGroup).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("shows checking state immediately, blocks confirm until ready, and ignores late preview after cancel", async () => {
+    let resolvePreview!: (value: ReturnType<typeof plainPreview>) => void;
+    vi.mocked(api.previewDeleteGroup).mockReturnValueOnce(
+      new Promise((r) => {
+        resolvePreview = r;
+      }),
+    );
+    let task!: Promise<void>;
+    await act(async () => {
+      task = result.handleDeleteGroup("g2");
+    });
+    expect(result.deleteDialog?.phase).toBe("checking");
+    await act(async () => result.confirmDeleteDialog());
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+
+    await act(async () => result.cancelDeleteDialog());
+    expect(result.deleteDialog).toBeNull();
+    await act(async () => {
+      resolvePreview(plainPreview("g2"));
+      await task;
+    });
+    expect(result.deleteDialog).toBeNull();
+  });
+
+  it("stays in the same modal with preview_failed when preview fails and defaults to keep", async () => {
+    vi.mocked(api.previewDeleteGroup).mockRejectedValueOnce(new Error("timeout"));
+    vi.mocked(api.deleteGroup).mockResolvedValueOnce({
+      ok: true,
+      result: { group_id: "g2", deleted: true, workspace: { status: "kept" } },
+    });
+    await act(async () => result.handleDeleteGroup("g2"));
+    expect(result.deleteDialog?.phase).toBe("preview_failed");
+
+    await act(async () => result.confirmDeleteDialog("keep"));
+    expect(api.deleteGroup).toHaveBeenCalledExactlyOnceWith("g2", {
+      workspaceAction: "keep",
+      workspaceFingerprint: undefined,
+    });
   });
 
   it("opens the managed-workspace confirmation dialog and notices when files changed before delete", async () => {
@@ -257,6 +292,7 @@ describe("Group run actions", () => {
     });
     await act(async () => result.handleDeleteGroup("g2"));
     expect(result.deleteDialog?.groupId).toBe("g2");
+    expect(result.deleteDialog?.phase).toBe("ready");
     expect(api.deleteGroup).not.toHaveBeenCalled();
 
     await act(async () => result.confirmDeleteDialog("delete"));

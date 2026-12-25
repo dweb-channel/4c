@@ -12,7 +12,6 @@ use cccc_core::shared_workspace_v2::local_cleanup::{
 };
 use cccc_core::shared_workspace_v2::store::WorkspaceStore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
@@ -117,52 +116,45 @@ pub(crate) fn preview(home: &HomeLayout, local_id: &str) -> io::Result<DeleteWor
 
     let mut checkout_baselines = BTreeMap::<PathBuf, Tree>::new();
     let mut unreached_items = Vec::<UnsyncedItem>::new();
-    let mut local_own_seq: u64 = 0;
-    let mut owner_confirmed_seq: u64 = 0;
     let mut owner_reachable = true;
     let mut all_saves_reached_owner = true;
 
     if has_folder_store
         && let Ok(mut engine) = WorkspaceStore::read_engine(&folder_root, roster.clone())
     {
-        if let Some((seq, local_id_hash)) = engine.author_heads().get(&own.handle).cloned() {
-            local_own_seq = seq;
-            if seq > 0 {
-                let owner = roster.owner();
-                let peers = load_peers(home, &wire_id);
-                let owner_addrs = peers
-                    .addresses
-                    .get(&owner.handle)
-                    .cloned()
-                    .unwrap_or_default();
-                match departures::query_owner_workspace_heads(
-                    home,
-                    &wire_id,
-                    &owner.key,
-                    &owner_addrs,
-                ) {
-                    Some(heads) => {
-                        owner_reachable = true;
-                        let confirmed = heads.get(&own.handle).is_some_and(|(oseq, oid)| {
-                            *oseq > seq || (*oseq == seq && *oid == local_id_hash)
-                        });
-                        owner_confirmed_seq =
-                            heads.get(&own.handle).map(|(oseq, _)| *oseq).unwrap_or(0);
-                        if !confirmed {
-                            all_saves_reached_owner = false;
-                            collect_unreached_paths(
-                                &engine,
-                                &own.handle,
-                                owner_confirmed_seq + 1,
-                                &mut unreached_items,
-                            );
-                        }
-                    }
-                    None => {
-                        owner_reachable = false;
+        if let Some((seq, local_id_hash)) = engine.author_heads().get(&own.handle).cloned()
+            && seq > 0
+        {
+            let owner = roster.owner();
+            let peers = load_peers(home, &wire_id);
+            let owner_addrs = peers
+                .addresses
+                .get(&owner.handle)
+                .cloned()
+                .unwrap_or_default();
+            match departures::query_owner_workspace_heads(home, &wire_id, &owner.key, &owner_addrs)
+            {
+                Some(heads) => {
+                    owner_reachable = true;
+                    let confirmed = heads.get(&own.handle).is_some_and(|(oseq, oid)| {
+                        *oseq > seq || (*oseq == seq && *oid == local_id_hash)
+                    });
+                    let owner_confirmed_seq =
+                        heads.get(&own.handle).map(|(oseq, _)| *oseq).unwrap_or(0);
+                    if !confirmed {
                         all_saves_reached_owner = false;
-                        collect_unreached_paths(&engine, &own.handle, 1, &mut unreached_items);
+                        collect_unreached_paths(
+                            &engine,
+                            &own.handle,
+                            owner_confirmed_seq + 1,
+                            &mut unreached_items,
+                        );
                     }
+                }
+                None => {
+                    owner_reachable = false;
+                    all_saves_reached_owner = false;
+                    collect_unreached_paths(&engine, &own.handle, 1, &mut unreached_items);
                 }
             }
         }
@@ -197,19 +189,14 @@ pub(crate) fn preview(home: &HomeLayout, local_id: &str) -> io::Result<DeleteWor
     combined.sort();
     combined.dedup_by(|a, b| a.path == b.path && a.kind == b.kind);
 
-    let mut fp = Sha256::new();
-    fp.update(audit.fingerprint.as_bytes());
-    fp.update(b"\0");
-    fp.update(local_own_seq.to_le_bytes());
-    fp.update(owner_confirmed_seq.to_le_bytes());
-    fp.update([u8::from(all_saves_reached_owner)]);
-    let combined_fp = format!("{:x}", fp.finalize());
-
+    // Keep the fingerprint strictly derived from the files on disk so background
+    // saves or the owner coming online while the confirmation dialog is open do not
+    // cause an explicit `delete` choice to spuriously fall back to `kept_changed`.
     out.owner_reachable = owner_reachable;
     out.unsynced_total = combined.len();
     out.safe_to_delete_workspace = all_saves_reached_owner && combined.is_empty();
     out.unsynced_items = combined.into_iter().take(MAX_PREVIEW_ITEMS).collect();
-    out.workspace_fingerprint = Some(combined_fp);
+    out.workspace_fingerprint = Some(audit.fingerprint);
     Ok(out)
 }
 
