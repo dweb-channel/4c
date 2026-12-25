@@ -2,7 +2,9 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use cccc_contracts::companion::DeviceScope;
 use cccc_core::access_tokens::{AccessToken, AccessTokenStore};
+use cccc_core::companion_devices::{AuthenticatedDevice, CompanionDeviceStore};
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 
@@ -36,7 +38,11 @@ impl Principal {
     }
 
     pub fn allows(&self, group_id: &str) -> bool {
-        self.is_admin || self.allowed_groups.iter().any(|item| item == group_id)
+        self.is_admin
+            || self
+                .allowed_groups
+                .iter()
+                .any(|item| item == group_id || item == "*")
     }
 
     /// Long-lived administrator work must not outlive a revoked remote token.
@@ -50,6 +56,13 @@ impl Principal {
     }
 
     pub(crate) fn current(&self, home: &cccc_core::HomeLayout) -> std::io::Result<Option<Self>> {
+        if let Some(device_id) = self.user_id.strip_prefix("device:") {
+            let active = CompanionDeviceStore::new(home.clone())?
+                .list()?
+                .into_iter()
+                .any(|device| device.device_id == device_id && device.revoked_at.is_none());
+            return Ok(active.then(|| self.clone()));
+        }
         if self.raw_token.is_empty() {
             return Ok((self.user_id == "local").then(|| self.clone()));
         }
@@ -104,6 +117,28 @@ pub async fn authorize(
         Ok(None) => None,
         Err(error) => return auth_store_failure(error),
     };
+    let mut companion_device: Option<AuthenticatedDevice> = None;
+    if principal.is_none() {
+        match authenticate_companion_device(&state.home, &request, &raw, token_source) {
+            Ok(Some(device)) => {
+                let allowed_groups = if device.allowed_groups.is_empty() {
+                    vec!["*".into()]
+                } else {
+                    device.allowed_groups.clone()
+                };
+                principal = Some(Principal {
+                    user_id: format!("device:{}", device.device_id),
+                    allowed_groups,
+                    is_admin: false,
+                    raw_token: String::new(),
+                });
+                companion_device = Some(device);
+                token_source = TokenSource::Bearer;
+            }
+            Ok(None) => {}
+            Err(error) => return auth_store_failure(error),
+        }
+    }
     if principal.is_none()
         && accepts_local_principal(request.method(), request.uri().path())
         && crate::local_browser_auth::allowed(&request)
@@ -167,6 +202,15 @@ pub async fn authorize(
             "administrator access required",
         );
     }
+    if let Some(device) = &companion_device
+        && !companion_scope_allows(device, request.method(), request.uri().path())
+    {
+        return failure_text(
+            StatusCode::FORBIDDEN,
+            "scope_denied",
+            "companion device lacks required scope for this operation",
+        );
+    }
     if let Some(group_id) = group_from_path(request.uri().path())
         && !principal.allows(&group_id)
     {
@@ -190,6 +234,9 @@ pub async fn authorize(
         );
     }
     request.extensions_mut().insert(principal);
+    if let Some(device) = companion_device {
+        request.extensions_mut().insert(device);
+    }
     with_bootstrap_cookie(next.run(request).await, bootstrap_cookie.as_deref())
 }
 
@@ -256,6 +303,8 @@ fn is_public(method: &Method, path: &str) -> bool {
         || (*method == Method::POST && path == "/api/v1/connect/frame")
         || (*method == Method::POST && path == "/api/v1/connect/peer")
         || (*method == Method::POST && path == "/api/v1/connect/group-check")
+        || (*method == Method::GET && path == "/api/v1/host/identity")
+        || (*method == Method::POST && path == "/api/v1/devices/pairing/exchange")
         || matches!(
             path,
             "/api/v1/ping"
@@ -289,6 +338,8 @@ fn requires_admin(method: &Method, path: &str) -> bool {
         || (path.contains("/assistants/voice_secretary/tasks/") && path.ends_with("/term"))
         || is_group_terminal_path(path)
         || path.starts_with("/api/v1/access-tokens")
+        || (path == "/api/v1/devices"
+            || (path.starts_with("/api/v1/devices/") && path != "/api/v1/devices/pairing/exchange"))
         || path.starts_with("/api/v1/actor_profiles")
         || path.starts_with("/api/v1/nomcp/")
         || path.starts_with("/api/v1/web-model/")
@@ -386,6 +437,73 @@ fn auth_store_failure(error: impl std::fmt::Display) -> Response {
         "auth_store_error",
         "access token store is unavailable",
     )
+}
+
+fn authenticate_companion_device(
+    home: &cccc_core::HomeLayout,
+    request: &Request,
+    raw_token: &str,
+    token_source: TokenSource,
+) -> std::io::Result<Option<AuthenticatedDevice>> {
+    let store = CompanionDeviceStore::new(home.clone())?;
+    if token_source == TokenSource::Bearer && raw_token.starts_with("dev_") {
+        return store.authenticate_token(raw_token);
+    }
+    let header_str = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(device_id), Some(ts_raw), Some(signature)) = (
+        header_str("x-cccc-device-id"),
+        header_str("x-cccc-device-timestamp"),
+        header_str("x-cccc-device-signature"),
+    ) else {
+        return Ok(None);
+    };
+    let Ok(timestamp) = ts_raw.parse::<i64>() else {
+        return Ok(None);
+    };
+    let path_and_query = request
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or_else(|| request.uri().path());
+    store.authenticate_signed_request(
+        device_id,
+        timestamp,
+        signature,
+        request.method().as_str(),
+        path_and_query,
+    )
+}
+
+/// Enforces least-privilege `DeviceScope` rules for paired companion devices.
+fn companion_scope_allows(device: &AuthenticatedDevice, method: &Method, path: &str) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return device.has_scope(DeviceScope::Read);
+    }
+    if path == "/api/v1/push/devices" || path.starts_with("/api/v1/push/devices/") {
+        return device.has_scope(DeviceScope::Read);
+    }
+    if *method == Method::POST && path.ends_with("/headless/control") {
+        return device.has_scope(DeviceScope::Approve);
+    }
+    if *method == Method::POST
+        && (path.ends_with("/reply")
+            || path.ends_with("/send")
+            || path.ends_with("/reply_upload")
+            || path.ends_with("/send_upload")
+            || path.ends_with("/reply-request/answer")
+            || path.ends_with("/reply-request/answer_upload")
+            || path.ends_with("/read"))
+    {
+        return device.has_scope(DeviceScope::Reply);
+    }
+    false
 }
 
 fn failure_text(status: StatusCode, code: &str, message: &str) -> Response {

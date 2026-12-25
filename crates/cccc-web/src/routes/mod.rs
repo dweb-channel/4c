@@ -14,6 +14,7 @@ mod chet_linked_groups;
 mod chet_personal;
 mod chets;
 mod codex_voice;
+mod companion;
 mod connect;
 mod context;
 mod diagnostics;
@@ -108,6 +109,7 @@ pub fn router() -> Router<AppState> {
         .merge(system_branding_manifest::routes())
         .merge(web_mods::routes())
         .merge(system_scope::routes())
+        .merge(companion::routes())
         .merge(filesystem::routes())
         .merge(access_tokens::routes())
         .merge(groups::routes())

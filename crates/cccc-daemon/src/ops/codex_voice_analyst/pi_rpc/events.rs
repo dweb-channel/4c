@@ -1,4 +1,5 @@
 use super::{AnalystEvent, Value, json};
+use crate::ops::codex_voice_analyst::{ProtocolEvent, ToolActivity};
 use std::collections::BTreeMap;
 use std::io;
 use tokio::sync::{broadcast, oneshot};
@@ -70,7 +71,7 @@ impl Turn {
             sender,
             generation,
             Some(&self.delegation_id),
-            json!({"method":"turn/started","params":{"threadId":session,"turn":{"id":self.id,"status":"inProgress"}}}),
+            ProtocolEvent::TurnStarted.frame(session, &self.id),
         );
         if let Some(response) = self.admission.take() {
             let _ = response.send(Ok(self.id.clone()));
@@ -159,7 +160,11 @@ impl Turn {
                         sender,
                         generation,
                         None,
-                        json!({"method":"item/agentMessage/delta","params":{"threadId":session,"turnId":self.id,"itemId":format!("pi-message-{}",self.message),"delta":delta}}),
+                        ProtocolEvent::MessageDelta {
+                            item: Some(&format!("pi-message-{}", self.message)),
+                            delta,
+                        }
+                        .frame(session, &self.id),
                     );
                 }
             }
@@ -179,14 +184,23 @@ impl Turn {
                     sender,
                     generation,
                     None,
-                    json!({"method":"item/completed","params":{"threadId":session,"turnId":self.id,"item":{"id":format!("pi-message-{}",self.message),"type":"agentMessage","text":self.final_text}}}),
+                    ProtocolEvent::message(
+                        Some(&format!("pi-message-{}", self.message)),
+                        &self.final_text,
+                    )
+                    .frame(session, &self.id),
                 );
             }
             "auto_retry_end" if record["success"] == false => self.failure = Some(PROVIDER_FAILED),
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
                 let title = record["toolName"].as_str().unwrap_or_default();
                 let id = record["toolCallId"].as_str().unwrap_or_default();
-                let mut params = json!({"threadId":session,"turnId":self.id,"title":title.chars().take(400).collect::<String>()});
+                let shown = title.chars().take(400).collect::<String>();
+                let mut activity = ToolActivity {
+                    title: &shown,
+                    ..ToolActivity::default()
+                };
+                let detail;
                 // A start and its end name the call, so the journal can show one
                 // started-then-finished activity. Streaming updates stay transient.
                 let phase = match typ {
@@ -198,23 +212,23 @@ impl Turn {
                 if let Some(phase) = phase
                     && !id.is_empty()
                 {
-                    let detail = if phase == "started" {
+                    detail = if phase == "started" {
                         let detail = call_detail(title, &record["args"]);
                         self.activities.insert(id.into(), detail.clone());
                         detail
                     } else {
                         self.activities.remove(id).unwrap_or_default()
                     };
-                    params["itemId"] = json!(id);
-                    params["itemType"] = json!(item_type(title));
-                    params["phase"] = json!(phase);
-                    params["detail"] = json!(detail);
+                    activity.item = Some(id);
+                    activity.item_type = Some(item_type(title));
+                    activity.phase = Some(phase);
+                    activity.detail = Some(&detail);
                 }
                 publish(
                     sender,
                     generation,
                     None,
-                    json!({"method":"cccc/toolActivity","params":params}),
+                    ProtocolEvent::Tool(activity).frame(session, &self.id),
                 );
                 if typ == "tool_execution_start" && title.starts_with("mcp__cccc__") {
                     self.tools.insert(id.into(), record["args"].clone());
@@ -235,7 +249,16 @@ impl Turn {
                             sender,
                             generation,
                             None,
-                            json!({"method":"item/completed","params":{"threadId":session,"turnId":self.id,"item":{"id":id,"type":"mcpToolCall","status":if record["isError"]==true{"failed"}else{"completed"},"server":"cccc","tool":tool,"arguments":{"tool_arguments":args},"result":result}}}),
+                            ProtocolEvent::item(json!({
+                                "id":id,
+                                "type":"mcpToolCall",
+                                "status":if record["isError"] == true { "failed" } else { "completed" },
+                                "server":"cccc",
+                                "tool":tool,
+                                "arguments":{"tool_arguments":args},
+                                "result":result,
+                            }))
+                            .frame(session, &self.id),
                         );
                     }
                 }
@@ -260,7 +283,7 @@ impl Turn {
             sender,
             generation,
             None,
-            json!({"method":"turn/completed","params":{"threadId":session,"turn":{"id":self.id,"status":status,"error":error}}}),
+            ProtocolEvent::completed(status, error).frame(session, &self.id),
         );
     }
 }

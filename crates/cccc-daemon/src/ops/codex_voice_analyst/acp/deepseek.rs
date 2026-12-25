@@ -280,7 +280,7 @@ cat >/dev/null"#
             policy,
             vec![],
         )?);
-        let mut events = client.subscribe();
+        let mut events = client.events.subscribe();
         let limit = Duration::from_secs(5);
         client.request("session/new", json!({}), limit).await?;
         let worker = Arc::clone(&client);

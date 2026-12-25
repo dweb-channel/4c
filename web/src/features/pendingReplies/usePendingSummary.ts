@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchNeedsYouSummary,
+  isCompanionRouteUnsupported,
+  type NeedsYouItem,
+  type NeedsYouKind,
+} from "../../services/api/companion";
+import {
   fetchPendingReplySummary,
   type PendingReplySummary,
 } from "../../services/api/pendingReplies";
@@ -11,6 +17,8 @@ export type UnattendedBreakdown =
 export type Summary = {
   state: "fresh" | "stale" | "unknown";
   pending: number | null;
+  /** 来自 /api/v1/needs-you 的强待处理增量（待审批 + 成员异常，不含 done_unread）。 */
+  urgentExtra?: number;
   unattended?: UnattendedBreakdown;
   revision?: string;
   oldestTs?: string | null;
@@ -22,6 +30,12 @@ export type Summary = {
   unread?: boolean;
 };
 
+export type NeedsYouState = {
+  status: "fresh" | "stale" | "unsupported" | "unknown";
+  items: NeedsYouItem[];
+  generatedAt?: string;
+};
+
 const UNKNOWN: Summary = { state: "unknown", pending: null };
 // Every finished read replaces it, by a summary or by one of the UNKNOWN forms above.
 const UNREAD: Summary = { ...UNKNOWN, unread: true };
@@ -31,6 +45,13 @@ const UNATTENDED_UNKNOWN: UnattendedBreakdown = {
   withChet: null,
   unknown: null,
 };
+const EMPTY_NEEDS_YOU: NeedsYouState = { status: "unknown", items: [] };
+const VALID_KINDS = new Set<NeedsYouKind>([
+  "waiting_approval",
+  "waiting_reply",
+  "member_error",
+  "done_unread",
+]);
 const INTERVAL_MS = 5000;
 
 function nonNegativeInt(value: unknown): value is number {
@@ -78,26 +99,88 @@ function validSummary(value: PendingReplySummary): Summary {
   };
 }
 
+function normalizeNeedsYouItems(raw: unknown, allowed: Set<string>): NeedsYouItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: NeedsYouItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<NeedsYouItem>;
+    if (
+      typeof item.group_id !== "string" ||
+      !allowed.has(item.group_id) ||
+      typeof item.actor_id !== "string" ||
+      typeof item.kind !== "string" ||
+      !VALID_KINDS.has(item.kind as NeedsYouKind)
+    ) {
+      continue;
+    }
+    items.push({
+      host_id: typeof item.host_id === "string" ? item.host_id : "",
+      group_id: item.group_id,
+      actor_id: item.actor_id,
+      kind: item.kind as NeedsYouKind,
+      since: typeof item.since === "string" ? item.since : "",
+      summary: typeof item.summary === "string" ? item.summary : "",
+      action_payload:
+        item.action_payload &&
+        typeof item.action_payload === "object" &&
+        !Array.isArray(item.action_payload)
+          ? (item.action_payload as Record<string, unknown>)
+          : {},
+      resolution_event_id:
+        typeof item.resolution_event_id === "string" ? item.resolution_event_id : null,
+    });
+  }
+  return items;
+}
+
+function countUrgentExtraByGroup(items: readonly NeedsYouItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    // 仅审批和成员异常计入强待处理角标，done_unread 不轰炸红点。
+    if (item.kind !== "waiting_approval" && item.kind !== "member_error") continue;
+    counts.set(item.group_id, (counts.get(item.group_id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function withUrgentExtra(summary: Summary, extra: number): Summary {
+  if (extra <= 0) {
+    if (summary.urgentExtra === undefined) return summary;
+    const next = { ...summary };
+    delete next.urgentExtra;
+    return next;
+  }
+  return { ...summary, urgentExtra: extra };
+}
+
 /** A single user-scoped read supplies all sidebar counts; failures are never zero. */
 export function usePendingSummary(enabled: boolean, groupIds: readonly string[]) {
   const key = JSON.stringify([...new Set(groupIds.filter(Boolean))].sort());
   const ids = useMemo<string[]>(() => JSON.parse(key), [key]);
   const [entries, setEntries] = useState<Record<string, Summary>>({});
+  const [needsYou, setNeedsYou] = useState<NeedsYouState>(EMPTY_NEEDS_YOU);
   const trigger = useRef<() => void>(() => {});
   const refresh = useCallback(() => trigger.current(), []);
 
   useEffect(() => {
     if (!enabled) {
       setEntries({});
+      setNeedsYou(EMPTY_NEEDS_YOU);
       trigger.current = () => {};
       return;
     }
     let closed = false;
     let pending = false;
     let again = false;
+    let needsYouSupported = true;
     const controller = new AbortController();
     const allowed = new Set(ids);
     setEntries((current) => Object.fromEntries(ids.map((id) => [id, current[id] ?? UNREAD])));
+    setNeedsYou((current) => ({
+      ...current,
+      items: current.items.filter((item) => allowed.has(item.group_id)),
+    }));
     const read = async () => {
       if (!enabled || !ids.length || closed) return;
       if (pending) {
@@ -105,14 +188,43 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
         return;
       }
       pending = true;
-      const response = await fetchPendingReplySummary({ signal: controller.signal }).catch(
-        () => null,
-      );
+      const [replyResp, needsResp] = await Promise.all([
+        fetchPendingReplySummary({ signal: controller.signal }).catch(() => null),
+        needsYouSupported
+          ? fetchNeedsYouSummary({ signal: controller.signal }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (!closed) {
-        if (response?.ok && response.result && Array.isArray(response.result.groups)) {
+        let extraByGroup: Map<string, number> | null = null;
+        if (needsYouSupported) {
+          if (needsResp?.ok && needsResp.result && Array.isArray(needsResp.result.items)) {
+            const items = normalizeNeedsYouItems(needsResp.result.items, allowed);
+            extraByGroup = countUrgentExtraByGroup(items);
+            setNeedsYou({
+              status: "fresh",
+              items,
+              generatedAt:
+                typeof needsResp.result.generated_at === "string"
+                  ? needsResp.result.generated_at
+                  : undefined,
+            });
+          } else if (isCompanionRouteUnsupported(needsResp)) {
+            // 旧 daemon 无 /api/v1/needs-you 路由时优雅回退，后续轮询不再重复打 404。
+            needsYouSupported = false;
+            setNeedsYou({ status: "unsupported", items: [] });
+          } else if (needsResp !== null) {
+            setNeedsYou((current) =>
+              current.items.length > 0
+                ? { ...current, status: "stale" }
+                : { status: "unknown", items: [] },
+            );
+          }
+        }
+
+        if (replyResp?.ok && replyResp.result && Array.isArray(replyResp.result.groups)) {
           const found = new Map<string, Summary>();
           const duplicates = new Set<string>();
-          for (const group of response.result.groups) {
+          for (const group of replyResp.result.groups) {
             if (!group || typeof group.group_id !== "string" || !allowed.has(group.group_id))
               continue;
             if (found.has(group.group_id)) duplicates.add(group.group_id);
@@ -120,12 +232,16 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
           }
           setEntries(
             Object.fromEntries(
-              ids.map((id) => [id, duplicates.has(id) ? UNKNOWN : (found.get(id) ?? UNKNOWN)]),
+              ids.map((id) => {
+                const base = duplicates.has(id) ? UNKNOWN : (found.get(id) ?? UNKNOWN);
+                const extra = extraByGroup ? (extraByGroup.get(id) ?? 0) : 0;
+                return [id, withUrgentExtra(base, extra)];
+              }),
             ),
           );
         } else {
           const code =
-            response && !response.ok ? String(response.error?.code || "").toLowerCase() : "";
+            replyResp && !replyResp.ok ? String(replyResp.error?.code || "").toLowerCase() : "";
           const denied = [
             "auth_required",
             "unauthorized",
@@ -138,18 +254,17 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
             Object.fromEntries(
               ids.map((id) => {
                 const previous = current[id];
-                return [
-                  id,
-                  denied
-                    ? { ...UNKNOWN, accessDenied: true }
-                    : daemonUnsupported
-                      ? { ...UNKNOWN, daemonUnsupported: true }
-                      : previous?.accessDenied
-                        ? previous
-                        : previous?.pending != null
-                          ? { ...previous, state: "stale" as const }
-                          : UNKNOWN,
-                ];
+                const extra = extraByGroup ? (extraByGroup.get(id) ?? 0) : 0;
+                const next = denied
+                  ? { ...UNKNOWN, accessDenied: true }
+                  : daemonUnsupported
+                    ? { ...UNKNOWN, daemonUnsupported: true }
+                    : previous?.accessDenied
+                      ? previous
+                      : previous?.pending != null
+                        ? { ...previous, state: "stale" as const }
+                        : UNKNOWN;
+                return [id, denied || daemonUnsupported ? next : withUrgentExtra(next, extra)];
               }),
             ),
           );
@@ -182,5 +297,5 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
     () => (enabled ? Object.fromEntries(ids.map((id) => [id, entries[id] ?? UNREAD])) : {}),
     [enabled, entries, ids],
   );
-  return { summaries, refresh };
+  return { summaries, needsYou, refresh };
 }

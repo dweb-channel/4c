@@ -6,6 +6,7 @@ members = [
   "crates/cccc-core",
   "crates/cccc-runtime",
   "crates/cccc-client",
+  "crates/cccc-client-core",
   "crates/cccc-daemon",
   "crates/cccc-mcp",
   "crates/cccc-web",
@@ -76,9 +77,10 @@ regex = "1.11"
 retach = { version = "=0.10.1", default-features = false }
 opus = "0.4"
 str0m = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls", "socks", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "http2", "json", "multipart", "rustls-tls", "socks", "system-proxy"] }
 reqwest_mcp = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream", "rustls-no-provider", "socks", "system-proxy"] }
 rmcp = { version = "=3.9.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-async-rw", "reqwest-tls-no-provider"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rust-embed = "8.7"
 rustls = { version = "0.23", features = ["aws-lc-rs"] }
 tokio-rustls = "0.26"
@@ -111,6 +113,7 @@ nix = { version = "0.28", features = ["signal"] }
 if-addrs = "0.15"
 uuid = { version = "1.17", features = ["v4", "serde"] }
 unicode-width = "0.2"
+uniffi = { version = "=0.33.0", default-features = false }
 unicase = "=2.9.0"
 windows-sys = "0.61"
 renamore = "0.3.2"

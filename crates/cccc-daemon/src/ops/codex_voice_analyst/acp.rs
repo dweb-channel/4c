@@ -410,10 +410,6 @@ impl AcpClient {
         }
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
     pub(super) fn permissions(&self) -> Vec<Value> {
         self.permissions
             .lock()

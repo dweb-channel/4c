@@ -4,6 +4,7 @@ use super::{
     events::{self, Turn},
     framing, interactions, json,
 };
+use crate::ops::codex_voice_analyst::ProtocolEvent;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::process::ChildStdin;
@@ -465,7 +466,8 @@ pub(super) async fn run(
                         &events,
                         &generation,
                         None,
-                        json!({"method":"cccc/approvalRequired","params":{"threadId":session_id,"turnId":turn.id,"request_id":token}}),
+                        ProtocolEvent::ApprovalRequired { request_id: Some(&token) }
+                            .frame(&session_id, &turn.id),
                     );
                     continue;
                 }

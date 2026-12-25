@@ -4,6 +4,7 @@ use super::{
     AnalystEvent, Cards, Command, EXIT_TIMEOUT, MANAGED_AGENT_DISCONNECTED_METHOD, Reply,
     StreamContext, Value, closed_error, framing, json,
 };
+use crate::ops::codex_voice_analyst::ProtocolEvent;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::process::ChildStdin;
@@ -110,10 +111,9 @@ pub(super) async fn run(
         }
     }
     let expected = reason == CLOSED;
-    feed.publish(
+    feed.notify(
         MANAGED_AGENT_DISCONNECTED_METHOD,
         json!({"reason":reason,"expected":expected}),
-        None,
     );
     // Claude saves the conversation and leaves once its input ends.
     drop(stdin);
@@ -228,10 +228,9 @@ impl Session {
         } else {
             &[]
         };
-        self.feed.publish(
+        self.feed.notify(
             "thread/status/changed",
             json!({"status":{"type":kind,"activeFlags":flags}}),
-            None,
         );
     }
 
@@ -331,10 +330,9 @@ impl Session {
                 Ok(())
             }
             "rate_limit_event" => {
-                self.feed.publish(
+                self.feed.notify(
                     cccc_core::usage_limits::claude_statusline::STREAM_NOTIFICATION,
                     json!({"info":record["rate_limit_info"]}),
-                    None,
                 );
                 Ok(())
             }
@@ -415,8 +413,8 @@ impl Session {
                 {
                     // The input was dropped before any turn took it up.
                     self.feed.publish(
-                        "turn/completed",
-                        json!({"turn":{"id":input.turn_id,"status":"interrupted","error":null}}),
+                        &input.turn_id,
+                        ProtocolEvent::completed("interrupted", Value::Null),
                         None,
                     );
                     if self.turn.is_none() {
@@ -463,8 +461,10 @@ impl Session {
         self.interactions.insert(token.clone(), interaction);
         if let Some(turn) = &self.turn {
             self.feed.publish(
-                "cccc/approvalRequired",
-                json!({"turnId":turn.id,"request_id":token}),
+                &turn.id,
+                ProtocolEvent::ApprovalRequired {
+                    request_id: Some(&token),
+                },
                 None,
             );
         }

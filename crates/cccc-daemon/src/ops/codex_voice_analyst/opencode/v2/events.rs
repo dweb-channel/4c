@@ -1,4 +1,5 @@
 use super::*;
+use crate::ops::codex_voice_analyst::ToolActivity;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -117,9 +118,9 @@ impl State {
                     // Correlate its cancellation even if it raced with the HTTP
                     // response. Do not announce an overlapping native turn.
                     if self.active.is_none() {
-                        inner.publish(json!({"method":"turn/started","params":{"threadId":inner.session_id,"turn":{"id":id}}}),Some(delegation));
+                        inner.tell(id, ProtocolEvent::TurnStarted, Some(delegation));
                     }
-                    inner.publish(json!({"method":"turn/completed","params":{"threadId":inner.session_id,"turn":{"id":id,"status":"cancelled"}}}),None);
+                    inner.tell(id, ProtocolEvent::completed("cancelled", Value::Null), None);
                 }
             }
             "session.inbox.delivery.changed" => {
@@ -189,50 +190,76 @@ impl State {
                     return Ok(());
                 };
                 match event["type"].as_str().unwrap_or_default() {
-                    "session.text.delta" => inner.publish(json!({
-                        "method":"item/agentMessage/delta",
-                        "params":{
-                            "threadId":inner.session_id,"turnId":turn.id,
-                            "itemId":format!("{}:{}",data["assistantMessageID"].as_str().unwrap_or_default(),data["ordinal"].as_u64().unwrap_or_default()),
-                            "delta":data["delta"].as_str().ok_or_else(||io::Error::other("OpenCode text delta is missing"))?,
-                        }
-                    }),None),
-                    "session.text.ended" => inner.publish(json!({
-                        "method":"item/completed",
-                        "params":{
-                            "threadId":inner.session_id,"turnId":turn.id,
-                            "item":{
-                                "id":format!("{}:{}",data["assistantMessageID"].as_str().unwrap_or_default(),data["ordinal"].as_u64().unwrap_or_default()),
-                                "type":"agentMessage",
-                                "text":data["text"].as_str().ok_or_else(||io::Error::other("OpenCode completed text is missing"))?,
-                            }
-                        }
-                    }),None),
+                    "session.text.delta" => inner.tell(
+                        &turn.id,
+                        ProtocolEvent::MessageDelta {
+                            item: Some(&text_item(data)),
+                            delta: data["delta"].as_str().ok_or_else(|| {
+                                io::Error::other("OpenCode text delta is missing")
+                            })?,
+                        },
+                        None,
+                    ),
+                    "session.text.ended" => inner.tell(
+                        &turn.id,
+                        ProtocolEvent::message(
+                            Some(&text_item(data)),
+                            data["text"].as_str().ok_or_else(|| {
+                                io::Error::other("OpenCode completed text is missing")
+                            })?,
+                        ),
+                        None,
+                    ),
                     "session.tool.input.started" => {
-                        if self.tools.len()>=4096 {return Err(io::Error::other("OpenCode V2 tool observation limit exceeded"));}
-                        self.tools.insert(string(data,"id")?.into(),Tool{name:string(data,"name")?.into(),input:Value::Null});
+                        if self.tools.len() >= 4096 {
+                            return Err(io::Error::other(
+                                "OpenCode V2 tool observation limit exceeded",
+                            ));
+                        }
+                        self.tools.insert(
+                            string(data, "id")?.into(),
+                            Tool {
+                                name: string(data, "name")?.into(),
+                                input: Value::Null,
+                            },
+                        );
                     }
                     "session.tool.called" => {
-                        if let Some(tool)=self.tools.get_mut(string(data,"id")?) {
-                            tool.input=data["input"].clone();
-                            inner.publish(json!({"method":"cccc/toolActivity","params":{"threadId":inner.session_id,"turnId":turn.id,"title":tool.name,"status":"in_progress"}}),None);
+                        if let Some(tool) = self.tools.get_mut(string(data, "id")?) {
+                            tool.input = data["input"].clone();
+                            let activity = ToolActivity {
+                                title: &tool.name,
+                                ..ToolActivity::default()
+                            };
+                            inner.tell(&turn.id, ProtocolEvent::Tool(activity), None);
                         }
                     }
                     "session.tool.success" | "session.tool.failed" => {
-                        let Some(tool)=self.tools.remove(string(data,"id")?) else{return Ok(());};
-                        if event["type"]=="session.tool.success" {
+                        let Some(tool) = self.tools.remove(string(data, "id")?) else {
+                            return Ok(());
+                        };
+                        if event["type"] == "session.tool.success" {
                             // V2's public MCP namespace is `${server}_${tool}`.
                             // Only our injected server's direct calls are receipts.
-                            if let Some(name)=tool.name.strip_prefix("cccc_") {
-                                let text=data["content"].as_array().into_iter().flatten().filter(|v|v["type"]=="text").filter_map(|v|v["text"].as_str()).collect::<Vec<_>>().join("\n");
-                                let structured=serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
-                                inner.publish(json!({"method":"item/completed","params":{"threadId":inner.session_id,"turnId":turn.id,"item":{"id":data["id"],"type":"mcpToolCall","status":"completed","server":"cccc","tool":name,"arguments":{"tool_arguments":tool.input},"result":{"content":data["content"],"structuredContent":structured}}}}),None);
+                            if let Some(name) = tool.name.strip_prefix("cccc_") {
+                                let text = data["content"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|v| v["type"] == "text")
+                                    .filter_map(|v| v["text"].as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                let structured =
+                                    serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                                let item = json!({"id":data["id"],"type":"mcpToolCall","status":"completed","server":"cccc","tool":name,"arguments":{"tool_arguments":tool.input},"result":{"content":data["content"],"structuredContent":structured}});
+                                inner.tell(&turn.id, ProtocolEvent::item(item), None);
                             }
                         }
                     }
-                    "session.step.ended" => turn.finish=Some(string(data,"finish")?.into()),
-                    "session.step.failed" => turn.finish=Some("failed".into()),
-                    _=>{}
+                    "session.step.ended" => turn.finish = Some(string(data, "finish")?.into()),
+                    "session.step.failed" => turn.finish = Some("failed".into()),
+                    _ => {}
                 }
             }
             "session.execution.succeeded" => self.finish(inner, "completed", None),
@@ -248,7 +275,7 @@ impl State {
 
     fn started(&self, inner: &Inner, delegation: Option<String>) {
         if let Some(turn) = &self.active {
-            inner.publish(json!({"method":"turn/started","params":{"threadId":inner.session_id,"turn":{"id":turn.id}}}),delegation);
+            inner.tell(&turn.id, ProtocolEvent::TurnStarted, delegation);
         }
     }
 
@@ -264,7 +291,16 @@ impl State {
         } else {
             (status, error)
         };
-        inner.publish(json!({"method":"turn/completed","params":{"threadId":inner.session_id,"turn":{"id":turn.id,"status":status,"error":error}}}),None);
+        inner.tell(&turn.id, ProtocolEvent::completed(status, error), None);
         self.tools.clear();
     }
+}
+
+/// One text block of a message, which OpenCode numbers.
+fn text_item(data: &Value) -> String {
+    format!(
+        "{}:{}",
+        data["assistantMessageID"].as_str().unwrap_or_default(),
+        data["ordinal"].as_u64().unwrap_or_default()
+    )
 }

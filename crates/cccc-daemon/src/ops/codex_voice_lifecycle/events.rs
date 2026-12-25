@@ -1,3 +1,4 @@
+use super::super::codex_voice_analyst::{ProtocolEvent, event_turn_id};
 use super::*;
 use serde_json::Value;
 
@@ -77,16 +78,16 @@ impl AnalystLifecycle {
             }
             return;
         }
+        let told = ProtocolEvent::parse(&event.message);
+        let started = told == Some(ProtocolEvent::TurnStarted);
         if self.session.runtime() == cccc_contracts::ActorRuntime::Opencode
             && let Some(id) = event.requested_delegation_id.as_deref()
-            && (method == "turn/started"
+            && (started
                 || method
                     == super::super::codex_voice_analyst::MANAGED_AGENT_DELEGATION_ATTACHED_METHOD)
         {
             let mut state = self.state.lock().await;
-            let turn_id = params["turn"]["id"]
-                .as_str()
-                .or_else(|| params["turnId"].as_str());
+            let turn_id = event_turn_id(&event.message);
             if state.active.as_ref().is_some_and(|active| {
                 Some(active.turn_id.as_str()) == turn_id
                     && state.native_pending.iter().any(|pending| {
@@ -109,16 +110,17 @@ impl AnalystLifecycle {
             self.handle_delegation_attached(&event).await;
             return;
         }
-        if method == "turn/started" {
+        if started {
             self.handle_turn_started(&event).await;
             return;
         }
-        self.handle_turn_event(method, params).await;
+        if let (Some(told), Some(turn_id)) = (told, event_turn_id(&event.message)) {
+            self.handle_turn_event(told, turn_id).await;
+        }
     }
 
     async fn handle_turn_started(&self, event: &AnalystEvent) {
-        let params = &event.message["params"];
-        let turn_id = params["turn"]["id"].as_str().unwrap_or_default().trim();
+        let turn_id = event_turn_id(&event.message).unwrap_or_default().trim();
         if turn_id.is_empty() {
             return;
         }
@@ -201,10 +203,7 @@ impl AnalystLifecycle {
     }
 
     async fn handle_delegation_attached(&self, event: &AnalystEvent) {
-        let turn_id = event.message["params"]["turnId"]
-            .as_str()
-            .unwrap_or_default()
-            .trim();
+        let turn_id = event_turn_id(&event.message).unwrap_or_default().trim();
         let delegation_id = event
             .requested_delegation_id
             .as_deref()
@@ -223,48 +222,46 @@ impl AnalystLifecycle {
         );
     }
 
-    async fn handle_turn_event(&self, method: &str, params: &Value) {
+    async fn handle_turn_event(&self, event: ProtocolEvent<'_>, turn_id: &str) {
         let mut state = self.state.lock().await;
-        let Some(active) = state.active.as_mut() else {
+        let Some(active) = state
+            .active
+            .as_mut()
+            .filter(|active| active.turn_id == turn_id)
+        else {
             return;
         };
-        if method == "item/agentMessage/delta" && params["turnId"] == active.turn_id {
-            if let Some(delta) = params["delta"].as_str() {
-                // Structured Codex sends no final message: its last one is the
-                // answer, as it is for the terminal.
-                let message = params["itemId"].as_str().unwrap_or_default();
-                if self.session.runtime() == cccc_contracts::ActorRuntime::Codex
-                    && active.message != message
-                {
-                    active.message = message.to_owned();
-                    active.deltas.clear();
-                    active.result_overflowed = false;
-                }
-                if active.result_overflowed
-                    || active.deltas.len().saturating_add(delta.len()) > MAX_RESULT_BYTES
-                {
-                    active.result_overflowed = true;
-                    return;
-                }
-                active.deltas.push_str(delta);
-                let _ = self.events.send(AnalystLifecycleEvent::Progress {
-                    turn_id: active.turn_id.clone(),
-                    text: delta.to_owned(),
-                    // Source-bearing summaries are checked against current visibility at final output.
-                    speakable: active.origin.speakable()
-                        && !active
-                            .delegation_ids
-                            .iter()
-                            .any(|id| id.starts_with("voice-result:")),
-                });
+        if let ProtocolEvent::MessageDelta { item, delta } = event {
+            // Structured Codex sends no final message: its last one is the
+            // answer, as it is for the terminal.
+            let message = item.unwrap_or_default();
+            if self.session.runtime() == cccc_contracts::ActorRuntime::Codex
+                && active.message != message
+            {
+                active.message = message.to_owned();
+                active.deltas.clear();
+                active.result_overflowed = false;
             }
+            if active.result_overflowed
+                || active.deltas.len().saturating_add(delta.len()) > MAX_RESULT_BYTES
+            {
+                active.result_overflowed = true;
+                return;
+            }
+            active.deltas.push_str(delta);
+            let _ = self.events.send(AnalystLifecycleEvent::Progress {
+                turn_id: active.turn_id.clone(),
+                text: delta.to_owned(),
+                // Source-bearing summaries are checked against current visibility at final output.
+                speakable: active.origin.speakable()
+                    && !active
+                        .delegation_ids
+                        .iter()
+                        .any(|id| id.starts_with("voice-result:")),
+            });
             return;
         }
-        if method == "item/completed"
-            && params["turnId"] == active.turn_id
-            && params["item"]["type"] == "agentMessage"
-        {
-            let text = params["item"]["text"].as_str().unwrap_or_default();
+        if let Some(text) = event.finished_message() {
             active.completed_text.clear();
             if !text.trim().is_empty() {
                 // A bounded authoritative final can supersede an overlong stream.
@@ -276,9 +273,13 @@ impl AnalystLifecycle {
             }
             return;
         }
-        if method != "turn/completed" || params["turn"]["id"] != active.turn_id {
+        let ProtocolEvent::TurnCompleted {
+            status: provider_status,
+            error,
+        } = event
+        else {
             return;
-        }
+        };
         let active_origin = active.origin;
         let active_turn_id = active.turn_id.clone();
         let settled_pending = state.pending.as_ref().and_then(|pending| {
@@ -299,7 +300,6 @@ impl AnalystLifecycle {
         } else {
             active.completed_text.trim().to_owned()
         };
-        let provider_status = params["turn"]["status"].as_str().unwrap_or("failed");
         let status = if provider_status == "completed" && active.result_overflowed {
             "result_too_large".to_owned()
         } else {
@@ -317,9 +317,9 @@ impl AnalystLifecycle {
             delegation_id: active.latest_delegation_id,
             delegation_ids: active.delegation_ids,
             error: bounded_error(
-                params["turn"]["error"]
+                error
                     .as_str()
-                    .or_else(|| params["turn"]["error"]["message"].as_str())
+                    .or_else(|| error["message"].as_str())
                     .unwrap_or_default(),
             ),
             status,

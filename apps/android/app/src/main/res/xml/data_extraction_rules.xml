@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 禁止云端或设备传输备份凭据存储 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="cccc_secure_tokens.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="cccc_secure_tokens.xml" />
+    </device-transfer>
+</data-extraction-rules>

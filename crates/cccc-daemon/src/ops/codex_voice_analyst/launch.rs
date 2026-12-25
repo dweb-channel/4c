@@ -489,7 +489,7 @@ impl AnalystSession {
 
     /// Stop a launched Codex member whose startup failed after it connected.
     async fn stop_after_failure(&self, error: io::Error) -> io::Error {
-        let _ = self.protocol.close().await;
+        let _ = dispatch!(&self.protocol, close().await);
         match &self.process {
             Some(process) => PendingManagedStartup::stop_after_failure(process, error),
             None => error,
@@ -505,7 +505,7 @@ impl AnalystSession {
     }
 
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.protocol.subscribe()
+        dispatch!(&self.protocol, subscribe())
     }
 
     #[cfg(test)]
@@ -519,7 +519,7 @@ impl AnalystSession {
         message: Value,
         requested_delegation_id: Option<String>,
     ) {
-        self.protocol.publish_for_test(AnalystEvent {
+        let _ = dispatch!(&self.protocol, events()).send(AnalystEvent {
             generation: self.generation.clone(),
             message,
             requested_delegation_id,
@@ -581,14 +581,7 @@ impl AnalystSession {
     }
 
     pub(crate) fn resumable(&self) -> bool {
-        match &self.protocol {
-            ManagedProtocol::Acp(protocol) => protocol.resumable(),
-            ManagedProtocol::Hermes(protocol) => protocol.resumable(),
-            ManagedProtocol::Pi(protocol) => protocol.resumable(),
-            // Claude saves a conversation with its first input.
-            ManagedProtocol::ClaudeStream(protocol) => self.thread_resumed || protocol.prompted(),
-            _ => true,
-        }
+        dispatch!(&self.protocol, resumable(self.thread_resumed))
     }
 
     pub(crate) fn uses_hermes_gateway(&self) -> bool {
@@ -610,7 +603,7 @@ impl AnalystSession {
     }
 
     pub(crate) fn process_running(&self) -> bool {
-        self.protocol.running()
+        dispatch!(&self.protocol, running())
             && self
                 .process
                 .as_ref()
@@ -626,7 +619,7 @@ impl AnalystSession {
     }
 
     pub(crate) async fn respond_error(&self, id: Value, error: Value) -> io::Result<()> {
-        self.protocol.respond_error(id, error).await
+        dispatch!(&self.protocol, respond_error(id, error).await)
     }
 
     pub(crate) fn supports_steer(&self) -> bool {

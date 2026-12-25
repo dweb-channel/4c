@@ -8,6 +8,7 @@ export * from "./tasks";
 export * from "./system";
 export * from "./messaging";
 export * from "./pendingReplies";
+export * from "./companion";
 export * from "./im";
 export * from "./webAccess";
 export * from "./webModel";

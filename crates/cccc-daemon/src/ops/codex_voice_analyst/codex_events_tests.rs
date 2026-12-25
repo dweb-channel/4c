@@ -231,7 +231,7 @@ fn manages_user_input_and_mcp_elicitation_interactions() {
         }))
         .expect("registered question");
     assert_eq!(notice["method"], "cccc/approvalRequired");
-    let req_id = notice["params"]["requestId"]
+    let req_id = notice["params"]["request_id"]
         .as_str()
         .expect("question requestId")
         .to_owned();
@@ -277,7 +277,7 @@ fn manages_user_input_and_mcp_elicitation_interactions() {
             }
         }))
         .expect("registered free text");
-    let text_id = text_notice["params"]["requestId"]
+    let text_id = text_notice["params"]["request_id"]
         .as_str()
         .expect("free-text requestId")
         .to_owned();
@@ -306,7 +306,7 @@ fn manages_user_input_and_mcp_elicitation_interactions() {
             }
         }))
         .expect("registered elicitation");
-    let el_id = el_notice["params"]["requestId"]
+    let el_id = el_notice["params"]["request_id"]
         .as_str()
         .expect("elicitation requestId")
         .to_owned();

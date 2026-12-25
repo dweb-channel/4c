@@ -29,10 +29,14 @@ export async function sendHeadlessControl(
     | { action: "cancel" }
     | { action: "permission"; request_id: string; allow: boolean }
     | { action: "interaction"; request_id: string; response: unknown },
+  options?: { idempotencyKey?: string },
 ) {
+  const payload = options?.idempotencyKey
+    ? { ...command, generation, idempotency_key: options.idempotencyKey }
+    : { ...command, generation };
   return apiJson<{ cancelled?: boolean; responded?: boolean }>(
     headlessControlUrl(groupId, actorId),
-    { method: "POST", body: JSON.stringify({ ...command, generation }) },
+    { method: "POST", body: JSON.stringify(payload) },
   );
 }
 

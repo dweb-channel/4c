@@ -1546,6 +1546,63 @@
   "webAccess": {
     "pwaInsecure": "This page is not served over HTTPS: browsers will not install CCCC as an app or turn on notifications. On a phone, open CCCC through an HTTPS address, such as a public address or a tunnel.",
     "overviewTab": "Overview",
+    "companionDevicesTab": "Companion Devices",
+    "companion": {
+      "title": "Companion Devices",
+      "description": "Pair a phone or companion app to check waiting items, reply, and handle approvals.",
+      "pairNew": "Pair device",
+      "empty": "No paired companion devices yet.",
+      "activeSummary": "{{active}} active · {{total}} total",
+      "statusActive": "Active",
+      "statusRevoked": "Revoked",
+      "pairedAt": "Paired {{time}}",
+      "lastSeen": "Last active {{time}}",
+      "revoke": "Revoke",
+      "confirmRevoke": "Confirm revoke",
+      "revoking": "Revoking…",
+      "revokedNotice": "Revoked access for {{name}}.",
+      "loadFailed": "Failed to load companion devices.",
+      "revokeFailed": "Failed to revoke device. Try again.",
+      "bootstrapRequired": "Create the first admin Access Token before pairing companion devices.",
+      "unsupported": "The running backend does not support companion device pairing yet. Update and restart to enable it.",
+      "pairDialogTitle": "Pair a new device",
+      "pairDialogSubtitle": "Choose a name and permissions to generate a short-lived QR code.",
+      "scanSubtitle": "Scan this QR code from your companion app to finish pairing.",
+      "deviceLabel": "Device name (optional)",
+      "deviceLabelPlaceholder": "e.g. iPhone, Work Phone",
+      "scopesLabel": "Permissions",
+      "scopes": {
+        "read": {
+          "short": "Read",
+          "label": "Read",
+          "hint": "View group status, unread updates, and waiting items"
+        },
+        "reply": {
+          "short": "Reply",
+          "label": "Reply",
+          "hint": "Answer member questions and send replies"
+        },
+        "approve": {
+          "short": "Approve",
+          "label": "Approve",
+          "hint": "Allow or deny pending member approvals"
+        }
+      },
+      "generateQr": "Generate QR code",
+      "generating": "Generating…",
+      "regenerate": "Regenerate",
+      "pairingFailed": "Failed to create pairing QR code. Try again.",
+      "qrAriaLabel": "Companion device pairing QR code",
+      "expiresIn": "Expires in {{time}}",
+      "qrExpired": "QR code expired",
+      "copyPayload": "Copy pairing code",
+      "copied": "Copied",
+      "copyFailed": "Copy failed. Select the pairing code below to copy manually.",
+      "showPayload": "Show code",
+      "hidePayload": "Hide code",
+      "ephemeralNotice": "This pairing credential is only kept in memory here and cleared when closed.",
+      "done": "Done"
+    },
     "title": "Web Access",
     "description": "Manage who can reach Web and who can sign in.",
     "refresh": "Refresh",

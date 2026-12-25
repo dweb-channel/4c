@@ -19,6 +19,7 @@ import type { Actor, GroupMeta, Task } from "../../types";
 import { inboxGroupOrder, inboxReadable, inboxStillOpen, inboxUnknown } from "./inbox";
 import { useInboxStack, useSectionFlip } from "./inboxMotion";
 import { aggregatePendingIndicator, pendingIndicator } from "./indicator";
+import { NeedsYouDoneUnreadSection, NeedsYouUrgentSections } from "./NeedsYouPanels";
 import { PendingIndicatorText } from "./PendingIndicator";
 import { PendingReplyStoreContext, replyKey } from "./store";
 import type { Summary } from "./usePendingSummary";
@@ -80,7 +81,12 @@ function InboxSection({
     (eventId: string) => onOpenMessage(groupId, eventId),
     [groupId, onOpenMessage],
   );
-  const indicator = pendingIndicator(summary);
+  // 待回复区标题角标仅统计待回复数，避免把上方已单独列出的审批/异常再算进本区卡片数。
+  const replyOnlySummary = useMemo(
+    () => (summary ? { ...summary, urgentExtra: undefined } : undefined),
+    [summary],
+  );
+  const indicator = pendingIndicator(replyOnlySummary);
   const titleId = `pending-inbox-${groupId}`;
   const listId = `pending-inbox-list-${groupId}`;
   // 多张卡片默认叠成一摞，先处理最上面的一张；点摞、点按钮或用键盘进入下面的卡片都会展开。
@@ -212,6 +218,7 @@ export function PendingInbox({
   voiceMenuKey,
   voiceStatusBar,
   onOpenGroup,
+  onOpenActor,
   onOpenMessage,
 }: {
   orderedGroups: readonly GroupMeta[];
@@ -223,6 +230,7 @@ export function PendingInbox({
   voiceMenuKey?: ReactNode;
   voiceStatusBar?: ReactNode;
   onOpenGroup: (groupId: string) => void;
+  onOpenActor?: (groupId: string, actorId: string) => void;
   onOpenMessage: (groupId: string, eventId: string) => void;
 }) {
   const { t } = useTranslation(["layout", "chat", "common"]);
@@ -285,6 +293,23 @@ export function PendingInbox({
 
   const openGroup = useCallback((groupId: string) => onOpenGroup(groupId), [onOpenGroup]);
   const summaries = summary?.summaries ?? {};
+  const needsYouItems = useMemo(() => summary?.needsYou?.items ?? [], [summary?.needsYou?.items]);
+  const groupById = useMemo(
+    () => new Map(groups.map((group) => [String(group.group_id || "").trim(), group])),
+    [groups],
+  );
+  const approvalItems = useMemo(
+    () => needsYouItems.filter((item) => item.kind === "waiting_approval"),
+    [needsYouItems],
+  );
+  const errorItems = useMemo(
+    () => needsYouItems.filter((item) => item.kind === "member_error"),
+    [needsYouItems],
+  );
+  const doneUnreadItems = useMemo(
+    () => needsYouItems.filter((item) => item.kind === "done_unread"),
+    [needsYouItems],
+  );
   const total = summary
     ? aggregatePendingIndicator(
         summaries,
@@ -294,7 +319,17 @@ export function PendingInbox({
   const daemonUnsupported = groups.some((group) => summaries[group.group_id]?.daemonUnsupported);
   const readable = groups.filter((group) => inboxReadable(summaries[group.group_id]));
   const unknown = groups.filter((group) => inboxUnknown(summaries[group.group_id]));
-  const allUnknown = groups.length > 0 && unknown.length === groups.length;
+  const allUnknown =
+    groups.length > 0 &&
+    unknown.length === groups.length &&
+    approvalItems.length === 0 &&
+    errorItems.length === 0 &&
+    doneUnreadItems.length === 0;
+  const noUrgentItems =
+    readable.length === 0 &&
+    unknown.length === 0 &&
+    approvalItems.length === 0 &&
+    errorItems.length === 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-pending-inbox>
@@ -335,6 +370,15 @@ export function PendingInbox({
             </div>
           ) : (
             <>
+              <NeedsYouUrgentSections
+                approvals={approvalItems}
+                errors={errorItems}
+                groupById={groupById}
+                groupLabelById={groupLabelById}
+                onOpenGroup={openGroup}
+                onOpenActor={onOpenActor}
+                onRefresh={summary?.refresh}
+              />
               {readable.map((group) => (
                 <InboxSection
                   key={group.group_id}
@@ -371,11 +415,18 @@ export function PendingInbox({
                   </button>
                 </div>
               ))}
-              {readable.length === 0 && unknown.length === 0 ? (
+              {noUrgentItems ? (
                 <p className="py-8 text-center text-sm text-[var(--color-text-tertiary)]">
                   {t("pendingInboxEmpty")}
                 </p>
               ) : null}
+              <NeedsYouDoneUnreadSection
+                items={doneUnreadItems}
+                groupById={groupById}
+                groupLabelById={groupLabelById}
+                onOpenGroup={openGroup}
+                onOpenMessage={onOpenMessage}
+              />
             </>
           )}
         </div>

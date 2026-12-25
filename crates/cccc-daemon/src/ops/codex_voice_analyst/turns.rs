@@ -1,8 +1,4 @@
 use super::*;
-use serde_json::json;
-use std::time::Duration;
-
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl AnalystSession {
     pub(crate) fn has_resumed_inbox(&self) -> bool {
@@ -27,7 +23,7 @@ impl AnalystSession {
             launch_mode,
             ..
         } = self;
-        protocol.close().await?;
+        dispatch!(&protocol, close().await)?;
         drop(protocol);
         if !auxiliary_processes.is_empty()
             || native_tui_command.is_some()
@@ -120,51 +116,7 @@ impl AnalystSession {
                 )),
             };
         }
-        let turn_result = match &self.protocol {
-            ManagedProtocol::Codex(protocol) => protocol
-                .request(
-                    "turn/start",
-                    json!({
-                        "threadId":self.thread_id,
-                        "input":[{"type":"text","text":text}],
-                        "clientUserMessageId":format!("cccc-voice:{}:{delegation_id}", self.generation),
-                        "responsesapiClientMetadata":{
-                            "cccc_voice_generation":self.generation,
-                            "cccc_turn_correlation_id":delegation_id,
-                        }
-                    }),
-                    REQUEST_TIMEOUT,
-                )
-                .await
-                .and_then(|result| {
-                    result
-                        .get("turn")
-                        .and_then(|turn| turn.get("id"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_owned)
-                        .ok_or_else(|| {
-                            io::Error::other(
-                                "Codex app-server accepted a delegation without returning a turn id",
-                            )
-                        })
-                }),
-            ManagedProtocol::Acp(protocol) => protocol
-                .start_prompt(&self.thread_id, delegation_id, text)
-                .await,
-            ManagedProtocol::Hermes(protocol) => protocol.start_prompt(delegation_id, text).await,
-            ManagedProtocol::OpenCode(protocol) => protocol.start_prompt(delegation_id, text).await,
-            ManagedProtocol::Claude(protocol) => {
-                protocol.start_prompt(delegation_id, text).await
-            }
-            ManagedProtocol::ClaudeStream(protocol) => {
-                protocol.start_prompt(delegation_id, text).await
-            }
-            ManagedProtocol::Pi(protocol) => protocol
-                .start_prompt(&self.thread_id, delegation_id, text)
-                .await,
-        };
+        let turn_result = dispatch!(&self.protocol, start(self, delegation_id, text).await);
         let turn_id = match turn_result {
             Ok(turn_id) => turn_id,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {

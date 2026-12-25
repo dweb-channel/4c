@@ -1,5 +1,5 @@
 use super::events::{ActiveTurn, ToolCall, publish};
-use crate::ops::codex_voice_analyst::AnalystEvent;
+use crate::ops::codex_voice_analyst::{AnalystEvent, ProtocolEvent};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
@@ -61,22 +61,16 @@ pub(super) fn publish_mcp_result(
     publish(
         events,
         generation,
-        json!({
-            "method":"item/completed",
-            "params":{
-                "threadId":session_id,
-                "turnId":turn.turn_id,
-                "item":{
-                    "id":id,
-                    "type":"mcpToolCall",
-                    "status":"completed",
-                    "server":server,
-                    "tool":tool,
-                    "title":remembered.title,
-                    "arguments":{"tool_arguments":remembered.raw_input},
-                    "result":result,
-                }
-            }
-        }),
+        ProtocolEvent::item(json!({
+            "id":id,
+            "type":"mcpToolCall",
+            "status":"completed",
+            "server":server,
+            "tool":tool,
+            "title":remembered.title,
+            "arguments":{"tool_arguments":remembered.raw_input},
+            "result":result,
+        }))
+        .frame(session_id, &turn.turn_id),
     );
 }

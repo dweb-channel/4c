@@ -1,0 +1,532 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* CCCCCompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* CCCCCompanionApp.swift */; };
+		AA0000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* Assets.xcassets */; };
+		AA0000030000000000000001 /* CCCCCompanionCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* CCCCCompanionCore */; };
+		AA0000040000000000000001 /* CCCCCompanionUI in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* CCCCCompanionUI */; };
+		AA0000050000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NotificationService.swift */; };
+		AA0000060000000000000001 /* CCCCCompanionCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000030000000000000001 /* CCCCCompanionCore */; };
+		AA0000070000000000000001 /* CCCCCompanionWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* CCCCCompanionWidgetBundle.swift */; };
+		AA0000080000000000000001 /* CCCCCompanionCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000040000000000000001 /* CCCCCompanionCore */; };
+		AA0000090000000000000001 /* CCCCCompanionUI in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000050000000000000001 /* CCCCCompanionUI */; };
+		AA0000100000000000000001 /* CCCCCompanionNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CC0000020000000000000001 /* CCCCCompanionNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA0000110000000000000001 /* CCCCCompanionWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CC0000030000000000000001 /* CCCCCompanionWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EE0000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FF0000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 110000020000000000000001;
+			remoteInfo = CCCCCompanionNotificationService;
+		};
+		EE0000020000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FF0000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 110000030000000000000001;
+			remoteInfo = CCCCCompanionWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		220000010000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AA0000100000000000000001 /* CCCCCompanionNotificationService.appex in Embed Foundation Extensions */,
+				AA0000110000000000000001 /* CCCCCompanionWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* CCCCCompanionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CCCCCompanionApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* CCCCCompanion.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CCCCCompanion.entitlements; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* CCCCCompanionWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CCCCCompanionWidgetBundle.swift; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000100000000000000001 /* WidgetExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WidgetExtension.entitlements; sourceTree = "<group>"; };
+		BB0000110000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		CC0000010000000000000001 /* CCCCCompanion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CCCCCompanion.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000020000000000000001 /* CCCCCompanionNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CCCCCompanionNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000030000000000000001 /* CCCCCompanionWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CCCCCompanionWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		330000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000030000000000000001 /* CCCCCompanionCore in Frameworks */,
+				AA0000040000000000000001 /* CCCCCompanionUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		330000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000060000000000000001 /* CCCCCompanionCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		330000030000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000080000000000000001 /* CCCCCompanionCore in Frameworks */,
+				AA0000090000000000000001 /* CCCCCompanionUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		440000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				440000020000000000000001 /* App */,
+				440000030000000000000001 /* NotificationServiceExtension */,
+				440000040000000000000001 /* WidgetExtension */,
+				440000050000000000000001 /* Config */,
+				440000060000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		440000020000000000000001 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* CCCCCompanionApp.swift */,
+				BB0000020000000000000001 /* Assets.xcassets */,
+				BB0000030000000000000001 /* Info.plist */,
+				BB0000040000000000000001 /* CCCCCompanion.entitlements */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		440000030000000000000001 /* NotificationServiceExtension */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000050000000000000001 /* NotificationService.swift */,
+				BB0000060000000000000001 /* Info.plist */,
+				BB0000070000000000000001 /* NotificationService.entitlements */,
+			);
+			path = NotificationServiceExtension;
+			sourceTree = "<group>";
+		};
+		440000040000000000000001 /* WidgetExtension */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000080000000000000001 /* CCCCCompanionWidgetBundle.swift */,
+				BB0000090000000000000001 /* Info.plist */,
+				BB0000100000000000000001 /* WidgetExtension.entitlements */,
+			);
+			path = WidgetExtension;
+			sourceTree = "<group>";
+		};
+		440000050000000000000001 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000110000000000000001 /* Signing.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		440000060000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CC0000010000000000000001 /* CCCCCompanion.app */,
+				CC0000020000000000000001 /* CCCCCompanionNotificationService.appex */,
+				CC0000030000000000000001 /* CCCCCompanionWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		110000010000000000000001 /* CCCCCompanion */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 550000020000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanion" */;
+			buildPhases = (
+				660000010000000000000001 /* Sources */,
+				330000010000000000000001 /* Frameworks */,
+				770000010000000000000001 /* Resources */,
+				220000010000000000000001 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				880000010000000000000001 /* PBXTargetDependency */,
+				880000020000000000000001 /* PBXTargetDependency */,
+			);
+			name = CCCCCompanion;
+			packageProductDependencies = (
+				DD0000010000000000000001 /* CCCCCompanionCore */,
+				DD0000020000000000000001 /* CCCCCompanionUI */,
+			);
+			productName = CCCCCompanion;
+			productReference = CC0000010000000000000001 /* CCCCCompanion.app */;
+			productType = "com.apple.product-type.application";
+		};
+		110000020000000000000001 /* CCCCCompanionNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 550000030000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanionNotificationService" */;
+			buildPhases = (
+				660000020000000000000001 /* Sources */,
+				330000020000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CCCCCompanionNotificationService;
+			packageProductDependencies = (
+				DD0000030000000000000001 /* CCCCCompanionCore */,
+			);
+			productName = CCCCCompanionNotificationService;
+			productReference = CC0000020000000000000001 /* CCCCCompanionNotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		110000030000000000000001 /* CCCCCompanionWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 550000040000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanionWidgets" */;
+			buildPhases = (
+				660000030000000000000001 /* Sources */,
+				330000030000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CCCCCompanionWidgets;
+			packageProductDependencies = (
+				DD0000040000000000000001 /* CCCCCompanionCore */,
+				DD0000050000000000000001 /* CCCCCompanionUI */,
+			);
+			productName = CCCCCompanionWidgets;
+			productReference = CC0000030000000000000001 /* CCCCCompanionWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FF0000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 550000010000000000000001 /* Build configuration list for PBXProject "CCCCCompanion" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 440000010000000000000001;
+			packageReferences = (
+				990000010000000000000001 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = 440000060000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				110000010000000000000001 /* CCCCCompanion */,
+				110000020000000000000001 /* CCCCCompanionNotificationService */,
+				110000030000000000000001 /* CCCCCompanionWidgets */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		770000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000020000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		660000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* CCCCCompanionApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		660000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000050000000000000001 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		660000030000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000070000000000000001 /* CCCCCompanionWidgetBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		880000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 110000020000000000000001 /* CCCCCompanionNotificationService */;
+			targetProxy = EE0000010000000000000001 /* PBXContainerItemProxy */;
+		};
+		880000020000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 110000030000000000000001 /* CCCCCompanionWidgets */;
+			targetProxy = EE0000020000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		551000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000110000000000000001 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		551000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000110000000000000001 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		552000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/CCCCCompanion.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		552000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/CCCCCompanion.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		553000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationServiceExtension/NotificationService.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationServiceExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX).notification-service";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		553000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationServiceExtension/NotificationService.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = NotificationServiceExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX).notification-service";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		554000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = WidgetExtension/WidgetExtension.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WidgetExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		554000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = WidgetExtension/WidgetExtension.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WidgetExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CCCC_BUNDLE_ID_PREFIX).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		550000010000000000000001 /* Build configuration list for PBXProject "CCCCCompanion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				551000010000000000000001 /* Debug */,
+				551000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		550000020000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				552000010000000000000001 /* Debug */,
+				552000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		550000030000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanionNotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				553000010000000000000001 /* Debug */,
+				553000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		550000040000000000000001 /* Build configuration list for PBXNativeTarget "CCCCCompanionWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				554000010000000000000001 /* Debug */,
+				554000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		990000010000000000000001 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DD0000010000000000000001 /* CCCCCompanionCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 990000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = CCCCCompanionCore;
+		};
+		DD0000020000000000000001 /* CCCCCompanionUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 990000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = CCCCCompanionUI;
+		};
+		DD0000030000000000000001 /* CCCCCompanionCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 990000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = CCCCCompanionCore;
+		};
+		DD0000040000000000000001 /* CCCCCompanionCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 990000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = CCCCCompanionCore;
+		};
+		DD0000050000000000000001 /* CCCCCompanionUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 990000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = CCCCCompanionUI;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = FF0000010000000000000001 /* Project object */;
+}

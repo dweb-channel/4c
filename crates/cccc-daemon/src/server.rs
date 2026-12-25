@@ -18,6 +18,7 @@ use crate::dispatch_concurrency::DispatchLocks;
 use crate::ops::chet_proactive::ChetProactiveScheduler;
 use crate::paths::DaemonPaths;
 use crate::server_actor_activity::ActorActivityService;
+use crate::server_apns_wake::ApnsWakeScheduler;
 use crate::server_automation::AutomationScheduler;
 use crate::server_connection::spawn_connection;
 use crate::server_connections::ConnectionTasks;
@@ -146,6 +147,7 @@ async fn serve_tcp(
     let mut automation = AutomationScheduler::new();
     let mut fallback_auto = FallbackAutoScheduler::new();
     let mut chet_proactive = ChetProactiveScheduler::new();
+    let mut apns_wake = ApnsWakeScheduler::new();
     let reach_restore = crate::ops::ReachRestore::start(paths.home.clone(), dispatch_locks.clone());
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
@@ -172,6 +174,7 @@ async fn serve_tcp(
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
                 fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
                 chet_proactive.trigger(paths.home.clone(), dispatch_locks.clone());
+                apns_wake.trigger(paths.home.clone());
             },
         }
     }
@@ -190,6 +193,7 @@ async fn serve_tcp(
     crate::connect_lan::shutdown(&paths.home).await;
     crate::shared_group_net::shutdown(&paths.home).await;
     chet_proactive.finish().await;
+    apns_wake.finish().await;
     fallback_auto.finish().await;
     automation.finish().await;
     connections.finish().await;
@@ -237,6 +241,7 @@ async fn serve_platform_default(
     let mut automation = AutomationScheduler::new();
     let mut fallback_auto = FallbackAutoScheduler::new();
     let mut chet_proactive = ChetProactiveScheduler::new();
+    let mut apns_wake = ApnsWakeScheduler::new();
     let reach_restore = crate::ops::ReachRestore::start(paths.home.clone(), dispatch_locks.clone());
     let connect_service =
         crate::ops::ConnectService::start(paths.home.clone(), dispatch_locks.clone());
@@ -263,6 +268,7 @@ async fn serve_platform_default(
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
                 fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
                 chet_proactive.trigger(paths.home.clone(), dispatch_locks.clone());
+                apns_wake.trigger(paths.home.clone());
             },
         }
     }
@@ -281,6 +287,7 @@ async fn serve_platform_default(
     crate::connect_lan::shutdown(&paths.home).await;
     crate::shared_group_net::shutdown(&paths.home).await;
     chet_proactive.finish().await;
+    apns_wake.finish().await;
     fallback_auto.finish().await;
     automation.finish().await;
     connections.finish().await;

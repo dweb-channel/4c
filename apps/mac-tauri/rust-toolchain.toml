@@ -1,0 +1,5 @@
+# Tauri 2 需要 Rust 1.92+，独立于根仓库的 1.91.0 锁定版本
+[toolchain]
+channel = "1.94.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -30,6 +30,8 @@ pub(crate) use launch_secretary::{
     INSTRUCTIONS as SECRETARY_INSTRUCTIONS, cleanup_secretary_runtime, secretary_cleanup_pending,
 };
 mod launch_antigravity;
+mod managed_protocol;
+use managed_protocol::{ManagedProtocol, RuntimeProtocol, dispatch};
 mod native_acp;
 pub(crate) use native_acp::{
     hermes_profile, hermes_setup, name as native_acp_name, valid_id as valid_native_acp_id,
@@ -59,6 +61,8 @@ pub(crate) use pi_rpc::{
 };
 mod process;
 mod protocol;
+mod protocol_event;
+pub(super) use protocol_event::{ProtocolEvent, ToolActivity, turn_id as event_turn_id};
 #[cfg(test)]
 mod tests;
 mod turns;
@@ -471,16 +475,6 @@ impl std::fmt::Display for StartupCleanupFailure {
 }
 impl std::error::Error for StartupCleanupFailure {}
 
-enum ManagedProtocol {
-    Codex(ProtocolClient),
-    Acp(AcpClient),
-    Hermes(hermes_gateway::HermesGateway),
-    OpenCode(opencode::v2::OpenCodeClient),
-    Claude(ClaudeClient),
-    ClaudeStream(claude_stream::ClaudeStreamClient),
-    Pi(PiRpcClient),
-}
-
 /// Select the task authority surface without putting grants in MCP descriptors.
 fn task_tool_profile(purpose: SessionPurpose, ordinary: Option<&str>) -> Option<&str> {
     if purpose == SessionPurpose::VoiceSecretary {
@@ -544,162 +538,6 @@ fn add_mcp_session_identity(
             "name":cccc_contracts::group_terminal::MEMBER_INSTANCE_ENV,
             "value":generation
         }));
-    }
-}
-
-impl ManagedProtocol {
-    fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        match self {
-            Self::Codex(protocol) => protocol.subscribe(),
-            Self::Acp(protocol) => protocol.subscribe(),
-            Self::Hermes(protocol) => protocol.subscribe(),
-            Self::OpenCode(protocol) => protocol.subscribe(),
-            Self::Claude(protocol) => protocol.subscribe(),
-            Self::ClaudeStream(protocol) => protocol.subscribe(),
-            Self::Pi(protocol) => protocol.subscribe(),
-        }
-    }
-
-    async fn respond(&self, id: Value, result: Value) -> io::Result<()> {
-        match self {
-            Self::Codex(protocol) => protocol.respond(id, result).await,
-            Self::Acp(protocol) => protocol.respond(id, result).await,
-            Self::Claude(_)
-            | Self::ClaudeStream(_)
-            | Self::Pi(_)
-            | Self::OpenCode(_)
-            | Self::Hermes(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "This managed Runtime does not expose generic JSON-RPC responses",
-            )),
-        }
-    }
-
-    async fn respond_error(&self, id: Value, error: Value) -> io::Result<()> {
-        match self {
-            Self::Codex(protocol) => protocol.respond_error(id, error).await,
-            Self::Acp(protocol) => protocol.respond_error(id, error).await,
-            Self::Claude(_)
-            | Self::ClaudeStream(_)
-            | Self::Pi(_)
-            | Self::OpenCode(_)
-            | Self::Hermes(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "This managed Runtime does not expose generic JSON-RPC responses",
-            )),
-        }
-    }
-
-    async fn close(&self) -> io::Result<()> {
-        match self {
-            Self::Codex(protocol) => {
-                protocol.close().await;
-                Ok(())
-            }
-            Self::Acp(protocol) => {
-                if !protocol.close().await {
-                    tracing::warn!("managed ACP client did not close in time and was aborted");
-                }
-                Ok(())
-            }
-            Self::Hermes(protocol) => {
-                protocol.close().await;
-                Ok(())
-            }
-            Self::Claude(protocol) => protocol.close().await,
-            Self::ClaudeStream(protocol) => {
-                protocol.close().await;
-                Ok(())
-            }
-            Self::OpenCode(protocol) => {
-                protocol.close().await;
-                Ok(())
-            }
-            Self::Pi(protocol) => {
-                protocol.close().await;
-                Ok(())
-            }
-        }
-    }
-
-    /// Best-effort stop request for sessions that are not owned process trees.
-    /// Process-backed providers are children and die with this process.
-    async fn kill_request(&self) -> io::Result<()> {
-        match self {
-            Self::Codex(_)
-            | Self::Acp(_)
-            | Self::ClaudeStream(_)
-            | Self::Pi(_)
-            | Self::OpenCode(_)
-            | Self::Hermes(_) => Ok(()),
-            Self::Claude(protocol) => protocol.kill_request().await,
-        }
-    }
-
-    async fn register_native_input(&self, delegation_id: &str, text: &str) -> io::Result<()> {
-        match self {
-            // Codex uses exact turn/steer whenever an active turn id exists. The only native-input
-            // fallback is the short thread-start admission window, whose next turn is correlated
-            // by the lifecycle owner.
-            Self::Codex(_) => Ok(()),
-            Self::Acp(protocol) => protocol.register_native_input(delegation_id, text).await,
-            Self::OpenCode(protocol) => protocol.register_native_input(delegation_id, text).await,
-            Self::Claude(protocol) => protocol.register_native_input(delegation_id, text).await,
-            Self::ClaudeStream(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "A structured Claude session has no native terminal",
-            )),
-            Self::Pi(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Pi RPC has no native terminal attachment",
-            )),
-            Self::Hermes(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Hermes host prompts use the Gateway",
-            )),
-        }
-    }
-
-    async fn forget_native_input(&self, delegation_id: &str) -> io::Result<()> {
-        match self {
-            Self::Codex(_) => Ok(()),
-            Self::Acp(protocol) => protocol.forget_native_input(delegation_id).await,
-            Self::OpenCode(protocol) => protocol.forget_native_input(delegation_id).await,
-            Self::Claude(protocol) => protocol.forget_native_input(delegation_id).await,
-            Self::ClaudeStream(_) | Self::Pi(_) | Self::Hermes(_) => Ok(()),
-        }
-    }
-
-    fn running(&self) -> bool {
-        match self {
-            Self::Claude(protocol) => protocol.running(),
-            Self::ClaudeStream(protocol) => protocol.running(),
-            Self::Pi(protocol) => protocol.running(),
-            Self::Hermes(protocol) => protocol.running(),
-            Self::OpenCode(protocol) => protocol.running(),
-            Self::Codex(_) | Self::Acp(_) => true,
-        }
-    }
-
-    #[cfg(test)]
-    fn publish_for_test(&self, event: AnalystEvent) {
-        match self {
-            Self::Codex(protocol) => {
-                let _ = protocol.events.send(event);
-            }
-            Self::Acp(protocol) => {
-                let _ = protocol.events.send(event);
-            }
-            Self::Claude(protocol) => {
-                let _ = protocol.events.send(event);
-            }
-            Self::ClaudeStream(protocol) => {
-                let _ = protocol.events.send(event);
-            }
-            Self::Pi(protocol) => protocol.publish_for_test(event),
-            Self::Hermes(protocol) => protocol.publish_for_test(event),
-            Self::OpenCode(protocol) => protocol.publish_for_test(event),
-        }
     }
 }
 

@@ -1,0 +1,452 @@
+import CCCCCompanionCore
+import SwiftUI
+
+#if os(iOS)
+import AVFoundation
+import UIKit
+#endif
+
+/// QR 扫码配对与手动粘贴配对页：
+/// - 真机实时摄像头扫描 `#22` 配对二维码；
+/// - 亦支持粘贴 JSON / `cccc://pair` 链接与填写 LAN 地址；
+/// - 扫码解析后展示 Host 身份、公钥指纹和授予权限，确认后再签发 Ed25519 兑换。
+public struct PairingView: View {
+    @Bindable var store: CompanionStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var rawQRInput: String = ""
+    @State private var parsedPayload: DevicePairingPayload?
+    @State private var endpointString: String = ""
+    @State private var hostDisplayName: String = ""
+    @State private var deviceName: String = Self.defaultDeviceName()
+    @State private var errorMessage: String?
+    @State private var isSubmitting: Bool = false
+    @State private var isScannerActive: Bool = true
+
+    public init(store: CompanionStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: CompanionTheme.Spacing.lg) {
+                    if let payload = parsedPayload {
+                        confirmationCard(for: payload)
+                    } else {
+                        scannerSection
+                        manualPasteSection
+                    }
+
+                    if let errorMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(CompanionTheme.errorCrimson)
+                            Text(errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(CompanionTheme.errorCrimson)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                                .fill(CompanionTheme.errorCrimson.opacity(0.08))
+                        )
+                    }
+                }
+                .padding(CompanionTheme.Spacing.md)
+            }
+            .background(CompanionTheme.canvas.ignoresSafeArea())
+            .navigationTitle("Pair host")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                if parsedPayload != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Rescan") {
+                            withAnimation(CompanionMotion.snappy) {
+                                parsedPayload = nil
+                                errorMessage = nil
+                                isScannerActive = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Scanner
+
+    private var scannerSection: some View {
+        ZStack {
+            #if os(iOS)
+            QRCodeScannerRepresentable(isRunning: $isScannerActive) { scanned in
+                handleRawPayload(scanned)
+            }
+            #else
+            Rectangle()
+                .fill(CompanionTheme.secondarySurface)
+                .overlay {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 42, weight: .ultraLight))
+                        .foregroundStyle(CompanionTheme.inkTertiary)
+                }
+            #endif
+
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
+                .frame(width: 196, height: 196)
+        }
+        .frame(height: 260)
+        .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private var manualPasteSection: some View {
+        VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
+            Text("Or paste pairing payload")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(CompanionTheme.inkSecondary)
+
+            TextField("Paste QR JSON or cccc://pair link", text: $rawQRInput, axis: .vertical)
+                .lineLimit(2...5)
+                .font(.footnote.monospaced())
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                        .fill(CompanionTheme.secondarySurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                        .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                )
+
+            Button {
+                handleRawPayload(rawQRInput)
+            } label: {
+                Text("Continue")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .foregroundStyle(CompanionTheme.inkInverse)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(
+                                rawQRInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ? CompanionTheme.inkTertiary.opacity(0.35)
+                                    : CompanionTheme.accentCharcoal
+                            )
+                    )
+            }
+            .disabled(rawQRInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .buttonStyle(TactileButtonStyle())
+        }
+    }
+
+    // MARK: - Confirmation
+
+    private func confirmationCard(for payload: DevicePairingPayload) -> some View {
+        VStack(alignment: .leading, spacing: CompanionTheme.Spacing.md) {
+            VStack(alignment: .leading, spacing: 10) {
+                metaRow(label: "Host ID", value: payload.hostId, monospaced: true)
+                Divider().overlay(CompanionTheme.hairline)
+                metaRow(
+                    label: "Host Key",
+                    value: truncatedFingerprint(payload.hostPublicKey),
+                    monospaced: true
+                )
+                Divider().overlay(CompanionTheme.hairline)
+                metaRow(
+                    label: "Device Key",
+                    value: store.loadDevicePublicKeyFingerprint(),
+                    monospaced: true
+                )
+                if let scopes = payload.scopes, !scopes.isEmpty {
+                    Divider().overlay(CompanionTheme.hairline)
+                    HStack {
+                        Text("Scopes")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(CompanionTheme.inkSecondary)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            ForEach(scopes) { scope in
+                                Text(scope.displayName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(CompanionTheme.inkPrimary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(CompanionTheme.subtleFill))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(CompanionTheme.Spacing.md)
+            .background(
+                RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                    .fill(CompanionTheme.secondarySurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                    .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+            )
+
+            VStack(alignment: .leading, spacing: CompanionTheme.Spacing.xs) {
+                Text("Host address")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                TextField("http://192.168.1.24:8848", text: $endpointString)
+                    .font(.subheadline.monospaced())
+                    #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(CompanionTheme.secondarySurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                    )
+
+                Text("Host name")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                    .padding(.top, 4)
+                TextField("Mac Studio", text: $hostDisplayName)
+                    .font(.subheadline)
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(CompanionTheme.secondarySurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                    )
+
+                Text("This device")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                    .padding(.top, 4)
+                TextField("iPhone", text: $deviceName)
+                    .font(.subheadline)
+                    .padding(11)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(CompanionTheme.secondarySurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                    )
+            }
+
+            Button {
+                submitPairing(payload)
+            } label: {
+                HStack(spacing: 8) {
+                    if isSubmitting {
+                        ProgressView().tint(CompanionTheme.inkInverse)
+                    }
+                    Text(isSubmitting ? "Pairing…" : "Pair with Ed25519 key")
+                        .font(.body.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .foregroundStyle(CompanionTheme.inkInverse)
+                .background(
+                    RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                        .fill(CompanionTheme.accentCharcoal)
+                )
+            }
+            .disabled(isSubmitting)
+            .buttonStyle(TactileButtonStyle())
+        }
+    }
+
+    private func metaRow(label: String, value: String, monospaced: Bool) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(CompanionTheme.inkSecondary)
+            Spacer()
+            Text(value)
+                .font(monospaced ? .caption.monospaced() : .caption)
+                .foregroundStyle(CompanionTheme.inkPrimary)
+                .lineLimit(1)
+        }
+    }
+
+    private func handleRawPayload(_ raw: String) {
+        errorMessage = nil
+        do {
+            let payload = try QRPairingParser.parse(raw)
+            withAnimation(CompanionMotion.snappy) {
+                parsedPayload = payload
+                isScannerActive = false
+                if let url = payload.baseURL {
+                    endpointString = url.absoluteString
+                }
+                if hostDisplayName.isEmpty {
+                    hostDisplayName = payload.hostLabel ?? payload.baseURL?.host ?? ""
+                }
+            }
+            CompanionHaptics.success()
+        } catch {
+            errorMessage = error.localizedDescription
+            CompanionHaptics.warning()
+        }
+    }
+
+    private func submitPairing(_ payload: DevicePairingPayload) {
+        let trimmedEndpoint = endpointString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmedEndpoint),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else {
+            errorMessage = "Enter a valid http:// or https:// host address."
+            return
+        }
+
+        isSubmitting = true
+        errorMessage = nil
+        Task {
+            defer { isSubmitting = false }
+            do {
+                _ = try await store.completePairing(
+                    payload: payload,
+                    endpoint: url,
+                    hostDisplayName: hostDisplayName,
+                    deviceName: deviceName.isEmpty ? Self.defaultDeviceName() : deviceName
+                )
+                CompanionHaptics.success()
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+                CompanionHaptics.warning()
+            }
+        }
+    }
+
+    private func truncatedFingerprint(_ key: String) -> String {
+        guard key.count > 16 else { return key }
+        return "\(key.prefix(8))…\(key.suffix(8))"
+    }
+
+    private static func defaultDeviceName() -> String {
+        #if os(iOS)
+        UIDevice.current.name
+        #else
+        "iPhone"
+        #endif
+    }
+}
+
+#if os(iOS)
+/// 基于 AVFoundation 的轻量原生二维码扫描视图。
+private struct QRCodeScannerRepresentable: UIViewRepresentable {
+    @Binding var isRunning: Bool
+    let onCodeScanned: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onCodeScanned: onCodeScanned)
+    }
+
+    func makeUIView(context: Context) -> CameraPreviewView {
+        let view = CameraPreviewView()
+        context.coordinator.configure(in: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: CameraPreviewView, context: Context) {
+        context.coordinator.setRunning(isRunning)
+    }
+
+    final class CameraPreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer {
+            layer as! AVCaptureVideoPreviewLayer
+        }
+    }
+
+    final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+        private let onCodeScanned: (String) -> Void
+        private let session = AVCaptureSession()
+        private let sessionQueue = DispatchQueue(label: "io.cccc.companion.qr.scanner")
+        private var isConfigured = false
+        private var hasDeliveredCode = false
+
+        init(onCodeScanned: @escaping (String) -> Void) {
+            self.onCodeScanned = onCodeScanned
+        }
+
+        @MainActor
+        func configure(in view: CameraPreviewView) {
+            view.backgroundColor = .secondarySystemBackground
+            view.previewLayer.session = session
+            view.previewLayer.videoGravity = .resizeAspectFill
+
+            sessionQueue.async { [weak self] in
+                guard let self, !self.isConfigured else { return }
+                guard let device = AVCaptureDevice.default(for: .video),
+                      let input = try? AVCaptureDeviceInput(device: device),
+                      self.session.canAddInput(input)
+                else {
+                    return
+                }
+                self.session.beginConfiguration()
+                self.session.addInput(input)
+                let output = AVCaptureMetadataOutput()
+                if self.session.canAddOutput(output) {
+                    self.session.addOutput(output)
+                    output.setMetadataObjectsDelegate(self, queue: .main)
+                    output.metadataObjectTypes = [.qr]
+                }
+                self.session.commitConfiguration()
+                self.isConfigured = true
+                self.session.startRunning()
+            }
+        }
+
+        func setRunning(_ shouldRun: Bool) {
+            sessionQueue.async { [weak self] in
+                guard let self, self.isConfigured else { return }
+                if shouldRun {
+                    self.hasDeliveredCode = false
+                    if !self.session.isRunning {
+                        self.session.startRunning()
+                    }
+                } else if self.session.isRunning {
+                    self.session.stopRunning()
+                }
+            }
+        }
+
+        func metadataOutput(
+            _ output: AVCaptureMetadataOutput,
+            didOutput metadataObjects: [AVMetadataObject],
+            from connection: AVCaptureConnection
+        ) {
+            guard !hasDeliveredCode,
+                  let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+                  let value = readable.stringValue
+            else { return }
+            hasDeliveredCode = true
+            onCodeScanned(value)
+        }
+    }
+}
+#endif

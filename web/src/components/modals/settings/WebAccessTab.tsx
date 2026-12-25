@@ -18,6 +18,7 @@ import { useWebAccessSessionSummaries } from "./useWebAccessSessionSummaries";
 import { WebAccessReachabilityActions } from "./WebAccessReachabilityActions";
 import { WebAccessSections } from "./WebAccessSections";
 import { WebAccessTokenPages } from "./WebAccessTokenPages";
+import { CompanionDevicesSection } from "./CompanionDevicesSection";
 import * as api from "../../../services/api";
 import { endConnectFrame } from "../../../features/connect/protocol";
 import { unbindBeforeSignOut } from "../../../features/pushNotifications/subscription";
@@ -162,6 +163,7 @@ export function WebAccessTab({
   const [groups, setGroups] = useState<GroupMeta[]>([]);
 
   const [busy, setBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState("overview");
   const [saveBusy, setSaveBusy] = useState(false);
   const [applyBusy, setApplyBusy] = useState(false);
   const [startBusy, setStartBusy] = useState(false);
@@ -1450,6 +1452,14 @@ export function WebAccessTab({
         isActive={isActive}
         focusReach={focusReach}
         reachSectionRef={reachSectionRef}
+        onSectionChange={setActiveSection}
+        devices={
+          <CompanionDevicesSection
+            isDark={isDark}
+            active={Boolean(isActive && activeSection === "devices")}
+            adminAllowed={session ? Boolean(session.is_admin) : true}
+          />
+        }
         tokens={
           <section className={settingsWorkspaceShellClass(isDark)}>
             <div className={settingsWorkspaceHeaderClass(isDark)}>

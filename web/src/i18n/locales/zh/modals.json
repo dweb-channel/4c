@@ -734,7 +734,7 @@
   "codexVoiceDevicesUnavailable": "当前浏览器无法列出音频设备。",
   "codexVoiceOutputSelectionUnavailable": "当前浏览器使用系统默认扬声器。",
   "codexVoiceAnalystRuntimeHint": "使用受支持的 Runtime Profile，也可直接配置；Chet 的凭据与 Realtime Voice 登录彼此独立。",
-  "codexVoiceAnalystSupportedRuntimesHint": "可选 Runtime 以上方列表为准。标注 ACP 或 RPC 的选项使用该 Runtime 的受控会话，没有原生终端。",
+  "codexVoiceAnalystSupportedRuntimesHint": "以上为可选运行时。Claude Code、Codex 及标注 ACP / RPC 的选项走后台受控会话，不开原生终端。",
   "codexVoiceAnalystCommandHint": "启动命令语法与对应的工作组智能体一致；managed session、YOLO、MCP、工作目录和 attach 参数由 CCCC 管理。",
   "codexVoiceAnalystCompatibleProfilesEmpty": "没有可用的兼容 Runtime Profile。请在“设置 > 整个实例 > 智能体配置库”中创建，或使用“自定义”。",
   "codexVoiceAnalystProfileDetails": "查看启动详情",

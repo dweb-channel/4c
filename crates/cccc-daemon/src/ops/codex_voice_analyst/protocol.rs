@@ -150,10 +150,6 @@ impl ProtocolClient {
         self.respond(rpc_id, result).await
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
     pub(super) async fn request(
         &self,
         method: &str,

@@ -406,6 +406,70 @@ pub fn cursors(home: &HomeLayout, group_id: &str) -> io::Result<BTreeMap<String,
     Ok(load_effective(home, group_id)?.cursors)
 }
 
+/// Advances the user's read cursor monotonically to `event_id` (or the latest
+/// ledger event when omitted). Idempotent on repeat calls and never moves
+/// backward; does not touch agent Mail inboxes or emit `mail.read` events.
+pub fn set_user_cursor(
+    home: &HomeLayout,
+    group_id: &str,
+    event_id: Option<&str>,
+) -> io::Result<(String, String, bool)> {
+    let store = GroupStore::new(home.clone())?;
+    let ledger_path = store.ledger_path(group_id)?;
+    let requested = event_id.map(str::trim).filter(|value| !value.is_empty());
+
+    let target = match requested {
+        Some(id) => ledger::find_event(&ledger_path, id)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("event not found in group ledger: {id}"),
+            )
+        })?,
+        None => {
+            let mut latest: Option<Event> = None;
+            let _ = ledger::visit_newest_first(&ledger_path, |ev| {
+                latest = Some(ev);
+                ControlFlow::Break(())
+            });
+            let Some(ev) = latest else {
+                return Ok((String::new(), String::new(), false));
+            };
+            ev
+        }
+    };
+
+    let cursor_path = path(home, group_id)?;
+    let lock_path = cursor_path.with_file_name("read_cursors.json.lock");
+    with_exclusive_lock(&lock_path, || {
+        let mut state = load_raw(home, group_id)?;
+        if let Some(current_id) = state.cursors.get("user").cloned() {
+            if current_id == target.id {
+                return Ok((target.id.clone(), target.ts.clone(), false));
+            }
+            // Monotonic guard: walk newest-first; if current cursor is seen before
+            // target, the user has already read past target.
+            let mut current_is_newer = false;
+            let _ = ledger::visit_newest_first(&ledger_path, |ev| {
+                if ev.id == current_id {
+                    current_is_newer = true;
+                    return ControlFlow::Break(());
+                }
+                if ev.id == target.id {
+                    return ControlFlow::Break(());
+                }
+                ControlFlow::Continue(())
+            });
+            if current_is_newer {
+                let (ev_id, ts, _) = cursor_details(home, group_id, "user")?;
+                return Ok((ev_id, ts, false));
+            }
+        }
+        state.cursors.insert("user".into(), target.id.clone());
+        save(home, group_id, &state, "user", &target.ts)?;
+        Ok((target.id.clone(), target.ts.clone(), true))
+    })
+}
+
 pub fn is_mail_for_actor(group: &GroupDoc, event: &Event, actor_id: &str) -> bool {
     event.kind == "chat.message"
         && event.data.get("message_mode").and_then(Value::as_str) == Some("mail")

@@ -18,7 +18,7 @@ async fn an_abandoned_correlated_start_cannot_defer_every_later_event_forever() 
         )
         .await;
         let client = std::sync::Arc::new(ProtocolClient::new(client, "fixture-start".into(), None));
-        let mut events = client.subscribe();
+        let mut events = client.events.subscribe();
         let request = {
             let client = std::sync::Arc::clone(&client);
             tokio::spawn(async move {
@@ -100,7 +100,7 @@ async fn remote_close_records_code_without_logging_peer_reason() {
     )
     .await;
     let client = ProtocolClient::new(client, "fixture-generation".into(), None);
-    let mut events = client.subscribe();
+    let mut events = client.events.subscribe();
     server
         .send(Message::Close(Some(CloseFrame {
             code: CloseCode::Away,
@@ -185,7 +185,7 @@ async fn abrupt_peer_eof_is_distinct_from_a_close_frame_or_invalid_protocol() {
     )
     .await;
     let client = ProtocolClient::new(client, "fixture-eof".into(), None);
-    let mut events = client.subscribe();
+    let mut events = client.events.subscribe();
     drop(server);
     let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await

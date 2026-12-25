@@ -104,7 +104,7 @@ done"#,
             PromptCompletion::BoundedPostResponseDrain,
         )
         .expect("client");
-        let mut events = client.subscribe();
+        let mut events = client.events.subscribe();
         client
             .request("session/new", json!({}), Duration::from_secs(2))
             .await

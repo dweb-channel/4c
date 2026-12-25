@@ -430,7 +430,7 @@ async fn codex_structured_normalizes_stream_filters_commentary_and_answers_inter
     let ev1 = recv_event(&mut events).await;
     assert_eq!(ev1.message["method"], "cccc/approvalRequired");
     assert!(ev1.message.get("id").is_none());
-    let q_req_id = ev1.message["params"]["requestId"]
+    let q_req_id = ev1.message["params"]["request_id"]
         .as_str()
         .expect("question req id")
         .to_owned();
@@ -438,7 +438,7 @@ async fn codex_structured_normalizes_stream_filters_commentary_and_answers_inter
     let ev2 = recv_event(&mut events).await;
     assert_eq!(ev2.message["method"], "cccc/approvalRequired");
     assert!(ev2.message.get("id").is_none());
-    let el_req_id = ev2.message["params"]["requestId"]
+    let el_req_id = ev2.message["params"]["request_id"]
         .as_str()
         .expect("elicitation req id")
         .to_owned();

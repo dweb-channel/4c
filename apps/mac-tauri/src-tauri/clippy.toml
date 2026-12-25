@@ -1,0 +1,2 @@
+# 独立 Cargo workspace 的 Clippy 配置，不继承根仓库仅适用于核心 crates 的 tokio::process 禁用规则
+disallowed-methods = []

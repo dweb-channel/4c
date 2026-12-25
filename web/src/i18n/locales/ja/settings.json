@@ -1546,6 +1546,63 @@
   "webAccess": {
     "pwaInsecure": "このページは HTTPS で開かれていません。ブラウザーは CCCC のアプリとしてのインストールや通知を許可しません。スマートフォンでは、公開アドレスやトンネルなど HTTPS のアドレスから開いてください。",
     "overviewTab": "概要",
+    "companionDevicesTab": "コンパニオン端末",
+    "companion": {
+      "title": "コンパニオン端末",
+      "description": "スマートフォンやコンパニオンアプリをペアリングして、待機項目の確認・返信・承認を行えます。",
+      "pairNew": "端末をペアリング",
+      "empty": "ペアリング済みの端末はまだありません。",
+      "activeSummary": "有効 {{active}} 台 · 合計 {{total}} 台",
+      "statusActive": "有効",
+      "statusRevoked": "取り消し済み",
+      "pairedAt": "ペアリング: {{time}}",
+      "lastSeen": "最終利用: {{time}}",
+      "revoke": "取り消す",
+      "confirmRevoke": "取り消しを確定",
+      "revoking": "取り消し中…",
+      "revokedNotice": "「{{name}}」のアクセスを取り消しました。",
+      "loadFailed": "端末一覧の読み込みに失敗しました。",
+      "revokeFailed": "端末の取り消しに失敗しました。もう一度お試しください。",
+      "bootstrapRequired": "コンパニオン端末をペアリングする前に、先に最初の管理者アクセストークンを作成してください。",
+      "unsupported": "実行中のバックエンドはコンパニオン端末のペアリングに未対応です。更新して再起動してください。",
+      "pairDialogTitle": "新しい端末をペアリング",
+      "pairDialogSubtitle": "端末名と権限を選び、一時的な QR コードを生成します。",
+      "scanSubtitle": "コンパニオンアプリでこの QR コードをスキャンしてください。",
+      "deviceLabel": "端末名（任意）",
+      "deviceLabelPlaceholder": "例: iPhone、仕事用スマホ",
+      "scopesLabel": "付与する権限",
+      "scopes": {
+        "read": {
+          "short": "閲覧",
+          "label": "閲覧",
+          "hint": "グループ状況・未読の完了通知・待機一覧を表示"
+        },
+        "reply": {
+          "short": "返信",
+          "label": "返信",
+          "hint": "メンバーからの質問やメッセージに返信"
+        },
+        "approve": {
+          "short": "承認",
+          "label": "承認",
+          "hint": "メンバーの承認リクエストを許可または拒否"
+        }
+      },
+      "generateQr": "QR コードを生成",
+      "generating": "生成中…",
+      "regenerate": "再生成",
+      "pairingFailed": "QR コードの生成に失敗しました。もう一度お試しください。",
+      "qrAriaLabel": "コンパニオン端末ペアリング用 QR コード",
+      "expiresIn": "残り {{time}}",
+      "qrExpired": "有効期限切れ",
+      "copyPayload": "コードをコピー",
+      "copied": "コピーしました",
+      "copyFailed": "自動コピーできませんでした。下のコードを手動でコピーしてください。",
+      "showPayload": "コードを表示",
+      "hidePayload": "コードを隠す",
+      "ephemeralNotice": "ペアリング資格情報は画面を閉じると即座にメモリから消去されます。",
+      "done": "完了"
+    },
     "title": "Web アクセス",
     "description": "Web に到達できる相手と、到達後にサインインできる相手を管理します。",
     "refresh": "更新",

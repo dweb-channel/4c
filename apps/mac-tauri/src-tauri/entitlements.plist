@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- WKWebView JavaScriptCore JIT 所需 -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- 本地与外部 daemon 通信及更新检查 -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <!-- 允许内置 sidecar 监听本地回环端口 -->
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <!-- 非 App Sandbox，确保托管的 cccc sidecar 可按需拉起本机编码助手与终端会话 -->
+    <key>com.apple.security.app-sandbox</key>
+    <false/>
+</dict>
+</plist>

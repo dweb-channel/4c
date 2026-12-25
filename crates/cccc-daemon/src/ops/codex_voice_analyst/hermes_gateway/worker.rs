@@ -6,6 +6,7 @@ use super::{
 use crate::ops::codex_voice_analyst::{
     AnalystEvent, MANAGED_AGENT_DISCONNECTED_METHOD, SessionPurpose,
 };
+use crate::ops::codex_voice_analyst::{ProtocolEvent, ToolActivity};
 use crate::ops::runtime_session::native_acp::PromptReceipt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -447,11 +448,12 @@ impl Worker {
         );
         match projected {
             Some(TurnEvent::Started(execution)) => self.started(execution),
-            Some(TurnEvent::Delta(text)) => self.emit(
-                "item/agentMessage/delta",
-                json!({
-                    "threadId":self.session_id,"turnId":id,"delta":text,
-                }),
+            Some(TurnEvent::Delta(text)) => self.publish(
+                &id,
+                ProtocolEvent::MessageDelta {
+                    item: None,
+                    delta: text,
+                },
                 None,
             ),
             Some(TurnEvent::Completed {
@@ -472,11 +474,14 @@ impl Worker {
                 tool_id,
                 name,
                 phase,
-            }) => self.emit(
-                "cccc/toolActivity",
-                json!({
-                    "threadId":self.session_id, "turnId":id, "itemId":tool_id,
-                    "title":name, "phase":phase, "itemType":"toolCall",
+            }) => self.publish(
+                &id,
+                ProtocolEvent::Tool(ToolActivity {
+                    title: name,
+                    item: Some(tool_id),
+                    phase: Some(phase),
+                    item_type: Some("toolCall"),
+                    detail: None,
                 }),
                 None,
             ),
@@ -531,9 +536,9 @@ impl Worker {
             }
         }
         self.approval_status(true);
-        self.emit(
-            "cccc/approvalRequired",
-            json!({"threadId":self.session_id,"turnId":id}),
+        self.publish(
+            id,
+            ProtocolEvent::ApprovalRequired { request_id: None },
             None,
         );
         Ok(())
@@ -550,11 +555,7 @@ impl Worker {
         let id = current.id.clone();
         let delegation = current.delegation.clone();
         let reply = current.start_reply.take();
-        self.emit(
-            "turn/started",
-            json!({"threadId":self.session_id,"turn":{"id":id}}),
-            Some(delegation),
-        );
+        self.publish(&id, ProtocolEvent::TurnStarted, Some(delegation));
         if let Some(reply) = reply {
             let _ = reply.send(Ok(id));
         }
@@ -578,14 +579,15 @@ impl Worker {
         }
         if current.execution.is_some() {
             if let Some(text) = text.filter(|_| outcome == Outcome::Completed) {
-                self.emit("item/completed", json!({
-                    "threadId":self.session_id,"turnId":current.id,"item":{"type":"agentMessage","text":text},
-                }), None);
+                self.publish(&current.id, ProtocolEvent::message(None, text), None);
             }
-            self.emit("turn/completed", json!({
-                "threadId":self.session_id,"turn":{"id":current.id,"status":outcome.status(),
-                    "error":(outcome == Outcome::Unconfirmed).then_some("Hermes could not confirm the turn outcome")},
-            }), None);
+            let error = (outcome == Outcome::Unconfirmed)
+                .then_some("Hermes could not confirm the turn outcome");
+            self.publish(
+                &current.id,
+                ProtocolEvent::completed(outcome.status(), error),
+                None,
+            );
         }
     }
 
@@ -709,10 +711,18 @@ impl Worker {
         );
     }
 
+    fn publish(&self, turn: &str, event: ProtocolEvent<'_>, delegation_id: Option<String>) {
+        self.send(event.frame(&self.session_id, turn), delegation_id);
+    }
+
     fn emit(&self, method: &str, params: Value, delegation_id: Option<String>) {
+        self.send(json!({"method":method,"params":params}), delegation_id);
+    }
+
+    fn send(&self, message: Value, delegation_id: Option<String>) {
         let _ = self.events.send(AnalystEvent {
             generation: self.generation.clone(),
-            message: json!({"method":method,"params":params}),
+            message,
             requested_delegation_id: delegation_id,
         });
     }

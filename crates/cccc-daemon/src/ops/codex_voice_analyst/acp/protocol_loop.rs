@@ -1,6 +1,6 @@
 use super::deepseek;
 use super::events::{
-    ActiveTurn, ToolCall, handle_notification, publish_approval_required,
+    ActiveTurn, ToolCall, handle_notification, publish, publish_approval_required,
     publish_permission_status, publish_started, settle_report, settle_turn,
     status_from_stop_reason,
 };
@@ -13,7 +13,9 @@ use super::{
     AcpCommand, AnalystEvent, MANAGED_AGENT_DISCONNECTED_METHOD, PermissionPolicy, PrivateValues,
     PromptCompletion, TurnEnd,
 };
-use crate::ops::codex_voice_analyst::{MANAGED_AGENT_DELEGATION_ATTACHED_METHOD, native_input};
+use crate::ops::codex_voice_analyst::{
+    MANAGED_AGENT_DELEGATION_ATTACHED_METHOD, ProtocolEvent, native_input,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -513,7 +515,8 @@ pub(super) async fn run(
                                 let (token, permission) = pending_request(message, &active.as_ref().expect("live ACP permission").turn_id);
                                 if let Ok(mut items) = permissions.lock() { items.insert(token, permission); }
                                 publish_permission_status(&events, &generation, &session_id, true);
-                                let _ = events.send(AnalystEvent {generation:generation.clone(),requested_delegation_id:None,message:json!({"method":"cccc/approvalRequired","params":{"threadId":session_id}})});
+                                // This notice has never named its turn.
+                                publish(&events, &generation, ProtocolEvent::ApprovalRequired { request_id: None }.frame(&session_id, ""));
                                 continue;
                             }
                             let (result, allowed) =

@@ -211,7 +211,7 @@ async fn only_chet_accepts_pi_slash_expansion_without_extra_commands() {
         SessionPurpose::VoiceSecretary,
     ] {
         let f = Fixture::for_purpose(purpose);
-        let mut events = f.client.subscribe();
+        let mut events = f.client.events.subscribe();
         let result = f
             .client
             .start_prompt("fixture-session", "d", "/tpl hello")
@@ -261,7 +261,7 @@ async fn pi_pending_acceptance_and_exact_turn_cancellation_clear_queue_before_ab
             .kind(),
         io::ErrorKind::Interrupted
     );
-    let mut events = f.client.subscribe();
+    let mut events = f.client.events.subscribe();
     let id = f
         .client
         .start_prompt("fixture-session", "hold", "hold")
@@ -311,7 +311,7 @@ async fn pi_pending_acceptance_and_exact_turn_cancellation_clear_queue_before_ab
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pi_only_live_dialogs_count_against_identity_and_capacity() {
     let f = Fixture::new();
-    let mut events = f.client.subscribe();
+    let mut events = f.client.events.subscribe();
     for (prompt, expired_count) in [("dialog-expired-reuse", 1), ("dialog-expired-burst", 65)] {
         let turn = f
             .client
@@ -344,7 +344,7 @@ async fn pi_only_live_dialogs_count_against_identity_and_capacity() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pi_interaction_tokens_reject_cancelled_provider_id_reuse() {
     let f = Fixture::new();
-    let mut events = f.client.subscribe();
+    let mut events = f.client.events.subscribe();
     let old = f
         .client
         .start_prompt("fixture-session", "old", "dialog-old")
@@ -583,7 +583,7 @@ async fn pi_actor_and_secretary_share_control_but_not_receipt_authority() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pi_idle_abort_ack_does_not_release_an_unsettled_prompt_preflight() {
     let f = Fixture::new();
-    let mut events = f.client.subscribe();
+    let mut events = f.client.events.subscribe();
     let turn = f
         .client
         .start_prompt("fixture-session", "preflight", "preflight-dialog")
