@@ -32,10 +32,10 @@ export function voiceRuntimeUsesAcp(runtime?: string): boolean {
 }
 
 /**
- * Chet 运行时对应的结构化会话模式：ACP 家族走 `acp`，Claude / Codex 默认走 `structured`
- * 直接接入结构化对话流（不附带终端 TUI），其余保持默认。
+ * Chet 与语音秘书共用的结构化会话模式规则：ACP 家族走 `acp`，Claude / Codex 默认走
+ * `structured` 直接接入结构化输出流（不附带终端 TUI），其余保持默认。
  */
-export function voiceRuntimeModeForChet(runtime?: string): "acp" | "structured" | undefined {
+export function voiceRuntimeMode(runtime?: string): "acp" | "structured" | undefined {
   if (supportsAcpMode(runtime)) return "acp";
   if (supportsStructuredMode(runtime)) return "structured";
   return undefined;

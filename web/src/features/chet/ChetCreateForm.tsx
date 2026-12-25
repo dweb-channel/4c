@@ -11,7 +11,7 @@ import {
   emptyVoiceAnalystSettings,
   managedAnalystRuntimes,
 } from "../codexVoice/codexVoiceAnalystSettingsModel";
-import { structuredVoiceRuntimeLabel, voiceRuntimeModeForChet } from "../voice/voiceRuntimeOptions";
+import { structuredVoiceRuntimeLabel, voiceRuntimeMode } from "../voice/voiceRuntimeOptions";
 import { CHET_NAME_MAX, chetManageErrorText } from "./chetErrors";
 
 /** A new Chet's name and Runtime; the rest is in its settings. */
@@ -47,7 +47,7 @@ export function ChetCreateForm({
     onSavingChange(true);
     setError("");
     const { runtime_mode: _defaultMode, ...baseSettings } = emptyVoiceAnalystSettings;
-    const runtimeMode = voiceRuntimeModeForChet(runtime);
+    const runtimeMode = voiceRuntimeMode(runtime);
     const response = await createChet(name.trim(), {
       ...baseSettings,
       runtime,

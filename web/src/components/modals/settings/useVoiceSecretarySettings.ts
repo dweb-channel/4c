@@ -19,10 +19,7 @@ import {
   saveVoiceRuntimeProfile,
   type VoiceProfileCheckpoint,
 } from "../../../features/voice/saveVoiceRuntimeProfile";
-import {
-  secretaryRuntimes,
-  voiceRuntimeUsesAcp,
-} from "../../../features/voice/voiceRuntimeOptions";
+import { secretaryRuntimes, voiceRuntimeMode } from "../../../features/voice/voiceRuntimeOptions";
 
 export const defaultSecretaryPreferences: api.SecretaryPreferences = {
   recognition_backend: "browser_asr",
@@ -33,12 +30,11 @@ export const defaultSecretaryPreferences: api.SecretaryPreferences = {
   auto_document_max_window_seconds: 300,
   guidance: "",
 };
-function draft(
-  value: api.GlobalVoiceSecretarySettings,
-): VoiceAnalystDraftSettings<"default" | "acp"> {
+function draft(value: api.GlobalVoiceSecretarySettings): VoiceAnalystDraftSettings {
+  const runtime = value.runtime || "";
   return {
-    runtime: value.runtime || "",
-    runtime_mode: value.runtime_mode || "default",
+    runtime,
+    runtime_mode: voiceRuntimeMode(runtime) || value.runtime_mode || "default",
     command: formatRuntimeCommand(value.command),
     profile_id: value.profile_id || "",
     profile_scope: value.profile_scope === "user" ? "user" : "global",
@@ -241,7 +237,7 @@ export function useVoiceSecretarySettings(active: boolean, onRuntimeSaved?: () =
     setSettings((current) => ({
       ...current,
       runtime,
-      runtime_mode: voiceRuntimeUsesAcp(runtime) ? "acp" : "default",
+      runtime_mode: voiceRuntimeMode(runtime) || "default",
       command: runtime ? commandAfterRuntimeChange(current) : "",
     }));
     changed();

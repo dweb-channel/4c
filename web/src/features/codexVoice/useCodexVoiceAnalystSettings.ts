@@ -31,7 +31,7 @@ import {
 } from "../voice/saveVoiceRuntimeProfile";
 import { saveVoiceAnalystSettingsWithConsent } from "./codexVoiceAnalystSettingsSave";
 import { codexVoiceSettingsErrorText } from "./codexVoiceControllerText";
-import { voiceRoleAcceptsProfileMode, voiceRuntimeModeForChet } from "../voice/voiceRuntimeOptions";
+import { voiceRoleAcceptsProfileMode, voiceRuntimeMode } from "../voice/voiceRuntimeOptions";
 
 export function useCodexVoiceAnalystSettings(
   active: boolean,
@@ -280,7 +280,7 @@ export function useCodexVoiceAnalystSettings(
   };
   const setRuntime = (runtime: string) => {
     if (!managedAnalystRuntimes.has(runtime)) return;
-    const runtimeMode = voiceRuntimeModeForChet(runtime);
+    const runtimeMode = voiceRuntimeMode(runtime);
     setSettings((current) => ({
       runtime,
       ...(runtimeMode ? { runtime_mode: runtimeMode } : {}),

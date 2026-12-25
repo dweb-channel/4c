@@ -6,13 +6,13 @@ import type { CodexVoiceAnalystSettings } from "../../services/api";
 import { isRetiredRuntime, type ActorProfile, type RuntimeMode } from "../../types";
 import {
   structuredVoiceRuntimes,
-  voiceRuntimeModeForChet,
+  voiceRuntimeMode,
   voiceRuntimeUsesAcp,
 } from "../voice/voiceRuntimeOptions";
 
-export type VoiceAnalystDraftSettings<Mode extends RuntimeMode = RuntimeMode> = {
+export type VoiceAnalystDraftSettings = {
   runtime: string;
-  runtime_mode?: Mode;
+  runtime_mode?: RuntimeMode;
   command: string;
   profile_id: string;
   profile_scope: "global" | "user";
@@ -88,7 +88,7 @@ export function normalizeVoiceAnalystSettings(
   settings?: CodexVoiceAnalystSettings,
 ): VoiceAnalystDraftSettings {
   const runtime = String(settings?.runtime || "codex");
-  const runtimeMode = voiceRuntimeModeForChet(runtime);
+  const runtimeMode = voiceRuntimeMode(runtime);
   return {
     runtime,
     ...(runtimeMode ? { runtime_mode: runtimeMode } : {}),
@@ -99,10 +99,10 @@ export function normalizeVoiceAnalystSettings(
   };
 }
 
-export function bindVoiceAnalystProfile<T extends VoiceAnalystDraftSettings>(
-  settings: T,
+export function bindVoiceAnalystProfile(
+  settings: VoiceAnalystDraftSettings,
   profile?: ActorProfile,
-): T {
+): VoiceAnalystDraftSettings {
   if (!profile) {
     return { ...settings, profile_id: "", profile_scope: "global", profile_owner: "" };
   }
