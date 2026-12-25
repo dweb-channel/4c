@@ -1,0 +1,10 @@
+# 构建产物与本地暂存的 sidecar 二进制（不提交真实二进制或证书）
+/src-tauri/target/
+/src-tauri/binaries/
+/src-tauri/gen/
+*.p12
+*.cer
+*.key
+*.sig
+.env
+.env.*

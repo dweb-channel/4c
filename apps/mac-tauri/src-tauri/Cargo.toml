@@ -1,0 +1,54 @@
+# 独立 Cargo workspace，不纳入根仓库 Cargo.toml，避免拖慢主仓库编译与 CI
+[workspace]
+
+[package]
+name = "cccc-mac-tauri"
+version = "0.4.87"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/dweb-channel/4c"
+rust-version = "1.92"
+description = "CCCC macOS Tauri 2 desktop shell"
+publish = false
+
+[lib]
+name = "cccc_mac_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "cccc-mac-tauri"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+directories = "6"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
