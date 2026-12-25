@@ -391,12 +391,54 @@ impl ProfileStore {
         let mut usage = Vec::new();
         for meta in groups.list()? {
             if let Ok(group) = groups.load(&meta.group_id) {
-                for actor in group.actors.iter().filter(|actor| {
-                    actor.profile_id == profile_id
+                for actor in &group.actors {
+                    let stashed = crate::fallback_primaries::for_actor(&group, actor);
+                    let in_fallback = stashed.is_some();
+                    let is_current_profile = actor.profile_id == profile_id
                         && actor.profile_scope == scope
-                        && actor.profile_owner == owner_id
-                }) {
-                    usage.push(json!({"group_id":group.group_id,"group_title":group.title,"actor_id":actor.id,"actor_title":actor.title}));
+                        && actor.profile_owner == owner_id;
+                    let is_fallback_slot = !actor.fallback_profile_id.is_empty()
+                        && actor.fallback_profile_id == profile_id
+                        && actor.fallback_profile_scope == scope
+                        && actor.fallback_profile_owner == owner_id;
+                    let is_stashed_primary = stashed
+                        .as_ref()
+                        .is_some_and(|record| record.matches_profile(profile_id, scope, owner_id));
+
+                    if in_fallback && (is_current_profile || is_fallback_slot) {
+                        usage.push(json!({
+                            "group_id": group.group_id,
+                            "group_title": group.title,
+                            "actor_id": actor.id,
+                            "actor_title": actor.title,
+                            "role": "fallback",
+                            "fallback_active": true,
+                        }));
+                    } else if in_fallback && is_stashed_primary {
+                        usage.push(json!({
+                            "group_id": group.group_id,
+                            "group_title": group.title,
+                            "actor_id": actor.id,
+                            "actor_title": actor.title,
+                            "role": "stashed_primary",
+                            "fallback_active": true,
+                        }));
+                    } else if !in_fallback && is_current_profile {
+                        usage.push(json!({
+                            "group_id": group.group_id,
+                            "group_title": group.title,
+                            "actor_id": actor.id,
+                            "actor_title": actor.title,
+                        }));
+                    } else if !in_fallback && is_fallback_slot {
+                        usage.push(json!({
+                            "group_id": group.group_id,
+                            "group_title": group.title,
+                            "actor_id": actor.id,
+                            "actor_title": actor.title,
+                            "role": "fallback",
+                        }));
+                    }
                 }
             }
         }

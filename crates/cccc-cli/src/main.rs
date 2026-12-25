@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 mod args;
+mod claude_stop_failure;
 mod commands;
 mod confirm;
 #[cfg(windows)]
@@ -90,6 +91,12 @@ async fn run() -> Result<()> {
     }) = &cli.command
     {
         return usage_statusline::run(args);
+    }
+    if let Some(CommandKind::Runtime {
+        action: RuntimeAction::ClaudeStopFailure(args),
+    }) = &cli.command
+    {
+        return claude_stop_failure::run(args);
     }
     // The readings belong to the calling process. Resolving the CCCC home can
     // fail where they still work: without a user home, or with a relative
@@ -382,6 +389,7 @@ async fn runtime(client: &DaemonClient, action: RuntimeAction) -> Result<()> {
         }
         RuntimeAction::AntigravityHook => return run_antigravity_hook(),
         RuntimeAction::UsageStatusline(args) => return usage_statusline::run(&args),
+        RuntimeAction::ClaudeStopFailure(args) => return claude_stop_failure::run(&args),
     }
     Ok(())
 }

@@ -41,26 +41,43 @@ pub(super) fn require_actor_link(
     request: &DaemonRequest,
     actor: &Actor,
 ) -> Result<(), OpError> {
-    if actor.profile_id.is_empty() {
+    require_profile_ref_link(
+        home,
+        request,
+        &actor.profile_id,
+        &actor.profile_scope,
+        &actor.profile_owner,
+    )
+}
+
+/// Verifies the caller may read and link a Profile reference (shared by primary and fallback links).
+pub(super) fn require_profile_ref_link(
+    home: &HomeLayout,
+    request: &DaemonRequest,
+    profile_id: &str,
+    profile_scope: &str,
+    profile_owner: &str,
+) -> Result<(), OpError> {
+    if profile_id.is_empty() {
         return Ok(());
     }
+    let scope = if profile_scope.is_empty() {
+        "global"
+    } else {
+        profile_scope
+    };
     let profile = ProfileStore::new(home.clone())
         .map_err(OpError::io)?
-        .get_ref(
-            &actor.profile_id,
-            &actor.profile_scope,
-            &actor.profile_owner,
-        )
+        .get_ref(profile_id, scope, profile_owner)
         .map_err(OpError::io)?
         .ok_or_else(|| OpError::new("profile_not_found", "profile not found"))?;
     let mut access = request.clone();
-    access.args.insert(
-        "profile_scope".into(),
-        Value::String(actor.profile_scope.clone()),
-    );
+    access
+        .args
+        .insert("profile_scope".into(), Value::String(scope.to_owned()));
     access.args.insert(
         "profile_owner".into(),
-        Value::String(actor.profile_owner.clone()),
+        Value::String(profile_owner.to_owned()),
     );
     require_read(&access, &profile)
 }

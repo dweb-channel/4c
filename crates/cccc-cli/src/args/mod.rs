@@ -489,6 +489,23 @@ pub enum RuntimeAction {
     /// subscription limits it reads from stdin and prints a short line.
     #[command(name = "usage-statusline", hide = true)]
     UsageStatusline(UsageStatuslineArgs),
+    /// Internal: Claude Code StopFailure hook for a managed member. Records
+    /// quota/rate-limit failures passively from stdin.
+    #[command(name = "claude-stop-failure", hide = true)]
+    ClaudeStopFailure(ClaudeStopFailureArgs),
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct ClaudeStopFailureArgs {
+    /// CCCC home the member belongs to (default: CCCC_HOME).
+    #[arg(long)]
+    pub home: Option<String>,
+    /// Group id (default: CCCC_GROUP_ID).
+    #[arg(long)]
+    pub group: Option<String>,
+    /// Actor id (default: CCCC_ACTOR_ID).
+    #[arg(long)]
+    pub actor: Option<String>,
 }
 
 #[derive(Debug, Clone, clap::Args)]

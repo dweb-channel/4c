@@ -173,6 +173,8 @@ pub async fn call(state: &AppState, op: &str, args: Map<String, Value>) -> ApiRe
         if let Some(group) = result.get_mut("group").and_then(Value::as_object_mut) {
             // Group responses from an older daemon may still carry browser diagnostics.
             group.remove(cccc_core::actors::WEB_MODEL_BROWSER_TARGETS_KEY);
+            group.remove(cccc_core::fallback_primaries::KEY);
+            group.remove(cccc_core::fallback_auto::KEY);
         }
         return Ok(Json(json!({"ok":true,"result":result})));
     }

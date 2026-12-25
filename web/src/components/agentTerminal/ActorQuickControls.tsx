@@ -67,6 +67,7 @@ export function ActorQuickControls({
   onMaximize,
   onRestoreLayout,
   restoreLayout,
+  fallbackAction,
 }: {
   actorTitle: string;
   running: boolean;
@@ -95,6 +96,13 @@ export function ActorQuickControls({
   onMaximize?: () => void;
   onRestoreLayout?: () => void;
   restoreLayout?: 2 | 4;
+  /** 可选一键备用切换菜单项（配置了备用 Profile 或当前正处于备用态时提供）。 */
+  fallbackAction?: {
+    active: boolean;
+    label: string;
+    interruptsTurn?: boolean;
+    onTrigger: () => void;
+  } | null;
 }) {
   const { t } = useTranslation("actors");
   const startLabel = pauseCcccAccess
@@ -196,6 +204,25 @@ export function ActorQuickControls({
               {running && !pauseCcccAccess && !retired ? (
                 <button className={item} disabled={busy} onClick={() => run(onRestart)}>
                   {t("relaunch")}
+                </button>
+              ) : null}
+              {fallbackAction ? (
+                <button
+                  className={
+                    fallbackAction.interruptsTurn
+                      ? `${item} flex-col !items-start justify-center gap-0.5`
+                      : item
+                  }
+                  disabled={busy}
+                  data-actor-menu-fallback={fallbackAction.active ? "restore" : "activate"}
+                  onClick={() => run(fallbackAction.onTrigger)}
+                >
+                  <span>{fallbackAction.label}</span>
+                  {fallbackAction.interruptsTurn ? (
+                    <span className="text-[11px] font-normal text-[var(--color-text-tertiary)]">
+                      {t("fallback.interruptsCurrentTurn")}
+                    </span>
+                  ) : null}
                 </button>
               ) : null}
               <button className={item} disabled={busy} onClick={() => run(onEdit, true)}>

@@ -24,6 +24,15 @@ import {
   savedButRefusedText,
 } from "../../features/runtimeSwitch/runtimeSwitchOutcome";
 import {
+  actorFallbackProfileKey,
+  fallbackSwitchErrorMessage,
+} from "../../features/runtimeSwitch/fallbackSwitch";
+import {
+  isFallbackRuntimeValue,
+  parseFallbackRuntimeValue,
+  resolveOrCreateDefaultFallbackProfile,
+} from "../../features/runtimeSwitch/fallbackDefaultProfile";
+import {
   openWebSetup,
   refreshRuntimeSwitchGroup,
 } from "../../features/runtimeSwitch/runtimeSwitchState";
@@ -124,6 +133,9 @@ export function useAppModalActorActions(args: {
 
   const [actorProfiles, setActorProfiles] = useState<ActorProfile[]>([]);
   const [actorProfilesBusy, setActorProfilesBusy] = useState(false);
+  const [actorProfilesError, setActorProfilesError] = useState("");
+  // 缓存本会话中刚创建的默认备用 Profile，确保成员保存失败重试时不重复建第二个。
+  const ensuredFallbackProfilesRef = useRef<Map<string, ActorProfile>>(new Map());
   const [editActorNotesBusy, setEditActorNotesBusy] = useState(false);
   const [editActorNotesError, setEditActorNotesError] = useState(false);
   const editProfileSaveRef = useRef<{
@@ -236,31 +248,117 @@ export function useAppModalActorActions(args: {
     [],
   );
 
-  const loadActorProfiles = useCallback(async () => {
+  const showErrorRef = useRef(showError);
+  showErrorRef.current = showError;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const loadActorProfiles = useCallback(async (options?: { quiet?: boolean }) => {
     const seq = ++profileLoadSeqRef.current;
     setActorProfilesBusy(true);
+    setActorProfilesError("");
     try {
       const resp = await api.listActorProfiles();
       if (seq !== profileLoadSeqRef.current) return;
       if (!resp.ok) {
-        showError(resp.error?.message || t("failedToLoadActorProfiles"));
+        const message = resp.error?.message || tRef.current("failedToLoadActorProfiles");
+        setActorProfilesError(message);
+        if (!options?.quiet) {
+          showErrorRef.current(message);
+        }
         return;
       }
+      setActorProfilesError("");
       setActorProfiles(Array.isArray(resp.result?.profiles) ? resp.result.profiles : []);
+    } catch (error) {
+      if (seq !== profileLoadSeqRef.current) return;
+      const message =
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : tRef.current("failedToLoadActorProfiles");
+      setActorProfilesError(message);
+      if (!options?.quiet) {
+        showErrorRef.current(message);
+      }
     } finally {
       if (seq === profileLoadSeqRef.current) setActorProfilesBusy(false);
     }
-  }, [showError, t]);
+  }, []);
+
+  const ensureFallbackProfileForSelection = useCallback(
+    async (selectionKey: string): Promise<ActorProfile | null> => {
+      const trimmed = String(selectionKey || "").trim();
+      if (!trimmed) return null;
+      if (isFallbackRuntimeValue(trimmed)) {
+        const runtime = parseFallbackRuntimeValue(trimmed);
+        const { profile, created } = await resolveOrCreateDefaultFallbackProfile({
+          runtime,
+          runtimes,
+          profiles: actorProfiles,
+          ensuredCache: ensuredFallbackProfilesRef.current,
+          isWebAdmin: useUIStore.getState().isWebAdmin,
+          fetchWebAccessSession: api.fetchWebAccessSession,
+          saveProfile: api.saveProfile,
+          myProfilesLoginRequiredMessage: tRef.current(
+            "settings:actorProfiles.myProfilesLoginRequired",
+          ),
+          createFailedMessage: tRef.current("failedToSaveActorProfile"),
+        });
+        if (created) {
+          setActorProfiles((prev) => {
+            const key = actorProfileIdentityKey(profile);
+            if (prev.some((item) => actorProfileIdentityKey(item) === key)) return prev;
+            return [...prev, profile];
+          });
+        }
+        return profile;
+      }
+      const matched =
+        actorProfiles.find((item) => actorProfileIdentityKey(item) === trimmed) ||
+        Array.from(ensuredFallbackProfilesRef.current.values()).find(
+          (item) => actorProfileIdentityKey(item) === trimmed,
+        ) ||
+        null;
+      if (!matched) {
+        throw new Error(tRef.current("fallback.errors.selectedNotFound"));
+      }
+      return matched;
+    },
+    [actorProfiles, runtimes],
+  );
+
+  const editingActorTargetId = String(editingActorId || "").trim();
+  const editingActorExternalSessionId = String(editingActor?.external_session_id || "").trim();
+  const editingActorRuntime = String(editingActor?.runtime || "").trim();
+  const editingActorProfileId = String(editingActor?.profile_id || "").trim();
+  const editingActorFallbackProfileId = String(editingActor?.fallback_profile_id || "").trim();
 
   useEffect(() => {
     if (addActorModalOpen) {
       void loadActorProfiles();
       return;
     }
-    const linkedProfileId = String(editingActor?.profile_id || "").trim();
-    if (!linkedProfileId) return;
-    void loadActorProfiles();
-  }, [addActorModalOpen, editingActor?.profile_id, loadActorProfiles]);
+    if (!editingActorTargetId) {
+      setActorProfilesError("");
+      return;
+    }
+    const isManaged = !editingActorExternalSessionId && !isWebModelRuntime(editingActorRuntime);
+    if (!isManaged && !editingActorProfileId && !editingActorFallbackProfileId) {
+      setActorProfilesError("");
+      return;
+    }
+    // 成员未关联主 Profile 也未配置备用时，加载失败不弹全局错误，仅在「备用配置」栏内提示并可重试。
+    const quiet = !editingActorProfileId && !editingActorFallbackProfileId;
+    void loadActorProfiles({ quiet });
+  }, [
+    addActorModalOpen,
+    editingActorTargetId,
+    editingActorExternalSessionId,
+    editingActorRuntime,
+    editingActorProfileId,
+    editingActorFallbackProfileId,
+    loadActorProfiles,
+  ]);
 
   const handleSaveEditActor = async (
     payload: EditActorSavePayload,
@@ -352,6 +450,30 @@ export function useAppModalActorActions(args: {
         profileScope: String(savedActor.profile_scope || "global").trim() || "global",
         profileOwner: String(savedActor.profile_owner || "").trim(),
       });
+    const currentFallbackKey = actorFallbackProfileKey(savedActor);
+    const nextFallbackKey =
+      payload.fallbackProfileKey !== undefined
+        ? String(payload.fallbackProfileKey || "").trim()
+        : currentFallbackKey;
+    const fallbackChanged =
+      payload.fallbackProfileKey !== undefined && nextFallbackKey !== currentFallbackKey;
+    // 若用户选的是普通 Profile key 且在列表里找不到，在弹确认框前就拦住，避免静默清空或误重启。
+    if (
+      fallbackChanged &&
+      nextFallbackKey &&
+      !isFallbackRuntimeValue(nextFallbackKey) &&
+      !actorProfiles.some((item) => actorProfileIdentityKey(item) === nextFallbackKey) &&
+      !Array.from(ensuredFallbackProfilesRef.current.values()).some(
+        (item) => actorProfileIdentityKey(item) === nextFallbackKey,
+      )
+    ) {
+      throw new Error(t("fallback.errors.selectedNotFound"));
+    }
+    let fallbackPatchOpts: {
+      fallbackProfileId?: string;
+      fallbackProfileScope?: api.ProfileScope;
+      fallbackProfileOwner?: string;
+    } = {};
     const actorNotesChanged = nextActorNotes !== currentActorNotes;
     // Checked before any confirmation or write, so a rejected note changes nothing.
     if (actorNotesChanged && hasSectionBreak(nextActorNotes)) {
@@ -365,7 +487,8 @@ export function useAppModalActorActions(args: {
       titleChanged ||
       autoloadChanged ||
       scopeChanged ||
-      profileChanged;
+      profileChanged ||
+      fallbackChanged;
 
     if (
       !options.restart &&
@@ -407,9 +530,30 @@ export function useAppModalActorActions(args: {
     const formatActorUpdateError = (error: { code: string; message: string }) =>
       error.code === "delivery_unresolved"
         ? `${error.code}: ${runtimeSwitchErrorMessage(error, (key) => t(key))}`
-        : formatDaemonError(error);
+        : error.code.startsWith("fallback_")
+          ? fallbackSwitchErrorMessage(error, (key) => t(key))
+          : formatDaemonError(error);
     setBusy("actor-update");
     try {
+      if (fallbackChanged) {
+        if (nextFallbackKey) {
+          const resolvedFallback = await ensureFallbackProfileForSelection(nextFallbackKey);
+          if (!resolvedFallback) {
+            throw new Error(t("fallback.errors.selectedNotFound"));
+          }
+          fallbackPatchOpts = {
+            fallbackProfileId: String(resolvedFallback.id || "").trim(),
+            fallbackProfileScope: (resolvedFallback.scope || "global") as api.ProfileScope,
+            fallbackProfileOwner: String(resolvedFallback.owner_id || "").trim(),
+          };
+        } else {
+          fallbackPatchOpts = {
+            fallbackProfileId: "",
+            fallbackProfileScope: "global" as api.ProfileScope,
+            fallbackProfileOwner: "",
+          };
+        }
+      }
       if (payload.runtimeSwitch) {
         const generation = actorGenerationIdentity(savedActor);
         if (generation === undefined || savedActor.updated_at === undefined) {
@@ -548,8 +692,11 @@ export function useAppModalActorActions(args: {
       }
 
       if (mode === "profile") {
-        const needProfilePatch = profileChanged || titleChanged || autoloadChanged || scopeChanged;
+        const needProfilePatch =
+          profileChanged || titleChanged || autoloadChanged || scopeChanged || fallbackChanged;
         if (needProfilePatch) {
+          // 备用态下仅提交允许修改的元数据字段（标题/能力/工作目录），避免携带 profile_id 触发 fallback_active 拒绝。
+          const includeProfileFields = !savedActor.fallback_active || profileChanged;
           const profileResp = await api.updateActor(
             targetGroupId,
             actorId,
@@ -557,9 +704,14 @@ export function useAppModalActorActions(args: {
             undefined,
             nextTitle,
             {
-              profileId,
-              profileScope: (selectedProfile?.scope || "global") as api.ProfileScope,
-              profileOwner: String(selectedProfile?.owner_id || "").trim() || undefined,
+              ...(includeProfileFields
+                ? {
+                    profileId,
+                    profileScope: (selectedProfile?.scope || "global") as api.ProfileScope,
+                    profileOwner: String(selectedProfile?.owner_id || "").trim() || undefined,
+                  }
+                : {}),
+              ...fallbackPatchOpts,
               capabilityAutoload: nextCapabilityAutoload,
               ...(scopeChanged ? { defaultScopeKey: nextDefaultScopeKey } : {}),
             },
@@ -592,7 +744,8 @@ export function useAppModalActorActions(args: {
           nextCommand !== snapshotCommand ||
           nextTitle !== snapshotTitle ||
           snapshotScopeChanged ||
-          autoloadChanged;
+          autoloadChanged ||
+          fallbackChanged;
         if (needCustomPatch) {
           const customResp = await api.updateActor(
             targetGroupId,
@@ -601,6 +754,7 @@ export function useAppModalActorActions(args: {
             nextCommand !== snapshotCommand ? nextCommand : undefined,
             nextTitle,
             {
+              ...fallbackPatchOpts,
               capabilityAutoload: nextCapabilityAutoload,
               ...(snapshotScopeChanged ? { defaultScopeKey: nextDefaultScopeKey } : {}),
               ...(supportsAcpMode(nextRuntime) || actorSnapshot.runtime_mode === "acp"
@@ -999,6 +1153,7 @@ export function useAppModalActorActions(args: {
     defaultScopeKey = "",
     environment?: ActorSecretSaveChanges,
     avatarBadge?: ActorAvatarBadge | null,
+    fallbackProfileKey?: string,
   ): Promise<boolean> => {
     if (!selectedGroupId) return false;
     const creationGroupId = selectedGroupId;
@@ -1010,6 +1165,18 @@ export function useAppModalActorActions(args: {
       actorProfiles.find(
         (item) => actorProfileIdentityKey(item) === String(newActorProfileId || "").trim(),
       ) || null;
+    const trimmedFallbackProfileKey = String(fallbackProfileKey || "").trim();
+    if (
+      trimmedFallbackProfileKey &&
+      !isFallbackRuntimeValue(trimmedFallbackProfileKey) &&
+      !actorProfiles.some((item) => actorProfileIdentityKey(item) === trimmedFallbackProfileKey) &&
+      !Array.from(ensuredFallbackProfilesRef.current.values()).some(
+        (item) => actorProfileIdentityKey(item) === trimmedFallbackProfileKey,
+      )
+    ) {
+      setAddActorError(t("fallback.errors.selectedNotFound"));
+      return false;
+    }
     const capabilityAutoload = parseCapabilityIdInput(newActorCapabilityAutoloadText);
 
     if (newActorUseProfile && !selectedProfile) {
@@ -1035,6 +1202,33 @@ export function useAppModalActorActions(args: {
     setBusy("actor-add");
     setAddActorError("");
     try {
+      let fallbackCreateOpts: {
+        fallbackProfileId?: string;
+        fallbackProfileScope?: api.ProfileScope;
+        fallbackProfileOwner?: string;
+      } = {};
+      if (trimmedFallbackProfileKey) {
+        try {
+          const resolvedFallback =
+            await ensureFallbackProfileForSelection(trimmedFallbackProfileKey);
+          if (!resolvedFallback) {
+            setAddActorError(t("fallback.errors.selectedNotFound"));
+            return false;
+          }
+          fallbackCreateOpts = {
+            fallbackProfileId: String(resolvedFallback.id || "").trim(),
+            fallbackProfileScope: (resolvedFallback.scope || "global") as api.ProfileScope,
+            fallbackProfileOwner: String(resolvedFallback.owner_id || "").trim() || undefined,
+          };
+        } catch (error) {
+          setAddActorError(
+            error instanceof Error && error.message.trim()
+              ? error.message
+              : t("failedToSaveActorProfile"),
+          );
+          return false;
+        }
+      }
       const commandToUse =
         newActorUseProfile || isWebModelRuntime(newActorRuntime)
           ? ""
@@ -1057,11 +1251,13 @@ export function useAppModalActorActions(args: {
               profileId: String(selectedProfile?.id || "").trim(),
               profileScope: (selectedProfile?.scope || "global") as api.ProfileScope,
               profileOwner: String(selectedProfile?.owner_id || "").trim() || undefined,
+              ...fallbackCreateOpts,
               capabilityAutoload,
               defaultScopeKey,
               ...(!avatarFile && avatarBadge ? { avatarBadge } : {}),
             }
           : {
+              ...fallbackCreateOpts,
               capabilityAutoload,
               defaultScopeKey,
               ...(supportsAcpMode(newActorRuntime) ? { runtimeMode } : {}),
@@ -1069,7 +1265,11 @@ export function useAppModalActorActions(args: {
             },
       );
       if (!resp.ok) {
-        setAddActorError(formatDaemonError(resp.error) || t("failedToAddAgent"));
+        setAddActorError(
+          resp.error.code.startsWith("fallback_")
+            ? fallbackSwitchErrorMessage(resp.error, (key) => t(key))
+            : formatDaemonError(resp.error) || t("failedToAddAgent"),
+        );
         return false;
       }
 
@@ -1216,6 +1416,7 @@ export function useAppModalActorActions(args: {
   return {
     actorProfiles,
     actorProfilesBusy,
+    actorProfilesError,
     editActorNotesBusy,
     editActorNotesError,
     savedActorNotes: editActorNotesError ? undefined : editActorNotesBaselineRef.current,

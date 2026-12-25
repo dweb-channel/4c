@@ -61,7 +61,7 @@ interface ModalState {
   /** Mounted resource viewers register only while the selected slot is actually on screen. */
   visiblePresentationResources: Map<symbol, VisiblePresentationResource>;
   editingActor: Actor | null;
-  editingActorSection: "chatgpt" | null;
+  editingActorSection: "chatgpt" | "fallback_replace" | null;
   settingsTarget: {
     scope?: "group" | "global";
     tab?: string;
@@ -104,7 +104,7 @@ interface ModalState {
   ) => void;
   markPresentationSlotAttention: (groupId: string, slotId: string) => void;
   clearPresentationSlotAttention: (groupId: string, slotId: string) => void;
-  openActorEditor: (actor: Actor, section?: "chatgpt") => void;
+  openActorEditor: (actor: Actor, section?: "chatgpt" | "fallback_replace") => void;
   // Update the open snapshot (e.g. avatar) or close without resetting its draft.
   setEditingActor: (actor: Actor | null) => void;
 }

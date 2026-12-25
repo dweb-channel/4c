@@ -35,6 +35,14 @@ pub fn routes() -> Router<AppState> {
             post(runtime_switch_complete),
         )
         .route(
+            "/api/v1/groups/{group_id}/actors/{actor_id}/fallback_switch",
+            post(fallback_switch),
+        )
+        .route(
+            "/api/v1/groups/{group_id}/fallback_workspace_trust",
+            get(fallback_workspace_trust),
+        )
+        .route(
             "/api/v1/groups/{group_id}/actors/{actor_id}/new_session",
             post(new_session),
         )
@@ -204,6 +212,84 @@ async fn runtime_switch_complete(
     .await
 }
 
+#[derive(Default, serde::Deserialize)]
+struct FallbackWorkspaceTrustQuery {
+    #[serde(default)]
+    runtime: String,
+    #[serde(default)]
+    scope_key: String,
+    #[serde(default)]
+    profile_id: String,
+    #[serde(default)]
+    profile_scope: String,
+    #[serde(default)]
+    profile_owner: String,
+}
+
+async fn fallback_workspace_trust(
+    State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    Path(group_id): Path<String>,
+    Query(query): Query<FallbackWorkspaceTrustQuery>,
+) -> ApiResult {
+    let args = fallback_workspace_trust_args(&principal, group_id, query);
+    call(&state, "fallback_workspace_trust", args).await
+}
+
+fn fallback_workspace_trust_args(
+    principal: &Principal,
+    group_id: String,
+    query: FallbackWorkspaceTrustQuery,
+) -> Map<String, Value> {
+    let mut args = Map::new();
+    args.insert("group_id".into(), Value::String(group_id));
+    if !query.runtime.trim().is_empty() {
+        args.insert("runtime".into(), Value::String(query.runtime));
+    }
+    if !query.scope_key.trim().is_empty() {
+        args.insert("scope_key".into(), Value::String(query.scope_key));
+    }
+    if !query.profile_id.trim().is_empty() {
+        args.insert("profile_id".into(), Value::String(query.profile_id));
+    }
+    if !query.profile_scope.trim().is_empty() {
+        args.insert("profile_scope".into(), Value::String(query.profile_scope));
+    }
+    if !query.profile_owner.trim().is_empty() {
+        args.insert("profile_owner".into(), Value::String(query.profile_owner));
+    }
+    super::actor_profiles::auth_args(principal, args)
+}
+
+async fn fallback_switch(
+    State(state): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    Path((group_id, actor_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    require_runtime_switch_admin(&state, &principal)?;
+    let args = fallback_switch_args(&principal, group_id, actor_id, body)?;
+    call(&state, "actor_fallback_switch", args).await
+}
+
+fn fallback_switch_args(
+    principal: &Principal,
+    group_id: String,
+    actor_id: String,
+    body: Value,
+) -> Result<Map<String, Value>, ApiError> {
+    let mut args = body_object(body)?;
+    args.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "active" | "expected_profile_revision" | "start"
+        )
+    });
+    args.insert("group_id".into(), Value::String(group_id));
+    args.insert("actor_id".into(), Value::String(actor_id));
+    Ok(super::actor_profiles::auth_args(principal, args))
+}
+
 fn runtime_switch_args(
     principal: &Principal,
     group_id: String,
@@ -256,7 +342,10 @@ fn normalize_command(args: &mut Map<String, Value>) -> Result<(), crate::api::Ap
 
 #[cfg(test)]
 mod tests {
-    use super::{runtime_switch_args, terminal_ready_args};
+    use super::{
+        FallbackWorkspaceTrustQuery, fallback_switch_args, fallback_workspace_trust_args,
+        runtime_switch_args, terminal_ready_args,
+    };
     use crate::auth::Principal;
     use serde_json::json;
 
@@ -296,6 +385,73 @@ mod tests {
             args["target"]["patch"]["command"],
             json!(["tool", "--model", "a b"])
         );
+    }
+
+    #[test]
+    fn fallback_switch_binds_actor_and_authority_to_the_route_and_principal() {
+        let principal = Principal {
+            user_id: "admin".into(),
+            allowed_groups: vec!["g_actual".into()],
+            is_admin: true,
+            raw_token: String::new(),
+        };
+        let args = fallback_switch_args(
+            &principal,
+            "g_actual".into(),
+            "real-actor".into(),
+            json!({
+                "group_id": "g_other",
+                "actor_id": "other",
+                "by": "other",
+                "caller_id": "forged",
+                "is_admin": false,
+                "allowed_groups": ["g_other"],
+                "active": true,
+                "expected_profile_revision": 3,
+                "start": false,
+                "unexpected": "drop-me"
+            }),
+        )
+        .expect("object body");
+        assert_eq!(args["group_id"], "g_actual");
+        assert_eq!(args["actor_id"], "real-actor");
+        assert_eq!(args["by"], "user");
+        assert_eq!(args["caller_id"], "admin");
+        assert_eq!(args["is_admin"], true);
+        assert_eq!(args["allowed_groups"], json!(["g_actual"]));
+        assert_eq!(args["active"], json!(true));
+        assert_eq!(args["expected_profile_revision"], json!(3));
+        assert_eq!(args["start"], json!(false));
+        assert!(!args.contains_key("unexpected"));
+    }
+
+    #[test]
+    fn fallback_workspace_trust_binds_group_and_principal_without_client_paths() {
+        let principal = Principal {
+            user_id: "member-1".into(),
+            allowed_groups: vec!["g_actual".into()],
+            is_admin: false,
+            raw_token: String::new(),
+        };
+        let args = fallback_workspace_trust_args(
+            &principal,
+            "g_actual".into(),
+            FallbackWorkspaceTrustQuery {
+                runtime: "antigravity".into(),
+                scope_key: "scope_2".into(),
+                profile_id: "p-agy".into(),
+                profile_scope: "user".into(),
+                profile_owner: "member-1".into(),
+            },
+        );
+        assert_eq!(args["group_id"], "g_actual");
+        assert_eq!(args["runtime"], "antigravity");
+        assert_eq!(args["scope_key"], "scope_2");
+        assert_eq!(args["profile_id"], "p-agy");
+        assert_eq!(args["profile_scope"], "user");
+        assert_eq!(args["profile_owner"], "member-1");
+        assert_eq!(args["caller_id"], "member-1");
+        assert_eq!(args["is_admin"], false);
     }
 
     #[test]

@@ -246,6 +246,49 @@ impl TerminalStateMirror {
         })
     }
 
+    /// Projects visible terminal rows for Claude's fallback `--resume` gate,
+    /// combining plain displayed text with SGR-dim empty-prompt detection.
+    pub(crate) fn claude_resume_screen_lines(
+        &self,
+    ) -> Option<Vec<crate::claude_resume_gate::ClaudeScreenLine>> {
+        self.emulator_enabled.then(|| {
+            self.screen
+                .visible_rows()
+                .map(|row| crate::claude_resume_gate::ClaudeScreenLine {
+                    text: self.displayed_row(row),
+                    empty_prompt: self.claude_prompt_row_empty(row),
+                })
+                .collect()
+        })
+    }
+
+    fn claude_prompt_row_empty(&self, row: &Row) -> bool {
+        let mut saw_prompt = false;
+        for glyph in row.graphemes() {
+            let style = self.screen.resolve_style(glyph.style_id);
+            if style.hidden {
+                continue;
+            }
+            if glyph.c.is_whitespace() && glyph.combining.is_empty() {
+                continue;
+            }
+            if !saw_prompt {
+                if matches!(glyph.c, '❯' | '>') && glyph.combining.is_empty() && style.bg.is_none()
+                {
+                    saw_prompt = true;
+                    continue;
+                }
+                return false;
+            }
+            // Real Claude Code renders idle gray prompt suggestions with SGR 2
+            // (`dim`), whereas user-typed drafts are non-dim.
+            if !style.dim {
+                return false;
+            }
+        }
+        saw_prompt
+    }
+
     fn displayed_row(&self, row: &Row) -> String {
         let mut text = String::new();
         for glyph in row.graphemes() {

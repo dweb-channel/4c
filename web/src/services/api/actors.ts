@@ -80,7 +80,70 @@ export type ActorRuntimeSwitchCompletion =
       access_paused?: undefined;
     };
 
+export type ActorFallbackSwitchRequest = {
+  /** true = 切至备用 Profile，false = 切回原主配置。 */
+  active: boolean;
+  expected_profile_revision?: number;
+  start?: boolean;
+};
+
+export type ActorFallbackSwitchResult = {
+  actor?: Actor;
+  fallback_active?: boolean;
+  switched?: boolean;
+  completion?: "done" | "pending";
+  started?: boolean;
+  start?: "started" | "pending" | "stopped" | "error" | "held";
+  start_error?: { code?: string; message?: string } | null;
+};
+
+export type FallbackWorkspaceTrustResult = {
+  group_id: string;
+  runtime: string;
+  trust: Actor["fallback_workspace_trust"] | null;
+};
+
+export async function fetchFallbackWorkspaceTrust(
+  groupId: string,
+  params: {
+    runtime?: string;
+    scopeKey?: string;
+    profileId?: string;
+    profileScope?: ProfileScope;
+    profileOwner?: string;
+  },
+  init?: RequestInit,
+): Promise<ApiResponse<FallbackWorkspaceTrustResult>> {
+  const query = new URLSearchParams();
+  if (params.runtime) query.set("runtime", params.runtime);
+  if (params.scopeKey) query.set("scope_key", params.scopeKey);
+  if (params.profileId) query.set("profile_id", params.profileId);
+  if (params.profileScope) query.set("profile_scope", params.profileScope);
+  if (params.profileOwner) query.set("profile_owner", params.profileOwner);
+  const qs = query.toString();
+  return apiJson<FallbackWorkspaceTrustResult>(
+    `/api/v1/groups/${encodeURIComponent(groupId)}/fallback_workspace_trust${qs ? `?${qs}` : ""}`,
+    init,
+  );
+}
+
 type ProfileLookupOptions = { scope?: ProfileScope; ownerId?: string };
+
+export async function switchActorFallback(
+  groupId: string,
+  actorId: string,
+  request: ActorFallbackSwitchRequest,
+): Promise<ApiResponse<ActorFallbackSwitchResult>> {
+  invalidateGroupActorsReads(groupId);
+  try {
+    return await apiJson<ActorFallbackSwitchResult>(
+      `/api/v1/groups/${encodeURIComponent(groupId)}/actors/${encodeURIComponent(actorId)}/fallback_switch`,
+      { method: "POST", body: JSON.stringify({ ...request, by: "user" }) },
+    );
+  } finally {
+    invalidateGroupActorsReads(groupId);
+  }
+}
 
 type ProfileDeleteOptions = ProfileLookupOptions & { forceDetach?: boolean };
 
@@ -168,6 +231,9 @@ export async function addActor(
     profileId?: string;
     profileScope?: ProfileScope;
     profileOwner?: string;
+    fallbackProfileId?: string;
+    fallbackProfileScope?: ProfileScope;
+    fallbackProfileOwner?: string;
     title?: string;
     defaultScopeKey?: string;
     capabilityAutoload?: string[];
@@ -190,6 +256,9 @@ export async function addActor(
         profile_id: options?.profileId || undefined,
         profile_scope: options?.profileScope || undefined,
         profile_owner: options?.profileOwner || undefined,
+        fallback_profile_id: options?.fallbackProfileId || undefined,
+        fallback_profile_scope: options?.fallbackProfileScope || undefined,
+        fallback_profile_owner: options?.fallbackProfileOwner || undefined,
         capability_autoload: Array.isArray(options?.capabilityAutoload)
           ? options.capabilityAutoload
           : [],
@@ -216,6 +285,9 @@ export async function updateActor(
     profileId?: string;
     profileScope?: ProfileScope;
     profileOwner?: string;
+    fallbackProfileId?: string;
+    fallbackProfileScope?: ProfileScope;
+    fallbackProfileOwner?: string;
     profileAction?: "convert_to_custom";
     enabled?: boolean;
     capabilityAutoload?: string[];
@@ -233,6 +305,12 @@ export async function updateActor(
   if (opts?.profileId !== undefined) body.profile_id = String(opts.profileId || "");
   if (opts?.profileScope !== undefined) body.profile_scope = String(opts.profileScope || "");
   if (opts?.profileOwner !== undefined) body.profile_owner = String(opts.profileOwner || "");
+  if (opts?.fallbackProfileId !== undefined)
+    body.fallback_profile_id = String(opts.fallbackProfileId || "");
+  if (opts?.fallbackProfileScope !== undefined)
+    body.fallback_profile_scope = String(opts.fallbackProfileScope || "");
+  if (opts?.fallbackProfileOwner !== undefined)
+    body.fallback_profile_owner = String(opts.fallbackProfileOwner || "");
   if (opts?.profileAction) body.profile_action = opts.profileAction;
   if (typeof opts?.enabled === "boolean") body.enabled = opts.enabled;
   if (Array.isArray(opts?.capabilityAutoload)) body.capability_autoload = opts.capabilityAutoload;

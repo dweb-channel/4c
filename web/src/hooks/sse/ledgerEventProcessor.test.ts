@@ -431,3 +431,25 @@ it("keeps Connect cancellation evidence for propagation while updating obligatio
   expect(appendEvent).toHaveBeenCalledWith(event, "group");
   expect(updateObligationStatus).toHaveBeenCalledWith("source", { cancelled: true }, "group");
 });
+
+it("refreshes actor list when a fallback recovery or auto-switch notice chat message arrives", () => {
+  const { deps, refreshActors } = processorDeps();
+  const recoveredNotice: LedgerEvent = {
+    id: "evt-fallback-recovered-1",
+    kind: "chat.message",
+    by: "system",
+    data: {
+      text: "Claude 额度已恢复，可以随时将 dev 切回主配置。",
+      sender_title: "CCCC",
+      to: ["user"],
+      fallback_notice: {
+        kind: "fallback_primary_recovered",
+        actor_id: "dev",
+        primary_runtime: "claude",
+        cycle_key: "claude:reset:2026-12-24T14:36:00Z",
+      },
+    },
+  };
+  processLedgerEvent("g_fb", recoveredNotice, deps);
+  expect(refreshActors).toHaveBeenCalledWith("g_fb", { includeUnread: false });
+});

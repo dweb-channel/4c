@@ -59,4 +59,23 @@ async fn runtime_endpoint_returns_frontend_availability_contract() {
         );
         assert_eq!(runtime["mode_availability"]["acp"], runtime["available"]);
     }
+    for name in ["claude", "codex"] {
+        let runtime = runtimes
+            .iter()
+            .find(|runtime| runtime["name"] == name)
+            .expect("auto-fallback runtime present");
+        assert_eq!(runtime["supports_auto_fallback"], true);
+    }
+    for name in ["antigravity", "custom"] {
+        let runtime = runtimes
+            .iter()
+            .find(|runtime| runtime["name"] == name)
+            .expect("manual-only runtime present");
+        assert_eq!(runtime["supports_auto_fallback"], false);
+    }
+    assert!(
+        runtimes
+            .iter()
+            .all(|runtime| runtime["supports_auto_fallback"].is_boolean())
+    );
 }

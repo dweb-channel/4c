@@ -69,6 +69,13 @@ pub struct SwitchRecord {
     /// own private env file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_private_env: bool,
+    /// Optional event id whose turn failed due to quota exhaustion just before
+    /// an automatic fallback switch; surfaced in the handoff notice so work is not dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_event_id: Option<String>,
+    /// This switch restored a member from fallback back to its stashed primary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback_restore: bool,
 }
 
 impl SwitchRecord {
@@ -200,6 +207,8 @@ mod tests {
             at: "2026-11-05T00:00:00Z".into(),
             pending,
             clear_private_env: false,
+            interrupted_event_id: None,
+            fallback_restore: false,
         }
     }
 

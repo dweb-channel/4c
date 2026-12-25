@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const SUBCOMMAND: [&str; 2] = ["runtime", "usage-statusline"];
+const STOP_FAILURE_SUBCOMMAND: [&str; 2] = ["runtime", "claude-stop-failure"];
 
 /// Add the recording status line to a member's launch settings. Does nothing
 /// unless the launch names the CCCC CLI, home, Group and Actor.
@@ -55,6 +56,69 @@ pub(crate) fn install(
     line.insert("type".into(), json!("command"));
     line.insert("command".into(), json!(command));
     settings.insert("statusLine".into(), Value::Object(line));
+    install_stop_failure_hook(settings, cli, home, group_id, actor_id);
+}
+
+/// Appends a non-blocking `StopFailure` hook for `rate_limit|billing_error`
+/// into launch-only settings while preserving any hooks already configured.
+fn install_stop_failure_hook(
+    settings: &mut Map<String, Value>,
+    cli: &str,
+    home: &str,
+    group_id: &str,
+    actor_id: &str,
+) {
+    let command = [
+        cli,
+        STOP_FAILURE_SUBCOMMAND[0],
+        STOP_FAILURE_SUBCOMMAND[1],
+        "--home",
+        home,
+        "--group",
+        group_id,
+        "--actor",
+        actor_id,
+    ]
+    .iter()
+    .map(|word| shell_quote(word))
+    .collect::<Vec<_>>()
+    .join(" ");
+    let entry = json!({
+        "matcher": "rate_limit|billing_error",
+        "hooks": [{
+            "type": "command",
+            "command": command,
+            "timeout": 5
+        }]
+    });
+    let hooks_val = settings
+        .entry("hooks")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(hooks_obj) = hooks_val.as_object_mut() else {
+        return;
+    };
+    let list_val = hooks_obj
+        .entry("StopFailure")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let Some(list) = list_val.as_array_mut() else {
+        return;
+    };
+    // Match the subcommand name itself because `shell_quote` wraps each word in single quotes.
+    let needle = STOP_FAILURE_SUBCOMMAND[1];
+    let already_present = list.iter().any(|item| {
+        item.get("hooks")
+            .and_then(Value::as_array)
+            .is_some_and(|hooks| {
+                hooks.iter().any(|hook| {
+                    hook.get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(|cmd| cmd.contains(needle))
+                })
+            })
+    });
+    if !already_present {
+        list.push(entry);
+    }
 }
 
 /// Give a terminal Claude member the recording status line, in launch-only

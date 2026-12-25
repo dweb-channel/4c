@@ -501,6 +501,28 @@ export type Actor = {
   profile_scope?: "global" | "user";
   profile_owner?: string;
   profile_revision_applied?: number;
+  /** 可选备用 Runtime Profile（首版需与主配置 runtime 不同）。 */
+  fallback_profile_id?: string;
+  fallback_profile_scope?: "global" | "user";
+  fallback_profile_owner?: string;
+  /** 只读派生：当前是否正由备用 Profile 顶班运行。 */
+  fallback_active?: boolean;
+  /** 只读投影：仅在 fallback_active 为 true 时返回原主配置的 runtime。 */
+  primary_runtime?: string;
+  /** 只读投影：仅备用态，区分自动切换或手动切换。 */
+  fallback_trigger?: "auto" | "manual";
+  /** 只读投影：仅备用态，触发备用切换的原因（usage_limit 或 billing_error）。 */
+  fallback_reason?: "usage_limit" | "billing_error";
+  /** 只读投影：仅备用态且已知主配置预计恢复时间时返回（RFC 3339 UTC）。 */
+  fallback_resets_at?: string;
+  /** 只读投影：仅备用态，主配置额度是否已恢复可切回。 */
+  fallback_primary_recovered?: boolean;
+  /** 只读投影：正在自动切换或存在待收尾切换时为 true。 */
+  fallback_switching?: boolean;
+  /** 只读投影：仅主配置态且本周期自动切换失败时返回错误信息。 */
+  fallback_auto_error?: string;
+  /** 只读投影：仅当备用为 antigravity 时返回目录信任状态。 */
+  fallback_workspace_trust?: "trusted" | "untrusted" | "unknown";
   updated_at?: string;
   unread_count?: number;
   web_model_queued_count?: number;
@@ -818,6 +840,8 @@ export type RuntimeInfo = {
   available: boolean;
   path?: string | null;
   mode_availability?: Partial<Record<RuntimeMode, boolean>>;
+  /** 该运行时作为主配置时，后端是否支持被动检测额度/余额耗尽并自动切到备用。 */
+  supports_auto_fallback?: boolean;
 };
 
 export type ReplyTarget = {

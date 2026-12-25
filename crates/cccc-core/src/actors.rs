@@ -281,7 +281,10 @@ pub fn update(
             || actor.env != current.env
             || actor.profile_id != current.profile_id
             || actor.profile_scope != current.profile_scope
-            || actor.profile_owner != current.profile_owner)
+            || actor.profile_owner != current.profile_owner
+            || actor.fallback_profile_id != current.fallback_profile_id
+            || actor.fallback_profile_scope != current.fallback_profile_scope
+            || actor.fallback_profile_owner != current.fallback_profile_owner)
     {
         return Err(io::Error::other(
             "Native runtime configuration belongs to the original session",
@@ -327,6 +330,8 @@ pub fn remove(group: &mut GroupDoc, actor_id: &str) -> io::Result<Actor> {
         .ok_or_else(|| io::Error::other(format!("actor not found: {actor_id}")))?;
     retire_runtime_state(group, actor_id);
     retire_web_model_browser_target(group, actor_id)?;
+    crate::fallback_primaries::remove(group, actor_id);
+    crate::fallback_auto::remove(group, actor_id);
     Ok(group.actors.remove(index))
 }
 

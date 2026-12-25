@@ -33,6 +33,7 @@ async function withActions(
   const originalUI = useUIStore.getState();
   const originalModal = useModalStore.getState();
   useGroupStore.setState({ selectedGroupId: "g", actors: [actor], groups: [{ group_id: "g" }] });
+  vi.spyOn(api, "listActorProfiles").mockResolvedValue({ ok: true, result: { profiles: [] } });
   vi.spyOn(api, "fetchGroupPrompts").mockResolvedValue({
     ok: true,
     result: {

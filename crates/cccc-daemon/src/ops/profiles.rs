@@ -169,6 +169,16 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             "Select another Runtime in Chet before deleting this Profile.",
         ));
     }
+    // Profiles actively used as a fallback or stashed primary cannot be detached until restored.
+    if usage
+        .iter()
+        .any(|linked| linked.get("fallback_active").and_then(Value::as_bool) == Some(true))
+    {
+        return Err(OpError::new(
+            "fallback_active",
+            "Switch affected members back to their primary configuration before deleting this Profile.",
+        ));
+    }
     let force_detach = bool_arg(request, "force_detach", false);
     if !usage.is_empty() && !force_detach {
         return Err(OpError::new(
@@ -204,8 +214,19 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             }
             args.insert("group_id".into(), json!(group_id));
             args.insert("actor_id".into(), json!(actor_id));
-            args.insert("profile_action".into(), json!("convert_to_custom"));
-            args.insert("patch".into(), json!({}));
+            if linked.get("role").and_then(Value::as_str) == Some("fallback") {
+                args.insert(
+                    "patch".into(),
+                    json!({
+                        "fallback_profile_id": "",
+                        "fallback_profile_scope": "global",
+                        "fallback_profile_owner": "",
+                    }),
+                );
+            } else {
+                args.insert("profile_action".into(), json!("convert_to_custom"));
+                args.insert("patch".into(), json!({}));
+            }
             let conversion = DaemonRequest {
                 v: request.v,
                 op: "actor_update".into(),

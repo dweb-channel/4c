@@ -45,6 +45,7 @@ fn list_snapshot(
             actor.role = actors::effective_role(group, &actor.id);
             let status = actor_runtime_status::resolve(home, group, &actor);
             let mut value = super::actor_runtime::actor_response(home, &group.group_id, &actor);
+            super::actor_runtime::apply_fallback_projection(home, group, &actor, &mut value);
             if let Some(object) = value.as_object_mut() {
                 if status.available {
                     object.extend(runtime_session::listed_actor_fields(home, group, &actor));

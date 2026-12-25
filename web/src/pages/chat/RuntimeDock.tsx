@@ -253,7 +253,9 @@ function RuntimeDockActorButtonView({
   // describe work actually in progress, not merely a pending item.
   const working =
     ringTone === "active" &&
-    (workingState === "working" || item.liveWorkCard?.phase === "streaming");
+    (Boolean(item.actor.fallback_switching) ||
+      workingState === "working" ||
+      item.liveWorkCard?.phase === "streaming");
   const moving = working && !hidden && motionVisible;
   const delay = useLcdRingDelay(moving);
   const { attentionFlash, flourish } = useLcdTileTransitions({
@@ -289,6 +291,7 @@ function RuntimeDockActorButtonView({
   );
   const terminalReport = getTerminalProgramReport(item.actor);
   const statusLabel = (() => {
+    if (item.actor.fallback_switching) return t("actors:fallback.switching");
     if (item.actor.runtime_retired) return t("actors:runtimeDetection.retired");
     if (item.actor.runtime_confirmation_required) return t(`actors:${confirmationKeys.pending}`);
     if (startupWaiting) {

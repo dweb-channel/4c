@@ -135,6 +135,7 @@ describe("Web Model effective Actor configuration", () => {
       const previous = useUIStore.getState();
       useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
       const p = props();
+      p.isRunning = true;
       p.linkedProfileId = "profile-1";
       p.linkedProfileScope = "global";
       p.savedActor = {
@@ -301,6 +302,7 @@ describe("Web Model effective Actor configuration", () => {
   });
   it("asks before Save and restart deletes secrets kept from before the Profile", async () => {
     const p = props();
+    p.isRunning = true;
     p.linkedProfileId = "fixture-profile";
     p.savedActor = {
       id: "alpha",

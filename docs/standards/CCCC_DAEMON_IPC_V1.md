@@ -6434,6 +6434,178 @@ Result: the `actor_runtime_switch` result; when nothing is pending,
 `{ group_id: string; actor_id: string; switched: false; completion: "done" }`.
 `actor_switch_pending` when completion still fails.
 
+#### `actor_fallback_switch`
+
+Temporarily switches a managed non-Web Model Actor to its configured fallback
+Runtime Profile (`active: true`) or restores its stashed primary configuration
+(`active: false`). The Actor keeps its id, generation, role, tasks, Mail,
+history, agent state, notes and private env file.
+
+Args:
+```ts
+{
+  group_id: string;
+  actor_id: string;
+  by?: "user";
+  active: boolean;                    // true = switch to fallback, false = restore primary
+  expected_profile_revision?: number; // optional optimistic check on target Profile revision
+  start?: boolean;                    // default: keeps the Actor's current enabled state
+}
+```
+
+Notes:
+- Same authorization as `actor_runtime_switch` (local user or Web
+  administrator; cloud connectors, actors and non-administrators receive
+  `permission_denied`). In addition, configuring a fallback Profile in
+  `actor_add`/`actor_update` and switching in `actor_fallback_switch` verify
+  `require_actor_link` on the referenced Profile.
+- Actors carry optional writable fields `fallback_profile_id`,
+  `fallback_profile_scope` (default `"global"`) and `fallback_profile_owner`
+  (clearing `fallback_profile_id` resets scope and owner). Only managed
+  non-Web Model Actors may configure a fallback Profile, and the fallback
+  Profile MUST use an active non-Web Model runtime distinct from the primary
+  runtime (`fallback_same_runtime` otherwise, checked both on configuration and
+  on activation).
+- Stashed primary storage: switching to fallback writes the Actor's primary
+  configuration (`runtime`, `runtime_mode`, `runner`, `submit`, `command`,
+  `env`, `profile_id`, `profile_scope`, `profile_owner`) into
+  `GroupDoc.extra.fallback_primaries` keyed by `actor_id` and
+  `actor_generation`, and links the Actor to the fallback Profile in the same
+  atomic Group commit. `fallback_active` is derived from whether a matching
+  stashed record exists; `actor.runtime` always reflects the currently active
+  engine.
+- Private env preservation: `state/secrets/actors/<group>/<actor>.json` is left
+  untouched (`clear_private_env: false`) on both switch to fallback and restore
+  to primary. While linked to the fallback Profile, `actor_secrets` reads only
+  the fallback Profile's secrets; restoring a custom primary automatically
+  resumes reading the untouched private env file.
+- Restoring primary (`active: false`): restores the stashed fields and removes
+  the stashed record in one atomic Group commit. When the primary configuration
+  was linked to a Profile, the Actor is re-linked against the Profile's latest
+  revision; if that Profile no longer exists, returns
+  `fallback_primary_unavailable`.
+- Idempotency: requesting `active: true` while already in fallback (or
+  `active: false` while already on primary) returns
+  `{ group_id, actor_id, switched: false, fallback_active, completion: "done", actor }`
+  without overwriting the stashed primary record.
+- Start behavior: when `start` is omitted (or null), the switch keeps the
+  Actor's current `enabled` state — an enabled Actor starts on the new runtime,
+  while a stopped Actor only swaps its configuration and stays stopped
+  (`start: "stopped"`). Passing `start: true` or `start: false` overrides this.
+- Active fallback read-only protection: while `fallback_active === true`,
+  `actor_update` rejects edits to runtime settings, Profile link/action, and
+  fallback Profile fields with `fallback_active` (metadata such as `title`,
+  `model_label`, avatar, `default_scope_key`, `enabled` and capability lists
+  remain editable); `actor_env_private_update` also returns `fallback_active`.
+- Permanent switch while in fallback: `actor_runtime_switch` removes the
+  stashed primary record and clears the Actor's private env file.
+- Profile usage & deletion protection: `ProfileStore::usage_ref` includes both
+  fallback bindings (`role: "fallback"`) and stashed primary Profile references
+  (`role: "stashed_primary"`). Deleting any Profile referenced by an active
+  fallback member (either its active fallback Profile or its stashed primary
+  Profile) is refused with `fallback_active`, even with `force_detach: true`.
+  When not in fallback, `force_detach: true` clears the fallback binding
+  without altering the Actor's primary configuration.
+- Redaction & lifecycle: `group_show`, `actor_list`, `actor_add`, `actor_update`
+  and `actor_fallback_switch` never expose `fallback_primaries`,
+  `fallback_auto_states` or stashed `env`; they project read-only fields:
+  - `fallback_active: boolean`
+  - `primary_runtime?: Runtime` (only when `fallback_active === true`)
+  - `fallback_trigger?: "auto" | "manual"` (only when `fallback_active === true`)
+  - `fallback_reason?: "usage_limit" | "billing_error"` (only when
+    `fallback_active === true` and a quota or balance exhaustion reason applies;
+    `billing_error` carries no `fallback_resets_at` and never emits a recovery reminder)
+  - `fallback_resets_at?: string` (RFC 3339 UTC; latest reset time among reached
+    windows, omitted when unknown or `billing_error`; only when `fallback_active === true`)
+  - `fallback_primary_recovered?: boolean` (only when `fallback_active === true`;
+    always `false` for `billing_error`)
+  - `fallback_switching?: boolean` (present and `true` while an automatic
+    switch is in flight or a switch completion is pending)
+  - `fallback_auto_error?: string` (reason for the most recent automatic switch
+    failure in the current quota cycle, cleared on recovery or config update)
+  - `fallback_workspace_trust?: "trusted" | "untrusted" | "unknown"` (only when
+    the configured fallback Profile targets `antigravity`; read-only check of
+    AGY's `trustedWorkspaces` against the Actor's working directory)
+  Group copy (`group_copy` export/import) scrubs `env` from stashed primary
+  records and drops `fallback_auto_states`. Removing an Actor removes both its
+
+#### `fallback_workspace_trust`
+
+Read-only inspection of whether Antigravity CLI already trusts a Group's
+selected working directory, used by the member configuration modal before saving.
+Never creates or modifies Antigravity settings files and never accepts arbitrary
+client paths.
+
+Args:
+```ts
+{
+  group_id: string;
+  runtime?: string;       // required when profile_id is omitted
+  scope_key?: string;     // optional attached scope key; empty uses Group's active scope
+  profile_id?: string;    // optional existing Profile to resolve runtime & HOME override
+  profile_scope?: string; // "global" (default) | "user"
+  profile_owner?: string;
+}
+```
+
+Result:
+```ts
+{
+  group_id: string;
+  runtime: string;
+  trust: "trusted" | "untrusted" | "unknown" | null;
+}
+```
+
+Notes:
+- When `profile_id` is provided, checks `require_profile_ref_link` before
+  resolving the Profile's runtime and effective environment.
+- Returns `trust: null` for any non-`antigravity` runtime.
+- Rejects unattached `scope_key` with `scope_not_attached`.
+  stashed primary record and its auto-switch state/signal.
+- Automatic fallback switching: enabled managed non-Web Model Actors with a
+  configured fallback Profile switch automatically (without a separate opt-in
+  toggle) when passive quota signals indicate exhaustion and the Actor is not
+  currently `working`:
+  - Passive signals: `usage_limits` windows with `reached: true` and future
+    `resets_at` (taking the latest `resets_at` when multiple windows are
+    capped), plus managed Claude `StopFailure` hooks (`rate_limit` with quota
+    confirmation or `billing_error`) and managed session turn failures. Transient
+    RPM/TPM throttling, service overload, and authentication errors are ignored.
+  - Handoff preservation: if a managed turn failed due to quota exhaustion, its
+    `source_event_id` is recorded on `SwitchRecord.interrupted_event_id` and
+    surfaced in `runtime_switch_handoff` so the fallback member resumes the work.
+  - Deduplication & user control: user notifications (auto-switched, primary
+    quota recovered, auto-switch failed) are posted once per quota cycle as
+    `chat.message` (`by: "system"`, `to: ["user"]`) with local-timezone reset
+    times and deterministic event IDs so restarts never re-send. Restoring
+    manually before reset suppresses automatic re-switching for the remainder of
+    that quota cycle; recovery notifies the user without auto-restoring.
+- Refusal codes: `fallback_not_configured`, `fallback_same_runtime`,
+  `fallback_active`, `fallback_primary_unavailable`, plus standard switch
+  refusals (`actor_switch_pending`, `actor_switch_conflict`,
+  `actor_switch_unsupported`, `profile_not_found`, `permission_denied`,
+  `runtime_retired`).
+
+Result:
+```ts
+{
+  group_id: string;
+  actor_id: string;
+  actor: Actor; // includes fallback_active and (when active) primary_runtime
+  fallback_active: boolean;
+  switched: boolean;
+  completion: "done" | "pending";
+  op_id?: string;
+  from?: Endpoint;
+  to?: Endpoint;
+  started?: boolean;
+  start?: "started" | "pending" | "stopped" | "error" | "held";
+  start_error?: { code: string; message: string; details?: { reason: string } };
+  notice_event_id?: string;
+}
+```
+
 #### `actor_new_session`
 
 Args:

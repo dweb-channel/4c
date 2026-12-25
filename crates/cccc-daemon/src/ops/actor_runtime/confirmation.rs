@@ -143,6 +143,110 @@ pub(in crate::ops) fn actor_response(
     value
 }
 
+/// Exposes derived fallback state for UI surfaces without ever leaking stashed `env`.
+pub(in crate::ops) fn apply_fallback_projection(
+    home: &HomeLayout,
+    group: &GroupDoc,
+    actor: &Actor,
+    value: &mut serde_json::Value,
+) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let state = cccc_core::fallback_auto::for_actor(group, actor);
+    let switching = crate::ops::fallback_auto::is_switching(&group.group_id, &actor.id)
+        || cccc_core::runtime_switches::has_pending(group, &actor.id);
+    if switching {
+        object.insert("fallback_switching".into(), serde_json::Value::Bool(true));
+    } else {
+        object.remove("fallback_switching");
+    }
+    if let Some(trust) =
+        crate::ops::fallback_auto::fallback_workspace_trust_for_actor(home, group, actor)
+    {
+        object.insert("fallback_workspace_trust".into(), serde_json::json!(trust));
+    } else {
+        object.remove("fallback_workspace_trust");
+    }
+
+    if let Some(stashed) = cccc_core::fallback_primaries::for_actor(group, actor) {
+        object.insert("fallback_active".into(), serde_json::Value::Bool(true));
+        object.insert("primary_runtime".into(), serde_json::json!(stashed.runtime));
+        let trigger = state
+            .as_ref()
+            .and_then(|item| item.trigger)
+            .unwrap_or(cccc_core::fallback_auto::FallbackTrigger::Manual);
+        object.insert("fallback_trigger".into(), serde_json::json!(trigger));
+        if let Some(reason) = state.as_ref().and_then(|item| item.reason) {
+            object.insert("fallback_reason".into(), serde_json::json!(reason));
+        } else {
+            object.remove("fallback_reason");
+        }
+        if let Some(resets_at) = state.as_ref().and_then(|item| item.resets_at.as_deref()) {
+            object.insert(
+                "fallback_resets_at".into(),
+                serde_json::Value::String(resets_at.to_owned()),
+            );
+        } else {
+            object.remove("fallback_resets_at");
+        }
+        let recovered = state.as_ref().is_some_and(|item| {
+            if item.reason == Some(cccc_core::fallback_auto::FallbackReason::BillingError) {
+                return false;
+            }
+            let now = chrono::Utc::now();
+            let primary_usage = crate::ops::fallback_auto::primary_usage_for_stashed(
+                home,
+                &group.group_id,
+                actor,
+                &stashed,
+                Some(item),
+            );
+            if cccc_core::fallback_auto::find_reached_quota(
+                stashed.runtime,
+                primary_usage.as_ref(),
+                now,
+            )
+            .is_some()
+            {
+                return false;
+            }
+            (!item.cycle_key.is_empty()
+                && item.recovered_notified_cycle.as_deref() == Some(item.cycle_key.as_str()))
+                || cccc_core::fallback_auto::is_primary_recovered(
+                    stashed.runtime,
+                    item,
+                    primary_usage.as_ref(),
+                    now,
+                )
+        });
+        object.insert(
+            "fallback_primary_recovered".into(),
+            serde_json::Value::Bool(recovered),
+        );
+        object.remove("fallback_auto_error");
+    } else {
+        object.insert("fallback_active".into(), serde_json::Value::Bool(false));
+        object.remove("primary_runtime");
+        object.remove("fallback_trigger");
+        object.remove("fallback_reason");
+        object.remove("fallback_resets_at");
+        object.remove("fallback_primary_recovered");
+        if let Some(error) = state
+            .as_ref()
+            .and_then(|item| item.last_error.as_deref())
+            .filter(|msg| !msg.is_empty())
+        {
+            object.insert(
+                "fallback_auto_error".into(),
+                serde_json::Value::String(error.to_owned()),
+            );
+        } else {
+            object.remove("fallback_auto_error");
+        }
+    }
+}
+
 /// Keep an interactive recovery terminal open, while reporting an unfinished rollback honestly.
 pub(in crate::ops) fn restore_runtime(
     home: &HomeLayout,
