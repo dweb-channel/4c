@@ -52,7 +52,7 @@ impl Fixture {
             stopped: AtomicBool::new(false),
             stop_lock: Mutex::new(()),
             startup_prompt: Mutex::new(None),
-            pending_delivery_event_ids: Mutex::new(super::super::PendingDeliveryQueue::default()),
+            delivery_sources: Mutex::new(Default::default()),
             active_turn: Mutex::new(None),
             journal_private,
         };
@@ -432,68 +432,86 @@ async fn the_journal_redacts_values_by_origin_and_keeps_ordinary_text() {
     assert_eq!(finished["data"]["summary"], format!("Failed: {shown}"));
 }
 
-#[tokio::test]
-async fn explicit_turn_started_event_id_consumes_matching_pending_delivery_without_shifting_next_turn()
- {
-    let f = Fixture::new(true, "secret-token");
-    {
-        let mut queue = f.session.pending_delivery_event_ids.lock().expect("queue");
-        queue.enqueue("ev-first".into());
-        queue.enqueue("ev-second".into());
-    }
+/// A `turn/started` as the provider's reader receives it.
+fn started(f: &Fixture, turn_id: &str, input: Option<&str>) {
+    let mut event = crate::ops::codex_voice_analyst::AnalystEvent {
+        generation: f.session.managed.generation().to_owned(),
+        message: json!({"method":"turn/started","params":{"threadId":"abcdef01","turn":{"id":turn_id}}}),
+        requested_delegation_id: input.map(str::to_owned),
+    };
+    bind_source(&f.session, &mut event);
+    handle_message(&f.session, event.message);
+}
 
-    // First turn carries explicit `params.event_id` matching the queued entry.
-    handle_message(
-        &f.session,
-        json!({"method":"turn/started","params":{"threadId":"abcdef01","event_id":"ev-first","turn":{"id":"turn-1"}}}),
-    );
-    f.complete("turn-1", "completed", Value::Null);
-
-    // Second turn omits `params.event_id`; it must receive `ev-second`, not a stale `ev-first`.
-    f.start("turn-2");
-    f.complete("turn-2", "completed", Value::Null);
-
-    let terminals = f.terminals();
-    assert_eq!(terminals.len(), 2);
-    assert_eq!(terminals[0]["data"]["event_id"], "ev-first");
-    assert_eq!(terminals[1]["data"]["event_id"], "ev-second");
+fn bind(f: &Fixture, input: &str, event_id: &str) {
+    f.session
+        .delivery_sources
+        .lock()
+        .expect("sources")
+        .bind(input, event_id.into());
 }
 
 #[tokio::test]
-async fn conflicting_turn_started_does_not_consume_pending_delivery_event_id() {
+async fn only_the_turn_of_a_submitted_input_answers_its_message() {
+    let f = Fixture::new(true, "secret-token");
+    bind(&f, "input-1", "ev-1");
+    bind(&f, "input-2", "ev-2");
+
+    // Typed in the provider's terminal while two messages wait.
+    started(&f, "turn-typed", None);
+    f.complete("turn-typed", "completed", Value::Null);
+    // The provider opens the second input first.
+    started(&f, "turn-2", Some("input-2"));
+    f.complete("turn-2", "completed", Value::Null);
+    started(&f, "turn-1", Some("input-1"));
+    f.complete("turn-1", "completed", Value::Null);
+    // Resumed in the background, then an input this session never submitted.
+    started(&f, "turn-resumed", None);
+    f.complete("turn-resumed", "completed", Value::Null);
+    started(&f, "turn-unknown", Some("input-other"));
+    f.complete("turn-unknown", "completed", Value::Null);
+
+    let sources: Vec<_> = f
+        .terminals()
+        .iter()
+        .map(|event| event["data"]["event_id"].clone())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            Value::Null,
+            json!("ev-2"),
+            json!("ev-1"),
+            Value::Null,
+            Value::Null
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_overlapping_turn_does_not_take_a_waiting_message() {
     let f = Fixture::new(true, "secret-token");
     f.start("turn-1");
-    {
-        let mut queue = f.session.pending_delivery_event_ids.lock().expect("queue");
-        queue.enqueue("ev-next".into());
-    }
-
-    // Overlapping turn must be treated as a conflict without popping `ev-next`.
-    handle_message(
-        &f.session,
-        json!({"method":"turn/started","params":{"threadId":"abcdef01","turn":{"id":"turn-overlap"}}}),
+    bind(&f, "input-next", "ev-next");
+    started(&f, "turn-overlap", None);
+    assert_eq!(
+        f.session
+            .delivery_sources
+            .lock()
+            .expect("sources")
+            .take("input-next")
+            .as_deref(),
+        Some("ev-next")
     );
-
-    let remaining = f
-        .session
-        .pending_delivery_event_ids
-        .lock()
-        .expect("queue")
-        .pop_front();
-    assert_eq!(remaining.as_deref(), Some("ev-next"));
 }
 
 #[test]
-fn cancelling_already_claimed_delivery_token_does_not_remove_concurrent_entry() {
-    let mut queue = super::super::PendingDeliveryQueue::default();
-    let token_a = queue.enqueue("ev-a".into());
-    let _token_b = queue.enqueue("ev-b".into());
-
-    // Simulate turn/started consuming ev-a before submit A fails and rolls back its token.
-    assert_eq!(queue.pop_front().as_deref(), Some("ev-a"));
-    queue.cancel(token_a);
-
-    // Concurrent entry ev-b must remain intact.
-    assert_eq!(queue.pop_front().as_deref(), Some("ev-b"));
-    assert_eq!(queue.pop_front(), None);
+fn delivery_sources_forget_only_the_oldest_unopened_inputs() {
+    let mut sources = super::super::DeliverySources::default();
+    for index in 0..=super::super::DeliverySources::LIMIT {
+        sources.bind(&format!("input-{index}"), format!("ev-{index}"));
+    }
+    assert_eq!(sources.take("input-0"), None);
+    assert_eq!(sources.take("input-1").as_deref(), Some("ev-1"));
+    assert_eq!(sources.take("input-1"), None);
 }

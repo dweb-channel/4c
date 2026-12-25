@@ -391,7 +391,7 @@ pub(super) fn status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     };
     object(configuration::with_readiness(
         json!({"phase":phase,"generation":resident.session.generation(),"runtime":resident.session.runtime(),
-        "native_terminal":resident.session.tui_ready(),
+        "native_terminal":resident.session.has_native_tui(),
         "manual_turn":manual_turn,
         "task":task.as_ref().filter(|_|!manual_turn).map(projection),
         "group_title":task.as_ref().filter(|_|!manual_turn).and_then(|t| cccc_core::GroupStore::new(home.clone()).ok()?.load(&t.target.group_id).ok()).map(|g|g.title),

@@ -95,11 +95,11 @@ impl LocalAnalyst {
     }
 
     pub fn tui_ready(&self) -> bool {
-        self.session.tui_ready()
+        self.session.has_native_tui()
     }
 
     pub fn structured_only(&self) -> bool {
-        self.session.structured_only()
+        self.session.owns_conversation()
     }
 
     pub fn queued_inputs(&self) -> usize {

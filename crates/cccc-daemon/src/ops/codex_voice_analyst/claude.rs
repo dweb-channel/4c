@@ -1120,6 +1120,7 @@ impl super::AnalystSession {
             native_tui_command: None,
             cleanup_paths,
             thread_resumed: false,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(Default::default()),
         }
     }
@@ -2383,6 +2384,7 @@ mod tests {
             native_tui_command: Some(launched.tui_command),
             cleanup_paths: launched.cleanup_paths,
             thread_resumed: launched.resumed,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(Default::default()),
         });
         let _lifecycle = if fail_transcript && !actor_reader {

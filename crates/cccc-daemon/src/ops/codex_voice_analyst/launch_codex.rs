@@ -344,6 +344,7 @@ impl AnalystSession {
             cleanup_paths: Vec::new(),
             runtime: cccc_contracts::ActorRuntime::Codex,
             thread_resumed,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(delegations),
         })
     }

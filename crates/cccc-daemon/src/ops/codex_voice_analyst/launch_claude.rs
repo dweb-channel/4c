@@ -282,6 +282,7 @@ impl AnalystSession {
             native_tui_command: Some(launched.tui_command),
             cleanup_paths: launched.cleanup_paths,
             thread_resumed: launched.resumed,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(HashMap::new()),
         })
     }

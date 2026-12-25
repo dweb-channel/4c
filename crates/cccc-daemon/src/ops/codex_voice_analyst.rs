@@ -401,6 +401,8 @@ pub(crate) struct AnalystSession {
     native_tui_command: Option<Vec<String>>,
     cleanup_paths: Vec<PathBuf>,
     thread_resumed: bool,
+    /// The mode this session was launched in.
+    launch_mode: RuntimeMode,
     delegations: tokio::sync::Mutex<HashMap<String, DelegationState>>,
 }
 

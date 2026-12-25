@@ -91,6 +91,23 @@ fn qoder_and_vibe_use_explicit_acp_in_chet_and_only_qoder_is_available_to_the_se
 }
 
 #[test]
+fn structured_mode_is_not_available_to_voice_roles() {
+    use cccc_contracts::RuntimeMode;
+
+    for runtime in [ActorRuntime::Claude, ActorRuntime::Codex] {
+        assert!(supports_structured_runtime(runtime, RuntimeMode::Default));
+        assert!(!supports_structured_runtime(
+            runtime,
+            RuntimeMode::Structured
+        ));
+        assert!(!crate::voice_secretary_settings::supports_runtime(
+            runtime,
+            RuntimeMode::Structured
+        ));
+    }
+}
+
+#[test]
 fn runtime_identity_tracks_provider_storage_roots_and_runtime_but_not_model_credentials() {
     let baseline = ResolvedAgentRuntime {
         runtime: ActorRuntime::Codex,

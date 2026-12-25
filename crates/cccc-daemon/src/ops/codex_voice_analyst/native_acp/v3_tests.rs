@@ -316,7 +316,7 @@ async fn v3_models_effort_modes_and_mcp_are_reapplied_to_owned_sessions() {
         let first = AnalystSession::launch_actor(&home, config.clone())
             .await
             .expect("new");
-        assert!(first.structured_only());
+        assert!(first.owns_conversation());
         let id = first.thread_id().to_owned();
         materialize(&first).await;
         first.stop(first.generation()).await.expect("stop");

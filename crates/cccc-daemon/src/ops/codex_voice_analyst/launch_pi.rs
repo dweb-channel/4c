@@ -356,6 +356,7 @@ impl AnalystSession {
                 cleanup_paths
             },
             thread_resumed: resumed,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(HashMap::new()),
         })
     }

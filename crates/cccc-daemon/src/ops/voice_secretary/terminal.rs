@@ -184,7 +184,7 @@ pub(super) fn observation(
     Some(SecretaryTaskExecution {
         generation: session.generation().into(),
         runtime: session.runtime(),
-        native_terminal: session.tui_ready(),
+        native_terminal: session.has_native_tui(),
         progress: execution.progress.lock().ok()?.snapshot(),
         activity: execution.activity.lock().ok()?.clone(),
     })
@@ -198,7 +198,7 @@ fn target(home: &HomeLayout, request: &DaemonRequest) -> Result<TerminalTarget, 
     let session = resident.session.clone();
     if !resident.available.load(Ordering::Acquire)
         || session.generation() != generation
-        || session.structured_only()
+        || session.owns_conversation()
     {
         return Err(unavailable());
     }

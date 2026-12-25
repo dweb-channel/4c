@@ -67,7 +67,7 @@ pub fn render_batch_with_mail_context(
     events: &[Event],
 ) -> Option<String> {
     let context = inbox::delivery_context(home, group, actor_id, events).unwrap_or_default();
-    let suppress_reply_guidance = is_direct_acp_user_batch(group, actor_id, events);
+    let suppress_reply_guidance = is_direct_reply_user_batch(group, actor_id, events);
     let mut text = render_with_context_options(group, events, &context, !suppress_reply_guidance)?;
     if events.iter().any(|event| {
         event.data.get("group_chat") != Some(&Value::Bool(true))
@@ -85,11 +85,13 @@ pub fn render_batch_with_mail_context(
     Some(text)
 }
 
-fn is_direct_acp_user_batch(group: &GroupDoc, actor_id: &str, events: &[Event]) -> bool {
+fn is_direct_reply_user_batch(group: &GroupDoc, actor_id: &str, events: &[Event]) -> bool {
     let Some(actor) = cccc_core::actors::find(group, actor_id) else {
         return false;
     };
-    if !actor.external_session_id.is_empty() || !actor.runtime.is_headless_acp(actor.runtime_mode) {
+    if !actor.external_session_id.is_empty()
+        || !actor.runtime.uses_direct_reply_stream(actor.runtime_mode)
+    {
         return false;
     }
     let mut has_chat = false;

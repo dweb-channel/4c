@@ -443,8 +443,8 @@ async fn pi_actor_and_secretary_share_control_but_not_receipt_authority() {
     let actor = AnalystSession::launch_actor(&home, config("bin"))
         .await
         .expect("launch controlled Pi Actor fixture");
-    assert!(actor.structured_only());
-    assert!(!actor.tui_ready());
+    assert!(actor.owns_conversation());
+    assert!(!actor.has_native_tui());
     assert!(!actor.resumable());
     let old_generation = actor.generation().to_owned();
     let id = actor.thread_id().to_owned();

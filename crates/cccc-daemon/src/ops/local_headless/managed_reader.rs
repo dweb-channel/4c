@@ -16,11 +16,7 @@ pub(super) fn spawn(
         .spawn(move || loop {
             match managed_runtime().block_on(events.recv()) {
                 Ok(mut event) => {
-                    if session.managed.runtime()==cccc_contracts::ActorRuntime::Deepseek
-                        && event.message["method"]=="turn/started"
-                        && let Some(source)=event.requested_delegation_id.as_deref().and_then(|id| id.strip_prefix("actor-delivery:")){
-                            event.message["params"]["event_id"]=Value::from(source);
-                    }
+                    output::bind_source(&session, &mut event);
                     let disconnected = event.message.get("method").and_then(Value::as_str)
                         == Some(
                             super::super::codex_voice_analyst::MANAGED_AGENT_DISCONNECTED_METHOD,
@@ -119,7 +115,7 @@ pub(crate) async fn verify_claude_reader_release(
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(None),
-        pending_delivery_event_ids: Mutex::new(super::PendingDeliveryQueue::default()),
+        delivery_sources: Mutex::new(Default::default()),
         active_turn: Mutex::new(None),
         journal_private: Vec::new(),
     });

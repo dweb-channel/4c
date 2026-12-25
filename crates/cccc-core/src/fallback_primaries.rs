@@ -318,6 +318,7 @@ mod tests {
     fn restore_custom_restores_primary_fields_without_touching_metadata() {
         let mut primary = Actor::new("x");
         primary.runtime = ActorRuntime::Claude;
+        primary.runtime_mode = RuntimeMode::Structured;
         primary.command = vec!["claude".into()];
         primary.env = BTreeMap::from([("FOO".into(), "bar".into())]);
         let stashed = StashedPrimary::capture(&primary);
@@ -325,6 +326,7 @@ mod tests {
         let mut in_fallback = primary.clone();
         in_fallback.title = "Renamed while in fallback".into();
         in_fallback.runtime = ActorRuntime::Antigravity;
+        in_fallback.runtime_mode = RuntimeMode::Default;
         in_fallback.profile_id = "p-agy".into();
         in_fallback.fallback_profile_id = "p-agy".into();
         in_fallback.command = vec!["agy".into()];
@@ -332,6 +334,8 @@ mod tests {
 
         stashed.restore_custom_onto(&mut in_fallback);
         assert_eq!(in_fallback.runtime, ActorRuntime::Claude);
+        assert_eq!(in_fallback.runtime_mode, RuntimeMode::Structured);
+        assert_eq!(in_fallback.runner, RunnerKind::Headless);
         assert_eq!(in_fallback.command, vec!["claude"]);
         assert_eq!(in_fallback.env.get("FOO").map(String::as_str), Some("bar"));
         assert!(in_fallback.profile_id.is_empty());

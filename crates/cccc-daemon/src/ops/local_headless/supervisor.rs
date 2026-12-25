@@ -96,7 +96,7 @@ pub(super) fn uses_managed_session(actor: &Actor) -> bool {
                     | ActorRuntime::Pi
                     | ActorRuntime::Hermes
             )
-            || actor.runtime.is_headless_acp(actor.runtime_mode))
+            || actor.runtime.uses_direct_reply_stream(actor.runtime_mode))
 }
 
 fn start_managed_agent(
@@ -482,7 +482,7 @@ fn attach_with_diagnostics(
         workspace,
         managed: Arc::clone(&app),
         has_terminal: AtomicBool::new(false),
-        viewer: Mutex::new(app.tui_ready().then(|| super::ViewerLaunch {
+        viewer: Mutex::new(app.has_native_tui().then(|| super::ViewerLaunch {
             command: app.actor_tui_command(),
             env: app.tui_environment(),
             cwd: cwd.clone(),
@@ -499,14 +499,14 @@ fn attach_with_diagnostics(
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(Some(prompt)),
-        pending_delivery_event_ids: Mutex::new(super::PendingDeliveryQueue::default()),
+        delivery_sources: Mutex::new(Default::default()),
         active_turn: Mutex::new(None),
         journal_private,
     });
     if let Err(error) = managed_reader::spawn(Arc::clone(&item), app.subscribe()) {
         return Err(cleanup_failed_start(&item, error));
     }
-    if app.tui_ready() {
+    if app.has_native_tui() {
         let terminal =
             match lifecycle_timing::run_sync("runtime.terminal_attach", || item.open_viewer()) {
                 Ok(status) => status,
@@ -1047,7 +1047,7 @@ fn submit_prepared_admitted(
     // OpenCode V2's terminal is a view of the owned HTTP session. Submit plain
     // input to that session and let OpenCode choose its delivery mode.
     // Writing the terminal can be acknowledged before its composer is ready.
-    if item.managed.structured_only()
+    if item.managed.owns_conversation()
         || item.managed.runtime() == cccc_contracts::ActorRuntime::Opencode
     {
         let id = format!(
@@ -1064,12 +1064,12 @@ fn submit_prepared_admitted(
             if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                 return false;
             }
-            let pending_token = target_event_id.as_ref().and_then(|ev_id| {
-                item.pending_delivery_event_ids
-                    .lock()
-                    .ok()
-                    .map(|mut queue| queue.enqueue(ev_id.clone()))
-            });
+            // Bind before submitting: the turn can start before the receipt.
+            if let Some(event_id) = &target_event_id
+                && let Ok(mut sources) = item.delivery_sources.lock()
+            {
+                sources.bind(&id, event_id.clone());
+            }
             started.store(true, Ordering::Release);
             match super::block_on_managed(async {
                 tokio::select! {
@@ -1096,10 +1096,8 @@ fn submit_prepared_admitted(
                     true
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if let Some(token) = pending_token
-                        && let Ok(mut queue) = item.pending_delivery_event_ids.lock()
-                    {
-                        queue.cancel(token);
+                    if let Ok(mut sources) = item.delivery_sources.lock() {
+                        sources.take(&id);
                     }
                     // The existing delegation protocol leaves no unresolved
                     // entry for this terminal busy rejection.
@@ -1107,11 +1105,8 @@ fn submit_prepared_admitted(
                     false
                 }
                 Err(error) => {
-                    if let Some(token) = pending_token
-                        && let Ok(mut queue) = item.pending_delivery_event_ids.lock()
-                    {
-                        queue.cancel(token);
-                    }
+                    // The provider may still have accepted the input, so its
+                    // binding stays: only that input's own turn can use it.
                     let diagnostic =
                         sanitize_multiline_diagnostic(&error.to_string(), &item.journal_private);
                     tracing::warn!(
@@ -1411,7 +1406,7 @@ pub(crate) fn structured_state(group: &str, actor: &str) -> Option<serde_json::V
         "generation": item.managed.generation(),
         "runtime": item.managed.runtime(),
         "runtime_mode": item.managed.runtime_mode(),
-        "runner": if item.managed.tui_ready() { "pty" } else { "headless" },
+        "runner": if item.managed.has_native_tui() { "pty" } else { "headless" },
         "permissions": item.managed.permissions(),
         "running": item.running(),
         "working": working,

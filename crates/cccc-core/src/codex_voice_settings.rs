@@ -158,6 +158,7 @@ impl LaunchParts {
 
 /// Structured adapters available to Chet. The Secretary checks its own isolation requirements.
 /// Native-terminal-only runtimes and native ACP providers in TUI mode are excluded.
+/// Members alone can use `structured` mode for now.
 /// Grok and Hermes voice roles can use Profiles saved for either member mode.
 #[must_use]
 pub fn supports_structured_runtime(
@@ -182,7 +183,8 @@ pub fn supports_structured_runtime(
             | ActorRuntime::Pi
             | ActorRuntime::Qoder
             | ActorRuntime::Vibe
-    ) && mode.validate(runtime).is_ok()
+    ) && mode != cccc_contracts::RuntimeMode::Structured
+        && mode.validate(runtime).is_ok()
         && !requires_explicit_acp(runtime, mode)
 }
 
@@ -298,6 +300,12 @@ fn resolve_runtime(
     if requires_explicit_acp(resolved.runtime, resolved.runtime_mode) {
         return Err(io::Error::other(
             "This Voice Analyst Runtime requires runtime_mode=acp",
+        ));
+    }
+    if resolved.runtime_mode == cccc_contracts::RuntimeMode::Structured {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Voice Analyst does not support runtime_mode=structured",
         ));
     }
     if !supports_structured_runtime(resolved.runtime, resolved.runtime_mode) {

@@ -82,8 +82,8 @@ async fn antigravity_permissions_and_fifo_use_one_shared_adapter_without_termina
     let session = Arc::new(analyst(&home, temp.path()).await);
     let launches = fixture_arguments(temp.path());
     assert_eq!(launches, [["acp", "--process-per-session"]]);
-    assert!(session.structured_only());
-    assert!(!session.tui_ready());
+    assert!(session.owns_conversation());
+    assert!(!session.has_native_tui());
     assert!(session.tui_command().is_empty());
     let lifecycle = AnalystLifecycle::start(Arc::clone(&session));
     let mut events = lifecycle.subscribe();

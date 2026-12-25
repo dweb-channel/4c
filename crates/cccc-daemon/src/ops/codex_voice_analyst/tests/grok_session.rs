@@ -273,6 +273,7 @@ fn fake_analyst_session(
         native_tui_command: None,
         cleanup_paths: Vec::new(),
         thread_resumed: false,
+        launch_mode: cccc_contracts::RuntimeMode::Default,
         delegations: tokio::sync::Mutex::new(HashMap::new()),
     }
 }

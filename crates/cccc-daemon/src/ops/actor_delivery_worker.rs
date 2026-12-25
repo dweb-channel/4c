@@ -910,7 +910,8 @@ fn managed_waiting(
     if state["generation"].as_str() != Some(generation.as_str()) || state["running"] != true {
         return false;
     }
-    if state["runtime"] == "codex" {
+    // Without a terminal, Codex has no viewer to wait for.
+    if state["runtime"] == "codex" && state["runner"] != "headless" {
         return cccc_runtime::status(group, actor).is_ok_and(|viewer| {
             viewer.running && viewer.launch.is_none() && viewer.startup_input_pending
         });
@@ -922,8 +923,10 @@ fn busy_single_turn(state: &serde_json::Value, jobs: &[DeliveryJob]) -> bool {
     // The structured working flag excludes turns typed in a shared Hermes terminal.
     // Early notices still go through admission so the owner can withdraw them.
     state["working"] == true
-        && serde_json::from_value(state["runtime"].clone())
-            .is_ok_and(super::codex_voice_analyst::AnalystSession::structured_runtime)
+        && serde_json::from_value(state["runtime"].clone()).is_ok_and(|runtime| {
+            let mode = serde_json::from_value(state["runtime_mode"].clone()).unwrap_or_default();
+            super::codex_voice_analyst::AnalystSession::owns_conversation_in(runtime, mode)
+        })
         && !super::local_headless::held_batch(jobs.iter().map(|j| &j.event), chrono::Utc::now())
 }
 
@@ -1557,6 +1560,11 @@ mod tests {
         }
         for runtime in ["codex", "claude", "opencode", "kilo", "other"] {
             assert!(!busy_single_turn(&busy(runtime, true), &jobs));
+        }
+        for runtime in ["codex", "claude"] {
+            let mut structured = busy(runtime, true);
+            structured["runtime_mode"] = "structured".into();
+            assert!(busy_single_turn(&structured, &jobs));
         }
         let state = busy("antigravity", true);
         let notice = &mut jobs[0].event;

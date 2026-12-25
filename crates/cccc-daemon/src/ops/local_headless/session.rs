@@ -215,7 +215,7 @@ impl Session {
     /// Select the viewer while the managed generation still owns its lifecycle
     /// lock. The terminal writer will recheck this viewer's PID and start time.
     pub(super) fn delivery_viewer(&self) -> io::Result<Option<cccc_runtime::SessionStatus>> {
-        if !self.managed.tui_ready() {
+        if !self.managed.has_native_tui() {
             return Ok(None);
         }
         let _guard = self.stop_lock.lock().map_err(|_| super::poisoned())?;

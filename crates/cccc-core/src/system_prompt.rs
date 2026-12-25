@@ -102,12 +102,17 @@ fn render_with_body(
             lines.push(format!("foreman: {}", foremen.join(", ")));
         }
     }
-    let direct_acp =
-        actor.external_session_id.is_empty() && actor.runtime.is_headless_acp(actor.runtime_mode);
+    let direct_reply = actor.external_session_id.is_empty()
+        && actor.runtime.uses_direct_reply_stream(actor.runtime_mode);
+    let structured = actor.runtime_mode == cccc_contracts::RuntimeMode::Structured;
     if !actor.external_session_id.is_empty() {
         lines.push("session: externally owned; CCCC does not host its terminal".into());
-    } else if direct_acp {
-        lines.push("runner: headless (ACP direct stream, no PTY)".into());
+    } else if direct_reply {
+        lines.push(if structured {
+            "runner: headless (direct stream, no PTY)".into()
+        } else {
+            "runner: headless (ACP direct stream, no PTY)".into()
+        });
     } else if runner == "headless" {
         lines.push("runner: headless (MCP-only, no PTY)".into());
     }
@@ -150,13 +155,17 @@ fn render_with_body(
         lines.push("scopes (* = Group active):".into());
         lines.extend(scope_lines);
     }
-    if direct_acp {
+    if direct_reply {
+        let label = if structured {
+            "Direct reply"
+        } else {
+            "Direct ACP reply"
+        };
         lines.extend([
             String::new(),
             "---".into(),
             "CCCC Protocol:".into(),
-            "- Direct ACP reply to user: when answering a normal chat message from `user`, write your final answer directly as assistant output — CCCC delivers it automatically. Do NOT call `cccc_message_reply` for normal user replies."
-                .into(),
+            format!("- {label} to user: when answering a normal chat message from `user`, write your final answer directly as assistant output — CCCC delivers it automatically. Do NOT call `cccc_message_reply` for normal user replies."),
             "- Silent turn: if a turn needs no visible reply to `user`, output `[NO_REPLY]` (or keep assistant output empty)."
                 .into(),
             format!("- {NEW_MESSAGE_MODE_GUIDANCE}"),
@@ -332,6 +341,17 @@ mod tests {
         assert!(
             !prompt.contains(super::EXISTING_MESSAGE_REPLY_GUIDANCE),
             "{prompt}"
+        );
+
+        let mut structured = Actor::new("claude-1");
+        structured.runtime = cccc_contracts::ActorRuntime::Claude;
+        structured.runtime_mode = cccc_contracts::RuntimeMode::Structured;
+        let structured = render(&group, &structured);
+        assert!(structured.contains("Direct reply to user"), "{structured}");
+        assert!(!structured.contains("ACP"), "{structured}");
+        assert!(
+            !structured.contains(super::EXISTING_MESSAGE_REPLY_GUIDANCE),
+            "{structured}"
         );
 
         let pty_actor = Actor::new("claude-pty");

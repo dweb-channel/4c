@@ -38,13 +38,15 @@ pub enum RuntimeStateSource {
 }
 
 /// Provider-supported execution path. Default preserves each Runtime's
-/// existing surface; ACP is an explicit headless execution path.
+/// existing surface; ACP is an explicit headless execution path. Structured is
+/// the same kind of path over Claude's and Codex's own protocols.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeMode {
     #[default]
     Default,
     Acp,
+    Structured,
 }
 
 impl RuntimeMode {
@@ -57,6 +59,9 @@ impl RuntimeMode {
             return Err(
                 "runtime_mode=acp requires Antigravity, Auggie, Copilot, Devin, Grok Build, Kimi Code, Kiro, Hermes, Droid, Qoder CLI or Mistral Vibe",
             );
+        }
+        if self == Self::Structured && !runtime.supports_structured_mode() {
+            return Err("runtime_mode=structured requires Claude Code or Codex");
         }
         Ok(())
     }
@@ -175,8 +180,23 @@ impl ActorRuntime {
     }
 
     #[must_use]
+    pub const fn supports_structured_mode(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex)
+    }
+
+    /// Whether a member in this mode has no terminal and answers the user with
+    /// its own output, which CCCC streams and delivers. The other members
+    /// answer through CCCC's message tools. Decide this from the mode, never
+    /// from `RunnerKind::Headless`: Claude's background session uses that too.
+    #[must_use]
+    pub const fn uses_direct_reply_stream(self, mode: RuntimeMode) -> bool {
+        self.is_headless_acp(mode)
+            || (self.supports_structured_mode() && matches!(mode, RuntimeMode::Structured))
+    }
+
+    #[must_use]
     pub const fn runner_for(self, mode: RuntimeMode) -> RunnerKind {
-        if self.is_headless_acp(mode) {
+        if self.uses_direct_reply_stream(mode) {
             RunnerKind::Headless
         } else {
             self.runner()
@@ -185,7 +205,7 @@ impl ActorRuntime {
 
     #[must_use]
     pub const fn state_source_for(self, mode: RuntimeMode) -> RuntimeStateSource {
-        if self.is_headless_acp(mode) {
+        if self.uses_direct_reply_stream(mode) {
             RuntimeStateSource::ManagedSession
         } else {
             self.state_source()
@@ -619,6 +639,46 @@ mod tests {
                 "existing native managed surfaces keep their own lifecycle"
             );
         }
+    }
+
+    #[test]
+    fn structured_mode_belongs_to_claude_and_codex_and_leaves_their_default_alone() {
+        for runtime in [ActorRuntime::Claude, ActorRuntime::Codex] {
+            assert!(RuntimeMode::Structured.validate(runtime).is_ok());
+            assert!(runtime.uses_direct_reply_stream(RuntimeMode::Structured));
+            assert!(!runtime.is_headless_acp(RuntimeMode::Structured));
+            assert_eq!(
+                runtime.runner_for(RuntimeMode::Structured),
+                RunnerKind::Headless
+            );
+            assert_eq!(
+                runtime.state_source_for(RuntimeMode::Structured),
+                RuntimeStateSource::ManagedSession
+            );
+            assert!(!runtime.uses_direct_reply_stream(RuntimeMode::Default));
+            assert_eq!(runtime.runner_for(RuntimeMode::Default), RunnerKind::Pty);
+
+            let mut actor = Actor::new("member");
+            actor.runtime = runtime;
+            let saved = serde_json::to_value(&actor).expect("serialize");
+            assert!(saved.get("runtime_mode").is_none());
+            actor.runtime_mode = RuntimeMode::Structured;
+            let saved = serde_json::to_value(&actor).expect("serialize");
+            assert_eq!(saved["runtime_mode"], "structured");
+            let read: Actor = serde_json::from_value(saved).expect("deserialize");
+            assert_eq!(read.runtime_mode, RuntimeMode::Structured);
+        }
+        for runtime in [
+            ActorRuntime::Antigravity,
+            ActorRuntime::Opencode,
+            ActorRuntime::Pi,
+            ActorRuntime::AcpPlugin,
+        ] {
+            assert!(RuntimeMode::Structured.validate(runtime).is_err());
+        }
+        assert!(ActorRuntime::Antigravity.uses_direct_reply_stream(RuntimeMode::Acp));
+        assert!(!ActorRuntime::Antigravity.uses_direct_reply_stream(RuntimeMode::Default));
+        assert!(!ActorRuntime::Pi.uses_direct_reply_stream(RuntimeMode::Default));
     }
 
     #[test]

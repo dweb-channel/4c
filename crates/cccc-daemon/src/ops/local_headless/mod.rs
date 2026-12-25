@@ -1,8 +1,8 @@
-mod acp_bridge;
 #[cfg(all(test, unix))]
 mod claude_resume_tests;
 mod confirmation_pause;
 mod confirmation_terminal;
+mod direct_reply;
 mod events;
 #[cfg(all(test, unix))]
 pub(crate) mod gateway_fixture;
@@ -282,8 +282,7 @@ impl BatchSubmission {
 struct ActiveTurn {
     turn_id: String,
     event_id: Option<String>,
-    started_at: String,
-    segments: acp_bridge::TurnTextSegments,
+    segments: direct_reply::TurnTextSegments,
 }
 
 /// Everything needed to re-open the viewer attachment (`claude attach` or
@@ -298,43 +297,27 @@ struct ViewerLaunch {
     confirmed_input: Option<(u32, String)>,
 }
 
-#[derive(Debug, Clone)]
-struct PendingDeliveryEvent {
-    token: u64,
-    event_id: String,
-}
-
+/// The message each submitted input answers, keyed by the input's own ID. The
+/// provider reports that ID with the turn it opened, so a turn typed in a
+/// terminal or resumed in the background never takes another input's message.
 #[derive(Debug, Default)]
-pub(super) struct PendingDeliveryQueue {
-    next_token: u64,
-    entries: std::collections::VecDeque<PendingDeliveryEvent>,
-}
+pub(super) struct DeliverySources(std::collections::VecDeque<(String, String)>);
 
-impl PendingDeliveryQueue {
-    pub(super) fn enqueue(&mut self, event_id: String) -> u64 {
-        self.next_token = self.next_token.wrapping_add(1);
-        let token = self.next_token;
-        self.entries
-            .push_back(PendingDeliveryEvent { token, event_id });
-        token
-    }
+impl DeliverySources {
+    /// Inputs that joined a running turn never open one of their own.
+    const LIMIT: usize = 256;
 
-    pub(super) fn cancel(&mut self, token: u64) {
-        self.entries.retain(|entry| entry.token != token);
-    }
-
-    pub(super) fn consume_matching(&mut self, event_id: &str) {
-        if let Some(pos) = self
-            .entries
-            .iter()
-            .position(|entry| entry.event_id == event_id)
-        {
-            self.entries.remove(pos);
+    pub(super) fn bind(&mut self, input_id: &str, event_id: String) {
+        self.0.retain(|(id, _)| id != input_id);
+        if self.0.len() >= Self::LIMIT {
+            self.0.pop_front();
         }
+        self.0.push_back((input_id.to_owned(), event_id));
     }
 
-    pub(super) fn pop_front(&mut self) -> Option<String> {
-        self.entries.pop_front().map(|entry| entry.event_id)
+    pub(super) fn take(&mut self, input_id: &str) -> Option<String> {
+        let index = self.0.iter().position(|(id, _)| id == input_id)?;
+        self.0.remove(index).map(|(_, event_id)| event_id)
     }
 }
 
@@ -353,7 +336,7 @@ struct Session {
     stopped: AtomicBool,
     stop_lock: Mutex<()>,
     startup_prompt: Mutex<Option<String>>,
-    pending_delivery_event_ids: Mutex<PendingDeliveryQueue>,
+    delivery_sources: Mutex<DeliverySources>,
     active_turn: Mutex<Option<ActiveTurn>>,
     /// Values the activity journal redacts. They come from the environment this
     /// launch delivered, so a later settings change cannot unmask what the

@@ -425,6 +425,7 @@ impl AnalystSession {
             native_tui_command,
             cleanup_paths: Vec::new(),
             thread_resumed: resumed,
+            launch_mode: cccc_contracts::RuntimeMode::Default,
             delegations: tokio::sync::Mutex::new(HashMap::new()),
         })
     }

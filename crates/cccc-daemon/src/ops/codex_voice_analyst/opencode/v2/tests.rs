@@ -117,10 +117,11 @@ async fn opencode_bound_submission_preserves_voice_and_console_admission() {
         native_tui_command: Some(vec!["offline-terminal".into()]),
         cleanup_paths: Vec::new(),
         thread_resumed: false,
+        launch_mode: cccc_contracts::RuntimeMode::Default,
         delegations: Mutex::new(std::collections::HashMap::new()),
     });
-    assert!(!session.structured_only());
-    assert!(session.tui_ready());
+    assert!(!session.owns_conversation());
+    assert!(session.has_native_tui());
     assert_eq!(session.tui_command(), ["offline-terminal"]);
     let lifecycle = AnalystLifecycle::start(Arc::clone(&session));
     let mut events = lifecycle.subscribe();

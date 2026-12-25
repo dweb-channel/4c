@@ -87,6 +87,12 @@ impl AnalystSession {
                 "This Voice Analyst Runtime requires ACP mode",
             ));
         }
+        if config.runtime_mode == RuntimeMode::Structured {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Voice Analyst does not support runtime_mode=structured",
+            ));
+        }
         // Messages marked as Chet's belong to the first Chet: Groups can only answer it.
         config
             .environment
@@ -259,11 +265,32 @@ impl AnalystSession {
         diagnostic_values: &[String],
         preferred_executable: Option<&Path>,
     ) -> io::Result<Self> {
+        let mode = config.runtime_mode;
+        let mut session =
+            Self::launch_actor_adapter(home, config, diagnostic_values, preferred_executable)
+                .await?;
+        session.launch_mode = mode;
+        Ok(session)
+    }
+
+    async fn launch_actor_adapter(
+        home: &HomeLayout,
+        config: ActorLaunchConfig,
+        diagnostic_values: &[String],
+        preferred_executable: Option<&Path>,
+    ) -> io::Result<Self> {
         let binding = bind_workspace(&config.workdir)?;
         config
             .runtime_mode
             .validate(config.runtime)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+        // Neither adapter may fall through to the session with a terminal.
+        if config.runtime_mode == RuntimeMode::Structured {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "runtime_mode=structured is not available in this version",
+            ));
+        }
         let actor = ManagedActorLaunch {
             member_environment: &config.member_environment,
             ids: (&config.group_id, &config.actor_id),
@@ -485,7 +512,7 @@ impl AnalystSession {
         if let Some(command) = &self.native_tui_command {
             return command.clone();
         }
-        if self.structured_only() {
+        if !self.has_native_tui() {
             return Vec::new();
         }
         let mut command = self.remote_tui_prefix.clone();
@@ -508,16 +535,31 @@ impl AnalystSession {
     }
 
     /// Whether the owner has a native terminal command for this session.
-    pub(crate) fn tui_ready(&self) -> bool {
-        !self.structured_only() || self.native_tui_command.is_some()
+    pub(crate) fn has_native_tui(&self) -> bool {
+        !self.owns_conversation() || self.native_tui_command.is_some()
     }
 
-    pub(crate) fn structured_only(&self) -> bool {
-        Self::structured_runtime(self.runtime)
+    /// Whether CCCC, not a provider terminal, carries this conversation: it
+    /// submits input over the protocol and handles cancels and confirmations.
+    /// Hermes's terminal only views such a conversation.
+    pub(crate) fn owns_conversation(&self) -> bool {
+        Self::owns_conversation_in(self.runtime, self.launch_mode)
     }
 
-    pub(crate) fn structured_runtime(runtime: ActorRuntime) -> bool {
-        runtime.supports_acp_mode() || matches!(runtime, ActorRuntime::Pi | ActorRuntime::Deepseek)
+    pub(crate) fn owns_conversation_in(runtime: ActorRuntime, mode: RuntimeMode) -> bool {
+        mode == RuntimeMode::Structured
+            || runtime.supports_acp_mode()
+            || matches!(runtime, ActorRuntime::Pi | ActorRuntime::Deepseek)
+    }
+
+    /// Whether a member's text, thinking and tool calls go to the live journal.
+    pub(crate) fn projects_live_stream(&self) -> bool {
+        self.owns_conversation()
+    }
+
+    /// Whether a member's final text is sent as its reply when it sent none.
+    pub(crate) fn bridges_direct_reply(&self) -> bool {
+        self.owns_conversation()
     }
 
     pub(crate) fn resumable(&self) -> bool {
@@ -538,7 +580,9 @@ impl AnalystSession {
     }
 
     pub(crate) fn runtime_mode(&self) -> RuntimeMode {
-        if self.runtime.supports_acp_mode() && !self.tui_ready() {
+        if self.launch_mode == RuntimeMode::Structured {
+            RuntimeMode::Structured
+        } else if self.runtime.supports_acp_mode() && !self.has_native_tui() {
             RuntimeMode::Acp
         } else {
             RuntimeMode::Default

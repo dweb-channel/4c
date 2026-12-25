@@ -89,7 +89,7 @@ impl AnalystSession {
         self.require_generation(generation)?;
         let delegation_id = required_value(delegation_id, "delegation_id")?;
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => protocol
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol
                 .cancel_input(&self.thread_id, Some(delegation_id))
                 .await
                 .map(|_| ()),
@@ -109,7 +109,7 @@ impl AnalystSession {
 
     pub(crate) fn permissions(&self) -> Vec<Value> {
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => protocol.permissions(),
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => protocol.permissions(),
             ManagedProtocol::Pi(protocol) => protocol.permissions(),
             ManagedProtocol::Hermes(protocol) => protocol.permissions(),
             _ => Vec::new(),
@@ -124,7 +124,7 @@ impl AnalystSession {
     ) -> io::Result<()> {
         self.require_generation(generation)?;
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => {
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
                 protocol.respond_permission(request_id, allow).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_permission(request_id, allow).await,
@@ -145,7 +145,7 @@ impl AnalystSession {
     ) -> io::Result<()> {
         self.require_generation(generation)?;
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => {
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
                 protocol.respond_interaction(request_id, reply).await
             }
             ManagedProtocol::Pi(protocol) => protocol.respond_interaction(request_id, reply).await,
@@ -234,7 +234,7 @@ impl AnalystSession {
     ) -> io::Result<bool> {
         self.require_generation(expected_generation)?;
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => {
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
                 protocol.cancel_current(&self.thread_id).await
             }
             ManagedProtocol::Hermes(protocol) => protocol.cancel_current().await,
@@ -245,7 +245,9 @@ impl AnalystSession {
     /// Whether `cancel_written_prompt` had a prompt to cancel when read.
     pub(crate) fn has_cancellable_prompt(&self) -> bool {
         match &self.protocol {
-            ManagedProtocol::Acp(protocol) if self.structured_only() => protocol.has_open_prompt(),
+            ManagedProtocol::Acp(protocol) if self.owns_conversation() => {
+                protocol.has_open_prompt()
+            }
             ManagedProtocol::Hermes(protocol) => protocol.has_open_prompt(),
             _ => false,
         }

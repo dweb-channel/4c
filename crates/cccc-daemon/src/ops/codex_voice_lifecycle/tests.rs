@@ -384,7 +384,7 @@ async fn an_undelivered_native_voice_input_rolls_back_without_reclassifying_term
         }
     ));
     assert!(
-        session.tui_ready(),
+        session.has_native_tui(),
         "the native TUI is attachable before any turn starts"
     );
     lifecycle

@@ -1,19 +1,21 @@
-//! Automatic outbound bridge from structured ACP final text to CCCC group chat.
+//! Automatic delivery of a structured session's final text to CCCC group chat.
 //!
-//! Unified ACP direct-reply contract:
+//! Direct-reply contract:
 //! - Only bridges the post-tool final assistant segment (never concatenating
 //!   pre-tool commentary scatter into the formal reply bubble).
 //! - Guardrail 1: Never auto-bridges `system.notify` (e.g. Stand-up), `mail`
 //!   silent deliveries, cross-group Connect relays, or Chet proxy events.
 //! - Guardrail 2: Only auto-bridges turns triggered by `user` (agent-to-agent
 //!   turns keep explicit MCP routing so peers never fall into ping-pong loops).
+//! - A turn that answers no known message (typed in a terminal, resumed in the
+//!   background) is shown in the live stream only, never sent.
 //! - Guardrail 3: Steps aside if the actor output `[NO_REPLY]` / housekeeping
 //!   text, or already posted a `chat.message` to `user` (or replying to the
 //!   triggering event) via MCP during the turn. Forwarding a delegation to
 //!   `@peer` alone does NOT suppress bridging the final progress summary back
 //!   to `user`.
 
-use cccc_contracts::{ActorRuntime, DaemonRequest, Event};
+use cccc_contracts::{DaemonRequest, Event};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
@@ -21,7 +23,6 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 const MAX_ACCUMULATED_BYTES: usize = 256 * 1024;
-const LEDGER_TAIL_SCAN: usize = 500;
 const MAX_REVERSE_SCAN_EVENTS: usize = 10_000;
 /// Minimum UTF-8 byte length (~20 CJK chars or ~60 ASCII chars) for pre-tool
 /// text to count as a substantive answer rather than a brief conversational lead-in.
@@ -328,87 +329,27 @@ fn event_addresses_user_or_replies_to(ev: &Event, source_id: &str) -> bool {
     })
 }
 
-/// Resolves whether and where the completed ACP turn should be bridged.
-fn resolve_bridge_target(
-    group: &GroupDoc,
-    events: &[Event],
-    actor_id: &str,
-    source_event_id: Option<&str>,
-    started_at: &str,
-    runtime: ActorRuntime,
-) -> Option<(Vec<String>, Option<String>)> {
-    let tracked_id = source_event_id.map(str::trim).filter(|id| !id.is_empty());
-    if let Some(id) = tracked_id {
-        let idx = events.iter().rposition(|ev| ev.id == id)?;
-        let source_ev = &events[idx];
-        // Guardrail 1 & 2: Only bridge plain `chat.message` events sent by `user`.
-        if source_ev.kind != "chat.message" || source_ev.by.trim() != "user" {
-            return None;
-        }
-        if is_special_non_direct_user_event(group, source_ev) {
-            return None;
-        }
-        // Guardrail 3: Skip if `actor_id` already replied to `source_ev` or
-        // addressed `user` via MCP after `source_ev`. (Peer-only delegations
-        // `to: ["peer-1"]` do NOT block reporting back to `user`.)
-        if events[idx + 1..].iter().any(|ev| {
-            ev.kind == "chat.message"
-                && ev.by == actor_id
-                && event_addresses_user_or_replies_to(ev, &source_ev.id)
-        }) {
-            return None;
-        }
-        return Some((vec!["user".into()], Some(source_ev.id.clone())));
-    }
-
-    // Fallback when no `source_event_id` was recorded (e.g. external ACP turn
-    // or standalone plugin test): only bridge if the latest non-actor trigger
-    // in the ledger is a plain `user` chat message and no reply to `user`
-    // followed it.
-    if !runtime.supports_acp_mode() {
-        return None;
-    }
-    let last_trigger_idx = events.iter().rposition(|ev| {
-        ev.by.trim() != actor_id && matches!(ev.kind.as_str(), "chat.message" | "system.notify")
-    })?;
-    let trigger = &events[last_trigger_idx];
-    if trigger.kind != "chat.message"
-        || trigger.by.trim() != "user"
-        || is_special_non_direct_user_event(group, trigger)
-    {
-        return None;
-    }
-    if events[last_trigger_idx + 1..].iter().any(|ev| {
-        ev.kind == "chat.message"
-            && ev.by == actor_id
-            && (ev.ts.as_str() >= started_at || event_addresses_user_or_replies_to(ev, &trigger.id))
-    }) {
-        return None;
-    }
-    Some((vec!["user".into()], Some(trigger.id.clone())))
-}
-
 /// Scans newest-first across rotated ledger segments to resolve a known
 /// `source_event_id` even when hundreds of intervening system/delivery events
 /// were appended during a multi-minute turn.
-fn resolve_tracked_target_from_ledger(
+fn resolve_target(
     group: &GroupDoc,
     ledger_path: &Path,
     actor_id: &str,
-    tracked_id: &str,
+    source_event_id: &str,
 ) -> Option<(Vec<String>, Option<String>)> {
     let mut found_source: Option<Event> = None;
     let mut already_replied_to_user = false;
     let mut scanned = 0usize;
     let _ = cccc_core::ledger::visit_newest_first(ledger_path, |ev| {
         scanned += 1;
-        if ev.id == tracked_id {
+        if ev.id == source_event_id {
             found_source = Some(ev);
             return ControlFlow::Break(());
         }
         if ev.kind == "chat.message"
             && ev.by == actor_id
-            && event_addresses_user_or_replies_to(&ev, tracked_id)
+            && event_addresses_user_or_replies_to(&ev, source_event_id)
         {
             already_replied_to_user = true;
         }
@@ -432,13 +373,14 @@ pub(super) fn maybe_publish_reply(
     home: &HomeLayout,
     group_id: &str,
     actor_id: &str,
-    runtime: ActorRuntime,
     generation: &str,
     turn_id: &str,
     source_event_id: Option<&str>,
-    started_at: &str,
     final_text: &str,
 ) {
+    let Some(source_event_id) = source_event_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return;
+    };
     let text = final_text.trim();
     if is_silent_or_housekeeping(text) {
         return;
@@ -452,17 +394,12 @@ pub(super) fn maybe_publish_reply(
     let Ok(ledger_path) = store.ledger_path(&group.group_id) else {
         return;
     };
-    let tracked_id = source_event_id.map(str::trim).filter(|id| !id.is_empty());
-    let resolved = if let Some(id) = tracked_id {
-        resolve_tracked_target_from_ledger(&group, &ledger_path, actor_id, id)
-    } else {
-        let events = cccc_core::ledger::tail(&ledger_path, LEDGER_TAIL_SCAN).unwrap_or_default();
-        resolve_bridge_target(&group, &events, actor_id, None, started_at, runtime)
-    };
-    let Some((to, reply_to)) = resolved else {
+    let Some((to, reply_to)) = resolve_target(&group, &ledger_path, actor_id, source_event_id)
+    else {
         return;
     };
 
+    // Keep this prefix: it is how a reply already in the ledger is recognised.
     let client_id = format!("acp-bridge:{generation}:{turn_id}");
     let mut args = Map::from_iter([
         ("group_id".into(), json!(group.group_id)),
@@ -488,7 +425,7 @@ pub(super) fn maybe_publish_reply(
             %turn_id,
             code = %error.code,
             error = %error.message,
-            "ACP outbound auto-bridge failed"
+            "direct reply delivery failed"
         );
     }
 }
@@ -496,6 +433,7 @@ pub(super) fn maybe_publish_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cccc_contracts::ActorRuntime;
 
     fn empty_group() -> GroupDoc {
         serde_json::from_value(json!({
@@ -517,6 +455,19 @@ mod tests {
         ev.data.insert("text".into(), json!(text));
         ev.data.insert("to".into(), json!(to));
         ev
+    }
+
+    fn target(
+        group: &GroupDoc,
+        events: &[Event],
+        source: &str,
+    ) -> Option<(Vec<String>, Option<String>)> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let ledger = temp.path().join("ledger.jsonl");
+        for event in events {
+            cccc_core::ledger::append(&ledger, event).expect("append");
+        }
+        resolve_target(group, &ledger, "antigravity-1", source)
     }
 
     #[test]
@@ -712,11 +663,9 @@ mod tests {
             &home,
             &group.group_id,
             "antigravity-1",
-            ActorRuntime::Antigravity,
             "gen-deep",
             "turn-deep",
             Some(&user_msg.id),
-            &user_msg.ts,
             "长耗时任务排查完毕，所有检查均已通过。",
         );
 
@@ -738,14 +687,7 @@ mod tests {
             "2026-12-24T10:00:00Z",
             "hello",
         )];
-        let target = resolve_bridge_target(
-            &group,
-            &events,
-            "antigravity-1",
-            Some("u1"),
-            "2026-12-24T10:00:01Z",
-            ActorRuntime::Antigravity,
-        );
+        let target = target(&group, &events, "u1");
         assert_eq!(target, Some((vec!["user".into()], Some("u1".into()))));
     }
 
@@ -762,14 +704,7 @@ mod tests {
                 "hi via mcp",
             ),
         ];
-        let target = resolve_bridge_target(
-            &group,
-            &events,
-            "antigravity-1",
-            Some("u1"),
-            "2026-12-24T10:00:01Z",
-            ActorRuntime::Antigravity,
-        );
+        let target = target(&group, &events, "u1");
         assert_eq!(target, None);
     }
 
@@ -792,14 +727,7 @@ mod tests {
                 "请检查前端样式",
             ),
         ];
-        let target = resolve_bridge_target(
-            &group,
-            &events,
-            "antigravity-1",
-            Some("u1"),
-            "2026-12-24T10:00:01Z",
-            ActorRuntime::Antigravity,
-        );
+        let target = target(&group, &events, "u1");
         assert_eq!(target, Some((vec!["user".into()], Some("u1".into()))));
     }
 
@@ -813,32 +741,12 @@ mod tests {
             "2026-12-24T10:00:00Z",
             "done",
         );
-        assert_eq!(
-            resolve_bridge_target(
-                &group,
-                &[peer_msg],
-                "antigravity-1",
-                Some("p1"),
-                "2026-12-24T10:00:01Z",
-                ActorRuntime::Antigravity,
-            ),
-            None
-        );
+        assert_eq!(target(&group, &[peer_msg], "p1"), None);
 
         let mut notify = Event::new("system.notify", "g_test");
         notify.id = "sys1".into();
         notify.by = "system".into();
-        assert_eq!(
-            resolve_bridge_target(
-                &group,
-                &[notify],
-                "antigravity-1",
-                Some("sys1"),
-                "2026-12-24T10:00:01Z",
-                ActorRuntime::Antigravity,
-            ),
-            None
-        );
+        assert_eq!(target(&group, &[notify], "sys1"), None);
 
         let mut connect_ev = chat_to(
             "c1",
@@ -850,17 +758,7 @@ mod tests {
         connect_ev
             .data
             .insert("src_group_id".into(), json!("g_remote"));
-        assert_eq!(
-            resolve_bridge_target(
-                &group,
-                &[connect_ev],
-                "antigravity-1",
-                Some("c1"),
-                "2026-12-24T10:00:01Z",
-                ActorRuntime::Antigravity,
-            ),
-            None
-        );
+        assert_eq!(target(&group, &[connect_ev], "c1"), None);
     }
 
     #[test]
@@ -894,15 +792,29 @@ mod tests {
         user_msg.data.insert("to".into(), json!(["@foreman"]));
         cccc_core::ledger::append(&ledger_path, &user_msg).expect("append user");
 
+        // A turn that answers no known message is never sent, even right after
+        // an unanswered one.
+        for source in [None, Some(" "), Some("missing")] {
+            maybe_publish_reply(
+                &home,
+                &group.group_id,
+                "antigravity-1",
+                "gen-1",
+                "turn-0",
+                source,
+                "后台任务的输出",
+            );
+        }
+        let events = cccc_core::ledger::tail(&ledger_path, 20).expect("tail");
+        assert!(events.iter().all(|ev| ev.by != "antigravity-1"));
+
         maybe_publish_reply(
             &home,
             &group.group_id,
             "antigravity-1",
-            ActorRuntime::Antigravity,
             "gen-1",
             "turn-1",
             Some(&user_msg.id),
-            &user_msg.ts,
             "你好，这是统一 ACP 直出落盘回复。",
         );
 
@@ -930,11 +842,9 @@ mod tests {
             &home,
             &group.group_id,
             "antigravity-1",
-            ActorRuntime::Antigravity,
             "gen-1",
             "turn-1",
             Some(&user_msg.id),
-            &user_msg.ts,
             "你好，这是统一 ACP 直出落盘回复。",
         );
         let events_after = cccc_core::ledger::tail(&ledger_path, 20).expect("tail");

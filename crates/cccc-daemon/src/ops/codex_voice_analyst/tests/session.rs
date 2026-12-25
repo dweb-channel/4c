@@ -201,7 +201,7 @@ async fn one_delegation_maps_to_one_turn_and_supports_steer_interrupt_and_tui() 
     .await
     .expect("connect");
     assert!(
-        session.tui_ready(),
+        session.has_native_tui(),
         "thread creation must make the native TUI attachable without a model turn"
     );
     assert_eq!(
@@ -410,3 +410,34 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
 /// and once with the declared one; the resumed thread was opened without one.
 const DECLARED_MODEL_CAPTURE: &str =
     include_str!("../../fixtures/codex_thread_model_0_159_1.jsonl");
+
+/// Remove with the first structured adapter: until then neither runtime may
+/// start its session with a terminal under the new mode's name.
+#[tokio::test]
+async fn structured_mode_starts_nothing_until_its_adapter_exists() {
+    let temp = tempfile::tempdir().expect("workspace");
+    let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+    for runtime in [
+        cccc_contracts::ActorRuntime::Claude,
+        cccc_contracts::ActorRuntime::Codex,
+    ] {
+        let refused = AnalystSession::launch_actor(
+            &home,
+            ActorLaunchConfig {
+                member_environment: Default::default(),
+                workdir: temp.path().into(),
+                group_id: "g_fixture".into(),
+                actor_id: "member".into(),
+                runtime,
+                runtime_mode: cccc_contracts::RuntimeMode::Structured,
+                command: vec![temp.path().join("must-not-run").display().to_string()],
+                environment: Default::default(),
+            },
+        )
+        .await
+        .err()
+        .expect("structured launch is refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+        assert!(refused.to_string().contains("structured"), "{refused}");
+    }
+}

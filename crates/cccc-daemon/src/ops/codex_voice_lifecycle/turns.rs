@@ -160,7 +160,7 @@ impl AnalystLifecycle {
         {
             return self.enqueue(delegation_id, text, origin, state);
         }
-        if self.session.structured_only() || bound_opencode_input {
+        if self.session.owns_conversation() || bound_opencode_input {
             // These requests use the host queue to reserve their own turn.
             // OpenCode's visible TUI may have switched sessions; use the bound
             // HTTP session, as Actor delivery does. Voice retains native admission.
@@ -302,7 +302,7 @@ impl AnalystLifecycle {
         });
         state.settled_pending = None;
         // Grok already receives these instructions in the session's rules.
-        let text = if self.session.structured_only()
+        let text = if self.session.owns_conversation()
             && self.session.runtime() != cccc_contracts::ActorRuntime::Grok
             && !state.host_context_sent
         {
@@ -481,7 +481,7 @@ impl AnalystLifecycle {
                 }
                 active.cancelling = true;
                 (active.turn_id.clone(), None)
-            } else if self.session.structured_only()
+            } else if self.session.owns_conversation()
                 && state.settled_pending.is_none()
                 && let Some(pending) = state.pending.as_mut()
             {
@@ -544,7 +544,7 @@ impl AnalystLifecycle {
                 .map(|pending| pending.delegation_id.clone())
                 .collect();
             let structured_pending =
-                self.session.structured_only() && state.settled_pending.is_none();
+                self.session.owns_conversation() && state.settled_pending.is_none();
             if let Some(active) = state.active.as_mut()
                 && active
                     .delegation_ids

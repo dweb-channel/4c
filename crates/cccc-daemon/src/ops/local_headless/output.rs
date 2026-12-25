@@ -3,6 +3,30 @@ use crate::ops::codex_voice_analyst::sanitize_multiline_diagnostic;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
+/// Name the message a started turn answers, from the input the provider says
+/// opened it. A turn nobody submitted has none: it is shown, never sent.
+pub(super) fn bind_source(
+    session: &Session,
+    event: &mut crate::ops::codex_voice_analyst::AnalystEvent,
+) {
+    if event.message["method"] != "turn/started" {
+        return;
+    }
+    let source = event.requested_delegation_id.as_deref().and_then(|input| {
+        session
+            .delivery_sources
+            .lock()
+            .ok()
+            .and_then(|mut sources| sources.take(input))
+    });
+    if let Some(params) = event.message["params"].as_object_mut() {
+        match source {
+            Some(source) => params.insert("event_id".into(), json!(source)),
+            None => params.remove("event_id"),
+        };
+    }
+}
+
 pub(super) fn handle_message(session: &Session, message: Value) {
     // Account limits are not part of any turn; record them for the Actor.
     if crate::ops::usage_limits::observe_managed_message(
@@ -36,17 +60,10 @@ fn project_structured_event(session: &Session, message: &Value) {
         ("turn_id".into(), json!(turn_id)),
         ("stream_id".into(), json!(stream_id)),
     ]);
-    if let Ok(mut active) = session.active_turn.lock()
-        && let Some(turn) = active.as_mut()
+    if let Ok(active) = session.active_turn.lock()
+        && let Some(source) = active.as_ref().and_then(|turn| turn.event_id.as_deref())
     {
-        if turn.event_id.is_none()
-            && let Ok(mut pending) = session.pending_delivery_event_ids.lock()
-        {
-            turn.event_id = pending.pop_front();
-        }
-        if let Some(source) = turn.event_id.as_deref() {
-            data.insert("event_id".into(), json!(source));
-        }
+        data.insert("event_id".into(), json!(source));
     }
     let kind = match message["method"].as_str().unwrap_or_default() {
         "turn/started" => "headless.turn.started",
@@ -55,7 +72,7 @@ fn project_structured_event(session: &Session, message: &Value) {
                 && let Ok(mut active) = session.active_turn.lock()
                 && let Some(turn) = active.as_mut()
             {
-                super::acp_bridge::append_text(&mut turn.segments.current_segment, delta);
+                super::direct_reply::append_text(&mut turn.segments.current_segment, delta);
             }
             data.insert("delta".into(), params["delta"].clone());
             "headless.message.delta"
@@ -95,7 +112,7 @@ fn project_structured_event(session: &Session, message: &Value) {
                         .get("tool_name")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    super::acp_bridge::on_tool_started(&mut turn.segments, tool_title);
+                    super::direct_reply::on_tool_started(&mut turn.segments, tool_title);
                 }
                 data.extend(activity);
                 kind
@@ -339,7 +356,8 @@ fn handle_announced_message(session: &Session, message: Value) {
         return;
     }
     if message.get("method").and_then(Value::as_str) == Some("turn/started") {
-        if handle_managed_turn_started(session, &message) && session.managed.structured_only() {
+        if handle_managed_turn_started(session, &message) && session.managed.projects_live_stream()
+        {
             project_structured_event(session, &message);
         }
         return;
@@ -352,7 +370,7 @@ fn handle_announced_message(session: &Session, message: Value) {
     if is_foreign_turn(session, &message) {
         return;
     }
-    if session.managed.structured_only() {
+    if session.managed.projects_live_stream() {
         project_structured_event(session, &message);
     }
     if message.get("method").and_then(Value::as_str) == Some("thread/status/changed") {
@@ -450,16 +468,11 @@ fn handle_managed_turn_started(session: &Session, message: &Value) -> bool {
     let Some(turn_id) = turn_id else {
         return false;
     };
-    let explicit_source = message["params"]["event_id"]
+    let source = message["params"]["event_id"]
         .as_str()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    match observe_started_turn(
-        &session.active_turn,
-        &session.pending_delivery_event_ids,
-        turn_id,
-        explicit_source,
-    ) {
+    match observe_started_turn(&session.active_turn, turn_id, source) {
         StartedTurnDisposition::Adopted => {
             session.set_status("working", Some(turn_id.to_owned()));
             true
@@ -480,47 +493,25 @@ fn handle_managed_turn_started(session: &Session, message: &Value) -> bool {
 
 fn observe_started_turn(
     active_turn: &std::sync::Mutex<Option<ActiveTurn>>,
-    pending_delivery_event_ids: &std::sync::Mutex<super::PendingDeliveryQueue>,
     turn_id: &str,
-    explicit_source: Option<&str>,
+    source: Option<&str>,
 ) -> StartedTurnDisposition {
     let Ok(mut active_turn) = active_turn.lock() else {
         return StartedTurnDisposition::Conflict;
     };
     match active_turn.as_mut() {
         Some(active) if active.turn_id == turn_id => {
-            if let Some(source) = explicit_source {
-                if let Ok(mut pending) = pending_delivery_event_ids.lock() {
-                    pending.consume_matching(source);
-                }
-                if active.event_id.is_none() {
-                    active.event_id = Some(source.to_owned());
-                }
-            } else if active.event_id.is_none()
-                && let Ok(mut pending) = pending_delivery_event_ids.lock()
-            {
-                active.event_id = pending.pop_front();
+            if active.event_id.is_none() {
+                active.event_id = source.map(str::to_owned);
             }
             StartedTurnDisposition::Matched
         }
         Some(_) => StartedTurnDisposition::Conflict,
         None => {
-            let source = if let Some(source) = explicit_source {
-                if let Ok(mut pending) = pending_delivery_event_ids.lock() {
-                    pending.consume_matching(source);
-                }
-                Some(source.to_owned())
-            } else {
-                pending_delivery_event_ids
-                    .lock()
-                    .ok()
-                    .and_then(|mut pending| pending.pop_front())
-            };
             *active_turn = Some(ActiveTurn {
                 turn_id: turn_id.to_owned(),
-                event_id: source,
-                started_at: cccc_contracts::utc_now(),
-                segments: super::acp_bridge::TurnTextSegments::default(),
+                event_id: source.map(str::to_owned),
+                segments: super::direct_reply::TurnTextSegments::default(),
             });
             StartedTurnDisposition::Adopted
         }
@@ -539,14 +530,7 @@ fn complete_turn(session: &Session, message: &Value) {
         // A completion for some other turn is not this session's to settle.
         return;
     };
-    let source = current.event_id.clone().or_else(|| {
-        session
-            .pending_delivery_event_ids
-            .lock()
-            .ok()
-            .and_then(|mut pending| pending.pop_front())
-    });
-    let started_at = current.started_at.clone();
+    let source = current.event_id.clone();
     let segments = current.segments.clone();
     active_turn.take();
     drop(active_turn);
@@ -571,7 +555,7 @@ fn complete_turn(session: &Session, message: &Value) {
     if let Some(source) = source.as_deref() {
         data.insert("event_id".into(), json!(source));
     }
-    if session.managed.structured_only() {
+    if session.managed.projects_live_stream() {
         emit(session, "headless.message.completed", data.clone());
     }
     data.insert("status".into(), json!(settled.status));
@@ -609,22 +593,20 @@ fn complete_turn(session: &Session, message: &Value) {
     };
     // Native successful completion keeps its existing status-only handling.
     // Structured providers and non-success outcomes close this stream once.
-    if session.managed.structured_only() || kind != "headless.turn.completed" {
+    if session.managed.projects_live_stream() || kind != "headless.turn.completed" {
         emit(session, kind, data);
     }
-    // Auto-bridge structured ACP final text to group chat when the member did
+    // Send a structured session's final text to group chat when the member did
     // not explicitly call `cccc_message_reply` / `cccc_message_send` via MCP.
-    if session.managed.structured_only() && completed_ok {
-        let final_text = super::acp_bridge::select_final_reply_text(&segments);
-        super::acp_bridge::maybe_publish_reply(
+    if session.managed.bridges_direct_reply() && completed_ok {
+        let final_text = super::direct_reply::select_final_reply_text(&segments);
+        super::direct_reply::maybe_publish_reply(
             &session.home,
             &session.group_id,
             &session.actor_id,
-            session.managed.runtime(),
             session.managed.generation(),
             &turn_id,
             source.as_deref(),
-            &started_at,
             final_text.as_ref(),
         );
     }
@@ -817,14 +799,13 @@ mod tests {
     #[test]
     fn a_started_turn_is_adopted_then_matches_its_id_and_rejects_an_overlap() {
         let active_turn = std::sync::Mutex::new(None);
-        let pending = std::sync::Mutex::new(super::super::PendingDeliveryQueue::default());
         for (id, expected) in [
             ("turn-terminal", StartedTurnDisposition::Adopted),
             ("turn-terminal", StartedTurnDisposition::Matched),
             ("turn-overlap", StartedTurnDisposition::Conflict),
         ] {
             assert_eq!(
-                observe_started_turn(&active_turn, &pending, id, None),
+                observe_started_turn(&active_turn, id, None),
                 expected,
                 "{id}"
             );
