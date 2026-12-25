@@ -10,10 +10,10 @@ use axum::extract::{Extension, Path, State};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use cccc_contracts::companion::{
-    PairingExchangeRequest, PairingSessionCreateRequest, PushDeviceRegisterRequest,
+    PairingExchangeRequest, PairingSessionCreateRequest, PushDeviceRegisterRequest, PushPlatform,
 };
 use cccc_core::companion_devices::{AuthenticatedDevice, CompanionDeviceStore};
-use cccc_core::push_devices::PushDeviceStore;
+use cccc_core::push_devices::{ApnsConfig, PushDeviceStore};
 use serde_json::{Map, json};
 
 use crate::AppState;
@@ -35,6 +35,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/push/devices/{push_device_id}",
             delete(unregister_push_device),
         )
+        .route("/api/v1/push/status", get(push_status))
 }
 
 async fn needs_you(
@@ -168,6 +169,39 @@ async fn unregister_push_device(
     .map_err(|_| ApiError::unavailable("push_unregister_failed", "push unregister failed"))?
     .map_err(map_io_error)?;
     Ok(success(json!({ "removed": removed })))
+}
+
+/// Read-only desensitized push readiness summary. Never leaks APNs keys, IDs,
+/// file paths, or device tokens.
+async fn push_status(State(state): State<AppState>) -> ApiResult {
+    let home = state.home.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        let apns_configured = ApnsConfig::load(&home).ok().flatten().is_some();
+        let devices = PushDeviceStore::new(home.clone())?.list()?;
+        let apns_devices = devices
+            .iter()
+            .filter(|d| d.platform == PushPlatform::Apns)
+            .count();
+        let fcm_devices = devices
+            .iter()
+            .filter(|d| d.platform == PushPlatform::Fcm)
+            .count();
+        let web_push_devices = devices
+            .iter()
+            .filter(|d| d.platform == PushPlatform::WebPush)
+            .count()
+            + crate::web_push::subscription_count(&home);
+        Ok::<_, std::io::Error>(json!({
+            "apns_configured": apns_configured,
+            "apns_devices": apns_devices,
+            "fcm_devices": fcm_devices,
+            "web_push_devices": web_push_devices,
+        }))
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("push_status_failed", "push status check failed"))?
+    .map_err(map_io_error)?;
+    Ok(success(status))
 }
 
 fn map_io_error(error: std::io::Error) -> ApiError {
@@ -345,6 +379,27 @@ mod tests {
             .expect("res");
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
+        // 3c. GET /api/v1/push/status returns desensitized counts only.
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/push/status")
+                    .header(header::AUTHORIZATION, format!("Bearer {device_token}"))
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::OK);
+        let status_body = json_body(res).await["result"].clone();
+        assert_eq!(status_body.as_object().expect("obj").len(), 4);
+        assert_eq!(status_body["apns_configured"], false);
+        assert_eq!(status_body["apns_devices"], 1);
+        assert_eq!(status_body["fcm_devices"], 1);
+        assert_eq!(status_body["web_push_devices"], 0);
+
         // 4. Read-only device is blocked (403 scope_denied) from reply and approval endpoints.
         for (uri, payload) in [
             (
@@ -387,6 +442,27 @@ mod tests {
             .await
             .expect("res");
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 3c. GET /api/v1/push/status returns desensitized counts only.
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/push/status")
+                    .header(header::AUTHORIZATION, format!("Bearer {device_token}"))
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::OK);
+        let status_body = json_body(res).await["result"].clone();
+        assert_eq!(status_body.as_object().expect("obj").len(), 4);
+        assert_eq!(status_body["apns_configured"], false);
+        assert_eq!(status_body["apns_devices"], 1);
+        assert_eq!(status_body["fcm_devices"], 1);
+        assert_eq!(status_body["web_push_devices"], 0);
 
         // 6. Admin revokes the device -> purges push token & immediately returns 401 on next request.
         let res = router

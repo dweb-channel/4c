@@ -11,3 +11,12 @@ mod store;
 
 pub(crate) use notifier::{Runtime, spawn};
 pub(crate) use routes::routes;
+
+/// Read-only count of active browser Web Push subscriptions for `/api/v1/push/status`.
+pub(crate) fn subscription_count(home: &cccc_core::HomeLayout) -> usize {
+    store::PushStore::new(home.clone())
+        .snapshot()
+        .ok()
+        .flatten()
+        .map_or(0, |(_, subscriptions)| subscriptions.len())
+}

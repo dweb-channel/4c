@@ -31,6 +31,12 @@ fn summary(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     crate::session_owner::read_scope(|| summary_snapshot(home, request))
 }
 
+/// Internal cross-group snapshot reused by background wake dispatchers so
+/// Needs You aggregation has a single source of truth.
+pub(crate) fn snapshot_summary(home: &HomeLayout) -> Option<NeedsYouSummary> {
+    crate::session_owner::read_scope(|| build_summary(home, None).ok())
+}
+
 fn summary_snapshot(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let allowed_groups: Option<HashSet<String>> = request
         .args
@@ -45,7 +51,14 @@ fn summary_snapshot(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 .map(str::to_owned)
                 .collect()
         });
+    let payload = build_summary(home, allowed_groups.as_ref())?;
+    object(serde_json::to_value(payload).map_err(|err| OpError::io(std::io::Error::other(err)))?)
+}
 
+fn build_summary(
+    home: &HomeLayout,
+    allowed_groups: Option<&HashSet<String>>,
+) -> Result<NeedsYouSummary, OpError> {
     let host_id = InstanceIdentity::load_or_create(home)
         .map(|identity| identity.peer_id)
         .unwrap_or_else(|_| "local".to_owned());
@@ -57,7 +70,7 @@ fn summary_snapshot(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let mut group_counts = Vec::new();
 
     for meta in metas {
-        if let Some(allowed) = &allowed_groups
+        if let Some(allowed) = allowed_groups
             && !allowed.contains(&meta.group_id)
         {
             continue;
@@ -77,14 +90,13 @@ fn summary_snapshot(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .then_with(|| right.since.cmp(&left.since))
     });
 
-    let payload = NeedsYouSummary {
+    Ok(NeedsYouSummary {
         host_id,
         generated_at: utc_now(),
         total_count: all_items.len(),
         items: all_items,
         groups: group_counts,
-    };
-    object(serde_json::to_value(payload).map_err(|err| OpError::io(std::io::Error::other(err)))?)
+    })
 }
 
 fn collect_group_needs(
