@@ -47,6 +47,7 @@ type Options = {
   atKind?: ComposerMentionKind;
   formatGroupToken?: (selected: ComposerMentionSuggestion) => string;
   maxUniqueGroups?: number;
+  reservedGroupIds?: readonly string[];
   onGroupLimitReached?: () => void;
 };
 
@@ -69,6 +70,7 @@ export function useComposerMentionInput({
   atKind,
   formatGroupToken,
   maxUniqueGroups,
+  reservedGroupIds,
   onGroupLimitReached,
 }: Options) {
   const selectionRef = useRef<ComposerInputSelection | null>(null);
@@ -204,11 +206,12 @@ export function useComposerMentionInput({
       }
     }
     if (selected.kind === "group" && maxUniqueGroups !== undefined) {
-      const existingIds = new Set(
-        pruneComposerGroupMentionTokens({ text: current.text, tokens: current.groupTokens }).map(
+      const existingIds = new Set<string>([
+        ...(reservedGroupIds || []),
+        ...pruneComposerGroupMentionTokens({ text: current.text, tokens: current.groupTokens }).map(
           (token) => token.groupId,
         ),
-      );
+      ]);
       if (!existingIds.has(selected.value) && existingIds.size >= maxUniqueGroups) {
         onGroupLimitReached?.();
         setShowMenu(false);

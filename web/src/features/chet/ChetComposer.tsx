@@ -85,6 +85,7 @@ function Notice({
 export function ChetComposer({
   draft,
   groupTokens = [],
+  linkedGroupIds = [],
   files = [],
   uploading = null,
   onCancelUpload,
@@ -105,6 +106,7 @@ export function ChetComposer({
 }: {
   draft: string;
   groupTokens?: ComposerGroupMentionToken[];
+  linkedGroupIds?: readonly string[];
   files?: File[];
   uploading?: ChetUploadProgress | null;
   onCancelUpload?: () => void;
@@ -282,6 +284,7 @@ export function ChetComposer({
       atKind: "group",
       formatGroupToken: formatChetGroupToken,
       maxUniqueGroups: CHET_MAX_GROUPS,
+      reservedGroupIds: linkedGroupIds,
       onGroupLimitReached: handleGroupLimitReached,
     });
 
@@ -322,7 +325,20 @@ export function ChetComposer({
   const canSend = (Boolean(draft.trim()) || files.length > 0) && !sendBlocked && !isUploading;
 
   let notice: ReactNode = null;
-  if (problem) {
+  if (problem?.code === "chet_group_limit") {
+    notice = (
+      <Notice
+        tone="warning"
+        actions={
+          <Button type="button" variant="ghost" size="sm" data-lcd-key onClick={onDismissProblem}>
+            {t("modals:codexVoiceDismissError")}
+          </Button>
+        }
+      >
+        {t("modals:chet.composer.maxGroups", { max: CHET_MAX_GROUPS })}
+      </Notice>
+    );
+  } else if (problem) {
     notice = (
       <Notice
         tone="error"

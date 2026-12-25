@@ -15,6 +15,8 @@ vi.mock("../../services/api/chet", async (importOriginal) => {
     fetchChetStatus: vi.fn(),
     submitChetInput: vi.fn(),
     uploadChetAttachment: vi.fn(),
+    fetchChetLinkedGroups: vi.fn(),
+    updateChetLinkedGroups: vi.fn(),
     startChet: vi.fn(),
     stopChet: vi.fn(),
     restartChet: vi.fn(),
@@ -111,6 +113,8 @@ beforeEach(() => {
   vi.mocked(api.fetchChetHistory).mockResolvedValue(page());
   vi.mocked(api.fetchChetHistoryAfter).mockResolvedValue(page());
   vi.mocked(api.fetchChetInput).mockResolvedValue(facts([]));
+  vi.mocked(api.fetchChetLinkedGroups).mockResolvedValue(ok([]));
+  vi.mocked(api.updateChetLinkedGroups).mockImplementation(async (ids) => ok([...ids]));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

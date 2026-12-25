@@ -741,3 +741,40 @@ export async function updateChetUnattended(enabled: boolean): Promise<ApiRespons
   });
   return response.ok ? unattended(response.result) : response;
 }
+
+function linkedGroupIds(result: unknown): ApiResponse<string[]> {
+  const raw = isObject(result) ? result.group_ids : undefined;
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+    return invalid("Chet linked groups response is malformed");
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of raw) {
+    const id = item.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    normalized.push(id);
+  }
+  return { ok: true, result: normalized };
+}
+
+/** Reads the ordered list of Group IDs pinned to a Chet (empty when none are linked). */
+export async function fetchChetLinkedGroups(
+  chet?: string,
+  signal?: AbortSignal,
+): Promise<ApiResponse<string[]>> {
+  const response = await apiJson<unknown>(chetRoute("/chet/linked_groups", chet), { signal });
+  return response.ok ? linkedGroupIds(response.result) : response;
+}
+
+/** Replaces the ordered list of Group IDs pinned to a Chet and returns the saved list. */
+export async function updateChetLinkedGroups(
+  groupIds: readonly string[],
+  chet?: string,
+): Promise<ApiResponse<string[]>> {
+  const response = await apiJson<unknown>(chetRoute("/chet/linked_groups", chet), {
+    method: "PUT",
+    body: JSON.stringify({ group_ids: [...groupIds] }),
+  });
+  return response.ok ? linkedGroupIds(response.result) : response;
+}

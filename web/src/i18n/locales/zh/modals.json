@@ -1198,6 +1198,20 @@
     "retryRefused": "重试被拒绝：{{error}} 上一次发送仍可能已经登记。",
     "notKeptHere": "这个浏览器无法保存发送记录，刷新后不会自动核对。",
     "assistantWorking": "{{name}} 工作中",
+    "linkedGroups": {
+      "button": "关联群组",
+      "title": "关联群组",
+      "searchPlaceholder": "搜索工作组",
+      "empty": "暂无工作组",
+      "noMatches": "没有匹配的工作组",
+      "remove": "取消关联 {{name}}",
+      "open": "打开 {{name}}",
+      "addMore": "管理关联群组",
+      "limitReached": "最多关联 {{max}} 个工作组",
+      "saveFailed": "保存关联群组失败，已恢复原样。",
+      "invalid": "关联群组无效或已达上限，已恢复原样。",
+      "readOnly": "只读模式下无法修改关联群组。"
+    },
     "composer": {
       "inputLabel": "给 {{name}} 的消息",
       "placeholder": "问 {{name}}，输入 @ 关联工作组…",

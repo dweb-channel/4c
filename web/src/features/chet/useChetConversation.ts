@@ -23,6 +23,8 @@ import {
   chetLifecycle,
   chetLifecycleHeld,
   chetStatusShowsFailure,
+  resolveShownLifecycleError,
+  resolveShownRestartOutcome,
   type ChetLifecycle,
 } from "./chetLifecycle";
 import { processRecoveryOwnersFromDetails } from "../../services/api/processRecovery";
@@ -44,7 +46,7 @@ import {
   createPendingEntry as newEntry,
   extractRequestIds as requestIds,
   mergeAppendedRecords as mergeAppended,
-  resolveChetMentionedGroups,
+  mergeChetRequestGroups,
   uploadChetAttachments,
   type ChetComposerProblem,
   type ChetLifecycleAction,
@@ -53,6 +55,7 @@ import {
 } from "./chetDraftAttachments";
 export type { ChetComposerProblem, ChetLifecycleAction, ChetLifecycleFailure, ChetSendProblem };
 import { useChetDraftState } from "./useChetDraftState";
+import { useChetLinkedGroups } from "./useChetLinkedGroups";
 import {
   buildChetTimeline,
   hasLiveWork,
@@ -150,6 +153,9 @@ export function useChetConversation({
   const [storageAvailable, setStorageAvailable] = useState(storageWorks);
   const markStorageUnavailable = useCallback(() => setStorageAvailable(false), []);
   const draftState = useChetDraftState(keys, markStorageUnavailable);
+  const linkedGroups = useChetLinkedGroups({ chet, enabled, open });
+  const linkedGroupIdsRef = useRef(linkedGroups.groupIds);
+  linkedGroupIdsRef.current = linkedGroups.groupIds;
   const {
     draft,
     draftRef,
@@ -708,7 +714,17 @@ export function useChetConversation({
     if (!text.trim() && currentFiles.length === 0) return;
 
     const { groups: storeGroups, groupDoc } = useGroupStore.getState();
-    const groups = resolveChetMentionedGroups(text, currentTokens, storeGroups, groupDoc);
+    const { groups, overflow } = mergeChetRequestGroups(
+      linkedGroupIdsRef.current,
+      text,
+      currentTokens,
+      storeGroups,
+      groupDoc,
+    );
+    if (overflow > 0) {
+      setComposerProblem({ code: "chet_group_limit", message: "", recoveryOwners: [] });
+      return;
+    }
 
     let attachments: ChetAttachment[] = [];
     if (currentFiles.length > 0) {
@@ -907,28 +923,13 @@ export function useChetConversation({
   if (!chetLifecycleHeld(lifecycle) && settledLifecycle !== lifecycle) {
     setSettledLifecycle(lifecycle);
   }
-  // A failure stops mattering once Chet has done what was asked anyway.
-  // A restart's failure belongs to the session it failed on; when that one stopped, it stays.
   const runningGeneration = lifecycleStatus?.generation;
-  const shownLifecycleError =
-    lifecycleError &&
-    !(lifecycleError.action === "start"
-      ? lifecycle === "running"
-      : lifecycleError.action === "stop"
-        ? lifecycle === "stopped"
-        : Boolean(runningGeneration) && runningGeneration !== lifecycleError.generation)
-      ? lifecycleError
-      : null;
-
-  // A restart's outcome belongs to the Chet it started; a later change of session ends it.
-  const restartedGeneration = restartOutcome?.analyst?.generation;
-  const shownRestartOutcome =
-    restartOutcome &&
-    (!restartedGeneration ||
-      !lifecycleStatus?.generation ||
-      lifecycleStatus.generation === restartedGeneration)
-      ? restartOutcome
-      : null;
+  const shownLifecycleError = resolveShownLifecycleError(
+    lifecycleError,
+    lifecycle,
+    runningGeneration,
+  );
+  const shownRestartOutcome = resolveShownRestartOutcome(restartOutcome, runningGeneration);
 
   return {
     items,
@@ -961,6 +962,7 @@ export function useChetConversation({
     draft,
     groupTokens,
     setGroupTokens: updateGroupTokens,
+    linkedGroups,
     files,
     appendFiles,
     removeFile,

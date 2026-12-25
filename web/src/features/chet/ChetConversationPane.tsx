@@ -38,6 +38,7 @@ export function ChetConversationPane({
   desktopActivity,
   activityError,
   suppressNetworkReadErrors = false,
+  linkedGroupIds = [],
   onReviewRecovery,
   onOpenGroup,
   onOpenGroupMessage,
@@ -52,6 +53,8 @@ export function ChetConversationPane({
   activityError?: string;
   /** True when ChetWorkspace already shows the unified top read-failure banner with Retry. */
   suppressNetworkReadErrors?: boolean;
+  /** Validated IDs of Groups currently pinned to this Chet, counted toward the per-message limit. */
+  linkedGroupIds?: readonly string[];
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
   /** Opens a local Working Group when a @group chip is clicked. */
   onOpenGroup?: (groupId: string) => void;
@@ -267,6 +270,7 @@ export function ChetConversationPane({
           <ChetComposer
             draft={chet.draft}
             groupTokens={chet.groupTokens}
+            linkedGroupIds={linkedGroupIds}
             files={chet.files}
             uploading={chet.uploading}
             onCancelUpload={chet.cancelUpload}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AttachmentLightbox } from "../../components/messageBubble/AttachmentLightbox";
 import { EditIcon } from "../../components/Icons";
@@ -23,15 +23,21 @@ import { GroupTerminalTargetDialog } from "../groupTerminal/GroupTerminalTargetD
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
 import type { TerminalInterrupt } from "../voice/NativeSessionTerminal";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
-import { useGroupStore, useModalStore } from "../../stores";
+import { useGroupStore, useModalStore, useUIStore } from "../../stores";
+import { useOrderedGroups } from "../../hooks/useOrderedGroups";
 import { DEFAULT_CHET_CONTROL_KEY, useChetsStore } from "../../stores/useChetsStore";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
-import { chetPreviewPanelGroupId, hasDragTransferFiles } from "./chetDraftAttachments";
+import {
+  chetPreviewPanelGroupId,
+  hasDragTransferFiles,
+  resolveChetLinkedGroups,
+} from "./chetDraftAttachments";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
 import { ChetHead } from "./ChetHead";
 import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
+import { ChetLinkedGroupsPicker, ChetLinkedGroupsStrip } from "./ChetLinkedGroupsBar";
 import { chetConfirmationGeneration } from "./chetLifecycle";
 import { isChetNetworkError } from "./chetText";
 import { ChetReadinessRows } from "./ChetReadinessRows";
@@ -97,13 +103,21 @@ export function ChetWorkspace({
   const [bringing, setBringing] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("conversation");
   const [editing, setEditing] = useState(false);
+  const [linkedPickerOpen, setLinkedPickerOpen] = useState(false);
 
   const further = useChetScope();
   const controlKey = further?.id ?? DEFAULT_CHET_CONTROL_KEY;
   const name = useChetName();
   const domId = useChetDomId();
   const terminalAvailable = useGroupTerminalAvailable();
-  const hasGroups = useGroupStore((state) => state.groups.length > 0);
+  const orderedGroups = useOrderedGroups();
+  const groupDoc = useGroupStore((state) => state.groupDoc);
+  const webReadOnly = useUIStore((state) => state.webReadOnly);
+  const hasGroups = orderedGroups.length > 0;
+  const linkedGroups = useMemo(
+    () => resolveChetLinkedGroups(chet.linkedGroups.groupIds, orderedGroups, groupDoc),
+    [chet.linkedGroups.groupIds, groupDoc, orderedGroups],
+  );
   const openSettingsTarget = useModalStore((state) => state.openSettingsTarget);
   const refreshUnattended = useUnattendedStore((state) => state.refresh);
   const setControls = useChetsStore((state) => state.setControls);
@@ -360,15 +374,22 @@ export function ChetWorkspace({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              <ChetLinkedGroupsPicker
+                open={linkedPickerOpen}
+                onOpenChange={setLinkedPickerOpen}
+                linkedGroups={linkedGroups}
+                saving={chet.linkedGroups.saving}
+                disabled={webReadOnly}
+                compact={isSmallScreen}
+                onToggle={chet.linkedGroups.toggleGroup}
+              />
               {further ? null : <ChetUnattendedSwitch />}
               {splitLayout ? (
                 <>
-                  {further ? null : (
-                    <span
-                      aria-hidden="true"
-                      className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
-                    />
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+                  />
                   <ChetActivityToggle
                     controller={controller}
                     analystPhase={analystPhase}
@@ -385,6 +406,15 @@ export function ChetWorkspace({
           </header>
 
           {voiceStatusBar}
+
+          <ChetLinkedGroupsStrip
+            linkedGroups={linkedGroups}
+            error={chet.linkedGroups.error}
+            onOpenGroup={onOpenGroup}
+            onRemove={chet.linkedGroups.removeGroup}
+            onOpenPicker={() => setLinkedPickerOpen(true)}
+            onDismissError={chet.linkedGroups.clearError}
+          />
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
             {hasNetworkReadError ? (
@@ -566,6 +596,7 @@ export function ChetWorkspace({
                         : undefined
                     }
                     suppressNetworkReadErrors={hasNetworkReadError}
+                    linkedGroupIds={linkedGroups.map((group) => group.group_id)}
                     onReviewRecovery={setRecoveryOwners}
                     onOpenGroup={onOpenGroup}
                     onOpenGroupMessage={openSource}

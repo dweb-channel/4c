@@ -1198,6 +1198,20 @@
     "retryRefused": "The retry was refused: {{error}} The earlier send may still have registered.",
     "notKeptHere": "This browser can't keep sends, so they won't be checked after a reload.",
     "assistantWorking": "{{name}} is working",
+    "linkedGroups": {
+      "button": "Link Groups",
+      "title": "Linked Groups",
+      "searchPlaceholder": "Search Groups",
+      "empty": "No Groups yet",
+      "noMatches": "No matching Groups",
+      "remove": "Unlink {{name}}",
+      "open": "Open {{name}}",
+      "addMore": "Manage linked Groups",
+      "limitReached": "You can link up to {{max}} Groups",
+      "saveFailed": "Couldn't save linked Groups; restored the previous list.",
+      "invalid": "Linked Groups are invalid or over the limit; restored the previous list.",
+      "readOnly": "Linked Groups can't be changed in read-only mode."
+    },
     "composer": {
       "inputLabel": "Message to {{name}}",
       "placeholder": "Ask {{name}}, or type @ to mention a Group…",

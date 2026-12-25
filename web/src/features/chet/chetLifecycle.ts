@@ -1,4 +1,5 @@
-import type { ChetStatus } from "../../services/api/chet";
+import type { ChetApplyOutcome, ChetStatus } from "../../services/api/chet";
+import type { ChetLifecycleFailure } from "./chetDraftAttachments";
 import type { ChetConversation } from "./useChetConversation";
 
 /**
@@ -109,4 +110,36 @@ export function chetStatusShowsFailure(error: { code: string; details?: unknown 
     return details.manually_stopped === true && details.retryable === true;
   }
   return false;
+}
+
+/** Drops a lifecycle error once Chet has reached the requested state or moved to another session. */
+export function resolveShownLifecycleError(
+  error: ChetLifecycleFailure | null,
+  lifecycle: ChetLifecycle,
+  runningGeneration?: string | null,
+): ChetLifecycleFailure | null {
+  if (!error) return null;
+  if (error.action === "start" && lifecycle === "running") return null;
+  if (error.action === "stop" && lifecycle === "stopped") return null;
+  if (
+    error.action === "restart" &&
+    Boolean(runningGeneration) &&
+    runningGeneration !== error.generation
+  ) {
+    return null;
+  }
+  return error;
+}
+
+/** Keeps a restart outcome visible only while the session it started is still running. */
+export function resolveShownRestartOutcome(
+  outcome: ChetApplyOutcome | null,
+  runningGeneration?: string | null,
+): ChetApplyOutcome | null {
+  if (!outcome) return null;
+  const restartedGeneration = outcome.analyst?.generation;
+  if (restartedGeneration && runningGeneration && runningGeneration !== restartedGeneration) {
+    return null;
+  }
+  return outcome;
 }

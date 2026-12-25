@@ -102,6 +102,58 @@ export type ChetLifecycleFailure = {
   generation?: string;
 };
 
+/** Resolves pinned Group IDs against local groups, dropping deleted or unknown IDs so only sendable groups show. */
+export function resolveChetLinkedGroups(
+  linkedGroupIds: readonly string[],
+  groups: readonly GroupMeta[],
+  groupDoc: GroupDoc | null,
+): ChetGroupContext[] {
+  if (!linkedGroupIds.length) return [];
+  const byId = new Map<string, GroupMeta>();
+  for (const group of groups) {
+    const id = String(group.group_id || "").trim();
+    if (id) byId.set(id, group);
+  }
+  const seen = new Set<string>();
+  const resolved: ChetGroupContext[] = [];
+  for (const rawId of linkedGroupIds) {
+    const id = String(rawId || "").trim();
+    if (!id || seen.has(id)) continue;
+    const doc = groupDoc?.group_id === id ? groupDoc : null;
+    const meta = byId.get(id);
+    if (!meta && !doc) continue;
+    seen.add(id);
+    const title = doc?.title?.trim() || meta?.title?.trim() || id;
+    resolved.push({ group_id: id, group_title: title, scope_key: doc?.active_scope_key || null });
+    if (resolved.length >= CHET_MAX_GROUPS) break;
+  }
+  return resolved;
+}
+
+/**
+ * Merges pinned Groups (first, preserving order) with inline @group mentions (second, deduplicated).
+ * Reports overflow when the combined unique count exceeds CHET_MAX_GROUPS instead of silently dropping mentions.
+ */
+export function mergeChetRequestGroups(
+  linkedGroupIds: readonly string[],
+  text: string,
+  tokens: readonly ComposerGroupMentionToken[],
+  groups: readonly GroupMeta[],
+  groupDoc: GroupDoc | null,
+): { groups: ChetGroupContext[]; overflow: number } {
+  const pinned = resolveChetLinkedGroups(linkedGroupIds, groups, groupDoc);
+  const mentioned = resolveChetMentionedGroups(text, tokens, groups, groupDoc);
+  const seen = new Set<string>();
+  const merged: ChetGroupContext[] = [];
+  for (const group of [...pinned, ...mentioned]) {
+    if (seen.has(group.group_id)) continue;
+    seen.add(group.group_id);
+    merged.push(group);
+  }
+  const overflow = Math.max(0, merged.length - CHET_MAX_GROUPS);
+  return { groups: merged.slice(0, CHET_MAX_GROUPS), overflow };
+}
+
 /** Resolves live @group tokens in order into deduplicated ChetGroupContext payloads (capped at 10). */
 export function resolveChetMentionedGroups(
   text: string,

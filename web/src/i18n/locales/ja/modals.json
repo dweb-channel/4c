@@ -1198,6 +1198,20 @@
     "retryRefused": "再試行は拒否されました：{{error}} 前回の送信は登録されている可能性があります。",
     "notKeptHere": "このブラウザーは送信記録を保存できないため、再読み込み後は自動確認されません。",
     "assistantWorking": "{{name}} が作業中",
+    "linkedGroups": {
+      "button": "関連グループ",
+      "title": "関連グループ",
+      "searchPlaceholder": "グループを検索",
+      "empty": "グループがありません",
+      "noMatches": "一致するグループがありません",
+      "remove": "{{name}} の関連付けを解除",
+      "open": "{{name}} を開く",
+      "addMore": "関連グループを管理",
+      "limitReached": "関連付けできるグループは最大 {{max}} 件です",
+      "saveFailed": "関連グループを保存できなかったため、元に戻しました。",
+      "invalid": "関連グループが無効か上限を超えているため、元に戻しました。",
+      "readOnly": "読み取り専用モードでは関連グループを変更できません。"
+    },
     "composer": {
       "inputLabel": "{{name}} へのメッセージ",
       "placeholder": "{{name}} に質問、@ でグループを関連付け…",
