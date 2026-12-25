@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { AcpPluginSummary } from "../../services/api/acpPlugins";
+import { SelectCombobox } from "../SelectCombobox";
 
 export interface AcpPluginPickerProps {
   plugins: readonly AcpPluginSummary[];
@@ -36,20 +37,24 @@ export function AcpPluginPicker({
         </div>
       ) : (
         <>
-          <select
-            className="w-full rounded-xl border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
+          <SelectCombobox
+            className="w-full rounded-lg border px-3 py-2 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 transition-colors glass-input text-[var(--color-text-primary)]"
+            contentClassName="[&_[role=option]_.truncate]:whitespace-normal"
             value={value}
             disabled={disabled}
-            onChange={(event) => onChange(event.target.value)}
-            aria-label={t("acpPlugin.label")}
-          >
-            {plugins.map((plugin) => (
-              <option key={plugin.id} value={plugin.id}>
-                {plugin.title} ({plugin.id}) · MCP:{plugin.mcp_inject}
-                {plugin.available ? "" : ` ${t("acpPlugin.missingCommandTag")}`}
-              </option>
-            ))}
-          </select>
+            onChange={onChange}
+            ariaLabel={t("acpPlugin.label")}
+            items={plugins.map((plugin) => ({
+              value: plugin.id,
+              label: `${plugin.title} (${plugin.id})`,
+              description: [
+                `MCP:${plugin.mcp_inject}`,
+                plugin.available ? "" : t("acpPlugin.missingCommandTag"),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }))}
+          />
           {selected ? (
             <div className="text-xs text-[var(--color-text-tertiary)]">
               {selected.description ? `${selected.description} · ` : ""}

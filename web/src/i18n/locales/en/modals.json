@@ -734,7 +734,7 @@
   "codexVoiceDevicesUnavailable": "This browser could not list audio devices.",
   "codexVoiceOutputSelectionUnavailable": "This browser uses the system speaker.",
   "codexVoiceAnalystRuntimeHint": "Use a supported Runtime Profile or configure one directly. Chet's credentials are independent from the Realtime Voice login.",
-  "codexVoiceAnalystSupportedRuntimesHint": "Choose from the runtimes above. ACP and RPC options use the runtime's controlled session and have no native terminal.",
+  "codexVoiceAnalystSupportedRuntimesHint": "Supported runtimes are listed above. Claude Code, Codex, and ACP / RPC options run in a managed background session without a terminal.",
   "codexVoiceAnalystCommandHint": "Uses the same launch-command syntax as the matching Group agent. CCCC owns the managed session, YOLO policy, MCP, workspace, and attach flags.",
   "codexVoiceAnalystCompatibleProfilesEmpty": "No compatible Runtime Profiles are available. Create one in Settings > This instance > Agent Profiles or use Custom.",
   "codexVoiceAnalystProfileDetails": "View launch details",

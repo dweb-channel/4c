@@ -734,7 +734,7 @@
   "codexVoiceDevicesUnavailable": "このブラウザーでは音声デバイスを一覧表示できません。",
   "codexVoiceOutputSelectionUnavailable": "このブラウザーはシステムのスピーカーを使用します。",
   "codexVoiceAnalystRuntimeHint": "対応する Runtime Profile を使うか、直接設定します。Chet の認証情報は Realtime Voice のログインとは独立しています。",
-  "codexVoiceAnalystSupportedRuntimesHint": "利用できる Runtime は上の一覧をご確認ください。ACP または RPC 表記の選択肢は、その Runtime の管理セッションを使い、ネイティブ端末はありません。",
+  "codexVoiceAnalystSupportedRuntimesHint": "対応ランタイムは上の一覧をご確認ください。Claude Code・Codex および ACP / RPC 表記の選択肢は、端末を開かずバックグラウンドの管理セッションで動作します。",
   "codexVoiceAnalystCommandHint": "対応するグループエージェントと同じ起動コマンド構文を使います。managed session、YOLO、MCP、ワークスペース、attach 引数は CCCC が管理します。",
   "codexVoiceAnalystCompatibleProfilesEmpty": "互換性のある Runtime Profile がありません。「設定 > このインスタンス > エージェントプロファイル」で作成するか、Custom を使ってください。",
   "codexVoiceAnalystProfileDetails": "起動の詳細を表示",
