@@ -1130,6 +1130,58 @@ async fn an_agent_gets_one_batch_at_a_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn agents_in_one_folder_never_get_each_others_copies() {
+    let temp = tempfile::tempdir().unwrap();
+    let (group, members) = clash(&temp, 1).await;
+    let owner = &members[0];
+    let id = SharedGroupStore::new(&owner.home, &group)
+        .unwrap()
+        .local_id()
+        .unwrap();
+    let store = GroupStore::new(owner.home.clone()).unwrap();
+    let scope = cccc_core::scope::detect(&owner.folder).unwrap();
+    cccc_core::group_scope::attach(&store, &id, scope.clone()).unwrap();
+    store
+        .mutate(&id, |doc| {
+            for name in ["owner-one", "owner-two"] {
+                let mut actor = cccc_contracts::Actor::new(name);
+                actor.default_scope_key.clone_from(&scope.scope_key);
+                cccc_core::actors::add(doc, actor)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut desk = Desk {
+        states: [("owner-one".to_owned(), FREE)].into(),
+    };
+    let places = || {
+        let dir = fs::read_dir(owner.folder.join(".cccc/conflicts")).unwrap();
+        let mut names: Vec<_> = dir.map(|e| e.unwrap().path()).collect();
+        names.sort();
+        names
+    };
+    desk.run(owner, &group, Duration::ZERO);
+    let first = places();
+    assert_eq!(first.len(), 1);
+    // The first one stopped, so the other one gets the same conflict.
+    desk.set("owner-one", Readiness::Stopped);
+    desk.set("owner-two", FREE);
+    desk.run(owner, &group, Duration::ZERO);
+    let both = places();
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert!(both.contains(&first[0]));
+    let second = both.iter().find(|p| **p != first[0]).unwrap();
+    fs::write(second.join("merged"), "both\n").unwrap();
+    assert!(desk.run(owner, &group, Duration::ZERO));
+    assert!(places().is_empty());
+    owner.update(&group);
+    assert_eq!(owner.read("f0").as_deref(), Some("both\n"));
+    for member in &members {
+        shutdown(&member.home).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn members_tell_each_other_what_their_agents_do() {
     use super::super::presence::{self, AgentState, Presence, Stage};
     let temp = tempfile::tempdir().unwrap();

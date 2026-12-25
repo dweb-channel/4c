@@ -81,7 +81,7 @@ pub(crate) fn prepare_launch(
     home: &HomeLayout,
     group: &GroupDoc,
     actor: &cccc_contracts::Actor,
-    restoring: bool,
+    kind: &str,
 ) -> Result<Option<GroupDoc>, OpError> {
     if !enabled()
         || !group.extra.contains_key("shared_group")
@@ -91,9 +91,12 @@ pub(crate) fn prepare_launch(
     {
         return Ok(None);
     }
+    // A saved conversation belongs to the folder it started in.
+    let fresh = kind == "actor.new_session" || !has_workspace_session(home, group, actor);
     let result = call(
         home,
-        json!({"action":"launch","group_id":group.group_id,"actor":actor.id,"restoring":restoring,
+        json!({"action":"launch","group_id":group.group_id,"actor":actor.id,
+        "restoring":kind == "actor.restore","fresh":fresh,
         "generation":cccc_core::actors::generation_identity(actor)}),
     )?;
     if result["managed"] != true {

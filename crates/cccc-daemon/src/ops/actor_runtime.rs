@@ -230,8 +230,7 @@ fn apply_resolved_with_claude_resume(
     validate_start_command(actor, kind)?;
     // Adding and starting can be a single gesture. Use the same draft for
     // launch checks, cwd and the saved runtime scope even before the next round.
-    let prepared =
-        crate::shared_workspace::prepare_launch(home, group, actor, kind == "actor.restore")?;
+    let prepared = crate::shared_workspace::prepare_launch(home, group, actor, kind)?;
     let mut resolved;
     let (group, actor) = if let Some(current) = &prepared {
         resolved = actor.clone();
