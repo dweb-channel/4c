@@ -50,15 +50,22 @@ exclusive file locks (`fs2`) and atomic `0600` writes (`write_secret_yaml` /
   allowlist cache**, so both bearer tokens and Ed25519 signed headers are
   rejected with `401 Unauthorized` immediately after revocation.
 
-## 4. Wake-Only Push Payload (Zero Content Leakage)
+## 4. Wake-Only Push Payload & APNs Coexistence (Zero Content Leakage)
 
 - `PushWakePayload` (`crates/cccc-contracts/src/companion.rs`) is defined with
   `#[serde(deny_unknown_fields)]` and strictly two fields: `host_id` and
   `event_kind` (`waiting_reply` | `waiting_approval` | `member_error` |
   `done_unread`).
-- Third-party push relays (APNs / FCM) never receive message text, actor names,
-  group titles, or approval summaries. After wake-up, the companion client
-  fetches `GET /api/v1/needs-you` directly over an authenticated channel.
+- Native iOS APNs notifications use `build_apns_wake_envelope` to emit strictly
+  `{"aps":{"content-available":1,"mutable-content":1},"host_id":"...","event_kind":"..."}`
+  so the iOS Notification Service Extension wakes and fetches lightweight
+  summaries from `GET /api/v1/needs-you` over the authenticated device channel.
+- APNs credentials (`key_id`, `team_id`, `bundle_id`, `private_key_path` pointing
+  to the Apple `.p8` file) are loaded silently in-process from
+  `$CCCC_HOME/apns_config.yaml` (`0600`) or `CCCC_APNS_*` environment variables,
+  never persisted in the repository or emitted in `Debug`/logs.
+- Existing PWA `web_push` subscriptions and VAPID delivery remain 100% intact
+  and operate independently alongside native APNs/FCM wake targets.
 
 ## 5. Offline Idempotency
 
