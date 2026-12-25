@@ -1,12 +1,6 @@
-import {
-  isRetiredRuntime,
-  isWebModelRuntime,
-  supportsAcpMode,
-  supportsStructuredMode,
-  type RuntimeInfo,
-  type RuntimeMode,
-} from "../types";
+import { isRetiredRuntime, type RuntimeInfo, type RuntimeMode } from "../types";
 import type { GroupState } from "../stores/groupStoreTypes";
+import { runtimeAlternateMode, runtimeCatalogCategory } from "./runtimeCapabilities";
 
 export function runtimeDetectionKey(
   runtime: string,
@@ -15,15 +9,18 @@ export function runtimeDetectionKey(
   mode: RuntimeMode = "default",
 ): string {
   if (isRetiredRuntime(runtime)) return "retired";
-  if (isWebModelRuntime(runtime)) return "web";
-  if (runtime === "custom" || runtime === "acp_plugin") return "custom";
+  const category = runtimeCatalogCategory(runtime, info);
+  if (category === "web_model") return "web";
+  if (category === "custom" || category === "plugin") return "custom";
   if (status === "idle" || status === "loading") return "checking";
   if (status === "error") return "failed";
-  const available = supportsAcpMode(runtime)
-    ? (info?.mode_availability?.[mode] ?? (mode === "default" ? info?.available : undefined))
-    : supportsStructuredMode(runtime)
-      ? (info?.mode_availability?.[mode] ?? info?.available)
-      : info?.available;
+  const altMode = runtimeAlternateMode(runtime, info);
+  const available =
+    altMode === "acp"
+      ? (info?.mode_availability?.[mode] ?? (mode === "default" ? info?.available : undefined))
+      : altMode === "structured"
+        ? (info?.mode_availability?.[mode] ?? info?.available)
+        : info?.available;
   if (available === undefined) return "unknown";
   return available ? "detected" : "missing";
 }

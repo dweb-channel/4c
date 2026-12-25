@@ -310,7 +310,7 @@ export function EditActorRuntimeSection({
                 acpPluginsLoading={acpPluginsLoading}
                 acpPluginId={acpPluginId}
                 onSelectRuntime={(next) => {
-                  const nextMode = initialRuntimeMode(next);
+                  const nextMode = initialRuntimeMode(next, runtimes);
                   onChangeRuntime(next);
                   onChangeRuntimeMode(nextMode);
                   const nextInfo = runtimes.find((r) => r.name === next);

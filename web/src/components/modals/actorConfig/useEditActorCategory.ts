@@ -58,6 +58,7 @@ export function useEditActorCategory({
   const { t } = useTranslation("actors");
   const currentCategory = actorRuntimeCategory(
     savedActor || { id: actorId, runtime: savedRuntime },
+    runtimes,
   );
   const isNativeActor = currentCategory === "native";
   const [category, setCategory] = useState<RuntimeCategory>(currentCategory);
@@ -86,7 +87,10 @@ export function useEditActorCategory({
 
   useEffect(() => {
     if (isOpen) {
-      const current = actorRuntimeCategory(savedActor || { id: actorId, runtime: savedRuntime });
+      const current = actorRuntimeCategory(
+        savedActor || { id: actorId, runtime: savedRuntime },
+        runtimes,
+      );
       setCategory(current);
       setNativeSwitchVisited(current === "native");
       setManagedSwitchVisited(false);

@@ -561,7 +561,7 @@ export function CreateActorConfigModal({
                       acpPluginsLoading={acpPluginsLoading}
                       acpPluginId={acpPluginId}
                       onSelectRuntime={(next) => {
-                        const nextMode = initialRuntimeMode(next);
+                        const nextMode = initialRuntimeMode(next, runtimes);
                         onChangeRuntime(next);
                         setRuntimeMode(nextMode);
                         if (next === "custom") onChangeUseDefaultCommand(false);

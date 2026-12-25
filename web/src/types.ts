@@ -849,6 +849,8 @@ export type ActorRuntimeState = {
   effective_active_task_id?: string | null;
 };
 
+export type RuntimeCatalogCategory = "cli" | "web_model" | "plugin" | "custom";
+
 export type RuntimeInfo = {
   name: string;
   display_name: string;
@@ -856,6 +858,14 @@ export type RuntimeInfo = {
   available: boolean;
   path?: string | null;
   mode_availability?: Partial<Record<RuntimeMode, boolean>>;
+  /** 该运行时支持的执行模式列表（由后端 `/api/v1/runtimes` 下发单源能力元数据）。 */
+  supported_modes?: RuntimeMode[];
+  /** 新建成员时的默认执行模式。 */
+  default_mode?: RuntimeMode;
+  /** Chet / 语音秘书使用的结构化模式；不支持结构化直出时为 `null`。 */
+  voice_mode?: RuntimeMode | null;
+  /** 后端目录分类。 */
+  category?: RuntimeCatalogCategory;
   /** 该运行时作为主配置时，后端是否支持被动检测额度/余额耗尽并自动切到备用。 */
   supports_auto_fallback?: boolean;
 };

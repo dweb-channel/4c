@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { normalizeReplySessionTimestamp, upsertReplySession } from "./chatStreamingSessions";
 import { readActorUsageLimits, sameActorUsageLimits } from "../utils/actorUsageLimits";
+import { syncRuntimeCatalog } from "../utils/runtimeCapabilities";
 import {
   buildChatBucketPatch,
   buildPrimedGroupState,
@@ -868,7 +869,10 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       }
       return { groupPresentation: presentation };
     }),
-  setRuntimes: (runtimes) => set({ runtimes, runtimeDetectionStatus: "ready" }),
+  setRuntimes: (runtimes) => {
+    syncRuntimeCatalog(runtimes);
+    set({ runtimes, runtimeDetectionStatus: "ready" });
+  },
   refreshRuntimes: () => {
     if (runtimeDetectionRequest) return runtimeDetectionRequest;
     set({ runtimeDetectionStatus: "loading" });
@@ -876,6 +880,7 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       try {
         const response = await fetchRuntimes();
         if (response.ok) {
+          syncRuntimeCatalog(response.result.runtimes);
           set({ runtimes: response.result.runtimes, runtimeDetectionStatus: "ready" });
         } else {
           set({ runtimeDetectionStatus: "error" });

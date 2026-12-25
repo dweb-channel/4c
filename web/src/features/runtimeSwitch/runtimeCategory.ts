@@ -1,8 +1,12 @@
-import { isWebModelRuntime, type Actor } from "../../types";
+import type { Actor, RuntimeInfo } from "../../types";
+import { runtimeIsWebModel } from "../../utils/runtimeCapabilities";
 
 export type RuntimeCategory = "managed" | "native" | "web";
 
-export function actorRuntimeCategory(actor?: Actor): RuntimeCategory {
+export function actorRuntimeCategory(
+  actor?: Actor,
+  runtimes?: readonly RuntimeInfo[],
+): RuntimeCategory {
   if (actor?.external_session_id) return "native";
-  return isWebModelRuntime(actor?.runtime) ? "web" : "managed";
+  return runtimeIsWebModel(actor?.runtime, runtimes) ? "web" : "managed";
 }

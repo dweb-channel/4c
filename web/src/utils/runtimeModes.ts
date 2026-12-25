@@ -1,4 +1,5 @@
 import type { RuntimeMode } from "../types";
+import { runtimeDefaultMode, type RuntimeCatalogSource } from "./runtimeCapabilities";
 
 /** Qoder and Mistral Vibe use a mode-specific command line, and new members start in ACP mode. */
 export function commandChangesWithMode(runtime: string): boolean {
@@ -9,8 +10,8 @@ export function commandChangesWithMode(runtime: string): boolean {
  * Qoder, Mistral Vibe, and declarative ACP plugins start in ACP mode.
  * Built-in CLI runtimes such as Antigravity and Kimi keep TUI (`default`) as the default for new members.
  */
-export function initialRuntimeMode(runtime: string): RuntimeMode {
-  return commandChangesWithMode(runtime) || runtime === "acp_plugin" ? "acp" : "default";
+export function initialRuntimeMode(runtime: string, source?: RuntimeCatalogSource): RuntimeMode {
+  return runtimeDefaultMode(runtime, source);
 }
 
 /**

@@ -1,12 +1,8 @@
 import { useTranslation } from "react-i18next";
-import {
-  RUNTIME_INFO,
-  normalizeRuntimeModeForRuntime,
-  supportsStructuredMode,
-  type RuntimeMode,
-} from "../../types";
+import { RUNTIME_INFO, type RuntimeMode } from "../../types";
 import { SelectCombobox } from "../SelectCombobox";
 import { useGroupStore } from "../../stores";
+import { runtimeAlternateMode, runtimeNormalizedMode } from "../../utils/runtimeCapabilities";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
 import { ANTIGRAVITY_ACP_LOGIN } from "../../utils/commandError";
 import { CommandWords } from "../CommandWords";
@@ -26,9 +22,10 @@ export function AcpRuntimeMode({
   const runtimeName = runtime;
   const info = useGroupStore((s) => s.runtimes.find((item) => item.name === runtimeName));
   const status = useGroupStore((s) => s.runtimeDetectionStatus);
-  const isStructuredFamily = supportsStructuredMode(runtime);
-  const altMode: RuntimeMode = isStructuredFamily ? "structured" : "acp";
-  const normalizedValue = normalizeRuntimeModeForRuntime(runtime, value);
+  const altMode = runtimeAlternateMode(runtime, info);
+  if (!altMode) return null;
+  const isStructuredFamily = altMode === "structured";
+  const normalizedValue = runtimeNormalizedMode(runtime, value, info);
   const runtimeLabel = RUNTIME_INFO[runtime]?.label || runtime;
   const labelText = isStructuredFamily
     ? t("structuredMode.label", { runtime: runtimeLabel })
@@ -43,7 +40,7 @@ export function AcpRuntimeMode({
         className="w-full min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5 rounded-xl border px-4 py-2.5 text-sm glass-input text-[var(--color-text-primary)] [&>span]:whitespace-normal"
         contentClassName="[&_[role=option]_.truncate]:whitespace-normal"
         value={normalizedValue}
-        onChange={(mode) => onChange(normalizeRuntimeModeForRuntime(runtime, mode as RuntimeMode))}
+        onChange={(mode) => onChange(runtimeNormalizedMode(runtime, mode as RuntimeMode, info))}
         disabled={disabled}
         ariaLabel={labelText}
         items={[
