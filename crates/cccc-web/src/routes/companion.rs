@@ -53,6 +53,7 @@ async fn host_identity(State(state): State<AppState>) -> ApiResult {
     Ok(success(json!({
         "host_id": identity.peer_id,
         "host_public_key": identity.public_key_b64,
+        "server_time": chrono::Utc::now().timestamp(),
     })))
 }
 
@@ -352,9 +353,10 @@ mod tests {
             .expect("res");
         assert_eq!(id_res.status(), StatusCode::OK);
         let id_body = json_body(id_res).await["result"].clone();
-        assert_eq!(id_body.as_object().expect("obj").len(), 2);
+        assert_eq!(id_body.as_object().expect("obj").len(), 3);
         assert_eq!(id_body["host_id"], host_id);
         assert_eq!(id_body["host_public_key"], pairing["host_public_key"]);
+        assert!(id_body["server_time"].as_i64().is_some_and(|ts| ts > 0));
 
         // 2. Companion device exchanges pairing publicly using its Ed25519 keypair.
         let signing = SigningKey::from_bytes(&[7u8; 32]);
