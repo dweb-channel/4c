@@ -164,8 +164,8 @@ export function GroupTerminalPane({
     if (invitedId && !candidates.some((member) => member.id === invitedId)) {
       candidates.push({ id: invitedId });
     }
-    return memberDisplayNames(candidates, [chet]);
-  }, [members, invitedId, chet]);
+    return memberDisplayNames(candidates);
+  }, [members, invitedId]);
   const name = inviteeName(collaboration, memberNames, chet);
   const lockHeld = Boolean(name && collaboration?.lock?.held);
   // Without a status, the closed view cannot say the terminal is closed. Opening stays

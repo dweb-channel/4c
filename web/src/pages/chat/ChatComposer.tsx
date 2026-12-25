@@ -47,7 +47,6 @@ import { getMentionMenuLeft, getMentionTriggerX } from "./mentionMenuPosition";
 import { ChatMentionMenu } from "./ChatMentionMenu";
 import { useComposerMentionInput } from "./useComposerMentionInput";
 import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
-import { memberLabel } from "../../utils/memberDisplayNames";
 import { useGroupTaskIndex } from "../../hooks/chat/useGroupTaskIndex";
 import {
   extractMessageTaskCandidateIds,
@@ -952,14 +951,8 @@ export function ChatComposer({
         ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
         ...toTokens.map((token) => memberNames.get(token) || token),
       ];
-  // The narrow summary can ellipsize the distinguishing suffix. Lead with the ID there.
-  const first = visibleUnavailableRecipients.length
-    ? undefined
-    : actors.find((actor) => actor.id === toTokens[0]);
-  const firstLabel =
-    first && memberLabel(first) !== recipientTitles[0] ? first.id : recipientTitles[0];
   const compactRecipients = recipientTitles.length
-    ? `${firstLabel}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
+    ? `${recipientTitles[0]}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
   useComposerTextareaAutoResize({
     composerRef,

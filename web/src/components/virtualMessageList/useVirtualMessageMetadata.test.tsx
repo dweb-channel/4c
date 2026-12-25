@@ -135,7 +135,7 @@ it("resolves shared Group humans and remote agents cleanly, handles collisions, 
     expect(maps[2].has("user:alice")).toBe(false);
     expect(maps[2].has("reviewer")).toBe(false);
 
-    // 同名真人、不同人同名 Agent、同一人内多个同名 Agent 与真人/Agent 同名均能清晰区分。
+    // 同名真人、不同人同名 Agent、同一人内多个同名 Agent 与真人/Agent 同名均只展示纯净名称，不拼接 ID。
     useGroupStore.setState({
       groupDoc: {
         group_id: "g_shared",
@@ -160,13 +160,13 @@ it("resolves shared Group humans and remote agents cleanly, handles collisions, 
       root.render(<Probe groupId="g_shared" messages={[message("m1")]} actors={localActors} />),
     );
     const map = maps[3];
-    expect(map.get("user:alice1")).toBe("Alice · user:alice1");
-    expect(map.get("user:alice2")).toBe("Alice · user:alice2");
-    expect(map.get("carol-r1")).toBe("代码审阅 · carol-r1");
-    expect(map.get("alice1-r1")).toBe("代码审阅 · alice1-r1");
-    expect(map.get("alice1-r2")).toBe("代码审阅 · alice1-r2");
-    expect(map.get("user:carol")).toBe("carol · user:carol");
-    expect(map.get("carol-bot")).toBe("carol · carol-bot");
+    expect(map.get("user:alice1")).toBe("Alice");
+    expect(map.get("user:alice2")).toBe("Alice");
+    expect(map.get("carol-r1")).toBe("代码审阅");
+    expect(map.get("alice1-r1")).toBe("代码审阅");
+    expect(map.get("alice1-r2")).toBe("代码审阅");
+    expect(map.get("user:carol")).toBe("carol");
+    expect(map.get("carol-bot")).toBe("carol");
     expect(map.has("user:bob")).toBe(false);
   } finally {
     await act(async () => root.unmount());

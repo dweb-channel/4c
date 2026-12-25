@@ -437,7 +437,7 @@ it("uses consistent shared-group names in recipient chips and reply headers with
     expect(host.textContent).toContain("老成员");
     expect(host.textContent).not.toContain("user:former");
 
-    // 同名 Agent（不同人和同一人）在点名芯片上与消息列表一致消歧。
+    // 同名 Agent（不同人和同一人）在点名芯片上只展示名称，不携带内部 ID。
     useGroupStore.setState({
       groupDoc: {
         group_id: "g",
@@ -459,7 +459,7 @@ it("uses consistent shared-group names in recipient chips and reply headers with
     await act(async () =>
       root.render(<Harness key="dup-agents" sharedChat initialTokens={["carol-r1", "alice-r1"]} />),
     );
-    expect(selected()).toEqual(["@代码审阅 · carol-r1", "@代码审阅 · alice-r1"]);
+    expect(selected()).toEqual(["@代码审阅", "@代码审阅"]);
   } finally {
     await act(async () => root.unmount());
     useUIStore.setState({ isWebAdmin: previousAdmin });
