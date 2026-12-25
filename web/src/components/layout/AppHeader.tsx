@@ -4,12 +4,11 @@ import { type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { GROUP_STATUS_LABEL_KEYS, getSelectedGroupStatus } from "../../utils/groupStatus";
 import { GroupDoc, GroupRuntimeStatus, TextScale, Theme } from "../../types";
-import { ChevronDownIcon, ClipboardIcon, EditIcon, SearchIcon, MoreIcon } from "../Icons";
+import { ClipboardIcon, EditIcon, SearchIcon, MoreIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
-import { GroupStatusIndicator } from "./GroupStatusIndicator";
+import { HeaderStatusMenu } from "./HeaderStatusMenu";
 import { useSseErrorDetailText } from "../../hooks/useSseErrorDetailText";
 import { groupRunMenuActions } from "./groupRunMenuActions";
-import { useGroupMenu } from "./useGroupMenu";
 import type { GroupControl } from "../../utils/groupControls";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
@@ -111,8 +110,7 @@ export function AppHeader({
     sseStatus === "connected"
       ? runLabel
       : `${runLabel} · ${t(sseStatus === "connecting" ? "reconnecting" : "disconnected")}${sseErrorDetail ? ` · ${sseErrorDetail}` : ""}. ${t("connectionInterruptedHint")}`;
-  const runMenu = useGroupMenu(
-    runLabel,
+  const runMenuActions =
     selectedStatus && onControlGroup && !webReadOnly
       ? groupRunMenuActions(
           selectedStatus.key,
@@ -120,8 +118,7 @@ export function AppHeader({
           (control) => onControlGroup(selectedGroupId, control),
           controlsBusy,
         )
-      : [],
-  );
+      : [];
   const workShortcuts = (
     <div
       className="hidden min-w-0 flex-1 basis-0 items-center justify-end @min-[760px]/group-header:flex"
@@ -221,49 +218,15 @@ export function AppHeader({
             </IconButton>
           )}
           {selectedStatus && (
-            <span className="inline-flex shrink-0">
-              {runMenu.available ? (
-                <button
-                  type="button"
-                  data-group-run-controls
-                  data-group-run-control={selectedGroupId}
-                  aria-label={statusControlLabel}
-                  title={statusControlLabel}
-                  className={`inline-flex min-h-8 min-w-8 items-center justify-center rounded-full pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] md:pointer-coarse:min-h-10 md:pointer-coarse:min-w-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)] relative`}
-                  aria-haspopup="menu"
-                  aria-expanded={runMenu.open}
-                  onClick={(event) => runMenu.toggle(event.currentTarget)}
-                  onKeyDown={(event) => {
-                    if (!runMenu.open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                      event.preventDefault();
-                      runMenu.toggle(event.currentTarget);
-                    } else runMenu.onKeyDown(event);
-                  }}
-                >
-                  {/* The state symbol shows alone; the word stays in the tooltip. Its
-                      frame and ▾ stay at every width: a bare ▶ reads as a play key. */}
-                  <GroupStatusIndicator
-                    status={selectedStatus}
-                    connectionStatus={sseStatus}
-                    variant="badge"
-                    className="min-h-8 min-w-8 justify-center pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] md:pointer-coarse:min-h-10 md:pointer-coarse:min-w-10 [&>span:last-child]:hidden cursor-pointer transition-colors hover:text-[var(--color-text-primary)] pr-6"
-                  />
-                  <ChevronDownIcon
-                    size={13}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-2 text-[var(--color-text-tertiary)]"
-                  />
-                </button>
-              ) : (
-                <GroupStatusIndicator
-                  status={selectedStatus}
-                  connectionStatus={sseStatus}
-                  variant="badge"
-                />
-              )}
-            </span>
+            <HeaderStatusMenu
+              controlId={selectedGroupId}
+              status={selectedStatus}
+              connectionStatus={sseStatus}
+              menuLabel={runLabel}
+              triggerLabel={statusControlLabel}
+              actions={runMenuActions}
+            />
           )}
-          {runMenu.menu}
         </div>
 
         <div

@@ -6,6 +6,8 @@ interface GroupMenuActionProps {
   label: string;
   detail?: string;
   ariaLabel?: string;
+  title?: string;
+  itemKey?: string;
   icon?: ReactNode;
   /** Reserve the icon column so labels line up when siblings carry icons. */
   iconSlot?: boolean;
@@ -18,6 +20,8 @@ export function GroupMenuAction({
   label,
   detail,
   ariaLabel,
+  title,
+  itemKey,
   icon,
   iconSlot,
   disabled,
@@ -31,7 +35,8 @@ export function GroupMenuAction({
       size="sm"
       role="menuitem"
       aria-label={ariaLabel}
-      title={ariaLabel}
+      title={title ?? ariaLabel}
+      data-menu-action={itemKey}
       data-tone={tone}
       disabled={disabled}
       className={classNames(

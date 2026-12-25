@@ -1,15 +1,13 @@
 import { useTranslation } from "react-i18next";
-import { PlusIcon, RefreshIcon, StopIcon } from "../../components/Icons";
-import { ActorMenu, actorMenuItemClass } from "../../components/agentTerminal/ActorMenu";
-import { Button } from "../../components/ui/button";
+import { EditIcon, PlayIcon, PlusIcon, RefreshIcon, StopIcon } from "../../components/Icons";
+import { HeaderStatusMenu } from "../../components/layout/HeaderStatusMenu";
+import type { GroupMenuActionItem } from "../../components/layout/useGroupMenu";
 import { Switch } from "../../components/ui/switch";
-import { buttonVariants } from "../../components/ui/button-variants";
-import { cn } from "../../lib/utils";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
+import { GROUP_STATUS_LABEL_KEYS, type GroupStatus } from "../../utils/groupStatus";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
-import { ChetLifecycleKey } from "./ChetLifecycleKey";
-import { chetLaunchShown } from "./chetLifecycle";
-import { useChetName } from "./chetScope";
+import { chetLifecycleHeld, type ChetLifecycle } from "./chetLifecycle";
+import { useChetName, useChetScope } from "./chetScope";
 import { useChetRestart } from "./useChetRestart";
 import type { ChetConversation } from "./useChetConversation";
 
@@ -44,183 +42,139 @@ export function ChetUnattendedSwitch() {
   );
 }
 
-// Both layouts must respect the same session locks and confirmations.
-function useSessionActions({ controller, chet }: Props) {
-  const { t } = useTranslation(["modals", "actors"]);
+function chetLifecycleToGroupStatus(
+  lifecycle: ChetLifecycle,
+  settledLifecycle: ChetLifecycle | null,
+): GroupStatus {
+  const shown = chetLifecycleHeld(lifecycle) ? (settledLifecycle ?? lifecycle) : lifecycle;
+  switch (shown) {
+    case "running":
+      return { key: "run" };
+    case "stopped":
+      return { key: "stop" };
+    case "not_started":
+      return { key: "offline" };
+    case "stop_pending":
+    case "paused_busy":
+      return { key: "paused" };
+    default:
+      return { key: "unknown" };
+  }
+}
+
+/**
+ * Chet header status pill and run-control menu, reusing the exact same HeaderStatusMenu
+ * primitive as Group headers so both surfaces share status indicators, menu layout, and
+ * keyboard interactions.
+ */
+export function ChetHeadActions({ controller, chet, onEdit }: Props & { onEdit?: () => void }) {
+  const name = useChetName();
+  const further = useChetScope();
+  const { t } = useTranslation(["layout", "modals", "actors"]);
   const restart = useChetRestart(controller, chet);
-  const busy = chet.lifecycleAction !== null || chet.lifecycle !== "running";
+
+  const held = chetLifecycleHeld(chet.lifecycle);
+  const shown = held ? (chet.settledLifecycle ?? chet.lifecycle) : chet.lifecycle;
+  const inFlight = chet.lifecycleAction !== null;
+  const busy = inFlight || held;
+
+  const status = chetLifecycleToGroupStatus(chet.lifecycle, chet.settledLifecycle);
+  const transitionLabel =
+    chet.lifecycleAction === "start"
+      ? t("actors:launching")
+      : chet.lifecycleAction === "stop"
+        ? t("modals:codexVoicePhase.stopping")
+        : chet.lifecycleAction === "restart"
+          ? t("modals:chet.restarting")
+          : undefined;
+  const stateWord = transitionLabel ?? t(`layout:${GROUP_STATUS_LABEL_KEYS[status.key]}`);
+  const controlLabel = t("layout:groupRun.control", { group: name, state: stateWord });
+
   const callHint = controller.isEngaged ? t("modals:chet.callHoldsChet") : undefined;
   const newHint = chet.status?.restart_required
     ? t("modals:chet.edit.restartRequired")
     : (callHint ?? (controller.analystWorking ? t("modals:chet.newSessionWorking") : undefined));
-  return {
-    busy,
-    stop: () => void chet.stopChet(),
-    restart,
-    restartLabel:
-      chet.lifecycleAction === "restart" ? t("modals:chet.restarting") : t("actors:relaunch"),
-    restartProps: { disabled: busy || controller.isEngaged, title: callHint },
-    newProps: {
-      disabled:
-        busy ||
-        controller.isEngaged ||
-        controller.analystWorking ||
-        !!chet.status?.restart_required,
-      title: newHint,
-    },
-    newSession: () => {
-      if (window.confirm(t("modals:codexVoiceNewAnalystConfirm"))) {
-        void controller.startNewAnalyst();
-      }
-    },
-  };
-}
 
-// The narrow panel keeps Launch, Actions and Retry stop in the same place; a longer label,
-// such as Japanese "Retry stop", widens the key leftward instead of being cut off.
-const actionSize =
-  "min-w-[82px] max-w-[9.5rem] shrink-0 gap-1 !px-2 max-sm:min-h-11 sm:ml-2 sm:min-w-[94px]";
-const menuTrigger = cn(buttonVariants({ variant: "outline", size: "sm" }), actionSize);
-const itemClass = `${actorMenuItemClass} max-sm:min-h-11`;
+  const actions: GroupMenuActionItem[] = [];
+  if (onEdit) {
+    actions.push({
+      label: t("modals:chet.edit.menu"),
+      itemKey: "edit",
+      icon: <EditIcon size={15} />,
+      section: "run",
+      onClick: onEdit,
+    });
+  }
+  if (shown === "stopped" || shown === "not_started") {
+    actions.push({
+      label: t("actors:launch"),
+      itemKey: "start",
+      icon: <PlayIcon size={15} />,
+      disabled: busy,
+      section: "run",
+      onClick: () => void chet.startChet(),
+    });
+  } else if (shown === "stop_pending") {
+    actions.push({
+      label: t("modals:chet.lifecycle.retryStop"),
+      itemKey: "stop",
+      icon: <StopIcon size={15} />,
+      disabled: busy,
+      tone: "danger",
+      section: "stop",
+      onClick: () => void chet.stopChet(),
+    });
+  } else if (shown === "running") {
+    if (controller.analyst) {
+      actions.push({
+        label: t("actors:newSession"),
+        itemKey: "new-session",
+        icon: <PlusIcon size={15} />,
+        disabled:
+          busy ||
+          controller.isEngaged ||
+          controller.analystWorking ||
+          Boolean(chet.status?.restart_required),
+        title: newHint,
+        section: "run",
+        onClick: () => {
+          if (window.confirm(t("modals:codexVoiceNewAnalystConfirm"))) {
+            void controller.startNewAnalyst();
+          }
+        },
+      });
+    }
+    if (chet.status?.generation) {
+      actions.push({
+        label: t("actors:relaunch"),
+        itemKey: "restart",
+        icon: <RefreshIcon size={15} />,
+        disabled: busy || controller.isEngaged,
+        title: callHint,
+        section: "run",
+        onClick: restart,
+      });
+    }
+    actions.push({
+      label: t("modals:chet.lifecycle.stop", { name }),
+      itemKey: "stop",
+      icon: <StopIcon size={15} />,
+      disabled: busy,
+      tone: "danger",
+      section: "stop",
+      onClick: () => void chet.stopChet(),
+    });
+  }
 
-export function ChetHeadActions({ controller, chet, onEdit }: Props & { onEdit?: () => void }) {
-  const name = useChetName();
-  const { t } = useTranslation(["modals", "actors"]);
-  const actions = useSessionActions({ controller, chet });
   return (
-    <ChetLifecycleKey chet={chet} className={actionSize}>
-      <ActorMenu
-        label={t("actors:actorControls", { actor: name })}
-        triggerText={t("modals:chet.lifecycle.actions")}
-        triggerClassName={menuTrigger}
-        disabled={actions.busy}
-      >
-        {(run) => (
-          <>
-            {onEdit ? (
-              <button
-                type="button"
-                className={itemClass}
-                data-chet-menu="edit"
-                onClick={() => run(onEdit)}
-              >
-                {t("modals:chet.edit.menu")}
-              </button>
-            ) : null}
-            {controller.analyst ? (
-              <button
-                type="button"
-                className={itemClass}
-                data-chet-menu="new-session"
-                {...actions.newProps}
-                onClick={() => run(actions.newSession)}
-              >
-                {t("actors:newSession")}
-              </button>
-            ) : null}
-            {chet.status?.generation ? (
-              <button
-                type="button"
-                className={itemClass}
-                data-chet-menu="restart"
-                {...actions.restartProps}
-                onClick={() => run(actions.restart)}
-              >
-                {actions.restartLabel}
-              </button>
-            ) : null}
-            <hr className="my-1 border-t border-[var(--glass-border-subtle)]" />
-            <button
-              type="button"
-              className={itemClass}
-              data-chet-menu="stop"
-              data-chet-stop
-              disabled={actions.busy}
-              onClick={() => run(actions.stop)}
-            >
-              {t("modals:chet.lifecycle.stop", { name })}
-            </button>
-          </>
-        )}
-      </ActorMenu>
-    </ChetLifecycleKey>
-  );
-}
-
-// An adjusted split can leave just 300px when Activity closes. Keep Stop explicit
-// and shorten the other keys to their member icons before they crowd it out.
-const keyClass = "shrink-0 @max-[620px]/chet:!px-2";
-const labelClass = "@max-[520px]/chet:hidden";
-
-export function ChetActionBar({ controller, chet, interrupt }: Props & { interrupt?: () => void }) {
-  const { t } = useTranslation(["modals", "actors", "common"]);
-  const name = useChetName();
-  const actions = useSessionActions({ controller, chet });
-  // 没在运行时底栏无事可做，整条隐藏，不留空条。
-  if (chetLaunchShown(chet)) return null;
-  return (
-    <footer
-      data-chet-actions
-      className="@container/chet terminal-actions glass-header flex-none select-none border-t border-t-[var(--glass-border-subtle)]"
-    >
-      <div className="flex items-center gap-2 px-5 py-[9px] @max-[620px]/chet:gap-1.5 @max-[620px]/chet:px-3 @max-[360px]/chet:gap-1 @max-[360px]/chet:px-1 overflow-x-auto">
-        <ChetLifecycleKey chet={chet} className={keyClass} size="default">
-          <Button
-            type="button"
-            variant="outline"
-            data-lcd-key
-            data-chet-stop
-            className={keyClass}
-            disabled={actions.busy}
-            onClick={actions.stop}
-          >
-            <StopIcon size={16} />
-            {t("modals:chet.lifecycle.stop", { name })}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            data-lcd-key
-            className={keyClass}
-            title={t("actors:sendInterruptTitle")}
-            aria-label={t("actors:sendInterruptLabel")}
-            disabled={actions.busy || !interrupt}
-            onClick={interrupt}
-          >
-            ⌃C
-          </Button>
-          {chet.status?.generation ? (
-            <Button
-              type="button"
-              variant="outline"
-              data-lcd-key
-              className={keyClass}
-              {...actions.restartProps}
-              title={actions.restartProps.title ?? actions.restartLabel}
-              aria-label={actions.restartLabel}
-              onClick={actions.restart}
-            >
-              <RefreshIcon size={16} />
-              <span className={labelClass}>{actions.restartLabel}</span>
-            </Button>
-          ) : null}
-          {controller.analyst ? (
-            <Button
-              type="button"
-              variant="outline"
-              data-lcd-key
-              className={keyClass}
-              {...actions.newProps}
-              title={actions.newProps.title ?? t("actors:newSession")}
-              aria-label={t("actors:newSession")}
-              onClick={actions.newSession}
-            >
-              <PlusIcon size={16} />
-              <span className={labelClass}>{t("actors:newSession")}</span>
-            </Button>
-          ) : null}
-        </ChetLifecycleKey>
-      </div>
-    </footer>
+    <HeaderStatusMenu
+      controlId={further ? `chet:${further.id}` : "chet:default"}
+      status={status}
+      menuLabel={controlLabel}
+      triggerLabel={controlLabel}
+      labelOverride={transitionLabel}
+      busy={busy}
+      actions={actions}
+    />
   );
 }

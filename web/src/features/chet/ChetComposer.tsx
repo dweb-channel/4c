@@ -361,7 +361,7 @@ export function ChetComposer({
 
   return (
     <form
-      className="flex-none border-t border-[var(--glass-border-subtle)] px-4 py-3 sm:px-6"
+      className="flex-none border-t border-[var(--glass-border-subtle)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pb-[max(0.875rem,env(safe-area-inset-bottom,0px))]"
       data-chet-composer
       onSubmit={(event) => {
         event.preventDefault();
