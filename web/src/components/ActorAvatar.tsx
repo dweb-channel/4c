@@ -68,22 +68,27 @@ export const ActorAvatar = memo(function ActorAvatar({
     .trim()
     .toLowerCase();
   const logoClassName =
-    runtimeKey === "grok"
-      ? "h-[68%] w-[68%] object-contain"
-      : runtimeKey === "grok_web_model"
-        ? "h-[80%] w-[80%] object-contain"
-        : runtimeKey === "cline"
-          ? "h-[72%] w-[72%] object-contain"
-          : runtimeKey === "copilot"
-            ? "h-[88%] w-[88%] object-contain"
-            : runtimeKey === "opencode"
-              ? "h-[77%] w-[77%] object-contain"
-              : "h-full w-full object-contain";
+    runtimeKey === "antigravity"
+      ? "h-[72%] w-[72%] object-contain"
+      : runtimeKey === "grok"
+        ? "h-[68%] w-[68%] object-contain"
+        : runtimeKey === "grok_web_model"
+          ? "h-[80%] w-[80%] object-contain"
+          : runtimeKey === "cline"
+            ? "h-[72%] w-[72%] object-contain"
+            : runtimeKey === "copilot"
+              ? "h-[88%] w-[88%] object-contain"
+              : runtimeKey === "opencode"
+                ? "h-[77%] w-[77%] object-contain"
+                : "h-full w-full object-contain";
 
   const logoSrc = useMemo(() => {
     if (isUser || usesInlineClaudeLogo) return null;
     return getRuntimeLogoSrc(runtime);
   }, [isUser, runtime, usesInlineClaudeLogo]);
+  const showRuntimeLogo = Boolean(
+    !previewSrc && !showCustomImage && !showBadge && !usesInlineClaudeLogo && logoSrc,
+  );
 
   const fallbackText = isUser ? "U" : (String(title || "").trim() || "?")[0].toUpperCase();
 
@@ -100,9 +105,13 @@ export const ActorAvatar = memo(function ActorAvatar({
             : "bg-[linear-gradient(135deg,rgb(245,245,245)_0%,rgb(232,234,236)_100%)] text-[rgb(35,36,37)] border border-black/6"
           : showBadge
             ? "border border-[var(--lcd-rule-strong)]"
-            : isDark
-              ? "bg-[linear-gradient(135deg,var(--glass-tab-bg-hover)_0%,var(--glass-tab-bg-active)_100%)] text-[var(--color-text-secondary)] border border-[var(--glass-border-subtle)]"
-              : "border border-gray-200 bg-white text-gray-700",
+            : showRuntimeLogo
+              ? isDark
+                ? "border border-white/10 bg-white text-gray-700"
+                : "border border-gray-200 bg-white text-gray-700"
+              : isDark
+                ? "bg-[linear-gradient(135deg,var(--glass-tab-bg-hover)_0%,var(--glass-tab-bg-active)_100%)] text-[var(--color-text-secondary)] border border-[var(--glass-border-subtle)]"
+                : "border border-gray-200 bg-white text-gray-700",
         !isUser && accentRingClassName ? `ring-1 ring-inset ${accentRingClassName}` : "",
         className,
       )}

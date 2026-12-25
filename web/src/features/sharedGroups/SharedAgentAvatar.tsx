@@ -92,7 +92,7 @@ export function SharedAgentAvatar({
       isDark={dark}
       sizeClassName={sizeClassName}
       textClassName="text-[10px]"
-      className={classNames("p-0.5", disabled && "opacity-55 grayscale-[35%]")}
+      className={disabled ? "opacity-55 grayscale-[35%]" : undefined}
     />
   );
 }
