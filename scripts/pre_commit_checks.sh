@@ -7,7 +7,7 @@ precommit_started=$SECONDS
 
 full=0
 dry_run=0
-if [[ "${CCCC_PRECOMMIT_FULL:-}" == "1" || "${PRECOMMIT_FULL:-}" == "1" ]]; then
+if [[ "${CCCC_PRE_COMMIT_FULL:-}" == "1" || "${CCCC_PRECOMMIT_FULL:-}" == "1" || "${PRECOMMIT_FULL:-}" == "1" ]]; then
   full=1
 fi
 for arg in "$@"; do
@@ -25,7 +25,7 @@ for arg in "$@"; do
   esac
 done
 
-fast_budget_seconds="${CCCC_PRECOMMIT_BUDGET_SECONDS:-120}"
+fast_budget_seconds="${CCCC_PRECOMMIT_BUDGET_SECONDS:-60}"
 if [[ ! "$fast_budget_seconds" =~ ^[1-9][0-9]*$ ]]; then
   echo "CCCC_PRECOMMIT_BUDGET_SECONDS must be a positive integer" >&2
   exit 2

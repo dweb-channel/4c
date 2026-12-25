@@ -15,9 +15,11 @@ scripts/quality_gate.sh fast
 
 It selects checks from changed files:
 
-- Rust changes run formatting plus focused Clippy/tests for the affected crates.
-- Rust integration-test changes run their owning test binary; modules under
-  `tests/suite/` map to the crate's `integration` target.
+- Rust changes run formatting, focused Clippy, `cargo check --tests` for affected
+  crates, and fast `--lib` unit tests for pure sub-second library crates. Heavy
+  process/integration suites (such as `cccc-pair-daemon` and `cccc-pair-runtime`)
+  are skipped by default locally and run in `full` mode (`CCCC_PRE_COMMIT_FULL=1`
+  or `scripts/quality_gate.sh full`) and GitHub CI.
 - Web changes run format, lint, and TypeScript checks.
 - Release scripts, repository tests, workflows, and contract documentation run
   the small Python tooling suite. This suite does not import or launch a CCCC
@@ -36,7 +38,7 @@ Inspect selection without running it:
 scripts/pre_commit_checks.sh --dry-run
 ```
 
-The impacted gate reports elapsed time against a 120-second feedback target.
+The impacted gate reports elapsed time against a 60-second feedback target.
 Override the reporting threshold with `CCCC_PRECOMMIT_BUDGET_SECONDS`. A warning
 does not hide a successful check.
 
