@@ -10,6 +10,11 @@ import {
   useStatusBarPrefs,
   type StatusBarItem,
 } from "../../features/hostStatus/statusBarPrefs";
+import {
+  setTerminalPaneLimit,
+  useTerminalPaneLimit,
+  type TerminalPaneLimit,
+} from "../../stores/terminalPaneLimit";
 import { CheckIcon, ChevronDownIcon } from "../Icons";
 
 const STATUS_BAR_ITEM_LABEL: Record<StatusBarItem, string> = {
@@ -36,7 +41,7 @@ function AppearanceChoice<Value extends string | number>({
   onChange,
   className = "",
 }: {
-  name: "theme" | "textScale" | "language";
+  name: "theme" | "textScale" | "language" | "terminalLayout";
   label: string;
   value: Value;
   options: SegmentedOption<Value>[];
@@ -70,6 +75,7 @@ export function AppearancePreferences({
   const { t, i18n } = useTranslation(["layout", "common"]);
   const statusBar = useStatusBarPrefs();
   const statusBarLabelId = useId();
+  const terminalPaneLimit = useTerminalPaneLimit();
   // Theme and language stay in view; the choices people set once and leave fold behind
   // one key after them, so opening it moves nothing above, and every opening of the menu
   // starts folded.
@@ -100,6 +106,17 @@ export function AppearancePreferences({
           { value: "zh", label: "中文" },
           { value: "en", label: "English" },
           { value: "ja", label: "日本語" },
+        ]}
+      />
+      <AppearanceChoice<TerminalPaneLimit>
+        name="terminalLayout"
+        label={t("terminalLayoutLabel")}
+        value={terminalPaneLimit}
+        onChange={setTerminalPaneLimit}
+        options={[
+          { value: 1, label: t("terminalLayoutSingle") },
+          { value: 2, label: t("terminalLayoutSplit2") },
+          { value: 4, label: t("terminalLayoutSplit4") },
         ]}
       />
       <button

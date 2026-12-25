@@ -23,6 +23,8 @@ const captured = vi.hoisted(() => ({
   composerGroupSettled: true,
   keepExpanded: false,
   composerState: null as { current: { groupId: string; compact: boolean } } | null,
+  workAreaActors: [] as Actor[],
+  hasOnAddAgent: false,
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -35,12 +37,18 @@ vi.mock("./GroupWorkArea", () => ({
     children,
     sidePanelControls,
     composerState,
+    actors,
+    onAddAgent,
   }: {
     children?: ReactNode;
     sidePanelControls?: ReactNode;
     composerState?: { current: { groupId: string; compact: boolean } };
+    actors?: Actor[];
+    onAddAgent?: () => void;
   }) => {
     captured.composerState = composerState ?? null;
+    captured.workAreaActors = actors ?? [];
+    captured.hasOnAddAgent = Boolean(onAddAgent);
     return (
       <div>
         {sidePanelControls}
@@ -48,13 +56,6 @@ vi.mock("./GroupWorkArea", () => ({
       </div>
     );
   },
-}));
-vi.mock("./RuntimeDock", () => ({
-  RuntimeDock: ({ onOpenRuntimeActor }: { onOpenRuntimeActor: (actorId: string) => void }) => (
-    <button data-test-dock onClick={() => onOpenRuntimeActor("actor-2")}>
-      dock
-    </button>
-  ),
 }));
 vi.mock("../../components/MessageSearch", () => ({ MessageSearch: () => null }));
 vi.mock("./ActiveFilterBanner", () => ({ ActiveFilterBanner: () => null }));
@@ -451,28 +452,13 @@ describe("ChatTab returns from terminals view when external actions populate the
     }
   });
 
-  it("shows a member through the same reveal from the bar under the messages and the terminals", async () => {
+  it("passes runtime members to the top tabs in GroupWorkArea without rendering bottom docks or header filter", async () => {
     await renderChat(undefined, [{ id: "actor-2" } as Actor]);
-    const dock = () => host.querySelector<HTMLButtonElement>("[data-test-dock]")!;
-    for (const view of ["messages", "terminals"] as const) {
-      await act(async () => {
-        useUIStore.getState().setGroupWorkView("g1", view);
-        useUIStore.setState({ terminalReveal: null });
-      });
-      await act(async () => dock().click());
-      expect(useUIStore.getState().terminalReveal).toMatchObject({
-        groupId: "g1",
-        actorId: "actor-2",
-      });
-      expect(useUIStore.getState().chatSessions.g1.workView).toBe("terminals");
-      // Pressing the same member again, its terminal on screen, goes back to the messages.
-      await act(async () => {
-        useUIStore.setState({ terminalReveal: null });
-      });
-      await act(async () => dock().click());
-      expect(useUIStore.getState().chatSessions.g1.workView).toBe("messages");
-      expect(useUIStore.getState().terminalReveal).toBeNull();
-    }
+    expect(captured.workAreaActors.map((actor) => actor.id)).toEqual(["actor-2"]);
+    expect(captured.hasOnAddAgent).toBe(true);
+    expect(host.querySelector("[data-chat-member-dock]")).toBeNull();
+    expect(host.querySelector("[data-terminal-member-dock]")).toBeNull();
+    expect(host.querySelector("[data-chat-filter-trigger]")).toBeNull();
   });
 
   it("switches to messages and focuses the composer when attaching a workspace path from terminals view", async () => {

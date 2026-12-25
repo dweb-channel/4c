@@ -9,12 +9,12 @@ export type TerminalRestoreLimit = 2 | 4;
 
 export const TERMINAL_PANE_LIMIT_STORAGE_KEY = "cccc-terminal-pane-limit";
 export const TERMINAL_PANE_RESTORE_STORAGE_KEY = "cccc-terminal-pane-restore-limit";
-export const DEFAULT_TERMINAL_PANE_LIMIT: TerminalPaneLimit = 4;
-export const TERMINAL_PANE_LIMITS: readonly TerminalPaneLimit[] = [4, 2, 1];
+export const DEFAULT_TERMINAL_PANE_LIMIT: TerminalPaneLimit = 1;
+export const TERMINAL_PANE_LIMITS: readonly TerminalPaneLimit[] = [1, 2, 4];
 
 export function normalizeTerminalPaneLimit(value: unknown): TerminalPaneLimit {
   const limit = typeof value === "string" ? Number(value) : value;
-  return limit === 1 || limit === 2 ? limit : DEFAULT_TERMINAL_PANE_LIMIT;
+  return limit === 1 || limit === 2 || limit === 4 ? limit : DEFAULT_TERMINAL_PANE_LIMIT;
 }
 
 function normalizeRestoreLimit(value: unknown): TerminalRestoreLimit {
@@ -46,6 +46,8 @@ function save(key: string, value: number): void {
 const limitListeners = new Set<() => void>();
 let pageLimit: TerminalPaneLimit | undefined;
 let pageRestoreLimit: TerminalRestoreLimit | undefined;
+/** 仅当本次通过分屏窗格的「最大化」进入单页时记录来源分屏数，默认单页或外观菜单主动切单页时为 null。 */
+let pageMaximizedFrom: TerminalRestoreLimit | null = null;
 
 export function readTerminalPaneLimit(): TerminalPaneLimit {
   pageLimit ??= load(
@@ -61,6 +63,10 @@ export function readTerminalRestoreLimit(): TerminalRestoreLimit {
   return pageRestoreLimit;
 }
 
+export function readTerminalMaximizedFrom(): TerminalRestoreLimit | null {
+  return pageMaximizedFrom;
+}
+
 function subscribeTerminalPaneLimit(listener: () => void): () => void {
   limitListeners.add(listener);
   return () => {
@@ -69,12 +75,18 @@ function subscribeTerminalPaneLimit(listener: () => void): () => void {
 }
 
 /** Changes this page's limit at once, then persists it; a failed save still applies here.
- * Moving to 「一屏 1 个」 from another layout remembers that layout for the restore key. */
-export function setTerminalPaneLimit(next: TerminalPaneLimit): void {
+ * Only maximizing a split pane records a restore target; choosing Single directly clears it. */
+export function setTerminalPaneLimit(
+  next: TerminalPaneLimit,
+  options?: { fromMaximize?: boolean },
+): void {
   const previous = readTerminalPaneLimit();
-  if (next === 1 && previous !== 1) {
+  if (next === 1 && previous !== 1 && options?.fromMaximize) {
     pageRestoreLimit = previous;
+    pageMaximizedFrom = previous;
     save(TERMINAL_PANE_RESTORE_STORAGE_KEY, previous);
+  } else {
+    pageMaximizedFrom = null;
   }
   pageLimit = next;
   save(TERMINAL_PANE_LIMIT_STORAGE_KEY, next);
@@ -91,4 +103,8 @@ export function useTerminalPaneLimit(): TerminalPaneLimit {
 
 export function useTerminalRestoreLimit(): TerminalRestoreLimit {
   return useSyncExternalStore(subscribeTerminalPaneLimit, readTerminalRestoreLimit, () => 4);
+}
+
+export function useTerminalMaximizedFrom(): TerminalRestoreLimit | null {
+  return useSyncExternalStore(subscribeTerminalPaneLimit, readTerminalMaximizedFrom, () => null);
 }
