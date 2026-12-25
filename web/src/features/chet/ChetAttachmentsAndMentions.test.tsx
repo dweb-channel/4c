@@ -97,6 +97,20 @@ it("renders sent image and file attachments, opens image lightbox, jumps to link
           bytes: 1024,
           sha256: "svg789",
         },
+        {
+          path: "attachments/heic-photo.heic",
+          title: "photo.heic",
+          mime_type: "image/heic",
+          bytes: 3072,
+          sha256: "heic111",
+        },
+        {
+          path: "attachments/tiff-scan.tiff",
+          title: "scan.tiff",
+          mime_type: "image/tiff",
+          bytes: 5120,
+          sha256: "tiff222",
+        },
       ],
     }),
     textItem({
@@ -148,13 +162,14 @@ it("renders sent image and file attachments, opens image lightbox, jumps to link
   // Legacy context still renders on older records.
   expect(host.textContent).toContain("older message");
 
-  // Non-image attachments (including SVG, which backend serves as download) render download links.
+  // Non-inline attachments (PDF, SVG, HEIC, TIFF) render download links instead of thumbnails.
   const pdfLink = host.querySelector<HTMLAnchorElement>('a[data-chet-attachment-file="def456"]')!;
   expect(pdfLink.getAttribute("href")).toContain("/api/v1/chet/attachments/def456");
   expect(pdfLink.getAttribute("href")).toContain("download=true");
-  expect(host.querySelector('a[data-chet-attachment-file="svg789"]')).not.toBeNull();
-  expect(host.querySelector('button[data-chet-attachment-image="svg789"]')).toBeNull();
-  expect(host.querySelector('a[data-chet-attachment-file="ghi789"]')).not.toBeNull();
+  for (const sha of ["svg789", "heic111", "tiff222", "ghi789"]) {
+    expect(host.querySelector(`a[data-chet-attachment-file="${sha}"]`)).not.toBeNull();
+    expect(host.querySelector(`button[data-chet-attachment-image="${sha}"]`)).toBeNull();
+  }
 
   // Clicking an image attachment opens the shared AttachmentLightbox with direct Chet URL.
   const imgBtn = host.querySelector<HTMLButtonElement>(
@@ -166,6 +181,18 @@ it("renders sent image and file attachments, opens image lightbox, jumps to link
     messageKey: "chet-request:req-new",
     index: 0,
   });
+
+  // When a raster thumbnail fails to load (e.g. deleted file), it falls back to a file card.
+  const imgEl = imgBtn.querySelector("img")!;
+  await act(async () => {
+    imgEl.dispatchEvent(new Event("error"));
+  });
+  expect(host.querySelector('button[data-chet-attachment-image="abc123"]')).toBeNull();
+  const fallbackLink = host.querySelector<HTMLAnchorElement>(
+    'a[data-chet-attachment-file="abc123"]',
+  );
+  expect(fallbackLink).not.toBeNull();
+  expect(fallbackLink?.getAttribute("href")).toContain("download=true");
 });
 
 it("drops files into Chet without leaking into the hidden Group composer behind it", async () => {
@@ -202,4 +229,92 @@ it("drops files into Chet without leaking into the hidden Group composer behind 
   expect(appendFiles).toHaveBeenCalledTimes(1);
   expect(appendFiles.mock.calls[0]![0]).toEqual([file]);
   expect(useComposerStore.getState().composerFiles).toEqual([]);
+});
+
+it("prevents browser navigation and sets dropEffect=none when dropping on stopped Chet, during upload, or on Chet header", async () => {
+  const appendFiles = vi.fn(async (_files: readonly File[]) => {});
+  const file = new File(["data"], "report.pdf", { type: "application/pdf" });
+  const dispatchDrag = (target: Element, type: "dragover" | "drop") => {
+    const dt = { types: ["Files"], items: [{ kind: "file" }], files: [file], dropEffect: "copy" };
+    const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(event, "dataTransfer", { value: dt });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return { defaultPrevented: event.defaultPrevented, dropEffect: dt.dropEffect };
+  };
+
+  // 1. Stopped Chet conversation pane.
+  await act(async () =>
+    root.render(
+      <ChetWorkspace
+        {...chetPanelSettingsProps()}
+        isActive
+        isDark={false}
+        isSmallScreen={false}
+        controller={voiceController()}
+        chet={chetConversationStub({
+          lifecycle: "stopped",
+          settledLifecycle: "stopped",
+          appendFiles,
+        })}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
+      />,
+    ),
+  );
+  const stoppedPane = host.querySelector("#codex-voice-conversation-pane")!;
+  expect(dispatchDrag(stoppedPane, "dragover")).toEqual({
+    defaultPrevented: true,
+    dropEffect: "none",
+  });
+  expect(dispatchDrag(stoppedPane, "drop").defaultPrevented).toBe(true);
+  expect(appendFiles).not.toHaveBeenCalled();
+
+  // 2. Uploading Chet conversation pane.
+  await act(async () =>
+    root.render(
+      <ChetWorkspace
+        {...chetPanelSettingsProps()}
+        isActive
+        isDark={false}
+        isSmallScreen={false}
+        controller={voiceController()}
+        chet={chetConversationStub({
+          lifecycle: "running",
+          uploading: { completed: 0, total: 1, currentName: "big.zip" },
+          appendFiles,
+        })}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
+      />,
+    ),
+  );
+  const uploadingPane = host.querySelector("#codex-voice-conversation-pane")!;
+  expect(dispatchDrag(uploadingPane, "dragover")).toEqual({
+    defaultPrevented: true,
+    dropEffect: "none",
+  });
+  expect(dispatchDrag(uploadingPane, "drop").defaultPrevented).toBe(true);
+  expect(appendFiles).not.toHaveBeenCalled();
+
+  // 3. Chet header outside the conversation pane while running.
+  await act(async () =>
+    root.render(
+      <ChetWorkspace
+        {...chetPanelSettingsProps()}
+        isActive
+        isDark={false}
+        isSmallScreen={false}
+        controller={voiceController()}
+        chet={chetConversationStub({ lifecycle: "running", appendFiles })}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
+      />,
+    ),
+  );
+  const header = host.querySelector("[data-chet-workspace] header")!;
+  expect(dispatchDrag(header, "dragover")).toEqual({ defaultPrevented: true, dropEffect: "none" });
+  expect(dispatchDrag(header, "drop").defaultPrevented).toBe(true);
+  expect(appendFiles).not.toHaveBeenCalled();
 });

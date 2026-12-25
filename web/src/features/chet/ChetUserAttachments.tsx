@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { FileIcon } from "../../components/Icons";
 import {
   chetAttachmentUrl,
@@ -11,7 +11,6 @@ import {
   type AttachmentPreviewItem,
 } from "../../stores/useAttachmentPreviewStore";
 import { classNames } from "../../utils/classNames";
-import { isImageAttachment, isSvgAttachment } from "../../utils/messageAttachments";
 import { safeAttachmentFilename } from "../../utils/messageAttachmentLinks";
 import { chetPreviewPanelGroupId } from "./chetDraftAttachments";
 import { useChetScope } from "./chetScope";
@@ -71,8 +70,24 @@ export function ChetRequestGroupChips({
   );
 }
 
+/** Raster MIME types that the backend serves inline; all other types are served as downloads. */
+const INLINE_CHET_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/avif",
+]);
+
 function isInlineChetImage(attachment: ChetAttachment): boolean {
-  return isImageAttachment(attachment) && !isSvgAttachment(attachment);
+  const raw = String(attachment.mime_type || "");
+  const mime = raw.split(";", 1)[0]?.trim().toLowerCase() || "";
+  return INLINE_CHET_IMAGE_MIMES.has(mime);
+}
+
+function attachmentFailureKey(attachment: ChetAttachment, index: number): string {
+  return `${attachment.sha256 || attachment.path}:${index}`;
 }
 
 /** Renders sent Chet attachments: clickable raster image thumbnails (opening AttachmentLightbox) and file downloads. */
@@ -89,11 +104,22 @@ export function ChetRequestAttachments({
   const chetId = further?.id;
   const previewGroupId = chetPreviewPanelGroupId(chetId);
   const messageKey = `chet-request:${requestId}`;
+  const [failedImages, setFailedImages] = useState<Record<string, true>>({});
+
+  const markImageFailed = useCallback((key: string) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }, []);
+
+  const canRenderInline = useCallback(
+    (attachment: ChetAttachment, index: number) =>
+      isInlineChetImage(attachment) && !failedImages[attachmentFailureKey(attachment, index)],
+    [failedImages],
+  );
 
   const previewItems = useMemo<AttachmentPreviewItem[]>(() => {
     const list: AttachmentPreviewItem[] = [];
     attachments.forEach((attachment, index) => {
-      if (!isInlineChetImage(attachment)) return;
+      if (!canRenderInline(attachment, index)) return;
       const title = attachment.title?.trim() || attachment.path.split("/").pop() || "image";
       const directUrl = chetAttachmentUrl(attachment.sha256, chetId, { filename: title });
       const downloadUrl = chetAttachmentUrl(attachment.sha256, chetId, {
@@ -117,16 +143,16 @@ export function ChetRequestAttachments({
       });
     });
     return list;
-  }, [attachments, chetId, messageKey, previewGroupId, requestId]);
+  }, [attachments, canRenderInline, chetId, messageKey, previewGroupId, requestId]);
 
   if (!attachments.length) return null;
 
   const images = attachments
     .map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => isInlineChetImage(attachment));
+    .filter(({ attachment, index }) => canRenderInline(attachment, index));
   const files = attachments
     .map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !isInlineChetImage(attachment));
+    .filter(({ attachment, index }) => !canRenderInline(attachment, index));
 
   return (
     <div
@@ -138,6 +164,7 @@ export function ChetRequestAttachments({
           {images.map(({ attachment, index }) => {
             const title = attachment.title?.trim() || attachment.path.split("/").pop() || "image";
             const src = chetAttachmentUrl(attachment.sha256, chetId, { filename: title });
+            const failureKey = attachmentFailureKey(attachment, index);
             return (
               <button
                 key={`${attachment.sha256 || attachment.path}-${index}`}
@@ -155,6 +182,7 @@ export function ChetRequestAttachments({
                   src={src}
                   alt={title}
                   loading="lazy"
+                  onError={() => markImageFailed(failureKey)}
                   className="block max-h-44 max-w-[220px] object-cover transition-transform duration-150 group-hover:scale-[1.02]"
                 />
               </button>

@@ -79,6 +79,7 @@ export function ChetComposer({
   groupTokens = [],
   files = [],
   uploading = null,
+  onCancelUpload,
   attachmentNotice = "",
   storageAvailable,
   problem,
@@ -98,6 +99,7 @@ export function ChetComposer({
   groupTokens?: ComposerGroupMentionToken[];
   files?: File[];
   uploading?: ChetUploadProgress | null;
+  onCancelUpload?: () => void;
   attachmentNotice?: string;
   storageAvailable: boolean;
   problem: ChetComposerProblem | null;
@@ -200,8 +202,22 @@ export function ChetComposer({
     return label.startsWith("@") ? label : `@${label}`;
   }, []);
 
-  const noopGroupTokens = useCallback(() => {}, []);
-  const setGroupTokens = onGroupTokens ?? noopGroupTokens;
+  const [groupLimitNotice, setGroupLimitNotice] = useState("");
+  const handleGroupTokens = useCallback(
+    (
+      next:
+        | ComposerGroupMentionToken[]
+        | ((current: ComposerGroupMentionToken[]) => ComposerGroupMentionToken[]),
+    ) => {
+      setGroupLimitNotice("");
+      onGroupTokens?.(next);
+    },
+    [onGroupTokens],
+  );
+
+  const handleGroupLimitReached = useCallback(() => {
+    setGroupLimitNotice(t("modals:chet.composer.maxGroups", { max: CHET_MAX_GROUPS }));
+  }, [t]);
 
   const { clearActiveMention, rememberSelection, selectMention, updateMenu, updateText } =
     useComposerMentionInput({
@@ -213,7 +229,7 @@ export function ChetComposer({
       }),
       composerRef,
       setText: onText,
-      setGroupTokens,
+      setGroupTokens: handleGroupTokens,
       setShowMenu: setShowMentionMenu,
       setFilter: setMentionFilter,
       updateMenuPosition: updateMentionMenuPosition,
@@ -221,42 +237,30 @@ export function ChetComposer({
       atKind: "group",
       formatGroupToken: formatChetGroupToken,
       maxUniqueGroups: CHET_MAX_GROUPS,
-      onGroupLimitReached: () => {
-        onDismissAttachmentNotice?.();
-        void onAppendFiles;
-      },
+      onGroupLimitReached: handleGroupLimitReached,
     });
 
-  // Track group-limit feedback locally when user attempts an 11th unique @group.
-  const [groupLimitNotice, setGroupLimitNotice] = useState("");
-  const { selectMention: baseSelectMention } = { selectMention };
-  const handleSelectMention = useCallback(
-    (selected: ComposerMentionSuggestion | undefined) => {
-      if (!selected) return;
-      const existingIds = new Set(
-        pruneComposerGroupMentionTokens({
-          text: draftRef.current,
-          tokens: groupTokensRef.current,
-        }).map((token) => token.groupId),
-      );
-      if (!existingIds.has(selected.value) && existingIds.size >= CHET_MAX_GROUPS) {
-        setGroupLimitNotice(t("modals:chet.composer.maxGroups", { max: CHET_MAX_GROUPS }));
-      } else if (groupLimitNotice) {
-        setGroupLimitNotice("");
-      }
-      baseSelectMention(selected);
-    },
-    [baseSelectMention, groupLimitNotice, t],
-  );
+  const isUploading = Boolean(uploading);
+  const wasUploadingRef = useRef(isUploading);
+  useEffect(() => {
+    const wasUploading = wasUploadingRef.current;
+    wasUploadingRef.current = isUploading;
+    if (isUploading) {
+      setShowMentionMenu(false);
+    } else if (wasUploading && (draftRef.current || files.length > 0)) {
+      // Restore focus to the composer after a failed or cancelled upload.
+      composerRef.current?.focus();
+    }
+  }, [files.length, isUploading]);
 
   const mentionSuggestions = useMemo(
     () =>
-      showMentionMenu && !mentionComposing
+      showMentionMenu && !mentionComposing && !isUploading
         ? buildChetGroupMentionSuggestions(orderedGroups, selectedGroupId, mentionFilter)
         : [],
-    [mentionComposing, mentionFilter, orderedGroups, selectedGroupId, showMentionMenu],
+    [isUploading, mentionComposing, mentionFilter, orderedGroups, selectedGroupId, showMentionMenu],
   );
-  const hasMentionChoices = showMentionMenu && mentionSuggestions.length > 0;
+  const hasMentionChoices = showMentionMenu && !isUploading && mentionSuggestions.length > 0;
 
   const liveGroupTokens = useMemo(
     () => pruneComposerGroupMentionTokens({ text: draft, tokens: groupTokens }),
@@ -270,7 +274,6 @@ export function ChetComposer({
     el.style.height = `${Math.min(160, Math.max(64, el.scrollHeight))}px`;
   }, [draft, isSmallScreen]);
 
-  const isUploading = Boolean(uploading);
   const canSend = (Boolean(draft.trim()) || files.length > 0) && !sendBlocked && !isUploading;
 
   let notice: ReactNode = null;
@@ -411,7 +414,7 @@ export function ChetComposer({
               open={hasMentionChoices}
               loading={false}
               atKind="group"
-              onMention={handleSelectMention}
+              onMention={selectMention}
               onDismiss={() => {
                 setShowMentionMenu(false);
                 clearActiveMention();
@@ -419,8 +422,10 @@ export function ChetComposer({
             >
               <TriggerMenuInput
                 ref={composerRef}
+                readOnly={isUploading}
                 className={classNames(
                   "relative block w-full resize-none overflow-y-auto border-none bg-transparent text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-0 focus-visible:shadow-none",
+                  isUploading && "opacity-75",
                   TEXT_LAYOUT,
                 )}
                 style={{
@@ -434,16 +439,24 @@ export function ChetComposer({
                 aria-label={t("modals:chet.composer.inputLabel", { name })}
                 placeholder={t("modals:chet.composer.placeholder", { name })}
                 title={t("chat:sendKeyEnter")}
-                onBeforeInput={(event) => rememberSelection(event.currentTarget)}
+                onBeforeInput={(event) => {
+                  if (isUploading) return;
+                  rememberSelection(event.currentTarget);
+                }}
                 onCompositionStart={() => setMentionComposing(true)}
                 onCompositionEnd={() => setMentionComposing(false)}
                 onPaste={(event) => {
+                  if (isUploading) {
+                    event.preventDefault();
+                    return;
+                  }
                   const pasted = clipboardFiles(event.clipboardData);
-                  if (pasted.length === 0 || isUploading) return;
+                  if (pasted.length === 0) return;
                   event.preventDefault();
                   void onAppendFiles?.(pasted, fileFormatters);
                 }}
                 onChange={(event) => {
+                  if (isUploading) return;
                   const input = event.target;
                   const val = input.value;
                   const caret = updateText(
@@ -455,6 +468,7 @@ export function ChetComposer({
                   updateMenu(val, caret, Math.min(input.selectionEnd, val.length));
                 }}
                 onSelect={(event) => {
+                  if (isUploading) return;
                   const input = event.currentTarget;
                   rememberSelection(input);
                   if (showMentionMenu) {
@@ -477,6 +491,7 @@ export function ChetComposer({
                   }
                 }}
                 onKeyDown={(event) => {
+                  if (isUploading) return;
                   const native = event.nativeEvent as KeyboardEvent & { keyCode?: number };
                   if (native.isComposing || native.keyCode === 229) return;
                   if (
@@ -523,16 +538,31 @@ export function ChetComposer({
                 <AttachmentIcon size={18} aria-hidden="true" />
               </button>
               {uploading ? (
-                <span
-                  role="status"
-                  data-chet-upload-progress
-                  className="truncate text-xs tabular-nums text-[var(--color-text-muted)]"
-                >
-                  {t("modals:chet.composer.uploading", {
-                    completed: uploading.completed,
-                    total: uploading.total,
-                  })}
-                </span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    role="status"
+                    data-chet-upload-progress
+                    className="truncate text-xs tabular-nums text-[var(--color-text-muted)]"
+                  >
+                    {t("modals:chet.composer.uploading", {
+                      completed: uploading.completed,
+                      total: uploading.total,
+                    })}
+                  </span>
+                  {onCancelUpload ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-lcd-key
+                      data-chet-upload-cancel
+                      className="!min-h-6 !px-1.5 text-xs"
+                      onClick={onCancelUpload}
+                    >
+                      {t("common:cancel")}
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
             <Button

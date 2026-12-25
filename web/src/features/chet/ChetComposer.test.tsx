@@ -181,13 +181,83 @@ it("allows attachment-only sends, handles clipboard paste, and shows upload prog
   });
   expect(onAppendFiles).toHaveBeenCalled();
 
-  // Uploading disables submit and displays progress status.
-  await renderControlled({
-    initialDraft: "",
-    files: [img],
-    uploading: { completed: 0, total: 1, currentName: "shot.png" },
-    onSend,
-  }).mount();
+  // Uploading disables submit, makes textarea read-only, suppresses @ menu, offers cancel, and restores focus on end.
+  const onCancelUpload = vi.fn();
+  function UploadToggleHarness({
+    uploading,
+  }: {
+    uploading: { completed: number; total: number; currentName: string } | null;
+  }) {
+    const [draft, setDraft] = useState("keep me");
+    return (
+      <ChetComposer
+        draft={draft}
+        files={[img]}
+        uploading={uploading}
+        onCancelUpload={onCancelUpload}
+        storageAvailable={true}
+        problem={null}
+        duplicateRisk={false}
+        onText={setDraft}
+        onSend={onSend}
+        onDismissProblem={() => undefined}
+        onReviewRecovery={() => undefined}
+      />
+    );
+  }
+
+  await act(async () =>
+    root.render(
+      <UploadToggleHarness uploading={{ completed: 0, total: 1, currentName: "shot.png" }} />,
+    ),
+  );
+  const textarea = host.querySelector("textarea")!;
+  expect(textarea.readOnly).toBe(true);
   expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   expect(host.querySelector("[data-chet-upload-progress]")).not.toBeNull();
+  await typeText("keep me @");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+
+  const cancelBtn = host.querySelector<HTMLButtonElement>("[data-chet-upload-cancel]")!;
+  expect(cancelBtn).not.toBeNull();
+  await act(async () => cancelBtn.click());
+  expect(onCancelUpload).toHaveBeenCalledOnce();
+
+  await act(async () => root.render(<UploadToggleHarness uploading={null} />));
+  expect(textarea.readOnly).toBe(false);
+  expect(document.activeElement).toBe(textarea);
+});
+
+it("shows a limit notice via the hook callback when adding an 11th unique @group", async () => {
+  const elevenGroups: GroupMeta[] = Array.from({ length: 11 }, (_, idx) => ({
+    group_id: `g_${idx + 1}`,
+    title: `Group${idx + 1}`,
+    state: "active",
+    running: false,
+  })) as GroupMeta[];
+  useGroupStore.setState({
+    groups: elevenGroups,
+    groupOrder: elevenGroups.map((group) => group.group_id),
+    selectedGroupId: "g_1",
+  });
+  let draft = "";
+  const tokens: ComposerGroupMentionToken[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    const label = `@Group${i + 1}`;
+    const start = draft.length;
+    draft += `${label} `;
+    tokens.push({ groupId: `g_${i + 1}`, token: label, start, end: start + label.length });
+  }
+  const harness = renderControlled({ initialDraft: draft, initialTokens: tokens });
+  await harness.mount();
+
+  await typeText(`${draft}@Group11`);
+  const option = document.querySelector<HTMLElement>('[role="option"]')!;
+  expect(option.textContent).toContain("Group11");
+  await act(async () => option.click());
+
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "modals:chet.composer.maxGroups",
+  );
+  expect(harness.state.tokens).toHaveLength(10);
 });

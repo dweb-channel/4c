@@ -26,6 +26,7 @@ import { ChetTimeline } from "./ChetTimelineView";
 import { savedTurnsNotYetLoaded } from "./chetTimeline";
 import type { ChetConversation, ChetLifecycleFailure } from "./useChetConversation";
 import { chetHermesFailureText, chetHermesProblemText } from "./chetHermesProblemText";
+import { hasDragTransferFiles } from "./chetDraftAttachments";
 
 /** Keep cancellation by the work, even when the Activity pane is out of sight. */
 export function ChetConversationPane({
@@ -121,13 +122,7 @@ export function ChetConversationPane({
   ].filter(Boolean);
   const pause = chetPause(chet.lifecycle);
   const masked = chetMasked(chet);
-  const hasDragFiles = (event: React.DragEvent<HTMLElement>) => {
-    const dt = event.dataTransfer;
-    if (!dt) return false;
-    if (dt.types && Array.from(dt.types).includes("Files")) return true;
-    if (dt.items && Array.from(dt.items).some((item) => item.kind === "file")) return true;
-    return dt.files && dt.files.length > 0;
-  };
+  const canAcceptDrop = !masked && !chet.uploading;
   return (
     <section
       ref={paneRef}
@@ -135,30 +130,39 @@ export function ChetConversationPane({
       id={domId("codex-voice-conversation-pane")}
       aria-label={t("chet.conversation")}
       onDragEnter={(event) => {
-        if (masked || chet.uploading || !hasDragFiles(event)) return;
+        if (!hasDragTransferFiles(event.dataTransfer)) return;
         event.preventDefault();
         event.stopPropagation();
+        if (!canAcceptDrop) {
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+          dragDepthRef.current = 0;
+          setDropActive(false);
+          return;
+        }
         dragDepthRef.current += 1;
         setDropActive(true);
       }}
       onDragOver={(event) => {
-        if (masked || chet.uploading || !hasDragFiles(event)) return;
+        if (!hasDragTransferFiles(event.dataTransfer)) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.dataTransfer) {
+          event.dataTransfer.dropEffect = canAcceptDrop ? "copy" : "none";
+        }
       }}
       onDragLeave={(event) => {
-        if (!hasDragFiles(event)) return;
+        if (!hasDragTransferFiles(event.dataTransfer)) return;
         event.stopPropagation();
         dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
         if (dragDepthRef.current === 0) setDropActive(false);
       }}
       onDrop={(event) => {
-        if (!hasDragFiles(event)) return;
+        if (!hasDragTransferFiles(event.dataTransfer)) return;
         event.preventDefault();
         event.stopPropagation();
         dragDepthRef.current = 0;
         setDropActive(false);
-        if (masked || chet.uploading) return;
+        if (!canAcceptDrop) return;
         const dropped = Array.from(event.dataTransfer?.files || []);
         if (dropped.length > 0) void chet.appendFiles(dropped, fileFormatters);
       }}
@@ -243,6 +247,7 @@ export function ChetConversationPane({
             groupTokens={chet.groupTokens}
             files={chet.files}
             uploading={chet.uploading}
+            onCancelUpload={chet.cancelUpload}
             attachmentNotice={chet.attachmentNotice}
             storageAvailable={chet.storageAvailable}
             problem={chet.composerProblem}

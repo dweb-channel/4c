@@ -26,7 +26,7 @@ import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { useGroupStore, useModalStore } from "../../stores";
 import { DEFAULT_CHET_CONTROL_KEY, useChetsStore } from "../../stores/useChetsStore";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
-import { chetPreviewPanelGroupId } from "./chetDraftAttachments";
+import { chetPreviewPanelGroupId, hasDragTransferFiles } from "./chetDraftAttachments";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
 import { ChetHead } from "./ChetHead";
@@ -277,6 +277,20 @@ export function ChetWorkspace({
           className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-primary)] md:bg-transparent"
           data-chet-workspace={further?.id ?? "default"}
           data-workspace-drop
+          onDragEnter={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+          }}
+          onDragOver={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+            // Reject drops outside the active drop-enabled conversation pane without navigating.
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+          }}
+          onDrop={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+          }}
         >
           {/* Header matching AppHeader and PendingInbox height and border. */}
           <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] px-3 md:h-11 sm:px-4">

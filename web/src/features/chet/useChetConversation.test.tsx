@@ -855,3 +855,79 @@ it("persists draft and @group tokens across reload, isolates Chets, and never fa
   expect(chet.groupTokens).toEqual([]);
   expect(chet.files).toEqual([]);
 });
+
+it("cancels an in-flight upload cleanly without error, preserving text, mentions, and files for retry", async () => {
+  const fileA = new File(["aaa"], "a.png", { type: "image/png" });
+  const fileB = new File(["bbb"], "b.pdf", { type: "application/pdf" });
+  const attA = {
+    path: "attachments/sha-a",
+    title: "a.png",
+    mime_type: "image/png",
+    bytes: 3,
+    sha256: "sha-a",
+  };
+  const attB = {
+    path: "attachments/sha-b",
+    title: "b.pdf",
+    mime_type: "application/pdf",
+    bytes: 3,
+    sha256: "sha-b",
+  };
+  useGroupStore.setState({
+    groups: [{ group_id: "g-a", title: "Design", state: "active", running: true } as GroupMeta],
+    selectedGroupId: "g-a",
+    groupDoc: null,
+  });
+
+  let capturedSignal: AbortSignal | undefined;
+  const secondUpload = deferred<ApiResponse<typeof attB>>();
+  vi.mocked(api.uploadChetAttachment)
+    .mockResolvedValueOnce(ok(attA))
+    .mockImplementationOnce((_file, _chet, signal) => {
+      capturedSignal = signal;
+      return secondUpload.promise;
+    })
+    .mockResolvedValueOnce(ok(attB));
+  vi.mocked(api.submitChetInput).mockResolvedValueOnce(ok("inserted"));
+
+  await render();
+  await act(async () => {
+    chet.setText("@Design please check");
+    chet.setGroupTokens([{ groupId: "g-a", token: "@Design", start: 0, end: 7 }]);
+    await chet.appendFiles([fileA, fileB]);
+  });
+
+  let sendPromise!: Promise<void>;
+  await act(async () => {
+    sendPromise = chet.send();
+  });
+  expect(chet.uploading).toMatchObject({ completed: 1, total: 2, currentName: "b.pdf" });
+  expect(capturedSignal?.aborted).toBe(false);
+
+  // Cancel while second file is uploading.
+  await act(async () => {
+    chet.cancelUpload();
+    secondUpload.resolve(fail("NETWORK_ERROR"));
+    await sendPromise;
+  });
+
+  expect(capturedSignal?.aborted).toBe(true);
+  expect(chet.uploading).toBeNull();
+  expect(chet.composerProblem).toBeNull();
+  expect(chet.draft).toBe("@Design please check");
+  expect(chet.groupTokens).toEqual([{ groupId: "g-a", token: "@Design", start: 0, end: 7 }]);
+  expect(chet.files).toEqual([fileA, fileB]);
+  expect(api.submitChetInput).not.toHaveBeenCalled();
+
+  // Re-sending reuses cached attA and uploads only fileB.
+  await act(async () => {
+    await chet.send();
+  });
+  expect(api.uploadChetAttachment).toHaveBeenCalledTimes(3);
+  expect(vi.mocked(api.submitChetInput).mock.calls[0]![1]).toEqual({
+    text: "@Design please check",
+    context: null,
+    groups: [{ group_id: "g-a", group_title: "Design", scope_key: null }],
+    attachments: [attA, attB],
+  });
+});

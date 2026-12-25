@@ -21,6 +21,7 @@ export function chetConversationStub(overrides: Partial<ChetConversation> = {}):
     appendFiles: vi.fn(async () => {}),
     removeFile: vi.fn(),
     uploading: null,
+    cancelUpload: vi.fn(),
     attachmentNotice: "",
     setAttachmentNotice: vi.fn(),
     storageAvailable: true,

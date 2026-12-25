@@ -25,10 +25,7 @@ import {
   chetStatusShowsFailure,
   type ChetLifecycle,
 } from "./chetLifecycle";
-import {
-  processRecoveryOwnersFromDetails,
-  type ProcessRecoveryOwner,
-} from "../../services/api/processRecovery";
+import { processRecoveryOwnersFromDetails } from "../../services/api/processRecovery";
 import { resendId } from "./chetResend";
 import {
   chetStorageKeys,
@@ -49,7 +46,12 @@ import {
   mergeAppendedRecords as mergeAppended,
   resolveChetMentionedGroups,
   uploadChetAttachments,
+  type ChetComposerProblem,
+  type ChetLifecycleAction,
+  type ChetLifecycleFailure,
+  type ChetSendProblem,
 } from "./chetDraftAttachments";
+export type { ChetComposerProblem, ChetLifecycleAction, ChetLifecycleFailure, ChetSendProblem };
 import { useChetDraftState } from "./useChetDraftState";
 import {
   buildChetTimeline,
@@ -78,20 +80,6 @@ const NOTEWORTHY: ReadonlySet<ChetRecord["kind"]> = new Set([
   "result",
   "not_started",
 ]);
-
-/** A refusal before registration: the message came back to the composer. */
-export type ChetComposerProblem = {
-  code: string;
-  message: string;
-  recoveryOwners: ProcessRecoveryOwner[];
-};
-
-/** Why a sent request is still held by this browser. */
-export type ChetSendProblem =
-  | { kind: "unknown"; code: string; message: string }
-  /** A retry was refused, but the earlier attempt may still have registered. */
-  | { kind: "retry_refused"; code: string; message: string; recoveryOwners: ProcessRecoveryOwner[] }
-  | { kind: "conflict"; code: string; message: string };
 
 /**
  * The global assistant's conversation for this page: durable history from the host, live
@@ -207,6 +195,7 @@ export function useChetConversation({
   const readSoonRef = useRef<(() => void) | null>(null);
   const pendingFilesByIdRef = useRef(new Map<string, File[]>());
   const uploadingRef = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const recordsRef = useRef(records);
   recordsRef.current = records;
 
@@ -214,6 +203,8 @@ export function useChetConversation({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
     };
   }, []);
 
@@ -703,6 +694,11 @@ export function useChetConversation({
     ],
   );
 
+  /** Cancels an in-flight attachment upload without clearing text, mentions, or files. */
+  const cancelUpload = useCallback(() => {
+    uploadAbortRef.current?.abort();
+  }, []);
+
   /** Uploads any pending files and sends the draft as a new request. */
   const send = useCallback(async () => {
     if (uploadingRef.current) return;
@@ -716,6 +712,8 @@ export function useChetConversation({
 
     let attachments: ChetAttachment[] = [];
     if (currentFiles.length > 0) {
+      const abortController = new AbortController();
+      uploadAbortRef.current = abortController;
       uploadingRef.current = true;
       setComposerProblem(null);
       setAttachmentNotice("");
@@ -727,9 +725,12 @@ export function useChetConversation({
           (progress) => {
             if (mountedRef.current) setUploading(progress);
           },
+          abortController.signal,
         );
         if (!mountedRef.current) return;
         if (!result.ok) {
+          // User cancellation keeps text, mentions, and files without showing an error banner.
+          if (result.aborted) return;
           // Keep text, mentions, and files intact so the user can retry without re-picking.
           setComposerProblem({
             code: result.code,
@@ -740,6 +741,7 @@ export function useChetConversation({
         }
         attachments = result.attachments;
       } finally {
+        if (uploadAbortRef.current === abortController) uploadAbortRef.current = null;
         uploadingRef.current = false;
         if (mountedRef.current) setUploading(null);
       }
@@ -963,6 +965,7 @@ export function useChetConversation({
     appendFiles,
     removeFile,
     uploading,
+    cancelUpload,
     attachmentNotice,
     setAttachmentNotice,
     storageAvailable,
@@ -984,14 +987,3 @@ export function useChetConversation({
 }
 
 export type ChetConversation = ReturnType<typeof useChetConversation>;
-
-export type ChetLifecycleAction = "start" | "stop" | "restart";
-
-export type ChetLifecycleFailure = {
-  action: ChetLifecycleAction;
-  code: string;
-  message: string;
-  details?: unknown;
-  /** The session a restart failed on; another running session later makes the failure stale. */
-  generation?: string;
-};

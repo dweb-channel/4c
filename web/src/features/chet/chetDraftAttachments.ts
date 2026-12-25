@@ -10,6 +10,7 @@ import {
   type ChetAttachment,
   type ChetGroupContext,
 } from "../../services/api/chet";
+import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { GroupDoc, GroupMeta } from "../../types";
 import { newClientId } from "../../utils/clientId";
 import type { ChetPendingRequest } from "./chetDraft";
@@ -18,6 +19,18 @@ import type { ChetRecord, ChetTextRequest } from "../../services/api/chet";
 /** Single-file upload limit aligned with Working Group attachments (100 MiB). */
 export const CHET_MAX_FILE_MB = 100;
 export const CHET_MAX_FILE_BYTES = CHET_MAX_FILE_MB * 1024 * 1024;
+
+/** Returns true when a DragEvent's DataTransfer carries files. */
+export function hasDragTransferFiles(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  try {
+    if (dt.types && Array.from(dt.types).includes("Files")) return true;
+    if (dt.items && Array.from(dt.items).some((item) => item.kind === "file")) return true;
+  } catch {
+    // Ignore restricted drag dataTransfer access.
+  }
+  return Boolean(dt.files && dt.files.length > 0);
+}
 
 /** Synthetic panelGroupId used by Chet's AttachmentLightbox and ComposerFileTray. */
 export function chetPreviewPanelGroupId(chetId?: string): string {
@@ -63,6 +76,31 @@ export function appendDraftText(current: string, text: string): string {
 }
 
 export type ChetUploadProgress = { completed: number; total: number; currentName: string };
+
+/** A refusal before registration: the message came back to the composer. */
+export type ChetComposerProblem = {
+  code: string;
+  message: string;
+  recoveryOwners: ProcessRecoveryOwner[];
+};
+
+/** Why a sent request is still held by this browser. */
+export type ChetSendProblem =
+  | { kind: "unknown"; code: string; message: string }
+  /** A retry was refused, but the earlier attempt may still have registered. */
+  | { kind: "retry_refused"; code: string; message: string; recoveryOwners: ProcessRecoveryOwner[] }
+  | { kind: "conflict"; code: string; message: string };
+
+export type ChetLifecycleAction = "start" | "stop" | "restart";
+
+export type ChetLifecycleFailure = {
+  action: ChetLifecycleAction;
+  code: string;
+  message: string;
+  details?: unknown;
+  /** The session a restart failed on; another running session later makes the failure stale. */
+  generation?: string;
+};
 
 /** Resolves live @group tokens in order into deduplicated ChetGroupContext payloads (capped at 10). */
 export function resolveChetMentionedGroups(
@@ -122,13 +160,16 @@ export async function uploadChetAttachments(
   cache: WeakMap<File, ChetAttachment>,
   chet: string | undefined,
   onProgress: (progress: ChetUploadProgress) => void,
+  signal?: AbortSignal,
 ): Promise<
   | { ok: true; attachments: ChetAttachment[] }
-  | { ok: false; code: string; message: string; fileName: string }
+  | { ok: false; aborted: true }
+  | { ok: false; aborted?: false; code: string; message: string; fileName: string }
 > {
   const total = files.length;
   const uploaded: ChetAttachment[] = [];
   for (let index = 0; index < total; index += 1) {
+    if (signal?.aborted) return { ok: false, aborted: true };
     const file = files[index];
     const cached = cache.get(file);
     if (cached) {
@@ -137,7 +178,8 @@ export async function uploadChetAttachments(
       continue;
     }
     onProgress({ completed: index, total, currentName: file.name });
-    const response = await uploadChetAttachment(file, chet);
+    const response = await uploadChetAttachment(file, chet, signal);
+    if (signal?.aborted) return { ok: false, aborted: true };
     if (!response.ok) {
       return {
         ok: false,
