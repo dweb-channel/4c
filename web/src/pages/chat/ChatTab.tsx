@@ -643,20 +643,23 @@ export function ChatTab({
     bucket: liveWorkBucket,
   });
   const [liveTurnRecheckTick, setLiveTurnRecheckTick] = useState(0);
-  const [stoppedUserMessageId, setStoppedUserMessageId] = useState<string | null>(null);
+  const [stoppedTurnByActorId, setStoppedTurnByActorId] = useState<Record<string, string>>({});
   const liveTurnMessages =
     suggestionSourceMessages.length > 0 ? suggestionSourceMessages : chatMessages;
   const latestUserMessageId = useMemo(() => {
     for (let i = liveTurnMessages.length - 1; i >= 0; i -= 1) {
       const ev = liveTurnMessages[i];
-      if (String(ev.kind || "") === "chat.message" && String(ev.by || "") === "user") {
+      const by = String(ev.by || "")
+        .trim()
+        .toLowerCase();
+      if (String(ev.kind || "") === "chat.message" && (by === "user" || by.startsWith("user:"))) {
         return String(ev.id || "").trim();
       }
     }
     return "";
   }, [liveTurnMessages]);
   useEffect(() => {
-    setStoppedUserMessageId(null);
+    setStoppedTurnByActorId({});
   }, [selectedGroupId, latestUserMessageId]);
   const groupActivelyDelivering =
     selectedGroupRunning !== false &&
@@ -669,7 +672,7 @@ export function ChatTab({
       liveWorkCards,
       messages: liveTurnMessages,
       groupRunning: groupActivelyDelivering,
-      stoppedUserMessageId,
+      stoppedUserMessageByActorId: stoppedTurnByActorId,
       translateToolLabel: (key, fallback) =>
         t(`workRhythm.tools.${key}`, { defaultValue: fallback }),
       formatFailedTool: (label) =>
@@ -681,7 +684,7 @@ export function ChatTab({
     liveTurnMessages,
     groupActivelyDelivering,
     liveTurnRecheckTick,
-    stoppedUserMessageId,
+    stoppedTurnByActorId,
     t,
   ]);
   const visibleInlineLiveModel = useMemo(
@@ -712,8 +715,12 @@ export function ChatTab({
           useUIStore
             .getState()
             .showError(res.message || t("stopActiveTurnFailed", { defaultValue: "停止执行失败" }));
-        } else if (latestUserMessageId) {
-          setStoppedUserMessageId(latestUserMessageId);
+        } else {
+          // 清理该成员本轮残留的流式预览与活动缓存，避免下一条无工具回复串挂旧活动。
+          useGroupStore.getState().clearStreamingEventsForActor(actorId, selectedGroupId);
+          if (latestUserMessageId) {
+            setStoppedTurnByActorId((prev) => ({ ...prev, [actorId]: latestUserMessageId }));
+          }
         }
       } catch (err) {
         useUIStore
@@ -735,10 +742,16 @@ export function ChatTab({
     [selectedGroupId, latestUserMessageId, t],
   );
   const handleStopActiveTurn = useCallback(() => {
-    if (latestUserMessageId) {
-      setStoppedUserMessageId(latestUserMessageId);
-    }
     if (cancellableActorIds.length === 0) return;
+    if (latestUserMessageId) {
+      setStoppedTurnByActorId((prev) => {
+        const next = { ...prev };
+        for (const actorId of cancellableActorIds) {
+          next[actorId] = latestUserMessageId;
+        }
+        return next;
+      });
+    }
     void Promise.all(cancellableActorIds.map((actorId) => handleStopActor(actorId)));
   }, [cancellableActorIds, handleStopActor, latestUserMessageId]);
 
@@ -2062,6 +2075,7 @@ export function ChatTab({
                               isDark={isDark}
                               readOnly={readOnly}
                               groupId={selectedGroupId}
+                              directMemberId={directMember?.id ?? null}
                               groupLabelById={messageGroupLabelById}
                               webModelDeliveryStatusByEventId={webModelDeliveryStatuses.rows}
                               viewKey={chatViewKey}

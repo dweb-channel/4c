@@ -731,5 +731,16 @@
       "primaryUnavailable": "The original Runtime Profile no longer exists. Choose a new runtime configuration.",
       "selectedNotFound": "The selected fallback Runtime Profile no longer exists. Choose another one or select None."
     }
+  },
+  "acpPlugin": {
+    "label": "ACP Plugin (~/.cccc/acp-plugins/*.yaml)",
+    "scanning": "Scanning local ACP plugins…",
+    "emptyPrefix": "No plugins found. Place YAML manifests in",
+    "emptySuffix": "to auto-detect them.",
+    "missingCommandTag": "[Command not found]",
+    "commandLabel": "Command: ",
+    "requiredError": "Configure and select an ACP plugin in ~/.cccc/acp-plugins/*.yaml first.",
+    "selectRequiredReason": "Select an ACP plugin",
+    "commandMissingReason": "Plugin command not detected"
   }
 }

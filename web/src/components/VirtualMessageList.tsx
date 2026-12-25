@@ -93,6 +93,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   isDark,
   readOnly,
   groupId,
+  directMemberId = null,
   groupLabelById,
   webModelDeliveryStatusByEventId,
   viewKey,
@@ -1788,6 +1789,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
               isDark={isDark}
               readOnly={readOnly}
               groupId={groupId}
+              directMemberId={directMemberId}
               groupLabelById={groupLabelById}
               webModelDeliveryStatusByEventId={webModelDeliveryStatusByEventId}
               effectiveHighlightEventId={effectiveHighlightEventId}

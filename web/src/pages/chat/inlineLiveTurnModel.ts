@@ -196,8 +196,15 @@ function formatActivityDetail(activity: StreamingActivity): string {
   return truncateText(parts.filter(Boolean).join(" · "), 140);
 }
 
+function isHumanAuthorId(raw: unknown): boolean {
+  const id = String(raw || "")
+    .trim()
+    .toLowerCase();
+  return id === "user" || id === "@user" || id.startsWith("user:");
+}
+
 function isActorWorkingStateActive(workingState: string): boolean {
-  return workingState === "working" || workingState === "waiting" || workingState === "stuck";
+  return workingState === "working" || workingState === "stuck";
 }
 
 function resolveActorWorkingState(actor: Actor): string {
@@ -219,7 +226,7 @@ function findLastUserMessage(messages: LedgerEvent[]): {
 } {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const ev = messages[i];
-    if (String(ev.kind || "") === "chat.message" && String(ev.by || "") === "user") {
+    if (String(ev.kind || "") === "chat.message" && isHumanAuthorId(ev.by)) {
       const data = ev.data as ChatMessageData | undefined;
       const to = Array.isArray(data?.to)
         ? data.to.map((item) => String(item || "").trim()).filter(Boolean)
@@ -288,7 +295,7 @@ function getFinalizedUserRepliesAfter(
     if (String(ev.kind || "") !== "chat.message") continue;
     if (ev._streaming) continue;
     const by = String(ev.by || "").trim();
-    if (!by || by === "user" || by === "system") continue;
+    if (!by || isHumanAuthorId(by) || by === "system") continue;
     const data = ev.data as ChatMessageData | undefined;
     const text = oneLine(data?.text);
     if (!text) continue;
@@ -298,9 +305,8 @@ function getFinalizedUserRepliesAfter(
     const replyTo = String(data?.reply_to || "").trim();
     const onlyPeerTargets =
       recipients.length > 0 &&
-      !recipients.includes("user") &&
-      !recipients.includes("@all") &&
-      recipients.every((target) => target !== "user" && actorById.has(target));
+      !recipients.some((target) => isHumanAuthorId(target) || target === "@all") &&
+      recipients.every((target) => actorById.has(target));
     if (onlyPeerTargets && replyTo !== lastUser.id) continue;
 
     latest.set(by, { text, tsMs: parseTsMs(ev.ts), eventId: String(ev.id || "").trim() });
@@ -358,7 +364,7 @@ function buildDelegations(
     if (String(ev.kind || "") !== "chat.message") continue;
     if (ev._streaming) continue;
     const by = String(ev.by || "").trim();
-    if (!by || by === "user" || by === "system") continue;
+    if (!by || isHumanAuthorId(by) || by === "system") continue;
     const data = ev.data as ChatMessageData | undefined;
     const rawText = String(data?.text || "").trim();
     if (!rawText) continue;
@@ -369,7 +375,10 @@ function buildDelegations(
     const senderActor = actorById.get(by);
     const targetedPeers = recipients.filter(
       (target) =>
-        target !== "user" && !target.startsWith("@") && target !== by && actorById.has(target),
+        !isHumanAuthorId(target) &&
+        !target.startsWith("@") &&
+        target !== by &&
+        actorById.has(target),
     );
 
     if (targetedPeers.length > 0 && senderActor?.role === "foreman") {
@@ -392,7 +401,7 @@ function buildDelegations(
     }
 
     // Peer replied back to foreman or group after being dispatched in this turn.
-    if (rowsByActor.has(by) && !recipients.includes("user")) {
+    if (rowsByActor.has(by) && !recipients.some((target) => isHumanAuthorId(target))) {
       const existing = rowsByActor.get(by)!;
       rowsByActor.set(by, {
         ...existing,
@@ -417,6 +426,8 @@ export function buildInlineLiveTurnModel(args: {
   groupRunning?: boolean;
   /** Latest user message ID explicitly stopped by the user; suppresses optimistic thinking lock. */
   stoppedUserMessageId?: string | null;
+  /** 按成员维度隔离的停止状态（actorId -> 已停止的 user message ID），避免 1v1 Tab 停止影响同群其他成员。 */
+  stoppedUserMessageByActorId?: Readonly<Record<string, string>>;
   translateToolLabel?: (toolKey: string, fallback: string) => string;
   formatFailedTool?: (label: string) => string;
 }): InlineLiveTurnModel {
@@ -427,6 +438,7 @@ export function buildInlineLiveTurnModel(args: {
     typeof args.nowMs === "number" && Number.isFinite(args.nowMs) ? args.nowMs : Date.now();
   const groupRunning = args.groupRunning !== false;
   const stoppedUserMessageId = String(args.stoppedUserMessageId || "").trim();
+  const stoppedUserMessageByActorId = args.stoppedUserMessageByActorId;
 
   const actorById = new Map<string, Actor>();
   for (const actor of actors) {
@@ -440,8 +452,12 @@ export function buildInlineLiveTurnModel(args: {
   }
 
   const lastUser = findLastUserMessage(messages);
-  const userStoppedCurrentTurn =
-    Boolean(stoppedUserMessageId) && Boolean(lastUser.id) && stoppedUserMessageId === lastUser.id;
+  const isTurnStoppedForActor = (actorId: string): boolean => {
+    if (!lastUser.id) return false;
+    if (stoppedUserMessageId && stoppedUserMessageId === lastUser.id) return true;
+    const perActor = String(stoppedUserMessageByActorId?.[actorId] || "").trim();
+    return Boolean(perActor && perActor === lastUser.id);
+  };
   const finalizedReplies = getFinalizedUserRepliesAfter(messages, lastUser, actorById);
   const turns: InlineLiveActorTurn[] = [];
   const settledActorIds = new Set<string>();
@@ -459,6 +475,10 @@ export function buildInlineLiveTurnModel(args: {
     const finalizedReply = finalizedReplies.get(actorId);
 
     if (managed) {
+      if (isTurnStoppedForActor(actorId)) {
+        settledActorIds.add(actorId);
+        continue;
+      }
       const cardActive = card?.phase === "streaming" || card?.phase === "pending";
       const actorActive = running && workingState === "working";
       if (!cardActive && !actorActive) {
@@ -670,7 +690,8 @@ export function buildInlineLiveTurnModel(args: {
       continue;
     }
 
-    // PTY / unmanaged fallback projection: ensure zero silent black-box waiting.
+    // PTY / unmanaged fallback projection: 仅在真正工作中、异常或终端明确阻塞（权限/登录/提问）时展示，
+    // 普通空闲 waiting 不在底部常驻刷屏，也避免把顶栏空闲成员误染成呼吸绿点。
     const terminalReport = getTerminalProgramReport(actor);
     const ptyBusy =
       running &&
@@ -687,7 +708,7 @@ export function buildInlineLiveTurnModel(args: {
     const ptyPhase: InlineLiveActorTurn["phase"] =
       workingState === "error"
         ? "error"
-        : workingState === "waiting" || terminalReport?.state === "blocked"
+        : terminalReport?.state === "blocked"
           ? "waiting"
           : "working";
 
@@ -731,7 +752,6 @@ export function buildInlineLiveTurnModel(args: {
   if (
     turns.length === 0 &&
     groupRunning &&
-    !userStoppedCurrentTurn &&
     lastUser.index >= 0 &&
     lastUser.tsMs !== null &&
     finalizedReplies.size === 0 &&
@@ -740,7 +760,7 @@ export function buildInlineLiveTurnModel(args: {
     !hasFailedDeliveryFor(messages, lastUser.id)
   ) {
     const target = pickOptimisticTargetActor(actors, lastUser.to);
-    if (target) {
+    if (target && !isTurnStoppedForActor(target.id)) {
       const managed = hasManagedRuntimeOutput(target);
       turns.push({
         actorId: target.id,

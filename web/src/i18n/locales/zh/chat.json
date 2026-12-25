@@ -1492,5 +1492,24 @@
       "terminal": "查看终端",
       "tracker": "状态追踪"
     }
+  },
+  "stopAction": "停止",
+  "stopActiveTurn": "停止当前执行",
+  "stopActiveTurnFailed": "停止执行失败",
+  "inlineLive": {
+    "statusThinking": "思考中",
+    "statusQueued": "排队等待处理",
+    "statusWaiting": "等待输入或确认",
+    "statusError": "运行遇到异常，可查看终端",
+    "statusPtyPermission": "等待终端权限确认",
+    "statusPtyAuth": "等待终端登录授权",
+    "statusPtyQuestion": "等待终端输入",
+    "statusPtyWorking": "终端执行中",
+    "statusWorking": "处理中",
+    "responding": "生成回复中",
+    "openTerminal": "查看终端",
+    "planProgress": "执行计划 · {{done}}/{{total}}",
+    "delegationDone": "{{name}} 已完成",
+    "delegationSent": "已派发 {{name}}"
   }
 }

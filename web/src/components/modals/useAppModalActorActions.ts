@@ -1128,7 +1128,7 @@ export function useAppModalActorActions(args: {
   const canAddActor = (() => {
     if (busy === "actor-add") return false;
     if (newActorUseProfile) return Boolean(String(newActorProfileId || "").trim());
-    if (isWebModelRuntime(newActorRuntime)) return true;
+    if (isWebModelRuntime(newActorRuntime) || newActorRuntime === "acp_plugin") return true;
     const rtInfo = runtimes.find((r) => r.name === newActorRuntime);
     const available = runtimeDetectionStatus === "ready" && (rtInfo?.available ?? false);
     if (!newActorUseDefaultCommand && !newActorCommand.trim()) return false;
@@ -1143,7 +1143,7 @@ export function useAppModalActorActions(args: {
     if (newActorUseProfile && !String(newActorProfileId || "").trim()) {
       return t("profileRequired");
     }
-    if (isWebModelRuntime(newActorRuntime)) return "";
+    if (isWebModelRuntime(newActorRuntime) || newActorRuntime === "acp_plugin") return "";
     const rtInfo = runtimes.find((r) => r.name === newActorRuntime);
     const available = runtimeDetectionStatus === "ready" && (rtInfo?.available ?? false);
     if (!newActorUseDefaultCommand && !newActorCommand.trim()) {

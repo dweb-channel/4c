@@ -15,7 +15,7 @@ export function runtimeDetectionKey(
 ): string {
   if (isRetiredRuntime(runtime)) return "retired";
   if (isWebModelRuntime(runtime)) return "web";
-  if (runtime === "custom") return "custom";
+  if (runtime === "custom" || runtime === "acp_plugin") return "custom";
   if (status === "idle" || status === "loading") return "checking";
   if (status === "error") return "failed";
   const available = supportsAcpMode(runtime)

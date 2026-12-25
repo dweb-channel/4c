@@ -20,6 +20,7 @@ type MessageRowsProps = Pick<
   | "isDark"
   | "readOnly"
   | "groupId"
+  | "directMemberId"
   | "groupLabelById"
   | "webModelDeliveryStatusByEventId"
   | "onReply"
@@ -69,6 +70,7 @@ export function MessageRows({
   isDark,
   readOnly,
   groupId,
+  directMemberId = null,
   groupLabelById,
   webModelDeliveryStatusByEventId,
   effectiveHighlightEventId,
@@ -137,7 +139,11 @@ export function MessageRows({
               message={message}
               resolvedReplyQuoteText={getReplyQuoteText(message, messageTextById)}
               suppressAdjacentReplyQuote={isAdjacentReply(previous, message)}
-              suppressDirectRoute={shouldSuppressDirectRoute(message, nonInternalActorCount)}
+              suppressDirectRoute={shouldSuppressDirectRoute(
+                message,
+                nonInternalActorCount,
+                directMemberId,
+              )}
               collapseHeader={grouping.collapseHeader}
               compactSpacing={grouping.compactSpacing}
               sameSender={grouping.sameSender}
@@ -211,7 +217,11 @@ export function MessageRows({
               event={message}
               resolvedReplyQuoteText={getReplyQuoteText(message, messageTextById)}
               suppressAdjacentReplyQuote={isAdjacentReply(previous, message)}
-              suppressDirectRoute={shouldSuppressDirectRoute(message, nonInternalActorCount)}
+              suppressDirectRoute={shouldSuppressDirectRoute(
+                message,
+                nonInternalActorCount,
+                directMemberId,
+              )}
               agentState={agentStateById.get(String(message.by || "")) || null}
               webModelDeliveryStatus={deliveryStatus(message)}
               isHighlighted={

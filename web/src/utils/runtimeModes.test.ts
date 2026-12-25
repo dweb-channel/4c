@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { runtimeSelectorItems } from "../components/modals/runtimeSelectorModel";
+import { runtimeDetectionKey } from "./runtimeDetection";
 import { commandChangesWithMode, initialRuntimeMode } from "./runtimeModes";
 
 describe("runtimeModes", () => {
@@ -31,5 +33,24 @@ describe("runtimeModes", () => {
     expect(commandChangesWithMode("antigravity")).toBe(false);
     expect(commandChangesWithMode("acp_plugin")).toBe(false);
     expect(commandChangesWithMode("copilot")).toBe(false);
+  });
+
+  it("treats acp_plugin as custom/available in detection and selector without Not checked", () => {
+    expect(runtimeDetectionKey("acp_plugin", undefined, "ready")).toBe("custom");
+    expect(runtimeDetectionKey("acp_plugin", undefined, "ready", "acp")).toBe("custom");
+
+    const items = runtimeSelectorItems({
+      value: "acp_plugin",
+      runtimes: [],
+      status: "ready",
+      allowUndetected: false,
+      notDetectedGroup: "Not detected",
+      detectionLabel: (key) => `label:${key}`,
+    });
+    const pluginItem = items.find((item) => item.value === "acp_plugin");
+    expect(pluginItem).toBeDefined();
+    expect(pluginItem?.disabled).toBe(false);
+    expect(pluginItem?.group).toBeUndefined();
+    expect(pluginItem?.description).toBeUndefined();
   });
 });

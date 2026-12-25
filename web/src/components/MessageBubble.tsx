@@ -31,6 +31,7 @@ import { getDelegationDisplayText, isDelegationSourceOutbound } from "./messageB
 import { MessagePathContext, messagePathTarget } from "./messageBubble/messagePathContext";
 import { MessageHeadActions, MessageRowFooter } from "./messageBubble/MessageRowActions";
 import { WorkRhythmBar } from "./messageBubble/WorkRhythmBar";
+import { resolveBubbleRhythmActivities } from "./messageBubble/workRhythmActivities";
 import {
   sendQuickReply,
   type QuickReplySource,
@@ -825,59 +826,25 @@ export const MessageBubble = memo(
     );
     const rhythmActivities = useMemo(() => {
       if (isUserMessage || ev._streaming) return [];
-      if (Array.isArray(msgData?.activities) && msgData.activities.length > 0) {
-        return msgData.activities.filter(Boolean);
-      }
-      const replyId = String(replyToEventId || "").trim();
-      if (Array.isArray(actorPreviewSessions) && actorPreviewSessions.length > 0) {
-        if (replyId) {
-          const exact = actorPreviewSessions.find(
-            (session) =>
-              String(session.pendingEventId || "").trim() === replyId &&
-              Array.isArray(session.activities) &&
-              session.activities.length > 0,
-          );
-          if (exact) return exact.activities;
-        }
-        const msgMs = Date.parse(String(ev.ts || ""));
-        if (Number.isFinite(msgMs)) {
-          let best: {
-            activities: (typeof actorPreviewSessions)[number]["activities"];
-            delta: number;
-          } | null = null;
-          for (const session of actorPreviewSessions) {
-            if (!Array.isArray(session.activities) || session.activities.length === 0) continue;
-            const sesMs = Date.parse(String(session.updatedAt || ""));
-            if (!Number.isFinite(sesMs)) continue;
-            const diff = sesMs - msgMs;
-            if (diff >= -180_000 && diff <= 20_000) {
-              const delta = Math.abs(diff);
-              if (!best || delta < best.delta) {
-                best = { activities: session.activities, delta };
-              }
-            }
-          }
-          if (best) return best.activities;
-        }
-      }
-      if (Array.isArray(fallbackActorActivities) && fallbackActorActivities.length > 0) {
-        const msgMs = Date.parse(String(ev.ts || ""));
-        if (Number.isFinite(msgMs)) {
-          const withinWindow = fallbackActorActivities.filter((act) => {
-            const actMs = Date.parse(String(act?.ts || ""));
-            return Number.isFinite(actMs) && actMs - msgMs >= -60_000 && actMs - msgMs <= 10_000;
-          });
-          if (withinWindow.length > 0) return withinWindow;
-        }
-      }
-      return [];
+      return resolveBubbleRhythmActivities({
+        msgActivities: msgData?.activities,
+        replyToEventId,
+        pendingEventId:
+          typeof (msgData as { pending_event_id?: unknown } | undefined)?.pending_event_id ===
+          "string"
+            ? String((msgData as { pending_event_id?: string }).pending_event_id)
+            : "",
+        eventTs: String(ev.ts || ""),
+        actorPreviewSessions,
+        fallbackActorActivities,
+      });
     }, [
       actorPreviewSessions,
       ev._streaming,
       ev.ts,
       fallbackActorActivities,
       isUserMessage,
-      msgData?.activities,
+      msgData,
       replyToEventId,
     ]);
     const lcdAuthorName = fromReader

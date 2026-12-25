@@ -208,12 +208,14 @@ export function isAdjacentReply(
 export function shouldSuppressDirectRoute(
   message: LedgerEvent | undefined,
   nonInternalActorCount: number,
+  directMemberId?: string | null,
 ): boolean {
   if (message?.kind !== "chat.message" || !message.data || typeof message.data !== "object") {
     return false;
   }
   const by = String(message.by || "").trim();
-  if (!by || by.startsWith("user:")) return false;
+  if (!by) return false;
+  const isHumanBy = by === "user" || by.startsWith("user:");
   const data = message.data as ChatMessageData;
   if (
     data.dst_group_id ||
@@ -233,12 +235,14 @@ export function shouldSuppressDirectRoute(
     : [];
   if (to.length !== 1) return false;
   const sole = to[0];
-  if (by !== "user") {
-    return sole === "user" || sole === "@user";
+  if (!isHumanBy) {
+    return sole === "user" || sole === "@user" || sole.startsWith("user:");
   }
-  if (nonInternalActorCount !== 1) return false;
   if (sole === "@all" || sole === "all" || sole.startsWith("user:")) return false;
-  return true;
+  const normalizedDirectId = String(directMemberId || "").trim();
+  if (normalizedDirectId && sole === normalizedDirectId) return true;
+  if (by.startsWith("user:")) return false;
+  return nonInternalActorCount === 1;
 }
 
 export function getReplyQuoteText(

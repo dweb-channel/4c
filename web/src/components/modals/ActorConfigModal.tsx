@@ -51,6 +51,7 @@ import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { formatRuntimeCommand, runtimeCommandHint } from "./runtimeProfileControlsModel";
 import { commandChangesWithMode, initialRuntimeMode } from "../../utils/runtimeModes";
 import { fetchAcpPlugins, type AcpPluginSummary } from "../../services/api/acpPlugins";
+import { AcpPluginPicker } from "./AcpPluginPicker";
 import { CapabilityPicker } from "../CapabilityPicker";
 import { ActorAvatarField } from "../ActorAvatarField";
 import { Button } from "../ui/button";
@@ -641,6 +642,22 @@ function CreateActorConfigModal({
     )
     .join(" · ");
 
+  const selectedAcpPlugin =
+    runtime === "acp_plugin" && !useProfile
+      ? acpPlugins.find((plugin) => plugin.id === acpPluginId)
+      : undefined;
+  const acpPluginBlockedReason =
+    runtime === "acp_plugin" && !useProfile
+      ? acpPluginsLoading
+        ? t("acpPlugin.scanning")
+        : !acpPluginId.trim() || !selectedAcpPlugin
+          ? t("acpPlugin.selectRequiredReason")
+          : !selectedAcpPlugin.available
+            ? t("acpPlugin.commandMissingReason")
+            : ""
+      : "";
+  const effectiveSubmitDisabledReason = submitDisabledReason || acpPluginBlockedReason;
+
   const handleSubmit = async () => {
     if (scopeUnavailable || directoryBusy) return;
     if (deepSeekError) {
@@ -676,7 +693,7 @@ function CreateActorConfigModal({
     const effectiveFallbackKey = createCategory === "managed" ? fallbackProfileKey : "";
     try {
       if (runtime === "acp_plugin" && !useProfile && !acpPluginId.trim()) {
-        onChangeError("请先在 ~/.cccc/acp-plugins/*.yaml 配置并选择一个 ACP 插件");
+        onChangeError(t("acpPlugin.requiredError"));
         return;
       }
       const resolvedRuntimeMode = supportsAcpMode(runtime) ? runtimeMode : "default";
@@ -845,7 +862,11 @@ function CreateActorConfigModal({
                   className="w-full font-medium"
                   onClick={() => void handleSubmit()}
                   disabled={
-                    !canSubmit || scopeUnavailable || directoryBusy || Boolean(deepSeekError)
+                    !canSubmit ||
+                    scopeUnavailable ||
+                    directoryBusy ||
+                    Boolean(deepSeekError) ||
+                    Boolean(acpPluginBlockedReason)
                   }
                 >
                   {busy === "actor-add"
@@ -854,12 +875,14 @@ function CreateActorConfigModal({
                       ? t("createFromProfile")
                       : t("addAgent")}
                 </Button>
-                {scopeUnavailable || submitDisabledReason ? (
+                {scopeUnavailable || effectiveSubmitDisabledReason ? (
                   <div
                     className="text-[10px] text-amber-700 dark:text-amber-400 mt-1.5"
                     data-status-tone="warning"
                   >
-                    {scopeUnavailable ? t("workingDirectoryUnavailable") : submitDisabledReason}
+                    {scopeUnavailable
+                      ? t("workingDirectoryUnavailable")
+                      : effectiveSubmitDisabledReason}
                   </div>
                 ) : null}
               </div>
@@ -1040,47 +1063,13 @@ function CreateActorConfigModal({
                               />
                             ) : null}
                             {runtime === "acp_plugin" ? (
-                              <div className="mt-3 space-y-1.5" data-acp-plugin-picker>
-                                <label className="block text-xs font-medium text-[var(--color-text-muted)]">
-                                  ACP 插件（~/.cccc/acp-plugins/*.yaml）
-                                </label>
-                                {acpPluginsLoading ? (
-                                  <div className="text-xs text-[var(--color-text-tertiary)]">
-                                    正在扫描本地 ACP 插件…
-                                  </div>
-                                ) : acpPlugins.length === 0 ? (
-                                  <div className="rounded-xl border border-dashed border-[var(--color-border-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
-                                    未发现插件。在 <code>~/.cccc/acp-plugins/</code> 下放入 YAML
-                                    清单即可自动识别。
-                                  </div>
-                                ) : (
-                                  <>
-                                    <select
-                                      className="w-full rounded-xl border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
-                                      value={acpPluginId}
-                                      disabled={busy === "actor-add"}
-                                      onChange={(event) => setAcpPluginId(event.target.value)}
-                                    >
-                                      {acpPlugins.map((plugin) => (
-                                        <option key={plugin.id} value={plugin.id}>
-                                          {plugin.title} ({plugin.id}) · MCP:{plugin.mcp_inject}
-                                          {plugin.available ? "" : " [未检测到命令]"}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    {(() => {
-                                      const selected = acpPlugins.find((p) => p.id === acpPluginId);
-                                      if (!selected) return null;
-                                      return (
-                                        <div className="text-xs text-[var(--color-text-tertiary)]">
-                                          {selected.description ? `${selected.description} · ` : ""}
-                                          命令：<code>{selected.command.join(" ")}</code>
-                                        </div>
-                                      );
-                                    })()}
-                                  </>
-                                )}
-                              </div>
+                              <AcpPluginPicker
+                                plugins={acpPlugins}
+                                loading={acpPluginsLoading}
+                                value={acpPluginId}
+                                disabled={busy === "actor-add"}
+                                onChange={setAcpPluginId}
+                              />
                             ) : (
                               supportsAcpMode(runtime) &&
                               !isRetiredRuntime(runtime) && (
@@ -2410,7 +2399,7 @@ function EditActorConfigModal({
     }
 
     if (runtime === "acp_plugin" && !acpPluginId.trim()) {
-      setSecretsError("请先在 ~/.cccc/acp-plugins/*.yaml 配置并选择一个 ACP 插件");
+      setSecretsError(t("acpPlugin.requiredError"));
       return;
     }
 
@@ -2958,47 +2947,13 @@ function EditActorConfigModal({
                               />
                             ) : null}
                             {runtime === "acp_plugin" ? (
-                              <div className="mt-3 space-y-1.5" data-acp-plugin-picker>
-                                <label className="block text-xs font-medium text-[var(--color-text-muted)]">
-                                  ACP 插件（~/.cccc/acp-plugins/*.yaml）
-                                </label>
-                                {acpPluginsLoading ? (
-                                  <div className="text-xs text-[var(--color-text-tertiary)]">
-                                    正在扫描本地 ACP 插件…
-                                  </div>
-                                ) : acpPlugins.length === 0 ? (
-                                  <div className="rounded-xl border border-dashed border-[var(--color-border-secondary)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
-                                    未发现插件。在 <code>~/.cccc/acp-plugins/</code> 下放入 YAML
-                                    清单即可自动识别。
-                                  </div>
-                                ) : (
-                                  <>
-                                    <select
-                                      className="w-full rounded-xl border px-3 py-2 text-sm glass-input text-[var(--color-text-primary)]"
-                                      value={acpPluginId}
-                                      disabled={busy === "actor-update"}
-                                      onChange={(event) => setAcpPluginId(event.target.value)}
-                                    >
-                                      {acpPlugins.map((plugin) => (
-                                        <option key={plugin.id} value={plugin.id}>
-                                          {plugin.title} ({plugin.id}) · MCP:{plugin.mcp_inject}
-                                          {plugin.available ? "" : " [未检测到命令]"}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    {(() => {
-                                      const selected = acpPlugins.find((p) => p.id === acpPluginId);
-                                      if (!selected) return null;
-                                      return (
-                                        <div className="text-xs text-[var(--color-text-tertiary)]">
-                                          {selected.description ? `${selected.description} · ` : ""}
-                                          命令：<code>{selected.command.join(" ")}</code>
-                                        </div>
-                                      );
-                                    })()}
-                                  </>
-                                )}
-                              </div>
+                              <AcpPluginPicker
+                                plugins={acpPlugins}
+                                loading={acpPluginsLoading}
+                                value={acpPluginId}
+                                disabled={busy === "actor-update"}
+                                onChange={setAcpPluginId}
+                              />
                             ) : (
                               supportsAcpMode(runtime) &&
                               !isRetiredRuntime(runtime) && (

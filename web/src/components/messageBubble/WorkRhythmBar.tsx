@@ -154,7 +154,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
         {expanded ? (
           <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
         ) : (
-          <ChevronRight className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70" />
+          <ChevronRight className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-90" />
         )}
       </button>
 

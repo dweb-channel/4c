@@ -616,4 +616,110 @@ describe("inlineLiveTurnModel", () => {
 
     expect(filterInlineLiveTurnModelForMember(fullModel, null)).toBe(fullModel);
   });
+
+  it("ignores idle PTY waiting actors while keeping blocked or actively working PTY actors", () => {
+    const waitingPty = makeActor({
+      id: "claude-idle",
+      title: "claude-idle",
+      runtime: "claude",
+      runner: "pty",
+      effective_working_state: "waiting",
+    });
+    const blockedPty = makeActor({
+      id: "claude-blocked",
+      title: "claude-blocked",
+      runtime: "claude",
+      runner: "pty",
+      effective_working_state: "waiting",
+      effective_working_reason: "pty_running_state_unknown",
+      terminal_program_status: {
+        state: "blocked",
+        waiting_for: "permission",
+        revision: 1,
+        session_started_at: "2026-12-25T12:00:00Z",
+      },
+    } as Partial<Actor>);
+
+    const model = buildInlineLiveTurnModel({
+      actors: [waitingPty, blockedPty],
+      liveWorkCards: [],
+      messages: [],
+    });
+
+    expect(model.turns.map((turn) => turn.actorId)).toEqual(["claude-blocked"]);
+    expect(model.turns[0].statusKey).toBe("ptyPermission");
+    expect(model.activeActorIds.has("claude-idle")).toBe(false);
+    expect(model.activeActorIds.has("claude-blocked")).toBe(true);
+  });
+
+  it("isolates stoppedUserMessageByActorId per member and supports shared user:<handle> authors", () => {
+    const devActor = makeActor({ id: "dev", title: "dev", role: "foreman" });
+    const designActor = makeActor({ id: "design", title: "design", role: "peer" });
+
+    const model = buildInlineLiveTurnModel({
+      actors: [devActor, designActor],
+      liveWorkCards: [
+        {
+          actorId: "dev",
+          actorLabel: "dev",
+          runtime: "antigravity",
+          phase: "streaming",
+          streamPhase: "final_answer",
+          text: "dev 正在执行",
+          transcriptBlocks: [],
+          activities: [],
+          updatedAt: "2026-12-25T12:00:03Z",
+          elapsedSeconds: 3,
+          pendingEventId: "u-shared-1",
+        },
+        {
+          actorId: "design",
+          actorLabel: "design",
+          runtime: "antigravity",
+          phase: "streaming",
+          streamPhase: "final_answer",
+          text: "design 正在执行",
+          transcriptBlocks: [],
+          activities: [],
+          updatedAt: "2026-12-25T12:00:03Z",
+          elapsedSeconds: 3,
+          pendingEventId: "u-shared-1",
+        },
+      ],
+      messages: [
+        {
+          id: "u-shared-1",
+          kind: "chat.message",
+          by: "user:alice",
+          ts: "2026-12-25T12:00:00Z",
+          data: { text: "并行处理", to: ["@all"] },
+        },
+      ],
+      stoppedUserMessageByActorId: { design: "u-shared-1" },
+    });
+
+    // 停掉 design 后仅收口 design，同群 dev 的实时流保持正常展示。
+    expect(model.turns.map((turn) => turn.actorId)).toEqual(["dev"]);
+    expect(model.settledActorIds.has("design")).toBe(true);
+
+    // 共享群人类发言 user:alice 同样能触发 0ms 乐观思考态。
+    const optimistic = buildInlineLiveTurnModel({
+      actors: [
+        makeActor({ id: "design", title: "design", role: "peer", effective_working_state: "idle" }),
+      ],
+      liveWorkCards: [],
+      messages: [
+        {
+          id: "u-shared-2",
+          kind: "chat.message",
+          by: "user:alice",
+          ts: "2026-12-25T12:00:00Z",
+          data: { text: "看下界面", to: ["design"] },
+        },
+      ],
+      nowMs: Date.parse("2026-12-25T12:00:02Z"),
+    });
+    expect(optimistic.turns.map((turn) => turn.actorId)).toEqual(["design"]);
+    expect(optimistic.turns[0].phase).toBe("thinking");
+  });
 });

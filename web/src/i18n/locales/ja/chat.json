@@ -1492,5 +1492,24 @@
       "terminal": "ターミナル確認",
       "tracker": "状態追跡"
     }
+  },
+  "stopAction": "停止",
+  "stopActiveTurn": "実行を停止",
+  "stopActiveTurnFailed": "実行の停止に失敗しました",
+  "inlineLive": {
+    "statusThinking": "思考中",
+    "statusQueued": "処理待ち",
+    "statusWaiting": "入力または確認待ち",
+    "statusError": "実行エラー・ターミナルを確認してください",
+    "statusPtyPermission": "ターミナルの権限確認待ち",
+    "statusPtyAuth": "ターミナルのログイン認証待ち",
+    "statusPtyQuestion": "ターミナル入力待ち",
+    "statusPtyWorking": "ターミナルで実行中",
+    "statusWorking": "処理中",
+    "responding": "応答を生成中",
+    "openTerminal": "ターミナルを開く",
+    "planProgress": "実行計画 · {{done}}/{{total}}",
+    "delegationDone": "{{name}} が完了しました",
+    "delegationSent": "{{name}} に送信しました"
   }
 }

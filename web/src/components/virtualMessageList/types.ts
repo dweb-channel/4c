@@ -19,6 +19,8 @@ export interface VirtualMessageListProps {
   isDark: boolean;
   readOnly?: boolean;
   groupId: string;
+  /** 处于成员 1 对 1 对话 Tab 时传入当前成员 ID，用于隐藏发给该成员的冗余路由前缀。 */
+  directMemberId?: string | null;
   groupLabelById: Record<string, string>;
   webModelDeliveryStatusByEventId?: Record<string, WebModelDeliveryStatus>;
   viewKey?: string;

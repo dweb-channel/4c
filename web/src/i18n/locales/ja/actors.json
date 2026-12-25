@@ -731,5 +731,16 @@
       "primaryUnavailable": "元の Runtime Profile が見つかりません。ランタイム設定を選び直してください。",
       "selectedNotFound": "選択した予備 Runtime Profile は見つかりません。別のプロファイルを選ぶか「設定しない」にしてください。"
     }
+  },
+  "acpPlugin": {
+    "label": "ACP プラグイン（~/.cccc/acp-plugins/*.yaml）",
+    "scanning": "ローカルの ACP プラグインを検索中…",
+    "emptyPrefix": "プラグインが見つかりません。",
+    "emptySuffix": "に YAML マニフェストを配置すると自動検出されます。",
+    "missingCommandTag": "[コマンド未検出]",
+    "commandLabel": "コマンド：",
+    "requiredError": "先に ~/.cccc/acp-plugins/*.yaml に ACP プラグインを配置して選択してください。",
+    "selectRequiredReason": "ACP プラグインを選択してください",
+    "commandMissingReason": "プラグインのコマンドが見つかりません"
   }
 }

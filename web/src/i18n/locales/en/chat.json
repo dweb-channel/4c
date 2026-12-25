@@ -1492,5 +1492,24 @@
       "terminal": "Inspect terminal",
       "tracker": "Track status"
     }
+  },
+  "stopAction": "Stop",
+  "stopActiveTurn": "Stop current turn",
+  "stopActiveTurnFailed": "Failed to stop turn",
+  "inlineLive": {
+    "statusThinking": "Thinking",
+    "statusQueued": "Queued",
+    "statusWaiting": "Waiting for input or confirmation",
+    "statusError": "Runtime error, check terminal",
+    "statusPtyPermission": "Waiting for terminal permission",
+    "statusPtyAuth": "Waiting for terminal sign-in",
+    "statusPtyQuestion": "Waiting for terminal input",
+    "statusPtyWorking": "Running in terminal",
+    "statusWorking": "Working",
+    "responding": "Responding",
+    "openTerminal": "Open terminal",
+    "planProgress": "Plan · {{done}}/{{total}}",
+    "delegationDone": "{{name}} finished",
+    "delegationSent": "Dispatched to {{name}}"
   }
 }

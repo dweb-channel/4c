@@ -731,5 +731,16 @@
       "primaryUnavailable": "原来的 Runtime Profile 已不存在，请重新选择运行配置。",
       "selectedNotFound": "所选的备用 Runtime Profile 已不存在，请重新选择或改为不设置备用。"
     }
+  },
+  "acpPlugin": {
+    "label": "ACP 插件（~/.cccc/acp-plugins/*.yaml）",
+    "scanning": "正在扫描本地 ACP 插件…",
+    "emptyPrefix": "未发现插件。在",
+    "emptySuffix": "下放入 YAML 清单即可自动识别。",
+    "missingCommandTag": "[未检测到命令]",
+    "commandLabel": "命令：",
+    "requiredError": "请先在 ~/.cccc/acp-plugins/*.yaml 配置并选择一个 ACP 插件。",
+    "selectRequiredReason": "请先选择一个 ACP 插件",
+    "commandMissingReason": "未检测到插件命令"
   }
 }
