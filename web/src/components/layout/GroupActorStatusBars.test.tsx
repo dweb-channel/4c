@@ -174,6 +174,41 @@ describe("GroupActorStatusBars", () => {
     expect(fetchActors).toHaveBeenCalledTimes(afterStop);
   });
 
+  it("follows what another Group's terminal members report about their work", async () => {
+    vi.useFakeTimers();
+    // The daemon cannot see inside a terminal, so only the program's own report changes.
+    const reply = (state: "idle" | "working" | "blocked", revision: number) => ({
+      ok: true,
+      result: {
+        actors: [
+          {
+            ...makeActor("peer", "waiting"),
+            effective_working_reason: "pty_running_state_unknown",
+            terminal_program_status: { state, revision, session_started_at: "2026-01-01" },
+          } as Actor,
+        ],
+      },
+    });
+    fetchActors.mockResolvedValueOnce(reply("idle", 1));
+    useGroupStore.setState({
+      selectedGroupId: "group-1",
+      actors: [],
+      groups: [group(1, "group-5")],
+    });
+    await act(async () => root.render(<GroupActorStatusBars groupId="group-5" />));
+    expect(tones()).toEqual(["idle"]);
+
+    for (const [state, revision, tone] of [
+      ["working", 2, "active"],
+      ["blocked", 3, "attention"],
+      ["idle", 4, "idle"],
+    ] as const) {
+      fetchActors.mockResolvedValueOnce(reply(state, revision));
+      await act(async () => vi.advanceTimersByTime(GROUP_BARS_REFRESH_MS));
+      expect(tones()).toEqual([tone]);
+    }
+  });
+
   it("reads another Group's members as soon as one of them starts or finishes work", async () => {
     vi.useFakeTimers();
     const reply = (state: string) => ({ ok: true, result: { actors: [makeActor("peer", state)] } });
