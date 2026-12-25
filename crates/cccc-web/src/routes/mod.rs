@@ -10,6 +10,7 @@ mod browser_delivery_view;
 mod capabilities;
 mod chet;
 mod chet_attachments;
+mod chet_linked_groups;
 mod chets;
 mod codex_voice;
 mod connect;

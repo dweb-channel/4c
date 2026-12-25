@@ -859,6 +859,22 @@ settings before retiring the owner. Only a successful explicit Start clears
 that intent. Normal CCCC shutdown and restart preserve it. Settings that
 cannot be read or confirmed reject startup with `chet_settings_unavailable`.
 
+Each Chet also stores its own ordered list of pinned local Group IDs in its
+private state directory (`state/chet/linked_groups.json` for the first Chet,
+`state/chets/<id>/linked_groups.json` for further Chets), separate from
+runtime settings so changing linked Groups never triggers a Chet restart.
+Interactive administrators access it through `GET /api/v1/chet/linked_groups`
+and `PUT /api/v1/chet/linked_groups` (or `/api/v1/chets/{id}/chet/linked_groups`
+for further Chets), exchanging `{"group_ids":["g_…"]}`. `PUT` replaces the
+whole list, deduplicating in order with at most 10 existing local Groups;
+exceeding the limit, supplying an invalid Group ID, or referencing a missing
+Group returns HTTP 400 with `chet_linked_groups_invalid`. `GET` omits Groups
+deleted locally since the last save. Deleting a Chet removes its stored list.
+Read-only and exhibit Web modes reject both reads and writes with `read_only`.
+The backend never auto-injects pinned Groups into `POST /api/v1/chet/inputs`;
+the client merges pinned and `@`-mentioned Groups when composing a submission
+so retries preserve their original Group list.
+
 Status includes the required boolean `manually_stopped`, the actual nullable
 owner `generation`, and `owner_busy`. A missing generation while the owner
 is busy does not confirm that the process has stopped. `chet_start_failed`
