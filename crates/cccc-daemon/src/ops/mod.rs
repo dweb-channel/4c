@@ -82,6 +82,7 @@ mod messaging_query;
 mod messaging_query_status;
 mod messaging_recipients;
 mod messaging_status;
+mod needs_you;
 mod presentation;
 mod profile_access;
 mod profiles;
@@ -145,6 +146,7 @@ pub(crate) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         chet_history::resolve_operation,
         messaging::resolve_operation,
         message_pins::resolve_operation,
+        needs_you::resolve_operation,
         presentation::resolve_operation,
         profiles::resolve_operation,
         quick_reply_templates::resolve_operation,
