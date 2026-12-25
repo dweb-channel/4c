@@ -113,6 +113,18 @@
     "resetHint": "重置工作组会创建一个干净的新工作组并删除当前工作组。它会保留名称、项目 scope、智能体、本地密钥和 automation 规则/设置；不会复制消息历史、memory、context、运行会话和 provider 状态。",
     "deleteTitle": "永久删除此工作组"
   },
+  "groupDelete": {
+    "title": "删除工作组",
+    "delete": "删除",
+    "syncedBody": "删除「{{name}}」？本地改动已全部同步，将一并删除本机同步文件夹。",
+    "unsyncedBody": "「{{name}}」的本机文件夹还有 {{count}} 项未送达内容：",
+    "ownerOfflineBody": "群主当前不在线，「{{name}}」的本机文件夹有 {{count}} 项未确认送达：",
+    "moreItems": "另外还有 {{count}} 项",
+    "deleteTogether": "一起删除",
+    "keepFolder": "保留文件夹",
+    "keptChangedNotice": "工作组已删除。确认期间文件有变动，已保留本机文件夹。",
+    "deleteFailedNotice": "工作组已删除，但本机文件夹未能自动清理。"
+  },
   "inbox": {
     "title": "Mail · {{actorId}}",
     "unreadMessages": "{{count}} 条未读 Mail",

@@ -38,6 +38,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "group_resolve" => Operation::new(Read, resolve),
         "group_activity" => Operation::new(Read, super::group_activity::activity),
         "group_update" => Operation::new(GlobalWrite, update),
+        "group_delete_preview" => Operation::new(Read, delete_preview),
         "group_delete" => Operation::new(GlobalWrite, delete),
         "group_reset" => Operation::new(Write, super::group_reset::reset),
         "group_set_state" => Operation::new(Write, set_state),
@@ -564,9 +565,22 @@ fn group_update_patch(request: &DaemonRequest) -> Result<serde_json::Map<String,
     Ok(patch)
 }
 
+fn delete_preview(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    let group = load(home, request)?;
+    authorize(&group, request)?;
+    let preview = crate::shared_group_net::workspace_cleanup::preview(home, &group.group_id)
+        .map_err(OpError::io)?;
+    object(serde_json::to_value(preview).map_err(|e| OpError::io(std::io::Error::other(e)))?)
+}
+
 fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
     authorize(&group, request)?;
+    let workspace_action = crate::shared_group_net::workspace_cleanup::WorkspaceAction::parse(
+        string_arg(request, "workspace_action").as_deref(),
+    )
+    .map_err(OpError::invalid)?;
+    let workspace_fingerprint = string_arg(request, "workspace_fingerprint");
     let browser_work = actor_runtime::hold_group_browser_work(home, &group)?;
     super::voice_secretary::cancel_group(home, &group.group_id).map_err(OpError::io)?;
     actor_delivery::shutdown_group(&group.group_id);
@@ -579,6 +593,23 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         super::codex_voice_analyst::remove_claude_actor_settings(home, &group.group_id, &actor.id)
             .map_err(OpError::io)?;
     }
+    // Stop shared-folder sync first, then re-verify and optionally clean a member's
+    // managed `workspaces/<wire>` while the member is still active (so the owner answers
+    // `Ask::State`) and `state/shared_groups/<wire>/folder` is still on disk.
+    if let Ok(Some(shared)) =
+        cccc_core::shared_group::SharedGroupStore::for_local(home, &group.group_id)
+    {
+        crate::shared_workspace::retire(home, shared.wire_id());
+    }
+    let workspace_outcome = crate::shared_group_net::workspace_cleanup::execute_after_stop(
+        home,
+        &group.group_id,
+        workspace_action,
+        workspace_fingerprint.as_deref(),
+    );
+    // Notify the owner (member delete) or active members (owner delete) before local
+    // shared state disappears, persisting a minimal retry record if peers are offline.
+    crate::shared_group_net::prepare_delete(home, &group.group_id);
     let deleted = store(home)?.delete(&group.group_id).map_err(OpError::io)?;
     if deleted {
         super::local_headless::clear_group_confirmation_pauses(&group.group_id)
@@ -597,6 +628,7 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         "group_id": group.group_id,
         "deleted": deleted,
         "reaped_processes": reaped,
+        "workspace": workspace_outcome,
     }))
 }
 

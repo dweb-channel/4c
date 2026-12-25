@@ -15,6 +15,10 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/groups/{group_id}",
             get(show).put(update).delete(remove),
         )
+        .route(
+            "/api/v1/groups/{group_id}/delete_preview",
+            get(delete_preview),
+        )
         .route("/api/v1/groups/{group_id}/reset", post(reset))
         .route("/api/v1/groups/{group_id}/start", post(start))
         .route("/api/v1/groups/{group_id}/stop", post(stop))
@@ -119,6 +123,17 @@ mod tests {
     }
 }
 
+async fn delete_preview(
+    State(state): State<AppState>,
+    Path(group_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let args = object(
+        json!({"group_id":group_id,"by":query.get("by").cloned().unwrap_or_else(||"user".into())}),
+    );
+    call(&state, "group_delete_preview", args).await
+}
+
 async fn remove(
     State(state): State<AppState>,
     Path(group_id): Path<String>,
@@ -129,6 +144,15 @@ async fn remove(
     );
     if let Some(confirm) = query.get("confirm") {
         args.insert("confirm".into(), Value::String(confirm.clone()));
+    }
+    if let Some(action) = query.get("workspace_action") {
+        args.insert("workspace_action".into(), Value::String(action.clone()));
+    }
+    if let Some(fingerprint) = query.get("workspace_fingerprint") {
+        args.insert(
+            "workspace_fingerprint".into(),
+            Value::String(fingerprint.clone()),
+        );
     }
     let mut response = call(&state, "group_delete", args).await?;
     cleanup_group_resources(&state, &group_id, &mut response).await;

@@ -26,10 +26,13 @@ use std::time::Duration;
 
 mod attachments;
 mod conflicts;
+mod departures;
 pub(crate) mod presence;
 mod workspace;
+pub(crate) mod workspace_cleanup;
 
 pub use attachments::fetch_attachment;
+pub(crate) use departures::prepare_delete;
 pub use workspace::{
     add_folder, compare_conflict, continue_draft, decide_deletions, folder_change, folder_history,
     folder_restore, folder_status, has_agent_folder, has_folder, members_to_update,
@@ -39,6 +42,10 @@ pub use workspace::{
 #[cfg(test)]
 #[path = "shared_group_net_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "shared_group_net_delete_tests.rs"]
+mod delete_tests;
 
 pub const MAX_FRAME: usize = 14 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENT_BYTES: usize = 14 * 1024 * 1024;
@@ -163,6 +170,9 @@ async fn use_relays(home: &HomeLayout) {
                     add(url, None);
                 }
             }
+        }
+        for url in departures::relay_hints(home) {
+            add(url, None);
         }
     }
     host.set_relays(home.clone(), routes).await;
@@ -481,6 +491,17 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
             let Ok(store) = SharedGroupStore::new(home, &group_id) else {
                 return refused("unknown Group");
             };
+            if !store.is_shared() {
+                if let Some(reply) = departures::answer_deleted_owner_sync(
+                    home, &group_id, &peer, &roster, &addresses,
+                ) {
+                    return reply;
+                }
+                departures::note_owner_contact_for_deleted_member(
+                    home, &group_id, &peer, &addresses,
+                );
+                return refused("unknown Group");
+            }
             let Some(handle) = active_member(&store, &peer) else {
                 // A removed member, or any member of a dissolved Group, learns the
                 // final roster and nothing else, so its replica turns read-only.
@@ -593,14 +614,21 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
         Request::Leave {
             group_id,
             final_seq,
-        } => match apply_leave(home, &group_id, &peer, final_seq) {
-            Ok(Some(roster)) => Response::Left { roster },
-            Ok(None) => {
-                wake(home);
-                refused("the owner is still catching up with this member")
+        } => {
+            if SharedGroupStore::new(home, &group_id).is_ok_and(|store| !store.is_shared())
+                && let Some(reply) = departures::answer_deleted_owner_leave(home, &group_id, &peer)
+            {
+                return reply;
             }
-            Err(error) => refused(error.to_string()),
-        },
+            match apply_leave(home, &group_id, &peer, final_seq) {
+                Ok(Some(roster)) => Response::Left { roster },
+                Ok(None) => {
+                    wake(home);
+                    refused("the owner is still catching up with this member")
+                }
+                Err(error) => refused(error.to_string()),
+            }
+        }
     }
 }
 
@@ -975,6 +1003,7 @@ pub(crate) fn begin_join_with_folder(
             "invalid owner key or member name",
         ));
     }
+    let group_id = key.group_id.clone();
     cccc_core::fs::with_exclusive_lock(&shared_dir(home).join("joining.lock"), || {
         check_join_target(home, &key.group_id)?;
         if let Ok(existing) = read_json::<Joining>(&path)
@@ -1001,6 +1030,7 @@ pub(crate) fn begin_join_with_folder(
             },
         )
     })?;
+    departures::cancel_member_leave_for_join(home, &group_id);
     wake(home);
     Ok(())
 }
@@ -1254,6 +1284,7 @@ fn create_replica(
         .cloned()
         .collect();
     note_peer(home, &key.group_id, &roster.owner().handle, &owner_route);
+    departures::clear_member_leave(home, &key.group_id);
     Ok(())
 }
 
@@ -1838,7 +1869,8 @@ pub async fn round(home: &HomeLayout) {
             })
             .await;
     };
-    tokio::join!(joins, groups);
+    let departures_work = departures::process_all(home);
+    tokio::join!(joins, groups, departures_work);
 }
 
 async fn sync_group(home: &HomeLayout, own_key: &str, group_id: String) {
@@ -2055,7 +2087,8 @@ pub(crate) fn spawn(home: &HomeLayout) {
         let mut started = false;
         loop {
             let needed = !SharedGroupStore::list(&home).unwrap_or_default().is_empty()
-                || !joining(&home).is_empty();
+                || !joining(&home).is_empty()
+                || departures::has_any(&home);
             if needed && !started {
                 started = start(&host, &home).await;
             }

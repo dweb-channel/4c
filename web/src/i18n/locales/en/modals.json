@@ -113,6 +113,18 @@
     "resetHint": "Reset group creates a clean replacement and deletes the current group. It keeps the name, project scope, agents, stored secrets, and automation rules/settings; it does not copy message history, memory, context, runtime sessions, or provider state.",
     "deleteTitle": "Delete this group permanently"
   },
+  "groupDelete": {
+    "title": "Delete group",
+    "delete": "Delete",
+    "syncedBody": "Delete \"{{name}}\"? All local changes are synced; the local folder will be removed too.",
+    "unsyncedBody": "\"{{name}}\" has {{count}} unsynced item(s) in its local folder:",
+    "ownerOfflineBody": "The owner is offline; {{count}} item(s) in \"{{name}}\" are not confirmed synced:",
+    "moreItems": "and {{count}} more",
+    "deleteTogether": "Delete together",
+    "keepFolder": "Keep folder",
+    "keptChangedNotice": "Group deleted. Files changed during confirmation, so the local folder was kept.",
+    "deleteFailedNotice": "Group deleted, but the local folder could not be removed."
+  },
   "inbox": {
     "title": "Mail · {{actorId}}",
     "unreadMessages": "{{count}} unread Mail",

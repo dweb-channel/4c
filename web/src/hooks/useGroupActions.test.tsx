@@ -11,6 +11,7 @@ vi.mock("../services/api", () => ({
   startGroup: vi.fn(),
   stopGroup: vi.fn(),
   setGroupState: vi.fn(),
+  previewDeleteGroup: vi.fn(),
   deleteGroup: vi.fn(),
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -22,6 +23,7 @@ let result: ReturnType<typeof useGroupActions>;
 const refreshGroups = vi.fn(async () => {});
 const refreshActors = vi.fn(async () => {});
 const showError = vi.fn();
+const showNotice = vi.fn();
 function Probe() {
   result = useGroupActions();
   return null;
@@ -43,10 +45,22 @@ describe("Group run actions", () => {
       refreshGroups,
       refreshActors,
     });
-    useUIStore.setState({ busy: "", showError });
+    useUIStore.setState({ busy: "", showError, showNotice });
     vi.mocked(api.startGroup).mockResolvedValue(success("g2"));
     vi.mocked(api.stopGroup).mockResolvedValue(success("g2", false));
     vi.mocked(api.setGroupState).mockResolvedValue(success("g2"));
+    vi.mocked(api.previewDeleteGroup).mockResolvedValue({
+      ok: true,
+      result: {
+        group_id: "g2",
+        shared_member: false,
+        is_owner: false,
+        has_managed_workspace: false,
+        safe_to_delete_workspace: false,
+        owner_reachable: true,
+        unsynced_total: 0,
+      },
+    });
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -217,5 +231,39 @@ describe("Group run actions", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("opens the managed-workspace confirmation dialog and notices when files changed before delete", async () => {
+    vi.mocked(api.previewDeleteGroup).mockResolvedValueOnce({
+      ok: true,
+      result: {
+        group_id: "g2",
+        shared_member: true,
+        is_owner: false,
+        has_managed_workspace: true,
+        safe_to_delete_workspace: false,
+        owner_reachable: true,
+        unsynced_total: 2,
+        unsynced_items: [
+          { path: "node_modules/", kind: "dir", reason: "ignored" },
+          { path: ".env", kind: "file", reason: "ignored" },
+        ],
+        workspace_fingerprint: "fp-abc",
+      },
+    });
+    vi.mocked(api.deleteGroup).mockResolvedValueOnce({
+      ok: true,
+      result: { group_id: "g2", deleted: true, workspace: { status: "kept_changed" } },
+    });
+    await act(async () => result.handleDeleteGroup("g2"));
+    expect(result.deleteDialog?.groupId).toBe("g2");
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+
+    await act(async () => result.confirmDeleteDialog("delete"));
+    expect(api.deleteGroup).toHaveBeenCalledExactlyOnceWith("g2", {
+      workspaceAction: "delete",
+      workspaceFingerprint: "fp-abc",
+    });
+    expect(showNotice).toHaveBeenCalledOnce();
   });
 });

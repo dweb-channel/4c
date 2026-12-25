@@ -189,71 +189,84 @@ fn invalid(error: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
+type LoadedStore = (
+    WorkspaceEngine,
+    DiskBlobs,
+    BTreeSet<String>,
+    Meta,
+    BTreeMap<String, u64>,
+);
+
+fn load_from_disk(root: &Path, roster: Roster) -> io::Result<LoadedStore> {
+    let blobs = BlobStore::on_disk(Arc::new(DiskBlobs::open(root.join("blobs"))?));
+    let dirs = DiskBlobs::open(root.join("dirs"))?;
+    let saved = root.join("records");
+    fs::create_dir_all(&saved)?;
+    let path = root.join("meta.json");
+    let meta: Meta = if path.try_exists()? {
+        read_json(&path)?
+    } else {
+        Meta::default()
+    };
+    let mut records = Vec::new();
+    let mut stored = BTreeSet::new();
+    let mut cache = BTreeMap::new();
+    let mut highest: BTreeMap<String, u64> = BTreeMap::new();
+    for file in fs::read_dir(&saved)? {
+        let file = file?;
+        let name = file.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
+            continue;
+        };
+        if !is_sha256_hex(id) {
+            continue;
+        }
+        let record: StoredRecord = read_json(&file.path())?;
+        if header_record_id(&record.header) != id {
+            return Err(invalid(format!("damaged save {id}")));
+        }
+        // Kept on disk for recovery, but no longer part of the history.
+        if meta.voided_headers.contains_key(id) {
+            stored.insert(id.to_owned());
+            continue;
+        }
+        let last = highest.entry(record.header.author.clone()).or_default();
+        *last = record.header.seq.max(*last);
+        let mut tree = Tree::new();
+        // A save with missing parts is left out and fetched again from another member.
+        if !record.dir.is_empty() && !read_tree(&dirs, &record.dir, "", &mut tree, &mut cache)?
+            || tree.values().any(|entry| !blobs.contains(&entry.blob))
+        {
+            tracing::warn!(id, "a shared folder save is incomplete on disk");
+            continue;
+        }
+        stored.insert(id.to_owned());
+        records.push(with_tree(record.header, tree));
+    }
+    let engine = WorkspaceEngine::restore(
+        EngineSnapshot {
+            roster,
+            cutoffs: meta.cutoffs.clone(),
+            blobs: BTreeMap::new(),
+            records,
+            waiting: Vec::new(),
+            equivocations: meta.equivocations.clone(),
+            voided_headers: meta.voided_headers.clone(),
+        },
+        DeleteGuardConfig::default(),
+        blobs,
+    )
+    .map_err(invalid)?;
+    Ok((engine, dirs, stored, meta, highest))
+}
+
 impl WorkspaceStore {
     /// Open or create the history under `root`.
     pub fn open(root: &Path, roster: Roster) -> io::Result<Self> {
         let lock = try_exclusive_lock(&root.join("store.lock"))?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::WouldBlock, "shared folder is already open")
         })?;
-        let blobs = BlobStore::on_disk(Arc::new(DiskBlobs::open(root.join("blobs"))?));
-        let dirs = DiskBlobs::open(root.join("dirs"))?;
-        let saved = root.join("records");
-        fs::create_dir_all(&saved)?;
-        let path = root.join("meta.json");
-        let meta: Meta = if path.try_exists()? {
-            read_json(&path)?
-        } else {
-            Meta::default()
-        };
-        let mut records = Vec::new();
-        let mut stored = BTreeSet::new();
-        let mut cache = BTreeMap::new();
-        let mut highest: BTreeMap<String, u64> = BTreeMap::new();
-        for file in fs::read_dir(&saved)? {
-            let file = file?;
-            let name = file.file_name();
-            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
-                continue;
-            };
-            if !is_sha256_hex(id) {
-                continue;
-            }
-            let record: StoredRecord = read_json(&file.path())?;
-            if header_record_id(&record.header) != id {
-                return Err(invalid(format!("damaged save {id}")));
-            }
-            // Kept on disk for recovery, but no longer part of the history.
-            if meta.voided_headers.contains_key(id) {
-                stored.insert(id.to_owned());
-                continue;
-            }
-            let last = highest.entry(record.header.author.clone()).or_default();
-            *last = record.header.seq.max(*last);
-            let mut tree = Tree::new();
-            // A save with missing parts is left out and fetched again from another member.
-            if !record.dir.is_empty() && !read_tree(&dirs, &record.dir, "", &mut tree, &mut cache)?
-                || tree.values().any(|entry| !blobs.contains(&entry.blob))
-            {
-                tracing::warn!(id, "a shared folder save is incomplete on disk");
-                continue;
-            }
-            stored.insert(id.to_owned());
-            records.push(with_tree(record.header, tree));
-        }
-        let engine = WorkspaceEngine::restore(
-            EngineSnapshot {
-                roster,
-                cutoffs: meta.cutoffs.clone(),
-                blobs: BTreeMap::new(),
-                records,
-                waiting: Vec::new(),
-                equivocations: meta.equivocations.clone(),
-                voided_headers: meta.voided_headers.clone(),
-            },
-            DeleteGuardConfig::default(),
-            blobs,
-        )
-        .map_err(invalid)?;
+        let (engine, dirs, stored, meta, highest) = load_from_disk(root, roster)?;
         Ok(Self {
             root: root.to_owned(),
             engine,
@@ -263,6 +276,14 @@ impl WorkspaceStore {
             highest,
             _lock: lock,
         })
+    }
+
+    /// Load a read-only engine snapshot from disk without acquiring `store.lock`.
+    /// Safe while the writer holds `store.lock` because records/blobs/dirs are immutable
+    /// and `meta.json` is replaced atomically.
+    pub fn read_engine(root: &Path, roster: Roster) -> io::Result<WorkspaceEngine> {
+        let (engine, _, _, _, _) = load_from_disk(root, roster)?;
+        Ok(engine)
     }
 
     #[must_use]

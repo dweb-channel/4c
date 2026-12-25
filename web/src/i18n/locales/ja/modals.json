@@ -113,6 +113,18 @@
     "resetHint": "グループをリセットすると、クリーンな新規グループを作成して現在のグループを削除します。グループ名、プロジェクトスコープ、エージェント、保存済みシークレット、automation ルール/設定は保持し、メッセージ履歴、memory、context、ランタイムセッション、provider状態はコピーしません。",
     "deleteTitle": "このグループを完全に削除します"
   },
+  "groupDelete": {
+    "title": "グループを削除",
+    "delete": "削除",
+    "syncedBody": "「{{name}}」を削除しますか？ローカルの変更は同期済みのため、同期フォルダも一緒に削除します。",
+    "unsyncedBody": "「{{name}}」のローカルフォルダに未送信の項目が {{count}} 件あります：",
+    "ownerOfflineBody": "オーナーがオフラインのため、「{{name}}」の {{count}} 件は未確認です：",
+    "moreItems": "他 {{count}} 件",
+    "deleteTogether": "一緒に削除",
+    "keepFolder": "フォルダを残す",
+    "keptChangedNotice": "グループを削除しました。確認中にファイルが変更されたためフォルダを残しました。",
+    "deleteFailedNotice": "グループを削除しましたが、ローカルフォルダを削除できませんでした。"
+  },
   "inbox": {
     "title": "Mail · {{actorId}}",
     "unreadMessages": "未読 Mail {{count}} 件",

@@ -20,6 +20,7 @@ pub mod engine;
 pub mod guard;
 pub mod history;
 mod journal;
+pub mod local_cleanup;
 pub mod merge;
 mod merge_structural;
 mod place;

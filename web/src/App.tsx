@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo } from "react";
 import i18n from "i18next";
 import { reloadPage } from "./features/connect/reloadPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { DeleteGroupConfirmModal } from "./components/modals/DeleteGroupConfirmModal";
 import { DropOverlay } from "./components/DropOverlay";
 const loadAppModals = () =>
   import("./components/AppModals").then((m) => ({ default: m.AppModals }));
@@ -304,7 +305,14 @@ export default function App({
     cleanup: cleanupSSE,
   } = useSSE({ activeTabRef, chatAtBottomRef, actorsRef });
 
-  const { handleStartGroup, handleGroupControl, handleDeleteGroup } = useGroupActions();
+  const {
+    handleStartGroup,
+    handleGroupControl,
+    handleDeleteGroup,
+    deleteDialog,
+    confirmDeleteDialog,
+    cancelDeleteDialog,
+  } = useGroupActions();
 
   const computedSendGroupId = getEffectiveComposerDestGroupId(
     destGroupId,
@@ -833,6 +841,18 @@ export default function App({
           </Suspense>
         </ErrorBoundary>
       ) : null}
+
+      <DeleteGroupConfirmModal
+        isOpen={!!deleteDialog}
+        isDark={isDark}
+        busy={busy === "group-delete"}
+        groupTitle={deleteDialog?.title || ""}
+        preview={deleteDialog?.preview || null}
+        onConfirmAuto={() => void confirmDeleteDialog("auto")}
+        onConfirmDeleteFolder={() => void confirmDeleteDialog("delete")}
+        onConfirmKeepFolder={() => void confirmDeleteDialog("keep")}
+        onCancel={cancelDeleteDialog}
+      />
 
       <DropOverlay isOpen={dropOverlayOpen} isDark={isDark} maxFileMb={WEB_MAX_FILE_MB} />
     </div>

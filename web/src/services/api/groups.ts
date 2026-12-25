@@ -1521,10 +1521,54 @@ export async function updateGroup(groupId: string, title: string, topic: string)
   });
 }
 
-export async function deleteGroup(groupId: string) {
+export interface DeleteGroupWorkspaceItem {
+  path: string;
+  kind: "file" | "dir";
+  reason: "unsaved" | "unreached_owner" | "ignored";
+}
+
+export interface GroupDeletePreview {
+  group_id: string;
+  shared_member: boolean;
+  is_owner: boolean;
+  has_managed_workspace: boolean;
+  workspace_path?: string;
+  safe_to_delete_workspace: boolean;
+  owner_reachable: boolean;
+  unsynced_total: number;
+  unsynced_items?: DeleteGroupWorkspaceItem[];
+  workspace_fingerprint?: string;
+}
+
+export interface DeleteGroupWorkspaceOptions {
+  workspaceAction?: "keep" | "auto" | "delete";
+  workspaceFingerprint?: string;
+}
+
+export interface DeleteGroupResult {
+  group_id?: string;
+  deleted?: boolean;
+  workspace?: {
+    status: "none" | "deleted" | "kept" | "kept_owner" | "kept_changed" | "delete_failed";
+    path?: string;
+    message?: string;
+  };
+}
+
+export async function previewDeleteGroup(groupId: string) {
+  return apiJson<GroupDeletePreview>(
+    `/api/v1/groups/${encodeURIComponent(groupId)}/delete_preview?by=user`,
+  );
+}
+
+export async function deleteGroup(groupId: string, options?: DeleteGroupWorkspaceOptions) {
   clearGroupsReadRequest();
-  return apiJson(
-    `/api/v1/groups/${encodeURIComponent(groupId)}?confirm=${encodeURIComponent(groupId)}&by=user`,
+  const params = new URLSearchParams({ confirm: groupId, by: "user" });
+  if (options?.workspaceAction) params.set("workspace_action", options.workspaceAction);
+  if (options?.workspaceFingerprint)
+    params.set("workspace_fingerprint", options.workspaceFingerprint);
+  return apiJson<DeleteGroupResult>(
+    `/api/v1/groups/${encodeURIComponent(groupId)}?${params.toString()}`,
     { method: "DELETE" },
   );
 }

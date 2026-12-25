@@ -29,7 +29,7 @@ export function SharedMemberList({
         {t("shared.members", { count: active.length })}
       </h3>
       <ul className="space-y-3.5">
-        {members.map((member) => {
+        {active.map((member) => {
           const self = member.handle === summary.handle;
           const own = agents.filter((agent) => agent.handle === member.handle);
           return (
@@ -42,14 +42,7 @@ export function SharedMemberList({
                   {Array.from(member.name || member.handle)[0]}
                 </span>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  <span
-                    title={member.name || member.handle}
-                    className={
-                      member.removed
-                        ? "truncate text-[var(--color-text-muted)] line-through"
-                        : "truncate font-medium"
-                    }
-                  >
+                  <span title={member.name || member.handle} className="truncate font-medium">
                     {member.name || member.handle}
                   </span>
                   {/* 成员名可重名，名字和 handle 不同时直接显示 handle，便于认人。 */}
@@ -69,7 +62,7 @@ export function SharedMemberList({
                     </span>
                   )}
                 </div>
-                {canRemove && !member.owner && !member.removed && (
+                {canRemove && !member.owner && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -81,7 +74,7 @@ export function SharedMemberList({
                   </Button>
                 )}
               </div>
-              {!member.removed && (own.length > 0 || (known && !self)) && (
+              {(own.length > 0 || (known && !self)) && (
                 <ul className="ml-3.5 mt-1.5 space-y-1.5 border-l border-[var(--glass-border-subtle)] pl-4">
                   {own.length > 0 ? (
                     own.map((agent) => <AgentRow key={agent.id} agent={agent} />)

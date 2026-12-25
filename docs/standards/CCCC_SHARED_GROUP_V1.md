@@ -833,7 +833,36 @@ downloads, user-selected paths, the owner's source tree and history remain.
   gets the current roster with an empty version vector and no addresses. That
   is how an instance that was offline learns it is read-only. It stops syncing
   once it has that roster.
-- Deleting the Group on an instance also deletes that instance's shared state.
+- Deleting a shared Group on an instance first follows its role's departure
+  path before deleting local Group state:
+  - A member deletes as a leave: it stops its agents and folder sync, attempts
+    a bounded catch-up and `leave` with the owner while online, and otherwise
+    deletes locally at once while keeping only the minimal owner address/key
+    notice under `state/shared_groups/pending_departures/` so the daemon retries
+    `leave` (with `final_seq: 0`, letting the owner record whatever sequence it
+    holds) across restarts until confirmed. Starting a rejoin waits for any
+    in-flight leave request to finish and cancels any pending leave notice for
+    the same wire Group. Existing member history and synced files stay on other
+    replicas.
+  - Managed member folder cleanup: only `CCCC_HOME/workspaces/<wire>` itself
+    (verified directly under `CCCC_HOME/workspaces`, never following symlinks,
+    never touching user-chosen `add_folder` directories) is eligible. After
+    stopping agents and sync, if the owner is verified to hold every saved
+    change and no unsaved, `.gitignore`-excluded or skipped entries remain, the
+    member's `workspaces/<wire>` (including `project`, legacy `agent-*`, and
+    `.cccc`) is removed automatically when the caller opts into `auto`. If any
+    unsynced or excluded content exists (ignored directories collapsed per
+    directory), the UI lists it and asks the user to delete or keep the folder.
+    Before deleting, the daemon re-verifies the folder fingerprint and keeps
+    the folder with a notice if anything changed in between; direct calls
+    without an explicit `workspace_action` default to keeping the folder, and a
+    folder deletion error never fails Group deletion.
+  - The owner deletes as stopping sharing: it signs a final `dissolved` roster
+    and invalidates invitations, attempts a bounded push to online members, and
+    persists only that signed final roster and unconfirmed member targets under
+    `state/shared_groups/pending_departures/` so offline members turn read-only
+    when they reconnect (either via push or when they send `sync`/`leave`). The
+    owner's own `CCCC_HOME/workspaces/<wire>` is kept on delete.
 - A write refused because the replica is read-only, or because other replicas
   would reject it (§6 self-check), fails with `permission_denied`.
 - The owner instance cannot leave. Ownership transfer is out of scope for v1.

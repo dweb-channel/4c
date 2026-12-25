@@ -89,3 +89,19 @@ it("群主独自一人时说明对方的 Agent 如何出现", () => {
   render({ group_id: "g", shared: true, owner: true, handle: "al", members: [owner] });
   expect(host.textContent).toContain(layout.shared.aloneHint);
 });
+
+it("不显示已退出或已移除的成员及其 Agent", () => {
+  render({
+    group_id: "g",
+    shared: true,
+    owner: true,
+    handle: "al",
+    members: [owner, { handle: "thelper", name: "thelper", owner: false, removed: true, seq: 2 }],
+    agents: [{ id: "thelper-dev", handle: "thelper", title: "助手", enabled: true }],
+  });
+  const items = [...host.querySelectorAll("#shared-members ~ ul > li")];
+  expect(items).toHaveLength(1);
+  expect(host.textContent).not.toContain("thelper");
+  expect(host.textContent).not.toContain("thelper-dev");
+  expect(host.textContent).toContain(layout.shared.aloneHint);
+});
