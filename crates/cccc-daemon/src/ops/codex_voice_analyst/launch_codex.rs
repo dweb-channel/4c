@@ -43,6 +43,7 @@ impl AnalystSession {
         resume_thread_id: Option<String>,
         expected: Option<Change>,
         purpose: SessionPurpose,
+        runtime_mode: cccc_contracts::RuntimeMode,
         cancellation: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> io::Result<Self> {
         Self::launch_prepared_with_cancel_and_mode(
@@ -53,7 +54,7 @@ impl AnalystSession {
             resume_thread_id,
             expected,
             purpose,
-            cccc_contracts::RuntimeMode::Default,
+            runtime_mode,
             cancellation,
         )
         .await
@@ -137,8 +138,7 @@ impl AnalystSession {
             purpose,
             runtime_mode,
         } = config;
-        let structured_stream = purpose != SessionPurpose::VoiceSecretary
-            && runtime_mode == cccc_contracts::RuntimeMode::Structured;
+        let structured_stream = runtime_mode == cccc_contracts::RuntimeMode::Structured;
         process::validate_loopback_endpoint(&endpoint)?;
         let socket =
             lifecycle_timing::run("codex.connect", protocol::connect_with_retry(&endpoint)).await?;

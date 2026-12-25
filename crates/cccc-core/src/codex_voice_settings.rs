@@ -261,25 +261,7 @@ pub fn resolve(
     settings: &AgentRuntimeSettings,
     custom_environment: &BTreeMap<String, String>,
 ) -> io::Result<ResolvedAgentRuntime> {
-    resolve_runtime(home, settings, custom_environment, true).map(for_chet)
-}
-
-/// The settings as the Secretary launches them, in the mode they name.
-pub(crate) fn resolve_for_secretary(
-    home: &HomeLayout,
-    settings: &AgentRuntimeSettings,
-    custom_environment: &BTreeMap<String, String>,
-) -> io::Result<ResolvedAgentRuntime> {
     resolve_runtime(home, settings, custom_environment, true)
-}
-
-/// Chet has no terminal of its own in Claude and Codex: CCCC shows the
-/// conversation, whatever mode the settings or a Profile name.
-fn for_chet(mut resolved: ResolvedAgentRuntime) -> ResolvedAgentRuntime {
-    if matches!(resolved.runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
-        resolved.runtime_mode = RuntimeMode::Structured;
-    }
-    resolved
 }
 
 /// Compare with a live launch without creating directories or migrating secrets.
@@ -288,7 +270,7 @@ pub fn resolve_existing(
     settings: &AgentRuntimeSettings,
     custom_environment: &BTreeMap<String, String>,
 ) -> io::Result<ResolvedAgentRuntime> {
-    resolve_runtime(home, settings, custom_environment, false).map(for_chet)
+    resolve_runtime(home, settings, custom_environment, false)
 }
 
 fn resolve_runtime(
@@ -348,6 +330,11 @@ fn resolve_runtime(
     validation::validate_private_environment(&resolved.environment)?;
     if matches!(resolved.runtime, ActorRuntime::Grok | ActorRuntime::Hermes) {
         resolved.runtime_mode = RuntimeMode::Acp;
+    }
+    // Neither voice role has a terminal of its own in these: CCCC shows the
+    // conversation, whatever mode the settings or a Profile name.
+    if matches!(resolved.runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
+        resolved.runtime_mode = RuntimeMode::Structured;
     }
     Ok(resolved)
 }

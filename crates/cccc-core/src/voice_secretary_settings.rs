@@ -79,7 +79,7 @@ pub fn resolve(
             "Global Voice Secretary is not configured",
         )
     })?;
-    let resolved = codex_voice_settings::resolve_for_secretary(home, &runtime, environment)?;
+    let resolved = codex_voice_settings::resolve(home, &runtime, environment)?;
     if !supports_runtime(resolved.runtime, resolved.runtime_mode) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -93,9 +93,7 @@ pub fn resolve(
 pub fn supports_runtime(runtime: ActorRuntime, mode: RuntimeMode) -> bool {
     // Vibe combines session, user and workspace MCP settings. The Secretary
     // requires a launch surface that admits only its task-bound CCCC server.
-    // It also has no `structured` adapter: its Claude and Codex keep their own launch.
     runtime != ActorRuntime::Vibe
-        && mode != RuntimeMode::Structured
         && codex_voice_settings::supports_structured_runtime(runtime, mode)
 }
 

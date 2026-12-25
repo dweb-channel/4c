@@ -147,13 +147,6 @@ pub(super) async fn cleanup_secretary_owner(
     secretary_owner::cleanup(home, cwd).await
 }
 
-pub(super) fn remove_secretary_settings(
-    home: &cccc_core::HomeLayout,
-    owner: &str,
-) -> io::Result<()> {
-    command::remove_settings_owner(home, owner)
-}
-
 pub(super) fn analyst_settings_owner(home: &cccc_core::HomeLayout) -> String {
     command::analyst_settings_owner(home)
 }
@@ -308,9 +301,6 @@ async fn launch_inner(
         &arguments,
         &prepared.launch_environment,
     )?;
-    if purpose == SessionPurpose::VoiceSecretary {
-        secretary_owner::record(cwd, &prepared)?;
-    }
     command
         .current_dir(cwd)
         .env_clear()

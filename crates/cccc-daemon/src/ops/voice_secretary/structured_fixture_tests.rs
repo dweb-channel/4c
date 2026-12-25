@@ -73,6 +73,20 @@ async fn all_structured_adapters_run_fixed_tasks_without_analyst_authority() {
         std::fs::create_dir(&events).expect("events");
         let provider = temp.path().join("provider");
         std::fs::create_dir(&provider).expect("provider");
+        if runtime == ActorRuntime::Claude {
+            // The answer a user gives Claude's trust question, in this directory only.
+            let workspace = temp
+                .path()
+                .canonicalize()
+                .expect("canonical fixture")
+                .join("cccc/voice-secretary/workspace");
+            std::fs::create_dir(provider.join("claude")).expect("Claude settings");
+            cccc_core::fs::write_json(
+                &provider.join("claude/.claude.json"),
+                &json!({"projects":{workspace.to_string_lossy():{"hasTrustDialogAccepted":true}}}),
+            )
+            .expect("trusted fixture workspace");
+        }
         let mode = if runtime.supports_acp_mode() {
             RuntimeMode::Acp
         } else {
@@ -202,7 +216,7 @@ async fn all_structured_adapters_run_fixed_tasks_without_analyst_authority() {
                     })
                 })
                 .await;
-            } else if text.contains("DISCONNECT") && runtime != ActorRuntime::Claude {
+            } else if text.contains("DISCONNECT") {
                 wait_until(|| {
                     jobs.load(id).is_ok_and(|t| {
                         t.phase == SecretaryTaskPhase::Unconfirmed && t.cleanup_confirmed
@@ -319,8 +333,6 @@ async fn all_structured_adapters_run_fixed_tasks_without_analyst_authority() {
             .expect("daemon task")
             .expect("daemon");
         if runtime == ActorRuntime::Claude {
-            // Fixture control services allow straggling kill/list readers, then exit.
-            tokio::time::sleep(Duration::from_millis(700)).await;
             let settings_dir = home.daemon_dir().join("claude-managed");
             assert_eq!(
                 std::fs::read_dir(settings_dir)

@@ -91,7 +91,7 @@ fn qoder_and_vibe_use_explicit_acp_in_chet_and_only_qoder_is_available_to_the_se
 }
 
 #[test]
-fn chet_alone_runs_claude_and_codex_structured_and_keeps_their_conversation() {
+fn voice_roles_run_claude_and_codex_structured_and_keep_their_conversation() {
     use cccc_contracts::RuntimeMode;
 
     for runtime in [ActorRuntime::Claude, ActorRuntime::Codex] {
@@ -112,7 +112,7 @@ fn chet_alone_runs_claude_and_codex_structured_and_keeps_their_conversation() {
         terminal.runtime_mode = RuntimeMode::Default;
         assert!(!runtime_identity_changed(&terminal, &resolved));
         assert_eq!(resolved.launched_as(terminal.fingerprint()), Some(terminal));
-        assert!(!crate::voice_secretary_settings::supports_runtime(
+        assert!(crate::voice_secretary_settings::supports_runtime(
             runtime,
             RuntimeMode::Structured
         ));

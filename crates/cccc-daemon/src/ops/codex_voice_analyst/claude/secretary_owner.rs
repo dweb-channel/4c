@@ -1,9 +1,10 @@
-//! Task-owned Agent View jobs need control cleanup, not process-group inference.
+//! Agent View jobs an earlier version left for the Secretary need control
+//! cleanup, not process-group inference.
 use super::*;
 use cccc_core::HomeLayout;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct Owner {
     config_dir: PathBuf,
     settings_path: PathBuf,
@@ -14,16 +15,6 @@ pub(super) fn path(cwd: &Path) -> io::Result<PathBuf> {
         .parent()
         .ok_or_else(|| io::Error::other("Secretary task directory is missing"))?
         .join("claude-owner.json"))
-}
-
-pub(super) fn record(cwd: &Path, prepared: &command::PreparedClaude) -> io::Result<()> {
-    cccc_core::fs::write_json(
-        &path(cwd)?,
-        &Owner {
-            config_dir: prepared.config_dir.clone(),
-            settings_path: prepared.settings_path.clone(),
-        },
-    )
 }
 
 pub(super) async fn cleanup(home: &HomeLayout, cwd: &Path) -> io::Result<()> {

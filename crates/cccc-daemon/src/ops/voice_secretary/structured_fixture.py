@@ -6,7 +6,6 @@ import os
 import re
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -125,7 +124,8 @@ if "--version" in args:
     print("2.1.291" if runtime == "claude" else "2.1.4" if runtime == "opencode" else "1.18.33")
     sys.exit(0)
 
-# Claude's existing adapter uses Agent View's control socket and transcript.
+# The Secretary runs `claude -p`; `--fixture-control` stands for the Agent View
+# job an earlier version left behind.
 if runtime == "claude":
     if "--settings" in args:
         settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
@@ -133,30 +133,40 @@ if runtime == "claude":
         assert Path(args[args.index("--settings") + 1]).stat().st_mode & 0o077 == 0
         os.environ.update(settings.get("env", {}))
     root = Path(os.environ["CLAUDE_CONFIG_DIR"]).resolve()
-    if "--bg" in args:
-        assert "--strict-mcp-config" in args
+    if "-p" in args:
+        assert "--strict-mcp-config" in args and "--resume" not in args
+        server = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["cccc"]["env"]
+        assert server["CCCC_MCP_TOOL_PROFILE"] == "secretary-task"
+        assert "CCCC_SECRETARY_TASK_TOKEN" not in server and server["CCCC_SECRETARY_TASK_TOKEN_FILE"]
+        assert "CCCC_SECRETARY_STRUCTURED_FIXTURE" not in os.environ, "the host's values stay with the host"
         if os.environ.get("SECRETARY_FIXTURE_REJECT_LAUNCH"):
             print("Offline launch rejected", file=sys.stderr)
             sys.exit(2)
-        ready = root / "fixture-ready"
-        ready.unlink(missing_ok=True)
-        old_socket = Path("/tmp") / ("cc-daemon-" + str(os.getuid())) / hashlib.sha256(str(root).encode()).hexdigest()[:8] / "control.sock"
-        deadline = time.monotonic() + 4
-        while old_socket.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        # Native Agent View filters caller environment; each worker reads its
-        # own settings file. A first worker's grant must not reach later jobs.
-        worker_env = {key: value for key, value in os.environ.items() if key in ("HOME", "PATH", "CLAUDE_CONFIG_DIR", "LANG")}
-        child = subprocess.Popen([sys.argv[0], "--fixture-control", "--settings", args[args.index("--settings") + 1]], env=worker_env,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
-        # Real Agent View launch returns after the managed job appears.
-        ready = root / "fixture-ready"
-        deadline = time.monotonic() + 4
-        while not ready.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert ready.exists()
-        print("started · abcdef12")
+        session_id = args[args.index("--session-id") + 1]
+
+        def claude_event(value):
+            print(json.dumps(value), flush=True)
+
+        for line in sys.stdin:
+            record = json.loads(line)
+            if record["type"] == "control_request":
+                claude_event({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": record["request_id"], "response": {}}})
+                continue
+            named = {"user_message_uuid": record["uuid"], "user_message_uuids": [record["uuid"]]}
+            claude_event({"type": "system", "subtype": "init", "session_id": session_id,
+                          "mcp_servers": [{"name": "cccc", "status": "connected"}]})
+            context = packet(record["message"]["content"])
+            text = context["inputs"][0]["text"]
+            if "DISCONNECT" in text:
+                sys.exit(0)
+            if "HOLD" in text:
+                continue
+            submit(context)
+            claude_event({"type": "assistant", "parent_tool_use_id": None, **named, "message": {
+                "id": "msg-" + current_task_id, "content": [{"type": "text", "text": "submitted"}]}})
+            claude_event({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1,
+                          "result": "", **named})
         sys.exit(0)
     short = "abcdef12"
     transcript = root / "projects/fixture" / (session_id + ".jsonl")

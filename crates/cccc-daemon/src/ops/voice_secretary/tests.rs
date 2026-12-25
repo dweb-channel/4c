@@ -1620,7 +1620,11 @@ fn profiles_match_analyst_structured_runtimes_including_both_grok_and_hermes_mod
         let resolved = resolve_runtime(&fixture.home).expect("resolve all supported adapters");
         assert_eq!(resolved.runtime, runtime);
         let both_modes = matches!(runtime, ActorRuntime::Grok | ActorRuntime::Hermes);
-        let effective_mode = if both_modes { RuntimeMode::Acp } else { mode };
+        let effective_mode = match runtime {
+            ActorRuntime::Claude | ActorRuntime::Codex => RuntimeMode::Structured,
+            _ if both_modes => RuntimeMode::Acp,
+            _ => mode,
+        };
         assert_eq!(resolved.runtime_mode, effective_mode);
         // Reuse the existing Analyst resolver to enforce alignment.
         let analyst = cccc_core::codex_voice_settings::resolve(
@@ -1633,12 +1637,7 @@ fn profiles_match_analyst_structured_runtimes_including_both_grok_and_hermes_mod
         )
         .expect("Analyst parity");
         assert_eq!(analyst.runtime, resolved.runtime);
-        let analyst_mode = if matches!(runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
-            RuntimeMode::Structured
-        } else {
-            effective_mode
-        };
-        assert_eq!(analyst.runtime_mode, analyst_mode);
+        assert_eq!(analyst.runtime_mode, effective_mode);
         if runtime.supports_acp_mode() && !both_modes {
             profiles
                 .upsert(

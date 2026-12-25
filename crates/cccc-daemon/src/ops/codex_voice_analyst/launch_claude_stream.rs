@@ -1,5 +1,6 @@
-//! A Claude member or Chet in `structured` mode: `claude -p` over stream-json,
-//! which goes on with the conversation the terminal had, and the other way.
+//! A Claude member or voice role in `structured` mode: `claude -p` over
+//! stream-json. A member and Chet go on with the conversation the terminal had,
+//! and the other way.
 use super::claude_stream::{self, ClaudeStreamClient, StreamContext};
 use super::*;
 use cccc_core::GroupStore;
@@ -29,6 +30,10 @@ pub(super) enum StreamOwner<'a> {
         private_values: Vec<String>,
         resume: Option<String>,
     },
+    /// The Secretary, which keeps no conversation and none of the host's values.
+    Secretary {
+        own_environment: BTreeMap<String, String>,
+    },
 }
 
 impl AnalystSession {
@@ -39,6 +44,12 @@ impl AnalystSession {
         mut environment: BTreeMap<String, String>,
         owner: StreamOwner<'_>,
     ) -> io::Result<Self> {
+        let purpose = match &owner {
+            StreamOwner::Member(_) => SessionPurpose::Actor,
+            StreamOwner::Chet { .. } => SessionPurpose::VoiceAnalyst,
+            StreamOwner::Secretary { .. } => SessionPurpose::VoiceSecretary,
+        };
+        let secretary = purpose == SessionPurpose::VoiceSecretary;
         let (actor, own_environment, private_values, requested) = match owner {
             StreamOwner::Member(actor) => (
                 Some(actor),
@@ -51,6 +62,10 @@ impl AnalystSession {
                 private_values,
                 resume,
             } => (None, own_environment, private_values, resume),
+            StreamOwner::Secretary { own_environment } => {
+                let private_values = nonempty_environment_values(&own_environment);
+                (None, own_environment, private_values, None)
+            }
         };
         let (group_id, actor_id) = actor.map_or(("", "user"), |actor| actor.ids);
         if claude_pty_session::command_selects_session(&command) {
@@ -60,7 +75,7 @@ impl AnalystSession {
             ));
         }
         // A member's requests reach the user here, so only its own command skips
-        // them. Chet also works while nobody watches, and never asked.
+        // them. Voice roles also work while nobody watches, and never asked.
         let skips_permissions =
             actor.is_none() || command.is_empty() || command.iter().any(|arg| arg == BYPASS);
         let generation = uuid::Uuid::new_v4().simple().to_string();
@@ -111,11 +126,14 @@ impl AnalystSession {
                 mcp_environment[cccc_core::owned_mcp::BINDING_FILE_ENV] = json!(file);
             }
         } else {
-            environment.insert("CCCC_MCP_TOOL_PROFILE".into(), "full".into());
+            if let Some(profile) = task_tool_profile(purpose, Some("full")) {
+                environment.insert("CCCC_MCP_TOOL_PROFILE".into(), profile.into());
+            }
             for key in [
                 "CCCC_MCP_TOOL_PROFILE",
                 ORIGIN_ENV,
                 cccc_contracts::group_terminal::CHET_INSTANCE_ENV,
+                "CCCC_SECRETARY_TASK_TOKEN_FILE",
             ] {
                 if let Some(value) = environment.get(key) {
                     mcp_environment[key] = json!(value);
@@ -132,20 +150,26 @@ impl AnalystSession {
                 .filter(|(key, _)| key.starts_with("CCCC_") || key.as_str() == "PATH")
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
+        // One Secretary runs at a time. Its file holds the task grant, so it
+        // goes with the session.
+        let settings_owner = match (&actor, secretary) {
+            (Some(_), _) => format!("actor:{group_id}:{actor_id}"),
+            (None, true) => "voice-secretary".into(),
+            (None, false) => claude::analyst_settings_owner(home),
+        };
+        let mut private_settings = PrivateSettings(
+            secretary
+                .then(|| claude::settings_path(home, &settings_owner))
+                .into_iter()
+                .collect(),
+        );
         let prepared = claude::prepare_with_host(
             home,
             &command,
             &settings_environment,
             &binding.root,
-            &actor.map_or_else(
-                || claude::analyst_settings_owner(home),
-                |_| format!("actor:{group_id}:{actor_id}"),
-            ),
-            if actor.is_some() {
-                SessionPurpose::Actor
-            } else {
-                SessionPurpose::VoiceAnalyst
-            },
+            &settings_owner,
+            purpose,
             json!({"command":cccc,"args":["mcp"],"env":mcp_environment}),
             // The process gets all of it, so its settings directory is found from the same.
             &inherited,
@@ -210,7 +234,7 @@ impl AnalystSession {
         }
         let command = cccc_runtime::prepare_pty_command(&arguments, &environment);
         let (owner, stdin, stdout, stderr) =
-            process::spawn_piped_with_errors(&command, &binding.root, &environment)?;
+            process::spawn_piped_with_errors(&command, &binding.root, &environment, secretary)?;
         let owner = Arc::new(owner);
         let errors = read_errors(stderr);
         let protocol = match ClaudeStreamClient::new(
@@ -266,11 +290,26 @@ impl AnalystSession {
             process: Some(owner),
             auxiliary_processes: Vec::new(),
             native_tui_command: None,
-            cleanup_paths: Vec::new(),
+            cleanup_paths: std::mem::take(&mut private_settings.0),
             thread_resumed: resumed.is_some(),
             launch_mode: RuntimeMode::Structured,
             delegations: tokio::sync::Mutex::new(HashMap::new()),
         })
+    }
+}
+
+/// Removes a file with a task grant when the start fails.
+struct PrivateSettings(Vec<PathBuf>);
+
+impl Drop for PrivateSettings {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            if let Err(error) = std::fs::remove_file(path)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "a stopped Secretary's settings file could not be removed");
+            }
+        }
     }
 }
 

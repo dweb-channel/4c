@@ -59,12 +59,6 @@ impl AnalystSession {
                 )
             },
         );
-        let tool_profile = task_tool_profile(purpose, tool_profile);
-        let settings_key = if purpose == SessionPurpose::VoiceSecretary {
-            format!("voice-secretary:{generation}")
-        } else {
-            settings_key
-        };
         environment.insert("CCCC_GROUP_ID".into(), group_id.into());
         environment.insert("CCCC_ACTOR_ID".into(), actor_id.into());
         if let Some(tool_profile) = tool_profile {
@@ -94,11 +88,6 @@ impl AnalystSession {
         }
         if let Some(tool_profile) = tool_profile {
             mcp_environment.insert("CCCC_MCP_TOOL_PROFILE".into(), json!(tool_profile));
-        }
-        if purpose == SessionPurpose::VoiceSecretary
-            && let Some(path) = environment.get("CCCC_SECRETARY_TASK_TOKEN_FILE")
-        {
-            mcp_environment.insert("CCCC_SECRETARY_TASK_TOKEN_FILE".into(), json!(path));
         }
         if actor.is_none()
             && let Some(origin) = environment.get(cccc_core::voice_notifications::ORIGIN_ENV)
@@ -207,7 +196,7 @@ impl AnalystSession {
                 job_absence_confirmed: true,
             }),
         };
-        let mut launched = match result {
+        let launched = match result {
             Ok(launched) => launched,
             Err(failure) => {
                 if failure.job_absence_confirmed
@@ -216,13 +205,6 @@ impl AnalystSession {
                     crate::session_owner::confirm_detached_work_stopped(group_id, actor_id)?;
                 }
                 let error = failure.error;
-                if purpose == SessionPurpose::VoiceSecretary
-                    && claude::cleanup_secretary_owner(home, &binding.root)
-                        .await
-                        .is_ok()
-                {
-                    claude::remove_secretary_settings(home, &settings_key)?;
-                }
                 if let Some((group_id, actor_id)) = actor
                     && failure.resume_selected
                     && let Some(attempt) = resume_attempt.as_ref()
@@ -242,14 +224,6 @@ impl AnalystSession {
                 return Err(error);
             }
         };
-        if purpose == SessionPurpose::VoiceSecretary {
-            launched
-                .cleanup_paths
-                .push(claude::settings_path(home, &settings_key));
-            launched
-                .cleanup_paths
-                .push(claude::secretary_owner_path(&binding.root)?);
-        }
         // A resumed job's saved options, model included, were verified
         // against these arguments before the session opened. Without its
         // record, the next start could not tell this conversation apart.

@@ -2,8 +2,8 @@
 //! server requests into CCCC's canonical structured stream events.
 //!
 //! Used exclusively when Codex runs in `RuntimeMode::Structured` for a Group
-//! actor or Chet. Default TUI Codex and the Voice Secretary keep raw
-//! `app-server` frames untouched.
+//! actor or a voice role. Default TUI Codex keeps raw `app-server` frames
+//! untouched.
 
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
