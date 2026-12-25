@@ -423,8 +423,13 @@ async fn inbox_read(
 ) -> ApiResult {
     let mut args = body_object(body)?;
     args.insert("group_id".into(), Value::String(group_id));
-    args.insert("actor_id".into(), Value::String(actor_id));
     args.insert("by".into(), Value::String("user".into()));
+    if matches!(actor_id.trim(), "user" | "@user") {
+        // Dedicated user-only cursor advance; keeps MCP's `inbox_read("user")`
+        // rejection intact while letting authenticated companion clients clear `done_unread`.
+        return call(&state, "user_mark_read", args).await;
+    }
+    args.insert("actor_id".into(), Value::String(actor_id));
     call(&state, "inbox_read", args).await
 }
 

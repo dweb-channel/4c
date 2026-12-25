@@ -136,6 +136,7 @@ impl CompanionDeviceStore {
         let scopes = normalize_scopes(request.scopes);
         let allowed_groups = normalize_groups(request.allowed_groups);
         let label = sanitize_label(&request.label, "Companion device");
+        let base_url = normalize_base_url(request.base_url.as_deref())?;
         let pairing_id = format!("pair_{}", Uuid::new_v4().simple());
         let pairing_code = random_hex(16);
         let now = Utc::now();
@@ -159,15 +160,20 @@ impl CompanionDeviceStore {
             Ok(())
         })?;
 
-        let qr_payload = serde_json::json!({
+        let mut qr_map = serde_json::json!({
             "v": 1,
             "host_id": identity.peer_id,
             "host_public_key": identity.public_key_b64,
             "pairing_id": pairing_id,
             "pairing_code": pairing_code,
             "expires_at": expires_at,
-        })
-        .to_string();
+        });
+        if let Some(ref url) = base_url
+            && let Some(obj) = qr_map.as_object_mut()
+        {
+            obj.insert("base_url".into(), serde_json::Value::String(url.clone()));
+        }
+        let qr_payload = qr_map.to_string();
 
         Ok(PairingSessionResponse {
             pairing_id,
@@ -178,6 +184,7 @@ impl CompanionDeviceStore {
             scopes,
             allowed_groups,
             expires_at,
+            base_url,
             qr_payload,
         })
     }
@@ -441,6 +448,28 @@ fn sanitize_label(raw: &str, fallback: &str) -> String {
     chosen.chars().take(MAX_LABEL_CHARS).collect()
 }
 
+fn normalize_base_url(raw: Option<&str>) -> io::Result<Option<String>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "base_url must start with http:// or https://",
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 fn decode_ed25519_public_key(public_key_b64: &str) -> io::Result<Vec<u8>> {
     let raw = base64::engine::general_purpose::STANDARD
         .decode(public_key_b64)
@@ -524,6 +553,7 @@ mod tests {
                 scopes: vec![DeviceScope::Read, DeviceScope::Reply],
                 allowed_groups: vec!["g_demo".into()],
                 ttl_seconds: Some(120),
+                base_url: None,
             })
             .expect("create session");
 

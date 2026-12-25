@@ -3,7 +3,10 @@
 //! permissions, actor working state, and user unread inbox) — zero duplicate
 //! state and zero full transcripts.
 
-use super::operation::{Operation, Policy::Read};
+use super::operation::{
+    Operation,
+    Policy::{Read, Write},
+};
 use cccc_contracts::needs_you::{GroupNeedsYouCounts, NeedsYouItem, NeedsYouKind, NeedsYouSummary};
 use cccc_contracts::reply_question::{self, Stored};
 use cccc_contracts::{DaemonRequest, Event, utc_now};
@@ -13,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 
-use crate::dispatch::{OpError, OpResult, object, store};
+use crate::dispatch::{OpError, OpResult, object, required_arg, store, string_arg};
 use crate::ops::{actor_runtime_status, local_headless, working_state};
 
 const MAX_SUMMARY_CHARS: usize = 160;
@@ -23,8 +26,42 @@ const MAX_UNREAD_SCAN_PER_GROUP: usize = 50;
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
         "needs_you_summary" => Operation::new(Read, summary),
+        "user_mark_read" => Operation::new(Write, user_mark_read),
         _ => return None,
     })
+}
+
+fn user_mark_read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    if string_arg(request, "by").as_deref() != Some("user") {
+        return Err(OpError::new(
+            "permission_denied",
+            "only the user may advance the user read cursor",
+        ));
+    }
+    let group_id = required_arg(request, "group_id")?;
+    let group_store = store(home)?;
+    let group = group_store.load(&group_id).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            OpError::new("group_not_found", format!("group not found: {group_id}"))
+        } else {
+            OpError::io(err)
+        }
+    })?;
+    let event_id = string_arg(request, "event_id");
+    let (cursor_id, ts, updated) =
+        inbox::set_user_cursor(home, &group.group_id, event_id.as_deref()).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                OpError::new("event_not_found", err.to_string())
+            } else {
+                OpError::io(err)
+            }
+        })?;
+    object(json!({
+        "group_id": group.group_id,
+        "event_id": cursor_id,
+        "ts": ts,
+        "updated": updated,
+    }))
 }
 
 fn summary(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -417,5 +454,26 @@ mod tests {
             parsed.items[1].resolution_event_id.as_deref(),
             Some(done.id.as_str())
         );
+
+        // 3. Marking read up to `done.id` clears done_unread and is idempotent on replay.
+        let mark_req = DaemonRequest {
+            v: 1,
+            op: "user_mark_read".into(),
+            args: json!({"group_id": group.group_id, "by": "user", "event_id": done.id})
+                .as_object()
+                .cloned()
+                .expect("args"),
+        };
+        let first_mark = user_mark_read(&home, &mark_req).expect("first mark");
+        assert_eq!(first_mark["updated"], true);
+        let second_mark = user_mark_read(&home, &mark_req).expect("idempotent mark");
+        assert_eq!(second_mark["updated"], false);
+
+        let after: NeedsYouSummary =
+            serde_json::from_value(Value::Object(summary(&home, &req).expect("after summary")))
+                .expect("deserialize after");
+        assert_eq!(after.groups[0].unread_count, 0);
+        assert_eq!(after.items.len(), 1);
+        assert_eq!(after.items[0].kind, NeedsYouKind::WaitingReply);
     }
 }
