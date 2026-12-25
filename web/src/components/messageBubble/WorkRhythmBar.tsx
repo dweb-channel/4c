@@ -128,6 +128,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
         (item) =>
           item &&
           item.kind !== "plan" &&
+          item.kind !== "queued" &&
           !isPureThinkingItem(item) &&
           !isInternalReplyTool(item) &&
           cleanStep(item.summary || item.tool_name, resolveToolLabel).label,

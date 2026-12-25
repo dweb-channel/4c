@@ -531,7 +531,12 @@ export function buildInlineLiveTurnModel(args: {
         const g = renderGroups[gIdx];
         if (
           g.kind !== "message" &&
-          g.entries.some((e) => e.activity.kind !== "plan" && !isInternalCcccReplyTool(e.activity))
+          g.entries.some(
+            (e) =>
+              e.activity.kind !== "plan" &&
+              e.activity.kind !== "queued" &&
+              !isInternalCcccReplyTool(e.activity),
+          )
         ) {
           lastRealToolGroupIdx = gIdx;
         }
@@ -594,7 +599,7 @@ export function buildInlineLiveTurnModel(args: {
               }));
               continue;
             }
-            if (isInternalCcccReplyTool(act)) continue;
+            if (act.kind === "queued" || isInternalCcccReplyTool(act)) continue;
             const actTsMs = parseTsMs(act.ts || group.ts);
             const step: InlineToolStep = {
               id: entry.id,
