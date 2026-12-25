@@ -1460,5 +1460,33 @@
     "rejectedReason": "Not sent to {{name}}: {{reason}}",
     "unknownReason": "Result unknown: {{reason}}",
     "notSentReason": "This was not sent: {{reason}}"
+  },
+  "workRhythm": {
+    "elapsed": "{{duration}}",
+    "failedPrefix": "Failed: {{label}}",
+    "tools": {
+      "actor": "Inspect members",
+      "actor_notes": "Member notes",
+      "agent_state": "Update state",
+      "backlog": "Update backlog",
+      "capability_search": "Search skills",
+      "capability_use": "Load skill",
+      "connect": "Cross-group link",
+      "context_get": "Read context",
+      "coordination": "Sync coordination",
+      "debug": "Diagnostics",
+      "file": "Read file",
+      "file_send": "Send attachment",
+      "group": "Group info",
+      "help": "Protocol help",
+      "message_deliver": "Deliver message",
+      "message_history": "Message history",
+      "presentation": "Update board",
+      "repo": "Repository",
+      "runtime_list": "Detect runtimes",
+      "task": "Update tasks",
+      "terminal": "Inspect terminal",
+      "tracker": "Track status"
+    }
   }
 }

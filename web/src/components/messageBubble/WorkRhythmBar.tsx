@@ -3,32 +3,35 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { StreamingActivity } from "../../types";
 
-const CCCC_MCP_TOOL_LABELS: Record<string, string> = {
-  actor: "查看成员",
-  actor_notes: "成员备注",
-  agent_state: "更新状态",
-  backlog: "更新待办池",
-  capability_search: "检索能力",
-  capability_use: "加载能力",
-  connect: "跨群连接",
-  context_get: "读取上下文",
-  coordination: "同步协调",
-  debug: "诊断状态",
-  file: "读取文件",
-  file_send: "发送附件",
-  group: "工作组信息",
-  help: "查阅协议",
-  message_deliver: "消息投递",
-  message_history: "历史消息",
-  presentation: "更新看板",
-  repo: "代码仓库",
-  runtime_list: "运行时检测",
-  task: "更新任务板",
-  terminal: "查看终端",
-  tracker: "状态追踪",
+const DEFAULT_CCCC_TOOL_LABELS: Record<string, string> = {
+  actor: "Inspect members",
+  actor_notes: "Member notes",
+  agent_state: "Update state",
+  backlog: "Update backlog",
+  capability_search: "Search skills",
+  capability_use: "Load skill",
+  connect: "Cross-group link",
+  context_get: "Read context",
+  coordination: "Sync coordination",
+  debug: "Diagnostics",
+  file: "Read file",
+  file_send: "Send attachment",
+  group: "Group info",
+  help: "Protocol help",
+  message_deliver: "Deliver message",
+  message_history: "Message history",
+  presentation: "Update board",
+  repo: "Repository",
+  runtime_list: "Detect runtimes",
+  task: "Update tasks",
+  terminal: "Inspect terminal",
+  tracker: "Track status",
 };
 
-function cleanStep(value: string | undefined): { label: string; failed: boolean } {
+function cleanStep(
+  value: string | undefined,
+  resolveToolLabel?: (key: string, fallback: string) => string,
+): { label: string; failed: boolean } {
   const raw = String(value || "")
     .replace(/\s+/g, " ")
     .trim();
@@ -41,7 +44,8 @@ function cleanStep(value: string | undefined): { label: string; failed: boolean 
   const ccccMatch = /^(?:mcp__?cccc__?)?cccc_([a-z0-9_]+)$/i.exec(body);
   if (ccccMatch) {
     const key = ccccMatch[1].toLowerCase();
-    return { label: CCCC_MCP_TOOL_LABELS[key] || key.replace(/_/g, " "), failed };
+    const fallback = DEFAULT_CCCC_TOOL_LABELS[key] || key.replace(/_/g, " ");
+    return { label: resolveToolLabel ? resolveToolLabel(key, fallback) : fallback, failed };
   }
   const genericMcp = /^mcp__?([a-z0-9_-]+)__([a-z0-9_-]+)$/i.exec(body);
   if (genericMcp) {
@@ -82,20 +86,24 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
 }) {
   const { t } = useTranslation("chat");
   const [expanded, setExpanded] = useState(false);
+  const resolveToolLabel = (key: string, fallback: string) =>
+    t(`workRhythm.tools.${key}`, { defaultValue: fallback });
+  const formatFailed = (label: string) =>
+    t("workRhythm.failedPrefix", { label, defaultValue: `Failed: ${label}` });
   const rawItems = Array.isArray(activities)
     ? activities.filter(
         (item) =>
           item &&
           item.kind !== "plan" &&
           !isInternalReplyTool(item) &&
-          cleanStep(item.summary || item.tool_name).label,
+          cleanStep(item.summary || item.tool_name, resolveToolLabel).label,
       )
     : [];
   if (rawItems.length === 0) return null;
 
   const succeededLabels = new Set<string>();
   const parsedItems = rawItems.map((item) => {
-    const parsed = cleanStep(item.summary || item.tool_name);
+    const parsed = cleanStep(item.summary || item.tool_name, resolveToolLabel);
     if (!parsed.failed) succeededLabels.add(parsed.label);
     return { item, ...parsed };
   });
@@ -104,7 +112,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
 
   const uniqueLabels: string[] = [];
   for (const entry of items) {
-    const display = entry.failed ? `失败: ${entry.label}` : entry.label;
+    const display = entry.failed ? formatFailed(entry.label) : entry.label;
     if (display && !uniqueLabels.includes(display)) {
       uniqueLabels.push(display.length > 26 ? `${display.slice(0, 25)}…` : display);
     }
@@ -112,7 +120,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
   }
   const duration = formatDurationSeconds(rawItems, messageTs);
   const durationLabel = duration
-    ? t("workRhythm.elapsed", { duration, defaultValue: `用时 ${duration}` })
+    ? t("workRhythm.elapsed", { duration, defaultValue: duration })
     : "";
   const summaryLine = [
     ...uniqueLabels,
@@ -154,7 +162,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
         <ul className="mt-1 ml-1 space-y-1 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">
           {items.map(({ item, label, failed }) => (
             <li key={item.id} className="leading-5">
-              <span>{failed ? `失败: ${label}` : label}</span>
+              <span>{failed ? formatFailed(label) : label}</span>
               {item.command && (
                 <span className="ml-1.5 font-mono text-[11px] text-[var(--color-text-tertiary)]">
                   {String(item.command).replace(/\s+/g, " ").trim()}

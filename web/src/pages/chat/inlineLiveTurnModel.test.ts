@@ -278,7 +278,7 @@ describe("inlineLiveTurnModel", () => {
     expect(immediate.turns[0].phase).toBe("thinking");
     expect(immediate.turns[0].statusKey).toBe("thinking");
 
-    // After 61s with no response -> auto-clears so it never hangs forever
+    // After 13s with no daemon working signal -> auto-clears instead of spinning for a full minute
     const expired = buildInlineLiveTurnModel({
       actors: [idleActor],
       liveWorkCards: [],
@@ -291,11 +291,45 @@ describe("inlineLiveTurnModel", () => {
           data: { text: "测试一下", to: ["@foreman"] },
         },
       ],
-      nowMs: sentAt + 61_000,
+      nowMs: sentAt + 13_000,
     });
     expect(expired.activeCount).toBe(0);
 
-    // Explicitly stopped by user -> immediately clears optimistic thinking without waiting 60s
+    // Stopped/paused Group or stopped Actor -> never shows fake optimistic thinking
+    const pausedGroup = buildInlineLiveTurnModel({
+      actors: [idleActor],
+      liveWorkCards: [],
+      messages: [
+        {
+          id: "u-now",
+          kind: "chat.message",
+          by: "user",
+          ts: "2026-12-24T08:55:00Z",
+          data: { text: "测试一下", to: ["@foreman"] },
+        },
+      ],
+      nowMs: sentAt + 1000,
+      groupRunning: false,
+    });
+    expect(pausedGroup.activeCount).toBe(0);
+
+    const stoppedActor = buildInlineLiveTurnModel({
+      actors: [{ ...idleActor, running: false, effective_working_state: "stopped" }],
+      liveWorkCards: [],
+      messages: [
+        {
+          id: "u-now",
+          kind: "chat.message",
+          by: "user",
+          ts: "2026-12-24T08:55:00Z",
+          data: { text: "测试一下", to: ["@foreman"] },
+        },
+      ],
+      nowMs: sentAt + 1000,
+    });
+    expect(stoppedActor.activeCount).toBe(0);
+
+    // Explicitly stopped by user -> immediately clears optimistic thinking without waiting 12s
     const stopped = buildInlineLiveTurnModel({
       actors: [idleActor],
       liveWorkCards: [],

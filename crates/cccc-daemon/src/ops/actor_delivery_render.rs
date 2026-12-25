@@ -68,8 +68,7 @@ pub fn render_batch_with_mail_context(
 ) -> Option<String> {
     let context = inbox::delivery_context(home, group, actor_id, events).unwrap_or_default();
     let suppress_reply_guidance = is_direct_acp_user_batch(group, actor_id, events);
-    let mut text =
-        render_with_context_options(group, events, &context, !suppress_reply_guidance)?;
+    let mut text = render_with_context_options(group, events, &context, !suppress_reply_guidance)?;
     if events.iter().any(|event| {
         event.data.get("group_chat") != Some(&Value::Bool(true))
             && event
@@ -90,12 +89,11 @@ fn is_direct_acp_user_batch(group: &GroupDoc, actor_id: &str, events: &[Event]) 
     let Some(actor) = cccc_core::actors::find(group, actor_id) else {
         return false;
     };
-    if !actor.external_session_id.is_empty()
-        || !actor.runtime.is_headless_acp(actor.runtime_mode)
-    {
+    if !actor.external_session_id.is_empty() || !actor.runtime.is_headless_acp(actor.runtime_mode) {
         return false;
     }
     let mut has_chat = false;
+    let mut request_reply_count = 0usize;
     for event in events {
         if event.kind != "chat.message" {
             continue;
@@ -104,11 +102,21 @@ fn is_direct_acp_user_batch(group: &GroupDoc, actor_id: &str, events: &[Event]) 
         if event.by.trim() != "user" {
             return false;
         }
-        if event.data.get("message_mode").and_then(Value::as_str) == Some("mail") {
+        let mode = event.data.get("message_mode").and_then(Value::as_str);
+        if mode == Some("mail") {
             return false;
         }
-        if cccc_core::actors::has_current_chet_provenance(group, event)
-            || is_connect_message(event)
+        if mode == Some("request_reply")
+            || event.data.get("reply_required") == Some(&Value::Bool(true))
+        {
+            request_reply_count += 1;
+            // A single auto-bridged reply only binds one `reply_to`; keep explicit
+            // MCP reply guidance when a queued batch carries multiple reply obligations.
+            if request_reply_count >= 2 {
+                return false;
+            }
+        }
+        if cccc_core::actors::has_current_chet_provenance(group, event) || is_connect_message(event)
         {
             return false;
         }

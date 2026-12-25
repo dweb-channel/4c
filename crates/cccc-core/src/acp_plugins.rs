@@ -96,7 +96,10 @@ pub const fn should_inject_mcp(
 }
 
 fn candidate_paths(dir: &Path, id: &str) -> [PathBuf; 2] {
-    [dir.join(format!("{id}.yaml")), dir.join(format!("{id}.yml"))]
+    [
+        dir.join(format!("{id}.yaml")),
+        dir.join(format!("{id}.yml")),
+    ]
 }
 
 fn parse_manifest(path: &Path) -> io::Result<AcpPluginSpec> {
@@ -179,11 +182,7 @@ pub fn load_plugin(home: &HomeLayout, id: &str) -> io::Result<AcpPluginSpec> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        format!(
-            "ACP plugin '{}' not found in {}",
-            id.trim(),
-            dir.display()
-        ),
+        format!("ACP plugin '{}' not found in {}", id.trim(), dir.display()),
     ))
 }
 

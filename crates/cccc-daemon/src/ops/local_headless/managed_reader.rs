@@ -119,7 +119,7 @@ pub(crate) async fn verify_claude_reader_release(
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(None),
-        pending_delivery_event_id: Mutex::new(None),
+        pending_delivery_event_ids: Mutex::new(std::collections::VecDeque::new()),
         active_turn: Mutex::new(None),
         journal_private: Vec::new(),
     });

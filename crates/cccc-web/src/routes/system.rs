@@ -135,10 +135,7 @@ async fn acp_plugins(State(state): State<AppState>) -> ApiResult {
     let plugins = tokio::task::spawn_blocking(move || cccc_core::acp_plugins::list_plugins(&home))
         .await
         .map_err(|_| {
-            ApiError::unavailable(
-                "acp_plugins_failed",
-                "Could not scan local ACP plugins",
-            )
+            ApiError::unavailable("acp_plugins_failed", "Could not scan local ACP plugins")
         })?;
     Ok(success(json!({ "plugins": plugins })))
 }

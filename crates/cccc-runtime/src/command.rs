@@ -527,7 +527,14 @@ mod tests {
         let names: Vec<&str> = runtimes.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["antigravity", "claude", "codex", "opencode", "kimi", "custom"]
+            vec![
+                "antigravity",
+                "claude",
+                "codex",
+                "opencode",
+                "kimi",
+                "custom"
+            ]
         );
         let custom = runtimes
             .iter()

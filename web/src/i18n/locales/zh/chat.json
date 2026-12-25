@@ -1460,5 +1460,33 @@
     "rejectedReason": "没有发给 {{name}}：{{reason}}",
     "unknownReason": "结果未知：{{reason}}",
     "notSentReason": "这条没有发出：{{reason}}"
+  },
+  "workRhythm": {
+    "elapsed": "用时 {{duration}}",
+    "failedPrefix": "失败: {{label}}",
+    "tools": {
+      "actor": "查看成员",
+      "actor_notes": "成员备注",
+      "agent_state": "更新状态",
+      "backlog": "更新待办池",
+      "capability_search": "检索能力",
+      "capability_use": "加载能力",
+      "connect": "跨群连接",
+      "context_get": "读取上下文",
+      "coordination": "同步协调",
+      "debug": "诊断状态",
+      "file": "读取文件",
+      "file_send": "发送附件",
+      "group": "工作组信息",
+      "help": "查阅协议",
+      "message_deliver": "消息投递",
+      "message_history": "历史消息",
+      "presentation": "更新看板",
+      "repo": "代码仓库",
+      "runtime_list": "运行时检测",
+      "task": "更新任务板",
+      "terminal": "查看终端",
+      "tracker": "状态追踪"
+    }
   }
 }

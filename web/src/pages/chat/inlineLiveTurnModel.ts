@@ -124,47 +124,56 @@ export function isInternalMcpHousekeepingText(text: string): boolean {
   return false;
 }
 
-const LIVE_CCCC_TOOL_LABELS: Record<string, string> = {
-  actor: "查看成员",
-  actor_notes: "成员备注",
-  agent_state: "更新状态",
-  backlog: "更新待办池",
-  capability_search: "检索能力",
-  capability_use: "加载能力",
-  connect: "跨群连接",
-  context_get: "读取上下文",
-  coordination: "同步协调",
-  debug: "诊断状态",
-  file: "读取文件",
-  file_send: "发送附件",
-  group: "工作组信息",
-  help: "查阅协议",
-  message_deliver: "消息投递",
-  message_history: "历史消息",
-  presentation: "更新看板",
-  repo: "代码仓库",
-  runtime_list: "运行时检测",
-  task: "更新任务板",
-  terminal: "查看终端",
-  tracker: "状态追踪",
+const DEFAULT_LIVE_CCCC_TOOL_LABELS: Record<string, string> = {
+  actor: "Inspect members",
+  actor_notes: "Member notes",
+  agent_state: "Update state",
+  backlog: "Update backlog",
+  capability_search: "Search skills",
+  capability_use: "Load skill",
+  connect: "Cross-group link",
+  context_get: "Read context",
+  coordination: "Sync coordination",
+  debug: "Diagnostics",
+  file: "Read file",
+  file_send: "Send attachment",
+  group: "Group info",
+  help: "Protocol help",
+  message_deliver: "Deliver message",
+  message_history: "Message history",
+  presentation: "Update board",
+  repo: "Repository",
+  runtime_list: "Detect runtimes",
+  task: "Update tasks",
+  terminal: "Inspect terminal",
+  tracker: "Track status",
 };
 
-function humanizeLiveToolSummary(raw: string | undefined): string {
+const OPTIMISTIC_THINKING_WINDOW_MS = 12_000;
+
+function humanizeLiveToolSummary(
+  raw: string | undefined,
+  translateToolLabel?: (toolKey: string, fallback: string) => string,
+  formatFailedTool?: (label: string) => string,
+): string {
   const cleaned = oneLine(raw);
   if (!cleaned) return "Working";
   const failedMatch = /^failed:\s*(.+)$/i.exec(cleaned);
   let body = (failedMatch ? failedMatch[1] : cleaned).trim();
   body = body.replace(/^run\s+/i, "").trim();
+  const formatFailure = (label: string) =>
+    formatFailedTool ? formatFailedTool(label) : `Failed: ${label}`;
   const ccccMatch = /^(?:mcp__?cccc__?)?cccc_([a-z0-9_]+)$/i.exec(body);
   if (ccccMatch) {
     const key = ccccMatch[1].toLowerCase();
-    const label = LIVE_CCCC_TOOL_LABELS[key] || key.replace(/_/g, " ");
-    return failedMatch ? `失败: ${label}` : label;
+    const fallback = DEFAULT_LIVE_CCCC_TOOL_LABELS[key] || key.replace(/_/g, " ");
+    const label = translateToolLabel ? translateToolLabel(key, fallback) : fallback;
+    return failedMatch ? formatFailure(label) : label;
   }
   const genericMcp = /^mcp__?([a-z0-9_-]+)__([a-z0-9_-]+)$/i.exec(body);
   if (genericMcp) {
     const label = `${genericMcp[1]}:${genericMcp[2]}`;
-    return failedMatch ? `失败: ${label}` : label;
+    return failedMatch ? formatFailure(label) : label;
   }
   return cleaned;
 }
@@ -236,7 +245,13 @@ function hasFailedDeliveryFor(messages: LedgerEvent[], sourceEventId: string): b
 }
 
 function pickOptimisticTargetActor(actors: Actor[], recipients: string[]): Actor | null {
-  const runningActors = actors.filter((actor) => !actor.internal_kind && isActorRunning(actor));
+  const runningActors = actors.filter(
+    (actor) =>
+      !actor.internal_kind &&
+      actor.enabled !== false &&
+      isActorRunning(actor) &&
+      resolveActorWorkingState(actor) !== "stopped",
+  );
   if (runningActors.length === 0) return null;
   for (const token of recipients) {
     const id = token.replace(/^@/, "").trim();
@@ -396,14 +411,19 @@ export function buildInlineLiveTurnModel(args: {
   liveWorkCards: LiveWorkCard[];
   messages: LedgerEvent[];
   nowMs?: number;
+  /** Whether the Group itself is running and not paused/stopped (defaults to true). */
+  groupRunning?: boolean;
   /** Latest user message ID explicitly stopped by the user; suppresses optimistic thinking lock. */
   stoppedUserMessageId?: string | null;
+  translateToolLabel?: (toolKey: string, fallback: string) => string;
+  formatFailedTool?: (label: string) => string;
 }): InlineLiveTurnModel {
   const actors = Array.isArray(args.actors) ? args.actors : [];
   const cards = Array.isArray(args.liveWorkCards) ? args.liveWorkCards : [];
   const messages = Array.isArray(args.messages) ? args.messages : [];
   const nowMs =
     typeof args.nowMs === "number" && Number.isFinite(args.nowMs) ? args.nowMs : Date.now();
+  const groupRunning = args.groupRunning !== false;
   const stoppedUserMessageId = String(args.stoppedUserMessageId || "").trim();
 
   const actorById = new Map<string, Actor>();
@@ -556,7 +576,11 @@ export function buildInlineLiveTurnModel(args: {
               id: entry.id,
               kind: String(act.kind || "tool"),
               summary: truncateText(
-                humanizeLiveToolSummary(act.summary || act.tool_name || "Working"),
+                humanizeLiveToolSummary(
+                  act.summary || act.tool_name || "Working",
+                  args.translateToolLabel,
+                  args.formatFailedTool,
+                ),
                 92,
               ),
               detail: formatActivityDetail(act),
@@ -700,12 +724,13 @@ export function buildInlineLiveTurnModel(args: {
   // publishing `effective_working_state="working"`, so the chat area never sits blank.
   if (
     turns.length === 0 &&
+    groupRunning &&
     !userStoppedCurrentTurn &&
     lastUser.index >= 0 &&
     lastUser.tsMs !== null &&
     finalizedReplies.size === 0 &&
     nowMs - lastUser.tsMs >= -5_000 &&
-    nowMs - lastUser.tsMs <= 60_000 &&
+    nowMs - lastUser.tsMs <= OPTIMISTIC_THINKING_WINDOW_MS &&
     !hasFailedDeliveryFor(messages, lastUser.id)
   ) {
     const target = pickOptimisticTargetActor(actors, lastUser.to);

@@ -83,7 +83,10 @@ fn direct_acp_actor_omits_mcp_reply_footer_only_for_plain_user_messages() {
     let mut user_ev = Event::new("chat.message", "g_test");
     user_ev.id = "ev-user-1".into();
     user_ev.by = "user".into();
-    user_ev.data = json!({"to":["@foreman"], "text":"你好"}).as_object().cloned().unwrap();
+    user_ev.data = json!({"to":["@foreman"], "text":"你好"})
+        .as_object()
+        .cloned()
+        .unwrap();
 
     let acp_rendered =
         render_batch_with_mail_context(&home, &group, "antigravity-1", &[user_ev.clone()])
@@ -93,9 +96,8 @@ fn direct_acp_actor_omits_mcp_reply_footer_only_for_plain_user_messages() {
         "ACP actor must not receive forced MCP reply footer for user message: {acp_rendered}"
     );
 
-    let pty_rendered =
-        render_batch_with_mail_context(&home, &group, "claude-1", &[user_ev])
-            .expect("pty rendered");
+    let pty_rendered = render_batch_with_mail_context(&home, &group, "claude-1", &[user_ev])
+        .expect("pty rendered");
     assert!(
         pty_rendered.contains(reply_guidance::DELIVERY_REPLY_GUIDANCE),
         "PTY actor must retain MCP reply footer"
@@ -108,11 +110,28 @@ fn direct_acp_actor_omits_mcp_reply_footer_only_for_plain_user_messages() {
         .as_object()
         .cloned()
         .unwrap();
-    let peer_rendered =
-        render_batch_with_mail_context(&home, &group, "antigravity-1", &[peer_ev])
-            .expect("peer rendered");
+    let peer_rendered = render_batch_with_mail_context(&home, &group, "antigravity-1", &[peer_ev])
+        .expect("peer rendered");
     assert!(
         peer_rendered.contains(reply_guidance::DELIVERY_REPLY_GUIDANCE),
         "Agent-to-agent messages must retain explicit MCP reply footer"
+    );
+
+    let mut req1 = Event::new("chat.message", "g_test");
+    req1.id = "ev-req-1".into();
+    req1.by = "user".into();
+    req1.data = json!({"to":["@foreman"], "text":"问题 1", "message_mode":"request_reply"})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let mut req2 = req1.clone();
+    req2.id = "ev-req-2".into();
+    req2.data.insert("text".into(), json!("问题 2"));
+    let multi_req_rendered =
+        render_batch_with_mail_context(&home, &group, "antigravity-1", &[req1, req2])
+            .expect("multi request_reply rendered");
+    assert!(
+        multi_req_rendered.contains(reply_guidance::DELIVERY_REPLY_GUIDANCE),
+        "Batches with >=2 request_reply user messages must retain MCP reply guidance so obligations are not stranded"
     );
 }

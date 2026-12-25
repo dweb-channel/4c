@@ -325,11 +325,20 @@ mod tests {
         assert!(prompt.contains("ACP direct stream"), "{prompt}");
         assert!(prompt.contains("Direct ACP reply to user"), "{prompt}");
         assert!(!prompt.contains("MCP-only"), "{prompt}");
-        assert!(!prompt.contains("Terminal output is not delivered."), "{prompt}");
-        assert!(!prompt.contains(super::EXISTING_MESSAGE_REPLY_GUIDANCE), "{prompt}");
+        assert!(
+            !prompt.contains("Terminal output is not delivered."),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains(super::EXISTING_MESSAGE_REPLY_GUIDANCE),
+            "{prompt}"
+        );
 
         let pty_actor = Actor::new("claude-pty");
         let pty_prompt = render(&group, &pty_actor);
-        assert!(pty_prompt.contains("Terminal output is not delivered."), "{pty_prompt}");
+        assert!(
+            pty_prompt.contains("Terminal output is not delivered."),
+            "{pty_prompt}"
+        );
     }
 }

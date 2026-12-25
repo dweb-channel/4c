@@ -499,7 +499,7 @@ fn attach_with_diagnostics(
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(Some(prompt)),
-        pending_delivery_event_id: Mutex::new(None),
+        pending_delivery_event_ids: Mutex::new(std::collections::VecDeque::new()),
         active_turn: Mutex::new(None),
         journal_private,
     });
@@ -1064,9 +1064,14 @@ fn submit_prepared_admitted(
             if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                 return false;
             }
-            if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
-                *pending_id = target_event_id.clone();
-            }
+            let queued_pending = if let Some(ref ev_id) = target_event_id
+                && let Ok(mut queue) = item.pending_delivery_event_ids.lock()
+            {
+                queue.push_back(ev_id.clone());
+                true
+            } else {
+                false
+            };
             started.store(true, Ordering::Release);
             match super::block_on_managed(async {
                 tokio::select! {
@@ -1093,8 +1098,9 @@ fn submit_prepared_admitted(
                     true
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
-                        *pending_id = None;
+                    if queued_pending && let Ok(mut queue) = item.pending_delivery_event_ids.lock()
+                    {
+                        queue.pop_back();
                     }
                     // The existing delegation protocol leaves no unresolved
                     // entry for this terminal busy rejection.
@@ -1102,8 +1108,9 @@ fn submit_prepared_admitted(
                     false
                 }
                 Err(error) => {
-                    if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
-                        *pending_id = None;
+                    if queued_pending && let Ok(mut queue) = item.pending_delivery_event_ids.lock()
+                    {
+                        queue.pop_back();
                     }
                     let diagnostic =
                         sanitize_multiline_diagnostic(&error.to_string(), &item.journal_private);
@@ -1184,7 +1191,10 @@ fn select_primary_source_event_id(source_events: &[Event]) -> Option<String> {
             ev.kind == "chat.message"
                 && !ev.id.trim().is_empty()
                 && (ev.data.get("reply_required") == Some(&serde_json::Value::Bool(true))
-                    || ev.data.get("message_mode").and_then(serde_json::Value::as_str)
+                    || ev
+                        .data
+                        .get("message_mode")
+                        .and_then(serde_json::Value::as_str)
                         == Some("request_reply"))
         })
         .or_else(|| {

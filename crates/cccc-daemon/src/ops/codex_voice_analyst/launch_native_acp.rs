@@ -45,7 +45,8 @@ impl AnalystSession {
                 .iter()
                 .filter(|a| a.internal_kind.is_none())
                 .count();
-            inject_mcp = cccc_core::acp_plugins::should_inject_mcp(spec.mcp_inject, non_internal_count);
+            inject_mcp =
+                cccc_core::acp_plugins::should_inject_mcp(spec.mcp_inject, non_internal_count);
             plugin_allow_once = matches!(
                 spec.permission_policy,
                 cccc_core::acp_plugins::AcpPluginPermissionPolicy::AllowOnce

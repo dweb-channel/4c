@@ -643,18 +643,35 @@ export function ChatTab({
   useEffect(() => {
     setStoppedUserMessageId(null);
   }, [selectedGroupId, latestUserMessageId]);
+  const groupActivelyDelivering =
+    selectedGroupRunning !== false &&
+    selectedGroupRuntimeStatus?.lifecycle_state !== "paused" &&
+    selectedGroupRuntimeStatus?.lifecycle_state !== "stopped";
   const inlineLiveModel = useMemo(() => {
     void liveTurnRecheckTick;
     return buildInlineLiveTurnModel({
       actors,
       liveWorkCards,
       messages: chatMessages,
+      groupRunning: groupActivelyDelivering,
       stoppedUserMessageId,
+      translateToolLabel: (key, fallback) =>
+        t(`workRhythm.tools.${key}`, { defaultValue: fallback }),
+      formatFailedTool: (label) =>
+        t("workRhythm.failedPrefix", { label, defaultValue: `Failed: ${label}` }),
     });
-  }, [actors, liveWorkCards, chatMessages, liveTurnRecheckTick, stoppedUserMessageId]);
+  }, [
+    actors,
+    liveWorkCards,
+    chatMessages,
+    groupActivelyDelivering,
+    liveTurnRecheckTick,
+    stoppedUserMessageId,
+    t,
+  ]);
   useEffect(() => {
     if (inlineLiveModel.activeCount <= 0) return;
-    const timer = window.setTimeout(() => setLiveTurnRecheckTick((n) => n + 1), 62_000);
+    const timer = window.setTimeout(() => setLiveTurnRecheckTick((n) => n + 1), 12_500);
     return () => window.clearTimeout(timer);
   }, [inlineLiveModel.activeCount, chatMessages.length]);
   const [stoppingActorIds, setStoppingActorIds] = useState<ReadonlySet<string>>(() => new Set());

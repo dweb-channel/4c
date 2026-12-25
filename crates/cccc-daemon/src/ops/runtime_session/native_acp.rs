@@ -71,7 +71,9 @@ pub(crate) fn receipt_path(
                     .find(|a| a.id == actor)
                     .map(|a| a.acp_plugin_id)
             })
-            .filter(|id| !id.trim().is_empty() && cccc_core::acp_plugins::validate_plugin_id(id).is_ok());
+            .filter(|id| {
+                !id.trim().is_empty() && cccc_core::acp_plugins::validate_plugin_id(id).is_ok()
+            });
         match plugin_id {
             Some(id) => format!("acp-plugin-{}-acp", id.trim()),
             None => "acp-plugin-acp".to_owned(),

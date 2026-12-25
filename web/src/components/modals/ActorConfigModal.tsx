@@ -1267,7 +1267,7 @@ function CreateActorConfigModal({
                                 },
                               ]
                             : []),
-                          ...(!useProfile
+                          ...(!useProfile && runtime !== "acp_plugin"
                             ? [
                                 {
                                   id: "profile",
@@ -3304,7 +3304,7 @@ function EditActorConfigModal({
                           />
                         ),
                       },
-                      ...(editMode === "custom"
+                      ...(editMode === "custom" && runtime !== "acp_plugin"
                         ? [
                             {
                               id: "profile",

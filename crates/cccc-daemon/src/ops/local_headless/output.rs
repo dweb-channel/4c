@@ -40,9 +40,9 @@ fn project_structured_event(session: &Session, message: &Value) {
         && let Some(turn) = active.as_mut()
     {
         if turn.event_id.is_none()
-            && let Ok(mut pending) = session.pending_delivery_event_id.lock()
+            && let Ok(mut pending) = session.pending_delivery_event_ids.lock()
         {
-            turn.event_id = pending.take();
+            turn.event_id = pending.pop_front();
         }
         if let Some(source) = turn.event_id.as_deref() {
             data.insert("event_id".into(), json!(source));
@@ -55,7 +55,7 @@ fn project_structured_event(session: &Session, message: &Value) {
                 && let Ok(mut active) = session.active_turn.lock()
                 && let Some(turn) = active.as_mut()
             {
-                super::acp_bridge::append_text(&mut turn.current_segment_text, delta);
+                super::acp_bridge::append_text(&mut turn.segments.current_segment, delta);
             }
             data.insert("delta".into(), params["delta"].clone());
             "headless.message.delta"
@@ -91,10 +91,11 @@ fn project_structured_event(session: &Session, message: &Value) {
                     && let Ok(mut active) = session.active_turn.lock()
                     && let Some(turn) = active.as_mut()
                 {
-                    super::acp_bridge::roll_segment_on_tool_start(
-                        &mut turn.current_segment_text,
-                        &mut turn.last_completed_segment_text,
-                    );
+                    let tool_title = activity
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    super::acp_bridge::on_tool_started(&mut turn.segments, tool_title);
                 }
                 data.extend(activity);
                 kind
@@ -155,11 +156,7 @@ fn tool_activity(
     Some((kind, activity))
 }
 
-fn plan_activity(
-    session: &Session,
-    params: &Value,
-    turn_id: &str,
-) -> Option<Map<String, Value>> {
+fn plan_activity(session: &Session, params: &Value, turn_id: &str) -> Option<Map<String, Value>> {
     let raw_entries = params["entries"].as_array()?;
     let mut entries = Vec::new();
     let mut completed = 0usize;
@@ -460,16 +457,12 @@ fn handle_managed_turn_started(session: &Session, message: &Value) -> bool {
         .map(str::to_owned)
         .or_else(|| {
             session
-                .pending_delivery_event_id
+                .pending_delivery_event_ids
                 .lock()
                 .ok()
-                .and_then(|mut pending| pending.take())
+                .and_then(|mut pending| pending.pop_front())
         });
-    match observe_started_turn(
-        &session.active_turn,
-        turn_id,
-        source_event_id.as_deref(),
-    ) {
+    match observe_started_turn(&session.active_turn, turn_id, source_event_id.as_deref()) {
         StartedTurnDisposition::Adopted => {
             session.set_status("working", Some(turn_id.to_owned()));
             true
@@ -509,8 +502,7 @@ fn observe_started_turn(
                 turn_id: turn_id.to_owned(),
                 event_id: source.map(str::to_owned),
                 started_at: cccc_contracts::utc_now(),
-                current_segment_text: String::new(),
-                last_completed_segment_text: String::new(),
+                segments: super::acp_bridge::TurnTextSegments::default(),
             });
             StartedTurnDisposition::Adopted
         }
@@ -531,14 +523,13 @@ fn complete_turn(session: &Session, message: &Value) {
     };
     let source = current.event_id.clone().or_else(|| {
         session
-            .pending_delivery_event_id
+            .pending_delivery_event_ids
             .lock()
             .ok()
-            .and_then(|mut pending| pending.take())
+            .and_then(|mut pending| pending.pop_front())
     });
     let started_at = current.started_at.clone();
-    let current_segment = current.current_segment_text.clone();
-    let fallback_segment = current.last_completed_segment_text.clone();
+    let segments = current.segments.clone();
     active_turn.take();
     drop(active_turn);
     let completed_ok = matches!(settled.outcome, TurnSettle::Completed);
@@ -606,8 +597,7 @@ fn complete_turn(session: &Session, message: &Value) {
     // Auto-bridge structured ACP final text to group chat when the member did
     // not explicitly call `cccc_message_reply` / `cccc_message_send` via MCP.
     if session.managed.structured_only() && completed_ok {
-        let final_text =
-            super::acp_bridge::select_final_reply_text(&current_segment, &fallback_segment);
+        let final_text = super::acp_bridge::select_final_reply_text(&segments);
         super::acp_bridge::maybe_publish_reply(
             &session.home,
             &session.group_id,

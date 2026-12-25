@@ -34,8 +34,8 @@ const COMMANDS_CAP: usize = 10;
 const FAILED_ATTEMPTS_CAP: usize = 8;
 
 const KNOWN_SLASH_COMMANDS: &[&str] = &[
-    "boost", "browser", "clear", "cmd", "compact", "goal", "grill-me", "learn", "mr", "plan",
-    "pr", "review", "schedule", "swarm", "teamwork",
+    "boost", "browser", "clear", "cmd", "compact", "goal", "grill-me", "learn", "mr", "plan", "pr",
+    "review", "schedule", "swarm", "teamwork",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -316,7 +316,10 @@ pub(super) fn extract_work_ledger_from_lines(
         {
             continue;
         }
-        let event_type = value.get("type").and_then(Value::as_str).unwrap_or_default();
+        let event_type = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !event_type.starts_with("headless.activity.") {
             continue;
         }
@@ -450,11 +453,11 @@ pub(super) fn assemble_handoff(
         }
     }
 
-    let footer = vec![
-        String::new(),
-        "== Retrieving earlier verbatim history (only when needed) ==".to_owned(),
-        "If an earlier detail was omitted above, call cccc_message_history with a bounded limit before guessing. Retrieved verbatim text outranks condensed excerpts; workspace files outrank both.".to_owned(),
-        "</prior_task_context>".to_owned(),
+    let footer = [
+        "",
+        "== Retrieving earlier verbatim history (only when needed) ==",
+        "If an earlier detail was omitted above, call cccc_message_history with a bounded limit before guessing. Retrieved verbatim text outranks condensed excerpts; workspace files outrank both.",
+        "</prior_task_context>",
     ];
 
     let header_text = header.join("\n");
@@ -622,11 +625,7 @@ fn is_command_ident(byte: u8) -> bool {
 }
 
 fn is_blocked_before_slash(byte: u8) -> bool {
-    is_command_ident(byte)
-        || matches!(
-            byte,
-            b'@' | b'.' | b'~' | b'<' | b'=' | b':' | b'/' | b'\\'
-        )
+    is_command_ident(byte) || matches!(byte, b'@' | b'.' | b'~' | b'<' | b'=' | b':' | b'/' | b'\\')
 }
 
 fn is_blocked_after_command(byte: u8) -> bool {
@@ -720,7 +719,10 @@ mod tests {
         let ledger = extract_work_ledger_from_lines(&lines, "a1", None);
         assert_eq!(ledger.files_touched, vec!["web/src/utils/runtimeModes.ts"]);
         assert_eq!(ledger.commands, vec!["cargo test -p cccc-daemon -> failed"]);
-        assert_eq!(ledger.failed_attempts, vec!["Failed: cargo test (exit code 101)"]);
+        assert_eq!(
+            ledger.failed_attempts,
+            vec!["Failed: cargo test (exit code 101)"]
+        );
     }
 
     #[test]
@@ -771,7 +773,8 @@ mod tests {
         e1.id = "ev-1".into();
         e1.by = "user".into();
         e1.ts = "2026-12-24T08:00:00Z".into();
-        e1.data.insert("text".into(), json!("Initial task before switch"));
+        e1.data
+            .insert("text".into(), json!("Initial task before switch"));
         ledger::append(&ledger_path, &e1).expect("append e1");
 
         let actor = Actor::new("a1");
@@ -796,7 +799,8 @@ mod tests {
         e2.id = "ev-2".into();
         e2.by = "user".into();
         e2.ts = "2026-12-24T08:05:00Z".into();
-        e2.data.insert("text".into(), json!("Follow-up done while B was active"));
+        e2.data
+            .insert("text".into(), json!("Follow-up done while B was active"));
         ledger::append(&ledger_path, &e2).expect("append e2");
 
         // Switch B -> A: delta mode, replays only ev-2 since A's watermark ev-1.
