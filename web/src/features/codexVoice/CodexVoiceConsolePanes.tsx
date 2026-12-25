@@ -125,6 +125,7 @@ export function CodexVoiceAnalystPane({
   visible,
   terminalVisible,
   onInterruptChange,
+  interrupt,
   isDark,
   notReady = false,
   chet,
@@ -135,6 +136,8 @@ export function CodexVoiceAnalystPane({
   visible: boolean;
   terminalVisible: boolean;
   onInterruptChange?: InterruptChange;
+  /** Sends Ctrl+C to the active terminal when visible and interruptible. */
+  interrupt?: () => void;
   isDark?: boolean;
   notReady?: boolean;
   /** Chet's start and stop; without it the pane offers neither. */
@@ -142,10 +145,10 @@ export function CodexVoiceAnalystPane({
     ChetConversation,
     "lifecycle" | "settledLifecycle" | "lifecycleAction" | "startChet" | "stopChet" | "status"
   >;
-  /** 打开 Chet 运行时/模型编辑弹窗。 */
+  /** Opens the Chet runtime/model edit dialog. */
   onEdit?: () => void;
 }) {
-  const { t } = useTranslation(["modals", "common"]);
+  const { t } = useTranslation(["modals", "actors", "common"]);
   const domId = useChetDomId();
   const name = useChetName();
   const analyst = controller.analyst;
@@ -204,6 +207,24 @@ export function CodexVoiceAnalystPane({
           ) : null}
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+          {interrupt ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-lcd-key
+              data-chet-interrupt
+              className="max-sm:min-h-11"
+              title={t("actors:sendInterruptTitle")}
+              aria-label={t("actors:sendInterruptLabel")}
+              disabled={
+                chet ? chet.lifecycleAction !== null || chet.lifecycle !== "running" : false
+              }
+              onClick={interrupt}
+            >
+              ⌃C
+            </Button>
+          ) : null}
           {confirmation && idle ? (
             <ChetLifecycleKey chet={idle} variant="outline" />
           ) : controller.analystWorking ? (

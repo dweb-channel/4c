@@ -10,6 +10,10 @@ interface GroupStatusIndicatorProps {
   variant?: "dot" | "badge";
   className?: string;
   connectionStatus?: "connected" | "connecting" | "disconnected";
+  /** Overrides the visible status word (e.g. while a lifecycle transition is in flight). */
+  labelOverride?: string;
+  /** Marks an active transition with subtle motion on the indicator dot. */
+  busy?: boolean;
 }
 
 export function GroupStatusIndicator({
@@ -17,9 +21,11 @@ export function GroupStatusIndicator({
   variant = "dot",
   className,
   connectionStatus,
+  labelOverride,
+  busy = false,
 }: GroupStatusIndicatorProps) {
   const { t } = useTranslation("layout");
-  const label = t(GROUP_STATUS_LABEL_KEYS[status.key]);
+  const label = labelOverride || t(GROUP_STATUS_LABEL_KEYS[status.key]);
   const interrupted = connectionStatus && connectionStatus !== "connected";
   const errorDetail = useSseErrorDetailText();
   const connectionLabel = interrupted
@@ -72,7 +78,11 @@ export function GroupStatusIndicator({
       role={connectionStatus ? "status" : undefined}
       data-connection-state={connectionStatus}
     >
-      <span className="lcd-group-symbol" data-lcd-shape={lcdShape} aria-hidden="true">
+      <span
+        className={classNames("lcd-group-symbol", busy && "animate-pulse")}
+        data-lcd-shape={lcdShape}
+        aria-hidden="true"
+      >
         {lcdSymbol}
       </span>
       {/* While the page is cut off the run state may be stale, so the visible text
