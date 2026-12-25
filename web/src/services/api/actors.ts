@@ -36,6 +36,7 @@ export type ActorRuntimeSwitchTarget =
       patch: {
         runtime: string;
         runtime_mode?: "default" | "acp";
+        acp_plugin_id?: string;
         command?: string | string[];
         env?: Record<string, string>;
         submit?: string;
@@ -228,6 +229,7 @@ export async function addActor(
   envPrivate?: Record<string, string>,
   options?: {
     runtimeMode?: "default" | "acp";
+    acpPluginId?: string;
     profileId?: string;
     profileScope?: ProfileScope;
     profileOwner?: string;
@@ -250,6 +252,7 @@ export async function addActor(
         role,
         runtime,
         ...(options?.runtimeMode ? { runtime_mode: options.runtimeMode } : {}),
+        ...(options?.acpPluginId ? { acp_plugin_id: options.acpPluginId } : {}),
         command,
         env: {},
         env_private: envPrivate && Object.keys(envPrivate).length ? envPrivate : undefined,
@@ -282,6 +285,7 @@ export async function updateActor(
   title?: string,
   opts?: {
     runtimeMode?: "default" | "acp";
+    acpPluginId?: string;
     profileId?: string;
     profileScope?: ProfileScope;
     profileOwner?: string;
@@ -301,6 +305,7 @@ export async function updateActor(
   if (runtime !== undefined && runtime !== "") body.runtime = runtime;
   if (command !== undefined) body.command = command.trim();
   if (opts?.runtimeMode) body.runtime_mode = opts.runtimeMode;
+  if (opts?.acpPluginId !== undefined) body.acp_plugin_id = opts.acpPluginId.trim();
   if (title !== undefined) body.title = title.trim();
   if (opts?.profileId !== undefined) body.profile_id = String(opts.profileId || "");
   if (opts?.profileScope !== undefined) body.profile_scope = String(opts.profileScope || "");

@@ -187,9 +187,10 @@ describe("DeepSeek connection in the Agent editor", () => {
         key.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await act(async () => buttons("deepseek.useDefault")[1].click());
-      await act(async () => buttons("saveAndRestart").at(-1)!.click());
-      expect(p.onSaveAndRestart).toHaveBeenCalledOnce();
-      const [payload] = vi.mocked(p.onSaveAndRestart).mock.calls[0];
+      expect(buttons("saveAndRestart")).toHaveLength(0);
+      await act(async () => buttons("common:save").at(-1)!.click());
+      expect(p.onSave).toHaveBeenCalledOnce();
+      const [payload] = vi.mocked(p.onSave).mock.calls[0];
       expect(payload).toEqual(
         expect.objectContaining({
           setVars: { DEEPSEEK_API_KEY: "sk-new-fixture" },
@@ -198,7 +199,7 @@ describe("DeepSeek connection in the Agent editor", () => {
         }),
       );
       expect(JSON.stringify(payload).match(/sk-new-fixture/g)).toHaveLength(1);
-      expect(p.onSave).not.toHaveBeenCalled();
+      expect(p.onSaveAndRestart).not.toHaveBeenCalled();
     } finally {
       useUIStore.setState(previous, true);
     }

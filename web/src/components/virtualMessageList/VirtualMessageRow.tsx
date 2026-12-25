@@ -16,6 +16,8 @@ type VirtualMessageRowProps = {
   virtualRow: { key: React.Key; index: number; start: number };
   message: ChatDisplayEvent;
   resolvedReplyQuoteText?: string;
+  suppressAdjacentReplyQuote?: boolean;
+  suppressDirectRoute?: boolean;
   collapseHeader?: boolean;
   compactSpacing?: boolean;
   sameSender?: boolean;
@@ -53,6 +55,8 @@ export const VirtualMessageRow = memo(function VirtualMessageRow({
   virtualRow,
   message,
   resolvedReplyQuoteText,
+  suppressAdjacentReplyQuote,
+  suppressDirectRoute,
   collapseHeader,
   compactSpacing,
   sameSender,
@@ -128,6 +132,8 @@ export const VirtualMessageRow = memo(function VirtualMessageRow({
         {...messageBubbleProps}
         event={message}
         resolvedReplyQuoteText={resolvedReplyQuoteText}
+        suppressAdjacentReplyQuote={suppressAdjacentReplyQuote}
+        suppressDirectRoute={suppressDirectRoute}
         collapseHeader={collapseHeader}
         sameSender={sameSender}
         isHighlighted={!!highlightEventId && String(message.id || "") === String(highlightEventId)}

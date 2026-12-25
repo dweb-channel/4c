@@ -250,33 +250,14 @@ it("switches a native member to a managed session using an explicit isolated tar
   expect(config.onSaveAndRestart).not.toHaveBeenCalled();
 });
 
-it("keeps connection setup usable outside the locked editor after a native-to-Web switch", async () => {
-  mocks.switchRuntime.mockResolvedValue({
-    ok: true,
-    result: {
-      completion: "done",
-      start: "started",
-      from: { runtime: "codex" },
-      to: { runtime: "web_model" },
-    },
-  });
+it("hides the retired Web Model category tab on a native member editor", async () => {
   await render();
-  await act(async () => button("runtimeSwitch.web").click());
-  await act(async () => button("runtimeSwitch.switch").click());
-
-  expect(host.querySelector("fieldset")?.disabled).toBe(true);
-  const setup = button("runtimeSwitch.openWebSetup");
-  expect(setup.closest("fieldset")).toBeNull();
-  expect(setup.disabled).toBe(false);
-  await act(async () => {
-    setup.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(config.onCancel).toHaveBeenCalledOnce();
-  expect(mocks.openWebSetup).toHaveBeenCalledWith("g", "codex-1", "web_model", "generation-1");
+  expect(button("runtimeSwitch.native")).toBeDefined();
+  expect(button("runtimeSwitch.managed")).toBeDefined();
+  expect(button("runtimeSwitch.web")).toBeUndefined();
 });
 
-it("does not offer an old switch's setup in a different editor after a delayed refresh", async () => {
+it("does not leak a pending native-to-managed switch refresh into a different editor", async () => {
   let finishRefresh!: () => void;
   mocks.refresh.mockReturnValueOnce(
     new Promise<void>((resolve) => {
@@ -289,11 +270,11 @@ it("does not offer an old switch's setup in a different editor after a delayed r
       completion: "done",
       start: "started",
       from: { runtime: "codex" },
-      to: { runtime: "web_model" },
+      to: { runtime: "codex" },
     },
   });
   await render();
-  await act(async () => button("runtimeSwitch.web").click());
+  await act(async () => button("runtimeSwitch.managed").click());
   await act(async () => button("runtimeSwitch.switch").click());
   config = { ...config, isOpen: false };
   await render();
@@ -301,6 +282,7 @@ it("does not offer an old switch's setup in a different editor after a delayed r
   await render();
   await act(async () => finishRefresh());
   expect(button("runtimeSwitch.openWebSetup")).toBeUndefined();
+  expect(host.querySelector("fieldset")?.disabled).toBe(false);
 });
 
 it("preserves the native metadata draft on save failure and cannot close during a save", async () => {

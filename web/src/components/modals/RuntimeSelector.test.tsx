@@ -71,7 +71,7 @@ describe("RuntimeSelector status line", () => {
   });
 
   it.each(["qoder", "vibe"] as const)(
-    "shows the %s setup hint and checks availability for the selected mode",
+    "marks retired %s without offering recheck while keeping its setup hint",
     async (runtime) => {
       useGroupStore.setState({
         runtimes: [
@@ -89,18 +89,33 @@ describe("RuntimeSelector status line", () => {
       );
       expect(host.textContent).toContain(`${runtime}RuntimeHint`);
       expect(host.textContent).not.toContain("Preview");
-      expect(status()).toBe("TUI: runtimeDetection.missing");
+      expect(status()).toBe("TUI: runtimeDetection.retired");
+      expect(recheck()).toBeUndefined();
       await act(async () =>
         root.render(
           <RuntimeSelector value={runtime} runtimeMode="acp" onChange={vi.fn()} showHint={false} />,
         ),
       );
-      expect(status()).toBe("ACP: runtimeDetection.detected");
+      expect(status()).toBe("ACP: runtimeDetection.retired");
+      expect(recheck()).toBeUndefined();
     },
   );
 
-  it("offers no recheck for a Web Model runtime, which has no local CLI to find", async () => {
+  it("offers no recheck for custom or retired Web Model runtimes, which have no local CLI to find", async () => {
     useGroupStore.setState({ runtimes: [], runtimeDetectionStatus: "ready" });
+    await act(async () =>
+      root.render(
+        <RuntimeSelector
+          value="custom"
+          onChange={() => undefined}
+          showHint={false}
+          quietWhenDetected
+        />,
+      ),
+    );
+    expect(status()).toBeUndefined();
+    expect(recheck()).toBeUndefined();
+
     await act(async () =>
       root.render(
         <RuntimeSelector
@@ -111,8 +126,7 @@ describe("RuntimeSelector status line", () => {
         />,
       ),
     );
-
-    expect(status()).toBeUndefined();
+    expect(status()).toBe("runtimeDetection.retired");
     expect(recheck()).toBeUndefined();
   });
 });

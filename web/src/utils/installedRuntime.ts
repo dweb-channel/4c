@@ -23,12 +23,7 @@ export function installedRuntimeFor(
   return (
     SUPPORTED_RUNTIMES.find(
       (name) =>
-        name !== "custom" &&
-        name !== "deepseek" &&
-        name !== "qoder" &&
-        name !== "vibe" &&
-        !isWebModelRuntime(name) &&
-        installed(name),
+        name !== "custom" && name !== "acp_plugin" && !isWebModelRuntime(name) && installed(name),
     ) ?? null
   );
 }

@@ -79,25 +79,11 @@ it("offers every admitted Runtime Profile and independently persists each identi
   try {
     for (const candidate of [
       {
-        runtime: "kilo",
-        id: "voice-kilo",
-        name: "Voice Kilo",
-        label: "Kilo Code CLI",
-        command: "kilo --model openai/gpt-5",
-      },
-      {
         runtime: "claude",
         id: "voice-claude",
         name: "Voice Claude",
         label: "Claude Code",
         command: "claude --model opus",
-      },
-      {
-        runtime: "grok",
-        id: "voice-grok",
-        name: "Voice Grok",
-        label: "Grok Build",
-        command: "grok --model grok-code-fast-1",
       },
       {
         runtime: "opencode",
@@ -107,11 +93,12 @@ it("offers every admitted Runtime Profile and independently persists each identi
         command: "opencode --model openai/gpt-5",
       },
       {
-        runtime: "pi",
-        id: "voice-pi",
-        name: "Voice Pi",
-        label: "Pi",
-        command: "pi --model local/test-model",
+        runtime: "antigravity",
+        runtime_mode: "acp",
+        id: "voice-antigravity",
+        name: "Voice Antigravity",
+        label: "Antigravity",
+        command: "agy --dangerously-skip-permissions",
       },
       {
         runtime: "kimi",
@@ -120,46 +107,6 @@ it("offers every admitted Runtime Profile and independently persists each identi
         name: "Voice Kimi",
         label: "Kimi Code",
         command: "kimi --yolo",
-      },
-      {
-        runtime: "auggie",
-        runtime_mode: "acp",
-        id: "voice-auggie",
-        name: "Voice Auggie",
-        label: "Auggie (Augment)",
-        command: "auggie",
-      },
-      {
-        runtime: "kiro",
-        runtime_mode: "acp",
-        id: "voice-kiro",
-        name: "Voice Kiro",
-        label: "Kiro CLI",
-        command: "kiro-cli chat --trust-all-tools",
-      },
-      {
-        runtime: "hermes",
-        runtime_mode: "acp",
-        id: "voice-hermes",
-        name: "Voice Hermes",
-        label: "Hermes Agent",
-        command: "hermes --tui --yolo",
-      },
-      {
-        runtime: "droid",
-        runtime_mode: "acp",
-        id: "voice-droid",
-        name: "Voice Droid",
-        label: "Droid",
-        command: "droid --auto high",
-      },
-      {
-        runtime: "vibe",
-        runtime_mode: "acp",
-        id: "voice-vibe",
-        name: "Voice Vibe",
-        label: "Mistral Vibe",
-        command: "vibe-acp",
       },
     ] as const) {
       api.updateSettings.mockClear();
@@ -207,14 +154,14 @@ it("offers every admitted Runtime Profile and independently persists each identi
 
       expect(host.textContent).toContain(candidate.label);
 
-      if (candidate.runtime === "opencode" || candidate.runtime === "kilo") {
+      if (candidate.runtime === "opencode") {
         expect(host.textContent).toContain("opencodeManagedModelHint");
       } else {
         expect(host.textContent).not.toContain("opencodeManagedModelHint");
       }
 
       controller.analyst =
-        candidate.runtime === "vibe"
+        candidate.runtime === "kimi"
           ? ({ tui_ready: false, structured: true } as never)
           : ({ tui_ready: true } as never);
 

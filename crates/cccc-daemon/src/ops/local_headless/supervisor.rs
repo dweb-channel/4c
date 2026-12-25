@@ -190,7 +190,7 @@ fn launch_config_view(
     );
     env.insert("CCCC_GROUP_ID".into(), group.group_id.clone());
     env.insert("CCCC_ACTOR_ID".into(), actor.id.clone());
-    let config = super::super::codex_voice_analyst::ActorLaunchConfig {
+    let mut config = super::super::codex_voice_analyst::ActorLaunchConfig {
         // Members inherit the controller's host environment; only what the
         // member's own configuration sets decides whether it may resume.
         member_environment: actor.env.clone(),
@@ -208,6 +208,17 @@ fn launch_config_view(
         },
         environment: env,
     };
+    if actor.runtime == ActorRuntime::AcpPlugin
+        && !actor.acp_plugin_id.is_empty()
+        && let Ok(spec) = cccc_core::acp_plugins::load_plugin(home, &actor.acp_plugin_id)
+    {
+        if config.command.is_empty() {
+            config.command = spec.command;
+        }
+        for (k, v) in spec.env {
+            config.environment.entry(k).or_insert(v);
+        }
+    }
     (config, inherit_process_path)
 }
 
@@ -488,6 +499,7 @@ fn attach_with_diagnostics(
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(Some(prompt)),
+        pending_delivery_event_id: Mutex::new(None),
         active_turn: Mutex::new(None),
         journal_private,
     });
@@ -1046,10 +1058,14 @@ fn submit_prepared_admitted(
                 .collect::<Vec<_>>()
                 .join(",")
         );
+        let target_event_id = select_primary_source_event_id(source_events);
         let mut outcome = BatchSubmission::Deferred;
         submit_with_startup_prompt(&item.startup_prompt, &delivery, |prepared| {
             if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                 return false;
+            }
+            if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
+                *pending_id = target_event_id.clone();
             }
             started.store(true, Ordering::Release);
             match super::block_on_managed(async {
@@ -1077,12 +1093,18 @@ fn submit_prepared_admitted(
                     true
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
+                        *pending_id = None;
+                    }
                     // The existing delegation protocol leaves no unresolved
                     // entry for this terminal busy rejection.
                     started.store(false, Ordering::Release);
                     false
                 }
                 Err(error) => {
+                    if let Ok(mut pending_id) = item.pending_delivery_event_id.lock() {
+                        *pending_id = None;
+                    }
                     let diagnostic =
                         sanitize_multiline_diagnostic(&error.to_string(), &item.journal_private);
                     tracing::warn!(
@@ -1152,6 +1174,32 @@ fn submit_prepared_admitted(
         return outcome;
     }
     BatchSubmission::Deferred
+}
+
+fn select_primary_source_event_id(source_events: &[Event]) -> Option<String> {
+    source_events
+        .iter()
+        .rev()
+        .find(|ev| {
+            ev.kind == "chat.message"
+                && !ev.id.trim().is_empty()
+                && (ev.data.get("reply_required") == Some(&serde_json::Value::Bool(true))
+                    || ev.data.get("message_mode").and_then(serde_json::Value::as_str)
+                        == Some("request_reply"))
+        })
+        .or_else(|| {
+            source_events
+                .iter()
+                .rev()
+                .find(|ev| ev.kind == "chat.message" && !ev.id.trim().is_empty())
+        })
+        .or_else(|| {
+            source_events
+                .iter()
+                .rev()
+                .find(|ev| !ev.id.trim().is_empty())
+        })
+        .map(|ev| ev.id.clone())
 }
 
 fn submit_with_startup_prompt(

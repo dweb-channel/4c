@@ -198,7 +198,7 @@ const create = () =>
 
 it("preselects ACP for a new agent and saves TUI when chosen", async () => {
   let firstIter = true;
-  for (const runtime of ["qoder", "vibe"] as const) {
+  for (const runtime of ["antigravity", "kimi"] as const) {
     if (!firstIter) {
       await teardownCase();
       await setupCase();
@@ -1021,7 +1021,7 @@ it("does not overwrite native notes after a load failure and restores them on re
   }
 });
 
-it("keeps separate create drafts when moving among managed, Web Model, and native categories", async () => {
+it("keeps create drafts intact while hiding the retired Web Model tab and switching between managed and native categories", async () => {
   const { isWebAdmin, webReadOnly } = useUIStore.getState();
   const managedProfile: ActorProfile = {
     id: "managed-profile",
@@ -1036,11 +1036,11 @@ it("keeps separate create drafts when moving among managed, Web Model, and nativ
     updated_at: "",
     revision: 1,
   };
-  const webProfile: ActorProfile = {
+  const secondProfile: ActorProfile = {
     ...managedProfile,
-    id: "web-profile",
-    name: "Web profile",
-    runtime: "web_model",
+    id: "claude-profile",
+    name: "Claude profile",
+    runtime: "claude",
   };
   function CreateDraft() {
     const [runtime, setRuntime] = useState<CreateActorConfigProps["runtime"]>("codex");
@@ -1052,7 +1052,7 @@ it("keeps separate create drafts when moving among managed, Web Model, and nativ
       <ActorConfigModal
         {...props}
         groupId="g_a"
-        actorProfiles={[managedProfile, webProfile]}
+        actorProfiles={[managedProfile, secondProfile]}
         runtime={runtime}
         onChangeRuntime={setRuntime}
         command={command}
@@ -1066,27 +1066,33 @@ it("keeps separate create drafts when moving among managed, Web Model, and nativ
       />
     );
   }
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/v1/local_sessions" || path === "/api/v1/session_nodes/sources")
+      return respond({ sources: [] });
+    if (path === "/api/v1/session_nodes")
+      return respond({ supported: true, devices: [], supported_runtimes: ["codex"] });
+    if (path.startsWith("/api/v1/groups/g_a/actors")) return respond({ actors: [] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
   try {
     useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
     await act(async () => root.render(<CreateDraft />));
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')?.value,
-    ).toBe(actorProfileIdentityKey(managedProfile));
-    await act(async () => button("runtimeSwitch.web")!.click());
-    await act(async () => button("fromActorProfile")!.click());
+    expect(button("runtimeSwitch.web")).toBeUndefined();
     const select = document.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')!;
+    expect(select.value).toBe(actorProfileIdentityKey(managedProfile));
     await act(async () => {
-      select.value = actorProfileIdentityKey(webProfile);
+      select.value = actorProfileIdentityKey(secondProfile);
       select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      button("runtimeSwitch.native")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await act(async () => button("runtimeSwitch.managed")!.click());
     expect(
       document.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')?.value,
-    ).toBe(actorProfileIdentityKey(managedProfile));
-    await act(async () => button("runtimeSwitch.web")!.click());
-    expect(
-      document.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')?.value,
-    ).toBe(actorProfileIdentityKey(webProfile));
+    ).toBe(actorProfileIdentityKey(secondProfile));
   } finally {
     useUIStore.setState({ isWebAdmin, webReadOnly });
   }
@@ -1120,7 +1126,7 @@ it("does not discard an in-progress or staged private environment edit when chan
     await act(async () => button("saveAndRestart")!.click());
     expect(host.textContent).toContain("secretEditorIncomplete");
     expect(mutations).toHaveLength(0);
-    await act(async () => button("runtimeSwitch.web")!.click());
+    await act(async () => button("runtimeSwitch.native")!.click());
     expect(host.textContent).toContain("secretEditorIncomplete");
     expect(button("runtimeSwitch.managed")!.getAttribute("aria-pressed")).toBe("true");
 
@@ -1132,11 +1138,24 @@ it("does not discard an in-progress or staged private environment edit when chan
         .click(),
     );
     await stageFixtureSecret();
-    await act(async () => button("runtimeSwitch.web")!.click());
+    await act(async () => button("runtimeSwitch.native")!.click());
+    await act(async () => button("runtimeSwitch.managed")!.click());
+    expect(host.textContent).toContain("SYNTHETIC_KEY");
+    await act(async () => button("fromActorProfile")!.click());
+    const profileSelect = [...host.querySelectorAll<HTMLSelectElement>("select")].find((el) =>
+      [...el.options].some((opt) => opt.textContent?.includes("Codex Profile")),
+    )!;
+    const codexProfileValue = [...profileSelect.options].find((opt) =>
+      opt.textContent?.includes("Codex Profile"),
+    )!.value;
+    await act(async () => {
+      profileSelect.value = codexProfileValue;
+      profileSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await act(async () => button("common:save")!.click());
     expect(host.textContent).toContain("secretDraftNotApplied");
     expect(mutations.some((item) => item.path === "/api/v1/groups/g_a/actors/managed")).toBe(false);
-    await act(async () => button("runtimeSwitch.managed")!.click());
+    await act(async () => button("customAgent")!.click());
     expect(host.textContent).toContain("SYNTHETIC_KEY");
   } finally {
     useUIStore.setState({ isWebAdmin, webReadOnly });
@@ -1249,40 +1268,20 @@ it("handles a staged secret when saving a Profile ( )", async () => {
   }
 });
 
-it("distinguishes Profile secret handling when moves to a Web Model", async () => {
-  let firstIter = true;
-  for (const saveLabel of ["common:save", "saveAndRestart"]) {
-    if (!firstIter) {
-      await teardownCase();
-      await setupCase();
-    }
-    firstIter = false;
-    const { isWebAdmin, webReadOnly } = useUIStore.getState();
-    try {
-      useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
-      const confirm = vi.fn().mockReturnValue(false);
-      vi.stubGlobal("confirm", confirm);
-      const { mutations } = await editActor({
-        generation: "generation-1",
-        updated_at: "before",
-        profile_id: "codex-profile",
-        profile_scope: "global",
-      });
-      await act(async () => button("runtimeSwitch.web")!.click());
-      await act(async () => button(saveLabel)!.click());
-      if (saveLabel === "common:save") {
-        expect(confirm).toHaveBeenCalledOnce();
-        expect(confirm.mock.calls[0][0]).toContain("profileToWebSecretsConfirm");
-        expect(mutations.some((item) => item.path.endsWith("/runtime_switch"))).toBe(false);
-      } else {
-        expect(confirm).not.toHaveBeenCalled();
-        expect(mutations.some((item) => item.path.endsWith("/runtime_switch"))).toBe(true);
-      }
-      expect(mutations.some((item) => item.path === "/api/v1/groups/g_a/actors/managed")).toBe(
-        false,
-      );
-    } finally {
-      useUIStore.setState({ isWebAdmin, webReadOnly });
-    }
+it("hides the retired Web Model tab when editing a managed Profile member", async () => {
+  const { isWebAdmin, webReadOnly } = useUIStore.getState();
+  try {
+    useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+    await editActor({
+      generation: "generation-1",
+      updated_at: "before",
+      profile_id: "codex-profile",
+      profile_scope: "global",
+    });
+    expect(button("runtimeSwitch.managed")!.getAttribute("aria-pressed")).toBe("true");
+    expect(button("runtimeSwitch.native")).toBeDefined();
+    expect(button("runtimeSwitch.web")).toBeUndefined();
+  } finally {
+    useUIStore.setState({ isWebAdmin, webReadOnly });
   }
 });

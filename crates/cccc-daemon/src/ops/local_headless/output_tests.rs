@@ -52,6 +52,7 @@ impl Fixture {
             stopped: AtomicBool::new(false),
             stop_lock: Mutex::new(()),
             startup_prompt: Mutex::new(None),
+            pending_delivery_event_id: Mutex::new(None),
             active_turn: Mutex::new(None),
             journal_private,
         };

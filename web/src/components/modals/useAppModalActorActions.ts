@@ -418,9 +418,16 @@ export function useAppModalActorActions(args: {
     if (grokBotUrl !== undefined && !isGrokBotUrl(grokBotUrl)) {
       throw new Error(t("settings:grokActor.invalidUrl"));
     }
-    const nextRuntimeMode = supportsAcpMode(nextRuntime)
-      ? payload.runtimeMode || "default"
-      : "default";
+    const nextRuntimeMode =
+      nextRuntime === "acp_plugin"
+        ? "acp"
+        : supportsAcpMode(nextRuntime)
+          ? payload.runtimeMode || "default"
+          : "default";
+    const currentAcpPluginId = String(savedActor.acp_plugin_id || "").trim();
+    const nextAcpPluginId =
+      nextRuntime === "acp_plugin" ? String(payload.acpPluginId ?? currentAcpPluginId).trim() : "";
+    const acpPluginChanged = mode === "custom" && nextAcpPluginId !== currentAcpPluginId;
     const nextCommand = isWebModelRuntime(nextRuntime)
       ? currentCommand
       : commandOverrideForRuntime(nextRuntime, nextRuntimeMode, editActorCommand);
@@ -483,6 +490,7 @@ export function useAppModalActorActions(args: {
       convertToCustom ||
       runtimeChanged ||
       runtimeModeChanged ||
+      acpPluginChanged ||
       commandChanged ||
       titleChanged ||
       autoloadChanged ||
@@ -564,6 +572,9 @@ export function useAppModalActorActions(args: {
           ...(mode === "custom"
             ? {
                 runtime_mode: nextRuntimeMode,
+                ...(nextRuntime === "acp_plugin" && nextAcpPluginId
+                  ? { acp_plugin_id: nextAcpPluginId }
+                  : {}),
                 command: nextCommand,
                 submit: savedActor.submit || "enter",
               }
@@ -738,9 +749,11 @@ export function useAppModalActorActions(args: {
         const snapshotTitle = String(actorSnapshot.title || "").trim();
         const snapshotScopeChanged =
           nextDefaultScopeKey !== (actorSnapshot.default_scope_key || "");
+        const snapshotAcpPluginId = String(actorSnapshot.acp_plugin_id || "").trim();
         const needCustomPatch =
           nextRuntime !== snapshotRuntime ||
           nextRuntimeMode !== (actorSnapshot.runtime_mode || "default") ||
+          nextAcpPluginId !== snapshotAcpPluginId ||
           nextCommand !== snapshotCommand ||
           nextTitle !== snapshotTitle ||
           snapshotScopeChanged ||
@@ -757,6 +770,9 @@ export function useAppModalActorActions(args: {
               ...fallbackPatchOpts,
               capabilityAutoload: nextCapabilityAutoload,
               ...(snapshotScopeChanged ? { defaultScopeKey: nextDefaultScopeKey } : {}),
+              ...(nextRuntime === "acp_plugin" && nextAcpPluginId
+                ? { acpPluginId: nextAcpPluginId }
+                : {}),
               ...(supportsAcpMode(nextRuntime) || actorSnapshot.runtime_mode === "acp"
                 ? { runtimeMode: nextRuntimeMode }
                 : {}),
@@ -1154,6 +1170,7 @@ export function useAppModalActorActions(args: {
     environment?: ActorSecretSaveChanges,
     avatarBadge?: ActorAvatarBadge | null,
     fallbackProfileKey?: string,
+    acpPluginId?: string,
   ): Promise<boolean> => {
     if (!selectedGroupId) return false;
     const creationGroupId = selectedGroupId;
@@ -1261,6 +1278,9 @@ export function useAppModalActorActions(args: {
               capabilityAutoload,
               defaultScopeKey,
               ...(supportsAcpMode(newActorRuntime) ? { runtimeMode } : {}),
+              ...(newActorRuntime === "acp_plugin" && acpPluginId
+                ? { acpPluginId: acpPluginId.trim() }
+                : {}),
               ...(!avatarFile && avatarBadge ? { avatarBadge } : {}),
             },
       );

@@ -209,29 +209,26 @@ describe("Web Model effective Actor configuration", () => {
     expect(host.textContent).toContain("antigravityMode.hint");
     expect(button("common:save")).toBeDefined();
   });
-  it.each(["copilot", "droid"] as const)(
-    "preserves %s ACP mode when saving an Actor",
-    async (runtime) => {
-      const p = props();
-      p.runtime = runtime;
-      p.savedRuntime = runtime;
-      p.command = runtime;
-      p.savedActor = {
-        id: "alpha",
-        runtime,
-        runtime_mode: "acp",
-        command: [p.command],
-        title: p.title,
-        capability_autoload: ["skill:fixture"],
-      };
-      await act(async () => root.render(<ActorConfigModal {...p} />));
-      expect(host.textContent).toContain("acpMode.hint");
-      expect(button("common:done")).toBeDefined();
-      await act(async () => button("stage-env-draft").click());
-      await act(async () => button("common:save").click());
-      expect(p.onSave).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "acp" }));
-    },
-  );
+  it.each(["kimi"] as const)("preserves %s ACP mode when saving an Actor", async (runtime) => {
+    const p = props();
+    p.runtime = runtime;
+    p.savedRuntime = runtime;
+    p.command = runtime;
+    p.savedActor = {
+      id: "alpha",
+      runtime,
+      runtime_mode: "acp",
+      command: [p.command],
+      title: p.title,
+      capability_autoload: ["skill:fixture"],
+    };
+    await act(async () => root.render(<ActorConfigModal {...p} />));
+    expect(host.textContent).toContain("acpMode.hint");
+    expect(button("common:done")).toBeDefined();
+    await act(async () => button("stage-env-draft").click());
+    await act(async () => button("common:save").click());
+    expect(p.onSave).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "acp" }));
+  });
   it("keeps a retired runtime's ACP mode on save without offering a mode switch or a restart", async () => {
     const p = props();
     // A saved member keeps its retired runtime, which the supported list no longer names.
@@ -570,7 +567,7 @@ describe("Web Model effective Actor configuration", () => {
     expect(host.querySelector<HTMLInputElement>('input[type="url"]')!.value).toBe("");
   });
 
-  it("offers separate save and safe restart actions when changing a running member to Grok", async () => {
+  it("confirms saving without offering restart when changing a running member to retired Grok", async () => {
     const confirmSave = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
     vi.stubGlobal("confirm", confirmSave);
     const before = useUIStore.getState();
@@ -596,21 +593,13 @@ describe("Web Model effective Actor configuration", () => {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(button("common:save")).toBeDefined();
-      expect(button("saveAndRestart")).toBeDefined();
+      expect(button("saveAndRestart")).toBeUndefined();
       await act(async () => button("common:save").click());
       expect(confirmSave).toHaveBeenCalledWith("runtimeSwitch.managedToWebSaveConfirm");
       expect(p.onSave).not.toHaveBeenCalled();
       await act(async () => button("common:save").click());
       expect(p.onSave).toHaveBeenCalledWith(expect.objectContaining({ grokBotUrl: url }));
       expect(p.onSaveAndRestart).not.toHaveBeenCalled();
-
-      await act(async () => button("saveAndRestart").click());
-      expect(p.onSaveAndRestart).toHaveBeenCalledWith(
-        expect.objectContaining({
-          grokBotUrl: url,
-          runtimeSwitch: expect.objectContaining({ start: true }),
-        }),
-      );
     } finally {
       useUIStore.setState(before, true);
     }
