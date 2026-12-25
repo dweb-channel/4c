@@ -180,13 +180,13 @@ Nothing. CCCC is Apache-2.0 open source, runs on your machine, and drives the ag
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-## What's new in 0.4.86
+## What's new in 0.4.87
 
-- **A calmer Web UI.** Messages between agents fold into one line, active tasks sit in the side panel, and every terminal has its own controls.
-- **Undo in shared folders.** See who changed what, compare versions, and undo a change or an automatic merge.
-- **Codex voice behind a proxy.** Calls use your HTTP or SOCKS proxy when the browser cannot reach OpenAI directly.
+- **Top member tabs & 1-on-1 chat.** Click any member tab for direct 1-on-1 chat, toggle TUI with `[>_]`, and pick `Single / 2-up / 4-up` terminal layouts in Appearance.
+- **Terminal resume & quota fallback.** Claude and Antigravity terminal members resume their conversation across restarts, and switch to backup Runtime Profiles when quota runs out.
+- **Multiple Chets & shared Groups.** Run multiple Chets from the sidebar with `@group` mentions, attachments, and pinned linked Groups; shared-Group members share one `project` folder across their own agents.
 
-Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.86 release notes](https://dweb-channel.github.io/4c/release/v0.4.86_release_notes) for platform requirements and upgrade guidance.
+Update each participating computer with `cccc update` or the installer. Keep your existing `CCCC_HOME`. See the [0.4.87 release notes](https://dweb-channel.github.io/4c/release/v0.4.87_release_notes) for platform requirements and upgrade guidance.
 
 ## CLI cheat sheet
 

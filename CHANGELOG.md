@@ -6,6 +6,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.87]
+
+Changes since [4c v0.4.86](https://github.com/dweb-channel/4c/releases/tag/v0.4.86).
+
+### Added
+
+- Top member tabs in Groups with direct 1-on-1 member chat and a `[>_]` toggle
+  to switch between chat and TUI mode. Terminal layout preference
+  (`Single`, `2-up`, `4-up`) is now in the Appearance menu.
+- Terminal conversation resume for Claude and Antigravity members across member
+  restarts and daemon restarts; only New Session starts a fresh conversation.
+- Automatic and one-click Runtime Profile fallback when quota runs out, with
+  Claude PTY `--resume` restoration and recovery notifications.
+- Multiple Chets in the left sidebar, each with its own home directory,
+  `@group` mentions, file/image attachments, and up to 10 pinned linked Groups.
+- Shared-Group members can let their first agent manage their own agents, and
+  all agents of one person share one `project` folder.
+- LAN direct transport is enabled by default for faster same-network links.
+
+### Changed
+
+- Removed the bottom member dock, header view pill, and header filter button
+  (search retains Pinned, Attachments, and internal-chatter folding).
+- Member names now display cleanly without `ID` prefixes or `· id` suffixes.
+- Chet header controls now match Group header status menus, and the desktop
+  bottom bar is removed.
+- Deleting a shared Group now cleanly notifies peers (including offline retries)
+  and safely previews/cleans managed workspaces.
+- Shared-Group member lists render AI runtime and custom avatars.
+- Switching an agent's runtime warns before deleting agent-specific secret
+  environment variables.
+
+### Fixed
+
+- Sidebar member status bars stay up to date for Groups that are not open.
+- Kept two large Groups' message indexes warm in memory for faster reads.
+- Eliminated leaked test `session_owner` and `codex` helper processes, and
+  stabilized shared-workspace verification on Windows.
+
 ## [0.4.86]
 
 Changes since [4c v0.4.85](https://github.com/dweb-channel/4c/releases/tag/v0.4.85).
