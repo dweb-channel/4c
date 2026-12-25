@@ -133,19 +133,8 @@ export function GroupActorStatusBars({ groupId, className }: GroupActorStatusBar
 
 /** What a bar shows of a member; two lists with the same signature draw the same bars. */
 function barSignature(actors: readonly Actor[]): string {
-  return actors
-    .map((actor) =>
-      [
-        actor.id,
-        actor.title,
-        actor.enabled,
-        actor.running,
-        actor.effective_working_state,
-        actor.fallback_switching,
-        actor.runtime_confirmation_required,
-        actor.runtime_confirmation_paused,
-      ].join("\u0001"),
-    )
+  return getBarActors(actors)
+    .map((actor) => [actor.id, actor.title, getActorBarTone(actor, null)].join("\u0001"))
     .join("\u0002");
 }
 
