@@ -1,0 +1,11 @@
+# Local signing overrides (never commit real Team ID or certificates)
+Config/Signing.local.xcconfig
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcarchive
+*.ipa
+*.p8
+*.p12
+*.mobileprovision
