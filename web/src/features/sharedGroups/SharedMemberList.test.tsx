@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test
 import layout from "../../i18n/locales/zh/layout.json";
 import { SharedMemberList } from "./SharedMemberList";
 import type { SharedGroupSummary } from "./sharedGroupApi";
+import { useGroupStore } from "../../stores";
 
 const i18n = createInstance();
 let host: HTMLDivElement, root: Root;
@@ -104,4 +105,50 @@ it("不显示已退出或已移除的成员及其 Agent", () => {
   expect(host.textContent).not.toContain("thelper");
   expect(host.textContent).not.toContain("thelper-dev");
   expect(host.textContent).toContain(layout.shared.aloneHint);
+});
+
+it("根据 runtime 显示 AI 图标、本机助手优先用自定义头像、未知或缺失 runtime 退回机器人图标", () => {
+  const prev = useGroupStore.getState();
+  try {
+    useGroupStore.setState({
+      groupDoc: { group_id: "g", title: "Shared" },
+      actors: [
+        {
+          id: "al-me",
+          title: "My Bot",
+          runtime: "codex",
+          enabled: true,
+          avatar_url: "/api/v1/avatars/custom.png",
+        },
+      ],
+    });
+    render({
+      group_id: "g",
+      shared: true,
+      owner: true,
+      handle: "al",
+      members: [owner, { handle: "bob", name: "Bob", owner: false, removed: false, seq: 2 }],
+      agents: [
+        { id: "al-me", handle: "al", title: "My Bot", enabled: true, runtime: "codex" },
+        { id: "bob-agy", handle: "bob", title: "AGY", enabled: true, runtime: "antigravity" },
+        { id: "bob-claude", handle: "bob", title: "Claude", enabled: true, runtime: "claude" },
+        {
+          id: "bob-unknown",
+          handle: "bob",
+          title: "Mystery",
+          enabled: true,
+          runtime: "unknown_rt",
+        },
+        { id: "bob-none", handle: "bob", title: "Legacy", enabled: true },
+      ],
+    });
+
+    const imgs = [...host.querySelectorAll("img")].map((img) => img.getAttribute("src") || "");
+    expect(imgs.some((src) => src.includes("/api/v1/avatars/custom.png"))).toBe(true);
+    expect(imgs.some((src) => src.includes("logos/antigravity.svg"))).toBe(true);
+    // Claude uses inline SVG logo rather than fallback Bot.
+    expect(host.querySelectorAll("[data-shared-agent-fallback]")).toHaveLength(2);
+  } finally {
+    useGroupStore.setState(prev, true);
+  }
 });

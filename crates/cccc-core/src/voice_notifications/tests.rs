@@ -254,6 +254,8 @@ fn chet_input(history: &chet_history::Store) -> Uuid {
             chet_history::TextRequest {
                 text: "User-only task text".into(),
                 context: None,
+                groups: Vec::new(),
+                attachments: Vec::new(),
             },
         )
         .expect("private user input");

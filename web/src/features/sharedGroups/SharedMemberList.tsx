@@ -1,7 +1,8 @@
-import { Bot } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/button";
+import { useGroupStore } from "../../stores";
 import type { SharedGroupAgent } from "../../types";
+import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import type { SharedGroupSummary, SharedMember } from "./sharedGroupApi";
 
 /** 共享组成员名单：每位成员下方列出他带进来的 Agent。 */
@@ -77,7 +78,14 @@ export function SharedMemberList({
               {(own.length > 0 || (known && !self)) && (
                 <ul className="ml-3.5 mt-1.5 space-y-1.5 border-l border-[var(--glass-border-subtle)] pl-4">
                   {own.length > 0 ? (
-                    own.map((agent) => <AgentRow key={agent.id} agent={agent} />)
+                    own.map((agent) => (
+                      <AgentRow
+                        key={agent.id}
+                        agent={agent}
+                        self={self}
+                        groupId={summary.group_id}
+                      />
+                    ))
                   ) : (
                     <li className="text-xs text-[var(--color-text-muted)]">
                       {t("shared.noAgents")}
@@ -98,11 +106,32 @@ export function SharedMemberList({
   );
 }
 
-function AgentRow({ agent }: { agent: SharedGroupAgent }) {
+function AgentRow({
+  agent,
+  self,
+  groupId,
+}: {
+  agent: SharedGroupAgent;
+  self: boolean;
+  groupId: string;
+}) {
+  const localActor = useGroupStore((state) =>
+    self && state.groupDoc?.group_id === groupId
+      ? state.actors.find((actor) => actor.id === agent.id)
+      : undefined,
+  );
   const title = agent.title && agent.title !== agent.id ? agent.title : "";
   return (
     <li className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
-      <Bot aria-hidden="true" size={14} className="shrink-0" />
+      <SharedAgentAvatar
+        runtime={agent.runtime ?? localActor?.runtime}
+        avatarUrl={localActor?.avatar_url}
+        avatarBadge={localActor?.avatar_badge}
+        title={title || agent.id}
+        disabled={agent.enabled === false}
+        sizeClassName="h-5 w-5"
+        botSize={14}
+      />
       {title && <span className="truncate text-[var(--color-text-primary)]">{title}</span>}
       <span
         className={`truncate font-mono ${title ? "text-[var(--color-text-muted)]" : "text-[var(--color-text-primary)]"}`}

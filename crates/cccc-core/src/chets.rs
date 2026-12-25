@@ -219,8 +219,8 @@ pub fn rename(home: &HomeLayout, id: &str, name: &str) -> io::Result<Chet> {
     })
 }
 
-/// Take a stopped Chet off the list and drop its private environment. Its folder and
-/// conversation stay on disk.
+/// Take a stopped Chet off the list and drop its private environment and
+/// uploaded attachments. Its folder and conversation stay on disk.
 pub fn remove(home: &HomeLayout, id: &str) -> io::Result<()> {
     update(home, |chets| {
         let before = chets.len();
@@ -228,10 +228,9 @@ pub fn remove(home: &HomeLayout, id: &str) -> io::Result<()> {
         if chets.len() == before {
             return Err(missing());
         }
-        crate::codex_voice_settings::replace_private_environment(
-            &home.for_chet(id),
-            &Default::default(),
-        )
+        let scoped = home.for_chet(id);
+        crate::codex_voice_settings::replace_private_environment(&scoped, &Default::default())?;
+        crate::chet_attachments::remove_all(&scoped)
     })
 }
 

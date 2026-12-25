@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Check, Crown, UserPlus, UsersRound } from "lucide-react";
+import { Check, Crown, UserPlus, UsersRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogSheetContent, DialogTitle } from "../../components/ui/dialog";
 import { IconButton } from "../../components/ui/icon-button";
+import { SharedAgentAvatar } from "../../features/sharedGroups/SharedAgentAvatar";
 import { useChatObscuringView } from "../../hooks/useChatObscuringView";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useComposerStore, useGroupStore, useModalStore, useUIStore } from "../../stores";
-import type { Actor } from "../../types";
+import type { Actor, ActorAvatarBadge } from "../../types";
 import { classNames } from "../../utils/classNames";
 import { fetchGroup } from "../../services/api/groups";
 import "./chatMembers.css";
@@ -23,7 +24,14 @@ type Props = {
   composer: RefObject<HTMLTextAreaElement | null>;
 };
 
-type Entry = { id: string; title?: string | null; enabled?: boolean };
+type Entry = {
+  id: string;
+  title?: string | null;
+  enabled?: boolean;
+  runtime?: string | null;
+  avatar_url?: string | null;
+  avatar_badge?: ActorAvatarBadge | null;
+};
 
 export function ChatMembers({
   groupId,
@@ -116,11 +124,15 @@ export function ChatMembers({
             {Array.from(label)[0]}
           </span>
         ) : (
-          <Bot
-            aria-hidden
-            size={17}
-            strokeWidth={1.6}
-            className="shrink-0 text-[var(--color-text-secondary)]"
+          <SharedAgentAvatar
+            runtime={entry.runtime}
+            avatarUrl={entry.avatar_url}
+            avatarBadge={entry.avatar_badge}
+            title={label}
+            disabled={entry.enabled === false}
+            sizeClassName="h-5 w-5"
+            botSize={15}
+            botStrokeWidth={1.6}
           />
         )}
         <span className="min-w-0 flex-1">

@@ -1,4 +1,5 @@
 import { ChetGroupMessageText } from "./ChetGroupMessageText";
+import { ChetRequestAttachments, ChetRequestGroupChips } from "./ChetUserAttachments";
 import { useChetName } from "./chetScope";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -96,16 +97,29 @@ const TO_CHET = { "data-chet-side": "to-chet", className: `ml-auto w-fit ${SIDE_
 const FROM_CHET = { "data-chet-side": "from-chet", className: `mr-auto ${SIDE_WIDTH}` } as const;
 
 /** What you said or typed, set off from the assistant's prose. */
-function UserBlock({ meta, text, note }: { meta: ReactNode; text: string; note?: string }) {
+function UserBlock({
+  meta,
+  text,
+  note,
+  children,
+}: {
+  meta: ReactNode;
+  text: string;
+  note?: string;
+  children?: ReactNode;
+}) {
   return (
     <div
       data-chet-side={TO_CHET["data-chet-side"]}
       className={`${TO_CHET.className} rounded-md border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-3 py-2`}
     >
       <Meta>{meta}</Meta>
-      <div className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]">
-        {text}
-      </div>
+      {text ? (
+        <div className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--color-text-primary)]">
+          {text}
+        </div>
+      ) : null}
+      {children}
       {note ? <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">{note}</p> : null}
     </div>
   );
@@ -557,7 +571,14 @@ function StateLine({
               actions.sendAgainDisabled || actions.resentIds.has(item.id) || item.sourceMissing
             }
             title={t("chet.sendAgainHint")}
-            onClick={() => actions.onSendAgain(item.id, { text: item.text, context: item.context })}
+            onClick={() =>
+              actions.onSendAgain(item.id, {
+                text: item.text,
+                context: item.context,
+                ...(item.groups?.length ? { groups: item.groups } : {}),
+                ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+              })
+            }
           >
             {t(actions.resentIds.has(item.id) ? "chet.resent" : "chet.sendAgain")}
           </ActionButton>
@@ -604,12 +625,14 @@ function RequestEntry({
   item,
   isDark,
   actions,
+  onOpenGroup,
   onOpenGroupMessage,
   onBringToTerminal,
 }: {
   item: ChetRequestItem;
   isDark: boolean;
   actions: ChetRequestActions;
+  onOpenGroup?: (groupId: string) => void;
   onOpenGroupMessage?: OpenGroupMessage;
   /** Given where a single-line command in the answer can go to a Group terminal. */
   onBringToTerminal?: (command: string) => void;
@@ -627,6 +650,8 @@ function RequestEntry({
     item.source === "voice" && !answered && !item.outcomeShownLater
       ? item.shownResultIds?.join(" ") || item.resultId
       : undefined;
+  const requestGroups = item.groups ?? [];
+  const requestAttachments = item.attachments ?? [];
   return (
     <article className="space-y-2" data-chet-request={item.source} data-chet-state={item.state}>
       {item.sourceMissing ? (
@@ -640,14 +665,30 @@ function RequestEntry({
                 {t("chet.you")}
               </span>
               <Time value={item.createdAt} />
-              {item.context ? (
-                <span className="max-w-full truncate" title={item.context.group_title}>
-                  · {item.context.group_title}
-                </span>
+              {!requestGroups.length && item.context ? (
+                onOpenGroup ? (
+                  <MetaLink
+                    title={item.context.group_title}
+                    onClick={() => onOpenGroup(item.context!.group_id)}
+                  >
+                    · {item.context.group_title}
+                  </MetaLink>
+                ) : (
+                  <span className="max-w-full truncate" title={item.context.group_title}>
+                    · {item.context.group_title}
+                  </span>
+                )
               ) : null}
             </>
           }
-        />
+        >
+          <ChetRequestAttachments
+            requestId={item.id}
+            attachments={requestAttachments}
+            hasText={Boolean(item.text.trim())}
+          />
+          <ChetRequestGroupChips groups={requestGroups} onOpenGroup={onOpenGroup} />
+        </UserBlock>
       ) : item.source === "group" ? (
         <GroupMessageBlock item={item} onOpen={onOpenGroupMessage} />
       ) : item.source === "im" ? (
@@ -834,6 +875,7 @@ export function ChetTimeline({
   isDark,
   actions,
   notices,
+  onOpenGroup,
   onOpenGroupMessage,
   onBringToTerminal,
 }: {
@@ -849,6 +891,7 @@ export function ChetTimeline({
   isDark: boolean;
   actions: ChetRequestActions;
   notices?: ReactNode;
+  onOpenGroup?: (groupId: string) => void;
   onOpenGroupMessage?: OpenGroupMessage;
   /** Brings a command from an answer to a terminal: to its Group when known, else the reader chooses. */
   onBringToTerminal?: (command: string, groupId: string | null) => void;
@@ -1007,6 +1050,7 @@ export function ChetTimeline({
               item={item}
               isDark={isDark}
               actions={actions}
+              onOpenGroup={onOpenGroup}
               onOpenGroupMessage={onOpenGroupMessage}
               onBringToTerminal={
                 onBringToTerminal

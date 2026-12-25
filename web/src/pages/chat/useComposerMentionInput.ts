@@ -8,7 +8,6 @@ import {
   type ComposerAgentMentionToken,
   type ComposerGroupMentionToken,
 } from "../../hooks/composerGroupMentions";
-import { useComposerStore } from "../../stores/useComposerStore";
 import {
   getComposerGroupMentionInsertToken,
   type ComposerMentionKind,
@@ -23,24 +22,37 @@ import {
   type ComposerInputSelection,
 } from "./composerMentionInput";
 
+export type ComposerMentionStateSnapshot = {
+  text: string;
+  groupTokens: ComposerGroupMentionToken[];
+  agentTokens: ComposerAgentMentionToken[];
+};
+
 type Options = {
   text: string;
+  getState: () => ComposerMentionStateSnapshot;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   setText: Dispatch<SetStateAction<string>>;
   setGroupTokens: Dispatch<SetStateAction<ComposerGroupMentionToken[]>>;
-  setAgentTokens: Dispatch<SetStateAction<ComposerAgentMentionToken[]>>;
+  setAgentTokens?: Dispatch<SetStateAction<ComposerAgentMentionToken[]>>;
   setShowMenu: Dispatch<SetStateAction<boolean>>;
   setFilter: Dispatch<SetStateAction<string>>;
-  setKind: Dispatch<SetStateAction<ComposerMentionKind>>;
-  setActorScope: Dispatch<SetStateAction<"selected" | "destination">>;
-  setTargetGroupId: Dispatch<SetStateAction<string>>;
+  setKind?: Dispatch<SetStateAction<ComposerMentionKind>>;
+  setActorScope?: Dispatch<SetStateAction<"selected" | "destination">>;
+  setTargetGroupId?: Dispatch<SetStateAction<string>>;
   setTriggerIndex?: Dispatch<SetStateAction<number | null>>;
   updateMenuPosition: (textToTrigger: string) => void;
   pickSharedRecipient?: (id: string) => void;
+  triggers?: readonly ("@" | "#")[];
+  atKind?: ComposerMentionKind;
+  formatGroupToken?: (selected: ComposerMentionSuggestion) => string;
+  maxUniqueGroups?: number;
+  onGroupLimitReached?: () => void;
 };
 
 export function useComposerMentionInput({
   text,
+  getState,
   composerRef,
   setText,
   setGroupTokens,
@@ -53,9 +65,15 @@ export function useComposerMentionInput({
   setTriggerIndex,
   updateMenuPosition,
   pickSharedRecipient,
+  triggers,
+  atKind,
+  formatGroupToken,
+  maxUniqueGroups,
+  onGroupLimitReached,
 }: Options) {
   const selectionRef = useRef<ComposerInputSelection | null>(null);
   const pendingCaretRef = useRef<{ text: string; caret: number } | null>(null);
+  const findOptions = triggers || atKind ? { triggers, atKind } : undefined;
 
   useLayoutEffect(() => {
     const pending = pendingCaretRef.current;
@@ -84,12 +102,12 @@ export function useComposerMentionInput({
   };
 
   const updateMenu = (value: string, caret: number, selectionEnd = caret) => {
-    const trigger = findComposerMentionAtCaret(value, caret, selectionEnd);
+    const trigger = findComposerMentionAtCaret(value, caret, selectionEnd, findOptions);
     setTriggerIndex?.(trigger?.start ?? null);
     if (!trigger) {
       setShowMenu(false);
-      setActorScope("selected");
-      setTargetGroupId("");
+      setActorScope?.("selected");
+      setTargetGroupId?.("");
       setFilter("");
       return;
     }
@@ -99,12 +117,12 @@ export function useComposerMentionInput({
         ? resolveControlledComposerMentionContext({
             text: value,
             atIndex: trigger.start,
-            tokens: useComposerStore.getState().composerGroupMentionTokens,
+            tokens: getState().groupTokens,
           })
         : { scope: "selected" as const, mentionTargetGroupId: "" };
-    setKind(trigger.kind);
-    setActorScope(context.scope);
-    setTargetGroupId(context.mentionTargetGroupId);
+    setKind?.(trigger.kind);
+    setActorScope?.(context.scope);
+    setTargetGroupId?.(context.mentionTargetGroupId);
     setFilter(trigger.filter);
     setShowMenu(true);
     requestAnimationFrame(() => updateMenuPosition(value.slice(0, trigger.start + 1)));
@@ -116,9 +134,9 @@ export function useComposerMentionInput({
     selectionEnd: number,
     inputType?: string,
   ) => {
-    const current = useComposerStore.getState();
+    const current = getState();
     const caret = Math.min(selectionStart, value.length);
-    let edit = getComposerTextEdit(current.composerText, value, selectionRef.current, caret);
+    let edit = getComposerTextEdit(current.text, value, selectionRef.current, caret);
     if (
       !edit &&
       (inputType === "historyUndo" || inputType === "historyRedo") &&
@@ -128,33 +146,39 @@ export function useComposerMentionInput({
       // Use that range only when its unchanged prefix/suffix still match. The
       // normal rebase/prune below drops overlapping tokens; it never revives them.
       edit = getComposerTextEdit(
-        current.composerText,
+        current.text,
         value,
-        { text: current.composerText, start: selectionStart, end: selectionEnd },
+        { text: current.text, start: selectionStart, end: selectionEnd },
         selectionEnd,
       );
     }
-    const trigger = findComposerMentionAtCaret(value, caret, Math.min(selectionEnd, value.length));
-    const rebasedGroups = rebaseComposerMentionTokens(current.composerGroupMentionTokens, edit);
-    const rebasedAgents = rebaseComposerMentionTokens(current.composerAgentMentionTokens, edit);
+    const trigger = findComposerMentionAtCaret(
+      value,
+      caret,
+      Math.min(selectionEnd, value.length),
+      findOptions,
+    );
+    const rebasedGroups = rebaseComposerMentionTokens(current.groupTokens, edit);
+    const rebasedAgents = rebaseComposerMentionTokens(current.agentTokens, edit);
     const liveGroups = pruneComposerGroupMentionTokens({ text: value, tokens: rebasedGroups });
     const liveAgents = pruneComposerAgentMentionTokens({ text: value, tokens: rebasedAgents });
     setText(value);
     setGroupTokens(retainComposerMentionSuffix(value, rebasedGroups, liveGroups, trigger?.end));
-    setAgentTokens(retainComposerMentionSuffix(value, rebasedAgents, liveAgents, trigger?.end));
+    setAgentTokens?.(retainComposerMentionSuffix(value, rebasedAgents, liveAgents, trigger?.end));
     selectionRef.current = { text: value, start: caret, end: caret };
     return caret;
   };
 
   const selectMention = (selected: ComposerMentionSuggestion | undefined) => {
     if (!selected) return;
-    const current = useComposerStore.getState();
+    const current = getState();
     const input = composerRef.current;
-    const caret = input?.selectionStart ?? current.composerText.length;
+    const caret = input?.selectionStart ?? current.text.length;
     const trigger = findComposerMentionAtCaret(
-      current.composerText,
+      current.text,
       caret,
       input?.selectionEnd ?? caret,
+      findOptions,
     );
     const expectedTrigger = selected.kind === "task" ? "group" : selected.kind;
     if (!trigger || trigger.kind !== expectedTrigger) {
@@ -164,16 +188,29 @@ export function useComposerMentionInput({
     }
     if (selected.kind === "agent" && pickSharedRecipient) {
       const context = resolveControlledComposerMentionContext({
-        text: current.composerText,
+        text: current.text,
         atIndex: trigger.start,
-        tokens: current.composerGroupMentionTokens,
+        tokens: current.groupTokens,
       });
       if (context.scope === "selected") {
-        const text =
-          current.composerText.slice(0, trigger.start) + current.composerText.slice(trigger.end);
-        pendingCaretRef.current = { text, caret: trigger.start };
-        updateText(text, trigger.start, trigger.start);
+        const nextText = current.text.slice(0, trigger.start) + current.text.slice(trigger.end);
+        pendingCaretRef.current = { text: nextText, caret: trigger.start };
+        updateText(nextText, trigger.start, trigger.start);
         pickSharedRecipient(selected.value);
+        setShowMenu(false);
+        clearActiveMention();
+        input?.focus();
+        return;
+      }
+    }
+    if (selected.kind === "group" && maxUniqueGroups !== undefined) {
+      const existingIds = new Set(
+        pruneComposerGroupMentionTokens({ text: current.text, tokens: current.groupTokens }).map(
+          (token) => token.groupId,
+        ),
+      );
+      if (!existingIds.has(selected.value) && existingIds.size >= maxUniqueGroups) {
+        onGroupLimitReached?.();
         setShowMenu(false);
         clearActiveMention();
         input?.focus();
@@ -185,24 +222,24 @@ export function useComposerMentionInput({
       selected.kind === "task"
         ? selected.value
         : selected.kind === "group"
-          ? getComposerGroupMentionInsertToken(selected)
+          ? (formatGroupToken ?? getComposerGroupMentionInsertToken)(selected)
           : label.startsWith("@")
             ? label
             : `@${label}`;
-    const next = replaceComposerMention(current.composerText, trigger, tokenText);
+    const next = replaceComposerMention(current.text, trigger, tokenText);
     let groups = pruneComposerGroupMentionTokens({
       text: next.text,
-      tokens: rebaseComposerMentionTokens(current.composerGroupMentionTokens, next.edit),
+      tokens: rebaseComposerMentionTokens(current.groupTokens, next.edit),
     });
     let agents = pruneComposerAgentMentionTokens({
       text: next.text,
-      tokens: rebaseComposerMentionTokens(current.composerAgentMentionTokens, next.edit),
+      tokens: rebaseComposerMentionTokens(current.agentTokens, next.edit),
     });
     if (selected.kind === "agent") {
       const context = resolveControlledComposerMentionContext({
-        text: current.composerText,
+        text: current.text,
         atIndex: trigger.start,
-        tokens: current.composerGroupMentionTokens,
+        tokens: current.groupTokens,
       });
       const token = createComposerAgentMentionToken({
         actorId: selected.value,
@@ -223,7 +260,7 @@ export function useComposerMentionInput({
     pendingCaretRef.current = { text: next.text, caret: next.caret };
     setText(next.text);
     setGroupTokens(groups);
-    setAgentTokens(agents);
+    setAgentTokens?.(agents);
     setShowMenu(false);
     clearActiveMention();
     requestAnimationFrame(() => {

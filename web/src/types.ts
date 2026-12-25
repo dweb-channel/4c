@@ -18,6 +18,7 @@ export type GroupMeta = {
   group_id: string;
   title?: string;
   topic?: string;
+  active_scope_url?: string;
   updated_at?: string;
   created_at?: string;
   running?: boolean;
@@ -80,7 +81,14 @@ export type WorkspaceFile = {
   sha256: string;
 };
 
-export type SharedGroupAgent = { id: string; handle: string; title: string; enabled: boolean };
+export type SharedGroupAgent = {
+  id: string;
+  handle: string;
+  title: string;
+  enabled: boolean;
+  runtime?: string;
+  foreman?: boolean;
+};
 export type SharedGroupPerson = { handle: string; name: string; removed: boolean; owner?: boolean };
 
 export type GroupDoc = {

@@ -25,6 +25,10 @@ export type AttachmentResource = {
   blobPath: string;
   /** Only until confirmation; never persisted. */
   localPreviewUrl?: string;
+  /** Optional direct URL for non-Group attachments (e.g. Chet attachments). */
+  directUrl?: string;
+  /** Optional direct download URL for non-Group attachments. */
+  downloadUrl?: string;
   sender?: string;
   sentAt?: string;
   media: "image" | "video" | DocumentPreviewKind;

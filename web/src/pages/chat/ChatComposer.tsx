@@ -432,6 +432,14 @@ export function ChatComposer({
   const { clearActiveMention, rememberSelection, selectMention, updateMenu, updateText } =
     useComposerMentionInput({
       text: composerText,
+      getState: () => {
+        const state = useComposerStore.getState();
+        return {
+          text: state.composerText,
+          groupTokens: state.composerGroupMentionTokens,
+          agentTokens: state.composerAgentMentionTokens,
+        };
+      },
       composerRef,
       setText: setComposerText,
       setGroupTokens: setComposerGroupMentionTokens,

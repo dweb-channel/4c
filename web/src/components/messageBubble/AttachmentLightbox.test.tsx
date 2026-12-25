@@ -156,6 +156,37 @@ it("closes when another conversation is shown", () => {
   expect(document.querySelector("[data-media-lightbox]")).toBeNull();
 });
 
+it("keeps a preview open when another mounted surface shows a different groupId, and closes when its own surface unmounts", () => {
+  const chetItems: AttachmentPreviewItem[] = [
+    {
+      ...item(0, "image"),
+      resource: {
+        ...item(0, "image").resource,
+        blobGroupId: "__chet__:default",
+        messageKey: "chet-request:r1",
+      },
+    },
+  ];
+  act(() =>
+    root.render(
+      <>
+        <AttachmentLightbox groupId="g1" isDark={false} canOpenInPanel />
+        <AttachmentLightbox groupId="__chet__:default" isDark={false} canOpenInPanel={false} />
+      </>,
+    ),
+  );
+  act(() =>
+    useAttachmentPreviewStore.getState().view("__chet__:default", "chet-request:r1", chetItems, 0),
+  );
+  expect(useAttachmentPreviewStore.getState().viewing?.panelGroupId).toBe("__chet__:default");
+  expect(document.querySelector("[data-media-lightbox]")).not.toBeNull();
+
+  // Unmounting the Chet surface closes its preview.
+  act(() => root.render(<AttachmentLightbox groupId="g1" isDark={false} canOpenInPanel />));
+  expect(useAttachmentPreviewStore.getState().viewing).toBeNull();
+  expect(document.querySelector("[data-media-lightbox]")).toBeNull();
+});
+
 const touch = (target: Element, type: string, points: Array<[number, number]>, ended = points) =>
   act(() => {
     const event = new Event(type, { bubbles: true });

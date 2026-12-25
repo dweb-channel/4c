@@ -19,6 +19,14 @@ function Fixture() {
   const input = useRef<HTMLTextAreaElement>(null);
   const api = useComposerMentionInput({
     text,
+    getState: () => {
+      const state = useComposerStore.getState();
+      return {
+        text: state.composerText,
+        groupTokens: state.composerGroupMentionTokens,
+        agentTokens: state.composerAgentMentionTokens,
+      };
+    },
     composerRef: input,
     setText: setter(
       () => useComposerStore.getState().composerText,

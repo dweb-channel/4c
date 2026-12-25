@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { AttachmentLightbox } from "../../components/messageBubble/AttachmentLightbox";
 import { EditIcon } from "../../components/Icons";
 import { MobileSidebarKey } from "../../components/layout/MobileSidebarKey";
 import { ProcessRecoveryDialog } from "../../components/modals/ProcessRecoveryDialog";
@@ -21,17 +22,18 @@ import { useGroupTerminalAvailable } from "../groupTerminal/groupTerminalAccess"
 import { GroupTerminalTargetDialog } from "../groupTerminal/GroupTerminalTargetDialog";
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
 import type { TerminalInterrupt } from "../voice/NativeSessionTerminal";
-import type { ChetGroupContext } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { useGroupStore, useModalStore } from "../../stores";
 import { DEFAULT_CHET_CONTROL_KEY, useChetsStore } from "../../stores/useChetsStore";
 import { useUnattendedStore } from "../../stores/useUnattendedStore";
+import { chetPreviewPanelGroupId, hasDragTransferFiles } from "./chetDraftAttachments";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
 import { ChetHead } from "./ChetHead";
 import { ChetActionBar, ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
 import { chetConfirmationGeneration, chetMasked } from "./chetLifecycle";
+import { isChetNetworkError } from "./chetText";
 import { ChetReadinessRows } from "./ChetReadinessRows";
 import { useChetDomId, useChetName, useChetScope } from "./chetScope";
 import type { ChetConversation } from "./useChetConversation";
@@ -57,13 +59,12 @@ export type ChetWorkspaceProps = {
   chet: ChetConversation;
   settingsForm: ReturnType<typeof useCodexVoiceAnalystSettings>;
   onSettingsActiveChange: (active: boolean) => void;
-  attachedGroupContext?: ChetGroupContext | null;
-  onDismissGroupContext?: () => void;
   onOpenSidebar: () => void;
   chetAttention?: boolean;
   voiceMenuKey?: ReactNode;
   voiceStatusBar?: ReactNode;
   onLeave: () => void;
+  onOpenGroup?: (groupId: string) => void;
   onOpenSource?: (groupId: string, eventId: string) => void;
   onOpenGroupTerminal?: (groupId: string, command: string, beforeLeave?: () => void) => void;
 };
@@ -80,13 +81,12 @@ export function ChetWorkspace({
   chet,
   settingsForm,
   onSettingsActiveChange,
-  attachedGroupContext,
-  onDismissGroupContext,
   onOpenSidebar,
   chetAttention,
   voiceMenuKey,
   voiceStatusBar,
   onLeave,
+  onOpenGroup,
   onOpenSource,
   onOpenGroupTerminal,
 }: ChetWorkspaceProps) {
@@ -264,6 +264,12 @@ export function ChetWorkspace({
     !(confirmation && analystVisible) && !(chetMasked(chet) && !analystVisible);
   const showCompactEditButton = !showCompactHeadActions || chet.lifecycle !== "running";
 
+  const hasNetworkReadError = Boolean(
+    (controller.refreshError && !controller.owned) ||
+    (chet.historyError && isChetNetworkError("", chet.historyError)) ||
+    (chet.statusError && isChetNetworkError(chet.statusError.code, chet.statusError.message)),
+  );
+
   const openSource = onOpenSource
     ? (groupId: string, eventId: string) => {
         onLeave();
@@ -277,6 +283,21 @@ export function ChetWorkspace({
         <div
           className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-primary)] md:bg-transparent"
           data-chet-workspace={further?.id ?? "default"}
+          data-workspace-drop
+          onDragEnter={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+          }}
+          onDragOver={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+            // Reject drops outside the active drop-enabled conversation pane without navigating.
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+          }}
+          onDrop={(event) => {
+            if (!hasDragTransferFiles(event.dataTransfer)) return;
+            event.preventDefault();
+          }}
         >
           {/* Header matching AppHeader and PendingInbox height and border. */}
           <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--glass-border-subtle)] px-3 md:h-11 sm:px-4">
@@ -370,10 +391,14 @@ export function ChetWorkspace({
           {voiceStatusBar}
 
           <div className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-            {controller.refreshError && !controller.owned ? (
+            {hasNetworkReadError ? (
               <div data-codex-voice-status-read className={NOTICE_ROW_CLASS} role="status">
                 <SettingsNotice tone="warning" className="flex-1 basis-60 break-words">
-                  {controller.refreshError}
+                  {controller.refreshError &&
+                  controller.refreshError !== t("codexVoiceStatusStale") &&
+                  !isChetNetworkError("", controller.refreshError)
+                    ? controller.refreshError
+                    : t("codexVoiceStatusStaleLabel")}
                 </SettingsNotice>
                 <Button
                   type="button"
@@ -544,11 +569,11 @@ export function ChetWorkspace({
                         ? analystErrorText
                         : undefined
                     }
+                    suppressNetworkReadErrors={hasNetworkReadError}
                     onReviewRecovery={setRecoveryOwners}
+                    onOpenGroup={onOpenGroup}
                     onOpenGroupMessage={openSource}
                     onBringToTerminal={bringToTerminal}
-                    attachedGroupContext={attachedGroupContext}
-                    onDismissGroupContext={onDismissGroupContext}
                   />
                 }
                 analyst={
@@ -583,6 +608,11 @@ export function ChetWorkspace({
               }
             />
           ) : null}
+          <AttachmentLightbox
+            groupId={chetPreviewPanelGroupId(further?.id)}
+            isDark={isDark}
+            canOpenInPanel={false}
+          />
         </div>
       ) : null}
 

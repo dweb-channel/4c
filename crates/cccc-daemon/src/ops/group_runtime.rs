@@ -133,6 +133,9 @@ fn summary_snapshot(home: &cccc_core::HomeLayout, meta: GroupMeta, group: &Group
         object.insert("desired_running".into(), Value::Bool(group.running));
         object.insert("state".into(), json!(group.state));
         object.insert("runtime_status".into(), runtime_status.clone());
+        if let Some(scope_url) = active_scope_url(group) {
+            object.insert("active_scope_url".into(), Value::String(scope_url));
+        }
         if let Some(shared) = shared_marker(group) {
             object.insert("shared".into(), shared);
         }
@@ -143,6 +146,23 @@ fn summary_snapshot(home: &cccc_core::HomeLayout, meta: GroupMeta, group: &Group
         }
     }
     value
+}
+
+fn active_scope_url(group: &GroupDoc) -> Option<String> {
+    let active_key = group.active_scope_key.trim();
+    if !active_key.is_empty()
+        && let Some(scope) = group
+            .scopes
+            .iter()
+            .find(|scope| scope.scope_key.trim() == active_key && !scope.url.trim().is_empty())
+    {
+        return Some(scope.url.trim().to_owned());
+    }
+    group
+        .scopes
+        .iter()
+        .find(|scope| !scope.url.trim().is_empty())
+        .map(|scope| scope.url.trim().to_owned())
 }
 
 /// What the sidebar shows for a shared Group (CCCC_SHARED_GROUP_V1): whether this
@@ -224,6 +244,39 @@ mod tests {
         assert_eq!(
             store.load(&id).expect("load").extra[actors::WEB_MODEL_BROWSER_TARGETS_KEY],
             targets
+        );
+    }
+
+    #[test]
+    fn summary_projects_active_scope_url_when_attached() {
+        let temporary = tempfile::tempdir().expect("isolated home");
+        let home = cccc_core::HomeLayout::from_path(temporary.path()).expect("layout");
+        let store = cccc_core::GroupStore::new(home.clone()).expect("store");
+        let mut doc = store.create("DuplicateLab", "").expect("group");
+        let meta = store.list().expect("list").remove(0);
+        assert!(
+            summary(&home, meta.clone(), &doc)
+                .get("active_scope_url")
+                .is_none()
+        );
+        doc.active_scope_key = "s_two".into();
+        doc.scopes = vec![
+            cccc_core::Scope {
+                scope_key: "s_one".into(),
+                url: "/tmp/ws_one".into(),
+                label: "ws_one".into(),
+                git_remote: String::new(),
+            },
+            cccc_core::Scope {
+                scope_key: "s_two".into(),
+                url: "/tmp/ws_two".into(),
+                label: "ws_two".into(),
+                git_remote: String::new(),
+            },
+        ];
+        assert_eq!(
+            summary(&home, meta, &doc)["active_scope_url"],
+            json!("/tmp/ws_two")
         );
     }
 }
