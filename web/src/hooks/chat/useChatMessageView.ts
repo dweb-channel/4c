@@ -23,7 +23,7 @@ import {
 } from "./chatStreamingProjection";
 import { resolveChatListHistoryState } from "./chatListHistoryState";
 import { resolveInitialChatScroll } from "./chatScrollFocus";
-import { matchesChatFilters } from "./chatMessageFilters";
+import { matchesChatFilters, matchesDirectMemberChat } from "./chatMessageFilters";
 import { useChatSenderHistory } from "./useChatSenderHistory";
 import { collectTaskConversation } from "../../features/taskView/taskConversationModel";
 import { useTaskConversation } from "../../features/taskView/useTaskConversation";
@@ -59,6 +59,8 @@ export function useChatMessageView(input: {
   chatWindow: GroupChatBucket["chatWindow"];
   chatFilter: ReturnType<typeof getChatSession>["chatFilter"];
   senders?: readonly string[];
+  /** 顶部选中某成员 Tab 进入 1 对 1 对话模式时传入，仅展示「你 ↔ 该成员」双向消息。 */
+  directMember?: { id: string; role?: string } | null;
   /** The task whose conversation replaces the full one; empty shows the full conversation. */
   taskId?: string;
   scrollSnapshot: ReturnType<typeof getChatSession>["scrollSnapshot"];
@@ -72,6 +74,9 @@ export function useChatMessageView(input: {
   needsActors: boolean;
 }) {
   const senders = input.senders ?? EMPTY_SENDERS;
+  const directMember = input.directMember ?? null;
+  const directMemberId = directMember?.id ?? "";
+  const directMemberRole = directMember?.role;
   const inChatWindow =
     !!input.chatWindow &&
     String(input.chatWindow.groupId || "") === String(input.selectedGroupId || "");
@@ -99,6 +104,7 @@ export function useChatMessageView(input: {
     input.liveJump.filter === input.chatFilter &&
     (input.chatFilter === "all" || input.chatFilter === "user") &&
     !senders.length &&
+    !directMemberId &&
     !taskId
       ? input.liveJump
       : null;
@@ -108,7 +114,7 @@ export function useChatMessageView(input: {
       ? `${input.selectedGroupId}:window:${input.chatWindow.centerEventId}${input.chatWindow.landing !== undefined ? `:${input.chatWindow.landing}` : ""}`
       : taskId
         ? `${input.selectedGroupId}:task:${taskId}`
-        : `${input.selectedGroupId}:live:${input.chatFilter}:${JSON.stringify(senders)}${liveJump ? `:jump:${liveJump.requestId}` : ""}`;
+        : `${input.selectedGroupId}:live:${input.chatFilter}:${JSON.stringify(senders)}${directMemberId ? `:member:${directMemberId}` : ""}${liveJump ? `:jump:${liveJump.requestId}` : ""}`;
   const orderState = useMemo(
     () => ({ viewKey, map: new Map<string, number>(), next: 0 }),
     [viewKey],
@@ -158,8 +164,20 @@ export function useChatMessageView(input: {
       senders.length ? { map: new Map(), next: 0 } : orderState,
     );
     const ordered = senders.length ? merged : sortChatMessages(merged, new Map());
-    return ordered.filter((event) => matchesChatFilters(event, input.chatFilter, senders));
-  }, [conversationEvents, input.chatFilter, input.outboxEntries, orderState, senders]);
+    return ordered.filter(
+      (event) =>
+        matchesChatFilters(event, input.chatFilter, senders) &&
+        (!directMemberId || matchesDirectMemberChat(event, directMemberId, directMemberRole)),
+    );
+  }, [
+    conversationEvents,
+    directMemberId,
+    directMemberRole,
+    input.chatFilter,
+    input.outboxEntries,
+    orderState,
+    senders,
+  ]);
 
   const chatMessages = useMemo(() => {
     if (!inChatWindow || !input.chatWindow) return liveChatMessages;
@@ -248,7 +266,7 @@ export function useChatMessageView(input: {
   const historyState = resolveChatListHistoryState({
     selectedGroupId: input.selectedGroupId,
     chatFilter: input.chatFilter,
-    senderFiltered: senders.length > 0,
+    senderFiltered: senders.length > 0 || Boolean(directMemberId),
     filteredMessageCount: displayedMessages.length,
     hasAnyChatMessages,
     inChatWindow,

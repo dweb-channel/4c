@@ -1,6 +1,7 @@
 // UI state store (tabs, sidebar, toasts, etc.).
-import { commandInError } from "../utils/commandError";
 import { create } from "zustand";
+import { commandInError } from "../utils/commandError";
+import { GROUP_TERMINAL_TAB } from "../features/groupTerminal/groupTerminalAccess";
 import type { VoiceSecretaryCaptureMode } from "../pages/chat/voice-secretary/voiceSecretaryTypes";
 import {
   clampComposerHeight,
@@ -83,6 +84,8 @@ export interface ChatSessionState {
   /** Empty means follow the instance recognition-language default. */
   voiceRecognitionLanguage: string;
   workView: GroupWorkView;
+  /** 顶部当前选中的成员 Tab ID；null 表示位于「消息」群聊 Tab。 */
+  activeMemberId: string | null;
   terminalPage: number;
   showScrollButton: boolean;
   chatUnreadCount: number;
@@ -102,6 +105,7 @@ const DEFAULT_CHAT_SESSION: ChatSessionState = {
   voicePromptAutoRefine: false,
   voiceRecognitionLanguage: "",
   workView: "messages",
+  activeMemberId: null,
   terminalPage: 0,
   showScrollButton: false,
   chatUnreadCount: 0,
@@ -197,6 +201,8 @@ interface UIState {
   setChatSenderFilter: (groupId: string, v: ChatSenderFilter) => void;
   setChatScrollSnapshot: (groupId: string, snap: ChatScrollSnapshot | null) => void;
   setGroupWorkView: (groupId: string, view: GroupWorkView) => void;
+  selectGroupMessagesTab: (groupId: string) => void;
+  selectGroupMemberChat: (groupId: string, actorId: string) => void;
   setGroupTerminalPage: (groupId: string, page: number) => void;
   setChatMobileSurface: (groupId: string, v: MobileSurface) => void;
   setChatPresentationDockOpen: (groupId: string, v: boolean) => void;
@@ -356,6 +362,7 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
       voicePromptAutoRefine?: unknown;
       voiceRecognitionLanguage?: unknown;
       workView?: unknown;
+      activeMemberId?: unknown;
       terminalPage?: unknown;
       chatFilter?: unknown;
       chatSenderFilter?: unknown;
@@ -372,6 +379,10 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
       voicePromptAutoRefine: session.voicePromptAutoRefine === true,
       voiceRecognitionLanguage: voiceRecognitionLanguage(session.voiceRecognitionLanguage),
       workView: session.workView === "terminals" ? "terminals" : "messages",
+      activeMemberId:
+        typeof session.activeMemberId === "string" && session.activeMemberId.trim()
+          ? session.activeMemberId.trim()
+          : null,
       terminalPage: sanitizeTerminalPage(session.terminalPage),
       // Filters this version no longer offers, such as Mail, open as All.
       chatFilter:
@@ -417,6 +428,7 @@ function saveChatSessions(sessions: Record<string, ChatSessionState>): void {
           voicePromptAutoRefine: session.voicePromptAutoRefine,
           voiceRecognitionLanguage: session.voiceRecognitionLanguage,
           workView: session.workView,
+          activeMemberId: session.activeMemberId,
           terminalPage: session.terminalPage,
           chatFilter: session.chatFilter,
           chatSenderFilter: session.chatSenderFilter,
@@ -499,6 +511,7 @@ export const useUIStore = create<UIState>((set, get) => ({
       const nonce = state.terminalRevealNonce + 1;
       const chatSessions = updateChatSession(state.chatSessions, group, {
         workView: "terminals",
+        activeMemberId: actor === GROUP_TERMINAL_TAB ? null : actor,
         mobileSurface: "messages",
       });
       if (chatSessions !== state.chatSessions) saveChatSessions(chatSessions);
@@ -650,6 +663,33 @@ export const useUIStore = create<UIState>((set, get) => ({
           ? { terminalReveal: null }
           : {};
       const chatSessions = updateChatSession(state.chatSessions, groupId, { workView });
+      if (chatSessions === state.chatSessions) return "terminalReveal" in cancel ? cancel : state;
+      saveChatSessions(chatSessions);
+      return { chatSessions, ...cancel };
+    }),
+  selectGroupMessagesTab: (groupId) =>
+    set((state) => {
+      const group = String(groupId || "").trim();
+      const cancel = state.terminalReveal?.groupId === group ? { terminalReveal: null } : {};
+      const chatSessions = updateChatSession(state.chatSessions, groupId, {
+        activeMemberId: null,
+        workView: "messages",
+      });
+      if (chatSessions === state.chatSessions) return "terminalReveal" in cancel ? cancel : state;
+      saveChatSessions(chatSessions);
+      return { chatSessions, ...cancel };
+    }),
+  selectGroupMemberChat: (groupId, actorId) =>
+    set((state) => {
+      const group = String(groupId || "").trim();
+      const actor = String(actorId || "").trim();
+      if (!group || !actor) return state;
+      const cancel = state.terminalReveal?.groupId === group ? { terminalReveal: null } : {};
+      const chatSessions = updateChatSession(state.chatSessions, group, {
+        activeMemberId: actor,
+        workView: "messages",
+        mobileSurface: "messages",
+      });
       if (chatSessions === state.chatSessions) return "terminalReveal" in cancel ? cancel : state;
       saveChatSessions(chatSessions);
       return { chatSessions, ...cancel };

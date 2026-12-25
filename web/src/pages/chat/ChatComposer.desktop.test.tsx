@@ -14,9 +14,13 @@ vi.mock("./LazyVoiceSecretaryComposerControl", () => ({
 function DesktopHarness({
   initialTokens = [],
   unavailableRecipients = [],
+  directRecipientId = null,
+  directRecipientName,
 }: {
   initialTokens?: string[];
   unavailableRecipients?: string[];
+  directRecipientId?: string | null;
+  directRecipientName?: string;
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -43,6 +47,8 @@ function DesktopHarness({
       quotedVoiceDocumentRef={null}
       onQuoteVoiceDocumentRef={noop}
       onClearQuotedVoiceDocumentRef={noop}
+      directRecipientId={directRecipientId}
+      directRecipientName={directRecipientName}
       toTokens={tokens}
       unavailableRecipients={unavailableRecipients}
       onToggleRecipient={(token) =>
@@ -105,5 +111,19 @@ describe("ChatComposer desktop slim layout", () => {
     await act(async () => root.render(<DesktopHarness unavailableRecipients={["gone-agent"]} />));
     expect(host.querySelector("[data-composer-recipient-row]")).not.toBeNull();
     expect(host.querySelector("[data-unavailable-recipient]")).not.toBeNull();
+  });
+
+  it("成员对话模式下隐藏底部 @ 收件人栏，并展示成员对话占位文案", async () => {
+    await act(async () =>
+      root.render(<DesktopHarness directRecipientId="design" directRecipientName="design" />),
+    );
+    expect(host.querySelector("[data-composer-recipient-row]")).toBeNull();
+    expect(host.querySelector("textarea")?.getAttribute("placeholder")).toBe(
+      "workView.directMemberPlaceholder",
+    );
+
+    // 切回「消息」Tab 时收件人栏恢复显示。
+    await act(async () => root.render(<DesktopHarness directRecipientId={null} />));
+    expect(host.querySelector("[data-composer-recipient-row]")).not.toBeNull();
   });
 });

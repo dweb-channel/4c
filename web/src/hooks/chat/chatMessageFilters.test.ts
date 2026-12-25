@@ -1,7 +1,12 @@
 import { expect, it } from "vite-plus/test";
 import { usePinStore } from "../../features/pins/pinStore";
 import type { LedgerEvent } from "../../types";
-import { matchesChatFilters, pinnedEmptyKey, shownChatFilter } from "./chatMessageFilters";
+import {
+  matchesChatFilters,
+  matchesDirectMemberChat,
+  pinnedEmptyKey,
+  shownChatFilter,
+} from "./chatMessageFilters";
 
 it("matches Pinned by the Group's pins, combined with the sender set", () => {
   usePinStore.getState().replace("g1", [{ event_id: "e1", pinned_at: "2026-11-03T00:00:00Z" }]);
@@ -49,4 +54,45 @@ it("keeps only chat messages that carry attachments under Attachments, combined 
     matchesChatFilters({ ...message, data: { text: "x", attachments: "a" } }, "attachments", []),
   ).toBe(false);
   expect(matchesChatFilters({ ...message, kind: "system.notify" }, "attachments", [])).toBe(false);
+});
+
+it("matchesDirectMemberChat only keeps direct 1-on-1 messages between user and the selected member", () => {
+  const mk = (by: string, to: string[], kind: LedgerEvent["kind"] = "chat.message") =>
+    ({ kind, by, data: { text: "hi", to } }) as LedgerEvent;
+
+  // 你发给该成员 / 该成员发给你（含未显式写 to 的默认用户回复）
+  expect(matchesDirectMemberChat(mk("user", ["design"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("design", ["user"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("design", []), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("design", ["@all"]), "design", "peer")).toBe(true);
+
+  // 你群发覆盖到该成员（@all / 按角色 @peers / @foreman）
+  expect(matchesDirectMemberChat(mk("user", ["@all"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("user", ["@peers"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("user", ["@foreman"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("user", ["@foreman"]), "claude-1", "foreman")).toBe(true);
+  expect(matchesDirectMemberChat(mk("user", []), "claude-1", "foreman")).toBe(true);
+  expect(matchesDirectMemberChat(mk("user", []), "design", "peer")).toBe(false);
+
+  // 屏蔽该成员与其他成员的内部协作，以及你单独发给其他成员的消息
+  expect(matchesDirectMemberChat(mk("design", ["dev"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("dev", ["design"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("user", ["dev"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("dev", ["user"]), "design", "peer")).toBe(false);
+
+  // 系统通知仅保留指向该成员或全员的提醒
+  expect(
+    matchesDirectMemberChat(
+      { kind: "system.notify", by: "system", data: { target_actor_id: "design" } } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      { kind: "system.notify", by: "system", data: { target_actor_id: "dev" } } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(false);
 });

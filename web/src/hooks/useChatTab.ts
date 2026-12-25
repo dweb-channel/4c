@@ -104,6 +104,8 @@ interface UseChatTabOptions {
   selectedGroupActorsSettled?: boolean;
   actors: Actor[];
   recipientActors: Actor[];
+  /** 顶部选中某成员 Tab 进入 1 对 1 对话模式时传入：过滤为「你 ↔ 该成员」并锁定发送目标。 */
+  directMember?: { id: string; role?: string } | null;
   showMentionMenu?: boolean;
   mentionFilter?: string;
   mentionKind?: ComposerMentionKind;
@@ -158,6 +160,7 @@ export function useChatTab({
   selectedGroupActorsSettled = true,
   actors,
   recipientActors,
+  directMember = null,
   showMentionMenu = false,
   mentionFilter = "",
   mentionKind = "agent",
@@ -455,38 +458,49 @@ export function useChatTab({
     return out;
   }, [recipientActors]);
 
+  const isCrossGroupDraft = !!sendGroupId && !!selectedGroupId && sendGroupId !== selectedGroupId;
+  const lockedDirectRecipient =
+    Boolean(directMember?.id) &&
+    !isCrossGroupDraft &&
+    !replyTarget?.crossGroup &&
+    !replyTarget?.connectInstanceId;
+
   // Parse toText into validated tokens
   const toTokens = useMemo(() => {
     if (replyTarget?.crossGroup || replyTarget?.connectInstanceId) return [];
+    if (lockedDirectRecipient && directMember) return [directMember.id];
     return buildComposerSendRecipientTokens({
       toText,
-      isCrossGroup: !!sendGroupId && !!selectedGroupId && sendGroupId !== selectedGroupId,
+      isCrossGroup: isCrossGroupDraft,
       validRecipientSet,
       crossGroupValidRecipientSet,
     });
   }, [
     crossGroupValidRecipientSet,
+    directMember,
+    isCrossGroupDraft,
+    lockedDirectRecipient,
     replyTarget,
-    sendGroupId,
-    selectedGroupId,
     toText,
     validRecipientSet,
   ]);
 
   const unavailableRecipients = useMemo(
     () =>
-      unavailableComposerRecipients({
-        toText,
-        isCrossGroup: !!sendGroupId && !!selectedGroupId && sendGroupId !== selectedGroupId,
-        replyTarget,
-        validRecipientSet,
-        crossGroupValidRecipientSet,
-      }),
+      lockedDirectRecipient
+        ? []
+        : unavailableComposerRecipients({
+            toText,
+            isCrossGroup: isCrossGroupDraft,
+            replyTarget,
+            validRecipientSet,
+            crossGroupValidRecipientSet,
+          }),
     [
       crossGroupValidRecipientSet,
+      isCrossGroupDraft,
+      lockedDirectRecipient,
       replyTarget,
-      selectedGroupId,
-      sendGroupId,
       toText,
       validRecipientSet,
     ],
@@ -676,6 +690,7 @@ export function useChatTab({
     chatWindow,
     chatFilter,
     senders,
+    directMember,
     taskId: webReadOnly ? undefined : taskView?.taskId,
     scrollSnapshot,
     hasLoadedTail,
@@ -1301,26 +1316,32 @@ export function useChatTab({
     // A fixed reply has no editable recipients. Live member lists must
     // not change the retry key or turn it into a local optimistic send.
     const fixedReply = !!thread || !!replyTargetSnapshot?.connectInstanceId;
+    const directRecipientId = directMember?.id ?? "";
+    const lockedDirectRecipient = !fixedReply && !isCrossGroup && Boolean(directRecipientId);
     const toTextSnapshot = fixedReply ? "" : composerStateSnapshot.toText;
-    const localToTokensSnapshot = buildComposerSendRecipientTokens({
-      toText: toTextSnapshot,
-      isCrossGroup: false,
-      validRecipientSet,
-      crossGroupValidRecipientSet,
-    });
+    const localToTokensSnapshot = lockedDirectRecipient
+      ? [directRecipientId]
+      : buildComposerSendRecipientTokens({
+          toText: toTextSnapshot,
+          isCrossGroup: false,
+          validRecipientSet,
+          crossGroupValidRecipientSet,
+        });
     const crossToTokensSnapshot = buildComposerSendRecipientTokens({
       toText: toTextSnapshot,
       isCrossGroup: true,
       validRecipientSet,
       crossGroupValidRecipientSet,
     });
-    const unresolvedRecipients = unavailableComposerRecipients({
-      toText: toTextSnapshot,
-      isCrossGroup,
-      replyTarget: composerStateSnapshot.replyTarget,
-      validRecipientSet,
-      crossGroupValidRecipientSet,
-    });
+    const unresolvedRecipients = lockedDirectRecipient
+      ? []
+      : unavailableComposerRecipients({
+          toText: toTextSnapshot,
+          isCrossGroup,
+          replyTarget: composerStateSnapshot.replyTarget,
+          validRecipientSet,
+          crossGroupValidRecipientSet,
+        });
     // Dropping a formerly valid recipient can route a message to the Group's
     // default audience. Keep the draft instead of silently changing its target.
     const slash = parseSlashCommandInput(composerStateSnapshot.composerText, slashCommands);
@@ -1654,6 +1675,7 @@ export function useChatTab({
     }
   }, [
     selectedGroupId,
+    directMember,
     tryExecuteSlashCommand,
     slashCommands,
     validRecipientSet,

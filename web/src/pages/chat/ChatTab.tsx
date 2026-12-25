@@ -328,6 +328,49 @@ export function ChatTab({
     (composerInputFocused || inlineReplyEditor !== null) &&
     shortVisualViewport &&
     !mobileAppHeaderReserved;
+  // The view on screen, messages or terminals; a member key switches it for the Group.
+  const displayedView = useUIStore((state) =>
+    selectedGroupId ? getChatSession(selectedGroupId, state.chatSessions).workView : "messages",
+  );
+  const storedActiveMemberId = useUIStore((state) =>
+    selectedGroupId ? getChatSession(selectedGroupId, state.chatSessions).activeMemberId : null,
+  );
+  const selectGroupMessagesTab = useUIStore((state) => state.selectGroupMessagesTab);
+  const activeMemberActor = useMemo(
+    () =>
+      storedActiveMemberId
+        ? (runtimeActors.find((actor) => actor.id === storedActiveMemberId) ?? null)
+        : null,
+    [runtimeActors, storedActiveMemberId],
+  );
+  // 成员被移除后自动回退到「消息」Tab，避免停留在无效成员对话页。
+  useEffect(() => {
+    if (
+      selectedGroupId &&
+      storedActiveMemberId &&
+      !selectedGroupActorsHydrating &&
+      !activeMemberActor
+    ) {
+      selectGroupMessagesTab(selectedGroupId);
+    }
+  }, [
+    activeMemberActor,
+    selectGroupMessagesTab,
+    selectedGroupActorsHydrating,
+    selectedGroupId,
+    storedActiveMemberId,
+  ]);
+  const directMember = useMemo(
+    () =>
+      displayedView === "messages" && activeMemberActor
+        ? { id: activeMemberActor.id, role: activeMemberActor.role }
+        : null,
+    [activeMemberActor, displayedView],
+  );
+  const directMemberDisplayName = activeMemberActor
+    ? activeMemberActor.title?.trim() || activeMemberActor.id
+    : "";
+
   // Use the refactored hook for business logic
   const {
     // Chat state
@@ -449,6 +492,7 @@ export function ChatTab({
       !selectedGroupActorsHydrating && !selectedGroupActorStatusProvisional,
     actors,
     recipientActors,
+    directMember,
     showMentionMenu: showMentionMenu && !readOnly,
     mentionFilter,
     mentionKind,
@@ -477,10 +521,6 @@ export function ChatTab({
     selectedGroupId
       ? getChatSession(selectedGroupId, state.chatSessions).mobileSurface
       : "messages",
-  );
-  // The view on screen, messages or terminals; a member key switches it for the Group.
-  const displayedView = useUIStore((state) =>
-    selectedGroupId ? getChatSession(selectedGroupId, state.chatSessions).workView : "messages",
   );
   const searchOpen = useModalStore((state) => state.modals.search);
   const closeModal = useModalStore((state) => state.closeModal);
@@ -1857,7 +1897,7 @@ export function ChatTab({
                         bottomInsetPx={0}
                         onShowInConversation={showInConversation}
                       />
-                    ) : isBusinessEmptyState && showSetupCard ? (
+                    ) : !directMember && isBusinessEmptyState && showSetupCard ? (
                       <div
                         ref={scrollRef}
                         className="flex-1 min-h-0 overflow-auto px-4 py-4 relative"
@@ -1923,6 +1963,7 @@ export function ChatTab({
                               bottomInsetPx={0}
                               collapseInternalChatter={
                                 collapseInternalChatter &&
+                                !directMember &&
                                 !hasChatFilter &&
                                 !chatWindowProps &&
                                 !pinnedActive &&
@@ -1998,9 +2039,13 @@ export function ChatTab({
                                           ? "noGroupSelected"
                                           : "noGroupSelectedNoCreate",
                                     )
-                                  : pinnedActive && pinnedEmpty
-                                    ? t(pinnedEmpty)
-                                    : undefined
+                                  : directMember
+                                    ? t("workView.directMemberEmpty", {
+                                        name: directMemberDisplayName,
+                                      })
+                                    : pinnedActive && pinnedEmpty
+                                      ? t(pinnedEmpty)
+                                      : undefined
                               }
                               onLoadMore={loadMoreHistory}
                             />
@@ -2108,6 +2153,8 @@ export function ChatTab({
                         sharedAgents={sharedAgents}
                         sharedChat={sharedChat}
                         sharedDefaultRecipient={sharedDefaultRecipient}
+                        directRecipientId={directMember?.id ?? null}
+                        directRecipientName={directMemberDisplayName}
                         toTokens={toTokens}
                         unavailableRecipients={unavailableRecipients}
                         onToggleRecipient={toggleRecipient}
@@ -2164,6 +2211,7 @@ export function ChatTab({
                 compact={isSmallScreen || showSplitSurface}
                 canSelect={
                   !readOnly &&
+                  !directMember &&
                   !sendInFlight &&
                   busy !== "send" &&
                   composerGroupSettled &&

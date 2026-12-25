@@ -2,7 +2,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { GROUP_TERMINAL_TAB } from "../../features/groupTerminal/groupTerminalAccess";
 import type { Actor } from "../../types";
 import { GroupTopTabsBar, type GroupTopTabsBarProps } from "./GroupTopTabsBar";
 
@@ -54,12 +53,14 @@ describe("GroupTopTabsBar", () => {
       readOnly: false,
       actorStatusProvisional: false,
       messagesActive: true,
+      activeMemberId: null,
       shownPaneIds: [],
       primaryPaneId: null,
       unreadCount: 0,
       terminal: { running: true },
       onSelectMessages: vi.fn(),
       onSelectActor: vi.fn(),
+      onToggleTuiMode: vi.fn(),
       onAddAgent: vi.fn(),
       ...overrides,
     };
@@ -97,11 +98,42 @@ describe("GroupTopTabsBar", () => {
     const terminalTab = host.querySelector<HTMLButtonElement>("[data-group-terminal-key]")!;
     expect(terminalTab.dataset.groupTerminalKey).toBe("running");
     await act(async () => terminalTab.click());
-    expect(props.onSelectActor).toHaveBeenCalledWith(GROUP_TERMINAL_TAB);
+    expect(props.onToggleTuiMode).toHaveBeenCalledTimes(1);
 
     const addBtn = host.querySelector<HTMLButtonElement>("[data-group-tab-add]")!;
     await act(async () => addBtn.click());
     expect(props.onAddAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("highlights active member tab in chat mode and offers TUI toggle even without group terminal", async () => {
+    const props = await renderBar({
+      messagesActive: true,
+      activeMemberId: "design",
+      terminal: null,
+    });
+
+    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
+    const designTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="design"]')!;
+    const tuiToggle = host.querySelector<HTMLButtonElement>("[data-group-tui-toggle]")!;
+
+    expect(messagesTab.getAttribute("aria-selected")).toBe("false");
+    expect(designTab.dataset.groupTabActive).toBe("primary");
+    expect(tuiToggle.dataset.groupTuiToggle).toBe("chat");
+    expect(tuiToggle.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => tuiToggle.click());
+    expect(props.onToggleTuiMode).toHaveBeenCalledTimes(1);
+
+    await renderBar({
+      messagesActive: false,
+      activeMemberId: "design",
+      shownPaneIds: ["design"],
+      primaryPaneId: "design",
+      terminal: null,
+    });
+    const activeToggle = host.querySelector<HTMLButtonElement>("[data-group-tui-toggle]")!;
+    expect(activeToggle.dataset.groupTuiToggle).toBe("tui");
+    expect(activeToggle.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("marks primary and visible tabs in split mode and switches back to messages", async () => {

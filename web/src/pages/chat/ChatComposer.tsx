@@ -168,6 +168,9 @@ export interface ChatComposerProps {
   onClearQuotedVoiceDocumentRef: () => void;
 
   // Recipients
+  /** 处于成员 Tab 的 1 对 1 对话模式时锁定收件人并隐藏群聊 @ 收件人行。 */
+  directRecipientId?: string | null;
+  directRecipientName?: string;
   sharedPeople?: SharedGroupPerson[];
   sharedChat?: boolean;
   sharedAgents?: SharedGroupAgent[];
@@ -237,6 +240,8 @@ export function ChatComposer({
   quotedVoiceDocumentRef,
   onQuoteVoiceDocumentRef,
   onClearQuotedVoiceDocumentRef,
+  directRecipientId = null,
+  directRecipientName,
   sharedPeople,
   sharedChat = false,
   sharedAgents,
@@ -891,8 +896,13 @@ export function ChatComposer({
     !sendInFlight &&
     (!destGroupId || destGroupId === selectedGroupId),
   );
+  const isDirectMemberChat = Boolean(directRecipientId);
+  const directMemberDisplayName =
+    directRecipientName ||
+    (directRecipientId ? memberNames.get(directRecipientId) || directRecipientId : "");
   const showTypingPlaceholder = Boolean(
     !sharedChat &&
+    !isDirectMemberChat &&
     !compactViewport &&
     selectedGroupId &&
     composerGroupSettled &&
@@ -915,13 +925,15 @@ export function ChatComposer({
   const composerPlaceholder =
     showSuggestedUserMessage || showTypingPlaceholder
       ? ""
-      : sharedChat
-        ? sharedDefaultRecipientName
-          ? t("sharedChat.placeholderDefault", { name: sharedDefaultRecipientName })
-          : t(sharedPlainTarget ? "sharedChat.placeholder" : "messagePlaceholder")
-        : compactViewport
-          ? t("messagePlaceholder")
-          : t("messagePlaceholderDesktop");
+      : isDirectMemberChat
+        ? t("workView.directMemberPlaceholder", { name: directMemberDisplayName })
+        : sharedChat
+          ? sharedDefaultRecipientName
+            ? t("sharedChat.placeholderDefault", { name: sharedDefaultRecipientName })
+            : t(sharedPlainTarget ? "sharedChat.placeholder" : "messagePlaceholder")
+          : compactViewport
+            ? t("messagePlaceholder")
+            : t("messagePlaceholderDesktop");
   useLayoutEffect(() => {
     onCompactChange?.({ groupId: selectedGroupId, compact });
   }, [compact, onCompactChange, selectedGroupId]);
@@ -936,6 +948,11 @@ export function ChatComposer({
   // chosen, with the way to switch. With no recipient chosen, the message goes to the Foreman.
   const retiredRecipients = useMemo(() => {
     if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return [];
+    if (directRecipientId) {
+      return actors.filter(
+        (actor) => actor.runtime_retired === true && actor.id === directRecipientId,
+      );
+    }
     const toForeman = (!sharedChat && toTokens.length === 0) || toTokens.includes("@foreman");
     return actors.filter(
       (actor) =>
@@ -944,13 +961,14 @@ export function ChatComposer({
           toTokens.includes("@all") ||
           (actor.role === "foreman" ? toForeman : toTokens.includes("@peers"))),
     );
-  }, [actors, destGroupId, selectedGroupId, fixedReply, toTokens, sharedChat]);
-  const recipientTitles = fixedReply
-    ? []
-    : [
-        ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
-        ...toTokens.map((token) => memberNames.get(token) || token),
-      ];
+  }, [actors, destGroupId, directRecipientId, selectedGroupId, fixedReply, toTokens, sharedChat]);
+  const recipientTitles =
+    fixedReply || isDirectMemberChat
+      ? []
+      : [
+          ...visibleUnavailableRecipients.map((name) => t("unavailableRecipient", { name })),
+          ...toTokens.map((token) => memberNames.get(token) || token),
+        ];
   const compactRecipients = recipientTitles.length
     ? `${recipientTitles[0]}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
@@ -1157,7 +1175,7 @@ export function ChatComposer({
 
         {/* Integrated composer */}
         <div className="flex flex-col">
-          {!fixedReply && (
+          {!fixedReply && !isDirectMemberChat && (
             <ComposerRecipientsRow
               isDark={isDark}
               isSmallScreen={isSmallScreen}

@@ -271,6 +271,7 @@ describe("Group work area", () => {
     expect(host.querySelector('[data-terminal="actor-3"][data-visible="true"]')).toBe(terminal);
     expect(terminal.value).toBe("retained input");
     // Another Group with the same Actor IDs does not inherit that focus.
+    useUIStore.getState().setGroupWorkView("g2", "terminals");
     await render({ groupId: "g2" });
     await click('[data-group-tab-member="actor-1"]');
     await act(async () => setTerminalPaneLimit(4));
@@ -654,13 +655,57 @@ describe("Terminal view with the message composer and member bar", () => {
     await render();
     await act(async () => useUIStore.getState().revealTerminal("g1", "actor-6"));
     expect(state()).toEqual(fromMessages);
-    // Clicking the Messages tab in the top bar switches back to messages.
+    // Clicking a member tab from messages opens 1-on-1 chat, and the top-right toggle switches TUI <-> chat.
     const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
     const memberTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="actor-6"]')!;
     await act(async () => memberTab.click());
     expect(useUIStore.getState().chatSessions.g1.workView).toBe("terminals");
     await act(async () => messagesTab.click());
     expect(useUIStore.getState().chatSessions.g1.workView).toBe("messages");
+    expect(useUIStore.getState().chatSessions.g1.activeMemberId).toBeNull();
+  });
+
+  it("opens direct member chat on member tab click and toggles TUI mode via the top-right key", async () => {
+    await render();
+    await click('[data-group-tab-member="actor-2"]');
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "messages",
+      activeMemberId: "actor-2",
+    });
+    expect(host.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle).toBe(
+      "chat",
+    );
+
+    // 点右上角 TUI 切换键进入该成员的终端模式。
+    await click("[data-group-tui-toggle]");
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "terminals",
+      activeMemberId: "actor-2",
+    });
+    expect(host.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle).toBe(
+      "tui",
+    );
+
+    // TUI 模式下点另一成员 Tab 保持在 TUI 并跟随切换当前成员。
+    await click('[data-group-tab-member="actor-3"]');
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "terminals",
+      activeMemberId: "actor-3",
+    });
+
+    // 再点右上角 TUI 切换键回到当前成员的对话模式。
+    await click("[data-group-tui-toggle]");
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "messages",
+      activeMemberId: "actor-3",
+    });
+
+    // 点「消息」Tab 回到全员群聊。
+    await click('[data-group-tab="messages"]');
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "messages",
+      activeMemberId: null,
+    });
   });
 
   it("places a reveal from the messages by the space the terminal view really has", async () => {

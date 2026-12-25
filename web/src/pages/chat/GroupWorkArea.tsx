@@ -148,6 +148,8 @@ export function GroupWorkArea({
   const { t } = useTranslation("chat");
   const session = useUIStore((state) => getChatSession(groupId, state.chatSessions));
   const setView = useUIStore((state) => state.setGroupWorkView);
+  const selectMessagesTab = useUIStore((state) => state.selectGroupMessagesTab);
+  const selectMemberChat = useUIStore((state) => state.selectGroupMemberChat);
   const setPage = useUIStore((state) => state.setGroupTerminalPage);
   const reveal = useUIStore((state) => state.terminalReveal);
   const revealTerminal = useUIStore((state) => state.revealTerminal);
@@ -155,6 +157,12 @@ export function GroupWorkArea({
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const tiled = session.workView === "terminals";
+  const activeMemberId = useMemo(() => {
+    const candidate = session.activeMemberId;
+    if (!candidate) return null;
+    if (actors.some((actor) => actor.id === candidate)) return candidate;
+    return loading ? candidate : null;
+  }, [actors, loading, session.activeMemberId]);
   const paneLimit = useTerminalPaneLimit();
   const maximizedFrom = useTerminalMaximizedFrom();
   // The Group terminal is not a member: it joins the grid after them while it runs, or once
@@ -567,16 +575,40 @@ export function GroupWorkArea({
           readOnly={readOnly}
           actorStatusProvisional={actorStatusProvisional}
           messagesActive={!tiled}
+          activeMemberId={activeMemberId}
           shownPaneIds={shownPaneIds}
           primaryPaneId={primaryPaneId}
           unreadCount={session.chatUnreadCount}
           terminal={terminalAvailable ? { running: terminalRunning } : null}
           pager={!isSmallScreen && paneLimit > 1 ? pager : null}
-          onSelectMessages={() => setView(groupId, "messages")}
+          onSelectMessages={() => selectMessagesTab(groupId)}
           onSelectActor={(actorId) => {
             lastFocused.current = { groupId, actorId };
             setActivePane({ groupId, actorId });
-            revealTerminal(groupId, actorId);
+            if (tiled) {
+              revealTerminal(groupId, actorId);
+            } else {
+              selectMemberChat(groupId, actorId);
+            }
+          }}
+          onToggleTuiMode={() => {
+            if (activeMemberId) {
+              if (tiled) {
+                setView(groupId, "messages");
+              } else {
+                lastFocused.current = { groupId, actorId: activeMemberId };
+                setActivePane({ groupId, actorId: activeMemberId });
+                revealTerminal(groupId, activeMemberId);
+              }
+              return;
+            }
+            if (tiled && shownPaneIds.includes(GROUP_TERMINAL_TAB)) {
+              selectMessagesTab(groupId);
+            } else if (terminalAvailable) {
+              lastFocused.current = { groupId, actorId: GROUP_TERMINAL_TAB };
+              setActivePane({ groupId, actorId: GROUP_TERMINAL_TAB });
+              revealTerminal(groupId, GROUP_TERMINAL_TAB);
+            }
           }}
           onAddAgent={!readOnly ? onAddAgent : undefined}
         />

@@ -310,8 +310,10 @@ export interface GroupTopTabsBarProps {
   isDark: boolean;
   readOnly?: boolean;
   actorStatusProvisional: boolean;
-  /** 当前是否处于消息视图（false 表示处于终端视图）。 */
+  /** 当前是否处于消息视图（false 表示处于 TUI 终端视图）。 */
   messagesActive: boolean;
+  /** 当前选中的成员 ID；为 null 表示停留在「消息」群聊 Tab（或工作组共享终端）。 */
+  activeMemberId: string | null;
   /** 终端视图下当前页正在展示的窗格 ID 列表（成员 ID 或 GROUP_TERMINAL_TAB）。 */
   shownPaneIds: readonly string[];
   /** 终端视图下主高亮的窗格 ID（单页模式即为当前窗格；分屏模式为最近选中/聚焦窗格）。 */
@@ -321,13 +323,15 @@ export interface GroupTopTabsBarProps {
   pager?: ReactNode;
   onSelectMessages: () => void;
   onSelectActor: (actorId: string) => void;
+  /** 切换当前成员的「对话 ↔ TUI」模式，或在「消息」Tab 下打开/切回工作组共享终端。 */
+  onToggleTuiMode: () => void;
   onAddAgent?: () => void;
 }
 
 /**
  * 工作组顶部独立细标签栏（位于主顶栏下方）：
- * 左侧固定「消息」Tab，中间横向可滚动展示成员 Tab（图标 + 名称 + 状态 + 角标 + 悬停额度），
- * 右侧固定工作组终端 `>_`、添加成员 `+` 及按需出现的分屏翻页控件。
+ * 左侧固定「消息」Tab，中间横向可滚动展示成员 Tab（点击进入该成员对话或切 TUI），
+ * 右侧固定「TUI / 对话」切换按钮 `>_`、添加成员 `+` 及按需出现的分屏翻页控件。
  */
 export function GroupTopTabsBar({
   groupId,
@@ -337,6 +341,7 @@ export function GroupTopTabsBar({
   readOnly,
   actorStatusProvisional,
   messagesActive,
+  activeMemberId,
   shownPaneIds,
   primaryPaneId,
   unreadCount,
@@ -344,6 +349,7 @@ export function GroupTopTabsBar({
   pager,
   onSelectMessages,
   onSelectActor,
+  onToggleTuiMode,
   onAddAgent,
 }: GroupTopTabsBarProps) {
   const { t } = useTranslation("chat");
@@ -358,8 +364,13 @@ export function GroupTopTabsBar({
 
   const shownSet = useMemo(() => new Set(shownPaneIds), [shownPaneIds]);
   const isTerminalView = !messagesActive;
-  const terminalActiveMode: "primary" | "visible" | "none" =
-    isTerminalView && shownSet.has(GROUP_TERMINAL_TAB)
+  const isMessagesTabActive = messagesActive && !activeMemberId;
+  const isMemberTuiToggle = activeMemberId !== null;
+  const terminalActiveMode: "primary" | "visible" | "none" = isMemberTuiToggle
+    ? isTerminalView
+      ? "primary"
+      : "none"
+    : isTerminalView && shownSet.has(GROUP_TERMINAL_TAB)
       ? primaryPaneId === GROUP_TERMINAL_TAB || shownPaneIds.length === 1
         ? "primary"
         : "visible"
@@ -383,11 +394,14 @@ export function GroupTopTabsBar({
     tabs[next]?.focus();
   };
 
+  const showTuiToggle = isMemberTuiToggle || Boolean(terminal);
   const hasTrailingSection =
-    items.length > 0 || Boolean(terminal) || (!readOnly && Boolean(onAddAgent));
-  const terminalLabel = terminal
-    ? t(terminal.running ? "groupTerminal.dockRunning" : "groupTerminal.dockClosed")
-    : "";
+    items.length > 0 || showTuiToggle || (!readOnly && Boolean(onAddAgent));
+  const terminalLabel = isMemberTuiToggle
+    ? t(isTerminalView ? "workView.switchToChat" : "workView.switchToTui")
+    : terminal
+      ? t(terminal.running ? "groupTerminal.dockRunning" : "groupTerminal.dockClosed")
+      : "";
 
   return (
     <div
@@ -401,12 +415,12 @@ export function GroupTopTabsBar({
       <button
         type="button"
         role="tab"
-        aria-selected={messagesActive}
+        aria-selected={isMessagesTabActive}
         data-group-tab="messages"
         onClick={onSelectMessages}
         className={classNames(
           "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
-          messagesActive
+          isMessagesTabActive
             ? "font-medium text-[var(--color-text-primary)]"
             : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
         )}
@@ -421,7 +435,7 @@ export function GroupTopTabsBar({
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
-        {messagesActive ? (
+        {isMessagesTabActive ? (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--color-text-primary)]"
@@ -442,11 +456,14 @@ export function GroupTopTabsBar({
         fadeWidth={18}
       >
         {items.map((item) => {
-          const activeMode: "primary" | "visible" | "none" =
-            isTerminalView && shownSet.has(item.actorId)
+          const activeMode: "primary" | "visible" | "none" = isTerminalView
+            ? shownSet.has(item.actorId)
               ? primaryPaneId === item.actorId || shownPaneIds.length === 1
                 ? "primary"
                 : "visible"
+              : "none"
+            : activeMemberId === item.actorId
+              ? "primary"
               : "none";
           return (
             <GroupTopMemberTab
@@ -463,29 +480,35 @@ export function GroupTopTabsBar({
       </ScrollFade>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {terminal ? (
+        {showTuiToggle ? (
           <button
             type="button"
-            role="tab"
-            aria-selected={terminalActiveMode !== "none"}
-            data-group-terminal-key={terminal.running ? "running" : "closed"}
+            role={isMemberTuiToggle ? undefined : "tab"}
+            aria-selected={isMemberTuiToggle ? undefined : terminalActiveMode !== "none"}
+            aria-pressed={isMemberTuiToggle ? isTerminalView : undefined}
+            data-group-tui-toggle={
+              isMemberTuiToggle ? (isTerminalView ? "tui" : "chat") : undefined
+            }
+            data-group-terminal-key={
+              !isMemberTuiToggle && terminal ? (terminal.running ? "running" : "closed") : undefined
+            }
             data-group-tab-active={terminalActiveMode !== "none" ? terminalActiveMode : undefined}
             aria-label={terminalLabel}
             title={terminalLabel}
-            onClick={() => onSelectActor(GROUP_TERMINAL_TAB)}
+            onClick={onToggleTuiMode}
             className={classNames(
               "relative inline-flex h-9 shrink-0 items-center gap-1 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
               terminalActiveMode === "primary"
-                ? "font-medium text-[var(--color-text-primary)]"
+                ? "bg-[var(--glass-tab-bg)]/60 font-medium text-[var(--color-text-primary)]"
                 : terminalActiveMode === "visible"
                   ? "bg-[var(--glass-tab-bg)]/55 text-[var(--color-text-primary)]"
-                  : terminal.running
+                  : !isMemberTuiToggle && terminal?.running
                     ? "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]"
-                    : "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]",
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
             )}
           >
             <TerminalIcon size={14} strokeWidth={1.6} aria-hidden="true" />
-            {terminal.running ? (
+            {!isMemberTuiToggle && terminal?.running ? (
               <span
                 aria-hidden="true"
                 className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
