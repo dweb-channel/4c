@@ -212,7 +212,9 @@ function ChetSidebarItem({
       }
       if (controls.hasAnalyst) {
         actions.push({
-          label: t("actors:newSession"),
+          label: controls.startingNewSession
+            ? t("modals:chet.startingNewSession")
+            : t("actors:newSession"),
           icon: <PlusIcon size={15} />,
           disabled:
             controls.busy ||

@@ -40,7 +40,7 @@ export function HeaderStatusMenu({
 
   return (
     <>
-      <span className="inline-flex shrink-0">
+      <span className="ml-1 inline-flex shrink-0 md:ml-0">
         {interactive ? (
           <button
             type="button"
@@ -51,7 +51,7 @@ export function HeaderStatusMenu({
             disabled={busy}
             aria-busy={busy || undefined}
             className={classNames(
-              "relative inline-flex min-h-8 min-w-8 items-center justify-center rounded-full pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] md:pointer-coarse:min-h-10 md:pointer-coarse:min-w-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)]",
+              "relative inline-flex min-h-8 min-w-8 items-center justify-center rounded-full pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] md:pointer-coarse:min-h-10 md:pointer-coarse:min-w-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)]",
               busy && "cursor-progress opacity-75",
             )}
             aria-haspopup="menu"

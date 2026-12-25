@@ -227,7 +227,11 @@ fn replacement_response(
                 json!({}),
             )
         } else {
-            ApiError::bad_code("codex_voice_settings_invalid", message, json!({}))
+            let details = match crate::codex_voice::start_error::previous_runtime_status(&error) {
+                Some(previous) => json!({"previous_runtime_status": previous}),
+                None => json!({}),
+            };
+            ApiError::bad_code("codex_voice_settings_invalid", message, details)
         }
     })?;
     Ok(success(json!({
@@ -278,4 +282,71 @@ fn realtime_credentials_available(bytes: &[u8]) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.trim().is_empty())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
+
+    async fn error_json(error: anyhow::Error) -> Value {
+        let response = replacement_response(Err(error))
+            .expect_err("expected api error")
+            .into_response();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        serde_json::from_slice(&body).expect("json error response")
+    }
+
+    #[tokio::test]
+    async fn replacement_fallback_includes_previous_runtime_status_when_present() {
+        for (status, expected_status, expected_message) in [
+            (
+                crate::codex_voice::start_error::PreviousRuntime::None,
+                "none",
+                "Chet could not validate these settings",
+            ),
+            (
+                crate::codex_voice::start_error::PreviousRuntime::Unchanged,
+                "unchanged",
+                "The current Chet session is unchanged",
+            ),
+            (
+                crate::codex_voice::start_error::PreviousRuntime::Restored,
+                "restored",
+                "Chet settings were rejected; previous settings and Runtime were restored",
+            ),
+            (
+                crate::codex_voice::start_error::PreviousRuntime::Stopped,
+                "stopped",
+                "The previous Chet Runtime could not be restored",
+            ),
+        ] {
+            let value = error_json(anyhow::anyhow!("spawn failed").context(status)).await;
+            assert_eq!(value["error"]["code"], "codex_voice_settings_invalid");
+            assert_eq!(value["error"]["message"], expected_message);
+            assert_eq!(
+                value["error"]["details"]["previous_runtime_status"],
+                expected_status
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn replacement_fallback_omits_previous_runtime_status_when_absent() {
+        let value = error_json(anyhow::anyhow!("invalid runtime setting")).await;
+        assert_eq!(value["error"]["code"], "codex_voice_settings_invalid");
+        assert_eq!(value["error"]["message"], "invalid runtime setting");
+        assert_eq!(value["error"]["details"], json!({}));
+        assert!(
+            value["error"]["details"]
+                .get("previous_runtime_status")
+                .is_none()
+        );
+    }
 }

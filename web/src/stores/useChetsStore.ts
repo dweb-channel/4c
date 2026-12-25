@@ -20,6 +20,7 @@ export type ChetRowControls = {
   starting: boolean;
   stopping: boolean;
   restarting: boolean;
+  startingNewSession?: boolean;
   callEngaged: boolean;
   restartRequired: boolean;
   analystWorking: boolean;

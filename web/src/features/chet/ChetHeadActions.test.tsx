@@ -166,6 +166,27 @@ it("disables the status pill with immediate transition feedback while a lifecycl
     await act(async () => trigger.click());
     expect(document.querySelector("[data-group-menu]")).toBeNull();
   }
+
+  const running = chetConversationStub({
+    lifecycle: "running",
+    settledLifecycle: "running",
+    status: runningStatus(),
+  });
+  await act(async () =>
+    root.render(
+      <ChetHeadActions controller={controller({ startingNewAnalyst: true })} chet={running} />,
+    ),
+  );
+  const newSessionTrigger = host.querySelector<HTMLButtonElement>(
+    "button[data-group-run-controls]",
+  )!;
+  expect(newSessionTrigger.disabled).toBe(true);
+  expect(newSessionTrigger.getAttribute("aria-busy")).toBe("true");
+  expect(newSessionTrigger.textContent).toContain("modals:chet.startingNewSession");
+  expect(newSessionTrigger.className).toContain("focus-visible:outline-offset-1");
+  expect(newSessionTrigger.parentElement?.className).toContain("ml-1");
+  await act(async () => newSessionTrigger.click());
+  expect(document.querySelector("[data-group-menu]")).toBeNull();
 });
 
 it("disables the status pill while status is uncertain and retries an unconfirmed stop from the menu", async () => {

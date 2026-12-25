@@ -127,7 +127,8 @@ export function ChetWorkspace({
   }, [chet]);
 
   // Register control handles for the sidebar menu so this Chet can be edited or controlled from any view.
-  const lifecycleBusy = chet.lifecycleAction !== null;
+  const startingNewSession = Boolean(controller.startingNewAnalyst);
+  const lifecycleBusy = chet.lifecycleAction !== null || startingNewSession;
   const hasSession = Boolean(chet.status?.generation);
   const hasAnalyst = Boolean(controller.analyst);
   const restartRequired = Boolean(chet.status?.restart_required);
@@ -138,6 +139,7 @@ export function ChetWorkspace({
       starting: chet.lifecycleAction === "start",
       stopping: chet.lifecycleAction === "stop",
       restarting: chet.lifecycleAction === "restart",
+      startingNewSession,
       callEngaged: controller.isEngaged,
       restartRequired,
       analystWorking: controller.analystWorking,
@@ -165,6 +167,7 @@ export function ChetWorkspace({
     restart,
     restartRequired,
     setControls,
+    startingNewSession,
   ]);
 
   useEffect(() => () => clearControls(controlKey), [clearControls, controlKey]);

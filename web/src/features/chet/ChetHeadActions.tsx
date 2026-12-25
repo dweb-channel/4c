@@ -75,7 +75,8 @@ export function ChetHeadActions({ controller, chet, onEdit }: Props & { onEdit?:
 
   const held = chetLifecycleHeld(chet.lifecycle);
   const shown = held ? (chet.settledLifecycle ?? chet.lifecycle) : chet.lifecycle;
-  const inFlight = chet.lifecycleAction !== null;
+  const startingNew = Boolean(controller.startingNewAnalyst);
+  const inFlight = chet.lifecycleAction !== null || startingNew;
   const busy = inFlight || held;
 
   const status = chetLifecycleToGroupStatus(chet.lifecycle, chet.settledLifecycle);
@@ -86,7 +87,9 @@ export function ChetHeadActions({ controller, chet, onEdit }: Props & { onEdit?:
         ? t("modals:codexVoicePhase.stopping")
         : chet.lifecycleAction === "restart"
           ? t("modals:chet.restarting")
-          : undefined;
+          : startingNew
+            ? t("modals:chet.startingNewSession")
+            : undefined;
   const stateWord = transitionLabel ?? t(`layout:${GROUP_STATUS_LABEL_KEYS[status.key]}`);
   const controlLabel = t("layout:groupRun.control", { group: name, state: stateWord });
 

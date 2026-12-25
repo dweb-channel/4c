@@ -103,6 +103,7 @@ function controller(): CodexVoiceSessionController {
     isEngaged: true,
     externalCall: false,
     analystWorking: false,
+    startingNewAnalyst: false,
     analystWarning: "",
     preferences: { voice: "cove", inputDeviceId: "", outputDeviceId: "" },
     supportedVoices: ["cove"],

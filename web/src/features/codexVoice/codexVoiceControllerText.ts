@@ -3,7 +3,11 @@ import { isAcpAuthenticationCode } from "../../utils/runtimeConfirmationKeys";
 import type { CodexVoiceSessionController } from "./useCodexVoiceSessionController";
 import { microphoneNeedsSecureContext } from "./codexVoiceMedia";
 import { formatCodexVoiceName } from "./codexVoicePreferences";
-import { chetHermesFailureText, chetHermesProblemText } from "../chet/chetHermesProblemText";
+import {
+  chetHermesFailureText,
+  chetHermesProblemText,
+  chetPreviousRuntimeStatus,
+} from "../chet/chetHermesProblemText";
 import { isHermesStartProblemCode } from "../../services/api/chet";
 
 /** Active-call metadata takes precedence over the next-call selection. */
@@ -126,6 +130,8 @@ export function codexVoiceSettingsErrorText(
       : guidance;
   }
   if (code === "codex_voice_settings_invalid") {
+    const previous = chetPreviousRuntimeStatus(details);
+    if (previous) return t(`modals:chet.settingsRejected.${previous}`);
     return t("codexVoiceAnalystSettingsInvalid", { detail });
   }
   // Not retryable means the replacement had begun, so the saved settings may have changed.

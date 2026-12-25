@@ -1013,6 +1013,7 @@
     "newSessionWorking": "Chet is working. Stop its current work before starting a new session.",
     "restartConfirm": "Restart {{name}}? If its settings changed, it may start a new session.",
     "restarting": "Restarting…",
+    "startingNewSession": "Starting new session…",
     "restartFailed": "The restart didn't complete: {{error}}",
     "restartGenerationChanged": "Chet changed sessions in the meantime, so it wasn't restarted. Try again if you still need to.",
     "resumeRefused": "Chet's previous session could not be resumed this time.",
@@ -1067,6 +1068,12 @@
       "unchanged": "The Chet that was running is unaffected and still runs.",
       "restored": "The previous settings and Chet were restored.",
       "stopped": "The previous Chet couldn't be restored either and isn't running; fix the settings, then launch it again."
+    },
+    "settingsRejected": {
+      "restored": "The new settings couldn't be used; the previous settings were restored.",
+      "unchanged": "The new settings couldn't be used; the current session is unchanged.",
+      "stopped": "The new settings couldn't be used, and the previous ones couldn't be restored; Chet is stopped.",
+      "none": "The new settings couldn't be used. Check them and try again."
     },
     "lifecycle": {
       "actions": "Actions",

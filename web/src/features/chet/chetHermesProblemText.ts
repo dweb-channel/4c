@@ -5,7 +5,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 /** What became of the Chet that ran before a switch or restart failed, as the host reports it. */
 export type ChetPreviousRuntimeStatus = "unchanged" | "restored" | "stopped" | "none";
 
-function previousRuntimeStatus(details: unknown): ChetPreviousRuntimeStatus | null {
+export function chetPreviousRuntimeStatus(details: unknown): ChetPreviousRuntimeStatus | null {
   const value =
     details && typeof details === "object"
       ? (details as Record<string, unknown>).previous_runtime_status
@@ -26,7 +26,7 @@ export function chetHermesProblemText(t: Translate, code: HermesStartProblemCode
  */
 export function chetHermesFailureText(t: Translate, code: string, details: unknown): string | null {
   if (!isHermesStartProblemCode(code)) return null;
-  const status = previousRuntimeStatus(details);
+  const status = chetPreviousRuntimeStatus(details);
   const problem = chetHermesProblemText(t, code);
   return status && status !== "none"
     ? t("modals:chet.hermesFailure", {
