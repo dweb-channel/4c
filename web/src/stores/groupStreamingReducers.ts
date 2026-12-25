@@ -292,10 +292,13 @@ export function upsertStreamingActivityPatch(
   let nextReplySessionKeyByStreamId = bucket.replySessionKeyByStreamId;
 
   if (targetIndex < 0) {
-    if (!pendingEventId) return null;
+    if (!pendingEventId && !streamId) return null;
     targetStreamId = streamId || `pending:${pendingEventId}:${targetActorId}`;
+    const placeholderId = pendingEventId
+      ? `pending:${pendingEventId}:${targetActorId}`
+      : `stream:${targetStreamId}`;
     nextStreamingEvents.push({
-      id: `pending:${pendingEventId}:${targetActorId}`,
+      id: placeholderId,
       ts: nextActivity.ts || new Date().toISOString(),
       kind: "chat.message",
       group_id: groupId,
@@ -305,21 +308,23 @@ export function upsertStreamingActivityPatch(
         text: "",
         to: ["user"],
         stream_id: targetStreamId,
-        pending_event_id: pendingEventId,
+        ...(pendingEventId ? { pending_event_id: pendingEventId } : {}),
         pending_placeholder: !streamId,
         activities: [nextActivity],
       },
     });
-    ({
-      replySessionsByKey: nextReplySessionsByKey,
-      replySessionKeyByStreamId: nextReplySessionKeyByStreamId,
-    } = upsertReplySession(nextReplySessionsByKey, nextReplySessionKeyByStreamId, {
-      pendingEventId,
-      actorId: targetActorId,
-      streamId: targetStreamId,
-      phase: streamId ? "streaming" : "pending",
-      updatedAt: normalizeReplySessionTimestamp(nextActivity.ts),
-    }));
+    if (pendingEventId) {
+      ({
+        replySessionsByKey: nextReplySessionsByKey,
+        replySessionKeyByStreamId: nextReplySessionKeyByStreamId,
+      } = upsertReplySession(nextReplySessionsByKey, nextReplySessionKeyByStreamId, {
+        pendingEventId,
+        actorId: targetActorId,
+        streamId: targetStreamId,
+        phase: streamId ? "streaming" : "pending",
+        updatedAt: normalizeReplySessionTimestamp(nextActivity.ts),
+      }));
+    }
     return {
       streamingEvents: nextStreamingEvents,
       streamingActivitiesByStreamId: {
@@ -1068,6 +1073,17 @@ export function clearEmptyStreamingEventsForActorPatch(
         hasCanonicalReplyForPendingEvent(bucket, targetActorId, pendingEventId)
       ) {
         return isQueuedOnlyActivityList(data.activities);
+      }
+      const hasErrorActivity =
+        Array.isArray(data.activities) &&
+        data.activities.some(
+          (act) =>
+            act &&
+            typeof act === "object" &&
+            String((act as { kind?: unknown }).kind || "").trim() === "error",
+        );
+      if (!pendingEventId && !item._streaming && !hasErrorActivity) {
+        return true;
       }
       if (!isQueuedOnlyActivityList(data.activities)) return false;
       // No canonical reply yet — keep waiting.

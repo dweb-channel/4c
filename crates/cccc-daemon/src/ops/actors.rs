@@ -25,6 +25,7 @@ const RUNTIME_STATES_KEY: &str = "runtime_states";
 const FALLBACK_ACTIVE_LOCKED_FIELDS: &[&str] = &[
     "runtime",
     "runtime_mode",
+    "acp_plugin_id",
     "command",
     "env",
     "submit",
@@ -418,6 +419,7 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         || final_preview.fallback_profile_scope != original_actor.fallback_profile_scope
         || final_preview.fallback_profile_owner != original_actor.fallback_profile_owner;
     let primary_changed = final_preview.runtime != original_actor.runtime
+        || final_preview.acp_plugin_id != original_actor.acp_plugin_id
         || final_preview.profile_id != original_actor.profile_id
         || final_preview.profile_scope != original_actor.profile_scope
         || final_preview.profile_owner != original_actor.profile_owner;
@@ -670,9 +672,17 @@ fn update(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             ));
         }
     };
-    if original_actor.runtime != actor.runtime || original_actor.profile_id != actor.profile_id {
+    if original_actor.runtime != actor.runtime
+        || original_actor.acp_plugin_id != actor.acp_plugin_id
+        || original_actor.profile_id != actor.profile_id
+    {
         let _ = cccc_core::usage_limits::remove(home, &group_id, &actor_id);
         let _ = cccc_core::fallback_auto::remove_signal(home, &group_id, &actor_id);
+    }
+    if original_actor.runtime != actor.runtime
+        || original_actor.acp_plugin_id != actor.acp_plugin_id
+    {
+        let _ = runtime_session::native_acp::retire_all(home, &group_id, &actor_id);
     }
     if original_actor.default_scope_key != actor.default_scope_key
         && actor.enabled

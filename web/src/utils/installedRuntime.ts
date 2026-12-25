@@ -24,6 +24,7 @@ export function installedRuntimeFor(
     SUPPORTED_RUNTIMES.find(
       (name) =>
         name !== "custom" &&
+        name !== "acp_plugin" &&
         name !== "deepseek" &&
         name !== "qoder" &&
         name !== "vibe" &&

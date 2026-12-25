@@ -172,4 +172,36 @@ describe("GroupTopTabsBar", () => {
     });
     expect(document.activeElement).toBe(devTab);
   });
+
+  it("synchronizes member working dots with liveTurnSync active and settled sets", async () => {
+    const syncActors: Actor[] = [
+      {
+        id: "dev",
+        title: "dev",
+        runtime: "claude",
+        running: true,
+        effective_working_state: "working",
+      } as Actor,
+      {
+        id: "helper",
+        title: "helper",
+        runtime: "antigravity",
+        running: true,
+        effective_working_state: "idle",
+      } as Actor,
+    ];
+
+    await renderBar({
+      actors: syncActors,
+      liveTurnSync: { activeActorIds: new Set(["helper"]), settledActorIds: new Set(["dev"]) },
+    });
+
+    const devTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="dev"]')!;
+    const helperTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="helper"]')!;
+
+    expect(devTab.dataset.tone).toBe("idle");
+    expect(devTab.querySelector('[data-member-tab-dot="working"]')).toBeNull();
+    expect(helperTab.dataset.tone).toBe("active");
+    expect(helperTab.querySelector('[data-member-tab-dot="working"]')).not.toBeNull();
+  });
 });

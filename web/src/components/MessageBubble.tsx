@@ -30,6 +30,7 @@ import { getMessageInsight } from "../utils/messagePerspective";
 import { getDelegationDisplayText, isDelegationSourceOutbound } from "./messageBubbleDelegation";
 import { MessagePathContext, messagePathTarget } from "./messageBubble/messagePathContext";
 import { MessageHeadActions, MessageRowFooter } from "./messageBubble/MessageRowActions";
+import { WorkRhythmBar } from "./messageBubble/WorkRhythmBar";
 import {
   sendQuickReply,
   type QuickReplySource,
@@ -109,6 +110,10 @@ export interface MessageBubbleProps {
   /** The message before this one is from the same sender. */
   sameSender?: boolean;
   resolvedReplyQuoteText?: string;
+  /** Suppresses the redundant inline reply quote box when replying directly to the immediately preceding message. */
+  suppressAdjacentReplyQuote?: boolean;
+  /** Suppresses obvious direct 1:1 routing labels in the live chat stream while keeping explicit/stand-alone rendering intact. */
+  suppressDirectRoute?: boolean;
   /** Absent where this Group's composer is not on screen: no Reply action, no composer fallback. */
   onReply?: () => void;
   /** Absent where the recipient list cannot open: the footer shows its status as text. */
@@ -146,6 +151,8 @@ export const MessageBubble = memo(
     collapseHeader,
     sameSender,
     resolvedReplyQuoteText,
+    suppressAdjacentReplyQuote,
+    suppressDirectRoute,
     onReply,
     onShowRecipients,
     onCopyLink,
@@ -545,6 +552,16 @@ export const MessageBubble = memo(
     const displayNameMap = fromCurrentShare ? sharedNames.names : localNames;
     const sharedAllLabel = fromCurrentShare ? t("sharedChat.all") : "";
     const toLabel = useMemo(() => {
+      if (
+        suppressDirectRoute &&
+        !hasDestination &&
+        !hasSource &&
+        !isRemoteSource &&
+        !isMail &&
+        !isGroupChat
+      ) {
+        return "";
+      }
       return buildToLabel({
         hasDestination,
         dstGroupId,
@@ -564,9 +581,13 @@ export const MessageBubble = memo(
       displayNameMap,
       groupLabelById,
       hasDestination,
+      hasSource,
       isGroupChat,
+      isMail,
+      isRemoteSource,
       recipients,
       sharedAllLabel,
+      suppressDirectRoute,
       userRecipientLabel,
     ]);
 
@@ -791,6 +812,74 @@ export const MessageBubble = memo(
     // user's messages are neither "you" nor set on the reader's side; spectators see
     // the role in their own language.
     const fromReader = isUserMessage && !readOnly;
+    const senderActorId = !isUserMessage && !ev._streaming ? String(ev.by || "").trim() : "";
+    const actorPreviewSessions = useGroupStore((state) =>
+      senderActorId && groupId
+        ? state.chatByGroup[groupId]?.previewSessionsByActorId?.[senderActorId]
+        : undefined,
+    );
+    const fallbackActorActivities = useGroupStore((state) =>
+      senderActorId && groupId
+        ? state.chatByGroup[groupId]?.latestActorActivitiesByActorId?.[senderActorId]
+        : undefined,
+    );
+    const rhythmActivities = useMemo(() => {
+      if (isUserMessage || ev._streaming) return [];
+      if (Array.isArray(msgData?.activities) && msgData.activities.length > 0) {
+        return msgData.activities.filter(Boolean);
+      }
+      const replyId = String(replyToEventId || "").trim();
+      if (Array.isArray(actorPreviewSessions) && actorPreviewSessions.length > 0) {
+        if (replyId) {
+          const exact = actorPreviewSessions.find(
+            (session) =>
+              String(session.pendingEventId || "").trim() === replyId &&
+              Array.isArray(session.activities) &&
+              session.activities.length > 0,
+          );
+          if (exact) return exact.activities;
+        }
+        const msgMs = Date.parse(String(ev.ts || ""));
+        if (Number.isFinite(msgMs)) {
+          let best: {
+            activities: (typeof actorPreviewSessions)[number]["activities"];
+            delta: number;
+          } | null = null;
+          for (const session of actorPreviewSessions) {
+            if (!Array.isArray(session.activities) || session.activities.length === 0) continue;
+            const sesMs = Date.parse(String(session.updatedAt || ""));
+            if (!Number.isFinite(sesMs)) continue;
+            const diff = sesMs - msgMs;
+            if (diff >= -180_000 && diff <= 20_000) {
+              const delta = Math.abs(diff);
+              if (!best || delta < best.delta) {
+                best = { activities: session.activities, delta };
+              }
+            }
+          }
+          if (best) return best.activities;
+        }
+      }
+      if (Array.isArray(fallbackActorActivities) && fallbackActorActivities.length > 0) {
+        const msgMs = Date.parse(String(ev.ts || ""));
+        if (Number.isFinite(msgMs)) {
+          const withinWindow = fallbackActorActivities.filter((act) => {
+            const actMs = Date.parse(String(act?.ts || ""));
+            return Number.isFinite(actMs) && actMs - msgMs >= -60_000 && actMs - msgMs <= 10_000;
+          });
+          if (withinWindow.length > 0) return withinWindow;
+        }
+      }
+      return [];
+    }, [
+      actorPreviewSessions,
+      ev._streaming,
+      ev.ts,
+      fallbackActorActivities,
+      isUserMessage,
+      msgData?.activities,
+      replyToEventId,
+    ]);
     const lcdAuthorName = fromReader
       ? t("messageAuthorYou")
       : isUserMessage
@@ -823,6 +912,9 @@ export const MessageBubble = memo(
     ]);
     const bubbleContent = (
       <>
+        {rhythmActivities.length > 0 ? (
+          <WorkRhythmBar activities={rhythmActivities} messageTs={String(ev.ts || "")} />
+        ) : null}
         <MessageBubbleBody
           event={ev}
           messageContent={
@@ -840,8 +932,8 @@ export const MessageBubble = memo(
           }
           isUserMessage={isUserMessage}
           isDark={isDark}
-          quoteText={quoteText}
-          replyToEventId={replyToEventId}
+          quoteText={suppressAdjacentReplyQuote ? undefined : quoteText}
+          replyToEventId={suppressAdjacentReplyQuote ? "" : replyToEventId}
           presentationRefs={presentationRefs}
           voiceDocumentRefs={voiceDocumentRefs}
           taskRefs={taskRefs}
@@ -1031,6 +1123,9 @@ export const MessageBubble = memo(
       prevProps.isHighlighted === nextProps.isHighlighted &&
       prevProps.collapseHeader === nextProps.collapseHeader &&
       prevProps.sameSender === nextProps.sameSender &&
+      prevProps.resolvedReplyQuoteText === nextProps.resolvedReplyQuoteText &&
+      prevProps.suppressAdjacentReplyQuote === nextProps.suppressAdjacentReplyQuote &&
+      prevProps.suppressDirectRoute === nextProps.suppressDirectRoute &&
       prevProps.onViewContext === nextProps.onViewContext &&
       prevProps.onTogglePin === nextProps.onTogglePin &&
       prevProps.onRelay === nextProps.onRelay &&

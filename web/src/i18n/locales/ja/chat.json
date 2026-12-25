@@ -1464,5 +1464,33 @@
     "rejectedReason": "{{name}} には送っていません：{{reason}}",
     "unknownReason": "結果不明：{{reason}}",
     "notSentReason": "これは送られていません：{{reason}}"
+  },
+  "workRhythm": {
+    "elapsed": "{{duration}}",
+    "failedPrefix": "失敗: {{label}}",
+    "tools": {
+      "actor": "メンバー確認",
+      "actor_notes": "メンバーメモ",
+      "agent_state": "状態更新",
+      "backlog": "バックログ更新",
+      "capability_search": "スキル検索",
+      "capability_use": "スキル読込",
+      "connect": "グループ間接続",
+      "context_get": "コンテキスト読取",
+      "coordination": "連携同期",
+      "debug": "状態診断",
+      "file": "ファイル読取",
+      "file_send": "添付ファイル送信",
+      "group": "グループ情報",
+      "help": "プロトコル参照",
+      "message_deliver": "メッセージ配信",
+      "message_history": "メッセージ履歴",
+      "presentation": "ボード更新",
+      "repo": "リポジトリ",
+      "runtime_list": "ランタイム検出",
+      "task": "タスク更新",
+      "terminal": "ターミナル確認",
+      "tracker": "状態追跡"
+    }
   }
 }

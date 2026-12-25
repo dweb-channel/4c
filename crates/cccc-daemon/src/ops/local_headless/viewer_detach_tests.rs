@@ -112,6 +112,7 @@ async fn a_reaped_viewer_detaches_without_stopping_the_provider_job() {
         stopped: AtomicBool::new(false),
         stop_lock: Mutex::new(()),
         startup_prompt: Mutex::new(None),
+        pending_delivery_event_ids: Mutex::new(Default::default()),
         active_turn: Mutex::new(None),
         journal_private: Vec::new(),
     });

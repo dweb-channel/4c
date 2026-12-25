@@ -7,7 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::dispatch::OpError;
 
 // Actor capability autoload is an independent, additive baseline, even when linked.
-const CONTROLLED_FIELDS: &[&str] = &["runtime", "runtime_mode", "command", "submit", "env"];
+const CONTROLLED_FIELDS: &[&str] = &[
+    "runtime",
+    "runtime_mode",
+    "acp_plugin_id",
+    "command",
+    "submit",
+    "env",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityDefaults {

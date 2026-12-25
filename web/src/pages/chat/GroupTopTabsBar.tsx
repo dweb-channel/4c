@@ -19,7 +19,7 @@ import { hasManagedRuntimeOutput } from "../../utils/headlessRuntimeSupport";
 import { manualStartHintShown } from "../../utils/manualStartHint";
 import { nativeSessionStatusKey } from "../../utils/nativeSessionStatus";
 import { runtimeConfirmationKeys } from "../../utils/runtimeConfirmationKeys";
-import { getRuntimeRingTone } from "../../utils/runtimeRingTone";
+import { getRuntimeRingTone, type RuntimeRingTone } from "../../utils/runtimeRingTone";
 import {
   getTerminalProgramReport,
   terminalProgramStatusLabelKey,
@@ -55,12 +55,23 @@ function getLiveWorkBadgeLabel(
   return t("liveWorkPhaseWorking", { defaultValue: "Working" });
 }
 
+function resolveLiveSyncState(
+  actorId: string,
+  liveTurnSync?: { activeActorIds: ReadonlySet<string>; settledActorIds: ReadonlySet<string> },
+): "active" | "settled" | null {
+  if (!liveTurnSync) return null;
+  if (liveTurnSync.settledActorIds.has(actorId)) return "settled";
+  if (liveTurnSync.activeActorIds.has(actorId)) return "active";
+  return null;
+}
+
 function GroupTopMemberTabView({
   groupId,
   item,
   isDark,
   actorStatusProvisional,
   activeMode,
+  liveSyncState = null,
   onSelect,
 }: {
   groupId: string;
@@ -69,6 +80,8 @@ function GroupTopMemberTabView({
   actorStatusProvisional: boolean;
   /** primary: 当前单页选中或分屏焦点；visible: 分屏同屏显示中；none: 未在当前屏 */
   activeMode: "primary" | "visible" | "none";
+  /** 与聊天流 InlineLiveTurn 生命周期同步，避免回复落盘后绿点滞留。 */
+  liveSyncState?: "active" | "settled" | null;
   onSelect: (actorId: string) => void;
 }) {
   const { t } = useTranslation(["chat", "actors", "common"]);
@@ -85,10 +98,17 @@ function GroupTopMemberTabView({
   const startupWaiting = useStartupInputWaiting(groupId, item.actor);
   const inVoiceCall = useVoiceCallMarks(groupId, item.actorId);
   const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
-  const ringTone = getRuntimeRingTone(item, isRunning, workingState, startupWaiting);
+  const baseRingTone = getRuntimeRingTone(item, isRunning, workingState, startupWaiting);
+  const ringTone: RuntimeRingTone =
+    liveSyncState === "settled" && baseRingTone === "active"
+      ? "idle"
+      : liveSyncState === "active" && isRunning && baseRingTone === "idle"
+        ? "active"
+        : baseRingTone;
   const working =
     ringTone === "active" &&
     (Boolean(item.actor.fallback_switching) ||
+      liveSyncState === "active" ||
       workingState === "working" ||
       item.liveWorkCard?.phase === "streaming");
   const isStopped = ringTone === "stopped";
@@ -125,6 +145,11 @@ function GroupTopMemberTabView({
       return t(nativeStatusKey.includes(":") ? nativeStatusKey : `actors:${nativeStatusKey}`);
     }
     if (terminalReport) return t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`);
+    if (liveSyncState === "settled") {
+      return getRuntimeStatusLabel(isRunning, "idle", (key, options) =>
+        t(key === "error" ? "common:error" : `actors:${key}`, options),
+      );
+    }
     if (item.liveWorkCard && !useRuntimeStatus) {
       return getLiveWorkBadgeLabel(item.liveWorkCard, (key, options) => t(`chat:${key}`, options));
     }
@@ -300,6 +325,7 @@ const GroupTopMemberTab = memo(
     prev.isDark === next.isDark &&
     prev.actorStatusProvisional === next.actorStatusProvisional &&
     prev.activeMode === next.activeMode &&
+    prev.liveSyncState === next.liveSyncState &&
     prev.onSelect === next.onSelect,
 );
 
@@ -307,6 +333,8 @@ export interface GroupTopTabsBarProps {
   groupId: string;
   actors: Actor[];
   liveWorkCards: LiveWorkCard[];
+  /** 与聊天流实时回合同步（启动/收口同帧生效）。 */
+  liveTurnSync?: { activeActorIds: ReadonlySet<string>; settledActorIds: ReadonlySet<string> };
   isDark: boolean;
   readOnly?: boolean;
   actorStatusProvisional: boolean;
@@ -337,6 +365,7 @@ export function GroupTopTabsBar({
   groupId,
   actors,
   liveWorkCards,
+  liveTurnSync,
   isDark,
   readOnly,
   actorStatusProvisional,
@@ -473,6 +502,7 @@ export function GroupTopTabsBar({
               isDark={isDark}
               actorStatusProvisional={actorStatusProvisional}
               activeMode={activeMode}
+              liveSyncState={resolveLiveSyncState(item.actorId, liveTurnSync)}
               onSelect={onSelectActor}
             />
           );

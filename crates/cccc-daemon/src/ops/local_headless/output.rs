@@ -36,17 +36,50 @@ fn project_structured_event(session: &Session, message: &Value) {
         ("turn_id".into(), json!(turn_id)),
         ("stream_id".into(), json!(stream_id)),
     ]);
-    if let Ok(active) = session.active_turn.lock()
-        && let Some(source) = active.as_ref().and_then(|turn| turn.event_id.as_deref())
+    if let Ok(mut active) = session.active_turn.lock()
+        && let Some(turn) = active.as_mut()
     {
-        data.insert("event_id".into(), json!(source));
+        if turn.event_id.is_none()
+            && let Ok(mut pending) = session.pending_delivery_event_ids.lock()
+        {
+            turn.event_id = pending.pop_front();
+        }
+        if let Some(source) = turn.event_id.as_deref() {
+            data.insert("event_id".into(), json!(source));
+        }
     }
     let kind = match message["method"].as_str().unwrap_or_default() {
         "turn/started" => "headless.turn.started",
         "item/agentMessage/delta" => {
+            if let Some(delta) = params["delta"].as_str()
+                && let Ok(mut active) = session.active_turn.lock()
+                && let Some(turn) = active.as_mut()
+            {
+                super::acp_bridge::append_text(&mut turn.segments.current_segment, delta);
+            }
             data.insert("delta".into(), params["delta"].clone());
             "headless.message.delta"
         }
+        "cccc/agentThought/delta" => {
+            let delta = crate::ops::codex_voice_analyst::sanitize_multiline_diagnostic(
+                params["delta"].as_str().unwrap_or_default(),
+                &session.journal_private,
+            );
+            if delta.is_empty() {
+                return;
+            }
+            data.insert("stream_id".into(), json!(format!("{stream_id}:thinking")));
+            data.insert("phase".into(), json!("thinking"));
+            data.insert("delta".into(), json!(delta));
+            "headless.message.delta"
+        }
+        "cccc/planUpdated" => match plan_activity(session, params, turn_id) {
+            Some(activity) => {
+                data.extend(activity);
+                "headless.activity.updated"
+            }
+            None => return,
+        },
         "cccc/approvalRequired" => {
             data.insert("summary".into(), json!("Permission confirmation required"));
             data.insert("kind".into(), json!("approval"));
@@ -54,6 +87,16 @@ fn project_structured_event(session: &Session, message: &Value) {
         }
         "cccc/toolActivity" => match tool_activity(session, params, turn_id) {
             Some((kind, activity)) => {
+                if kind == "headless.activity.started"
+                    && let Ok(mut active) = session.active_turn.lock()
+                    && let Some(turn) = active.as_mut()
+                {
+                    let tool_title = activity
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    super::acp_bridge::on_tool_started(&mut turn.segments, tool_title);
+                }
                 data.extend(activity);
                 kind
             }
@@ -111,6 +154,66 @@ fn tool_activity(
         activity.insert(field.into(), json!(detail));
     }
     Some((kind, activity))
+}
+
+fn plan_activity(session: &Session, params: &Value, turn_id: &str) -> Option<Map<String, Value>> {
+    let raw_entries = params["entries"].as_array()?;
+    let mut entries = Vec::new();
+    let mut completed = 0usize;
+    let mut active_label = None;
+    for entry in raw_entries.iter().take(24) {
+        let raw_content = entry["content"].as_str().unwrap_or_default().trim();
+        if raw_content.is_empty() {
+            continue;
+        }
+        let content: String = crate::ops::codex_voice_analyst::sanitize_diagnostic(
+            raw_content,
+            &session.journal_private,
+        )
+        .chars()
+        .take(240)
+        .collect();
+        let status = match entry["status"].as_str() {
+            Some("completed") => {
+                completed += 1;
+                "completed"
+            }
+            Some("in_progress") => {
+                if active_label.is_none() {
+                    active_label = Some(content.clone());
+                }
+                "in_progress"
+            }
+            _ => "pending",
+        };
+        let mut obj = json!({ "content": content, "status": status });
+        if let Some(priority) = entry["priority"].as_str() {
+            obj["priority"] = json!(priority);
+        }
+        entries.push(obj);
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let total = entries.len();
+    let summary = match active_label {
+        Some(label) => format!("Plan ({completed}/{total}): {label}"),
+        None => format!("Plan ({completed}/{total})"),
+    };
+    Some(Map::from_iter([
+        ("activity_id".into(), json!(format!("{turn_id}:plan"))),
+        ("kind".into(), json!("plan")),
+        (
+            "status".into(),
+            json!(if completed == total {
+                "completed"
+            } else {
+                "updated"
+            }),
+        ),
+        ("summary".into(), json!(summary)),
+        ("plan_entries".into(), Value::Array(entries)),
+    ]))
 }
 
 /// Fields the launch overwrites: CCCC's location and identity, and its CLI.
@@ -347,10 +450,15 @@ fn handle_managed_turn_started(session: &Session, message: &Value) -> bool {
     let Some(turn_id) = turn_id else {
         return false;
     };
+    let explicit_source = message["params"]["event_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     match observe_started_turn(
         &session.active_turn,
+        &session.pending_delivery_event_ids,
         turn_id,
-        message["params"]["event_id"].as_str(),
+        explicit_source,
     ) {
         StartedTurnDisposition::Adopted => {
             session.set_status("working", Some(turn_id.to_owned()));
@@ -372,19 +480,47 @@ fn handle_managed_turn_started(session: &Session, message: &Value) -> bool {
 
 fn observe_started_turn(
     active_turn: &std::sync::Mutex<Option<ActiveTurn>>,
+    pending_delivery_event_ids: &std::sync::Mutex<super::PendingDeliveryQueue>,
     turn_id: &str,
-    source: Option<&str>,
+    explicit_source: Option<&str>,
 ) -> StartedTurnDisposition {
     let Ok(mut active_turn) = active_turn.lock() else {
         return StartedTurnDisposition::Conflict;
     };
     match active_turn.as_mut() {
-        Some(active) if active.turn_id == turn_id => StartedTurnDisposition::Matched,
+        Some(active) if active.turn_id == turn_id => {
+            if let Some(source) = explicit_source {
+                if let Ok(mut pending) = pending_delivery_event_ids.lock() {
+                    pending.consume_matching(source);
+                }
+                if active.event_id.is_none() {
+                    active.event_id = Some(source.to_owned());
+                }
+            } else if active.event_id.is_none()
+                && let Ok(mut pending) = pending_delivery_event_ids.lock()
+            {
+                active.event_id = pending.pop_front();
+            }
+            StartedTurnDisposition::Matched
+        }
         Some(_) => StartedTurnDisposition::Conflict,
         None => {
+            let source = if let Some(source) = explicit_source {
+                if let Ok(mut pending) = pending_delivery_event_ids.lock() {
+                    pending.consume_matching(source);
+                }
+                Some(source.to_owned())
+            } else {
+                pending_delivery_event_ids
+                    .lock()
+                    .ok()
+                    .and_then(|mut pending| pending.pop_front())
+            };
             *active_turn = Some(ActiveTurn {
                 turn_id: turn_id.to_owned(),
-                event_id: source.map(str::to_owned),
+                event_id: source,
+                started_at: cccc_contracts::utc_now(),
+                segments: super::acp_bridge::TurnTextSegments::default(),
             });
             StartedTurnDisposition::Adopted
         }
@@ -403,8 +539,18 @@ fn complete_turn(session: &Session, message: &Value) {
         // A completion for some other turn is not this session's to settle.
         return;
     };
-    let source = current.event_id.clone();
+    let source = current.event_id.clone().or_else(|| {
+        session
+            .pending_delivery_event_ids
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.pop_front())
+    });
+    let started_at = current.started_at.clone();
+    let segments = current.segments.clone();
     active_turn.take();
+    drop(active_turn);
+    let completed_ok = matches!(settled.outcome, TurnSettle::Completed);
     // A completed turn is not automatically a successful turn. Providers report
     // failure out of band (ACP stopReason, a model API error surfaced as an
     // errored assistant message), and reporting "idle" for a rejected turn hid
@@ -465,6 +611,22 @@ fn complete_turn(session: &Session, message: &Value) {
     // Structured providers and non-success outcomes close this stream once.
     if session.managed.structured_only() || kind != "headless.turn.completed" {
         emit(session, kind, data);
+    }
+    // Auto-bridge structured ACP final text to group chat when the member did
+    // not explicitly call `cccc_message_reply` / `cccc_message_send` via MCP.
+    if session.managed.structured_only() && completed_ok {
+        let final_text = super::acp_bridge::select_final_reply_text(&segments);
+        super::acp_bridge::maybe_publish_reply(
+            &session.home,
+            &session.group_id,
+            &session.actor_id,
+            session.managed.runtime(),
+            session.managed.generation(),
+            &turn_id,
+            source.as_deref(),
+            &started_at,
+            final_text,
+        );
     }
 }
 
@@ -655,13 +817,14 @@ mod tests {
     #[test]
     fn a_started_turn_is_adopted_then_matches_its_id_and_rejects_an_overlap() {
         let active_turn = std::sync::Mutex::new(None);
+        let pending = std::sync::Mutex::new(super::super::PendingDeliveryQueue::default());
         for (id, expected) in [
             ("turn-terminal", StartedTurnDisposition::Adopted),
             ("turn-terminal", StartedTurnDisposition::Matched),
             ("turn-overlap", StartedTurnDisposition::Conflict),
         ] {
             assert_eq!(
-                observe_started_turn(&active_turn, id, None),
+                observe_started_turn(&active_turn, &pending, id, None),
                 expected,
                 "{id}"
             );

@@ -52,6 +52,7 @@ impl Fixture {
             stopped: AtomicBool::new(false),
             stop_lock: Mutex::new(()),
             startup_prompt: Mutex::new(None),
+            pending_delivery_event_ids: Mutex::new(super::super::PendingDeliveryQueue::default()),
             active_turn: Mutex::new(None),
             journal_private,
         };
@@ -429,4 +430,70 @@ async fn the_journal_redacts_values_by_origin_and_keeps_ordinary_text() {
     let shown = "Read file1.txt --timeout 600 --pin [redacted] --auth [redacted] /home/u/.cccc/groups/g_fixture/fixture-actor.md [redacted] [redacted]/deploy";
     assert_eq!(finished["data"]["tool_name"], shown);
     assert_eq!(finished["data"]["summary"], format!("Failed: {shown}"));
+}
+
+#[tokio::test]
+async fn explicit_turn_started_event_id_consumes_matching_pending_delivery_without_shifting_next_turn()
+ {
+    let f = Fixture::new(true, "secret-token");
+    {
+        let mut queue = f.session.pending_delivery_event_ids.lock().expect("queue");
+        queue.enqueue("ev-first".into());
+        queue.enqueue("ev-second".into());
+    }
+
+    // First turn carries explicit `params.event_id` matching the queued entry.
+    handle_message(
+        &f.session,
+        json!({"method":"turn/started","params":{"threadId":"abcdef01","event_id":"ev-first","turn":{"id":"turn-1"}}}),
+    );
+    f.complete("turn-1", "completed", Value::Null);
+
+    // Second turn omits `params.event_id`; it must receive `ev-second`, not a stale `ev-first`.
+    f.start("turn-2");
+    f.complete("turn-2", "completed", Value::Null);
+
+    let terminals = f.terminals();
+    assert_eq!(terminals.len(), 2);
+    assert_eq!(terminals[0]["data"]["event_id"], "ev-first");
+    assert_eq!(terminals[1]["data"]["event_id"], "ev-second");
+}
+
+#[tokio::test]
+async fn conflicting_turn_started_does_not_consume_pending_delivery_event_id() {
+    let f = Fixture::new(true, "secret-token");
+    f.start("turn-1");
+    {
+        let mut queue = f.session.pending_delivery_event_ids.lock().expect("queue");
+        queue.enqueue("ev-next".into());
+    }
+
+    // Overlapping turn must be treated as a conflict without popping `ev-next`.
+    handle_message(
+        &f.session,
+        json!({"method":"turn/started","params":{"threadId":"abcdef01","turn":{"id":"turn-overlap"}}}),
+    );
+
+    let remaining = f
+        .session
+        .pending_delivery_event_ids
+        .lock()
+        .expect("queue")
+        .pop_front();
+    assert_eq!(remaining.as_deref(), Some("ev-next"));
+}
+
+#[test]
+fn cancelling_already_claimed_delivery_token_does_not_remove_concurrent_entry() {
+    let mut queue = super::super::PendingDeliveryQueue::default();
+    let token_a = queue.enqueue("ev-a".into());
+    let _token_b = queue.enqueue("ev-b".into());
+
+    // Simulate turn/started consuming ev-a before submit A fails and rolls back its token.
+    assert_eq!(queue.pop_front().as_deref(), Some("ev-a"));
+    queue.cancel(token_a);
+
+    // Concurrent entry ev-b must remain intact.
+    assert_eq!(queue.pop_front().as_deref(), Some("ev-b"));
+    assert_eq!(queue.pop_front(), None);
 }

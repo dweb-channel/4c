@@ -695,3 +695,41 @@
 :root[data-ui-style="preview"].dark [data-chet-dock-entry]:hover .chet-head {
   fill: rgba(228, 228, 231, 0.92) !important;
 }
+
+/* Quiet 2px rhythm bar breathing for in-place live turns (zero layout shift, no text flash) */
+@keyframes workbench-rhythm-breathe {
+  0%,
+  100% {
+    opacity: 0.32;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+.workbench-rhythm-live > i {
+  animation: workbench-rhythm-breathe 1.5s ease-in-out infinite;
+}
+
+.workbench-rhythm-live > i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.workbench-rhythm-live > i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+.workbench-rhythm-live > i:nth-child(4) {
+  animation-delay: 0.54s;
+}
+.workbench-rhythm-live > i:nth-child(5) {
+  animation-delay: 0.72s;
+}
+.workbench-rhythm-live > i:nth-child(6) {
+  animation-delay: 0.9s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-rhythm-live > i {
+    animation: none;
+    opacity: 0.8;
+  }
+}

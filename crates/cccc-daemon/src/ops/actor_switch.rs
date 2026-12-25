@@ -27,6 +27,7 @@ use crate::ops::{actor_profile_runtime, actor_runtime, runtime_delivery};
 
 mod completion;
 pub(super) mod fallback;
+mod handoff_builder;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -37,6 +38,7 @@ pub(crate) use completion::{complete_stranded, refuse_pending};
 const MANAGED_PATCH_FIELDS: &[&str] = &[
     "runtime",
     "runtime_mode",
+    "acp_plugin_id",
     "command",
     "env",
     "submit",
@@ -515,6 +517,14 @@ fn plan_managed(
         .runtime_mode
         .validate(actor.runtime)
         .map_err(OpError::invalid)?;
+    if actor.runtime == cccc_contracts::ActorRuntime::AcpPlugin {
+        actor.runtime_mode = RuntimeMode::Acp;
+        actor.acp_plugin_id = actor.acp_plugin_id.trim().to_owned();
+        cccc_core::acp_plugins::validate_plugin_id(&actor.acp_plugin_id)
+            .map_err(OpError::invalid)?;
+    } else {
+        actor.acp_plugin_id.clear();
+    }
     actor.normalize_runtime_constraints();
     // Clear fallback if a permanent switch makes it invalid (Web Model or same runtime).
     if actor.runtime.is_web_model() {
@@ -1164,6 +1174,7 @@ fn clear_managed_configuration(actor: &mut Actor) {
     actor.env.clear();
     actor.submit = ActorSubmit::default();
     actor.runtime_mode = RuntimeMode::default();
+    actor.acp_plugin_id.clear();
     actor.profile_id.clear();
     actor.profile_scope = "global".into();
     actor.profile_owner.clear();

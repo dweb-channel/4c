@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+use super::handoff_builder::{self, HandoffContext};
 use crate::dispatch::{OpError, store};
 use crate::ops::{actor_secrets, runtime_delivery};
 
@@ -100,6 +101,16 @@ pub(super) fn complete_pending(
                 Vec::new()
             };
             let auto_reason = auto_fallback_reason(&group, actor);
+            let actor_role = cccc_core::actors::effective_role(&group, &actor.id);
+            let state_dir = store.state_dir(group_id).unwrap_or_default();
+            let handoff = handoff_builder::build_switch_handoff(
+                &ledger_path,
+                &state_dir,
+                actor,
+                actor_role,
+                &record.from,
+                &record.to,
+            );
             let mut event = notice(
                 group_id,
                 actor,
@@ -108,6 +119,7 @@ pub(super) fn complete_pending(
                 &describe(&ledger_path, &unconfirmed)?,
                 &describe(&ledger_path, &recent_delivered)?,
                 auto_reason,
+                &handoff,
             );
             event.id = notice_id;
             event.scope_key = scope_key;
@@ -374,6 +386,7 @@ fn handoff_closing_line(auto_reason: Option<FallbackReason>) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn notice(
     group_id: &str,
     actor: &Actor,
@@ -382,8 +395,13 @@ fn notice(
     unconfirmed: &[Value],
     recent_delivered: &[Value],
     auto_reason: Option<FallbackReason>,
+    handoff: &HandoffContext,
 ) -> Event {
     let mut lines = handoff_opening_lines(actor, record, auto_reason);
+    if !record.fallback_restore && !handoff.text.is_empty() {
+        lines.push(String::new());
+        lines.push(handoff.text.clone());
+    }
     if !unconfirmed.is_empty() {
         lines.push(format!(
             "{} message(s) may have reached the previous runtime; their receipt was not confirmed. They will not be delivered again. Read each with cccc_message_history(event_id) and decide whether it still needs handling:",
@@ -432,6 +450,7 @@ fn notice(
         "from": record.from,
         "to": record.to,
         "unconfirmed": unconfirmed,
+        "handoff_summary": handoff.summary_json(),
     });
     if let Some(reason) = auto_reason {
         data["auto_fallback_reason"] = json!(reason);

@@ -1,3 +1,4 @@
+mod acp_bridge;
 #[cfg(all(test, unix))]
 mod claude_resume_tests;
 mod confirmation_pause;
@@ -281,6 +282,8 @@ impl BatchSubmission {
 struct ActiveTurn {
     turn_id: String,
     event_id: Option<String>,
+    started_at: String,
+    segments: acp_bridge::TurnTextSegments,
 }
 
 /// Everything needed to re-open the viewer attachment (`claude attach` or
@@ -293,6 +296,46 @@ struct ViewerLaunch {
     submit: cccc_contracts::ActorSubmit,
     /// The last Kilo viewer whose first input the bound session recorded.
     confirmed_input: Option<(u32, String)>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingDeliveryEvent {
+    token: u64,
+    event_id: String,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PendingDeliveryQueue {
+    next_token: u64,
+    entries: std::collections::VecDeque<PendingDeliveryEvent>,
+}
+
+impl PendingDeliveryQueue {
+    pub(super) fn enqueue(&mut self, event_id: String) -> u64 {
+        self.next_token = self.next_token.wrapping_add(1);
+        let token = self.next_token;
+        self.entries
+            .push_back(PendingDeliveryEvent { token, event_id });
+        token
+    }
+
+    pub(super) fn cancel(&mut self, token: u64) {
+        self.entries.retain(|entry| entry.token != token);
+    }
+
+    pub(super) fn consume_matching(&mut self, event_id: &str) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|entry| entry.event_id == event_id)
+        {
+            self.entries.remove(pos);
+        }
+    }
+
+    pub(super) fn pop_front(&mut self) -> Option<String> {
+        self.entries.pop_front().map(|entry| entry.event_id)
+    }
 }
 
 struct Session {
@@ -310,6 +353,7 @@ struct Session {
     stopped: AtomicBool,
     stop_lock: Mutex<()>,
     startup_prompt: Mutex<Option<String>>,
+    pending_delivery_event_ids: Mutex<PendingDeliveryQueue>,
     active_turn: Mutex<Option<ActiveTurn>>,
     /// Values the activity journal redacts. They come from the environment this
     /// launch delivered, so a later settings change cannot unmask what the

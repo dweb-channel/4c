@@ -56,6 +56,12 @@ import {
   type RuntimeActorRenderer,
 } from "./GroupWorkArea";
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
+import { InlineLiveTurn } from "./InlineLiveTurn";
+import {
+  buildInlineLiveTurnModel,
+  filterInlineLiveTurnModelForMember,
+} from "./inlineLiveTurnModel";
+import { cancelHeadlessTurn } from "../../services/api/headlessControl";
 import { pinnedEmptyKey } from "../../hooks/chat/chatMessageFilters";
 import { useChatTab } from "../../hooks/useChatTab";
 import { useTranslation } from "react-i18next";
@@ -636,6 +642,105 @@ export function ChatTab({
     events: liveWorkEvents,
     bucket: liveWorkBucket,
   });
+  const [liveTurnRecheckTick, setLiveTurnRecheckTick] = useState(0);
+  const [stoppedUserMessageId, setStoppedUserMessageId] = useState<string | null>(null);
+  const liveTurnMessages =
+    suggestionSourceMessages.length > 0 ? suggestionSourceMessages : chatMessages;
+  const latestUserMessageId = useMemo(() => {
+    for (let i = liveTurnMessages.length - 1; i >= 0; i -= 1) {
+      const ev = liveTurnMessages[i];
+      if (String(ev.kind || "") === "chat.message" && String(ev.by || "") === "user") {
+        return String(ev.id || "").trim();
+      }
+    }
+    return "";
+  }, [liveTurnMessages]);
+  useEffect(() => {
+    setStoppedUserMessageId(null);
+  }, [selectedGroupId, latestUserMessageId]);
+  const groupActivelyDelivering =
+    selectedGroupRunning !== false &&
+    selectedGroupRuntimeStatus?.lifecycle_state !== "paused" &&
+    selectedGroupRuntimeStatus?.lifecycle_state !== "stopped";
+  const inlineLiveModel = useMemo(() => {
+    void liveTurnRecheckTick;
+    return buildInlineLiveTurnModel({
+      actors,
+      liveWorkCards,
+      messages: liveTurnMessages,
+      groupRunning: groupActivelyDelivering,
+      stoppedUserMessageId,
+      translateToolLabel: (key, fallback) =>
+        t(`workRhythm.tools.${key}`, { defaultValue: fallback }),
+      formatFailedTool: (label) =>
+        t("workRhythm.failedPrefix", { label, defaultValue: `Failed: ${label}` }),
+    });
+  }, [
+    actors,
+    liveWorkCards,
+    liveTurnMessages,
+    groupActivelyDelivering,
+    liveTurnRecheckTick,
+    stoppedUserMessageId,
+    t,
+  ]);
+  const visibleInlineLiveModel = useMemo(
+    () => filterInlineLiveTurnModelForMember(inlineLiveModel, directMember?.id ?? null),
+    [inlineLiveModel, directMember?.id],
+  );
+  useEffect(() => {
+    if (inlineLiveModel.activeCount <= 0) return;
+    const timer = window.setTimeout(() => setLiveTurnRecheckTick((n) => n + 1), 12_500);
+    return () => window.clearTimeout(timer);
+  }, [inlineLiveModel.activeCount, liveTurnMessages.length]);
+  const [stoppingActorIds, setStoppingActorIds] = useState<ReadonlySet<string>>(() => new Set());
+  const cancellableActorIds = useMemo(
+    () => visibleInlineLiveModel.turns.filter((turn) => turn.canCancel).map((turn) => turn.actorId),
+    [visibleInlineLiveModel.turns],
+  );
+  const handleStopActor = useCallback(
+    async (actorId: string) => {
+      if (!selectedGroupId || !actorId) return;
+      setStoppingActorIds((prev) => {
+        const next = new Set(prev);
+        next.add(actorId);
+        return next;
+      });
+      try {
+        const res = await cancelHeadlessTurn(selectedGroupId, actorId);
+        if (!res.ok) {
+          useUIStore
+            .getState()
+            .showError(res.message || t("stopActiveTurnFailed", { defaultValue: "停止执行失败" }));
+        } else if (latestUserMessageId) {
+          setStoppedUserMessageId(latestUserMessageId);
+        }
+      } catch (err) {
+        useUIStore
+          .getState()
+          .showError(
+            err instanceof Error && err.message
+              ? err.message
+              : t("stopActiveTurnFailed", { defaultValue: "停止执行失败" }),
+          );
+      } finally {
+        setStoppingActorIds((prev) => {
+          if (!prev.has(actorId)) return prev;
+          const next = new Set(prev);
+          next.delete(actorId);
+          return next;
+        });
+      }
+    },
+    [selectedGroupId, latestUserMessageId, t],
+  );
+  const handleStopActiveTurn = useCallback(() => {
+    if (latestUserMessageId) {
+      setStoppedUserMessageId(latestUserMessageId);
+    }
+    if (cancellableActorIds.length === 0) return;
+    void Promise.all(cancellableActorIds.map((actorId) => handleStopActor(actorId)));
+  }, [cancellableActorIds, handleStopActor, latestUserMessageId]);
 
   // A request for the side-by-side viewer, which is now a resource tab (see below).
   const panelPresentationRequest =
@@ -1677,6 +1782,7 @@ export function ChatTab({
                   sidePanelControlsHost={sidePanelControlsHost}
                   isSmallScreen={isSmallScreen}
                   liveWorkCards={liveWorkCards}
+                  liveTurnSync={inlineLiveModel}
                   actorStatusProvisional={selectedGroupActorStatusProvisional}
                   onAddAgent={!readOnly ? addAgent : undefined}
                   sidePanelControls={
@@ -2047,6 +2153,24 @@ export function ChatTab({
                                       ? t(pinnedEmpty)
                                       : undefined
                               }
+                              liveTurnFooter={
+                                !chatWindowProps &&
+                                !hasChatFilter &&
+                                selectedGroupId &&
+                                visibleInlineLiveModel.activeCount > 0 ? (
+                                  <InlineLiveTurn
+                                    groupId={selectedGroupId}
+                                    model={visibleInlineLiveModel}
+                                    isDark={isDark}
+                                    readOnly={readOnly}
+                                    onOpenRuntimeActor={(actorId) => {
+                                      useUIStore
+                                        .getState()
+                                        .revealTerminal(selectedGroupId, actorId);
+                                    }}
+                                  />
+                                ) : undefined
+                              }
                               onLoadMore={loadMoreHistory}
                             />
                           </MessagePathContext.Provider>
@@ -2140,6 +2264,15 @@ export function ChatTab({
                         sendInFlight={sendInFlight}
                         uploadInFlight={uploadInFlight}
                         onStopUploadWaiting={stopUploadWaiting}
+                        canStopActiveTurn={cancellableActorIds.length > 0}
+                        stoppingActiveTurn={cancellableActorIds.some((id) =>
+                          stoppingActorIds.has(id),
+                        )}
+                        onStopActiveTurn={
+                          !readOnly && cancellableActorIds.length > 0
+                            ? handleStopActiveTurn
+                            : undefined
+                        }
                         recentMessages={chatMessages}
                         suggestionSourceMessages={suggestionSourceMessages}
                         replyTarget={replyTarget}

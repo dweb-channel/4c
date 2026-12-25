@@ -1,4 +1,4 @@
-import type { LedgerEvent } from "../types";
+import type { ChatMessageData, LedgerEvent } from "../types";
 import {
   getChatTailMutationSnapshot,
   getChatTailSnapshot,
@@ -190,6 +190,55 @@ export function getStableMessageKey(
   }
   const eventId = typeof message?.id === "string" ? String(message.id || "").trim() : "";
   return eventId || index;
+}
+
+export function isAdjacentReply(
+  previous: LedgerEvent | undefined,
+  message: LedgerEvent | undefined,
+): boolean {
+  if (!previous?.id || !message?.data || typeof message.data !== "object") return false;
+  const prevId = String(previous.id).trim();
+  const replyTo =
+    typeof (message.data as { reply_to?: unknown }).reply_to === "string"
+      ? String((message.data as { reply_to?: string }).reply_to || "").trim()
+      : "";
+  return Boolean(prevId && replyTo && prevId === replyTo);
+}
+
+export function shouldSuppressDirectRoute(
+  message: LedgerEvent | undefined,
+  nonInternalActorCount: number,
+): boolean {
+  if (message?.kind !== "chat.message" || !message.data || typeof message.data !== "object") {
+    return false;
+  }
+  const by = String(message.by || "").trim();
+  if (!by || by.startsWith("user:")) return false;
+  const data = message.data as ChatMessageData;
+  if (
+    data.dst_group_id ||
+    data.src_group_id ||
+    data.group_chat === true ||
+    data.sg ||
+    data.source_platform
+  ) {
+    return false;
+  }
+  const mode = String(data.message_mode || "")
+    .trim()
+    .toLowerCase();
+  if (mode === "mail") return false;
+  const to = Array.isArray(data.to)
+    ? data.to.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
+  if (to.length !== 1) return false;
+  const sole = to[0];
+  if (by !== "user") {
+    return sole === "user" || sole === "@user";
+  }
+  if (nonInternalActorCount !== 1) return false;
+  if (sole === "@all" || sole === "all" || sole.startsWith("user:")) return false;
+  return true;
 }
 
 export function getReplyQuoteText(

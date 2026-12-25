@@ -97,6 +97,7 @@ type Props = {
   isSmallScreen: boolean;
   sidePanelControls?: ReactNode;
   liveWorkCards?: LiveWorkCard[];
+  liveTurnSync?: { activeActorIds: ReadonlySet<string>; settledActorIds: ReadonlySet<string> };
   actorStatusProvisional?: boolean;
   onAddAgent?: () => void;
   showTopTabs?: boolean;
@@ -138,6 +139,7 @@ export function GroupWorkArea({
   isSmallScreen,
   sidePanelControls,
   liveWorkCards = [],
+  liveTurnSync,
   actorStatusProvisional = false,
   onAddAgent,
   showTopTabs = true,
@@ -574,6 +576,7 @@ export function GroupWorkArea({
           groupId={groupId}
           actors={actors}
           liveWorkCards={liveWorkCards}
+          liveTurnSync={liveTurnSync}
           isDark={isDark}
           readOnly={readOnly}
           actorStatusProvisional={actorStatusProvisional}
