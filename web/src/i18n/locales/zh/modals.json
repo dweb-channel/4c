@@ -1210,7 +1210,10 @@
       "limitReached": "最多关联 {{max}} 个工作组",
       "saveFailed": "保存关联群组失败，已恢复原样。",
       "invalid": "关联群组无效或已达上限，已恢复原样。",
-      "readOnly": "只读模式下无法修改关联群组。"
+      "readOnly": "只读模式下无法修改关联群组。",
+      "loadFailed": "固定关联群组暂未读取，请重试。",
+      "sendBlocked": "固定关联群组暂未读取，尚未发送。",
+      "sendAnyway": "仍要发送"
     },
     "composer": {
       "inputLabel": "给 {{name}} 的消息",

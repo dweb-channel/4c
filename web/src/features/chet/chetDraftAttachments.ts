@@ -246,3 +246,17 @@ export async function uploadChetAttachments(
   }
   return { ok: true, attachments: uploaded };
 }
+
+/** Builds a ChetTextRequest with optional merged groups and attachments. */
+export function buildChetTextRequest(
+  text: string,
+  groups: readonly ChetGroupContext[],
+  attachments: readonly ChetAttachment[],
+): ChetTextRequest {
+  return {
+    text,
+    context: null,
+    ...(groups.length ? { groups: [...groups] } : {}),
+    ...(attachments.length ? { attachments: [...attachments] } : {}),
+  };
+}

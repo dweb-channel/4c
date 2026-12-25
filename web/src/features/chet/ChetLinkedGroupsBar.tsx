@@ -7,7 +7,7 @@ import { buildChetGroupMentionSuggestions } from "../../pages/chat/chatMentionSu
 import { CHET_MAX_GROUPS, type ChetGroupContext } from "../../services/api/chet";
 import { useGroupStore, useUIStore } from "../../stores";
 import { classNames } from "../../utils/classNames";
-import type { ChetLinkedGroupsError } from "./useChetLinkedGroups";
+import type { ChetLinkedGroupsError, ChetLinkedGroupsLoadState } from "./useChetLinkedGroups";
 
 function errorMessageKey(error: ChetLinkedGroupsError): string {
   switch (error) {
@@ -270,22 +270,27 @@ export function ChetLinkedGroupsPicker({
  */
 export function ChetLinkedGroupsStrip({
   linkedGroups,
+  loadState = "ready",
   error,
   onOpenGroup,
   onRemove,
   onOpenPicker,
+  onRetryLoad,
   onDismissError,
 }: {
   linkedGroups: readonly ChetGroupContext[];
+  loadState?: ChetLinkedGroupsLoadState;
   error: ChetLinkedGroupsError | null;
   onOpenGroup?: (groupId: string) => void;
   onRemove: (groupId: string) => void;
   onOpenPicker: () => void;
+  onRetryLoad?: () => void;
   onDismissError: () => void;
 }) {
   const { t } = useTranslation(["modals", "common"]);
   const webReadOnly = useUIStore((state) => state.webReadOnly);
-  const shown = linkedGroups.length > 0 || error !== null;
+  const loadFailed = loadState === "error";
+  const shown = linkedGroups.length > 0 || loadFailed || error !== null;
 
   return (
     <div
@@ -371,6 +376,28 @@ export function ChetLinkedGroupsStrip({
                 className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)]"
               >
                 <Plus size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {loadFailed ? (
+          <div
+            role="status"
+            data-chet-linked-groups-load-error
+            className="flex items-center justify-between gap-2 border-t border-[var(--glass-border-subtle)]/60 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-700 first:border-t-0 dark:text-amber-300 sm:px-4"
+          >
+            <span className="min-w-0 flex-1 break-words">
+              {t("modals:chet.linkedGroups.loadFailed")}
+            </span>
+            {onRetryLoad ? (
+              <button
+                type="button"
+                data-chet-linked-groups-retry
+                onClick={onRetryLoad}
+                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/10"
+              >
+                {t("common:retry")}
               </button>
             ) : null}
           </div>

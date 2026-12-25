@@ -12,7 +12,11 @@ import {
   saveChetGroupTokens,
   type ChetStorageKeys,
 } from "./chetDraft";
-import { partitionChetFiles, type ChetUploadProgress } from "./chetDraftAttachments";
+import {
+  partitionChetFiles,
+  uploadChetAttachments,
+  type ChetUploadProgress,
+} from "./chetDraftAttachments";
 
 export type ChetFileFormatters = {
   folders?: (files: File[]) => string;
@@ -45,13 +49,47 @@ export function useChetDraftState(keys: ChetStorageKeys, onStorageUnavailable: (
   const filesRef = useRef(files);
   filesRef.current = files;
   const uploadedByFileRef = useRef(new WeakMap<File, ChetAttachment>());
+  const uploadingRef = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
     };
   }, []);
+
+  /** Cancels an in-flight attachment upload without clearing text, mentions, or files. */
+  const cancelUpload = useCallback(() => {
+    uploadAbortRef.current?.abort();
+  }, []);
+
+  const uploadPendingFiles = useCallback(
+    async (pendingFiles: readonly File[], chet: string | undefined) => {
+      const abortController = new AbortController();
+      uploadAbortRef.current = abortController;
+      uploadingRef.current = true;
+      setAttachmentNotice("");
+      try {
+        return await uploadChetAttachments(
+          pendingFiles,
+          uploadedByFileRef.current,
+          chet,
+          (progress) => {
+            if (mountedRef.current) setUploading(progress);
+          },
+          abortController.signal,
+        );
+      } finally {
+        if (uploadAbortRef.current === abortController) uploadAbortRef.current = null;
+        uploadingRef.current = false;
+        if (mountedRef.current) setUploading(null);
+      }
+    },
+    [],
+  );
 
   const updateDraft = useCallback(
     (change: (current: string) => string) => {
@@ -155,10 +193,11 @@ export function useChetDraftState(keys: ChetStorageKeys, onStorageUnavailable: (
     appendFiles,
     removeFile,
     uploading,
-    setUploading,
+    uploadingRef,
+    cancelUpload,
+    uploadPendingFiles,
     attachmentNotice,
     setAttachmentNotice,
-    uploadedByFileRef,
     syncFromStorageEvent,
   };
 }

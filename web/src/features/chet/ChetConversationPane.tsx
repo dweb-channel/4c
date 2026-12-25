@@ -284,6 +284,8 @@ export function ChetConversationPane({
             onRemoveFile={chet.removeFile}
             onDismissAttachmentNotice={() => chet.setAttachmentNotice("")}
             onSend={() => void chet.send()}
+            onSendWithoutLinkedGroups={() => void chet.send({ allowUnloadedLinkedGroups: true })}
+            onRetryLinkedGroups={() => void chet.linkedGroups.refresh()}
             onDismissProblem={chet.clearComposerProblem}
             onReviewRecovery={onReviewRecovery}
             pausedNotice={

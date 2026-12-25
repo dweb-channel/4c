@@ -7,6 +7,12 @@ import {
 import { useGroupStore } from "../../stores";
 
 export type ChetLinkedGroupsError = "save_failed" | "invalid" | "read_only" | "limit_reached";
+export type ChetLinkedGroupsLoadState = "loading" | "ready" | "error";
+
+export interface ChetLinkedGroupsLoadResult {
+  ok: boolean;
+  groupIds: string[];
+}
 
 function mapLinkedGroupsError(code: string): ChetLinkedGroupsError {
   if (code === "read_only" || code === "permission_denied" || code === "admin_required") {
@@ -28,10 +34,29 @@ function normalizeIds(ids: readonly string[]): string[] {
   return out;
 }
 
+interface LinkedGroupsState {
+  scopeKey: string;
+  groupIds: string[];
+  loadState: ChetLinkedGroupsLoadState;
+  saving: boolean;
+  error: ChetLinkedGroupsError | null;
+}
+
+function initialState(scopeKey: string, enabled: boolean): LinkedGroupsState {
+  return {
+    scopeKey,
+    groupIds: [],
+    loadState: enabled ? "loading" : "ready",
+    saving: false,
+    error: null,
+  };
+}
+
 /**
  * Manages per-Chet pinned Group IDs persisted via GET/PUT `/chet/linked_groups`.
- * Applies optimistic updates with serialized saves and rolls back to the last
- * server-confirmed list whenever a save fails.
+ * Keeps scope isolation synchronous across Chet switches, refreshes from the host
+ * if a save is rejected because a pinned Group was just deleted, and distinguishes
+ * loading/error states from an empty pinned list so sends never silently drop pins.
  */
 export function useChetLinkedGroups({
   chet,
@@ -42,16 +67,32 @@ export function useChetLinkedGroups({
   enabled: boolean;
   open: boolean;
 }) {
-  const [groupIds, setGroupIds] = useState<string[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<ChetLinkedGroupsError | null>(null);
+  const scopeKey = chet ?? "__default__";
+  const [state, setState] = useState<LinkedGroupsState>(() => initialState(scopeKey, enabled));
 
   const mountedRef = useRef(true);
+  const scopeKeyRef = useRef(scopeKey);
+  const scopeTokenRef = useRef(0);
   const currentIdsRef = useRef<string[]>([]);
   const confirmedIdsRef = useRef<string[]>([]);
+  const loadStateRef = useRef<ChetLinkedGroupsLoadState>(enabled ? "loading" : "ready");
   const mutationSeqRef = useRef(0);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightLoadRef = useRef<{
+    token: number;
+    promise: Promise<ChetLinkedGroupsLoadResult>;
+  } | null>(null);
+
+  // Synchronously reset refs on Chet switch so the previous Chet's pins never leak for even one frame.
+  if (scopeKeyRef.current !== scopeKey) {
+    scopeKeyRef.current = scopeKey;
+    scopeTokenRef.current += 1;
+    currentIdsRef.current = [];
+    confirmedIdsRef.current = [];
+    loadStateRef.current = enabled ? "loading" : "ready";
+    mutationSeqRef.current = 0;
+    inFlightLoadRef.current = null;
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -60,47 +101,89 @@ export function useChetLinkedGroups({
     };
   }, []);
 
-  // Reset state if this hook instance ever switches to a different Chet scope.
   useEffect(() => {
-    currentIdsRef.current = [];
-    confirmedIdsRef.current = [];
-    mutationSeqRef.current = 0;
-    setGroupIds([]);
-    setLoaded(false);
-    setSaving(false);
-    setError(null);
-  }, [chet]);
+    setState(initialState(scopeKey, enabled));
+  }, [enabled, scopeKey]);
 
-  const refresh = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!enabled) return;
-      const mutationAtStart = mutationSeqRef.current;
-      const response = await fetchChetLinkedGroups(chet, signal);
-      if (!mountedRef.current || signal?.aborted) return;
+  const refresh = useCallback(async (): Promise<ChetLinkedGroupsLoadResult> => {
+    if (!enabled) {
+      loadStateRef.current = "ready";
+      return { ok: true, groupIds: [] };
+    }
+    const token = scopeTokenRef.current;
+    if (inFlightLoadRef.current && inFlightLoadRef.current.token === token) {
+      return inFlightLoadRef.current.promise;
+    }
+
+    const mutationAtStart = mutationSeqRef.current;
+    if (loadStateRef.current !== "ready") {
+      loadStateRef.current = "loading";
+      setState((current) =>
+        current.scopeKey === scopeKey
+          ? { ...current, loadState: "loading" }
+          : initialState(scopeKey, true),
+      );
+    }
+
+    const promise: Promise<ChetLinkedGroupsLoadResult> = (async () => {
+      const response = await fetchChetLinkedGroups(chet);
+      const stale = !mountedRef.current || scopeTokenRef.current !== token;
+      if (stale) return { ok: false, groupIds: [] };
       if (!response.ok) {
-        setLoaded(true);
-        return;
+        if (loadStateRef.current !== "ready") {
+          loadStateRef.current = "error";
+          setState((current) =>
+            current.scopeKey === scopeKey
+              ? { ...current, groupIds: [], loadState: "error" }
+              : { scopeKey, groupIds: [], loadState: "error", saving: false, error: null },
+          );
+        }
+        return { ok: false, groupIds: currentIdsRef.current };
       }
       // Do not overwrite a newer optimistic/confirmed mutation with a stale read.
-      if (mutationSeqRef.current !== mutationAtStart) return;
+      if (mutationSeqRef.current !== mutationAtStart) {
+        loadStateRef.current = "ready";
+        return { ok: true, groupIds: currentIdsRef.current };
+      }
       const next = normalizeIds(response.result);
       confirmedIdsRef.current = next;
       currentIdsRef.current = next;
-      setGroupIds(next);
-      setLoaded(true);
-    },
-    [chet, enabled],
-  );
+      loadStateRef.current = "ready";
+      setState((current) =>
+        current.scopeKey === scopeKey
+          ? { ...current, groupIds: next, loadState: "ready" }
+          : { scopeKey, groupIds: next, loadState: "ready", saving: false, error: null },
+      );
+      return { ok: true, groupIds: next };
+    })();
+
+    const tracked = { token, promise };
+    inFlightLoadRef.current = tracked;
+    void promise.finally(() => {
+      if (inFlightLoadRef.current === tracked) inFlightLoadRef.current = null;
+    });
+    return promise;
+  }, [chet, enabled, scopeKey]);
+
+  const ensureLoaded = useCallback(async (): Promise<ChetLinkedGroupsLoadResult> => {
+    if (!enabled) return { ok: true, groupIds: [] };
+    if (loadStateRef.current === "ready") {
+      return { ok: true, groupIds: currentIdsRef.current };
+    }
+    if (loadStateRef.current === "error") {
+      return { ok: false, groupIds: [] };
+    }
+    return refresh();
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!enabled || !open) return;
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
+    void refresh();
   }, [enabled, open, refresh]);
 
   const commit = useCallback(
     (buildNext: (current: readonly string[]) => string[] | null) => {
+      if (loadStateRef.current !== "ready") return;
       const storeGroups = useGroupStore.getState().groups;
       const knownIds =
         storeGroups.length > 0
@@ -114,41 +197,65 @@ export function useChetLinkedGroups({
       if (candidate === null) return;
       const next = normalizeIds(candidate);
       if (next.length > CHET_MAX_GROUPS) {
-        setError("limit_reached");
+        setState((current) =>
+          current.scopeKey === scopeKey ? { ...current, error: "limit_reached" } : current,
+        );
         return;
       }
 
+      const token = scopeTokenRef.current;
       const seq = ++mutationSeqRef.current;
       currentIdsRef.current = next;
-      setGroupIds(next);
-      setError(null);
-      setSaving(true);
+      setState((current) =>
+        current.scopeKey === scopeKey
+          ? { ...current, groupIds: next, error: null, saving: true }
+          : current,
+      );
 
       saveChainRef.current = saveChainRef.current.then(async () => {
+        if (!mountedRef.current || scopeTokenRef.current !== token) return;
         const response = await updateChetLinkedGroups(next, chet);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || scopeTokenRef.current !== token) return;
         if (response.ok) {
           const saved = normalizeIds(response.result);
           confirmedIdsRef.current = saved;
           if (mutationSeqRef.current === seq) {
             currentIdsRef.current = saved;
-            setGroupIds(saved);
-            setError(null);
-            setSaving(false);
+            setState((current) =>
+              current.scopeKey === scopeKey
+                ? { ...current, groupIds: saved, error: null, saving: false }
+                : current,
+            );
           }
           return;
         }
-        // Roll back to the last server-confirmed snapshot so UI never claims unsaved pins.
+        // When rejected as invalid (e.g. a pinned Group was just deleted server-side),
+        // re-read once so stale deleted IDs are cleared before surfacing the error.
+        let fallback = confirmedIdsRef.current;
+        if (response.error.code === "chet_linked_groups_invalid") {
+          const reloaded = await fetchChetLinkedGroups(chet);
+          if (!mountedRef.current || scopeTokenRef.current !== token) return;
+          if (reloaded.ok) {
+            fallback = normalizeIds(reloaded.result);
+            confirmedIdsRef.current = fallback;
+          }
+        }
         if (mutationSeqRef.current === seq) {
-          const fallback = confirmedIdsRef.current;
           currentIdsRef.current = fallback;
-          setGroupIds(fallback);
-          setError(mapLinkedGroupsError(response.error.code));
-          setSaving(false);
+          setState((current) =>
+            current.scopeKey === scopeKey
+              ? {
+                  ...current,
+                  groupIds: fallback,
+                  error: mapLinkedGroupsError(response.error.code),
+                  saving: false,
+                }
+              : current,
+          );
         }
       });
     },
-    [chet],
+    [chet, scopeKey],
   );
 
   const toggleGroup = useCallback(
@@ -171,7 +278,22 @@ export function useChetLinkedGroups({
     [commit],
   );
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setState((current) => (current.scopeKey === scopeKey ? { ...current, error: null } : current));
+  }, [scopeKey]);
 
-  return { groupIds, loaded, saving, error, toggleGroup, removeGroup, clearError, refresh };
+  const active = state.scopeKey === scopeKey ? state : initialState(scopeKey, enabled);
+
+  return {
+    groupIds: active.groupIds,
+    loaded: active.loadState === "ready",
+    loadState: active.loadState,
+    saving: active.saving,
+    error: active.error,
+    toggleGroup,
+    removeGroup,
+    clearError,
+    refresh,
+    ensureLoaded,
+  };
 }

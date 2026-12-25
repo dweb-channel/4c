@@ -42,12 +42,12 @@ import {
 } from "./chetDraft";
 import {
   appendDraftText as appendText,
+  buildChetTextRequest,
   chetStorageWorks as storageWorks,
   createPendingEntry as newEntry,
   extractRequestIds as requestIds,
   mergeAppendedRecords as mergeAppended,
   mergeChetRequestGroups,
-  uploadChetAttachments,
   type ChetComposerProblem,
   type ChetLifecycleAction,
   type ChetLifecycleFailure,
@@ -154,8 +154,16 @@ export function useChetConversation({
   const markStorageUnavailable = useCallback(() => setStorageAvailable(false), []);
   const draftState = useChetDraftState(keys, markStorageUnavailable);
   const linkedGroups = useChetLinkedGroups({ chet, enabled, open });
-  const linkedGroupIdsRef = useRef(linkedGroups.groupIds);
-  linkedGroupIdsRef.current = linkedGroups.groupIds;
+  const linkedGroupsRef = useRef(linkedGroups);
+  linkedGroupsRef.current = linkedGroups;
+  const sendingDraftRef = useRef(false);
+  useEffect(() => {
+    if (linkedGroups.loadState === "ready") {
+      setComposerProblem((current) =>
+        current?.code === "chet_linked_groups_unavailable" ? null : current,
+      );
+    }
+  }, [linkedGroups.loadState]);
   const {
     draft,
     draftRef,
@@ -169,10 +177,11 @@ export function useChetConversation({
     appendFiles,
     removeFile,
     uploading,
-    setUploading,
+    uploadingRef,
+    cancelUpload,
+    uploadPendingFiles,
     attachmentNotice,
     setAttachmentNotice,
-    uploadedByFileRef,
     syncFromStorageEvent,
   } = draftState;
   const [pending, setPending] = useState<ReadonlyMap<string, ChetPendingRequest>>(
@@ -200,8 +209,6 @@ export function useChetConversation({
   /** Moves the next read forward, keeping one polling schedule. */
   const readSoonRef = useRef<(() => void) | null>(null);
   const pendingFilesByIdRef = useRef(new Map<string, File[]>());
-  const uploadingRef = useRef(false);
-  const uploadAbortRef = useRef<AbortController | null>(null);
   const recordsRef = useRef(records);
   recordsRef.current = records;
 
@@ -209,8 +216,6 @@ export function useChetConversation({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      uploadAbortRef.current?.abort();
-      uploadAbortRef.current = null;
     };
   }, []);
 
@@ -700,96 +705,86 @@ export function useChetConversation({
     ],
   );
 
-  /** Cancels an in-flight attachment upload without clearing text, mentions, or files. */
-  const cancelUpload = useCallback(() => {
-    uploadAbortRef.current?.abort();
-  }, []);
-
   /** Uploads any pending files and sends the draft as a new request. */
-  const send = useCallback(async () => {
-    if (uploadingRef.current) return;
-    const text = draftRef.current;
-    const currentTokens = groupTokensRef.current;
-    const currentFiles = filesRef.current;
-    if (!text.trim() && currentFiles.length === 0) return;
+  const send = useCallback(
+    async (options?: { allowUnloadedLinkedGroups?: boolean }) => {
+      if (uploadingRef.current || sendingDraftRef.current) return;
+      const text = draftRef.current;
+      const currentTokens = groupTokensRef.current;
+      const currentFiles = filesRef.current;
+      if (!text.trim() && currentFiles.length === 0) return;
 
-    const { groups: storeGroups, groupDoc } = useGroupStore.getState();
-    const { groups, overflow } = mergeChetRequestGroups(
-      linkedGroupIdsRef.current,
-      text,
-      currentTokens,
-      storeGroups,
-      groupDoc,
-    );
-    if (overflow > 0) {
-      setComposerProblem({ code: "chet_group_limit", message: "", recoveryOwners: [] });
-      return;
-    }
+      let pinnedIds: readonly string[] = [];
+      if (!options?.allowUnloadedLinkedGroups) {
+        const lg = linkedGroupsRef.current;
+        if (lg.loadState === "ready") pinnedIds = lg.groupIds;
+        else {
+          sendingDraftRef.current = true;
+          const loadedResult = await lg.ensureLoaded();
+          sendingDraftRef.current = false;
+          if (!mountedRef.current) return;
+          if (!loadedResult.ok) {
+            setComposerProblem({
+              code: "chet_linked_groups_unavailable",
+              message: "",
+              recoveryOwners: [],
+            });
+            return;
+          }
+          pinnedIds = loadedResult.groupIds;
+        }
+      }
 
-    let attachments: ChetAttachment[] = [];
-    if (currentFiles.length > 0) {
-      const abortController = new AbortController();
-      uploadAbortRef.current = abortController;
-      uploadingRef.current = true;
-      setComposerProblem(null);
-      setAttachmentNotice("");
-      try {
-        const result = await uploadChetAttachments(
-          currentFiles,
-          uploadedByFileRef.current,
-          chet,
-          (progress) => {
-            if (mountedRef.current) setUploading(progress);
-          },
-          abortController.signal,
-        );
+      const { groups: storeGroups, groupDoc } = useGroupStore.getState();
+      const { groups, overflow } = mergeChetRequestGroups(
+        pinnedIds,
+        text,
+        currentTokens,
+        storeGroups,
+        groupDoc,
+      );
+      if (overflow > 0) {
+        setComposerProblem({ code: "chet_group_limit", message: "", recoveryOwners: [] });
+        return;
+      }
+
+      let attachments: ChetAttachment[] = [];
+      if (currentFiles.length > 0) {
+        setComposerProblem(null);
+        const result = await uploadPendingFiles(currentFiles, chet);
         if (!mountedRef.current) return;
         if (!result.ok) {
-          // User cancellation keeps text, mentions, and files without showing an error banner.
-          if (result.aborted) return;
-          // Keep text, mentions, and files intact so the user can retry without re-picking.
-          setComposerProblem({
-            code: result.code,
-            message: result.message || result.fileName,
-            recoveryOwners: [],
-          });
+          if (!result.aborted) {
+            setComposerProblem({
+              code: result.code,
+              message: result.message || result.fileName,
+              recoveryOwners: [],
+            });
+          }
           return;
         }
         attachments = result.attachments;
-      } finally {
-        if (uploadAbortRef.current === abortController) uploadAbortRef.current = null;
-        uploadingRef.current = false;
-        if (mountedRef.current) setUploading(null);
       }
-    }
 
-    const request: ChetTextRequest = {
-      text,
-      context: null,
-      ...(groups.length ? { groups } : {}),
-      ...(attachments.length ? { attachments } : {}),
-    };
-    const entry = newEntry(request);
-    // Clear draft, group mentions, and files only once uploads succeed and submission starts.
-    updateDraft((current) => (current === text ? "" : current));
-    if (groupTokensRef.current === currentTokens) updateGroupTokens([]);
-    if (filesRef.current === currentFiles) {
-      replaceFiles([]);
-    }
-    void submit(entry, "draft", { groupTokens: currentTokens, files: currentFiles });
-  }, [
-    chet,
-    draftRef,
-    filesRef,
-    groupTokensRef,
-    replaceFiles,
-    setAttachmentNotice,
-    setUploading,
-    submit,
-    updateDraft,
-    updateGroupTokens,
-    uploadedByFileRef,
-  ]);
+      const entry = newEntry(buildChetTextRequest(text, groups, attachments));
+      updateDraft((current) => (current === text ? "" : current));
+      if (groupTokensRef.current === currentTokens) updateGroupTokens([]);
+      if (filesRef.current === currentFiles) replaceFiles([]);
+      void submit(entry, "draft", { groupTokens: currentTokens, files: currentFiles });
+    },
+    [
+      chet,
+      draftRef,
+      filesRef,
+      groupTokensRef,
+      replaceFiles,
+      submit,
+      updateDraft,
+      updateGroupTokens,
+      uploadPendingFiles,
+      uploadingRef,
+    ],
+  );
 
   /** Retries a send whose registration is unknown. The same ID cannot run twice. */
   const retry = useCallback(

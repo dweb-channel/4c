@@ -379,7 +379,7 @@ export function ChetWorkspace({
                 onOpenChange={setLinkedPickerOpen}
                 linkedGroups={linkedGroups}
                 saving={chet.linkedGroups.saving}
-                disabled={webReadOnly}
+                disabled={webReadOnly || chet.linkedGroups.loadState !== "ready"}
                 compact={isSmallScreen}
                 onToggle={chet.linkedGroups.toggleGroup}
               />
@@ -409,10 +409,12 @@ export function ChetWorkspace({
 
           <ChetLinkedGroupsStrip
             linkedGroups={linkedGroups}
+            loadState={chet.linkedGroups.loadState}
             error={chet.linkedGroups.error}
             onOpenGroup={onOpenGroup}
             onRemove={chet.linkedGroups.removeGroup}
             onOpenPicker={() => setLinkedPickerOpen(true)}
+            onRetryLoad={() => void chet.linkedGroups.refresh()}
             onDismissError={chet.linkedGroups.clearError}
           />
 

@@ -99,6 +99,8 @@ export function ChetComposer({
   onRemoveFile,
   onDismissAttachmentNotice,
   onSend,
+  onSendWithoutLinkedGroups,
+  onRetryLinkedGroups,
   onDismissProblem,
   onReviewRecovery,
   sendBlocked = "",
@@ -124,6 +126,8 @@ export function ChetComposer({
   onRemoveFile?: (index: number) => void;
   onDismissAttachmentNotice?: () => void;
   onSend(): void;
+  onSendWithoutLinkedGroups?: () => void;
+  onRetryLinkedGroups?: () => void;
   onDismissProblem(): void;
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
   /** Why nothing can be sent now (Chet is stopped); the draft stays editable. */
@@ -336,6 +340,45 @@ export function ChetComposer({
         }
       >
         {t("modals:chet.composer.maxGroups", { max: CHET_MAX_GROUPS })}
+      </Notice>
+    );
+  } else if (problem?.code === "chet_linked_groups_unavailable") {
+    notice = (
+      <Notice
+        tone="warning"
+        actions={
+          <>
+            {onRetryLinkedGroups ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-lcd-key
+                data-chet-linked-groups-send-retry
+                onClick={onRetryLinkedGroups}
+              >
+                {t("common:retry")}
+              </Button>
+            ) : null}
+            {onSendWithoutLinkedGroups ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-lcd-key
+                data-chet-linked-groups-send-anyway
+                onClick={onSendWithoutLinkedGroups}
+              >
+                {t("modals:chet.linkedGroups.sendAnyway")}
+              </Button>
+            ) : null}
+            <Button type="button" variant="ghost" size="sm" data-lcd-key onClick={onDismissProblem}>
+              {t("modals:codexVoiceDismissError")}
+            </Button>
+          </>
+        }
+      >
+        {t("modals:chet.linkedGroups.sendBlocked")}
       </Notice>
     );
   } else if (problem) {

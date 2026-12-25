@@ -220,12 +220,14 @@ describe("Chet linked groups UI, send merging, and resend isolation", () => {
       linkedGroups: {
         groupIds: [],
         loaded: true,
+        loadState: "ready",
         saving: false,
         error: null,
         toggleGroup,
         removeGroup,
         clearError: vi.fn(),
-        refresh: vi.fn(async () => {}),
+        refresh: vi.fn(async () => ({ ok: true, groupIds: [] })),
+        ensureLoaded: vi.fn(async () => ({ ok: true, groupIds: [] })),
       },
     });
 
@@ -367,5 +369,154 @@ describe("Chet linked groups UI, send merging, and resend isolation", () => {
     expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(2);
     expect(conv.composerProblem?.code).toBe("chet_group_limit");
     expect(conv.draft).toBe("@Group 10 @Group 11");
+  });
+
+  it("re-reads from host when PUT is rejected because a pinned Group was just deleted, then lets user unlink remaining Groups", async () => {
+    apiMocks.fetchChetLinkedGroups
+      .mockResolvedValueOnce({ ok: true, result: ["g_1", "g_2"] })
+      .mockResolvedValueOnce({ ok: true, result: ["g_1"] });
+    apiMocks.updateChetLinkedGroups
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: "chet_linked_groups_invalid", message: "group g_2 deleted" },
+      } as never)
+      .mockResolvedValueOnce({ ok: true, result: [] });
+
+    let hook!: ReturnType<typeof useChetLinkedGroups>;
+    function Harness() {
+      hook = useChetLinkedGroups({ enabled: true, open: true });
+      return null;
+    }
+    await act(async () => root.render(<Harness />));
+    expect(hook.groupIds).toEqual(["g_1", "g_2"]);
+
+    // Local store hasn't removed g_2 yet, so PUT includes g_2 and gets rejected.
+    await act(async () => hook.toggleGroup("g_3"));
+    expect(apiMocks.fetchChetLinkedGroups).toHaveBeenCalledTimes(2);
+    expect(hook.groupIds).toEqual(["g_1"]);
+    expect(hook.error).toBe("invalid");
+
+    // Now the stale deleted ID is gone; user can cleanly unlink g_1.
+    await act(async () => hook.removeGroup("g_1"));
+    expect(hook.groupIds).toEqual([]);
+    expect(hook.error).toBeNull();
+  });
+
+  it("waits for loading pinned Groups before sending, and blocks sending when load failed until user retries or sends anyway", async () => {
+    let resolveLoad!: (value: { ok: true; result: string[] }) => void;
+    apiMocks.fetchChetLinkedGroups.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    let conv!: ReturnType<typeof useChetConversation>;
+    function ConvHarness() {
+      conv = useChetConversation({ enabled: true, open: true });
+      return null;
+    }
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ConvHarness />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    expect(conv.linkedGroups.loadState).toBe("loading");
+
+    // Send while loading waits for the GET to settle instead of sending empty groups.
+    await act(async () => conv.setText("wait for pins"));
+    let sendPromise!: Promise<void>;
+    await act(async () => {
+      sendPromise = conv.send();
+    });
+    expect(apiMocks.submitChetInput).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveLoad({ ok: true, result: ["g_3"] });
+      await sendPromise;
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(1);
+    const sentAfterLoad = apiMocks.submitChetInput.mock.calls[0][1] as ChetTextRequest;
+    expect(sentAfterLoad.groups?.map((g) => g.group_id)).toEqual(["g_3"]);
+
+    // Unmount and re-mount with a failed GET: top strip shows error + retry, send blocks until user chooses.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    apiMocks.fetchChetLinkedGroups.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "chet_linked_groups_unavailable", message: "offline" },
+    } as never);
+
+    await act(async () =>
+      root.render(
+        <ChetScopeContext.Provider value={null}>
+          <ConvHarness />
+        </ChetScopeContext.Provider>,
+      ),
+    );
+    expect(conv.linkedGroups.loadState).toBe("error");
+
+    await act(async () => conv.setText("do not drop pins"));
+    await act(async () => {
+      await conv.send();
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(1);
+    expect(conv.composerProblem?.code).toBe("chet_linked_groups_unavailable");
+    expect(conv.draft).toBe("do not drop pins");
+
+    // User explicitly opts to send without linked Groups.
+    await act(async () => {
+      await conv.send({ allowUnloadedLinkedGroups: true });
+    });
+    expect(apiMocks.submitChetInput).toHaveBeenCalledTimes(2);
+    const sentAnyway = apiMocks.submitChetInput.mock.calls[1][1] as ChetTextRequest;
+    expect(sentAnyway.groups).toBeUndefined();
+
+    // Retry recovers the pinned list and clears load error.
+    apiMocks.fetchChetLinkedGroups.mockResolvedValueOnce({ ok: true, result: ["g_1"] });
+    await act(async () => {
+      await conv.linkedGroups.refresh();
+    });
+    expect(conv.linkedGroups.loadState).toBe("ready");
+    expect(conv.linkedGroups.groupIds).toEqual(["g_1"]);
+  });
+
+  it("never flashes the previous Chet's linked Groups on switch or leaks them into the next Chet's send", async () => {
+    let resolveOps!: (value: { ok: true; result: string[] }) => void;
+    apiMocks.fetchChetLinkedGroups.mockImplementation(async (chet?: string) => {
+      if (chet === "ops") {
+        return new Promise((resolve) => {
+          resolveOps = resolve;
+        });
+      }
+      return { ok: true, result: ["g_1"] };
+    });
+
+    const observed: Array<{ chet: string; ids: string[]; state: string }> = [];
+    let latest!: ReturnType<typeof useChetLinkedGroups>;
+    function SwitchHarness({ chet }: { chet?: string }) {
+      latest = useChetLinkedGroups({ chet, enabled: true, open: true });
+      observed.push({ chet: chet ?? "default", ids: latest.groupIds, state: latest.loadState });
+      return null;
+    }
+
+    await act(async () => root.render(<SwitchHarness />));
+    expect(latest.groupIds).toEqual(["g_1"]);
+
+    // Switch to "ops": even on the very first render pass, g_1 must never appear under "ops".
+    await act(async () => root.render(<SwitchHarness chet="ops" />));
+    const opsRenders = observed.filter((entry) => entry.chet === "ops");
+    expect(opsRenders.length).toBeGreaterThan(0);
+    for (const render of opsRenders) {
+      expect(render.ids).toEqual([]);
+    }
+    expect(latest.loadState).toBe("loading");
+
+    await act(async () => {
+      resolveOps({ ok: true, result: ["g_2"] });
+    });
+    expect(latest.groupIds).toEqual(["g_2"]);
   });
 });
