@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { CodexVoiceAnalystInfo } from "../../services/api/codexVoice";
-import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
+import { ChetWorkspace } from "../chet/ChetWorkspace";
 vi.mock("./CodexVoiceMessageSources", () => ({ CodexVoiceMessageSources: () => null }));
 import { useCodexVoiceSessionController } from "./useCodexVoiceSessionController";
 import { chetConversationStub, chetPanelSettingsProps } from "../chet/chetTestSupport";
@@ -158,14 +158,15 @@ it("surfaces a new ACP approval while the owned-call Analyst is collapsed", asyn
       <>
         <audio ref={controller.audioRef} />
         <button onClick={() => void controller.start()}>start</button>
-        <CodexVoiceAnalystModal
+        <ChetWorkspace
           {...chetPanelSettingsProps()}
           chet={chetConversationStub()}
-          isOpen
+          isActive
           isDark={false}
           isSmallScreen={false}
           controller={controller}
-          onClose={() => {}}
+          onOpenSidebar={() => {}}
+          onLeave={() => {}}
         />
       </>
     );
@@ -210,7 +211,7 @@ it("surfaces a new ACP approval while the owned-call Analyst is collapsed", asyn
     );
     expect(
       host
-        .querySelector('[data-modal-header] button[aria-controls="codex-voice-analyst-pane"]')
+        .querySelector('header button[aria-controls="codex-voice-analyst-pane"]')
         ?.getAttribute("aria-expanded"),
     ).toBe("false");
     expect(

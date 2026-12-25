@@ -73,6 +73,8 @@
   "archiveGroup": "归档",
   "restoreGroup": "恢复",
   "deleteGroup": "删除",
+  "chetSection": "Chet",
+  "chetActions": "Chet 操作",
   "noGroupsYet": "还没有工作组",
   "noGroupsDescription": "新建工作组开始协作，或用邀请密钥加入群聊。",
   "createFirstGroup": "创建第一个工作组",

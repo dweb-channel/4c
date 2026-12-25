@@ -61,3 +61,29 @@ it("shows the Enter-to-send hint in the textarea title", async () => {
   await render(vi.fn());
   expect(host.querySelector("textarea")!.title).toBe("chat:sendKeyEnter");
 });
+
+it("shows the attached Group tag above the composer and dismisses it on click", async () => {
+  const onDismiss = vi.fn();
+  await act(async () =>
+    root.render(
+      <ChetComposer
+        draft=""
+        storageAvailable={true}
+        problem={null}
+        duplicateRisk={false}
+        onText={() => undefined}
+        onSend={() => undefined}
+        onDismissProblem={() => undefined}
+        onReviewRecovery={() => undefined}
+        attachedGroupContext={{ group_id: "g_1", group_title: "产品研发组", scope_key: null }}
+        onDismissGroupContext={onDismiss}
+      />,
+    ),
+  );
+  const tag = host.querySelector("[data-chet-context-tag]");
+  expect(tag?.textContent).toContain("产品研发组");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-chet-context-dismiss]")!.click(),
+  );
+  expect(onDismiss).toHaveBeenCalledOnce();
+});

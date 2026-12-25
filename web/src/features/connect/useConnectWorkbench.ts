@@ -26,7 +26,10 @@ export type RemoteSelection = {
 export function useConnectWorkbench(
   enabled: boolean,
   refreshEntryAccess: () => Promise<boolean | null>,
+  onSelectRemote?: () => void,
 ) {
+  const onSelectRemoteRef = useRef(onSelectRemote);
+  onSelectRemoteRef.current = onSelectRemote;
   const binding = useRef("");
   const accountId = useRef("");
   const refreshNow = useRef<(() => Promise<void>) | null>(null);
@@ -192,6 +195,7 @@ export function useConnectWorkbench(
   selectionRef.current = selected;
   const select = useCallback((instanceId: string, groupId = "", action?: "connections") => {
     const apply = () => {
+      onSelectRemoteRef.current?.();
       setCollapsedInstances((previous) => previous.filter((id) => id !== instanceId));
       setSelected((previous) => ({
         instanceId,

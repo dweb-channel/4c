@@ -142,9 +142,8 @@ export function VoiceCallPanel({
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          // Capped by the room above the anchor, so a short window never pushes the title and
-          // close key off the top.
-          className="flex max-h-[min(640px,var(--radix-popover-content-available-height))] w-[min(480px,calc(100vw-1.5rem))] flex-col overflow-hidden p-0"
+          // Keep desktop call popover at 360px so it never overlaps the Chet composer in the main area.
+          className="flex max-h-[min(640px,var(--radix-popover-content-available-height))] w-[min(360px,calc(100vw-1.5rem))] flex-col overflow-hidden p-0"
           data-voice-call-panel="anchored"
           aria-label={t("voiceTarget.sheetTitle")}
           onOpenAutoFocus={() => {

@@ -3,16 +3,16 @@
 import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { useChetConversation } from "../../features/chet/useChetConversation";
-import type { CodexVoiceSessionController } from "../../features/codexVoice/useCodexVoiceSessionController";
+import { useChetConversation } from "./useChetConversation";
+import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { fetchChetUnattended } from "../../services/api/chet";
 import { useModalStore } from "../../stores";
-import { CodexVoiceAnalystModal } from "./CodexVoiceAnalystModal";
+import { ChetWorkspace } from "./ChetWorkspace";
 import {
   chetConversationStub,
   chetPanelSettingsProps,
   chetSettingsFormStub,
-} from "../../features/chet/chetTestSupport";
+} from "./chetTestSupport";
 
 vi.mock("../../services/api/chet", async (original) => ({
   ...(await original<typeof import("../../services/api/chet")>()),
@@ -41,10 +41,8 @@ vi.mock("../../services/api/codexVoice", () => ({
   })),
 }));
 const interrupt = vi.hoisted(() => vi.fn());
-vi.mock("../../features/codexVoice/useAnalystSnapshotPolling", () => ({
-  useAnalystSnapshotPolling: vi.fn(),
-}));
-vi.mock("../../features/voice/NativeSessionTerminal", async () => {
+vi.mock("../codexVoice/useAnalystSnapshotPolling", () => ({ useAnalystSnapshotPolling: vi.fn() }));
+vi.mock("../voice/NativeSessionTerminal", async () => {
   const { useLayoutEffect } = await import("react");
   return {
     NativeSessionTerminal: ({
@@ -52,7 +50,7 @@ vi.mock("../../features/voice/NativeSessionTerminal", async () => {
       generation,
       onInterruptChange,
     }: import("react").ComponentProps<
-      typeof import("../../features/voice/NativeSessionTerminal").NativeSessionTerminal
+      typeof import("../voice/NativeSessionTerminal").NativeSessionTerminal
     >) => {
       useLayoutEffect(() => {
         if (!isVisible || !onInterruptChange) return;
@@ -63,7 +61,7 @@ vi.mock("../../features/voice/NativeSessionTerminal", async () => {
     },
   };
 });
-vi.mock("../../features/codexVoice/CodexVoiceAnalystSettings", () => ({
+vi.mock("../codexVoice/CodexVoiceAnalystSettings", () => ({
   CodexVoiceAnalystSettingsFields: () => <div>analyst-settings</div>,
 }));
 
@@ -143,7 +141,7 @@ function buttonByLabel(host: HTMLElement, label: string): HTMLButtonElement {
   return button;
 }
 
-describe("CodexVoiceAnalystModal settings navigation", () => {
+describe("ChetWorkspace settings navigation", () => {
   it.each([true, false])(
     "opens Claude confirmation in Activity even when Chet is stopped (desktop %s)",
     async (desktop) => {
@@ -177,14 +175,15 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
         });
         await act(async () =>
           root.render(
-            <CodexVoiceAnalystModal
+            <ChetWorkspace
               {...chetPanelSettingsProps()}
-              isOpen
+              isActive
               isDark={false}
               isSmallScreen={!desktop}
               controller={voice}
               chet={chet}
-              onClose={vi.fn()}
+              onOpenSidebar={vi.fn()}
+              onLeave={vi.fn()}
             />,
           ),
         );
@@ -236,18 +235,19 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
       removeEventListener: vi.fn(),
     }));
     const host = document.createElement("div");
-    document.body.appendChild(host);
+    document.body.append(host);
     const root = createRoot(host);
     await act(async () =>
       root.render(
-        <CodexVoiceAnalystModal
+        <ChetWorkspace
           {...chetPanelSettingsProps()}
-          isOpen
+          isActive
           isDark={false}
           isSmallScreen={false}
           controller={controller()}
           chet={chetConversationStub({ lifecycle: "running" })}
-          onClose={vi.fn()}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
         />,
       ),
     );
@@ -261,7 +261,6 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     };
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     expect(host.querySelector("[data-chet-actions]")).toBeNull();
-    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
     expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
     await clickText("chet.activity");
     expect(terminal?.getAttribute("data-visible")).toBe("true");
@@ -271,14 +270,10 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
     });
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     expect(host.querySelector("[data-visible]")).toBe(terminal);
-    const toggle = host.querySelector(
-      '[data-modal-header] button[aria-controls="codex-voice-analyst-pane"]',
-    );
+    const toggle = host.querySelector('header button[aria-controls="codex-voice-analyst-pane"]');
     const actions = host.querySelector("[data-chet-actions]");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    // 编辑位于工作过程 PTY 下方，标题栏与底栏不再放编辑键。
     expect(actions?.querySelector("[data-chet-edit-key]")).toBeNull();
-    expect(host.querySelector("[data-modal-header] [data-chet-edit-key]")).toBeNull();
     expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
     await act(async () => buttonByLabel(host, "codexVoiceShowAnalyst").click());
     expect(toggle?.getAttribute("aria-expanded")).toBe("true");
@@ -324,14 +319,15 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
         });
         await act(async () =>
           root.render(
-            <CodexVoiceAnalystModal
+            <ChetWorkspace
               {...chetPanelSettingsProps()}
-              isOpen
+              isActive
               isDark={false}
               isSmallScreen={false}
               controller={voice}
               chet={chet}
-              onClose={vi.fn()}
+              onOpenSidebar={vi.fn()}
+              onLeave={vi.fn()}
             />,
           ),
         );
@@ -373,27 +369,29 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
       document.body.append(host);
       const root = createRoot(host);
       const voice = controller();
-      const onClose = vi.fn();
+      const onLeave = vi.fn();
       const onSettingsActiveChange = vi.fn();
       const form = chetSettingsFormStub({ hasChanges: true });
       await act(async () =>
         root.render(
-          <CodexVoiceAnalystModal
+          <ChetWorkspace
             settingsForm={form}
             onSettingsActiveChange={onSettingsActiveChange}
-            isOpen
+            isActive
             isDark={false}
             isSmallScreen={false}
             controller={voice}
             chet={chetConversationStub({ lifecycle })}
-            onClose={onClose}
+            onOpenSidebar={vi.fn()}
+            onLeave={onLeave}
           />,
         ),
       );
-      const edit = buttonByLabel(host, "modals:chet.edit.menu");
+      const edit = host.querySelector<HTMLButtonElement>(
+        "[data-chet-analyst-footer] [data-chet-edit-key]",
+      )!;
+      expect(edit).not.toBeNull();
       expect(edit.textContent).toContain("common:edit");
-      expect(edit.closest("[data-chet-analyst-footer]")).not.toBeNull();
-      expect(edit.hasAttribute("data-chet-edit-key")).toBe(true);
       expect(document.querySelector("[data-lcd-menu]")).toBeNull();
       const nextFrame = () =>
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -422,7 +420,7 @@ describe("CodexVoiceAnalystModal settings navigation", () => {
       expect(onSettingsActiveChange).toHaveBeenLastCalledWith(false);
       expect(voice.start).not.toHaveBeenCalled();
       expect(voice.disconnect).not.toHaveBeenCalled();
-      expect(onClose).not.toHaveBeenCalled();
+      expect(onLeave).not.toHaveBeenCalled();
       await act(async () => root.unmount());
     },
   );
@@ -491,18 +489,18 @@ it("shows a saved unattended copy again after turning the mode off and reopening
   });
 
   const voice = controller();
-  const close = vi.fn();
   function Panel() {
     const chet = useChetConversation({ enabled: true, open: true, currentContext: null });
     return (
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={voice}
         chet={chet}
-        onClose={close}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />
     );
   }

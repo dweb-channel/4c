@@ -399,7 +399,18 @@ export default function App({
   usePageSoundController(webModeKnown && !webReadOnly && !connectEmbedded);
   // Unsent text of the signed-in credential survives a reload of this tab (private Web only).
   useComposerDraftKeep(webModeKnown && !webReadOnly && !connectEmbedded);
-  const connect = useConnectWorkbench(!connectEmbedded && !webReadOnly, refreshWebAccessSession);
+  const closeChetRef = React.useRef<
+    ((opts?: { history?: "push" | "replace" | "none"; groupId?: string }) => void) | null
+  >(null);
+  const handleSelectRemote = useCallback(() => {
+    useUIStore.getState().setPendingInboxOpen(false);
+    closeChetRef.current?.({ history: "push", groupId: useGroupStore.getState().selectedGroupId });
+  }, []);
+  const connect = useConnectWorkbench(
+    !connectEmbedded && !webReadOnly,
+    refreshWebAccessSession,
+    handleSelectRemote,
+  );
   const remoteSelected = Boolean(connect.selected);
   // A remote Group replaces the local workspace, so no local Group is shown.
   const shownGroupId = remoteSelected ? "" : selectedGroupId;
@@ -407,10 +418,20 @@ export default function App({
   // and connected, so returning keeps its view. Links and dropped files still treat that Group
   // as not shown: a link leaves the list for its Group, a dropped file is not added unseen.
   const pendingInboxOpen = useUIStore((state) => state.pendingInboxOpen);
-  const localWorkspaceHidden = remoteSelected || pendingInboxOpen;
+  const chetWorkspaceOpen = useChetsStore((state) => state.active);
+  const localWorkspaceHidden = remoteSelected || pendingInboxOpen || chetWorkspaceOpen;
   const navigationGroupId = localWorkspaceHidden ? "" : selectedGroupId;
   const { selectLocal } = connect;
   const applyLocalGroup = useCallback(
+    (groupId: string) => {
+      selectLocal();
+      useUIStore.getState().setPendingInboxOpen(false);
+      closeChetRef.current?.({ history: "push", groupId });
+      setSelectedGroupId(groupId);
+    },
+    [selectLocal, setSelectedGroupId],
+  );
+  const applyGroupFromHistory = useCallback(
     (groupId: string) => {
       selectLocal();
       useUIStore.getState().setPendingInboxOpen(false);
@@ -523,7 +544,12 @@ export default function App({
   const openGroupTerminal = usePendingGroupTerminal(navigationGroupId, showLocalGroup);
 
   const voiceAllowed = !webReadOnly && canManageGroups && !connectEmbedded;
-  const codexVoice = useCodexVoiceShell(voiceAllowed, { openMessage: openMessageWindow });
+  const codexVoice = useCodexVoiceShell(voiceAllowed, {
+    openMessage: openMessageWindow,
+    onSelectGroupFromHistory: applyGroupFromHistory,
+    onOpenChetFromHistory: selectLocal,
+  });
+  closeChetRef.current = codexVoice.closeDetails;
   // Chet takes no work after a failed start or while saved settings wait for a restart.
   const chetAttention = useChetAttention(
     codexVoice.controller,

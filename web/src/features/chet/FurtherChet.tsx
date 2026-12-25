@@ -1,20 +1,24 @@
-import { useEffect } from "react";
-import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
+import { useEffect, type ReactNode } from "react";
 import type { FurtherChet as Chet } from "../../services/api/chets";
 import { useChetsStore } from "../../stores/useChetsStore";
 import type { CodexVoiceShellState } from "../codexVoice/useCodexVoiceShell";
+import { ChetWorkspace } from "./ChetWorkspace";
 import { chetDim } from "./chetLifecycle";
 import { ChetScopeContext } from "./chetScope";
 import { useChetAttention } from "./useChetAttention";
 import { useChetSession } from "./useChetSession";
 
-/** One of the Chets the user added: its session on this page, and the panel when it is open. */
+/** Admin-created Chet: stays mounted to sync status and sidebar controls, rendering in the main workspace when active. */
 export function FurtherChet({
   chet: further,
   voice,
   isOpen,
   isDark,
   isSmallScreen,
+  onOpenSidebar,
+  chetAttention,
+  voiceMenuKey,
+  voiceStatusBar,
   onOpenGroupTerminal,
 }: {
   chet: Chet;
@@ -22,20 +26,27 @@ export function FurtherChet({
   isOpen: boolean;
   isDark: boolean;
   isSmallScreen: boolean;
+  onOpenSidebar: () => void;
+  chetAttention?: boolean;
+  voiceMenuKey?: ReactNode;
+  voiceStatusBar?: ReactNode;
   onOpenGroupTerminal?: (groupId: string, command: string, beforeLeave?: () => void) => void;
 }) {
-  const { controller, analystSettings, setAnalystSettingsActive, chet } = useChetSession({
-    enabled: true,
-    open: isOpen,
-    further,
-  });
+  const {
+    controller,
+    analystSettings,
+    setAnalystSettingsActive,
+    chet,
+    attachedGroupContext,
+    dismissGroupContext,
+  } = useChetSession({ enabled: true, open: isOpen, further });
   const report = useChetsStore((state) => state.report);
   const attention = useChetAttention(
     controller,
     Boolean(chet.status?.start_problem || chet.status?.restart_required),
     false,
   );
-  // Deleted in another browser: the list drops it here, and with it this panel.
+  // Deleted in another browser: the list drops it here, and with it this workspace.
   const refresh = useChetsStore((state) => state.refresh);
   const { statusError } = chet;
   useEffect(() => {
@@ -51,16 +62,21 @@ export function FurtherChet({
   );
   return (
     <ChetScopeContext.Provider value={further}>
-      <CodexVoiceAnalystModal
-        isOpen={isOpen}
+      <ChetWorkspace
+        isActive={isOpen}
         isDark={isDark}
         isSmallScreen={isSmallScreen}
         controller={controller}
         chet={chet}
         settingsForm={analystSettings}
         onSettingsActiveChange={setAnalystSettingsActive}
-        voice={voice}
-        onClose={voice.closeDetails}
+        attachedGroupContext={attachedGroupContext}
+        onDismissGroupContext={dismissGroupContext}
+        onOpenSidebar={onOpenSidebar}
+        chetAttention={chetAttention}
+        voiceMenuKey={voiceMenuKey}
+        voiceStatusBar={voiceStatusBar}
+        onLeave={() => voice.closeDetails()}
         onOpenSource={voice.openSourceMessage}
         onOpenGroupTerminal={onOpenGroupTerminal}
       />

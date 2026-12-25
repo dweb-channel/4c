@@ -7,7 +7,6 @@ import { voiceTargetParts, type VoiceCallState } from "../../features/codexVoice
 import { classNames } from "../../utils/classNames";
 import { framedTouchIconKey, framedTouchKeyGap } from "../ui/toolbarKey";
 import { StopIcon } from "../Icons";
-import { toolRowNarrow } from "./toolRowWidth";
 
 const CARD_BORDER: Record<VoiceCallState, string> = {
   // At rest the key is as frameless as Chet's beside it; a frame appears with a call state.
@@ -93,27 +92,18 @@ export function VoiceDockZone({
 
   if (!engaged && state !== "failed") {
     return (
-      <div className="flex min-w-0" data-voice-dock-zone="idle">
+      <div className="flex min-w-0 flex-1" data-voice-dock-zone="idle">
         <button
           type="button"
           onClick={onOpenPanel}
           aria-label={openLabel}
           title={openLabel}
           data-voice-entry
-          // Idle, the voice is Chet's peer, not an action attached to it: the other half of the
-          // row, with the same type, height and hover, no frame, and the same width rule for its
-          // name (toolRowWidth.ts). The frame and colours come with a call, when there is state
-          // to show.
-          className={classNames(
-            "flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-[var(--color-text-primary)] outline-none transition-colors hover:bg-[var(--glass-tab-bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--color-accent-primary)]",
-            toolRowNarrow.bigIcon,
-          )}
+          // Full-width left-aligned row matching sidebar items above without leaving half a row empty.
+          className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-semibold text-[var(--color-text-primary)] outline-none transition-colors hover:bg-[var(--glass-tab-bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--color-accent-primary)]"
         >
-          {/* 18px as in the collapsed sidebar's key; a narrow row draws it at 24px. */}
           <VoiceCallMark state="idle" size={18} />
-          <span className={classNames("whitespace-nowrap", toolRowNarrow.hide)}>
-            {entryShortLabel}
-          </span>
+          <span className="truncate">{entryShortLabel}</span>
         </button>
       </div>
     );

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
+import { ChetWorkspace } from "../chet/ChetWorkspace";
 import { useCodexVoiceSessionController } from "./useCodexVoiceSessionController";
 import { chetConversationStub, chetPanelSettingsProps } from "../chet/chetTestSupport";
 
@@ -147,14 +147,15 @@ function App() {
   return (
     <>
       <audio ref={current.audioRef} />
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={current}
-        onClose={() => {}}
+        onOpenSidebar={() => {}}
+        onLeave={() => {}}
       />
     </>
   );

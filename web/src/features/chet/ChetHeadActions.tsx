@@ -23,7 +23,7 @@ export function ChetUnattendedSwitch() {
   const setUnattended = useUnattendedStore((state) => state.setEnabled);
   return (
     <label
-      className="flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-xs text-[var(--color-text-secondary)]"
+      className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs text-[var(--color-text-secondary)] sm:gap-2"
       title={
         unattendedError
           ? t("modals:chet.unattendedFailed", { error: unattendedError })
@@ -83,7 +83,7 @@ const actionSize =
 const menuTrigger = cn(buttonVariants({ variant: "outline", size: "sm" }), actionSize);
 const itemClass = `${actorMenuItemClass} max-sm:min-h-11`;
 
-export function ChetHeadActions({ controller, chet }: Props) {
+export function ChetHeadActions({ controller, chet, onEdit }: Props & { onEdit?: () => void }) {
   const name = useChetName();
   const { t } = useTranslation(["modals", "actors"]);
   const actions = useSessionActions({ controller, chet });
@@ -97,6 +97,16 @@ export function ChetHeadActions({ controller, chet }: Props) {
       >
         {(run) => (
           <>
+            {onEdit ? (
+              <button
+                type="button"
+                className={itemClass}
+                data-chet-menu="edit"
+                onClick={() => run(onEdit)}
+              >
+                {t("modals:chet.edit.menu")}
+              </button>
+            ) : null}
             {controller.analyst ? (
               <button
                 type="button"

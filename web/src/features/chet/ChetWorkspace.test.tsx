@@ -1,15 +1,11 @@
-import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { CodexVoiceAnalystModal } from "./CodexVoiceAnalystModal";
-import { chetConversationStub, chetPanelSettingsProps } from "../../features/chet/chetTestSupport";
-import { voiceController } from "../../features/codexVoice/voiceControllerTestSupport";
+import { ChetWorkspace } from "./ChetWorkspace";
+import { chetConversationStub, chetPanelSettingsProps } from "./chetTestSupport";
+import { voiceController } from "../codexVoice/voiceControllerTestSupport";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../../hooks/useModalA11y", () => ({
-  useModalA11y: () => ({ modalRef: createRef<HTMLDivElement>() }),
-}));
-vi.mock("../../features/codexVoice/VoiceAnalystTerminal", () => ({
+vi.mock("../codexVoice/VoiceAnalystTerminal", () => ({
   VoiceAnalystTerminal: ({ isVisible }: { isVisible: boolean }) => (
     <div data-visible={String(isVisible)}>embedded-analyst-terminal</div>
   ),
@@ -29,18 +25,19 @@ const readyAnalyst = {
   warning: "",
 };
 
-describe("CodexVoiceAnalystModal", () => {
-  it("shows Chet's head in the title, moving while Chet works as in the dock", () => {
+describe("ChetWorkspace", () => {
+  it("shows Chet's head in the title, moving while Chet works as in the sidebar", () => {
     const markup = (working: boolean, analystWorking: boolean) =>
       renderToStaticMarkup(
-        <CodexVoiceAnalystModal
+        <ChetWorkspace
           {...chetPanelSettingsProps()}
           chet={chetConversationStub({ working })}
-          isOpen
+          isActive
           isDark={false}
           isSmallScreen={false}
           controller={controller({ analystWorking })}
-          onClose={vi.fn()}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
         />,
       );
     expect(markup(false, false)).toContain('data-chet-head="idle"');
@@ -50,10 +47,10 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("names a missing Antigravity CLI with the shared missing-runtime text", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller({
@@ -64,7 +61,8 @@ describe("CodexVoiceAnalystModal", () => {
             realtime_credentials_available: true,
           },
         })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
     expect(html).toContain("codexVoiceAnalystRuntimeMissing");
@@ -72,10 +70,10 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("shows Chet's own failed action once, even when it repeats the runtime problem", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen
         controller={controller({
@@ -87,7 +85,8 @@ describe("CodexVoiceAnalystModal", () => {
             realtime_credentials_available: true,
           },
         })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
     expect(html.match(/codexVoiceAnalystRuntimeMissing/g)).toHaveLength(1);
@@ -96,14 +95,15 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("leaves a call's own failure to the call panel", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller({ phase: "failed", error: "CONTROL_STREAM_LOST" })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
     expect(html).not.toContain("CONTROL_STREAM_LOST");
@@ -119,14 +119,15 @@ describe("CodexVoiceAnalystModal", () => {
       })),
     });
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller({ analyst: readyAnalyst })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
 
@@ -136,20 +137,20 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("presents one global console without a Focus Group surface", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller()}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
 
     expect(html).toContain("chet.conversation");
     expect(html).toContain("chet.activity");
-    // Editing sits under the Activity PTY pane. No session menu is needed before launch.
     expect(html).toContain('aria-label="modals:chet.edit.menu"');
     expect(html).not.toContain('aria-label="actors:actorControls"');
     expect(html).not.toContain('aria-label="codexVoiceSettings"');
@@ -163,10 +164,10 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("names only Chet's runtime when it is not ready; the call's login stays with the call", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller({
@@ -177,7 +178,8 @@ describe("CodexVoiceAnalystModal", () => {
             realtime_credentials_available: false,
           },
         })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
     expect(html).toContain("data-codex-voice-readiness");
@@ -189,10 +191,10 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("keeps the embedded Analyst terminal collapsed and disconnected by default", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark
         isSmallScreen={false}
         controller={controller({
@@ -201,7 +203,8 @@ describe("CodexVoiceAnalystModal", () => {
           isEngaged: true,
           analyst: readyAnalyst,
         })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
 
@@ -218,10 +221,10 @@ describe("CodexVoiceAnalystModal", () => {
 
   it("shows a call's lines saved to Chet's history, and nothing a member call keeps on the page", () => {
     const html = renderToStaticMarkup(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
         chet={chetConversationStub()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller({
@@ -252,7 +255,8 @@ describe("CodexVoiceAnalystModal", () => {
             },
           ],
         })}
-        onClose={vi.fn()}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
 

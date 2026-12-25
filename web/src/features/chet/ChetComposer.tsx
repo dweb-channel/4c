@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { SendIcon } from "../../components/Icons";
+import { CloseIcon, SendIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import { Textarea } from "../../components/ui/textarea";
+import type { ChetGroupContext } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { useChetName } from "./chetScope";
 import { chetRefusalText } from "./chetText";
@@ -50,6 +51,8 @@ export function ChetComposer({
   onReviewRecovery,
   sendBlocked = "",
   pausedNotice,
+  attachedGroupContext,
+  onDismissGroupContext,
 }: {
   draft: string;
   storageAvailable: boolean;
@@ -63,8 +66,11 @@ export function ChetComposer({
   sendBlocked?: string;
   /** What a stopped Chet says above the box, with the key that lets it take messages again. */
   pausedNotice?: { text: string; warning: boolean; action: ReactNode };
+  /** Optional current-Group context tag attached to the next message; dismissible by the user. */
+  attachedGroupContext?: ChetGroupContext | null;
+  onDismissGroupContext?: () => void;
 }) {
-  const { t } = useTranslation("modals");
+  const { t } = useTranslation(["modals", "common"]);
   const name = useChetName();
 
   let notice: ReactNode = null;
@@ -117,6 +123,30 @@ export function ChetComposer({
     >
       <div className="mx-auto flex max-w-3xl flex-col gap-2">
         {notice}
+        {attachedGroupContext ? (
+          <div className="flex flex-wrap items-center gap-1.5" data-chet-context-bar>
+            <span
+              data-chet-context-tag
+              className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] py-0.5 pl-2.5 pr-1 text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              <span className="truncate" title={attachedGroupContext.group_title}>
+                {attachedGroupContext.group_title}
+              </span>
+              {onDismissGroupContext ? (
+                <button
+                  type="button"
+                  data-chet-context-dismiss
+                  onClick={onDismissGroupContext}
+                  aria-label={t("common:remove")}
+                  title={t("common:remove")}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+                >
+                  <CloseIcon size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {/* One box for the text and its actions; a style may draw it as a single surface. */}
         <div className="relative min-w-0" data-chet-composer-box>
           <Textarea

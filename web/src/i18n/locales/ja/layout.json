@@ -73,6 +73,8 @@
   "archiveGroup": "アーカイブ",
   "restoreGroup": "戻す",
   "deleteGroup": "削除",
+  "chetSection": "Chet",
+  "chetActions": "Chet の操作",
   "noGroupsYet": "まだ作業グループがありません",
   "noGroupsDescription": "作業グループを作成して始めるか、招待キーでグループチャットに参加します。",
   "createFirstGroup": "最初の作業グループを作成",

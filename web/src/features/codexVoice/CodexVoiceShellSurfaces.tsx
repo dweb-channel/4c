@@ -1,53 +1,25 @@
 import type { ReactElement } from "react";
-import { CodexVoiceAnalystModal } from "../../components/modals/CodexVoiceAnalystModal";
 import { useModalStore } from "../../stores";
-import { FurtherChet } from "../chet/FurtherChet";
 import { chetDim } from "../chet/chetLifecycle";
 import type { CodexVoiceShellState } from "./useCodexVoiceShell";
 import { VoiceCallPanel } from "./VoiceCallPanel";
 
+/** Audio playback element and mobile realtime voice sheet (Chet lives in the main workspace). */
 export function CodexVoiceOverlays({
   voice,
   isDark,
   isSmallScreen,
-  onOpenGroupTerminal,
 }: {
   voice: CodexVoiceShellState;
   isDark: boolean;
   isSmallScreen: boolean;
-  onOpenGroupTerminal?: (groupId: string, command: string, beforeLeave?: () => void) => void;
 }) {
-  const settingsOpen = useModalStore((state) => state.modals.settings);
   return (
     <>
       <audio ref={voice.controller.audioRef} autoPlay playsInline className="hidden" />
-      <CodexVoiceAnalystModal
-        isOpen={voice.detailsOpen && !settingsOpen}
-        isDark={isDark}
-        isSmallScreen={isSmallScreen}
-        controller={voice.controller}
-        chet={voice.chet}
-        settingsForm={voice.analystSettings}
-        onSettingsActiveChange={voice.setAnalystSettingsActive}
-        voice={voice}
-        onClose={voice.closeDetails}
-        onOpenSource={voice.openSourceMessage}
-        onOpenGroupTerminal={onOpenGroupTerminal}
-      />
-      {voice.furtherChets.map((chet) => (
-        <FurtherChet
-          key={chet.id}
-          chet={chet}
-          voice={voice}
-          isOpen={voice.openFurtherId === chet.id && !settingsOpen}
-          isDark={isDark}
-          isSmallScreen={isSmallScreen}
-          onOpenGroupTerminal={onOpenGroupTerminal}
-        />
-      ))}
-      {isSmallScreen && (
+      {isSmallScreen ? (
         <CodexVoiceCallSurface voice={voice} isDark={isDark} presentation="sheet" />
-      )}
+      ) : null}
     </>
   );
 }
@@ -78,7 +50,7 @@ export function CodexVoiceCallSurface({
       }}
       onOpenMessage={voice.openCallMessage}
       onOpenSource={voice.openSourceMessage}
-      onOpenChet={voice.openDetails}
+      onOpenChet={() => voice.openDetails()}
       onOpenVoiceSettings={() =>
         openSettingsTarget({ scope: "global", tab: "voice", voiceSection: "realtime" })
       }

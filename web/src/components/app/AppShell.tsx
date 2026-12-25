@@ -10,6 +10,7 @@ import { useModalStore } from "../../stores/useModalStore";
 import { GroupSidebar } from "../layout/GroupSidebar";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
 import type { GroupControl } from "../../utils/groupControls";
+import { ChetWorkspaceHost } from "../../features/chet/ChetWorkspaceHost";
 import { CodexVoiceOverlays } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { useVoiceViewedMessages } from "../../features/codexVoice/useVoiceViewedMessages";
@@ -237,23 +238,50 @@ export function AppShell({
   const pendingInboxOpen = useUIStore((state) => state.pendingInboxOpen);
   const visiblePending = useVisiblePendingSummary();
   const inboxShown = pendingInboxOpen && !!visiblePending && !remoteWorkspace && !connectEmbedded;
-  const workspaceReplaced = Boolean(remoteWorkspace) || inboxShown;
-  // Messages arriving behind the list are not seen, so they still count as unread.
-  useChatObscuringView(inboxShown);
+  const chetShown =
+    canUseVoice && codexVoice.chetPanelOpen && !remoteWorkspace && !inboxShown && !connectEmbedded;
+  const workspaceReplaced = Boolean(remoteWorkspace) || inboxShown || chetShown;
+  // Messages arriving behind the list or Chet workspace are not seen, so they still count as unread.
+  useChatObscuringView(inboxShown || chetShown);
   useEffect(() => {
     // Ends the visit when the list cannot show: a remote Group, no access, indicators off.
     if (pendingInboxOpen && !inboxShown) useUIStore.getState().setPendingInboxOpen(false);
   }, [inboxShown, pendingInboxOpen]);
+  useEffect(() => {
+    // Close Chet when a remote Connect workspace takes over so sidebar selection and unread state stay accurate.
+    if (remoteWorkspace && codexVoice.chetPanelOpen) {
+      codexVoice.closeDetails?.({ history: "replace", groupId: selectedGroupId });
+    }
+  }, [codexVoice, remoteWorkspace, selectedGroupId]);
   const openPendingInbox = useCallback(() => {
     requestWorkspaceNavigation(() => {
       connect?.selectLocal();
+      codexVoice.closeDetails?.({ history: "push", groupId: selectedGroupId });
       useUIStore.getState().setPendingInboxOpen(true);
       onCloseSidebar();
     });
-  }, [connect, onCloseSidebar]);
+  }, [codexVoice, connect, onCloseSidebar, selectedGroupId]);
+  const openChetWorkspace = useCallback(
+    (chetId: string | null) => {
+      const normalized = chetId ? String(chetId).trim() || null : null;
+      // Clicking the already-selected Chet row is a no-op and does not close the workspace.
+      if (chetShown && normalized === (codexVoice.openFurtherId ?? null)) return;
+      requestWorkspaceNavigation(() => {
+        connect?.selectLocal();
+        useUIStore.getState().setPendingInboxOpen(false);
+        codexVoice.openChet?.(normalized);
+        onCloseSidebar();
+      });
+    },
+    [chetShown, codexVoice, connect, onCloseSidebar],
+  );
   const openGroupFromInbox = useCallback(
-    (groupId: string) => requestWorkspaceNavigation(() => onSelectGroup(groupId)),
-    [onSelectGroup],
+    (groupId: string) =>
+      requestWorkspaceNavigation(() => {
+        codexVoice.closeDetails?.({ history: "push", groupId });
+        onSelectGroup(groupId);
+      }),
+    [codexVoice, onSelectGroup],
   );
   const openGroupAutomation = useCallback(
     (groupId: string) => {
@@ -265,12 +293,25 @@ export function AppShell({
       if (!workspaceReplaced && groupId === selectedGroupId) open();
       else
         requestWorkspaceNavigation(() => {
+          codexVoice.closeDetails?.({ history: "push", groupId });
           onSelectGroup(groupId);
           open();
         });
     },
-    [onCloseSidebar, onSelectGroup, openSettingsTarget, workspaceReplaced, selectedGroupId],
+    [
+      codexVoice,
+      onCloseSidebar,
+      onSelectGroup,
+      openSettingsTarget,
+      workspaceReplaced,
+      selectedGroupId,
+    ],
   );
+  const activeChetName = chetShown
+    ? codexVoice.openFurtherId
+      ? codexVoice.furtherChets.find((item) => item.id === codexVoice.openFurtherId)?.name || "Chet"
+      : "Chet"
+    : undefined;
   useVoiceViewedMessages(
     contentRef,
     selectedGroupId,
@@ -304,8 +345,13 @@ export function AppShell({
             footer={sidebarHostFooter}
             onSelectGroup={(groupId) => {
               if (!workspaceReplaced && groupId === selectedGroupId) onSelectGroup(groupId);
-              else requestWorkspaceNavigation(() => onSelectGroup(groupId));
+              else
+                requestWorkspaceNavigation(() => {
+                  codexVoice.closeDetails?.({ history: "push", groupId });
+                  onSelectGroup(groupId);
+                });
             }}
+            onSelectChet={canUseVoice ? openChetWorkspace : undefined}
             onWarmGroup={onWarmGroup}
             onCreateGroup={onCreateGroup}
             onJoinGroup={onJoinGroup}
@@ -347,7 +393,7 @@ export function AppShell({
                 onOpenMessage={onOpenMessage}
               />
             ) : (
-              <>
+              <div className={chetShown ? "hidden" : "flex h-full min-h-0 flex-1 flex-col"}>
                 <AppHeader
                   mobileReadingHidden={isSmallScreen && mobileReadingHidden}
                   mobileReadingOverlay={isSmallScreen && mobileReadingOverlay}
@@ -469,8 +515,21 @@ export function AppShell({
                     </ErrorBoundary>
                   </div>
                 </div>
-              </>
+              </div>
             ))}
+          {canUseVoice && !connectEmbedded ? (
+            <ChetWorkspaceHost
+              voice={codexVoice}
+              visible={chetShown}
+              isDark={isDark}
+              isSmallScreen={isSmallScreen}
+              onOpenSidebar={onOpenSidebar}
+              chetAttention={chetAttention}
+              voiceMenuKey={voiceMenuKey}
+              voiceStatusBar={voiceStatusBar}
+              onOpenGroupTerminal={onOpenGroupTerminal}
+            />
+          ) : null}
         </main>
       </div>
 
@@ -478,7 +537,7 @@ export function AppShell({
         <AppStatusBar
           hostStatusEnabled={hostStatusEnabled}
           sseStatus={sseStatus}
-          groupTitle={groupDoc?.title || undefined}
+          groupTitle={activeChetName || groupDoc?.title || undefined}
           runningActorCount={runningActorCount}
           totalActorCount={runtimeActors.length}
         />
@@ -495,17 +554,13 @@ export function AppShell({
           requestWorkspaceNavigation(() => {
             if (!canOpenExistingSessions(targetGroupId)) return;
             closeConnections();
+            codexVoice.closeDetails?.({ history: "push", groupId: targetGroupId });
             onSelectGroup(targetGroupId);
             useModalStore.getState().openExistingSessions(targetGroupId);
           })
         }
       />
-      <CodexVoiceOverlays
-        voice={codexVoice}
-        isDark={isDark}
-        isSmallScreen={isSmallScreen}
-        onOpenGroupTerminal={onOpenGroupTerminal}
-      />
+      <CodexVoiceOverlays voice={codexVoice} isDark={isDark} isSmallScreen={isSmallScreen} />
     </div>
   );
 }

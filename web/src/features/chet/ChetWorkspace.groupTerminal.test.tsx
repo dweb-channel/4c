@@ -2,12 +2,12 @@
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { chetConversationStub, chetPanelSettingsProps } from "../../features/chet/chetTestSupport";
-import type { ChetRequestItem } from "../../features/chet/chetTimeline";
-import type { CodexVoiceSessionController } from "../../features/codexVoice/useCodexVoiceSessionController";
+import { chetConversationStub, chetPanelSettingsProps } from "./chetTestSupport";
+import type { ChetRequestItem } from "./chetTimeline";
+import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { useGroupStore, useUIStore } from "../../stores";
 import type { GroupMeta } from "../../types";
-import { CodexVoiceAnalystModal } from "./CodexVoiceAnalystModal";
+import { ChetWorkspace } from "./ChetWorkspace";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../services/api/chet", async (original) => ({
@@ -32,10 +32,10 @@ vi.mock("../../services/api/codexVoice", () => ({
     result: { messages: [], pending_count: 0, unconfirmed_count: 0 },
   })),
 }));
-vi.mock("../../features/codexVoice/VoiceAnalystTerminal", () => ({
+vi.mock("../codexVoice/VoiceAnalystTerminal", () => ({
   VoiceAnalystTerminal: () => <div>embedded-analyst-terminal</div>,
 }));
-vi.mock("../../features/codexVoice/CodexVoiceAnalystSettings", () => ({
+vi.mock("../codexVoice/CodexVoiceAnalystSettings", () => ({
   CodexVoiceAnalystSettings: () => <div>analyst-settings</div>,
 }));
 // The renderer's own button is covered with MessageBubble; here only the routing matters.
@@ -185,22 +185,23 @@ afterEach(async () => {
 });
 
 async function show(item: ChetRequestItem, open = vi.fn()) {
-  const onClose = vi.fn();
+  const onLeave = vi.fn();
   await act(async () =>
     root.render(
-      <CodexVoiceAnalystModal
+      <ChetWorkspace
         {...chetPanelSettingsProps()}
-        isOpen
+        isActive
         isDark={false}
         isSmallScreen={false}
         controller={controller()}
         chet={chetConversationStub({ items: [item] })}
-        onClose={onClose}
+        onOpenSidebar={vi.fn()}
+        onLeave={onLeave}
         onOpenGroupTerminal={open}
       />,
     ),
   );
-  return { open, onClose };
+  return { open, onLeave };
 }
 
 const bring = () => document.querySelector<HTMLButtonElement>("button[data-bring]");
@@ -208,28 +209,28 @@ const picker = () =>
   document.querySelector<HTMLButtonElement>("button[data-group-terminal-target-confirm]");
 
 it("takes a command from an answer to a Group's message straight to that Group", async () => {
-  const { open, onClose } = await show(answered("g1"));
+  const { open, onLeave } = await show(answered("g1"));
   await act(async () => bring()!.click());
   expect(picker()).toBeNull();
   expect(open).toHaveBeenCalledWith("g1", "echo hi", expect.any(Function));
   // Chet closes only once navigation proceeds.
-  expect(onClose).not.toHaveBeenCalled();
+  expect(onLeave).not.toHaveBeenCalled();
   await act(async () => open.mock.calls[0][2]());
-  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onLeave).toHaveBeenCalledTimes(1);
 });
 
 it("asks for the Group for a typed request, and keeps asking while navigation waits", async () => {
-  const { open, onClose } = await show(answered());
+  const { open, onLeave } = await show(answered());
   await act(async () => bring()!.click());
   expect(open).not.toHaveBeenCalled();
   await act(async () => picker()!.click());
   expect(open).toHaveBeenCalledWith("g2", "echo hi", expect.any(Function));
   // Unsaved edits hold navigation: Chet and the picker stay until it proceeds.
   expect(picker()).not.toBeNull();
-  expect(onClose).not.toHaveBeenCalled();
+  expect(onLeave).not.toHaveBeenCalled();
   await act(async () => open.mock.calls[0][2]());
   expect(picker()).toBeNull();
-  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onLeave).toHaveBeenCalledTimes(1);
 });
 
 it("asks for the Group when the one the message came from is no longer listed", async () => {

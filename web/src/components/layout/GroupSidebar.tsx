@@ -36,11 +36,7 @@ import {
   groupSidebarScrollClass,
 } from "./groupSidebarModel";
 import { CodexVoiceCallSurface } from "../../features/codexVoice/CodexVoiceShellSurfaces";
-import { voiceCallState } from "../../features/codexVoice/voiceCallView";
-import { ChetDockEntry } from "./ChetDockEntry";
-import { ChetDockList } from "../../features/chet/ChetDockList";
-import { useChetsStore } from "../../stores/useChetsStore";
-import { chetDim } from "../../features/chet/chetLifecycle";
+import { ChetSidebarSection } from "./ChetSidebarSection";
 import { VoiceDockZone } from "./VoiceDockZone";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
@@ -88,6 +84,8 @@ export interface GroupSidebarProps {
   onControlGroup?: (groupId: string, control: GroupControl) => void;
   /** Delete a group from its menu; the handler owns the confirmation. */
   onDeleteGroup?: (groupId: string) => void;
+  /** Open the specified Chet in the main workspace (null for the default Chet). */
+  onSelectChet?: (chetId: string | null) => void;
 }
 
 export function GroupSidebar({
@@ -116,6 +114,7 @@ export function GroupSidebar({
   onOpenGroupAutomation,
   onControlGroup,
   onDeleteGroup,
+  onSelectChet,
   pendingInbox,
 }: GroupSidebarProps) {
   const { t } = useTranslation("layout");
@@ -132,7 +131,7 @@ export function GroupSidebar({
     preventReturnScroll: true,
   });
   const prevSmallScreenRef = useRef(isSmallScreen);
-  // 仅在真正从小屏切到大屏时关闭遗留的手机抽屉；避免把首帧初始值 isSmallScreen=false 误判为「离开小屏」。
+  // Only close the mobile drawer when transitioning from small to large screens, never on initial desktop mount.
   useEffect(() => {
     const wasSmallScreen = prevSmallScreenRef.current;
     prevSmallScreenRef.current = isSmallScreen;
@@ -566,9 +565,32 @@ export function GroupSidebar({
           </div>
         ) : null}
 
-        {/* Group list */}
-        {!isCollapsed && <GroupSidebarSectionHeader />}
+        {/* Scrollable rail: Chet sits above Working Groups so it stays visible with many groups. */}
+        {!isCollapsed && (readOnly || !codexVoice || !orderedGroups.length) && (
+          <GroupSidebarSectionHeader />
+        )}
         <div className={groupSidebarScrollClass(isCollapsed)}>
+          {!readOnly && codexVoice ? (
+            <ChetSidebarSection
+              voice={codexVoice}
+              isCollapsed={isCollapsed}
+              isDark={isDark}
+              onSelectChet={(chetId) => {
+                if (onSelectChet) onSelectChet(chetId);
+                else codexVoice.openChet(chetId);
+                if (window.matchMedia("(max-width: 767px)").matches) onClose();
+              }}
+            />
+          ) : null}
+
+          {!isCollapsed && !readOnly && codexVoice && orderedGroups.length > 0 ? (
+            <div className="mb-1 flex items-center px-2">
+              <span className="text-xs font-medium text-[var(--color-text-tertiary)]">
+                {t("workingGroups")}
+              </span>
+            </div>
+          ) : null}
+
           {renderGroupList(isCollapsed ? collapsedGroups : workingGroups, "working")}
 
           {!isCollapsed && archivedGroups.length > 0 && (
@@ -685,9 +707,8 @@ export function GroupSidebar({
 }
 
 /**
- * The sidebar's bottom tool row: Chet on the left, the realtime voice on the right, each with its
- * own state. During a call Chet gives its width to the call card. On phones the voice's entry is
- * the key beside the menu, so the drawer shows Chet alone.
+ * The sidebar's bottom tool row hosting the realtime voice entry on desktop.
+ * On phones the voice entry lives beside the header menu key, so the drawer omits this row.
  */
 function SidebarToolRow({
   voice,
@@ -700,44 +721,8 @@ function SidebarToolRow({
 }) {
   const isSmallScreen = useUIStore((state) => state.isSmallScreen);
   const controller = voice.controller;
-  const callShown = controller.isEngaged || voiceCallState(controller) === "failed";
   const togglePanel = () => (voice.callPanelOpen ? voice.closeCallPanel() : voice.openCallPanel());
-  const summaries = useChetsStore((state) => state.summaries);
-  const others = voice.furtherChets.flatMap((chet) => summaries[chet.id] ?? []);
-  const several = voice.furtherChets.length > 0;
-  const firstDim = chetDim(voice.chet.lifecycle);
-  // Chet's entry stays live beside its open panel, so like the voice entry it closes it again.
-  // One Chet opens at once; several open their list first.
-  const chet = (compact: boolean, half = false) => (
-    <ChetDockList voice={voice} isDark={isDark}>
-      {(toggleList, listOpen) => (
-        <ChetDockEntry
-          controller={controller}
-          chetWorking={voice.chet.working || others.some((other) => other.working)}
-          chetAttention={
-            Boolean(voice.chet.status?.start_problem) || others.some((other) => other.attention)
-          }
-          chetUnread={voice.chet.unread || others.some((other) => other.unread)}
-          chetDim={others.every((other) => other.dim) ? firstDim : null}
-          compact={compact}
-          half={half}
-          listOpen={several ? listOpen : undefined}
-          onOpen={() => {
-            if (voice.chetPanelOpen) voice.closeDetails();
-            else if (several) toggleList();
-            else voice.openDetails();
-          }}
-        />
-      )}
-    </ChetDockList>
-  );
-  if (isSmallScreen) {
-    return (
-      <div className="flex h-16 shrink-0 items-center border-t border-[var(--glass-border-subtle)] bg-[var(--color-sidebar-bg)] px-2">
-        {chet(false)}
-      </div>
-    );
-  }
+  if (isSmallScreen) return null;
   return (
     <CodexVoiceCallSurface voice={voice} isDark={isDark} presentation="anchored">
       {collapsed ? (
@@ -745,28 +730,14 @@ function SidebarToolRow({
           className="flex shrink-0 flex-col items-center gap-1.5 border-t border-[var(--glass-border-subtle)] px-2 py-2"
           data-sidebar-tool-row="collapsed"
         >
-          {chet(true)}
           <VoiceDockZone controller={controller} variant="collapsed" onOpenPanel={togglePanel} />
         </div>
       ) : (
         <div
-          // The right padding keeps the voice entry clear of the sidebar's resize handle, which
-          // reaches 8px into the row; the divider gets the approved sample's 4px on each side.
-          // Idle, two equal columns keep the divider in the middle whatever padding each entry
-          // has; during a call Chet keeps its head and the call card takes the rest.
-          className={classNames(
-            "@container/tool-row h-16 shrink-0 items-center gap-1 border-t border-[var(--glass-border-subtle)] pl-2 pr-2.5",
-            callShown ? "flex" : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
-          )}
+          // Right inset clears the 8px sidebar resize handle while the voice entry spans the full row.
+          className="flex h-14 shrink-0 items-center border-t border-[var(--glass-border-subtle)] pl-2 pr-2.5"
           data-sidebar-tool-row="row"
         >
-          {chet(callShown, !callShown)}
-          {/* Two entries side by side, not one with an attached action. */}
-          <span
-            aria-hidden="true"
-            data-sidebar-tool-divider
-            className="h-6 w-px flex-none bg-[var(--glass-border-subtle)]"
-          />
           <VoiceDockZone controller={controller} variant="row" onOpenPanel={togglePanel} />
         </div>
       )}

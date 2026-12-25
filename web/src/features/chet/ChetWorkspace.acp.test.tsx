@@ -3,10 +3,10 @@ import { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { CodexVoiceAnalystInfo } from "../../services/api/codexVoice";
-import type { CodexVoiceSessionController } from "../../features/codexVoice/useCodexVoiceSessionController";
+import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { controlCodexVoiceAnalyst, fetchActiveCodexVoiceCall } from "../../services/api/codexVoice";
-import { CodexVoiceAnalystModal } from "./CodexVoiceAnalystModal";
-import { chetConversationStub, chetPanelSettingsProps } from "../../features/chet/chetTestSupport";
+import { ChetWorkspace } from "./ChetWorkspace";
+import { chetConversationStub, chetPanelSettingsProps } from "./chetTestSupport";
 
 const backend = vi.hoisted(() => ({ analyst: null as CodexVoiceAnalystInfo | null }));
 vi.mock("../../services/api/chet", async (original) => ({
@@ -14,13 +14,8 @@ vi.mock("../../services/api/chet", async (original) => ({
   fetchChetUnattended: vi.fn(async () => ({ ok: true, result: { enabled: false, since: null } })),
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../../hooks/useModalA11y", () => ({
-  useModalA11y: () => ({ modalRef: createRef<HTMLDivElement>() }),
-}));
-vi.mock("../../features/codexVoice/CodexVoiceMessageSources", () => ({
-  CodexVoiceMessageSources: () => null,
-}));
-vi.mock("../../features/codexVoice/VoiceAnalystTerminal", () => ({
+vi.mock("../codexVoice/CodexVoiceMessageSources", () => ({ CodexVoiceMessageSources: () => null }));
+vi.mock("../codexVoice/VoiceAnalystTerminal", () => ({
   VoiceAnalystTerminal: () => <div>native-terminal</div>,
 }));
 vi.mock("../../services/api/codexVoice", () => ({
@@ -95,7 +90,7 @@ function fixtureController(): CodexVoiceSessionController {
   };
 }
 
-describe("Voice ACP console in the complete modal", () => {
+describe("Voice ACP console in ChetWorkspace", () => {
   let host: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   let controller: CodexVoiceSessionController;
@@ -137,7 +132,7 @@ describe("Voice ACP console in the complete modal", () => {
     return found!;
   }
 
-  async function render(desktop = true, isOpen = true, expandAnalyst = desktop) {
+  async function render(desktop = true, expandAnalyst = desktop) {
     vi.stubGlobal("matchMedia", () => ({
       matches: desktop,
       addEventListener: vi.fn(),
@@ -145,21 +140,22 @@ describe("Voice ACP console in the complete modal", () => {
     }));
     await act(async () =>
       root.render(
-        <CodexVoiceAnalystModal
+        <ChetWorkspace
           {...chetPanelSettingsProps()}
-          isOpen={isOpen}
+          isActive
           isDark={false}
           isSmallScreen={!desktop}
           controller={controller}
           chet={chetConversationStub()}
-          onClose={vi.fn()}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
         />,
       ),
     );
     const show = [...host.querySelectorAll("button")].find(
       (item) => item.getAttribute("aria-label") === "codexVoiceShowAnalyst",
     );
-    if (expandAnalyst && isOpen && show) await act(async () => show.click());
+    if (expandAnalyst && show) await act(async () => show.click());
   }
 
   it("marks the narrow Analyst tab without switching to it", async () => {
@@ -203,7 +199,7 @@ describe("Voice ACP console in the complete modal", () => {
       connected: true,
     } as never;
     controller.analyst = { ...controller.analyst!, tui_ready: true };
-    await render(true, true, false);
+    await render(true, false);
     expect(fetchActiveCodexVoiceCall).toHaveBeenCalledTimes(1);
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(fetchActiveCodexVoiceCall).toHaveBeenCalledTimes(2);
@@ -391,6 +387,7 @@ describe("Voice ACP console in the complete modal", () => {
     expect(host.textContent).toContain("acpControls.outcomeUnconfirmed");
     expect(host.textContent).not.toContain("acpControls.turnFailed");
   });
+
   it("does not let an older GET or socket snapshot erase an accepted task", async () => {
     let releaseRead!: (value: unknown) => void;
     vi.mocked(fetchActiveCodexVoiceCall).mockReturnValueOnce(

@@ -3,9 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { FurtherChet } from "../../services/api/chets";
-import type { CodexVoiceShellState } from "../codexVoice/useCodexVoiceShell";
-import { voiceController } from "../codexVoice/voiceControllerTestSupport";
-import { chetConversationStub } from "./chetTestSupport";
 
 const api = vi.hoisted(() => ({
   fetchChets: vi.fn(),
@@ -23,7 +20,6 @@ import { chetRoute } from "../../services/api/chets";
 import { useChetsStore } from "../../stores/useChetsStore";
 import { ChetCreateDialog } from "./ChetCreateDialog";
 import { ChetDeleteSettings } from "./ChetIdentitySettings";
-import { ChetList } from "./ChetList";
 import { loadChetDraft, loadChetPending, chetStorageKeys, saveChetDraft } from "./chetDraft";
 import { saveChetPending } from "./chetDraft";
 
@@ -70,30 +66,6 @@ it("keeps each Chet's draft and unsettled sends apart", () => {
   expect(loadChetDraft(own)).toBe("second");
   expect(loadChetPending()).toEqual([]);
   expect(loadChetPending(own).map((entry) => entry.id)).toEqual(["a"]);
-});
-
-it("lists every Chet with its state and opens the one chosen", async () => {
-  useChetsStore.setState({
-    summaries: { ops: { working: true, attention: false, unread: true, dim: null } },
-  });
-  const openChet = vi.fn();
-  const voice = {
-    controller: voiceController(),
-    chet: chetConversationStub({ lifecycle: "running" }),
-    furtherChets: [ops],
-    chetPanelOpen: true,
-    openFurtherId: null,
-    openChet,
-  } as unknown as CodexVoiceShellState;
-  await act(async () =>
-    root.render(<ChetList voice={voice} onDone={vi.fn()} onCreate={vi.fn()} />),
-  );
-  expect(host.querySelector('[aria-current="true"]')?.getAttribute("data-chet-row")).toBe("Chet");
-  const row = host.querySelector<HTMLButtonElement>('[data-chet-row="Ops"]')!;
-  expect(row.textContent).toContain("modals:chet.state.working");
-  expect(row.textContent).toContain("modals:chet.unread");
-  await act(async () => row.click());
-  expect(openChet).toHaveBeenCalledWith("ops");
 });
 
 const type = async (input: HTMLInputElement, value: string) =>

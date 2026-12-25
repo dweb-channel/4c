@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
-import type { ChetStartProblem } from "../../services/api/chet";
+import type { ChetGroupContext, ChetStartProblem } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { useChetDomId, useChetName, useChetScope } from "./chetScope";
@@ -34,6 +34,8 @@ export function ChetConversationPane({
   onReviewRecovery,
   onOpenGroupMessage,
   onBringToTerminal,
+  attachedGroupContext,
+  onDismissGroupContext,
 }: {
   controller: CodexVoiceSessionController;
   chet: ChetConversation;
@@ -47,6 +49,8 @@ export function ChetConversationPane({
   onOpenGroupMessage?: (groupId: string, eventId: string) => void;
   /** Brings a command from an answer to a Group terminal; absent where none can open. */
   onBringToTerminal?: (command: string, groupId: string | null) => void;
+  attachedGroupContext?: ChetGroupContext | null;
+  onDismissGroupContext?: () => void;
 }) {
   const { t } = useTranslation("modals");
   const paneRef = useRef<HTMLElement | null>(null);
@@ -193,6 +197,8 @@ export function ChetConversationPane({
             onSend={chet.send}
             onDismissProblem={chet.clearComposerProblem}
             onReviewRecovery={onReviewRecovery}
+            attachedGroupContext={attachedGroupContext}
+            onDismissGroupContext={onDismissGroupContext}
             pausedNotice={
               pause && !masked && chetLifecycleNoteKey(chet.lifecycle)
                 ? {

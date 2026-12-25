@@ -73,6 +73,8 @@
   "archiveGroup": "Archive",
   "restoreGroup": "Restore",
   "deleteGroup": "Delete",
+  "chetSection": "Chet",
+  "chetActions": "Chet actions",
   "noGroupsYet": "No working groups yet",
   "noGroupsDescription": "Create a working group to start collaborating, or join a group chat with an invitation key.",
   "createFirstGroup": "Create Your First Group",
