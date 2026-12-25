@@ -56,10 +56,14 @@ exclusive file locks (`fs2`) and atomic `0600` writes (`write_secret_yaml` /
   `#[serde(deny_unknown_fields)]` and strictly two fields: `host_id` and
   `event_kind` (`waiting_reply` | `waiting_approval` | `member_error` |
   `done_unread`).
-- Native iOS APNs notifications use `build_apns_wake_envelope` to emit strictly
-  `{"aps":{"content-available":1,"mutable-content":1},"host_id":"...","event_kind":"..."}`
-  so the iOS Notification Service Extension wakes and fetches lightweight
-  summaries from `GET /api/v1/needs-you` over the authenticated device channel.
+- Native iOS APNs notifications use `build_apns_wake_envelope` with
+  `apns-push-type: alert` and `mutable-content: 1`, emitting a static generic
+  fallback `aps.alert` derived solely from `event_kind` (e.g., `title: "4C"`,
+  `body: "Approval needed" | "Reply needed" | "Member needs attention" | "New update"`,
+  `sound: "default"`) plus `host_id` and `event_kind`. Zero message text, group
+  title, or actor name ever leaves the host to APNs; the iOS Notification
+  Service Extension wakes and fetches lightweight summaries from
+  `GET /api/v1/needs-you` over the authenticated device channel.
 - APNs credentials (`key_id`, `team_id`, `bundle_id`, `private_key_path` pointing
   to the Apple `.p8` file) are loaded silently in-process from
   `$CCCC_HOME/apns_config.yaml` (`0600`) or `CCCC_APNS_*` environment variables,

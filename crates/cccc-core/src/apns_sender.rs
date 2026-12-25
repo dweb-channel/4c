@@ -484,6 +484,9 @@ mod tests {
             .unwrap_or_default();
         let body_json: Value = serde_json::from_str(body_str).expect("wake json body");
         assert_eq!(body_json.as_object().expect("obj").len(), 3);
+        assert_eq!(body_json["aps"]["alert"]["title"], "4C");
+        assert_eq!(body_json["aps"]["alert"]["body"], "Approval needed");
+        assert_eq!(body_json["aps"]["sound"], "default");
         assert_eq!(body_json["aps"]["content-available"], 1);
         assert_eq!(body_json["aps"]["mutable-content"], 1);
         assert_eq!(body_json["host_id"], "12D3KooWHost");
