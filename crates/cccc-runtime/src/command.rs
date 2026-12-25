@@ -615,7 +615,7 @@ mod tests {
             [RuntimeMode::Acp]
         );
         assert_eq!(ActorRuntime::AcpPlugin.default_mode(), RuntimeMode::Acp);
-        assert_eq!(ActorRuntime::AcpPlugin.voice_mode(), Some(RuntimeMode::Acp));
+        assert_eq!(ActorRuntime::AcpPlugin.voice_mode(), None);
         assert_eq!(ActorRuntime::AcpPlugin.category(), RuntimeCategory::Plugin);
 
         let dots = find("chatgpt_dots");

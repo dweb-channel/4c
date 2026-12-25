@@ -226,7 +226,7 @@ impl ActorRuntime {
     /// `None`.
     #[must_use]
     pub const fn voice_mode(self) -> Option<RuntimeMode> {
-        if self.is_retired() {
+        if self.is_retired() || matches!(self, Self::AcpPlugin) {
             None
         } else if self.supports_acp_mode() {
             Some(RuntimeMode::Acp)
