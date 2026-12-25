@@ -225,7 +225,12 @@ it("offers every admitted Runtime Profile and independently persists each identi
       expect(confirm).toHaveBeenCalledWith("codexVoiceAnalystIdentityChangeConfirm");
 
       expect(api.updateSettings).toHaveBeenCalledWith({
-        settings: { ...settings, command: "", profile_id: candidate.id },
+        settings: {
+          ...settings,
+          runtime_mode: "structured",
+          command: "",
+          profile_id: candidate.id,
+        },
         environmentSet: {},
         environmentUnset: [],
         environmentClear: false,

@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "../../types";
 import { apiJson, withAuthToken } from "./base";
 import { chetRoute } from "./chets";
 
@@ -171,7 +172,7 @@ export type CodexVoiceStartResult = {
 
 export type CodexVoiceAnalystSettings = {
   runtime?: string;
-  runtime_mode?: "default" | "acp";
+  runtime_mode?: RuntimeMode;
   command?: string[];
   profile_id?: string;
   profile_scope?: "global" | "user";
@@ -279,7 +280,7 @@ export async function fetchCodexVoiceAnalystSettings(chet?: string) {
 
 export type VoiceAnalystSettingsBody = {
   runtime: string;
-  runtime_mode?: "default" | "acp";
+  runtime_mode?: RuntimeMode;
   command: string;
   profile_id: string;
   profile_scope: "global" | "user";

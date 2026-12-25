@@ -33,7 +33,9 @@ export const defaultSecretaryPreferences: api.SecretaryPreferences = {
   auto_document_max_window_seconds: 300,
   guidance: "",
 };
-function draft(value: api.GlobalVoiceSecretarySettings): VoiceAnalystDraftSettings {
+function draft(
+  value: api.GlobalVoiceSecretarySettings,
+): VoiceAnalystDraftSettings<"default" | "acp"> {
   return {
     runtime: value.runtime || "",
     runtime_mode: value.runtime_mode || "default",

@@ -208,7 +208,7 @@ describe("CodexVoiceAnalystSettings", () => {
     expect(confirm).toHaveBeenCalledOnce();
     expect(confirm).toHaveBeenCalledWith("codexVoiceAnalystSettingsDiscardConfirm");
     expect(api.updateSettings).toHaveBeenCalledWith({
-      settings: { ...customSettings, command: "codex" },
+      settings: { ...customSettings, runtime_mode: "structured", command: "codex" },
       environmentSet: {},
       environmentUnset: [],
       environmentClear: false,
@@ -323,6 +323,7 @@ describe("CodexVoiceAnalystSettings", () => {
           id: undefined,
           name: "Voice ZAI",
           runtime: "codex",
+          runtime_mode: "structured",
           command: "",
           submit: "enter",
           env: {},
@@ -338,7 +339,12 @@ describe("CodexVoiceAnalystSettings", () => {
 
       await act(async () => buttonWithText(host, "codexVoiceAnalystSettingsSave").click());
       expect(api.updateSettings).toHaveBeenCalledWith({
-        settings: { ...customSettings, command: "", profile_id: "voice-zai" },
+        settings: {
+          ...customSettings,
+          runtime_mode: "structured",
+          command: "",
+          profile_id: "voice-zai",
+        },
         environmentSet: {},
         environmentUnset: [],
         environmentClear: false,

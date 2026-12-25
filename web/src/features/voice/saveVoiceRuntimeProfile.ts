@@ -3,7 +3,7 @@ import {
   updateProfilePrivateEnv,
   type copyVoiceAnalystPrivateEnvToProfile,
 } from "../../services/api";
-import type { ActorProfile } from "../../types";
+import { supportsStructuredMode, type ActorProfile } from "../../types";
 import type { VoiceAnalystDraftSettings } from "../codexVoice/codexVoiceAnalystSettingsModel";
 import type { buildActorSecretSaveChanges } from "../../components/modals/actorSecretManagerModel";
 import { voiceRuntimeUsesAcp } from "./voiceRuntimeOptions";
@@ -20,12 +20,17 @@ export async function saveVoiceRuntimeProfile(
   checkpoint: { current: VoiceProfileCheckpoint | null },
   copySecrets: typeof copyVoiceAnalystPrivateEnvToProfile,
 ): Promise<ActorProfile> {
+  const runtimeMode = voiceRuntimeUsesAcp(settings.runtime)
+    ? ("acp" as const)
+    : settings.runtime_mode === "structured" && supportsStructuredMode(settings.runtime)
+      ? ("structured" as const)
+      : undefined;
   const response = await upsertActorProfile(
     {
       id: checkpoint.current?.profile.id,
       name: name.trim(),
       runtime: settings.runtime,
-      ...(voiceRuntimeUsesAcp(settings.runtime) ? { runtime_mode: "acp" } : {}),
+      ...(runtimeMode ? { runtime_mode: runtimeMode } : {}),
       command: settings.command.trim(),
       submit: "enter",
       env: {},
