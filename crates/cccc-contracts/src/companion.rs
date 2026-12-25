@@ -30,6 +30,8 @@ pub struct PairingSessionCreateRequest {
     pub allowed_groups: Vec<String>,
     #[serde(default)]
     pub ttl_seconds: Option<u64>,
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 /// Short-lived pairing session emitted for QR rendering on the host UI.
@@ -43,6 +45,8 @@ pub struct PairingSessionResponse {
     pub scopes: Vec<DeviceScope>,
     pub allowed_groups: Vec<String>,
     pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
     pub qr_payload: String,
 }
 

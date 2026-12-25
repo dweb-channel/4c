@@ -7,12 +7,14 @@
 //! - `GET/POST /api/v1/push/devices` & `DELETE /api/v1/push/devices/{push_device_id}` — wake-only push registry
 
 use axum::extract::{Extension, Path, State};
+use axum::http::{HeaderMap, header};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use cccc_contracts::companion::{
     PairingExchangeRequest, PairingSessionCreateRequest, PushDeviceRegisterRequest, PushPlatform,
 };
 use cccc_core::companion_devices::{AuthenticatedDevice, CompanionDeviceStore};
+use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::push_devices::{ApnsConfig, PushDeviceStore};
 use serde_json::{Map, json};
 
@@ -22,6 +24,7 @@ use crate::auth::Principal;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/host/identity", get(host_identity))
         .route("/api/v1/needs-you", get(needs_you))
         .route("/api/v1/devices/pairing", post(create_pairing))
         .route("/api/v1/devices/pairing/exchange", post(exchange_pairing))
@@ -38,6 +41,21 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/push/status", get(push_status))
 }
 
+/// Public, read-only host identity endpoint so companion clients receiving 401
+/// can distinguish a revoked device from a LAN/DHCP host swap before discarding
+/// local drafts or credentials.
+async fn host_identity(State(state): State<AppState>) -> ApiResult {
+    let home = state.home.clone();
+    let identity = tokio::task::spawn_blocking(move || InstanceIdentity::load_or_create(&home))
+        .await
+        .map_err(|_| ApiError::unavailable("host_identity_failed", "host identity task failed"))?
+        .map_err(map_io_error)?;
+    Ok(success(json!({
+        "host_id": identity.peer_id,
+        "host_public_key": identity.public_key_b64,
+    })))
+}
+
 async fn needs_you(
     State(state): State<AppState>,
     Extension(principal): Extension<Principal>,
@@ -52,8 +70,16 @@ async fn needs_you(
 
 async fn create_pairing(
     State(state): State<AppState>,
-    Json(body): Json<PairingSessionCreateRequest>,
+    headers: HeaderMap,
+    Json(mut body): Json<PairingSessionCreateRequest>,
 ) -> ApiResult {
+    let has_explicit_base_url = body
+        .base_url
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if !has_explicit_base_url {
+        body.base_url = derive_pairing_base_url(&state, &headers);
+    }
     let home = state.home.clone();
     let session = tokio::task::spawn_blocking(move || {
         CompanionDeviceStore::new(home)?.create_pairing_session(body)
@@ -62,6 +88,39 @@ async fn create_pairing(
     .map_err(|_| ApiError::unavailable("pairing_failed", "pairing task failed"))?
     .map_err(map_io_error)?;
     Ok(success(json!(session)))
+}
+
+/// Derives a clean `http(s)://...` base URL from `Origin` or `Host` + TLS state
+/// when the pairing request omits an explicit `base_url`.
+fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    if let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().trim_end_matches('/'))
+        .filter(|value| {
+            let lower = value.to_ascii_lowercase();
+            (lower.starts_with("http://") || lower.starts_with("https://"))
+                && !value
+                    .chars()
+                    .any(|ch| ch.is_control() || ch.is_whitespace())
+        })
+    {
+        return Some(origin.to_owned());
+    }
+    if let Some(origin) = crate::request_origin::served_origin(state, headers) {
+        return Some(origin.trim_end_matches('/').to_owned());
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let scheme = if crate::request_origin::is_https(state, headers) {
+        "https"
+    } else {
+        "http"
+    };
+    Some(format!("{scheme}://{host}"))
 }
 
 async fn exchange_pairing(
@@ -243,7 +302,7 @@ mod tests {
             .expect("admin");
         let router = crate::app(home.clone());
 
-        // 1. Admin creates a read-only pairing session.
+        // 1. Admin creates a read-only pairing session (base_url derived from Host header).
         let res = router
             .clone()
             .oneshot(
@@ -254,6 +313,7 @@ mod tests {
                         header::AUTHORIZATION,
                         format!("Bearer {}", admin_token.token),
                     )
+                    .header(header::HOST, "192.168.1.42:8848")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
                         json!({
@@ -272,6 +332,29 @@ mod tests {
         let pairing_id = pairing["pairing_id"].as_str().expect("pairing_id");
         let pairing_code = pairing["pairing_code"].as_str().expect("pairing_code");
         let host_id = pairing["host_id"].as_str().expect("host_id");
+        assert_eq!(pairing["base_url"], "http://192.168.1.42:8848");
+        let qr_json: Value =
+            serde_json::from_str(pairing["qr_payload"].as_str().expect("qr_payload"))
+                .expect("qr json");
+        assert_eq!(qr_json["base_url"], "http://192.168.1.42:8848");
+
+        // 1b. Public GET /api/v1/host/identity requires no auth and returns only host_id + host_public_key.
+        let id_res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/host/identity")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(id_res.status(), StatusCode::OK);
+        let id_body = json_body(id_res).await["result"].clone();
+        assert_eq!(id_body.as_object().expect("obj").len(), 2);
+        assert_eq!(id_body["host_id"], host_id);
+        assert_eq!(id_body["host_public_key"], pairing["host_public_key"]);
 
         // 2. Companion device exchanges pairing publicly using its Ed25519 keypair.
         let signing = SigningKey::from_bytes(&[7u8; 32]);

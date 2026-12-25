@@ -303,6 +303,7 @@ fn is_public(method: &Method, path: &str) -> bool {
         || (*method == Method::POST && path == "/api/v1/connect/frame")
         || (*method == Method::POST && path == "/api/v1/connect/peer")
         || (*method == Method::POST && path == "/api/v1/connect/group-check")
+        || (*method == Method::GET && path == "/api/v1/host/identity")
         || (*method == Method::POST && path == "/api/v1/devices/pairing/exchange")
         || matches!(
             path,
