@@ -625,7 +625,7 @@ fn complete_turn(session: &Session, message: &Value) {
             &turn_id,
             source.as_deref(),
             &started_at,
-            final_text,
+            final_text.as_ref(),
         );
     }
 }
