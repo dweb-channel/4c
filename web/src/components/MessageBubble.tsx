@@ -582,7 +582,6 @@ export const MessageBubble = memo(
       return getSenderDisplayName({
         senderId: String(ev.by || ""),
         senderActor,
-        actors,
         senderTitle: senderSnapshotTitle,
         remoteSourceName: isRemoteSource
           ? remoteSourceName || remoteSourceId || t("remoteGroupFallback")
@@ -591,7 +590,6 @@ export const MessageBubble = memo(
         displayNameMap,
       });
     }, [
-      actors,
       displayNameMap,
       ev.by,
       groupLabelById,

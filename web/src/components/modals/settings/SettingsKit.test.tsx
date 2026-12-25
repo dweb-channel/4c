@@ -158,7 +158,7 @@ describe("settings pages on the kit", () => {
     expect(danger.disabled).toBe(true);
   });
 
-  it("transcript: the tail viewer names agents as the member tabs do, adding the ID to a shared title", async () => {
+  it("transcript: the tail viewer names agents by display name without adding IDs on shared titles", async () => {
     const devActors = [
       { id: "writer", title: "Builder", role: "foreman" },
       { id: "r1", title: "Reviewer", role: "peer" },
@@ -171,11 +171,10 @@ describe("settings pages on the kit", () => {
         [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => o.textContent),
       ).toEqual([
         "Builder (actors:groupRoleForeman)",
-        "Reviewer · r1 (actors:groupRolePeer)",
-        "Reviewer · r2 (actors:groupRolePeer)",
+        "Reviewer (actors:groupRolePeer)",
+        "Reviewer (actors:groupRolePeer)",
       ]);
     });
-    // A long shared title wraps, so the ID stays on screen instead of being cut off.
     for (const option of document.querySelectorAll('[role="option"]')) {
       expect(option.querySelector(".truncate")).toBeNull();
     }
