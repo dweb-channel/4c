@@ -77,20 +77,29 @@ pub(crate) fn observe_managed_message(
     scope_key: Option<&str>,
     message: &Value,
 ) -> bool {
-    if message.get("method").and_then(Value::as_str) != Some(codex_app_server::NOTIFICATION) {
-        return false;
-    }
+    let runtime = match message.get("method").and_then(Value::as_str) {
+        Some(codex_app_server::NOTIFICATION) => ActorRuntime::Codex,
+        Some(usage_limits::claude_statusline::STREAM_NOTIFICATION) => ActorRuntime::Claude,
+        _ => return false,
+    };
     let previous = usage_limits::read_effective(
         home,
         group_id,
         actor_id,
-        ActorRuntime::Codex,
+        runtime,
         scope_key,
         chrono::Utc::now(),
     );
-    if let Some(report) = message
-        .pointer("/params/rateLimits")
-        .and_then(|limits| codex_app_server::merge(previous.as_ref(), limits))
+    let report = if runtime == ActorRuntime::Claude {
+        message.pointer("/params/info").and_then(|info| {
+            usage_limits::claude_statusline::merge_rate_limit(previous.as_ref(), info)
+        })
+    } else {
+        message
+            .pointer("/params/rateLimits")
+            .and_then(|limits| codex_app_server::merge(previous.as_ref(), limits))
+    };
+    if let Some(report) = report
         && let Err(error) =
             usage_limits::record_now_for_scope(home, group_id, actor_id, scope_key, report)
     {

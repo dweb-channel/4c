@@ -274,7 +274,8 @@ fn apply_resolved_with_claude_resume(
     // Also retire a disconnected registration whose previous cleanup failed.
     stop_registered(group, actor_id)?;
     persistence::adopt_profile_launch(home, group, actor)?;
-    if kind == "actor.new_session" {
+    let fresh = kind == "actor.new_session";
+    if fresh {
         // Pending trust recovery holds the start guard until its launch is
         // attached or discarded. Retire its ownership before removing the
         // receipt, so a late old launch cannot undo the explicit reset.
@@ -287,8 +288,18 @@ fn apply_resolved_with_claude_resume(
         return Ok(None);
     }
     if super::local_headless::supports(actor) {
+        let shared = terminal_resume::shares_claude(actor);
+        let mut launch = terminal_resume::Launch::default();
+        let saved = shared
+            .then(|| terminal_resume::before_structured(home, group, actor, claude_resume, fresh))
+            .flatten();
+        let cwd = working_directory(group, actor)?;
         start_local_headless(home, group, actor)?;
-        terminal_resume::forget_others(home, &group.group_id, actor, false);
+        if shared {
+            launch.structured(home, group, actor, saved.as_ref(), &cwd);
+            launch.started(home, group, actor);
+        }
+        terminal_resume::forget_others(home, &group.group_id, actor, shared);
         return Ok(None);
     }
     if is_structured(actor) {
@@ -296,7 +307,6 @@ fn apply_resolved_with_claude_resume(
         terminal_resume::forget_others(home, &group.group_id, actor, false);
         return Ok(None);
     }
-    let fresh = kind == "actor.new_session";
     let mut launch = terminal_resume::Launch::default();
     match start_terminal(home, group, actor, claude_resume, fresh, &mut launch) {
         Ok(status) => {
@@ -736,45 +746,12 @@ fn maybe_inject_claude_resume(
         );
         return false;
     }
-    if !claude_pty_session::is_valid_session_id(&session.session_id) {
-        tracing::info!("skipping Claude --resume: recorded session_id is invalid");
-        return false;
-    }
-    let current_cwd = claude_pty_session::normalize_path(cwd);
-    let recorded_cwd = claude_pty_session::normalize_path(Path::new(&session.cwd));
-    if current_cwd != recorded_cwd {
-        tracing::info!(
-            current_cwd = %current_cwd,
-            recorded_cwd = %recorded_cwd,
-            "skipping Claude --resume: working directory changed"
-        );
-        return false;
-    }
-    let Ok(current_config_dir) = super::codex_voice_analyst::claude_config_dir(env) else {
-        tracing::info!(
-            "skipping Claude --resume: could not resolve current Claude config directory"
-        );
-        return false;
-    };
-    let normalized_current_cfg = claude_pty_session::normalize_path(&current_config_dir);
-    let normalized_recorded_cfg =
-        claude_pty_session::normalize_path(Path::new(&session.config_dir));
-    if normalized_current_cfg != normalized_recorded_cfg {
-        tracing::info!(
-            current_config_dir = %normalized_current_cfg,
-            recorded_config_dir = %normalized_recorded_cfg,
-            "skipping Claude --resume: CLAUDE_CONFIG_DIR changed"
-        );
-        return false;
-    }
-    if !claude_pty_session::session_file_exists(
-        &current_config_dir,
-        &session.session_id,
-        session.transcript_path.as_deref(),
-    ) {
+    let opens = super::codex_voice_analyst::claude_config_dir(env)
+        .is_ok_and(|config_dir| terminal_resume::claude_opens(session, cwd, &config_dir));
+    if !opens {
         tracing::info!(
             session_id = %session.session_id,
-            "skipping Claude --resume: session transcript file is missing"
+            "skipping Claude --resume: the workspace or configuration changed, or the transcript is missing"
         );
         return false;
     }

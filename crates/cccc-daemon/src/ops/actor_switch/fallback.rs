@@ -3,7 +3,7 @@
 //! Reuses `actor_switch`'s fence, stop confirmation, handoff settlement, atomic
 //! commit and completion pipeline while keeping the member's private env file
 //! untouched (`clear_private_env = false`).
-use cccc_contracts::{Actor, ActorRuntime, DaemonRequest, utc_now};
+use cccc_contracts::{Actor, DaemonRequest, utc_now};
 use cccc_core::claude_pty_session;
 use cccc_core::fallback_auto::{
     self, AutoSwitchState, ExhaustionDecision, FallbackReason, FallbackTrigger, WindowSnapshot,
@@ -526,10 +526,7 @@ fn plan_restore(
     }
     actor.updated_at = utc_now();
 
-    let claude_resume = if start
-        && actor.runtime == ActorRuntime::Claude
-        && !super::super::local_headless::supports(&actor)
-    {
+    let claude_resume = if start && super::super::terminal_resume::shares_claude(&actor) {
         stashed.claude_session.clone()
     } else {
         None
@@ -553,7 +550,7 @@ fn capture_claude_pty_session(
     group: &GroupDoc,
     current: &Actor,
 ) -> Option<StashedClaudeSession> {
-    if current.runtime != ActorRuntime::Claude || super::super::local_headless::supports(current) {
+    if !super::super::terminal_resume::shares_claude(current) {
         return None;
     }
     let observed = claude_pty_session::read(home, &group.group_id, &current.id)?;

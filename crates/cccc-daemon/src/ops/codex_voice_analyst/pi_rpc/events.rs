@@ -283,7 +283,7 @@ fn item_type(tool: &str) -> &'static str {
 /// directories, patterns and every other tool's input, MCP tools included,
 /// never reach the journal. A name past 64 characters is left out rather than
 /// cut, because a cut could split a private value the journal redacts.
-fn call_detail(tool: &str, args: &Value) -> String {
+pub(in crate::ops::codex_voice_analyst) fn call_detail(tool: &str, args: &Value) -> String {
     const LIMIT: usize = 64;
     let detail = match tool {
         "bash" => args["command"].as_str().map(program).unwrap_or_default(),

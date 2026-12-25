@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
 use std::net::IpAddr;
 use std::path::Path;
-use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -87,6 +87,31 @@ pub(super) fn spawn_piped_quiet(
     // Authentication URLs and provider diagnostics can carry private data.
     // Ordinary ACP launch must not write those lines to daemon logs.
     spawn_piped_with_logging(command, cwd, env, "antigravity-acp", false)
+}
+
+/// As [`spawn_piped_quiet`], handing the caller the error output as well.
+pub(super) fn spawn_piped_with_errors(
+    command: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> io::Result<(ChildOwner, ChildStdin, ChildStdout, ChildStderr)> {
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty managed command"))?;
+    let mut process = cccc_runtime::background_command(program);
+    process
+        .args(args)
+        .current_dir(cwd)
+        .envs(env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (mut child, process_tree) = OwnedProcessTree::spawn(&mut process)?;
+    let missing = || io::Error::other("managed process streams are unavailable");
+    let stdin = child.stdin.take().ok_or_else(missing)?;
+    let stdout = child.stdout.take().ok_or_else(missing)?;
+    let stderr = child.stderr.take().ok_or_else(missing)?;
+    Ok((ChildOwner::new(child, process_tree), stdin, stdout, stderr))
 }
 
 fn spawn_piped_with_logging(

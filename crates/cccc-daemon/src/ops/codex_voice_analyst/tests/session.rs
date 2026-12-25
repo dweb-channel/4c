@@ -411,33 +411,28 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
 const DECLARED_MODEL_CAPTURE: &str =
     include_str!("../../fixtures/codex_thread_model_0_159_1.jsonl");
 
-/// Remove with the first structured adapter: until then neither runtime may
-/// start its session with a terminal under the new mode's name.
+/// Remove with Codex's structured adapter: until then it may not start its
+/// session with a terminal under the new mode's name.
 #[tokio::test]
-async fn structured_mode_starts_nothing_until_its_adapter_exists() {
+async fn structured_codex_starts_nothing_until_its_adapter_exists() {
     let temp = tempfile::tempdir().expect("workspace");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
-    for runtime in [
-        cccc_contracts::ActorRuntime::Claude,
-        cccc_contracts::ActorRuntime::Codex,
-    ] {
-        let refused = AnalystSession::launch_actor(
-            &home,
-            ActorLaunchConfig {
-                member_environment: Default::default(),
-                workdir: temp.path().into(),
-                group_id: "g_fixture".into(),
-                actor_id: "member".into(),
-                runtime,
-                runtime_mode: cccc_contracts::RuntimeMode::Structured,
-                command: vec![temp.path().join("must-not-run").display().to_string()],
-                environment: Default::default(),
-            },
-        )
-        .await
-        .err()
-        .expect("structured launch is refused");
-        assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
-        assert!(refused.to_string().contains("structured"), "{refused}");
-    }
+    let refused = AnalystSession::launch_actor(
+        &home,
+        ActorLaunchConfig {
+            member_environment: Default::default(),
+            workdir: temp.path().into(),
+            group_id: "g_fixture".into(),
+            actor_id: "member".into(),
+            runtime: cccc_contracts::ActorRuntime::Codex,
+            runtime_mode: cccc_contracts::RuntimeMode::Structured,
+            command: vec![temp.path().join("must-not-run").display().to_string()],
+            environment: Default::default(),
+        },
+    )
+    .await
+    .err()
+    .expect("structured launch is refused");
+    assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+    assert!(refused.to_string().contains("structured"), "{refused}");
 }

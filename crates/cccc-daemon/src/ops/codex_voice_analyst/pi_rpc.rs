@@ -10,6 +10,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 mod events;
+pub(super) use events::call_detail;
 mod framing;
 mod interactions;
 mod protocol_loop;

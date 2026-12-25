@@ -147,7 +147,10 @@ pub(crate) fn snapshot(
 pub(crate) fn managed_host_environment(
     actor: &cccc_contracts::Actor,
 ) -> std::collections::BTreeMap<String, String> {
-    if actor.runtime == cccc_contracts::ActorRuntime::Claude {
+    // Agent View filters again; a structured session is an ordinary child.
+    if actor.runtime == cccc_contracts::ActorRuntime::Claude
+        && actor.runtime_mode != cccc_contracts::RuntimeMode::Structured
+    {
         crate::ops::codex_voice_analyst::claude_host_environment(cccc_runtime::unicode_environment())
     } else {
         cccc_runtime::unicode_environment().collect()

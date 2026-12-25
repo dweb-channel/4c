@@ -408,6 +408,12 @@ pub(crate) fn precheck(
                         .with_member_environment(&config.member_environment);
                 return codex::precheck(&document, &launch);
             }
+            // It goes on with the terminal's conversation, not the one recorded here.
+            ActorRuntime::Claude
+                if config.runtime_mode == cccc_contracts::RuntimeMode::Structured =>
+            {
+                return None;
+            }
             ActorRuntime::Claude => return claude::precheck(home, &config),
             _ => check_adapter(home, &config),
         }

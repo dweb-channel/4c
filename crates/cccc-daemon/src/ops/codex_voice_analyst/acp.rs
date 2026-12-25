@@ -13,6 +13,7 @@ mod events;
 mod framing;
 mod pending;
 mod permissions;
+pub(super) use permissions::redact_details;
 mod protocol_loop;
 mod tool_results;
 

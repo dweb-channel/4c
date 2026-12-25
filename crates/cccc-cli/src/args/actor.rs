@@ -27,8 +27,8 @@ pub enum ActorAction {
         /// Agent runtime to configure or launch.
         #[arg(long, default_value = "codex")]
         runtime: String,
-        /// Runtime adapter mode: default or acp.
-        #[arg(long, default_value = "default", value_parser = ["default", "acp"])]
+        /// Runtime adapter mode: default, acp or structured.
+        #[arg(long, default_value = "default", value_parser = ["default", "acp", "structured"])]
         runtime_mode: String,
         /// Launch command with arguments, parsed as one quoted command line.
         #[arg(long, default_value = "")]
@@ -75,8 +75,8 @@ pub enum ActorAction {
         /// Agent runtime to configure or launch.
         #[arg(long)]
         runtime: Option<String>,
-        /// Runtime adapter mode: default or acp.
-        #[arg(long, value_parser = ["default", "acp"])]
+        /// Runtime adapter mode: default, acp or structured.
+        #[arg(long, value_parser = ["default", "acp", "structured"])]
         runtime_mode: Option<String>,
         /// Attached project directory for the default workspace; empty inherits the Group scope.
         #[arg(long)]
@@ -148,8 +148,8 @@ pub enum ActorAction {
             "finish", "runtime", "runtime_mode", "command", "env", "submit",
         ])]
         profile: Option<String>,
-        /// Runtime adapter mode: default or acp.
-        #[arg(long, value_parser = ["default", "acp"])]
+        /// Runtime adapter mode: default, acp or structured.
+        #[arg(long, value_parser = ["default", "acp", "structured"])]
         runtime_mode: Option<String>,
         /// Launch command with arguments, parsed as one quoted command line.
         #[arg(long)]

@@ -1,0 +1,290 @@
+//! A Claude member in `structured` mode: `claude -p` over stream-json, which
+//! goes on with the conversation the member's terminal had, and the other way.
+use super::claude_stream::{self, ClaudeStreamClient, StreamContext};
+use super::*;
+use cccc_core::GroupStore;
+use cccc_core::claude_pty_session::{self, ObservedClaudeSession};
+use serde_json::json;
+use std::io::Read;
+use std::process::ChildStderr;
+use std::time::Duration;
+
+/// Set by a Claude Code that this process may itself run in.
+const NESTED: [&str; 3] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SSE_PORT",
+];
+const BYPASS: &str = "--dangerously-skip-permissions";
+const ERROR_TAIL: usize = 4096;
+
+impl AnalystSession {
+    pub(super) async fn launch_claude_stream(
+        home: &HomeLayout,
+        binding: WorkspaceBinding,
+        command: Vec<String>,
+        mut environment: BTreeMap<String, String>,
+        actor: ManagedActorLaunch<'_>,
+    ) -> io::Result<Self> {
+        let (group_id, actor_id) = actor.ids;
+        if claude_pty_session::command_selects_session(&command) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "CCCC chooses the conversation of a structured Claude member; remove the session options from its command",
+            ));
+        }
+        // Requests reach the user here, so only the member's own command skips them.
+        let skips_permissions = command.is_empty() || command.iter().any(|arg| arg == BYPASS);
+        let generation = uuid::Uuid::new_v4().simple().to_string();
+        let preferred = super::launch_command::preferred_dedicated_executable(
+            Some(actor),
+            ActorRuntime::Claude,
+            &command,
+            &environment,
+        );
+        let cccc = super::super::codex_mcp::configure_actor_cli(home, &mut environment)?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "CCCC executable is unavailable for Claude MCP binding",
+                )
+            })?;
+        let preferred = preferred.or_else(|| {
+            super::launch_command::fallback_dedicated_executable(
+                ActorRuntime::Claude,
+                &command,
+                &environment,
+                &cccc,
+            )
+        });
+        for (key, value) in [
+            ("CCCC_HOME", home.root().to_string_lossy().into_owned()),
+            ("CCCC_GROUP_ID", group_id.to_owned()),
+            ("CCCC_ACTOR_ID", actor_id.to_owned()),
+        ] {
+            environment.insert(key.into(), value);
+        }
+        for key in NESTED {
+            if !actor.member_environment.contains_key(key) {
+                environment.remove(key);
+            }
+        }
+        let mut mcp_environment = json!({
+            "CCCC_HOME":environment["CCCC_HOME"],
+            "CCCC_GROUP_ID":group_id,
+            "CCCC_ACTOR_ID":actor_id,
+            cccc_contracts::group_terminal::MEMBER_INSTANCE_ENV:generation,
+        });
+        if let Some(file) = crate::session_owner::mcp_binding_file(group_id, actor_id) {
+            mcp_environment[cccc_core::owned_mcp::BINDING_FILE_ENV] = json!(file);
+        }
+        // The settings file keeps what the member set, never the host's own values.
+        let mut settings_environment = actor.member_environment.clone();
+        settings_environment.extend(
+            environment
+                .iter()
+                .filter(|(key, _)| key.starts_with("CCCC_") || key.as_str() == "PATH")
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        let prepared = claude::prepare_with_host(
+            home,
+            &command,
+            &settings_environment,
+            &binding.root,
+            &format!("actor:{group_id}:{actor_id}"),
+            SessionPurpose::Actor,
+            json!({"command":cccc,"args":["mcp"],"env":mcp_environment}),
+            // The process gets all of it, so its settings directory is found from the same.
+            &environment,
+            preferred.as_deref(),
+        )?;
+        prepared.require_trusted(&binding.root)?;
+        prepared
+            .require_version(&binding.root, claude_stream::MIN_VERSION)
+            .await?;
+
+        let conversation = Conversation::new(home, actor.ids, &binding, prepared.config_dir());
+        let resumed = conversation.saved();
+        let session_id = resumed
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut arguments = vec![prepared.executable().to_owned()];
+        arguments.extend(
+            prepared
+                .arguments()
+                .iter()
+                .filter(|arg| skips_permissions || *arg != BYPASS)
+                .cloned(),
+        );
+        arguments.extend(
+            [
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--permission-prompt-tool",
+                "stdio",
+                if resumed.is_some() {
+                    "--resume"
+                } else {
+                    "--session-id"
+                },
+                &session_id,
+            ]
+            .map(str::to_owned),
+        );
+        for (key, value) in prepared.launch_environment() {
+            environment
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+        let command = cccc_runtime::prepare_pty_command(&arguments, &environment);
+        let (owner, stdin, stdout, stderr) =
+            process::spawn_piped_with_errors(&command, &binding.root, &environment)?;
+        let owner = Arc::new(owner);
+        let errors = read_errors(stderr);
+        let protocol = match ClaudeStreamClient::new(
+            stdin,
+            stdout,
+            StreamContext {
+                generation: generation.clone(),
+                session_id: session_id.clone(),
+                private_values: actor.diagnostic_values.to_vec(),
+                save_session: Box::new({
+                    let conversation = conversation.clone();
+                    move |id| conversation.save(id)
+                }),
+            },
+        ) {
+            Ok(protocol) => protocol,
+            Err(error) => return Err(PendingManagedStartup::stop_after_failure(&owner, error)),
+        };
+        if let Err(error) = protocol.initialize().await {
+            protocol.close().await;
+            // Claude explains a start it gave up only here.
+            let detail = tokio::time::timeout(Duration::from_secs(1), errors)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|text| sanitize_multiline_diagnostic(text.trim(), actor.diagnostic_values))
+                .filter(|text| !text.is_empty());
+            let error = match detail {
+                Some(detail) => {
+                    io::Error::new(error.kind(), format!("Claude Code did not start: {detail}"))
+                }
+                None => error,
+            };
+            return Err(PendingManagedStartup::stop_after_failure(&owner, error));
+        }
+        conversation.save(&session_id);
+        Ok(Self {
+            #[cfg(test)]
+            binding,
+            generation,
+            runtime: ActorRuntime::Claude,
+            endpoint: String::new(),
+            thread_id: session_id,
+            remote_tui_prefix: Vec::new(),
+            environment,
+            protocol: ManagedProtocol::ClaudeStream(protocol),
+            process: Some(owner),
+            auxiliary_processes: Vec::new(),
+            native_tui_command: None,
+            cleanup_paths: Vec::new(),
+            thread_resumed: resumed.is_some(),
+            launch_mode: RuntimeMode::Structured,
+            delegations: tokio::sync::Mutex::new(HashMap::new()),
+        })
+    }
+}
+
+/// The conversation one member has in Claude, whichever mode it runs in.
+#[derive(Clone)]
+struct Conversation {
+    home: HomeLayout,
+    group_id: String,
+    actor_id: String,
+    workspace: PathBuf,
+    config_dir: PathBuf,
+}
+
+impl Conversation {
+    fn new(
+        home: &HomeLayout,
+        (group_id, actor_id): (&str, &str),
+        binding: &WorkspaceBinding,
+        config_dir: &Path,
+    ) -> Self {
+        Self {
+            home: home.clone(),
+            group_id: group_id.into(),
+            actor_id: actor_id.into(),
+            workspace: binding.root.clone(),
+            config_dir: config_dir.to_path_buf(),
+        }
+    }
+
+    fn generation(&self) -> String {
+        GroupStore::new(self.home.clone())
+            .and_then(|store| store.load(&self.group_id))
+            .ok()
+            .and_then(|group| {
+                cccc_core::actors::find(&group, &self.actor_id)
+                    .map(cccc_core::actors::generation_identity)
+            })
+            .unwrap_or_default()
+    }
+
+    fn saved(&self) -> Option<String> {
+        let saved = super::super::terminal_resume::claude_of(
+            &self.home,
+            &self.group_id,
+            &self.actor_id,
+            &self.generation(),
+        )?;
+        super::super::terminal_resume::claude_opens(&saved, &self.workspace, &self.config_dir)
+            .then_some(saved.session_id)
+    }
+
+    fn save(&self, session_id: &str) {
+        let observed = ObservedClaudeSession {
+            session_id: session_id.into(),
+            cwd: claude_pty_session::normalize_path(&self.workspace),
+            config_dir: claude_pty_session::normalize_path(&self.config_dir),
+            transcript_path: None,
+        };
+        if !claude_pty_session::is_valid_session_id(session_id) {
+            return;
+        }
+        if let Err(error) = claude_pty_session::record(
+            &self.home,
+            &self.group_id,
+            &self.actor_id,
+            &self.generation(),
+            observed,
+        ) {
+            tracing::warn!(%error, group_id = %self.group_id, actor_id = %self.actor_id,
+                "the member's conversation is not recorded; its next start opens a new one");
+        }
+    }
+}
+
+/// The last part of what Claude writes besides the protocol. It is read to the
+/// end, so a full pipe never stalls Claude, and shown only if the start fails.
+fn read_errors(mut stderr: ChildStderr) -> tokio::task::JoinHandle<String> {
+    tokio::task::spawn_blocking(move || {
+        let mut tail = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        while let Ok(read) = stderr.read(&mut chunk)
+            && read > 0
+        {
+            tail.extend_from_slice(&chunk[..read]);
+            let excess = tail.len().saturating_sub(ERROR_TAIL);
+            tail.drain(..excess);
+        }
+        String::from_utf8_lossy(&tail).into_owned()
+    })
+}
