@@ -180,7 +180,12 @@ describe("ChatMembers invite entry", () => {
     );
     const imgs = [...host.querySelectorAll("img")].map((img) => img.getAttribute("src") || "");
     expect(imgs.some((src) => src.includes("/api/v1/avatars/w-helper1.png"))).toBe(true);
-    expect(imgs.some((src) => src.includes("logos/antigravity.svg"))).toBe(true);
+    const agyImg = host.querySelector<HTMLImageElement>('img[src*="logos/antigravity.svg"]');
+    expect(agyImg).not.toBeNull();
+    expect(agyImg?.className).toContain("h-[72%]");
+    // SharedAgentAvatar must not add outer padding that exposes square corners inside the circular frame.
+    const agyAvatar = agyImg?.closest(".rounded-full");
+    expect(agyAvatar?.className).not.toContain("p-0.5");
     // Only andy-unknown falls back to the generic Bot icon.
     expect(host.querySelectorAll("[data-shared-agent-fallback]")).toHaveLength(1);
     // Disabled own actor keeps dimmed styling.

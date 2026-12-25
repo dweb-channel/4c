@@ -130,8 +130,8 @@ export function ChatMembers({
             avatarBadge={entry.avatar_badge}
             title={label}
             disabled={entry.enabled === false}
-            sizeClassName="h-6 w-6"
-            botSize={17}
+            sizeClassName="h-5 w-5"
+            botSize={15}
             botStrokeWidth={1.6}
           />
         )}
