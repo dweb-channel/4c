@@ -1,0 +1,11 @@
+// Standard Xcode signing placeholders for Apple Developer / TestFlight distribution.
+// Never commit real Team IDs, certificates, provisioning profiles, or APNs .p8 keys.
+// Copy to Config/Signing.local.xcconfig (gitignored) or configure Signing & Capabilities in Xcode.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+CCCC_BUNDLE_ID_PREFIX = io.cccc.companion
+CCCC_APP_GROUP_ID = group.io.cccc.companion
+CCCC_APS_ENVIRONMENT = development
+
+#include? "Signing.local.xcconfig"

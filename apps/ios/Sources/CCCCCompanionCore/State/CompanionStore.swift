@@ -1,0 +1,630 @@
+import Foundation
+import Observation
+
+/// 跨 Host 首页列表渲染模型（携带 Host 名称与组标题，避免列表滚动时重复查找）。
+public struct InboxRowModel: Sendable, Hashable, Identifiable {
+    public let item: NeedsYouItem
+    public let hostName: String
+    public let groupTitle: String
+    public let hasPendingOfflineAction: Bool
+
+    public init(
+        item: NeedsYouItem,
+        hostName: String,
+        groupTitle: String,
+        hasPendingOfflineAction: Bool = false
+    ) {
+        self.item = item
+        self.hostName = hostName
+        self.groupTitle = groupTitle
+        self.hasPendingOfflineAction = hasPendingOfflineAction
+    }
+
+    public var id: String { item.id }
+}
+
+/// 顶部瞬时反馈胶囊消息。
+public struct FeedbackBanner: Sendable, Equatable, Identifiable {
+    public enum Tone: Sendable, Equatable {
+        case neutral
+        case success
+        case warning
+        case error
+    }
+
+    public let id: String
+    public let message: String
+    public let tone: Tone
+
+    public init(id: String = UUID().uuidString, message: String, tone: Tone = .neutral) {
+        self.id = id
+        self.message = message
+        self.tone = tone
+    }
+}
+
+/// 伴侣客户端单一状态源：
+/// - 跨 Host 并发拉取 `NeedsYouSummary`，单 Host 离线/撤销完全隔离；
+/// - 将所有条目整理为 `Needs you` / `Working` / `Settled` 三个核心分区；
+/// - 支持顶部 Host/Group 筛选与全文搜索；
+/// - 一键操作先乐观更新，再经由 `OfflineActionQueue` 幂等投递，断网自动保留并在重连后冲刷；
+/// - 每次刷新同步写入 `SharedSnapshotBridge` 与触发外部角标/Live Activity 回调。
+@MainActor
+@Observable
+public final class CompanionStore {
+    // MARK: - Observable State
+
+    public private(set) var hosts: [HostRecord] = []
+    public private(set) var hostStates: [String: HostConnectionState] = [:]
+    public private(set) var summaries: [String: NeedsYouSummary] = [:]
+    public private(set) var pendingOfflineActions: [OfflineAction] = []
+    public private(set) var isRefreshing: Bool = false
+    public private(set) var lastUpdatedAt: Date?
+    public private(set) var banner: FeedbackBanner?
+
+    // 筛选与搜索
+    public var selectedHostId: String? = nil
+    public var selectedGroupKey: String? = nil
+    public var searchQuery: String = ""
+
+    // 按需懒加载的群聊上下文缓存（仅在打开详情展开时填充）
+    public private(set) var threadMessagesByKey: [String: [ThreadMessage]] = [:]
+    public private(set) var loadingThreadKeys: Set<String> = []
+
+    // 本地乐观完成的条目（减少操作后等待网络往返的迟滞感）
+    private var optimisticallyResolvedIds: Set<String> = []
+
+    // 外部集成回调（用于主 App 同步系统角标、Widget 刷新与 Live Activity）
+    @ObservationIgnored public var onSnapshotUpdated: ((CompanionWidgetSnapshot) -> Void)?
+    @ObservationIgnored public var onNeedsYouItemsAppeared: (([InboxRowModel]) -> Void)?
+
+    // MARK: - Dependencies
+
+    @ObservationIgnored private let adapter: CompositeClientAdapter
+    @ObservationIgnored private let hostStore: HostStore
+    @ObservationIgnored private let identityStore: DeviceIdentityStore
+    @ObservationIgnored private let offlineQueue: OfflineActionQueue
+    @ObservationIgnored private let snapshotDirectoryURL: URL?
+    @ObservationIgnored private let seedDemoIfEmpty: Bool
+    @ObservationIgnored private var knownNeedsYouIds: Set<String> = []
+    @ObservationIgnored private var hasCompletedInitialSync = false
+
+    public init(
+        adapter: CompositeClientAdapter = CompositeClientAdapter(),
+        hostStore: HostStore = HostStore(),
+        identityStore: DeviceIdentityStore = DeviceIdentityStore(),
+        offlineQueue: OfflineActionQueue = OfflineActionQueue(),
+        snapshotDirectoryURL: URL? = nil,
+        seedDemoIfEmpty: Bool = true
+    ) {
+        self.adapter = adapter
+        self.hostStore = hostStore
+        self.identityStore = identityStore
+        self.offlineQueue = offlineQueue
+        self.snapshotDirectoryURL = snapshotDirectoryURL
+        self.seedDemoIfEmpty = seedDemoIfEmpty
+    }
+
+    // MARK: - Lifecycle
+
+    public func bootstrap() async {
+        var storedHosts = await hostStore.loadHosts()
+        if storedHosts.isEmpty && seedDemoIfEmpty {
+            storedHosts = PreviewClientAdapter.sampleHosts()
+            try? await hostStore.saveHosts(storedHosts)
+        }
+        hosts = storedHosts
+        pendingOfflineActions = await offlineQueue.pendingActions()
+        await refreshAll()
+    }
+
+    public func refreshAll() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        // 先尝试冲刷离线队列中等待重放的操作
+        await flushOfflineQueue(silent: true)
+
+        for host in hosts where !host.isRevoked {
+            if hostStates[host.hostId] == nil {
+                hostStates[host.hostId] = .syncing
+            }
+        }
+
+        let outcomes = await adapter.refreshAllHosts(hosts)
+        var newlyAppeared: [InboxRowModel] = []
+
+        for outcome in outcomes {
+            hostStates[outcome.hostId] = outcome.connectionState
+            if let summary = outcome.summary {
+                summaries[outcome.hostId] = summary
+                if let idx = hosts.firstIndex(where: { $0.hostId == outcome.hostId }) {
+                    hosts[idx].lastSyncedAt = Date()
+                }
+                let serverResolved = Set(summary.items.filter(\.isResolved).map(\.id))
+                optimisticallyResolvedIds.subtract(serverResolved)
+            } else if outcome.connectionState == .revoked,
+                      let idx = hosts.firstIndex(where: { $0.hostId == outcome.hostId })
+            {
+                hosts[idx].isRevoked = true
+            }
+        }
+
+        try? await hostStore.saveHosts(hosts)
+        lastUpdatedAt = Date()
+
+        let currentNeedsYou = allRows(for: .needsYou)
+        let currentIds = Set(currentNeedsYou.map(\.id))
+        if hasCompletedInitialSync {
+            newlyAppeared = currentNeedsYou.filter { !knownNeedsYouIds.contains($0.id) }
+        }
+        knownNeedsYouIds = currentIds
+        hasCompletedInitialSync = true
+
+        publishWidgetSnapshot()
+        if !newlyAppeared.isEmpty {
+            onNeedsYouItemsAppeared?(newlyAppeared)
+        }
+    }
+
+    /// 收到 APNs wake-only 推送后仅精准唤醒目标 Host（若无匹配则全量刷新）。
+    public func handleWakeNotification(payload: PushWakePayload) async {
+        guard let host = hosts.first(where: { $0.hostId == payload.hostId }) else {
+            await refreshAll()
+            return
+        }
+        let outcomes = await adapter.refreshAllHosts([host])
+        for outcome in outcomes {
+            hostStates[outcome.hostId] = outcome.connectionState
+            if let summary = outcome.summary {
+                summaries[outcome.hostId] = summary
+            }
+        }
+        lastUpdatedAt = Date()
+        publishWidgetSnapshot()
+    }
+
+    // MARK: - Derived Projections (Needs you / Working / Settled)
+
+    public var allGroups: [GroupSummary] {
+        let hostNames = Dictionary(uniqueKeysWithValues: hosts.map { ($0.hostId, $0.displayName) })
+        var result: [GroupSummary] = []
+        for host in hosts {
+            guard let summary = summaries[host.hostId] else { continue }
+            let hostName = hostNames[host.hostId] ?? host.displayName
+            for group in summary.groups {
+                result.append(
+                    GroupSummary(
+                        hostId: host.hostId,
+                        hostName: hostName,
+                        groupId: group.groupId,
+                        title: group.title,
+                        unreadCount: group.unreadCount,
+                        runningCount: group.runningCount,
+                        needsYouCount: group.needsYouCount
+                    )
+                )
+            }
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.needsYouCount != rhs.needsYouCount {
+                return lhs.needsYouCount > rhs.needsYouCount
+            }
+            if lhs.runningCount != rhs.runningCount {
+                return lhs.runningCount > rhs.runningCount
+            }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    public var filteredGroups: [GroupSummary] {
+        allGroups.filter { group in
+            if let selectedHostId, group.hostId != selectedHostId {
+                return false
+            }
+            return true
+        }
+    }
+
+    public var workingGroups: [GroupSummary] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return allGroups.filter { group in
+            guard group.runningCount > 0 else { return false }
+            if let selectedHostId, group.hostId != selectedHostId { return false }
+            if let selectedGroupKey, group.id != selectedGroupKey { return false }
+            if !query.isEmpty {
+                return group.title.localizedCaseInsensitiveContains(query)
+                    || group.hostName.localizedCaseInsensitiveContains(query)
+            }
+            return true
+        }
+    }
+
+    public var needsYouRows: [InboxRowModel] {
+        filteredRows(for: .needsYou)
+    }
+
+    public var settledRows: [InboxRowModel] {
+        filteredRows(for: .settled)
+    }
+
+    /// 全局（不受筛选影响）待处理数量，用于 App 角标、小组件与 Live Activity。
+    public var totalNeedsYouCount: Int {
+        allRows(for: .needsYou).count
+    }
+
+    public var unhealthyHosts: [HostRecord] {
+        hosts.filter { host in
+            guard let state = hostStates[host.hostId] else { return host.isRevoked }
+            return !state.isHealthy
+        }
+    }
+
+    private func allRows(for bucket: InboxSectionBucket) -> [InboxRowModel] {
+        let hostNames = Dictionary(uniqueKeysWithValues: hosts.map { ($0.hostId, $0.displayName) })
+        let pendingTargetIds = Set(pendingOfflineActions.map(\.targetItemId))
+        var rows: [InboxRowModel] = []
+
+        for host in hosts {
+            guard let summary = summaries[host.hostId] else { continue }
+            let groupTitleMap = Dictionary(uniqueKeysWithValues: summary.groups.map { ($0.groupId, $0.title) })
+            let hostName = hostNames[host.hostId] ?? host.displayName
+
+            for item in summary.items {
+                let effectiveBucket: InboxSectionBucket
+                if item.isResolved || optimisticallyResolvedIds.contains(item.id) {
+                    effectiveBucket = .settled
+                } else {
+                    effectiveBucket = item.kind.defaultBucket
+                }
+                guard effectiveBucket == bucket else { continue }
+
+                let groupTitle = groupTitleMap[item.groupId] ?? item.groupTitleHint ?? item.groupId
+                rows.append(
+                    InboxRowModel(
+                        item: item,
+                        hostName: hostName,
+                        groupTitle: groupTitle,
+                        hasPendingOfflineAction: pendingTargetIds.contains(item.id)
+                    )
+                )
+            }
+        }
+
+        return rows.sorted { lhs, rhs in
+            if lhs.item.kind.priorityRank != rhs.item.kind.priorityRank {
+                return lhs.item.kind.priorityRank < rhs.item.kind.priorityRank
+            }
+            let lhsDate = lhs.item.sinceDate ?? .distantPast
+            let rhsDate = rhs.item.sinceDate ?? .distantPast
+            return lhsDate > rhsDate
+        }
+    }
+
+    private func filteredRows(for bucket: InboxSectionBucket) -> [InboxRowModel] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return allRows(for: bucket).filter { row in
+            if let selectedHostId, row.item.hostId != selectedHostId {
+                return false
+            }
+            if let selectedGroupKey, "\(row.item.hostId)::\(row.item.groupId)" != selectedGroupKey {
+                return false
+            }
+            if !query.isEmpty {
+                return row.item.summary.localizedCaseInsensitiveContains(query)
+                    || row.item.actorId.localizedCaseInsensitiveContains(query)
+                    || row.groupTitle.localizedCaseInsensitiveContains(query)
+                    || row.hostName.localizedCaseInsensitiveContains(query)
+            }
+            return true
+        }
+    }
+
+    // MARK: - One-Tap Actions & Offline Queue
+
+    public func approve(item: NeedsYouItem, note: String? = nil) async {
+        let action = OfflineAction(
+            hostId: item.hostId,
+            groupId: item.groupId,
+            targetItemId: item.id,
+            payload: .approve(
+                approvalId: item.approvalId,
+                sourceEventId: item.sourceEventId,
+                note: note
+            )
+        )
+        await submitAction(action, successMessage: "Approved")
+    }
+
+    public func deny(item: NeedsYouItem, reason: String? = nil) async {
+        let action = OfflineAction(
+            hostId: item.hostId,
+            groupId: item.groupId,
+            targetItemId: item.id,
+            payload: .deny(
+                approvalId: item.approvalId,
+                sourceEventId: item.sourceEventId,
+                reason: reason
+            )
+        )
+        await submitAction(action, successMessage: "Denied")
+    }
+
+    public func selectOption(item: NeedsYouItem, option: QuickOption, note: String? = nil) async {
+        let action = OfflineAction(
+            hostId: item.hostId,
+            groupId: item.groupId,
+            targetItemId: item.id,
+            payload: .selectOption(
+                sourceEventId: item.sourceEventId,
+                optionId: option.id,
+                note: note
+            )
+        )
+        await submitAction(action, successMessage: "Sent \(option.label)")
+    }
+
+    public func reply(to item: NeedsYouItem, text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let action = OfflineAction(
+            hostId: item.hostId,
+            groupId: item.groupId,
+            targetItemId: item.id,
+            payload: .reply(
+                sourceEventId: item.sourceEventId,
+                actorId: item.actorId,
+                text: trimmed
+            )
+        )
+        await submitAction(action, successMessage: "Reply sent")
+    }
+
+    /// 支持从系统交互通知栏直接触发审批/回复（无需先切进详情页）。
+    public func handleNotificationAction(
+        actionIdentifier: String,
+        userInfo: [String: String],
+        replyText: String? = nil
+    ) async {
+        guard let hostId = userInfo[CompanionNotificationIdentifiers.userInfoHostId],
+              let groupId = userInfo[CompanionNotificationIdentifiers.userInfoGroupId]
+        else { return }
+
+        let actorId = userInfo[CompanionNotificationIdentifiers.userInfoActorId] ?? "assistant"
+        let itemId = userInfo[CompanionNotificationIdentifiers.userInfoItemId] ?? "\(hostId)::\(groupId)"
+        let eventId = userInfo[CompanionNotificationIdentifiers.userInfoEventId]
+        let approvalId = userInfo[CompanionNotificationIdentifiers.userInfoApprovalId]
+
+        let payload: OfflineActionPayload?
+        switch actionIdentifier {
+        case CompanionNotificationIdentifiers.approveAction:
+            payload = .approve(approvalId: approvalId, sourceEventId: eventId, note: nil)
+        case CompanionNotificationIdentifiers.denyAction:
+            payload = .deny(approvalId: approvalId, sourceEventId: eventId, reason: nil)
+        case CompanionNotificationIdentifiers.quickReplyAction:
+            if let replyText, !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload = .reply(
+                    sourceEventId: eventId,
+                    actorId: actorId,
+                    text: replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            } else {
+                payload = nil
+            }
+        default:
+            payload = nil
+        }
+
+        guard let payload else { return }
+        let action = OfflineAction(
+            hostId: hostId,
+            groupId: groupId,
+            targetItemId: itemId,
+            payload: payload
+        )
+        await submitAction(action, successMessage: "Action synced")
+    }
+
+    private func submitAction(_ action: OfflineAction, successMessage: String) async {
+        // 先入离线持久化队列（自带 idempotencyKey），同时乐观将条目归入 Settled
+        optimisticallyResolvedIds.insert(action.targetItemId)
+        pendingOfflineActions = await offlineQueue.enqueue(action)
+        publishWidgetSnapshot()
+
+        let report = await flushOfflineQueue(silent: true)
+        if report.deliveredKeys.contains(action.idempotencyKey) {
+            showBanner(successMessage, tone: .success)
+            if let host = hosts.first(where: { $0.hostId == action.hostId }),
+               let refreshed = try? await adapter.fetchNeedsYou(host: host)
+            {
+                summaries[host.hostId] = refreshed
+                publishWidgetSnapshot()
+            }
+        } else if report.failedKeys.contains(action.idempotencyKey) {
+            optimisticallyResolvedIds.remove(action.targetItemId)
+            let reason = pendingOfflineActions
+                .first(where: { $0.idempotencyKey == action.idempotencyKey })?
+                .lastError ?? "Action rejected by host"
+            showBanner(reason, tone: .error)
+            publishWidgetSnapshot()
+        } else {
+            showBanner("Queued offline · will sync when reconnected", tone: .warning)
+        }
+    }
+
+    @discardableResult
+    public func flushOfflineQueue(silent: Bool = false) async -> QueueFlushReport {
+        let hostMap = Dictionary(uniqueKeysWithValues: hosts.map { ($0.hostId, $0) })
+        let report = await offlineQueue.flush(hostsById: hostMap) { [adapter] action, host in
+            try await adapter.executeAction(action, host: host)
+        }
+        pendingOfflineActions = await offlineQueue.pendingActions()
+        if !silent {
+            if !report.deliveredKeys.isEmpty {
+                showBanner("Synced \(report.deliveredKeys.count) queued action(s)", tone: .success)
+            } else if !report.failedKeys.isEmpty {
+                showBanner("Some queued actions need attention", tone: .error)
+            }
+        }
+        return report
+    }
+
+    public func discardOfflineAction(idempotencyKey: String) async {
+        if let action = pendingOfflineActions.first(where: { $0.idempotencyKey == idempotencyKey }) {
+            optimisticallyResolvedIds.remove(action.targetItemId)
+        }
+        pendingOfflineActions = await offlineQueue.remove(idempotencyKey: idempotencyKey)
+        publishWidgetSnapshot()
+    }
+
+    // MARK: - On-Demand Group Context (Lazy Load)
+
+    public func loadGroupContextIfNeeded(hostId: String, groupId: String, force: Bool = false) async {
+        let key = "\(hostId)::\(groupId)"
+        if !force && threadMessagesByKey[key] != nil { return }
+        guard !loadingThreadKeys.contains(key),
+              let host = hosts.first(where: { $0.hostId == hostId })
+        else { return }
+
+        loadingThreadKeys.insert(key)
+        defer { loadingThreadKeys.remove(key) }
+
+        do {
+            let messages = try await adapter.fetchGroupContext(host: host, groupId: groupId, limit: 12)
+            threadMessagesByKey[key] = messages
+        } catch {
+            showBanner(error.localizedDescription, tone: .warning)
+        }
+    }
+
+    // MARK: - QR Pairing & Host Management
+
+    public func completePairing(
+        payload: DevicePairingPayload,
+        endpoint: URL,
+        hostDisplayName: String,
+        deviceName: String
+    ) async throws -> HostRecord {
+        let identity = try identityStore.loadOrCreateIdentity()
+        let response = try await adapter.exchangePairing(
+            payload: payload,
+            endpoint: endpoint,
+            deviceName: deviceName,
+            identity: identity
+        )
+
+        try identityStore.saveDeviceToken(response.deviceToken, for: response.hostId)
+
+        let cleanName = hostDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = HostRecord(
+            hostId: response.hostId,
+            displayName: cleanName.isEmpty ? (payload.hostLabel ?? endpoint.host ?? response.hostId) : cleanName,
+            baseURL: endpoint,
+            hostPublicKey: payload.hostPublicKey,
+            deviceId: response.device.deviceId,
+            deviceName: response.device.deviceName,
+            scopes: response.device.scopes,
+            allowedGroups: response.device.allowedGroups,
+            pairedAt: response.device.pairedAt,
+            lastSyncedAt: Date(),
+            isDemo: false,
+            isRevoked: false
+        )
+
+        hosts = try await hostStore.upsert(record)
+        hostStates[record.hostId] = .online
+        showBanner("Paired with \(record.displayName)", tone: .success)
+        await refreshAll()
+        return record
+    }
+
+    /// 撤销单个 Host 并清理本机凭据与待发队列；其余 Host 完全不受影响。
+    public func revokeAndRemoveHost(_ host: HostRecord) async {
+        if !host.isDemo && !host.isRevoked {
+            try? await adapter.revokeDevice(host: host, deviceId: host.deviceId)
+        }
+        identityStore.deleteDeviceToken(for: host.hostId)
+        pendingOfflineActions = await offlineQueue.removeAll(forHostId: host.hostId)
+        summaries.removeValue(forKey: host.hostId)
+        hostStates.removeValue(forKey: host.hostId)
+        if selectedHostId == host.hostId {
+            selectedHostId = nil
+            selectedGroupKey = nil
+        }
+        if let updated = try? await hostStore.remove(hostId: host.hostId) {
+            hosts = updated
+        } else {
+            hosts.removeAll { $0.hostId == host.hostId }
+        }
+        publishWidgetSnapshot()
+        showBanner("Disconnected \(host.displayName)", tone: .neutral)
+    }
+
+    public func registerAPNsTokenAcrossHosts(_ hexToken: String, sandbox: Bool) async {
+        for host in hosts where !host.isRevoked && !host.isDemo {
+            let request = PushDeviceRegisterRequest(
+                platform: .apns,
+                deviceToken: hexToken,
+                deviceId: host.deviceId,
+                sandbox: sandbox
+            )
+            _ = try? await adapter.registerPushToken(host: host, request: request)
+        }
+    }
+
+    public func loadDevicePublicKeyFingerprint() -> String {
+        guard let identity = try? identityStore.loadOrCreateIdentity() else {
+            return "Unavailable"
+        }
+        let key = identity.publicKeyBase64
+        guard key.count > 16 else { return key }
+        return "\(key.prefix(8))…\(key.suffix(8))"
+    }
+
+    public func showBanner(_ message: String, tone: FeedbackBanner.Tone = .neutral) {
+        let current = FeedbackBanner(message: message, tone: tone)
+        banner = current
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard let self, self.banner?.id == current.id else { return }
+            self.banner = nil
+        }
+    }
+
+    // MARK: - Snapshot Sync (WidgetKit & ActivityKit)
+
+    private func publishWidgetSnapshot() {
+        let activeRows = allRows(for: .needsYou)
+        let approvalCount = activeRows.filter { $0.item.kind == .waitingApproval }.count
+        let replyCount = activeRows.filter { $0.item.kind == .waitingReply }.count
+        let errorCount = activeRows.filter { $0.item.kind == .memberError }.count
+        let workingCount = allGroups.filter { $0.runningCount > 0 }.count
+        let onlineCount = hosts.filter { hostStates[$0.hostId]?.isHealthy == true }.count
+
+        let topItems = activeRows.prefix(3).map { row in
+            CompanionWidgetSnapshot.PreviewItem(
+                id: row.id,
+                hostName: row.hostName,
+                groupTitle: row.groupTitle,
+                actorId: row.item.actorId,
+                kind: row.item.kind,
+                summary: row.item.summary
+            )
+        }
+
+        let snapshot = CompanionWidgetSnapshot(
+            updatedAt: Date(),
+            totalNeedsYouCount: activeRows.count,
+            waitingApprovalCount: approvalCount,
+            waitingReplyCount: replyCount,
+            memberErrorCount: errorCount,
+            activeWorkingGroupsCount: workingCount,
+            onlineHostsCount: onlineCount,
+            totalHostsCount: hosts.count,
+            topItems: topItems
+        )
+        SharedSnapshotBridge.save(snapshot, directoryURL: snapshotDirectoryURL)
+        onSnapshotUpdated?(snapshot)
+    }
+}
