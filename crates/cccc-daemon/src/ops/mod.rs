@@ -82,7 +82,7 @@ mod messaging_query;
 mod messaging_query_status;
 mod messaging_recipients;
 mod messaging_status;
-mod needs_you;
+pub(crate) mod needs_you;
 mod presentation;
 mod profile_access;
 mod profiles;

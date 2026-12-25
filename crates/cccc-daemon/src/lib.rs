@@ -17,6 +17,7 @@ mod process_tree;
 mod runtime_start_gate;
 mod server;
 mod server_actor_activity;
+mod server_apns_wake;
 mod server_automation;
 mod server_connection;
 mod server_connections;

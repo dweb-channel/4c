@@ -223,16 +223,29 @@ pub fn build_wake_payload(host_id: impl Into<String>, kind: NeedsYouKind) -> Pus
     PushWakePayload::from_needs_you(host_id, kind)
 }
 
-/// Constructs the standard iOS APNs wake-only JSON envelope for background
-/// wake + Notification Service Extension (`mutable-content: 1`) hydration.
+/// Constructs the standard iOS APNs wake-only JSON envelope for
+/// `apns-push-type: alert` + `UNNotificationServiceExtension` (`mutable-content: 1`).
 ///
-/// Strictly contains ONLY `aps`, `host_id`, and `event_kind` — zero message
-/// body, zero group title, and zero actor name.
+/// Apple requires a non-empty `aps.alert` object to invoke the Notification
+/// Service Extension; this alert is strictly a static generic string derived
+/// solely from `event_kind` — zero message body, zero group title, and zero
+/// actor name ever leave the host to APNs.
 #[must_use]
 pub fn build_apns_wake_envelope(host_id: impl Into<String>, kind: NeedsYouKind) -> Value {
     let wake = build_wake_payload(host_id, kind);
+    let fallback_body = match kind {
+        NeedsYouKind::WaitingApproval => "Approval needed",
+        NeedsYouKind::WaitingReply => "Reply needed",
+        NeedsYouKind::MemberError => "Member needs attention",
+        NeedsYouKind::DoneUnread => "New update",
+    };
     json!({
         "aps": {
+            "alert": {
+                "title": "4C",
+                "body": fallback_body,
+            },
+            "sound": "default",
             "content-available": 1,
             "mutable-content": 1,
         },
@@ -431,6 +444,9 @@ mod tests {
             3,
             "APNs envelope must carry only aps/host_id/event_kind"
         );
+        assert_eq!(apns["aps"]["alert"]["title"], "4C");
+        assert_eq!(apns["aps"]["alert"]["body"], "Reply needed");
+        assert_eq!(apns["aps"]["sound"], "default");
         assert_eq!(apns["aps"]["content-available"], 1);
         assert_eq!(apns["aps"]["mutable-content"], 1);
         assert_eq!(apns["host_id"], "12D3KooWHost");
