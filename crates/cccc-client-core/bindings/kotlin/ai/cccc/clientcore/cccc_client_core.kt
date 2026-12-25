@@ -782,6 +782,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_inbox(
     ): Int
+    external fun uniffi_cccc_client_core_checksum_method_clientcore_mark_read(
+    ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_messages(
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_pair(
@@ -854,6 +856,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cccc_client_core_fn_method_clientcore_inbox(`ptr`: Long,uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
+    external fun uniffi_cccc_client_core_fn_method_clientcore_mark_read(`ptr`: Long,`hostId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_messages(`ptr`: Long,`hostId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
     external fun uniffi_cccc_client_core_fn_method_clientcore_pair(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,
@@ -1029,10 +1033,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_inbox() and 0xFFFF) != 31709) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_mark_read() and 0xFFFF) != 17430) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_messages() and 0xFFFF) != 13831) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_pair() and 0xFFFF) != 7274) {
+    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_pair() and 0xFFFF) != 23028) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_refresh() and 0xFFFF) != 22963) {
@@ -1586,15 +1593,22 @@ public interface ClientCoreInterface {
     fun `inbox`(): Inbox
 
     /**
+     * Marks a Group as read up to `event_id`, which clears its unread entry.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    suspend fun `markRead`(`hostId`: kotlin.String, `groupId`: kotlin.String, `eventId`: kotlin.String)
+
+    /**
      * Cached messages of one Group, oldest first.
      */
     fun `messages`(`hostId`: kotlin.String, `groupId`: kotlin.String, `limit`: kotlin.UInt): List<Message>
 
     /**
-     * Pairs with the Host whose QR code was scanned. The code does not carry
-     * the Host's address, so the caller supplies it.
+     * Pairs with the Host whose QR code was scanned. `base_url` replaces the
+     * address in the code; it is needed when the code has none that this device
+     * can reach, for example because the Host's page was opened as `localhost`.
      */
-    suspend fun `pair`(`baseUrl`: kotlin.String, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String): HostView
+    suspend fun `pair`(`baseUrl`: kotlin.String?, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String): HostView
 
     /**
      * Updates every Host at once and returns the inbox. A Host that fails only
@@ -1838,6 +1852,35 @@ open class ClientCore: Disposable, AutoCloseable, ClientCoreInterface
 
 
     /**
+     * Marks a Group as read up to `event_id`, which clears its unread entry.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    @Throws(ClientException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `markRead`(`hostId`: kotlin.String, `groupId`: kotlin.String, `eventId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cccc_client_core_fn_method_clientcore_mark_read(
+                uniffiHandle,
+
+        FfiConverterString.lower(`hostId`),
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cccc_client_core_rust_future_free_void(future) },
+        // lift function
+        { },
+
+        // Error FFI converter
+        ClientException.ErrorHandler,
+    )
+    }
+
+
+    /**
      * Cached messages of one Group, oldest first.
      */
     @Throws(ClientException::class)override fun `messages`(`hostId`: kotlin.String, `groupId`: kotlin.String, `limit`: kotlin.UInt): List<Message> {
@@ -1858,18 +1901,19 @@ open class ClientCore: Disposable, AutoCloseable, ClientCoreInterface
 
 
     /**
-     * Pairs with the Host whose QR code was scanned. The code does not carry
-     * the Host's address, so the caller supplies it.
+     * Pairs with the Host whose QR code was scanned. `base_url` replaces the
+     * address in the code; it is needed when the code has none that this device
+     * can reach, for example because the Host's page was opened as `localhost`.
      */
     @Throws(ClientException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `pair`(`baseUrl`: kotlin.String, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String) : HostView {
+    override suspend fun `pair`(`baseUrl`: kotlin.String?, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String) : HostView {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cccc_client_core_fn_method_clientcore_pair(
                 uniffiHandle,
 
-        FfiConverterString.lower(`baseUrl`),
+        FfiConverterOptionalString.lower(`baseUrl`),
         FfiConverterString.lower(`qrPayload`),
         FfiConverterString.lower(`deviceName`),
         FfiConverterString.lower(`label`),
@@ -2585,7 +2629,7 @@ public object FfiConverterTypeEventListener: FfiConverter<EventListener, Long> {
 
 /**
  * The platform's own secret storage: Keychain on Apple, Keystore on Android.
- * Private keys and device tokens go here and nowhere else.
+ * Private keys go here and nowhere else.
  */
 public interface SecureStore {
 
@@ -2603,7 +2647,7 @@ public interface SecureStore {
 
 /**
  * The platform's own secret storage: Keychain on Apple, Keystore on Android.
- * Private keys and device tokens go here and nowhere else.
+ * Private keys go here and nowhere else.
  */
 open class SecureStoreImpl: Disposable, AutoCloseable, SecureStore
 {

@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 use crate::actions::{answer_subject, decision_subject};
-use crate::api::{HostApi, Http, parse_base_url};
+use crate::api::{ClockOffset, HostApi, Http, parse_base_url};
 use crate::credentials::Credential;
 use crate::store::{Host, Store};
 use crate::{
@@ -46,6 +46,7 @@ struct Session {
     online: bool,
     /// Kept in memory so that a phone locked later can still sync.
     credential: Option<(String, Arc<Credential>)>,
+    clock: ClockOffset,
     /// One sender at a time keeps a Host's actions in order.
     sending: Arc<tokio::sync::Mutex<()>>,
 }
@@ -92,17 +93,18 @@ impl ClientCore {
         }))
     }
 
-    /// Pairs with the Host whose QR code was scanned. The code does not carry
-    /// the Host's address, so the caller supplies it.
+    /// Pairs with the Host whose QR code was scanned. `base_url` replaces the
+    /// address in the code; it is needed when the code has none that this device
+    /// can reach, for example because the Host's page was opened as `localhost`.
     pub async fn pair(
         self: Arc<Self>,
-        base_url: String,
+        base_url: Option<String>,
         qr_payload: String,
         device_name: String,
         label: String,
     ) -> Result<HostView, ClientError> {
-        let base = parse_base_url(&base_url)?;
         let qr = PairingQr::parse(&qr_payload)?;
+        let base = qr.address(base_url.as_deref())?;
         let name = format!("cccc.device.{}", uuid::Uuid::new_v4().simple());
         let credential = Credential::generate()?;
         // The code works once. Find out that secrets cannot be stored before using it.
@@ -115,7 +117,6 @@ impl ClientCore {
                 return Err(error);
             }
         };
-        let credential = credential.with_token(paired.device_token);
         let replaced = self.store.host(&paired.host_id)?;
         let host = Host {
             host_id: paired.host_id,
@@ -127,10 +128,7 @@ impl ClientCore {
             push_device_id: None,
             revoked: false,
         };
-        let saved = credential
-            .save(&self.secrets, &host.credential)
-            .and_then(|()| self.store.put_host(&host));
-        if let Err(error) = saved {
+        if let Err(error) = self.store.put_host(&host) {
             self.forget_secret(&host.credential);
             return Err(error);
         }
@@ -277,6 +275,22 @@ impl ClientCore {
         self.messages(host_id, group_id, limit)
     }
 
+    /// Marks a Group as read up to `event_id`, which clears its unread entry.
+    /// Safe to repeat, so it is not queued: call it again if it fails.
+    pub async fn mark_read(
+        &self,
+        host_id: String,
+        group_id: String,
+        event_id: String,
+    ) -> Result<(), ClientError> {
+        let (host, api) = self.connect(&host_id)?;
+        let path = ["groups", &group_id, "inbox", "user", "read"];
+        let body = serde_json::json!({"event_id": event_id});
+        let result = api.post::<Value>(&path, &body).await;
+        self.settle(&host, result)?;
+        self.sync_host(&host_id).await
+    }
+
     /// Stores an action, then tries to send it. An unreachable Host is not an
     /// error: the action stays pending and is sent later.
     ///
@@ -310,7 +324,11 @@ impl ClientCore {
         if action.state == ActionState::Pending {
             match self.send_pending(&host_id).await {
                 Ok(())
-                | Err(ClientError::Unavailable { .. } | ClientError::SecureStorage { .. }) => {}
+                | Err(
+                    ClientError::Unavailable { .. }
+                    | ClientError::HostMismatch
+                    | ClientError::SecureStorage { .. },
+                ) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -374,11 +392,12 @@ impl ClientCore {
     /// The connection to an active Host.
     pub(crate) fn connect(&self, host_id: &str) -> Result<(Host, HostApi), ClientError> {
         let host = self.active(host_id)?;
-        let cached = self
-            .sessions()
-            .get(host_id)
-            .and_then(|session| session.credential.clone())
-            .filter(|(device_id, _)| *device_id == host.device_id);
+        let (cached, clock) = {
+            let mut sessions = self.sessions();
+            let session = sessions.entry(host_id.to_owned()).or_default();
+            (session.credential.clone(), session.clock.clone())
+        };
+        let cached = cached.filter(|(device_id, _)| *device_id == host.device_id);
         let credential = match cached {
             Some((_, credential)) => credential,
             None => {
@@ -390,8 +409,14 @@ impl ClientCore {
                 loaded
             }
         };
-        let base = parse_base_url(&host.base_url)?;
-        let api = HostApi::new(self.http.clone(), base, host.device_id.clone(), credential);
+        let api = HostApi {
+            http: self.http.clone(),
+            base: parse_base_url(&host.base_url)?,
+            host_id: host.host_id.clone(),
+            device_id: host.device_id.clone(),
+            credential,
+            clock,
+        };
         Ok((host, api))
     }
 

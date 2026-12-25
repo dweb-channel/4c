@@ -310,6 +310,11 @@ RustBuffer uniffi_cccc_client_core_fn_method_clientcore_hosts(uint64_t ptr, Rust
 RustBuffer uniffi_cccc_client_core_fn_method_clientcore_inbox(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_FN_METHOD_CLIENTCORE_MARK_READ
+#define UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_FN_METHOD_CLIENTCORE_MARK_READ
+uint64_t uniffi_cccc_client_core_fn_method_clientcore_mark_read(uint64_t ptr, RustBuffer host_id, RustBuffer group_id, RustBuffer event_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_FN_METHOD_CLIENTCORE_MESSAGES
 #define UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_FN_METHOD_CLIENTCORE_MESSAGES
 RustBuffer uniffi_cccc_client_core_fn_method_clientcore_messages(uint64_t ptr, RustBuffer host_id, RustBuffer group_id, uint32_t limit, RustCallStatus *_Nonnull out_status
@@ -701,6 +706,12 @@ uint16_t uniffi_cccc_client_core_checksum_method_clientcore_hosts(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_CHECKSUM_METHOD_CLIENTCORE_INBOX
 #define UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_CHECKSUM_METHOD_CLIENTCORE_INBOX
 uint16_t uniffi_cccc_client_core_checksum_method_clientcore_inbox(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_CHECKSUM_METHOD_CLIENTCORE_MARK_READ
+#define UNIFFI_FFIDEF_UNIFFI_CCCC_CLIENT_CORE_CHECKSUM_METHOD_CLIENTCORE_MARK_READ
+uint16_t uniffi_cccc_client_core_checksum_method_clientcore_mark_read(void
 
 );
 #endif

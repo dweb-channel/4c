@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -94,6 +94,10 @@ struct Fake {
     /// Body of every control call received.
     calls: Vec<Value>,
     refuse: Option<&'static str>,
+    /// Seconds this Host's clock is ahead of the device's.
+    clock_ahead: i64,
+    /// Another Host now answers here, one that never knew the device.
+    replaced: bool,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -116,9 +120,24 @@ async fn fake_exchange(State(fake): State<Shared>) -> Json<Value> {
     }}))
 }
 
-async fn fake_needs_you(State(fake): State<Shared>) -> Response {
+async fn fake_identity(State(fake): State<Shared>) -> Json<Value> {
     let fake = fake.lock().expect("fake");
-    if fake.revoked {
+    let host_id = if fake.replaced {
+        "someone else"
+    } else {
+        &fake.host_id
+    };
+    let server_time = chrono::Utc::now().timestamp() + fake.clock_ahead;
+    Json(json!({"ok": true, "result":
+        {"host_id": host_id, "host_public_key": "", "server_time": server_time}}))
+}
+
+async fn fake_needs_you(State(fake): State<Shared>, headers: HeaderMap) -> Response {
+    let fake = fake.lock().expect("fake");
+    let signed_at = headers["x-cccc-device-timestamp"].to_str().expect("text");
+    let signed_at: i64 = signed_at.parse().expect("seconds");
+    let skew = chrono::Utc::now().timestamp() + fake.clock_ahead - signed_at;
+    if fake.revoked || fake.replaced || skew.abs() > 300 {
         return refusal(StatusCode::UNAUTHORIZED, "auth_required");
     }
     // The same Group, member and request on every Host: only `host_id` differs.
@@ -170,6 +189,7 @@ async fn fake_host(host_id: &str) -> (Shared, String) {
     }));
     let app = Router::new()
         .route("/api/v1/devices/pairing/exchange", post(fake_exchange))
+        .route("/api/v1/host/identity", get(fake_identity))
         .route("/api/v1/needs-you", get(fake_needs_you))
         .route("/api/v1/events/stream", get(fake_stream))
         .route(
@@ -188,7 +208,7 @@ async fn pair_fake(client: &Client, host_id: &str) -> (Shared, String) {
         .core
         .clone()
         .pair(
-            address.clone(),
+            Some(address.clone()),
             qr.to_string(),
             "phone".into(),
             host_id.into(),
@@ -281,6 +301,35 @@ async fn an_offline_or_revoked_host_leaves_the_others_working() {
             .await,
         Err(ClientError::Revoked)
     );
+}
+
+#[tokio::test]
+async fn a_wrong_clock_or_another_host_is_not_a_revocation() {
+    let client = client();
+    let (fake, _) = pair_fake(&client, "host").await;
+    edit(&fake, |fake| fake.clock_ahead = 3600);
+    let inbox = client.core.refresh().await.expect("inbox");
+    assert_eq!(inbox.hosts[0].status, HostStatus::Online);
+    assert_eq!(inbox.entries.len(), 1);
+
+    edit(&fake, |fake| {
+        fake.replaced = true;
+        fake.lose_answer = true;
+    });
+    let waiting = client.core.submit("host".into(), decide(true), None).await;
+    assert_eq!(waiting.expect("stored").state, ActionState::Pending);
+    assert_eq!(
+        client.core.refresh_host("host".into()).await,
+        Err(ClientError::HostMismatch)
+    );
+    let inbox = client.core.inbox().expect("inbox");
+    assert_eq!(inbox.hosts[0].status, HostStatus::Offline);
+    assert_eq!(inbox.entries.len(), 1);
+    assert_eq!(
+        client.core.actions("host".into()).expect("actions").len(),
+        1
+    );
+    assert_eq!(client.secrets.count(), 1);
 }
 
 #[tokio::test]
@@ -421,12 +470,13 @@ async fn works_with_a_real_host_from_pairing_to_revocation() {
     .await;
     let question = asked["event"]["id"].as_str().expect("question").to_owned();
 
-    // Drops the bearer token on the way, so the Host has to accept the signature.
     let web = cccc_web::app(home.clone());
-    let signed_only = Router::new().fallback(any(move |mut request: Request| {
+    let signed_only = Router::new().fallback(any(move |request: Request| {
         let web = web.clone();
         async move {
-            request.headers_mut().remove("authorization");
+            if request.headers().contains_key("authorization") {
+                return StatusCode::IM_A_TEAPOT.into_response();
+            }
             tower_call(web, request).await
         }
     }));
@@ -440,7 +490,7 @@ async fn works_with_a_real_host_from_pairing_to_revocation() {
         .core
         .clone()
         .pair(
-            address.clone(),
+            Some(address.clone()),
             session.qr_payload,
             "phone".into(),
             "Mac".into(),
@@ -557,6 +607,16 @@ async fn works_with_a_real_host_from_pairing_to_revocation() {
     let newer = sync().await.expect("only the new one");
     assert_eq!(newer[..2], messages[1..]);
     assert_eq!(newer[2].text, "Later");
+
+    assert_eq!(core.refresh().await.expect("inbox").entries.len(), 1);
+    core.mark_read(
+        host_id.clone(),
+        group.group_id.clone(),
+        newer[2].event_id.clone(),
+    )
+    .await
+    .expect("read");
+    assert!(core.inbox().expect("inbox").entries.is_empty());
 
     let reply = ActionRequest::Reply {
         group_id: group.group_id.clone(),
