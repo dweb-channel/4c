@@ -22,6 +22,7 @@ pub mod capability_legacy;
 #[cfg(test)]
 mod capability_legacy_tests;
 pub mod capability_recommendations;
+pub mod chet_attachments;
 pub mod chet_history;
 pub mod chet_home;
 pub mod chets;

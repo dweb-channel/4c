@@ -44,6 +44,8 @@ mod realtime_tests;
 pub(crate) mod restart;
 mod sessions_lifecycle;
 mod sessions_start;
+#[cfg(test)]
+pub(crate) use sessions_start::format_chet_text_input;
 #[cfg(all(test, unix))]
 mod socket_tests;
 pub(crate) mod start_error;

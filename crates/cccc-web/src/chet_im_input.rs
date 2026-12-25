@@ -121,6 +121,8 @@ async fn dispatch(
     let request = TextRequest {
         text: prompt_for(&state.home, input),
         context: None,
+        groups: Vec::new(),
+        attachments: Vec::new(),
     };
     let preparation = state.codex_voice.track_chet_preparation(id);
     // Listed before submission: the Runtime may report the turn first.
