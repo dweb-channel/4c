@@ -47,7 +47,16 @@ pub struct PairingSessionResponse {
     pub expires_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// False when the Web server is bound only to loopback (e.g. `127.0.0.1`)
+    /// and no external/tunnel `base_url` was supplied, so the UI warns the user
+    /// instead of rendering an unreachable LAN QR code.
+    #[serde(default = "default_true")]
+    pub lan_reachable: bool,
     pub qr_payload: String,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// Pairing redemption request proving ownership of the device's Ed25519 keypair.

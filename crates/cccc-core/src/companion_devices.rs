@@ -175,6 +175,12 @@ impl CompanionDeviceStore {
         }
         let qr_payload = qr_map.to_string();
 
+        let lan_reachable = base_url.as_deref().is_none_or(|url| {
+            url::Url::parse(url)
+                .map(|parsed| !crate::local_network::is_loopback_url(&parsed))
+                .unwrap_or(true)
+        });
+
         Ok(PairingSessionResponse {
             pairing_id,
             pairing_code,
@@ -185,6 +191,7 @@ impl CompanionDeviceStore {
             allowed_groups,
             expires_at,
             base_url,
+            lan_reachable,
             qr_payload,
         })
     }

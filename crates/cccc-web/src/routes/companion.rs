@@ -74,28 +74,39 @@ async fn create_pairing(
     headers: HeaderMap,
     Json(mut body): Json<PairingSessionCreateRequest>,
 ) -> ApiResult {
-    let has_explicit_base_url = body
+    let explicit_base_url = body
         .base_url
         .as_deref()
-        .is_some_and(|value| !value.trim().is_empty());
-    if !has_explicit_base_url {
-        body.base_url = derive_pairing_base_url(&state, &headers);
-    }
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let lan_reachable = if let Some(url) = explicit_base_url {
+        !is_loopback_or_unspecified_url(&url)
+    } else {
+        let (derived, reachable) = derive_pairing_base_url(&state, &headers);
+        body.base_url = derived;
+        reachable
+    };
     let home = state.home.clone();
-    let session = tokio::task::spawn_blocking(move || {
+    let mut session = tokio::task::spawn_blocking(move || {
         CompanionDeviceStore::new(home)?.create_pairing_session(body)
     })
     .await
     .map_err(|_| ApiError::unavailable("pairing_failed", "pairing task failed"))?
     .map_err(map_io_error)?;
+    session.lan_reachable = lan_reachable;
     Ok(success(json!(session)))
 }
 
 /// Derives a clean `http(s)://...` base URL from `Origin` or `Host` + TLS state
-/// when the pairing request omits an explicit `base_url`, automatically replacing
-/// loopback/unspecified hosts (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`) with
-/// a phone-reachable LAN IPv4 address when available.
-fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
+/// when the pairing request omits an explicit `base_url`.
+///
+/// Only rewrites loopback/unspecified hosts (`localhost`, `127.0.0.1`, `::1`,
+/// `0.0.0.0`) to a LAN IPv4 when the Web server is actually bound to a
+/// non-loopback address (`state.live_binding.host`); otherwise keeps the
+/// original address and marks `lan_reachable = false` so the UI never shows a
+/// fake unreachable QR code or silently widens network exposure.
+fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> (Option<String>, bool) {
     let raw = if let Some(origin) = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
@@ -107,23 +118,82 @@ fn derive_pairing_base_url(state: &AppState, headers: &HeaderMap) -> Option<Stri
                     .chars()
                     .any(|ch| ch.is_control() || ch.is_whitespace())
         }) {
-        origin.to_owned()
+        Some(origin.to_owned())
     } else if let Some(origin) = crate::request_origin::served_origin(state, headers) {
-        origin.trim_end_matches('/').to_owned()
+        Some(origin.trim_end_matches('/').to_owned())
     } else {
-        let host = headers
+        headers
             .get(header::HOST)
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
-            .filter(|value| !value.is_empty())?;
-        let scheme = if crate::request_origin::is_https(state, headers) {
-            "https"
-        } else {
-            "http"
-        };
-        format!("{scheme}://{host}")
+            .filter(|value| !value.is_empty())
+            .map(|host| {
+                let scheme = if crate::request_origin::is_https(state, headers) {
+                    "https"
+                } else {
+                    "http"
+                };
+                format!("{scheme}://{host}")
+            })
     };
-    Some(rewrite_loopback_base_url(&raw, preferred_lan_ipv4()))
+    let Some(raw) = raw else {
+        return (None, !is_loopback_bind_host(&state.live_binding.host));
+    };
+    let (resolved, reachable) =
+        resolve_pairing_base_url(&raw, &state.live_binding.host, preferred_lan_ipv4());
+    (Some(resolved), reachable)
+}
+
+fn is_loopback_bind_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    bare.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_loopback_or_unspecified_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    let is_unspecified = matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(ip)) if ip.is_unspecified()
+    ) || matches!(
+        parsed.host(),
+        Some(url::Host::Ipv6(ip)) if ip.is_unspecified()
+    );
+    cccc_core::local_network::is_loopback_url(&parsed) || is_unspecified
+}
+
+fn resolve_pairing_base_url(
+    raw: &str,
+    bind_host: &str,
+    lan_ip: Option<std::net::Ipv4Addr>,
+) -> (String, bool) {
+    if !is_loopback_or_unspecified_url(raw) {
+        return (raw.to_owned(), true);
+    }
+    // Never fabricate a LAN IP when the Web listener is bound only to loopback.
+    if is_loopback_bind_host(bind_host) {
+        return (raw.to_owned(), false);
+    }
+    let Some(lan_ip) = lan_ip else {
+        return (raw.to_owned(), false);
+    };
+    let Ok(mut parsed) = url::Url::parse(raw) else {
+        return (raw.to_owned(), false);
+    };
+    if parsed.set_ip_host(std::net::IpAddr::V4(lan_ip)).is_ok() {
+        (parsed.as_str().trim_end_matches('/').to_owned(), true)
+    } else {
+        (raw.to_owned(), false)
+    }
 }
 
 /// Picks an active non-loopback RFC1918 IPv4 address (`192.168.*` > `10.*` >
@@ -154,30 +224,6 @@ fn preferred_lan_ipv4() -> Option<std::net::Ipv4Addr> {
         }
     }
     crate::network::detect_lan_ipv4()
-}
-
-fn rewrite_loopback_base_url(raw: &str, lan_ip: Option<std::net::Ipv4Addr>) -> String {
-    let Some(lan_ip) = lan_ip else {
-        return raw.to_owned();
-    };
-    let Ok(mut parsed) = url::Url::parse(raw) else {
-        return raw.to_owned();
-    };
-    let is_unspecified = matches!(
-        parsed.host(),
-        Some(url::Host::Ipv4(ip)) if ip.is_unspecified()
-    ) || matches!(
-        parsed.host(),
-        Some(url::Host::Ipv6(ip)) if ip.is_unspecified()
-    );
-    if !cccc_core::local_network::is_loopback_url(&parsed) && !is_unspecified {
-        return raw.to_owned();
-    }
-    if parsed.set_ip_host(std::net::IpAddr::V4(lan_ip)).is_ok() {
-        parsed.as_str().trim_end_matches('/').to_owned()
-    } else {
-        raw.to_owned()
-    }
 }
 
 async fn exchange_pairing(
@@ -414,23 +460,23 @@ mod tests {
         assert_eq!(id_body["host_public_key"], pairing["host_public_key"]);
         assert!(id_body["server_time"].as_i64().is_some_and(|ts| ts > 0));
 
-        // 1c. Loopback hosts rewrite to LAN IPv4 while preserving scheme/port; LAN hosts stay intact.
+        // 1c. Only rewrite loopback to LAN IPv4 when Web is actually bound to a non-loopback address.
         let lan = Some(std::net::Ipv4Addr::new(192, 168, 1, 23));
         assert_eq!(
-            super::rewrite_loopback_base_url("http://localhost:8848", lan),
-            "http://192.168.1.23:8848"
+            super::resolve_pairing_base_url("http://localhost:8848", "127.0.0.1", lan),
+            ("http://localhost:8848".into(), false)
         );
         assert_eq!(
-            super::rewrite_loopback_base_url("https://127.0.0.1:9443", lan),
-            "https://192.168.1.23:9443"
+            super::resolve_pairing_base_url("http://localhost:8848", "0.0.0.0", lan),
+            ("http://192.168.1.23:8848".into(), true)
         );
         assert_eq!(
-            super::rewrite_loopback_base_url("http://0.0.0.0:8848", lan),
-            "http://192.168.1.23:8848"
+            super::resolve_pairing_base_url("https://127.0.0.1:9443", "::", lan),
+            ("https://192.168.1.23:9443".into(), true)
         );
         assert_eq!(
-            super::rewrite_loopback_base_url("http://10.0.0.8:8848", lan),
-            "http://10.0.0.8:8848"
+            super::resolve_pairing_base_url("http://10.0.0.8:8848", "127.0.0.1", lan),
+            ("http://10.0.0.8:8848".into(), true)
         );
 
         // 2. Companion device exchanges pairing publicly using its Ed25519 keypair.
