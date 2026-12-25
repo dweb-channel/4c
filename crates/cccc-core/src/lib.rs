@@ -25,6 +25,7 @@ pub mod capability_recommendations;
 pub mod chet_attachments;
 pub mod chet_history;
 pub mod chet_home;
+pub mod chet_linked_groups;
 pub mod chets;
 pub mod claude_pty_session;
 pub mod cloudflared;
