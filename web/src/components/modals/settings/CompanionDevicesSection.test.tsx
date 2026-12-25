@@ -49,6 +49,22 @@ it("renders QR SVG on pairing, clears credential when closed, and revokes paired
   mocks.createPairing.mockResolvedValueOnce({
     ok: true,
     result: {
+      pairing_id: "pair_0",
+      pairing_code: "code_0",
+      host_id: "host_1",
+      host_public_key: "hpk_1",
+      label: "",
+      scopes: ["read", "reply", "approve"],
+      allowed_groups: [],
+      expires_at: new Date(Date.now() + 180_000).toISOString(),
+      base_url: "http://127.0.0.1:8848",
+      lan_reachable: false,
+      qr_payload: "cccc://pair?v=1&id=pair_0&code=code_0",
+    },
+  });
+  mocks.createPairing.mockResolvedValueOnce({
+    ok: true,
+    result: {
       pairing_id: "pair_1",
       pairing_code: "secret_code",
       host_id: "host_1",
@@ -57,6 +73,8 @@ it("renders QR SVG on pairing, clears credential when closed, and revokes paired
       scopes: ["read", "reply", "approve"],
       allowed_groups: [],
       expires_at: new Date(Date.now() + 180_000).toISOString(),
+      base_url: "https://cccc.example.com",
+      lan_reachable: true,
       qr_payload: "cccc://pair?v=1&id=pair_1&code=secret_code",
     },
   });
@@ -132,7 +150,31 @@ it("renders QR SVG on pairing, clears credential when closed, and revokes paired
       scopes: ["read", "reply", "approve"],
       ttl_seconds: 300,
     });
+    // lan_reachable=false 时不展示扫不通的二维码，改提示输入外部地址。
+    expect(document.body.querySelector("[data-companion-lan-unreachable]")).not.toBeNull();
+    expect(document.body.querySelector("[data-companion-qr-svg]")).toBeNull();
+
+    const urlInput = document.body.querySelector<HTMLInputElement>("#companion-external-base-url")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(urlInput, "https://cccc.example.com");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const genWithUrlBtn = [...document.body.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "webAccess.companion.generateWithUrl",
+    )!;
+    await act(async () => genWithUrlBtn.click());
+
+    expect(mocks.createPairing).toHaveBeenLastCalledWith({
+      label: "",
+      scopes: ["read", "reply", "approve"],
+      ttl_seconds: 300,
+      base_url: "https://cccc.example.com",
+    });
     expect(document.body.querySelector("[data-companion-qr-svg]")).not.toBeNull();
+    expect(document.body.querySelector("[data-companion-qr-base-url]")?.textContent).toContain(
+      "https://cccc.example.com",
+    );
 
     // 关闭弹窗后立即清除内存中的 QR 会话，再打开回到初始配置表。
     const doneBtn = [...document.body.querySelectorAll("button")].find(

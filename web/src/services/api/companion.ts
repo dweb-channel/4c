@@ -38,6 +38,7 @@ export type PairingSessionCreateRequest = {
   scopes: DeviceScope[];
   allowed_groups?: string[];
   ttl_seconds?: number;
+  base_url?: string;
 };
 
 export type PairingSessionResponse = {
@@ -49,6 +50,8 @@ export type PairingSessionResponse = {
   scopes: DeviceScope[];
   allowed_groups: string[];
   expires_at: string;
+  base_url?: string | null;
+  lan_reachable?: boolean;
   qr_payload: string;
 };
 

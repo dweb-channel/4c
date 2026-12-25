@@ -331,7 +331,10 @@ export function SettingsNotice({
           <span
             aria-hidden="true"
             data-status-dot={tone === "error" ? "failed" : "attention"}
-            className="mt-[7px] h-1.5 w-1.5 shrink-0"
+            className={classNames(
+              "mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full",
+              tone === "error" ? "bg-rose-500 dark:bg-rose-400" : "bg-amber-500 dark:bg-amber-400",
+            )}
           />
         )}
         <div className="min-w-0 flex-1">{children}</div>

@@ -113,12 +113,16 @@ export function CompanionPairingDialog({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
   const [showPayload, setShowPayload] = useState(false);
+  const [editingBaseUrl, setEditingBaseUrl] = useState(false);
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
 
   const clearSensitiveState = useCallback(() => {
     setSession(null);
     setError("");
     setCopied(false);
     setShowPayload(false);
+    setEditingBaseUrl(false);
+    setCustomBaseUrl("");
     setCreating(false);
     setLabel("");
     setScopes([...ALL_DEVICE_SCOPES]);
@@ -153,30 +157,37 @@ export function CompanionPairingDialog({
     );
   }, []);
 
-  const handleCreate = useCallback(async () => {
-    if (scopes.length === 0 || creating) return;
-    setCreating(true);
-    setError("");
-    setCopied(false);
-    setShowPayload(false);
-    try {
-      const resp = await createCompanionPairing({
-        label: label.trim(),
-        scopes,
-        ttl_seconds: DEFAULT_PAIRING_TTL_SECONDS,
-      });
-      if (!resp.ok) {
-        setError(resp.error.message || t("webAccess.companion.pairingFailed"));
-        return;
+  const handleCreate = useCallback(
+    async (baseUrlOverride?: string) => {
+      if (scopes.length === 0 || creating) return;
+      const trimmedBaseUrl = baseUrlOverride?.trim();
+      setCreating(true);
+      setError("");
+      setCopied(false);
+      setShowPayload(false);
+      try {
+        const resp = await createCompanionPairing({
+          label: label.trim(),
+          scopes,
+          ttl_seconds: DEFAULT_PAIRING_TTL_SECONDS,
+          ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+        });
+        if (!resp.ok) {
+          setError(resp.error.message || t("webAccess.companion.pairingFailed"));
+          return;
+        }
+        setSession(resp.result);
+        setEditingBaseUrl(false);
+        setCustomBaseUrl(resp.result.lan_reachable === false ? "" : resp.result.base_url || "");
+        setNowMs(Date.now());
+      } catch {
+        setError(t("webAccess.companion.pairingFailed"));
+      } finally {
+        setCreating(false);
       }
-      setSession(resp.result);
-      setNowMs(Date.now());
-    } catch {
-      setError(t("webAccess.companion.pairingFailed"));
-    } finally {
-      setCreating(false);
-    }
-  }, [creating, label, scopes, t]);
+    },
+    [creating, label, scopes, t],
+  );
 
   const handleCopyPayload = useCallback(async () => {
     if (!session?.qr_payload) return;
@@ -192,8 +203,9 @@ export function CompanionPairingDialog({
 
   if (!open) return null;
 
+  const lanReachable = session ? session.lan_reachable !== false : true;
   const remainingSeconds = session ? secondsUntil(session.expires_at, nowMs) : 0;
-  const expired = Boolean(session) && remainingSeconds <= 0;
+  const expired = Boolean(session) && lanReachable && remainingSeconds <= 0;
 
   return (
     <BodyPortal>
@@ -221,9 +233,11 @@ export function CompanionPairingDialog({
                 {t("webAccess.companion.pairDialogTitle")}
               </h3>
               <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                {session
-                  ? t("webAccess.companion.scanSubtitle")
-                  : t("webAccess.companion.pairDialogSubtitle")}
+                {!session
+                  ? t("webAccess.companion.pairDialogSubtitle")
+                  : lanReachable
+                    ? t("webAccess.companion.scanSubtitle")
+                    : t("webAccess.companion.unreachableSubtitle")}
               </p>
             </div>
             <button
@@ -238,7 +252,7 @@ export function CompanionPairingDialog({
 
           <div className={`${settingsDialogBodyClass} overflow-y-auto`}>
             {error ? (
-              <SettingsNotice tone="error" role="alert">
+              <SettingsNotice tone="error" role="alert" className="mb-3">
                 {error}
               </SettingsNotice>
             ) : null}
@@ -295,6 +309,43 @@ export function CompanionPairingDialog({
                   </div>
                 </div>
               </div>
+            ) : !lanReachable ? (
+              <div className="space-y-4" data-companion-lan-unreachable>
+                <SettingsNotice tone="warning" role="status">
+                  {t("webAccess.companion.lanUnreachableHint")}
+                </SettingsNotice>
+
+                <div className="space-y-2">
+                  <label htmlFor="companion-external-base-url" className={labelClass(isDark)}>
+                    {t("webAccess.companion.externalUrlLabel")}
+                  </label>
+                  <input
+                    id="companion-external-base-url"
+                    type="url"
+                    value={customBaseUrl}
+                    onChange={(event) => setCustomBaseUrl(event.target.value)}
+                    placeholder={t("webAccess.companion.externalUrlPlaceholder")}
+                    className={inputClass(isDark)}
+                    autoFocus
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={creating || !customBaseUrl.trim()}
+                    onClick={() => void handleCreate(customBaseUrl)}
+                    className={cn(
+                      buttonVariants({ variant: "default", size: "sm" }),
+                      "min-w-0 whitespace-normal disabled:pointer-events-auto",
+                    )}
+                  >
+                    {creating
+                      ? t("webAccess.companion.generating")
+                      : t("webAccess.companion.generateWithUrl")}
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-col items-center gap-4">
                 <QrMatrixSvg
@@ -302,6 +353,51 @@ export function CompanionPairingDialog({
                   label={t("webAccess.companion.qrAriaLabel")}
                   expired={expired}
                 />
+
+                {session.base_url ? (
+                  <div className="w-full space-y-2" data-companion-qr-base-url>
+                    <div className="flex items-center justify-center gap-2 text-xs text-[var(--color-text-muted)]">
+                      <span className="max-w-full truncate font-mono text-[11px] text-[var(--color-text-secondary)]">
+                        {session.base_url}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingBaseUrl((prev) => !prev);
+                          setCustomBaseUrl(session.base_url || "");
+                        }}
+                        className="shrink-0 text-[11px] text-[var(--color-text-tertiary)] underline-offset-2 hover:text-[var(--color-text-primary)] hover:underline"
+                      >
+                        {editingBaseUrl ? t("common:cancel") : t("webAccess.companion.changeUrl")}
+                      </button>
+                    </div>
+                    {editingBaseUrl ? (
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="url"
+                          value={customBaseUrl}
+                          onChange={(event) => setCustomBaseUrl(event.target.value)}
+                          placeholder={t("webAccess.companion.externalUrlPlaceholder")}
+                          aria-label={t("webAccess.companion.externalUrlLabel")}
+                          className={`${inputClass(isDark)} flex-1 text-xs`}
+                        />
+                        <button
+                          type="button"
+                          disabled={creating || !customBaseUrl.trim()}
+                          onClick={() => void handleCreate(customBaseUrl)}
+                          className={cn(
+                            buttonVariants({ variant: "default", size: "sm" }),
+                            "shrink-0 whitespace-nowrap disabled:pointer-events-auto",
+                          )}
+                        >
+                          {creating
+                            ? t("webAccess.companion.generating")
+                            : t("webAccess.companion.regenerate")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
                   {expired ? (
@@ -356,7 +452,7 @@ export function CompanionPairingDialog({
                   {expired ? (
                     <button
                       type="button"
-                      onClick={() => void handleCreate()}
+                      onClick={() => void handleCreate(session.base_url || undefined)}
                       disabled={creating}
                       className={cn(
                         buttonVariants({ variant: "default", size: "sm" }),
@@ -403,6 +499,10 @@ export function CompanionPairingDialog({
                     : t("webAccess.companion.generateQr")}
                 </button>
               </>
+            ) : !lanReachable ? (
+              <button type="button" onClick={handleClose} className={secondaryButtonClass("sm")}>
+                {t("common:close")}
+              </button>
             ) : (
               <button
                 type="button"
