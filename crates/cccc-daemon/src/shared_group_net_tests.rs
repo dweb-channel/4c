@@ -107,6 +107,24 @@ pub(super) async fn started(home: &HomeLayout) {
     assert!(start(&host, home).await);
 }
 
+/// Placeholder member so shared-group sync tests never launch a real provider CLI
+/// (such as local Codex) when messages replicate and trigger delivery.
+fn fixture_actor(id: &str) -> cccc_contracts::Actor {
+    let mut actor = cccc_contracts::Actor::new(id);
+    actor.runtime = cccc_contracts::ActorRuntime::Custom;
+    actor.command = vec!["fixture-only".into()];
+    actor
+}
+
+struct GroupRuntimeGuard(String);
+
+impl Drop for GroupRuntimeGuard {
+    fn drop(&mut self) {
+        crate::ops::actor_delivery::shutdown_group(&self.0);
+        let _ = crate::ops::local_headless::stop_group(&self.0);
+    }
+}
+
 fn send(home: &HomeLayout, group_id: &str, text: &str) {
     let mut event = cccc_contracts::Event::new("chat.message", group_id);
     event.by = "user".into();
@@ -609,11 +627,12 @@ async fn dissolving_turns_every_replica_read_only() {
 async fn a_members_agents_are_addressable_from_the_other_replicas() {
     let temp = tempfile::tempdir().expect("temp");
     let (alice, bob, group_id) = alice_and_bob(&temp, "agents").await;
+    let _runtime_guard = GroupRuntimeGuard(group_id.clone());
     let add = |home: &HomeLayout, id: &str| {
         GroupStore::new(home.clone())
             .expect("groups")
             .mutate(&group_id, |doc| {
-                cccc_core::actors::add(doc, cccc_contracts::Actor::new(id)).map(|_| ())
+                cccc_core::actors::add(doc, fixture_actor(id)).map(|_| ())
             })
     };
     add(&alice, "dev").expect("owner's agent");
@@ -680,6 +699,8 @@ async fn a_members_agents_are_addressable_from_the_other_replicas() {
         .load(&group_id)
         .expect("group");
     assert_eq!(cccc_core::actors::shared_agents(&at_alice).count(), 0);
+    shutdown(&alice).await;
+    shutdown(&bob).await;
 }
 
 #[tokio::test]
@@ -1007,7 +1028,7 @@ async fn a_new_member_never_takes_an_existing_agents_prefix() {
     GroupStore::new(alice.clone())
         .expect("groups")
         .mutate(&group.group_id, |doc| {
-            cccc_core::actors::add(doc, cccc_contracts::Actor::new("bob-dev")).map(|_| ())
+            cccc_core::actors::add(doc, fixture_actor("bob-dev")).map(|_| ())
         })
         .expect("alice's own bob-dev");
     let identity = InstanceIdentity::load(&alice).expect("identity");
@@ -1324,13 +1345,13 @@ async fn relayed_history_keeps_the_chain_without_adding_unread_or_deliveries() -
     let local = GroupStore::new(bob.clone())?;
     local.mutate(&id, |group| {
         group.state = cccc_contracts::GroupState::Paused;
-        cccc_core::actors::add(group, cccc_contracts::Actor::new("bob-reader"))?;
+        cccc_core::actors::add(group, fixture_actor("bob-reader"))?;
         Ok(())
     })?;
     let owner = GroupStore::new(alice.clone())?;
     owner.mutate(&id, |group| {
         group.state = cccc_contracts::GroupState::Paused;
-        cccc_core::actors::add(group, cccc_contracts::Actor::new("reader"))?;
+        cccc_core::actors::add(group, fixture_actor("reader"))?;
         Ok(())
     })?;
     let source = store(&alice, &id);
@@ -1598,12 +1619,13 @@ fn history_pages_stop_before_the_frame_limit() {
 async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
     let temp = tempfile::tempdir().unwrap();
     let (owner, member, id) = alice_and_bob(&temp, "turn").await;
+    let _runtime_guard = GroupRuntimeGuard(id.clone());
     let groups = GroupStore::new(owner.clone()).unwrap();
     let scope = cccc_core::scope::detect(temp.path()).unwrap();
     cccc_core::group_scope::attach(&groups, &id, scope).unwrap();
     groups
         .mutate(&id, |doc| {
-            cccc_core::actors::add(doc, cccc_contracts::Actor::new("local-agent"))?;
+            cccc_core::actors::add(doc, fixture_actor("local-agent"))?;
             doc.extra
                 .insert("local_setting".into(), serde_json::json!("keep"));
             Ok(())
@@ -1635,6 +1657,7 @@ async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
     SharedGroupStore::share(&owner, &id, "Alice").unwrap();
     let current = SharedGroupStore::for_local(&owner, &id).unwrap().unwrap();
     let next = current.wire_id().to_owned();
+    let _next_runtime_guard = GroupRuntimeGuard(next.clone());
     assert_ne!(next, id);
     assert_eq!(group_status(&owner, &id)["wire_group"], next);
     assert_eq!(current.local_id().unwrap(), id);
@@ -1716,6 +1739,8 @@ async fn stopping_keeps_the_owner_local_and_isolates_later_shares() {
     assert!(try_send(&member, &next, "closed too").is_err());
     SharedGroupStore::purge_local(&owner, &id).unwrap();
     assert!(!current.is_shared() && !store(&owner, &id).is_shared());
+    shutdown(&owner).await;
+    shutdown(&member).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2046,7 +2071,7 @@ async fn check_join_history(count: usize) {
     local
         .mutate(&id, |group| {
             group.state = cccc_contracts::GroupState::Paused;
-            cccc_core::actors::add(group, cccc_contracts::Actor::new("bob-reader"))?;
+            cccc_core::actors::add(group, fixture_actor("bob-reader"))?;
             Ok(())
         })
         .unwrap();
@@ -2134,7 +2159,7 @@ async fn old_member_recovers_join_time_before_first_inbox_read() {
     assert_ne!(joined, 0);
     let actor = "bob-reader";
     let mut old = local.load(&id).unwrap();
-    cccc_core::actors::add(&mut old, cccc_contracts::Actor::new(actor)).unwrap();
+    cccc_core::actors::add(&mut old, fixture_actor(actor)).unwrap();
     old.extra
         .get_mut("shared_group")
         .unwrap()
