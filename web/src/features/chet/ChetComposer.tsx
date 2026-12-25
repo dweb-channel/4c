@@ -1,5 +1,13 @@
 import { TriggerMenuInput } from "@ui-sdk/react/trigger-menu";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { AttachmentIcon, SendIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
@@ -141,6 +149,41 @@ export function ChetComposer({
   const [mentionMenuLeft, setMentionMenuLeft] = useState(8);
   const [mentionComposing, setMentionComposing] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
+  const [floatingTrayClearance, setFloatingTrayClearance] = useState(0);
+
+  // Measure the Preview floating attachment tray so Chet reserves matching headroom above the
+  // composer without covering the last message or failure notices, including multi-row wraps.
+  useLayoutEffect(() => {
+    if (files.length === 0) {
+      setFloatingTrayClearance(0);
+      return;
+    }
+    const measure = () => {
+      const tray = composerBoxRef.current?.querySelector<HTMLElement>("[data-composer-file-tray]");
+      if (!tray || typeof window === "undefined") {
+        setFloatingTrayClearance(0);
+        return;
+      }
+      if (window.getComputedStyle(tray).position !== "absolute") {
+        setFloatingTrayClearance(0);
+        return;
+      }
+      // Tray sits at bottom: calc(100% - 0.5rem) (8px inside the composer top edge).
+      const height = tray.offsetHeight || Math.ceil(tray.getBoundingClientRect().height);
+      const next = height > 0 ? Math.max(0, Math.ceil(height - 6)) : 0;
+      setFloatingTrayClearance((current) => (current === next ? current : next));
+    };
+    measure();
+    const tray = composerBoxRef.current?.querySelector<HTMLElement>("[data-composer-file-tray]");
+    const observer =
+      tray && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (observer && tray) observer.observe(tray);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [files]);
 
   const previewGroupId = chetPreviewPanelGroupId(further?.id);
   const draftKey = draftMessageKey(`chet:${further?.id ?? "default"}`);
@@ -180,15 +223,17 @@ export function ChetComposer({
   const suggestionAnchor = useMemo(
     () => ({
       getBoundingClientRect: () => {
-        // Anchor to the outer composer box so the popup never covers ComposerFileTray above the textarea.
         const box = (
           composerBoxRef.current ?? composerRef.current?.parentElement
         )?.getBoundingClientRect();
         if (!box) return new DOMRect();
         const left = isSmallScreen ? 8 : mentionMenuLeft;
+        // On desktop, offset the anchor down to match the popup's sideOffset + margin so the
+        // menu's bottom edge rests on the composer top border and cleanly covers the floating tray.
+        const top = isSmallScreen ? box.top : box.top + 22;
         return new DOMRect(
           box.left + left,
-          box.top,
+          top,
           isSmallScreen ? Math.max(0, box.width - 16) : 0,
           0,
         );
@@ -384,7 +429,9 @@ export function ChetComposer({
         />
         <div
           ref={composerBoxRef}
-          className="relative flex min-w-0 flex-col rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] transition-colors focus-within:border-[var(--color-border-focus)]"
+          className="relative flex min-w-0 flex-col rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] transition-[border-color,margin-top] duration-200 ease-out motion-reduce:transition-none focus-within:border-[var(--color-border-focus)]"
+          style={floatingTrayClearance ? { marginTop: `${floatingTrayClearance}px` } : undefined}
+          data-composer-surface
           data-chet-composer-box
         >
           <ComposerFileTray
@@ -393,7 +440,6 @@ export function ChetComposer({
             onRemove={isUploading ? undefined : onRemoveFile}
             removeLabel={(file) => t("chat:removeAttachment", { name: file.name })}
             draftKey={draftKey}
-            inline
           />
           <div className="relative min-w-0">
             {liveGroupTokens.length > 0 ? (

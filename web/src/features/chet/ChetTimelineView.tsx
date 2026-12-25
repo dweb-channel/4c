@@ -940,6 +940,19 @@ export function ChetTimeline({
     if (followRef.current) element.scrollTop = element.scrollHeight;
   }, [contentKey, firstId, items]);
 
+  // When the timeline viewport shrinks (e.g. composer reserves headroom for floating attachments),
+  // readers already pinned at the bottom stay pinned while readers scrolled up keep their place.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (anchorRef.current || !followRef.current) return;
+      element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const loadOlder = () => {
     const element = scrollRef.current;
     const anchor = element

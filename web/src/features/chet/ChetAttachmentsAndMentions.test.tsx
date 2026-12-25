@@ -320,27 +320,154 @@ it("prevents browser navigation and sets dropEffect=none when dropping on stoppe
   expect(appendFiles).not.toHaveBeenCalled();
 });
 
-it("keeps Chet attachment tray inline inside the composer with bottom alignment", async () => {
+it("uses the shared floating attachment tray on desktop and reserves dynamic headroom above the composer", async () => {
   const txt = new File(["hello"], "note.txt", { type: "text/plain" });
   const img = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
-  await act(async () =>
-    root.render(
-      <ChetWorkspace
-        {...chetPanelSettingsProps()}
-        isActive
-        isDark={false}
-        isSmallScreen={false}
-        controller={voiceController()}
-        chet={chetConversationStub({ lifecycle: "running", files: [txt, img] })}
-        onOpenSidebar={vi.fn()}
-        onLeave={vi.fn()}
-      />,
-    ),
-  );
-  const tray = host.querySelector("[data-chet-composer-box] [data-composer-file-tray]");
-  expect(tray).not.toBeNull();
-  expect(tray?.hasAttribute("data-composer-file-tray-inline")).toBe(true);
-  expect(tray?.className).toContain("items-end");
+  let trayHeight = 76;
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  const origResizeObserver = globalThis.ResizeObserver;
+  class MockResizeObserver {
+    private cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb;
+      resizeCallbacks.push(cb);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+  const origGetComputedStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+    if (el.hasAttribute("data-composer-file-tray")) {
+      return { position: "absolute" } as CSSStyleDeclaration;
+    }
+    return origGetComputedStyle(el);
+  });
+  const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+    configurable: true,
+    get() {
+      return this.hasAttribute?.("data-composer-file-tray") ? trayHeight : 0;
+    },
+  });
+
+  try {
+    await act(async () =>
+      root.render(
+        <ChetWorkspace
+          {...chetPanelSettingsProps()}
+          isActive
+          isDark={false}
+          isSmallScreen={false}
+          controller={voiceController()}
+          chet={chetConversationStub({ lifecycle: "running", files: [txt, img] })}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
+        />,
+      ),
+    );
+    const box = host.querySelector<HTMLElement>("[data-chet-composer-box]")!;
+    const tray = box.querySelector("[data-composer-file-tray]");
+    expect(tray).not.toBeNull();
+    expect(box.hasAttribute("data-composer-surface")).toBe(true);
+    expect(tray?.hasAttribute("data-composer-file-tray-inline")).toBe(false);
+    expect(box.style.marginTop).toBe("70px");
+
+    // Multi-row wrap expands headroom to follow the actual tray height.
+    trayHeight = 142;
+    await act(async () => {
+      for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    });
+    expect(box.style.marginTop).toBe("136px");
+
+    // Removing all files clears headroom back to zero.
+    await act(async () =>
+      root.render(
+        <ChetWorkspace
+          {...chetPanelSettingsProps()}
+          isActive
+          isDark={false}
+          isSmallScreen={false}
+          controller={voiceController()}
+          chet={chetConversationStub({ lifecycle: "running", files: [] })}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
+        />,
+      ),
+    );
+    expect(box.style.marginTop).toBe("");
+  } finally {
+    globalThis.ResizeObserver = origResizeObserver;
+    if (origOffsetHeight) {
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight);
+    }
+    vi.restoreAllMocks();
+  }
+});
+
+it("keeps pinned timeline at the bottom when headroom grows, without pulling scrolled-up readers down", async () => {
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  const origResizeObserver = globalThis.ResizeObserver;
+  class MockResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      resizeCallbacks.push(cb);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+  try {
+    await act(async () =>
+      root.render(
+        <ChetWorkspace
+          {...chetPanelSettingsProps()}
+          isActive
+          isDark={false}
+          isSmallScreen={false}
+          controller={voiceController()}
+          chet={chetConversationStub({ lifecycle: "running" })}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
+        />,
+      ),
+    );
+    const timeline = host.querySelector<HTMLDivElement>("[data-chet-timeline]")!;
+    let scrollTop = 400;
+    let clientHeight = 500;
+    Object.defineProperty(timeline, "scrollHeight", { configurable: true, get: () => 900 });
+    Object.defineProperty(timeline, "clientHeight", {
+      configurable: true,
+      get: () => clientHeight,
+    });
+    Object.defineProperty(timeline, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+
+    // Reader is pinned at the bottom (900 - 500 - 400 = 0 < 80); viewport shrinks for tray headroom.
+    await act(async () => {
+      timeline.dispatchEvent(new Event("scroll"));
+      clientHeight = 420;
+      for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    });
+    expect(scrollTop).toBe(900);
+
+    // Reader scrolls up to inspect earlier history; another resize must not pull them down.
+    scrollTop = 120;
+    await act(async () => {
+      timeline.dispatchEvent(new Event("scroll"));
+      clientHeight = 360;
+      for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    });
+    expect(scrollTop).toBe(120);
+  } finally {
+    globalThis.ResizeObserver = origResizeObserver;
+  }
 });
 
 it("quietly ignores file drops on sidebar/chrome while on Chet without showing a select-group error", async () => {
