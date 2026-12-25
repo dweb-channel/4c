@@ -27,6 +27,7 @@ import { savedTurnsNotYetLoaded } from "./chetTimeline";
 import type { ChetConversation, ChetLifecycleFailure } from "./useChetConversation";
 import { chetHermesFailureText, chetHermesProblemText } from "./chetHermesProblemText";
 import { hasDragTransferFiles } from "./chetDraftAttachments";
+import { isChetNetworkError } from "./chetText";
 
 /** Keep cancellation by the work, even when the Activity pane is out of sight. */
 export function ChetConversationPane({
@@ -36,6 +37,7 @@ export function ChetConversationPane({
   visible,
   desktopActivity,
   activityError,
+  suppressNetworkReadErrors = false,
   onReviewRecovery,
   onOpenGroup,
   onOpenGroupMessage,
@@ -48,6 +50,8 @@ export function ChetConversationPane({
   /** Narrow screens switch tabs instead. */
   desktopActivity?: "open" | "closed";
   activityError?: string;
+  /** True when ChetWorkspace already shows the unified top read-failure banner with Retry. */
+  suppressNetworkReadErrors?: boolean;
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
   /** Opens a local Working Group when a @group chip is clicked. */
   onOpenGroup?: (groupId: string) => void;
@@ -111,15 +115,33 @@ export function ChetConversationPane({
     if (!freshStartToken || !window.confirm(t("chet.newSessionStartConfirm", { name }))) return;
     void chet.startNewChet(freshStartToken);
   };
-  const notices = [
-    chetConfirmationGeneration(chet.status) ? "" : startNotice(chet.status?.start_problem),
-    activityError,
-    freshStartToken ? t("chet.resumeRefused") : "",
-    chet.status?.history_write_failed ? t("chet.writeFailed") : "",
-    chet.historyError ? t("chet.historyUnavailable", { error: chet.historyError }) : "",
-    chet.statusError ? statusFailureText(t, chet.statusError) : "",
-    chet.lifecycleError ? lifecycleFailureText(t, chet.lifecycleError) : "",
-  ].filter(Boolean);
+  const historyNotice = chet.historyError
+    ? isChetNetworkError("", chet.historyError)
+      ? suppressNetworkReadErrors
+        ? ""
+        : t("codexVoiceStatusStaleLabel")
+      : t("chet.historyUnavailable", { error: chet.historyError })
+    : "";
+  const statusNotice = chet.statusError
+    ? isChetNetworkError(chet.statusError.code, chet.statusError.message)
+      ? suppressNetworkReadErrors
+        ? ""
+        : t("codexVoiceStatusStaleLabel")
+      : statusFailureText(t, chet.statusError)
+    : "";
+  const notices = Array.from(
+    new Set(
+      [
+        chetConfirmationGeneration(chet.status) ? "" : startNotice(chet.status?.start_problem),
+        activityError,
+        freshStartToken ? t("chet.resumeRefused") : "",
+        chet.status?.history_write_failed ? t("chet.writeFailed") : "",
+        historyNotice,
+        statusNotice,
+        chet.lifecycleError ? lifecycleFailureText(t, chet.lifecycleError) : "",
+      ].filter(Boolean),
+    ),
+  );
   const pause = chetPause(chet.lifecycle);
   const masked = chetMasked(chet);
   const canAcceptDrop = !masked && !chet.uploading;

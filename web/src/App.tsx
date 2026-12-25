@@ -440,7 +440,7 @@ export default function App({
     [selectLocal, setSelectedGroupId],
   );
   const { dropOverlayOpen, handleAppendComposerFiles, resetDragDrop, WEB_MAX_FILE_MB } =
-    useDragDrop({ selectedGroupId: navigationGroupId });
+    useDragDrop({ selectedGroupId: navigationGroupId, disabled: chetWorkspaceOpen });
 
   const {
     parseUrlDeepLink: parseMessageLink,

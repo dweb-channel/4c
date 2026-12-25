@@ -2,10 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { useComposerStore, useGroupStore } from "../../stores";
+import { useComposerStore, useGroupStore, useUIStore } from "../../stores";
 import { useAttachmentPreviewStore } from "../../stores/useAttachmentPreviewStore";
 import type { GroupMeta } from "../../types";
 import { useDragDrop } from "../../hooks/useDragDrop";
+import { buildChetGroupMentionSuggestions } from "../../pages/chat/chatMentionSuggestions";
 import { voiceController } from "../codexVoice/voiceControllerTestSupport";
 import { ChetWorkspace } from "./ChetWorkspace";
 import { chetConversationStub, chetPanelSettingsProps } from "./chetTestSupport";
@@ -317,4 +318,134 @@ it("prevents browser navigation and sets dropEffect=none when dropping on stoppe
   expect(dispatchDrag(header, "dragover")).toEqual({ defaultPrevented: true, dropEffect: "none" });
   expect(dispatchDrag(header, "drop").defaultPrevented).toBe(true);
   expect(appendFiles).not.toHaveBeenCalled();
+});
+
+it("keeps Chet attachment tray inline inside the composer with bottom alignment", async () => {
+  const txt = new File(["hello"], "note.txt", { type: "text/plain" });
+  const img = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+  await act(async () =>
+    root.render(
+      <ChetWorkspace
+        {...chetPanelSettingsProps()}
+        isActive
+        isDark={false}
+        isSmallScreen={false}
+        controller={voiceController()}
+        chet={chetConversationStub({ lifecycle: "running", files: [txt, img] })}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
+      />,
+    ),
+  );
+  const tray = host.querySelector("[data-chet-composer-box] [data-composer-file-tray]");
+  expect(tray).not.toBeNull();
+  expect(tray?.hasAttribute("data-composer-file-tray-inline")).toBe(true);
+  expect(tray?.className).toContain("items-end");
+});
+
+it("quietly ignores file drops on sidebar/chrome while on Chet without showing a select-group error", async () => {
+  useUIStore.setState({ errorMsg: "" });
+  function ShellHarness() {
+    useDragDrop({ selectedGroupId: "", disabled: true });
+    return (
+      <div>
+        <aside data-sidebar>Sidebar</aside>
+        <footer data-host-bar>Status</footer>
+      </div>
+    );
+  }
+  await act(async () => root.render(<ShellHarness />));
+  const file = new File(["data"], "report.pdf", { type: "application/pdf" });
+  for (const selector of ["aside[data-sidebar]", "footer[data-host-bar]"]) {
+    const target = host.querySelector(selector)!;
+    const dt = { types: ["Files"], items: [{ kind: "file" }], files: [file], dropEffect: "copy" };
+    const over = new Event("dragover", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(over, "dataTransfer", { value: dt });
+    const drop = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(drop, "dataTransfer", { value: dt });
+    await act(async () => {
+      target.dispatchEvent(over);
+      target.dispatchEvent(drop);
+    });
+    expect(over.defaultPrevented).toBe(true);
+    expect(dt.dropEffect).toBe("none");
+    expect(drop.defaultPrevented).toBe(true);
+  }
+  expect(useUIStore.getState().errorMsg).toBe("");
+  expect(useComposerStore.getState().composerFiles).toEqual([]);
+});
+
+it("collapses offline read errors into one concise status banner and hides raw Failed to fetch", async () => {
+  await act(async () =>
+    root.render(
+      <ChetWorkspace
+        {...chetPanelSettingsProps()}
+        isActive
+        isDark={false}
+        isSmallScreen={false}
+        controller={voiceController({ refreshError: "codexVoiceStatusStale", owned: false })}
+        chet={chetConversationStub({
+          lifecycle: "running",
+          historyError: "Failed to fetch",
+          statusError: { code: "NETWORK_ERROR", message: "Failed to fetch" },
+          composerProblem: {
+            code: "NETWORK_ERROR",
+            message: "Failed to fetch",
+            recoveryOwners: [],
+          },
+        })}
+        onOpenSidebar={vi.fn()}
+        onLeave={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain("Failed to fetch");
+  expect(host.querySelectorAll("[data-codex-voice-status-read]")).toHaveLength(1);
+  expect(host.querySelector("[data-codex-voice-status-read]")?.textContent).toContain(
+    "codexVoiceStatusStaleLabel",
+  );
+  expect(host.textContent).not.toContain("chet.historyUnavailable");
+  expect(host.textContent).not.toContain("chet.statusUnavailable");
+  expect(host.querySelector('[data-chet-composer] [role="alert"]')?.textContent).toContain(
+    "modals:chet.composer.networkOffline",
+  );
+});
+
+it("uses project directory names in Chet @group menu subtitles and only shows group IDs when name and directory collide", () => {
+  const groups: GroupMeta[] = [
+    {
+      group_id: "g_alpha",
+      title: "AlphaProject",
+      active_scope_url: "/Users/me/work/alpha-repo",
+      state: "active",
+    },
+    { group_id: "g_nodir", title: "SoloGroup", state: "active" },
+    {
+      group_id: "g_dup1",
+      title: "DuplicateLab",
+      active_scope_url: "/tmp/ws_dup1/",
+      state: "active",
+    },
+    {
+      group_id: "g_dup2",
+      title: "DuplicateLab",
+      active_scope_url: "/tmp/ws_dup2",
+      state: "active",
+    },
+    { group_id: "g_same_a", title: "Twin", active_scope_url: "/tmp/shared-dir", state: "active" },
+    { group_id: "g_same_b", title: "Twin", active_scope_url: "/other/shared-dir", state: "active" },
+  ];
+  const suggestions = buildChetGroupMentionSuggestions(groups, "g_alpha", "");
+  const byId = new Map(suggestions.map((item) => [item.value, item.meta]));
+  expect(byId.get("g_alpha")).toBe("alpha-repo");
+  expect(byId.get("g_nodir")).toBeUndefined();
+  expect(byId.get("g_dup1")).toBe("ws_dup1");
+  expect(byId.get("g_dup2")).toBe("ws_dup2");
+  expect(byId.get("g_same_a")).toBe("shared-dir · g_same_a");
+  expect(byId.get("g_same_b")).toBe("shared-dir · g_same_b");
+
+  // Directory name is searchable.
+  expect(
+    buildChetGroupMentionSuggestions(groups, "g_alpha", "ws_dup2").map((s) => s.value),
+  ).toEqual(["g_dup2"]);
 });

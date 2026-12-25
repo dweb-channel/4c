@@ -18,6 +18,7 @@ export type GroupMeta = {
   group_id: string;
   title?: string;
   topic?: string;
+  active_scope_url?: string;
   updated_at?: string;
   created_at?: string;
   running?: boolean;

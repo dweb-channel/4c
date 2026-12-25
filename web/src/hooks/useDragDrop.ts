@@ -83,9 +83,11 @@ export function partitionAttachments(
 
 interface UseDragDropOptions {
   selectedGroupId: string;
+  /** Quietly reject file drops outside dedicated drop zones without prompting for a Group (e.g. on Chet pages). */
+  disabled?: boolean;
 }
 
-export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
+export function useDragDrop({ selectedGroupId, disabled = false }: UseDragDropOptions) {
   const { showError } = useUIStore(useShallow((s) => ({ showError: s.showError })));
   const { appendComposerFiles, composerFiles } = useComposerStore(
     useShallow((s) => ({
@@ -148,7 +150,10 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
       if (inWorkspace(e) || !hasFiles(e)) return;
       e.preventDefault();
       // With no Group shown to take the files, a drop only asks for one: nothing invites it.
-      if (!selectedGroupId) return;
+      if (disabled || !selectedGroupId) {
+        if (disabled && e.dataTransfer) e.dataTransfer.dropEffect = "none";
+        return;
+      }
       dragDepthRef.current += 1;
       setDropOverlayOpen(true);
     };
@@ -156,6 +161,7 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
     const onDragOver = (e: DragEvent) => {
       if (inWorkspace(e) || !hasFiles(e)) return;
       e.preventDefault();
+      if (disabled && e.dataTransfer) e.dataTransfer.dropEffect = "none";
     };
 
     const onDragLeave = (e: DragEvent) => {
@@ -169,6 +175,7 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
       e.preventDefault();
       dragDepthRef.current = 0;
       setDropOverlayOpen(false);
+      if (disabled) return;
 
       const files = Array.from(e.dataTransfer?.files || []);
       if (files.length === 0) return;
@@ -194,7 +201,7 @@ export function useDragDrop({ selectedGroupId }: UseDragDropOptions) {
       window.removeEventListener("dragleave", onDragLeave, true);
       window.removeEventListener("drop", onDrop, true);
     };
-  }, [handleAppendComposerFiles, selectedGroupId, showError]);
+  }, [disabled, handleAppendComposerFiles, selectedGroupId, showError]);
 
   // Reset drag/drop state.
   const resetDragDrop = useCallback(() => {

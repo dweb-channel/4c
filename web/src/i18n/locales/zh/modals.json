@@ -1181,6 +1181,7 @@
       "placeholder": "问 {{name}}，输入 @ 关联工作组…",
       "send": "发送",
       "refused": "没有发送：{{error}}",
+      "networkOffline": "网络断开，没有发送。内容还在，恢复后再发。",
       "duplicateRisk": "上一条可能已经发出；作为新消息再发送可能重复执行。",
       "storageUnavailable": "这个浏览器不能保存草稿和发送记录；刷新后不会自动核对已发送的消息。",
       "uploading": "正在上传附件（{{completed}}/{{total}}）…",

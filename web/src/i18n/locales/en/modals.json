@@ -1181,6 +1181,7 @@
       "placeholder": "Ask {{name}}, or type @ to mention a Group…",
       "send": "Send",
       "refused": "Not sent: {{error}}",
+      "networkOffline": "Network disconnected; not sent. Your draft is still here—try again once reconnected.",
       "duplicateRisk": "The earlier message may already have been sent; sending this as a new message may run it twice.",
       "storageUnavailable": "This browser can't keep drafts or sends; sent messages won't be checked after a reload.",
       "uploading": "Uploading attachments ({{completed}}/{{total}})…",

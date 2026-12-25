@@ -268,8 +268,14 @@ it("words only the start and stop failures the status will not explain", () => {
   expect(
     noticeFor({ statusError: { code: "chet_settings_unavailable", message: "unreadable" } }),
   ).toContain("chet.lifecycle.settingsUnavailable");
-  expect(noticeFor({ statusError: { code: "NETWORK_ERROR", message: "offline" } })).toContain(
-    'chet.statusUnavailable:{"error":"offline"}',
+  expect(
+    noticeFor({ statusError: { code: "NETWORK_ERROR", message: "Failed to fetch" } }),
+  ).toContain("codexVoiceStatusStaleLabel");
+  expect(
+    noticeFor({ statusError: { code: "NETWORK_ERROR", message: "Failed to fetch" } }),
+  ).not.toContain("Failed to fetch");
+  expect(noticeFor({ statusError: { code: "server_error", message: "boom" } })).toContain(
+    'chet.statusUnavailable:{"error":"boom"}',
   );
 });
 
