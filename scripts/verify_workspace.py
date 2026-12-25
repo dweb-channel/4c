@@ -12,6 +12,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 DEFAULT = Path("target/debug", "cccc.exe" if os.name == "nt" else "cccc")
+# Matches shared_workspace_v2::place::PRIVATE; sync skips these transient replacement files.
+PRIVATE_PREFIX = ".cccc-"
 SEED = {
     "src/example.txt": b"original\n",
     "empty.txt": b"",
@@ -112,9 +114,40 @@ def instance(root):
                 web.wait()
 
 
+def is_sync_ignored(rel_parts):
+    return ".cccc" in rel_parts or any(part.startswith(PRIVATE_PREFIX) for part in rel_parts)
+
+
 def contents(folder):
-    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*")
-            if p.is_file() and ".cccc" not in p.parts}
+    result = {}
+    for path in folder.rglob("*"):
+        rel = path.relative_to(folder)
+        if is_sync_ignored(rel.parts):
+            continue
+        if path.is_file():
+            result[rel.as_posix()] = path.read_bytes()
+    return result
+
+
+def private_temp_files(folder):
+    found = []
+    for path in folder.rglob("*"):
+        rel = path.relative_to(folder)
+        if ".cccc" in rel.parts:
+            continue
+        if any(part.startswith(PRIVATE_PREFIX) for part in rel.parts):
+            found.append(rel.as_posix())
+    return sorted(found)
+
+
+def assert_no_temp_files(folders):
+    leftover = {
+        str(folder): files
+        for folder in folders
+        if (files := private_temp_files(folder))
+    }
+    if leftover:
+        raise AssertionError(f"Temporary sync files were left behind: {leftover}")
 
 
 def run(root):
@@ -221,6 +254,7 @@ def run(root):
             changed = {name for name, _ in contents(folder).items() ^ files.items()}
             if changed:
                 raise AssertionError(f"Leaving changed {folder.name}: {sorted(changed)}")
+        assert_no_temp_files([*everyone, project])
         if any((project / name).read_bytes() != content for name, content in SEED.items()):
             raise AssertionError("Original project was changed")
 
