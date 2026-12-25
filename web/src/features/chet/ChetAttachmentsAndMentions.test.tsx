@@ -90,6 +90,13 @@ it("renders sent image and file attachments, opens image lightbox, jumps to link
           bytes: 4096,
           sha256: "def456",
         },
+        {
+          path: "attachments/svg-diagram.svg",
+          title: "diagram.svg",
+          mime_type: "image/svg+xml",
+          bytes: 1024,
+          sha256: "svg789",
+        },
       ],
     }),
     textItem({
@@ -141,10 +148,12 @@ it("renders sent image and file attachments, opens image lightbox, jumps to link
   // Legacy context still renders on older records.
   expect(host.textContent).toContain("older message");
 
-  // Non-image attachments render download links pointing to the Chet attachment endpoint.
+  // Non-image attachments (including SVG, which backend serves as download) render download links.
   const pdfLink = host.querySelector<HTMLAnchorElement>('a[data-chet-attachment-file="def456"]')!;
   expect(pdfLink.getAttribute("href")).toContain("/api/v1/chet/attachments/def456");
   expect(pdfLink.getAttribute("href")).toContain("download=true");
+  expect(host.querySelector('a[data-chet-attachment-file="svg789"]')).not.toBeNull();
+  expect(host.querySelector('button[data-chet-attachment-image="svg789"]')).toBeNull();
   expect(host.querySelector('a[data-chet-attachment-file="ghi789"]')).not.toBeNull();
 
   // Clicking an image attachment opens the shared AttachmentLightbox with direct Chet URL.

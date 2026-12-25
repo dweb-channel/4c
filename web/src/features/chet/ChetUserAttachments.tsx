@@ -71,7 +71,11 @@ export function ChetRequestGroupChips({
   );
 }
 
-/** Renders sent Chet attachments: clickable image thumbnails (opening AttachmentLightbox) and file downloads. */
+function isInlineChetImage(attachment: ChetAttachment): boolean {
+  return isImageAttachment(attachment) && !isSvgAttachment(attachment);
+}
+
+/** Renders sent Chet attachments: clickable raster image thumbnails (opening AttachmentLightbox) and file downloads. */
 export function ChetRequestAttachments({
   requestId,
   attachments,
@@ -89,7 +93,7 @@ export function ChetRequestAttachments({
   const previewItems = useMemo<AttachmentPreviewItem[]>(() => {
     const list: AttachmentPreviewItem[] = [];
     attachments.forEach((attachment, index) => {
-      if (!isImageAttachment(attachment)) return;
+      if (!isInlineChetImage(attachment)) return;
       const title = attachment.title?.trim() || attachment.path.split("/").pop() || "image";
       const directUrl = chetAttachmentUrl(attachment.sha256, chetId, { filename: title });
       const downloadUrl = chetAttachmentUrl(attachment.sha256, chetId, {
@@ -108,7 +112,7 @@ export function ChetRequestAttachments({
           directUrl,
           downloadUrl,
           media: "image",
-          isSvg: isSvgAttachment(attachment),
+          isSvg: false,
         },
       });
     });
@@ -119,10 +123,10 @@ export function ChetRequestAttachments({
 
   const images = attachments
     .map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => isImageAttachment(attachment));
+    .filter(({ attachment }) => isInlineChetImage(attachment));
   const files = attachments
     .map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !isImageAttachment(attachment));
+    .filter(({ attachment }) => !isInlineChetImage(attachment));
 
   return (
     <div
