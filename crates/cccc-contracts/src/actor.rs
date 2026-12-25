@@ -37,6 +37,16 @@ pub enum RuntimeStateSource {
     ExternalSession,
 }
 
+/// Canonical catalog grouping derived from `ActorRuntime` for `/api/v1/runtimes`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeCategory {
+    Cli,
+    WebModel,
+    Plugin,
+    Custom,
+}
+
 /// Provider-supported execution path. Default preserves each Runtime's
 /// existing surface; ACP is an explicit headless execution path. Structured is
 /// the same kind of path over Claude's and Codex's own protocols.
@@ -182,6 +192,60 @@ impl ActorRuntime {
     #[must_use]
     pub const fn supports_structured_mode(self) -> bool {
         matches!(self, Self::Claude | Self::Codex)
+    }
+
+    /// Execution modes accepted by this runtime, derived directly from its
+    /// capability predicates so frontend and API share one source of truth.
+    #[must_use]
+    pub const fn supported_modes(self) -> &'static [RuntimeMode] {
+        if matches!(self, Self::AcpPlugin) {
+            &[RuntimeMode::Acp]
+        } else if self.supports_acp_mode() {
+            &[RuntimeMode::Default, RuntimeMode::Acp]
+        } else if self.supports_structured_mode() {
+            &[RuntimeMode::Default, RuntimeMode::Structured]
+        } else {
+            &[RuntimeMode::Default]
+        }
+    }
+
+    /// Default execution mode when adding a new member of this runtime.
+    /// Only Qoder, Mistral Vibe, and declarative ACP plugins default to `acp`;
+    /// all other built-in CLIs (including Antigravity, Kimi, Claude, Codex)
+    /// keep `default`.
+    #[must_use]
+    pub const fn default_mode(self) -> RuntimeMode {
+        match self {
+            Self::Qoder | Self::Vibe | Self::AcpPlugin => RuntimeMode::Acp,
+            _ => RuntimeMode::Default,
+        }
+    }
+
+    /// Default structured mode for Chet / Voice Secretary: ACP family uses
+    /// `acp`, Claude/Codex use `structured`, and non-structured runtimes return
+    /// `None`.
+    #[must_use]
+    pub const fn voice_mode(self) -> Option<RuntimeMode> {
+        if self.is_retired() {
+            None
+        } else if self.supports_acp_mode() {
+            Some(RuntimeMode::Acp)
+        } else if self.supports_structured_mode() {
+            Some(RuntimeMode::Structured)
+        } else {
+            None
+        }
+    }
+
+    /// Canonical catalog category for `/api/v1/runtimes`.
+    #[must_use]
+    pub const fn category(self) -> RuntimeCategory {
+        match self {
+            Self::AcpPlugin => RuntimeCategory::Plugin,
+            Self::WebModel | Self::ChatgptDots | Self::GrokWebModel => RuntimeCategory::WebModel,
+            Self::Custom => RuntimeCategory::Custom,
+            _ => RuntimeCategory::Cli,
+        }
     }
 
     /// Whether a member in this mode has no terminal and answers the user with

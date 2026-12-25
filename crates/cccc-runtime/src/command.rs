@@ -1,5 +1,5 @@
 use crate::executable::resolve_executable_in_path;
-use cccc_contracts::{ActorRuntime, RuntimeMode};
+use cccc_contracts::{ActorRuntime, RuntimeCategory, RuntimeMode};
 pub use cccc_contracts::{
     DEEPSEEK_ACP_SDK_VERSION, DEEPSEEK_MAX_OUTPUT_TOKENS, DEEPSEEK_NODE_RANGE, DEEPSEEK_NPM_BEFORE,
     DEEPSEEK_PACKAGE, DEEPSEEK_RELEASE_VERSION, DEEPSEEK_TURN_TIMEOUT_SECONDS,
@@ -25,6 +25,11 @@ pub struct RuntimeProbe {
     pub path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_availability: Option<BTreeMap<&'static str, bool>>,
+    pub supported_modes: Vec<RuntimeMode>,
+    pub default_mode: RuntimeMode,
+    pub voice_mode: Option<RuntimeMode>,
+    pub category: RuntimeCategory,
+    pub supports_auto_fallback: bool,
 }
 
 /// Read-only DeepSeek readiness gate shared by actor start and runtime
@@ -465,6 +470,11 @@ pub fn detect_runtimes() -> Vec<RuntimeProbe> {
             command,
             path,
             mode_availability,
+            supported_modes: runtime.supported_modes().to_vec(),
+            default_mode: runtime.default_mode(),
+            voice_mode: runtime.voice_mode(),
+            category: runtime.category(),
+            supports_auto_fallback: runtime.supports_auto_fallback(),
         }
     })
     .collect()
@@ -540,28 +550,90 @@ mod tests {
 
     #[test]
     fn runtime_discovery_returns_frontend_contract() {
+        use cccc_contracts::{RuntimeCategory, RuntimeMode};
+
         let runtimes = detect_runtimes();
-        let custom = runtimes
-            .iter()
-            .find(|runtime| runtime.name == "custom")
-            .expect("custom runtime");
+        let find = |name: &str| {
+            runtimes
+                .iter()
+                .find(|runtime| runtime.name == name)
+                .unwrap_or_else(|| panic!("missing runtime {name}"))
+        };
+
+        let custom = find("custom");
         assert_eq!(custom.display_name, "Custom");
         assert!(custom.available);
-        assert!(runtimes.iter().any(|runtime| runtime.name == "codex"));
-        let dots = runtimes
-            .iter()
-            .find(|runtime| runtime.name == "chatgpt_dots")
-            .expect("Dots runtime");
+        assert_eq!(custom.supported_modes, [RuntimeMode::Default]);
+        assert_eq!(custom.default_mode, RuntimeMode::Default);
+        assert_eq!(custom.voice_mode, None);
+        assert_eq!(custom.category, RuntimeCategory::Custom);
+        assert!(!custom.supports_auto_fallback);
+
+        let codex = find("codex");
+        assert_eq!(
+            codex.supported_modes,
+            [RuntimeMode::Default, RuntimeMode::Structured]
+        );
+        assert_eq!(codex.default_mode, RuntimeMode::Default);
+        assert_eq!(codex.voice_mode, Some(RuntimeMode::Structured));
+        assert_eq!(codex.category, RuntimeCategory::Cli);
+        assert!(codex.supports_auto_fallback);
+
+        let claude = find("claude");
+        assert_eq!(
+            claude.supported_modes,
+            [RuntimeMode::Default, RuntimeMode::Structured]
+        );
+        assert_eq!(claude.default_mode, RuntimeMode::Default);
+        assert_eq!(claude.voice_mode, Some(RuntimeMode::Structured));
+        assert!(claude.supports_auto_fallback);
+
+        for name in ["antigravity", "kimi"] {
+            let item = find(name);
+            assert_eq!(
+                item.supported_modes,
+                [RuntimeMode::Default, RuntimeMode::Acp]
+            );
+            assert_eq!(item.default_mode, RuntimeMode::Default);
+            assert_eq!(item.voice_mode, Some(RuntimeMode::Acp));
+            assert_eq!(item.category, RuntimeCategory::Cli);
+            assert!(!item.supports_auto_fallback);
+        }
+
+        for name in ["qoder", "vibe"] {
+            let item = find(name);
+            assert_eq!(
+                item.supported_modes,
+                [RuntimeMode::Default, RuntimeMode::Acp]
+            );
+            assert_eq!(item.default_mode, RuntimeMode::Acp);
+            assert_eq!(item.voice_mode, Some(RuntimeMode::Acp));
+        }
+
+        assert_eq!(
+            ActorRuntime::AcpPlugin.supported_modes(),
+            [RuntimeMode::Acp]
+        );
+        assert_eq!(ActorRuntime::AcpPlugin.default_mode(), RuntimeMode::Acp);
+        assert_eq!(ActorRuntime::AcpPlugin.voice_mode(), Some(RuntimeMode::Acp));
+        assert_eq!(ActorRuntime::AcpPlugin.category(), RuntimeCategory::Plugin);
+
+        let dots = find("chatgpt_dots");
         assert_eq!(dots.display_name, "ChatGPT Dots");
         assert!(dots.available);
         assert!(dots.recommended_command.is_empty());
+        assert_eq!(dots.category, RuntimeCategory::WebModel);
+        assert_eq!(dots.supported_modes, [RuntimeMode::Default]);
+        assert_eq!(dots.voice_mode, None);
         assert!(default_command(ActorRuntime::ChatgptDots).is_empty());
-        let cline = runtimes
-            .iter()
-            .find(|runtime| runtime.name == "cline")
-            .expect("cline runtime");
+
+        let cline = find("cline");
         assert_eq!(cline.display_name, "Cline CLI");
         assert_eq!(cline.recommended_command, "cline --tui --auto-approve true");
+        assert_eq!(cline.supported_modes, [RuntimeMode::Default]);
+        assert_eq!(cline.default_mode, RuntimeMode::Default);
+        assert_eq!(cline.voice_mode, None);
+        assert_eq!(cline.category, RuntimeCategory::Cli);
         assert_eq!(
             default_command(ActorRuntime::Cline),
             ["cline", "--tui", "--auto-approve", "true"]
