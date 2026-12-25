@@ -46,7 +46,7 @@ done
         .register_native_input("large-native-input", &user_text)
         .await
         .expect("register exact input");
-    let mut events = protocol.subscribe();
+    let mut events = protocol.events.subscribe();
     let payloads = [
         // Resume replays stored parts before the new user message is observed.
         json!({"type":"message.updated","properties":{"info":{"id":"historical-assistant","sessionID":"session-owned","role":"assistant","parentID":"historical-user"}}}),
@@ -201,7 +201,7 @@ done
         .register_native_input("over-limit-native-input", "fixture input")
         .await
         .expect("register exact input");
-    let mut events = protocol.subscribe();
+    let mut events = protocol.events.subscribe();
     let payloads = [
         json!({"type":"message.updated","properties":{"info":{"id":"user-1","sessionID":"session-owned","role":"user"}}}),
         json!({"type":"message.part.updated","properties":{"part":{"id":"user-part","sessionID":"session-owned","messageID":"user-1","type":"text","text":"fixture input"}}}),

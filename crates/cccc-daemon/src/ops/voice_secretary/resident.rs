@@ -29,21 +29,19 @@ impl Resident {
         {
             return false;
         }
-        let method = event.message["method"].as_str();
-        if method == Some(super::super::codex_voice_analyst::MANAGED_AGENT_DISCONNECTED_METHOD) {
+        if event.message["method"].as_str()
+            == Some(super::super::codex_voice_analyst::MANAGED_AGENT_DISCONNECTED_METHOD)
+        {
             self.available.store(false, Ordering::Release);
             return true;
         }
-        let Some(id) = event.message["params"]["turn"]["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(id) = event_turn_id(&event.message) else {
             return false;
         };
         let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
-        match method {
-            Some("turn/started") => turns.insert(id.to_owned()),
-            Some("turn/completed") => turns.remove(id),
+        match ProtocolEvent::parse(&event.message) {
+            Some(ProtocolEvent::TurnStarted) => turns.insert(id.to_owned()),
+            Some(ProtocolEvent::TurnCompleted { .. }) => turns.remove(id),
             _ => false,
         }
     }

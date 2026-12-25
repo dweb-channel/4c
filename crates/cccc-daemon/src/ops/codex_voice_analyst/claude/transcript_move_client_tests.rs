@@ -12,7 +12,7 @@ pub(super) async fn verify_round_trip(client: &ClaudeClient, original: &Path, st
         .with_file_name("worktree");
     std::fs::create_dir_all(&worktree).expect("transcript relocation fixture operation");
     let relocated = worktree.join(original.file_name().expect("transcript file name"));
-    let mut events = client.subscribe();
+    let mut events = client.events.subscribe();
     for (index, (source, target)) in [
         (original, relocated.as_path()),
         (relocated.as_path(), original),

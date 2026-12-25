@@ -20,7 +20,7 @@ type Reply<T> = oneshot::Sender<io::Result<T>>;
 
 pub(super) struct HermesGateway {
     commands: mpsc::Sender<Command>,
-    events: broadcast::Sender<AnalystEvent>,
+    pub(super) events: broadcast::Sender<AnalystEvent>,
     task: Mutex<Option<JoinHandle<()>>>,
     running: Arc<AtomicBool>,
     prompt_state: watch::Receiver<PromptState>,
@@ -145,15 +145,6 @@ impl HermesGateway {
             receipt,
             permissions,
         })
-    }
-
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
-    #[cfg(test)]
-    pub(super) fn publish_for_test(&self, event: AnalystEvent) {
-        let _ = self.events.send(event);
     }
 
     pub(super) fn running(&self) -> bool {

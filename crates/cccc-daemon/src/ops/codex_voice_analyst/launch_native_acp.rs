@@ -399,7 +399,7 @@ impl AnalystSession {
                 selection,
             )
         {
-            let _ = protocol.close().await;
+            let _ = dispatch!(&protocol, close().await);
             return resume_failure::finish_launch(
                 home,
                 actor,

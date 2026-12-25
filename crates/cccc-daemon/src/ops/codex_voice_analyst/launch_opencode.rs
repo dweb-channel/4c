@@ -105,7 +105,7 @@ impl AnalystSession {
                 launched.resumed,
             )
         {
-            let _ = launched.protocol.close().await;
+            let _ = dispatch!(&launched.protocol, close().await);
             return super::super::runtime_session::resume_failure::finish_launch(
                 home,
                 actor,

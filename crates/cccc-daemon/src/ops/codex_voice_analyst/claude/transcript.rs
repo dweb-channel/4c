@@ -1,4 +1,4 @@
-use super::super::{AnalystEvent, MANAGED_AGENT_DELEGATION_ATTACHED_METHOD};
+use super::super::{AnalystEvent, MANAGED_AGENT_DELEGATION_ATTACHED_METHOD, ProtocolEvent};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -277,15 +277,11 @@ impl TranscriptState {
                         .unwrap_or_default();
                     if !text.is_empty() {
                         active.text.push_str(text);
-                        let message = json!({
-                            "method":"item/agentMessage/delta",
-                            "params":{
-                                "threadId":self.session_id,
-                                "turnId":active.turn_id,
-                                "itemId":format!("{}-message", active.turn_id),
-                                "delta":text,
-                            }
-                        });
+                        let message = ProtocolEvent::MessageDelta {
+                            item: Some(&format!("{}-message", active.turn_id)),
+                            delta: text,
+                        }
+                        .frame(&self.session_id, &active.turn_id);
                         messages.push(message);
                     }
                 }
@@ -394,10 +390,7 @@ impl TranscriptState {
             tools: HashMap::new(),
         });
         self.publish(
-            json!({
-                "method":"turn/started",
-                "params":{"threadId":self.session_id,"turn":{"id":turn_id}}
-            }),
+            ProtocolEvent::TurnStarted.frame(&self.session_id, &turn_id),
             requested_delegation_id,
         );
     }
@@ -435,23 +428,19 @@ impl TranscriptState {
             } else {
                 "completed"
             };
-            messages.push(json!({
-                "method":"item/completed",
-                "params":{
-                    "threadId":self.session_id,
-                    "turnId":active.turn_id,
-                    "item":{
-                        "id":id,
-                        "type":"mcpToolCall",
-                        "status":status,
-                        "server":server,
-                        "tool":tool,
-                        "title":tool,
-                        "arguments":{"tool_arguments":call.input},
-                        "result":result,
-                    }
-                }
-            }));
+            messages.push(
+                ProtocolEvent::item(json!({
+                    "id":id,
+                    "type":"mcpToolCall",
+                    "status":status,
+                    "server":server,
+                    "tool":tool,
+                    "title":tool,
+                    "arguments":{"tool_arguments":call.input},
+                    "result":result,
+                }))
+                .frame(&self.session_id, &active.turn_id),
+            );
         }
         for message in messages {
             self.publish(message, None);
@@ -470,35 +459,12 @@ impl TranscriptState {
         } else {
             requested_status
         };
-        self.publish(
-            json!({
-                "method":"item/completed",
-                "params":{
-                    "threadId":self.session_id,
-                    "turnId":active.turn_id,
-                    "item":{
-                        "id":format!("{}-message", active.turn_id),
-                        "type":"agentMessage",
-                        "text":active.text,
-                    }
-                }
-            }),
-            None,
-        );
-        self.publish(
-            json!({
-                "method":"turn/completed",
-                "params":{
-                    "threadId":self.session_id,
-                    "turn":{
-                        "id":active.turn_id,
-                        "status":status,
-                        "error":error,
-                    }
-                }
-            }),
-            None,
-        );
+        for event in [
+            ProtocolEvent::message(Some(&format!("{}-message", active.turn_id)), &active.text),
+            ProtocolEvent::completed(status, error),
+        ] {
+            self.publish(event.frame(&self.session_id, &active.turn_id), None);
+        }
     }
 
     fn publish(&self, message: Value, requested_delegation_id: Option<String>) {

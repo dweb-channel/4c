@@ -1,5 +1,7 @@
 use super::{ActiveTurn, Session, events};
-use crate::ops::codex_voice_analyst::sanitize_multiline_diagnostic;
+use crate::ops::codex_voice_analyst::{
+    ProtocolEvent, ToolActivity, event_turn_id, sanitize_multiline_diagnostic,
+};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -9,7 +11,7 @@ pub(super) fn bind_source(
     session: &Session,
     event: &mut crate::ops::codex_voice_analyst::AnalystEvent,
 ) {
-    if event.message["method"] != "turn/started" {
+    if ProtocolEvent::parse(&event.message) != Some(ProtocolEvent::TurnStarted) {
         return;
     }
     let source = event.requested_delegation_id.as_deref().and_then(|input| {
@@ -50,11 +52,10 @@ pub(super) fn handle_message(session: &Session, message: Value) {
 // Reuse the existing headless journal and frontend projection. Store only the
 // normalized, selected event fields, never opaque protocol/configuration frames.
 fn project_structured_event(session: &Session, message: &Value) {
-    let params = &message["params"];
-    let turn_id = params["turnId"]
-        .as_str()
-        .or_else(|| params.pointer("/turn/id").and_then(Value::as_str))
-        .unwrap_or_default();
+    let Some(event) = ProtocolEvent::parse(message) else {
+        return;
+    };
+    let turn_id = event_turn_id(message).unwrap_or_default();
     let stream_id = format!("{}:{turn_id}", session.managed.generation());
     let mut data = Map::from_iter([
         ("turn_id".into(), json!(turn_id)),
@@ -65,23 +66,19 @@ fn project_structured_event(session: &Session, message: &Value) {
     {
         data.insert("event_id".into(), json!(source));
     }
-    let kind = match message["method"].as_str().unwrap_or_default() {
-        "turn/started" => "headless.turn.started",
-        "item/agentMessage/delta" => {
-            if let Some(delta) = params["delta"].as_str()
-                && let Ok(mut active) = session.active_turn.lock()
+    let kind = match event {
+        ProtocolEvent::TurnStarted => "headless.turn.started",
+        ProtocolEvent::MessageDelta { delta, .. } => {
+            if let Ok(mut active) = session.active_turn.lock()
                 && let Some(turn) = active.as_mut()
             {
                 super::direct_reply::append_text(&mut turn.segments.current_segment, delta);
             }
-            data.insert("delta".into(), params["delta"].clone());
+            data.insert("delta".into(), json!(delta));
             "headless.message.delta"
         }
-        "cccc/agentThought/delta" => {
-            let delta = crate::ops::codex_voice_analyst::sanitize_multiline_diagnostic(
-                params["delta"].as_str().unwrap_or_default(),
-                &session.journal_private,
-            );
+        ProtocolEvent::ThoughtDelta(delta) => {
+            let delta = sanitize_multiline_diagnostic(delta, &session.journal_private);
             if delta.is_empty() {
                 return;
             }
@@ -90,19 +87,19 @@ fn project_structured_event(session: &Session, message: &Value) {
             data.insert("delta".into(), json!(delta));
             "headless.message.delta"
         }
-        "cccc/planUpdated" => match plan_activity(session, params, turn_id) {
+        ProtocolEvent::Plan(entries) => match plan_activity(session, &entries, turn_id) {
             Some(activity) => {
                 data.extend(activity);
                 "headless.activity.updated"
             }
             None => return,
         },
-        "cccc/approvalRequired" => {
+        ProtocolEvent::ApprovalRequired { .. } => {
             data.insert("summary".into(), json!("Permission confirmation required"));
             data.insert("kind".into(), json!("approval"));
             "headless.activity.updated"
         }
-        "cccc/toolActivity" => match tool_activity(session, params, turn_id) {
+        ProtocolEvent::Tool(call) => match tool_activity(session, &call, turn_id) {
             Some((kind, activity)) => {
                 if kind == "headless.activity.started"
                     && let Ok(mut active) = session.active_turn.lock()
@@ -119,7 +116,7 @@ fn project_structured_event(session: &Session, message: &Value) {
             }
             None => return,
         },
-        _ => return,
+        ProtocolEvent::TurnCompleted { .. } | ProtocolEvent::ItemCompleted(_) => return,
     };
     emit(session, kind, data);
 }
@@ -128,21 +125,18 @@ fn project_structured_event(session: &Session, message: &Value) {
 /// progress titles stay out of the journal.
 fn tool_activity(
     session: &Session,
-    params: &Value,
+    call: &ToolActivity<'_>,
     turn_id: &str,
 ) -> Option<(&'static str, Map<String, Value>)> {
-    let item_id = params["itemId"].as_str().filter(|id| !id.is_empty())?;
-    let phase = params["phase"].as_str()?;
+    let item_id = call.item.filter(|id| !id.is_empty())?;
+    let phase = call.phase?;
     // Redact before shortening, so the cut cannot split a private value.
-    let redact = |field: &str| {
-        crate::ops::codex_voice_analyst::sanitize_diagnostic(
-            params[field].as_str().unwrap_or_default(),
-            &session.journal_private,
-        )
+    let redact = |text: &str| {
+        crate::ops::codex_voice_analyst::sanitize_diagnostic(text, &session.journal_private)
     };
-    let tool = redact("title").chars().take(400).collect::<String>();
-    let item_type = params["itemType"].as_str().unwrap_or("toolCall");
-    let detail = redact("detail");
+    let tool = redact(call.title).chars().take(400).collect::<String>();
+    let item_type = call.item_type.unwrap_or("toolCall");
+    let detail = redact(call.detail.unwrap_or_default());
     let (kind, status, summary) = match phase {
         "started" => ("headless.activity.started", "started", tool.clone()),
         "completed" => ("headless.activity.completed", "completed", tool.clone()),
@@ -173,8 +167,11 @@ fn tool_activity(
     Some((kind, activity))
 }
 
-fn plan_activity(session: &Session, params: &Value, turn_id: &str) -> Option<Map<String, Value>> {
-    let raw_entries = params["entries"].as_array()?;
+fn plan_activity(
+    session: &Session,
+    raw_entries: &[Value],
+    turn_id: &str,
+) -> Option<Map<String, Value>> {
     let mut entries = Vec::new();
     let mut completed = 0usize;
     let mut active_label = None;
@@ -355,15 +352,15 @@ fn handle_announced_message(session: &Session, message: Value) {
         }
         return;
     }
-    if message.get("method").and_then(Value::as_str) == Some("turn/started") {
+    let event = ProtocolEvent::parse(&message);
+    if event == Some(ProtocolEvent::TurnStarted) {
         if handle_managed_turn_started(session, &message) && session.managed.projects_live_stream()
         {
             project_structured_event(session, &message);
         }
         return;
     }
-    let completed = message.get("method").and_then(Value::as_str) == Some("turn/completed");
-    if completed {
+    if matches!(event, Some(ProtocolEvent::TurnCompleted { .. })) {
         complete_turn(session, &message);
         return;
     }
@@ -436,12 +433,7 @@ fn is_foreign_thread(session_thread_id: &str, message: &Value) -> bool {
 }
 
 fn is_foreign_turn(session: &Session, message: &Value) -> bool {
-    let Some(turn_id) = message
-        .pointer("/params/turnId")
-        .or_else(|| message.pointer("/params/turn/id"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-    else {
+    let Some(turn_id) = event_turn_id(message) else {
         return false;
     };
     let Ok(active) = session.active_turn.lock() else {

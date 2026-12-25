@@ -961,10 +961,6 @@ impl ClaudeClient {
         })
     }
 
-    pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
-        self.events.subscribe()
-    }
-
     pub(super) fn running(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
@@ -2317,7 +2313,7 @@ mod tests {
                 short.into(),
             ]
         );
-        let mut events = launched.protocol.subscribe();
+        let mut events = launched.protocol.events.subscribe();
         let turn_id = launched
             .protocol
             .start_prompt("delegation-1", "inspect this")

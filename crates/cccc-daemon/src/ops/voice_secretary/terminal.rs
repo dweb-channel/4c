@@ -390,25 +390,23 @@ impl Execution {
         config: &ResolvedAgentRuntime,
         token: &str,
     ) {
-        let params = &event["params"];
-        if params["turnId"] != turn_id {
+        if event_turn_id(event) != Some(turn_id) {
             return;
         }
-        if event["method"] == "cccc/toolActivity" {
-            let title = params["title"].as_str().unwrap_or_default();
-            *self.activity.lock().unwrap_or_else(|e| e.into_inner()) =
-                safe_diagnostic(&io::Error::other(title), config, token);
+        let Some(event) = ProtocolEvent::parse(event) else {
             return;
-        }
-        let (text, replace) = match event["method"].as_str() {
-            Some("item/agentMessage/delta") => (params["delta"].as_str(), false),
-            Some("item/completed") if params["item"]["type"] == "agentMessage" => {
-                (params["item"]["text"].as_str(), true)
-            }
-            _ => return,
         };
-        let Some(text) = text else {
-            return;
+        let (item, text) = match &event {
+            ProtocolEvent::Tool(call) => {
+                *self.activity.lock().unwrap_or_else(|e| e.into_inner()) =
+                    safe_diagnostic(&io::Error::other(call.title), config, token);
+                return;
+            }
+            ProtocolEvent::MessageDelta { item, delta } => (Some(item.unwrap_or_default()), *delta),
+            finished => match finished.finished_message() {
+                Some(text) => (None, text),
+                None => return,
+            },
         };
         let secrets = std::iter::once(token)
             .chain(config.environment.values().map(String::as_str))
@@ -416,11 +414,13 @@ impl Execution {
             .collect::<Vec<_>>();
         let mut progress = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         // Structured Codex does not close a message before the next one.
-        let item = params["itemId"].as_str().unwrap_or_default();
-        if config.runtime == ActorRuntime::Codex && !replace && progress.item != item {
+        if config.runtime == ActorRuntime::Codex
+            && let Some(item) = item
+            && progress.item != item
+        {
             progress.item = item.to_owned();
             progress.completed = true;
         }
-        progress.append(text, replace, &secrets);
+        progress.append(text, item.is_none(), &secrets);
     }
 }

@@ -1,5 +1,6 @@
 //! One Claude turn, told in the events every managed adapter publishes.
 use super::super::pi_rpc::call_detail;
+use super::super::{ProtocolEvent, ToolActivity};
 use super::{AnalystEvent, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::broadcast;
@@ -12,11 +13,20 @@ pub(super) struct Feed {
 }
 
 impl Feed {
-    pub(super) fn publish(&self, method: &str, mut params: Value, input: Option<&str>) {
+    /// A frame about the session rather than one of its turns.
+    pub(super) fn notify(&self, method: &str, mut params: Value) {
         params["threadId"] = json!(self.thread);
+        self.send(json!({"method":method,"params":params}), None);
+    }
+
+    pub(super) fn publish(&self, turn: &str, event: ProtocolEvent<'_>, input: Option<&str>) {
+        self.send(event.frame(&self.thread, turn), input);
+    }
+
+    fn send(&self, message: Value, input: Option<&str>) {
         let _ = self.events.send(AnalystEvent {
             generation: self.generation.clone(),
-            message: json!({"method":method,"params":params}),
+            message,
             requested_delegation_id: input.map(str::to_owned),
         });
     }
@@ -46,8 +56,8 @@ impl Turn {
     /// `submitted` holds the input's UUID and the submission it came from.
     pub(super) fn start(feed: &Feed, id: String, submitted: Option<(String, &str)>) -> Self {
         feed.publish(
-            "turn/started",
-            json!({"turn":{"id":id,"status":"inProgress"}}),
+            &id,
+            ProtocolEvent::TurnStarted,
             submitted.as_ref().map(|(_, delegation)| *delegation),
         );
         Self {
@@ -62,9 +72,8 @@ impl Turn {
         }
     }
 
-    fn publish(&self, feed: &Feed, method: &str, mut params: Value) {
-        params["turnId"] = json!(self.id);
-        feed.publish(method, params, None);
+    fn publish(&self, feed: &Feed, event: ProtocolEvent<'_>) {
+        feed.publish(&self.id, event, None);
     }
 
     fn write(&mut self, feed: &Feed, item: &str, text: &str) {
@@ -74,17 +83,15 @@ impl Turn {
         self.wrote = true;
         self.publish(
             feed,
-            "item/agentMessage/delta",
-            json!({"itemId":item,"delta":text}),
+            ProtocolEvent::MessageDelta {
+                item: Some(item),
+                delta: text,
+            },
         );
     }
 
     fn wrote_item(&self, feed: &Feed, item: &str, text: &str) {
-        self.publish(
-            feed,
-            "item/completed",
-            json!({"item":{"id":item,"type":"agentMessage","text":text}}),
-        );
+        self.publish(feed, ProtocolEvent::message(Some(item), text));
     }
 
     pub(super) fn observe(&mut self, feed: &Feed, record: &Value) {
@@ -116,7 +123,7 @@ impl Turn {
             }
             Some("thinking_delta") => {
                 if let Some(text) = delta["thinking"].as_str().filter(|text| !text.is_empty()) {
-                    self.publish(feed, "cccc/agentThought/delta", json!({"delta":text}));
+                    self.publish(feed, ProtocolEvent::ThoughtDelta(text));
                 }
             }
             _ => {}
@@ -163,7 +170,7 @@ impl Turn {
                 .flatten()
                 .map(|todo| json!({"content":todo["content"],"status":todo["status"]}))
                 .collect::<Vec<_>>();
-            self.publish(feed, "cccc/planUpdated", json!({"entries":entries}));
+            self.publish(feed, ProtocolEvent::Plan(entries.into()));
             return;
         }
         if self.tools.contains_key(id) {
@@ -196,9 +203,13 @@ impl Turn {
     fn tool_activity(&self, feed: &Feed, id: &str, call: &ToolCall, phase: &str) {
         self.publish(
             feed,
-            "cccc/toolActivity",
-            json!({"itemId":id,"itemType":item_type(&call.title),"title":call.title,
-                "phase":phase,"detail":call.detail}),
+            ProtocolEvent::Tool(ToolActivity {
+                title: &call.title,
+                item: Some(id),
+                phase: Some(phase),
+                item_type: Some(item_type(&call.title)),
+                detail: Some(&call.detail),
+            }),
         );
     }
 
@@ -249,11 +260,7 @@ impl Turn {
     }
 
     pub(super) fn end(self, feed: &Feed, status: &str, error: Option<Value>) {
-        feed.publish(
-            "turn/completed",
-            json!({"turn":{"id":self.id,"status":status,"error":error}}),
-            None,
-        );
+        feed.publish(&self.id, ProtocolEvent::completed(status, error), None);
     }
 }
 

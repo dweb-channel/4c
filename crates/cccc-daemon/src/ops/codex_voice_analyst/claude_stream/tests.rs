@@ -57,7 +57,7 @@ impl Fixture {
         )
         .expect("client");
         client.initialize().await.expect("initialize");
-        let events = client.subscribe();
+        let events = client.events.subscribe();
         Self {
             client,
             owner,
@@ -135,7 +135,7 @@ async fn a_submitted_turn_names_its_input_and_streams_its_text_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_real_answer_is_read_with_its_limits() {
     let mut f = Fixture::new(&[("captured.jsonl", include_str!("captured_2_1_358.jsonl"))]).await;
-    let mut limits = f.client.subscribe();
+    let mut limits = f.client.events.subscribe();
     f.client
         .start_prompt("input-1", "captured")
         .await
