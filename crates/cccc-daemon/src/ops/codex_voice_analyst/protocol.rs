@@ -1,9 +1,10 @@
 use super::AnalystEvent;
+use super::codex_events::{CodexPendingInteractions, CodexStreamNormalizer};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::{Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -74,10 +75,12 @@ enum ProtocolCommand {
 pub(super) struct ProtocolClient {
     commands: mpsc::Sender<ProtocolCommand>,
     pub(super) events: broadcast::Sender<AnalystEvent>,
+    interactions: Arc<Mutex<CodexPendingInteractions>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ProtocolClient {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn new<S>(
         socket: tokio_tungstenite::WebSocketStream<S>,
         generation: String,
@@ -86,20 +89,65 @@ impl ProtocolClient {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
+        Self::new_with_mode(socket, generation, process, false)
+    }
+
+    pub(super) fn new_with_mode<S>(
+        socket: tokio_tungstenite::WebSocketStream<S>,
+        generation: String,
+        process: Option<Weak<super::ChildOwner>>,
+        structured_stream: bool,
+    ) -> Self
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let (commands, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let interactions = Arc::new(Mutex::new(CodexPendingInteractions::default()));
         let task = tokio::spawn(protocol_loop(
             socket,
             receiver,
             events.clone(),
             generation,
             process,
+            structured_stream,
+            Arc::clone(&interactions),
         ));
         Self {
             commands,
             events,
+            interactions,
             task: Mutex::new(Some(task)),
         }
+    }
+
+    pub(super) fn permissions(&self) -> Vec<Value> {
+        self.interactions
+            .lock()
+            .map(|pending| pending.descriptors())
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn respond_permission(&self, request_id: &str, allow: bool) -> io::Result<()> {
+        let (rpc_id, result) = self
+            .interactions
+            .lock()
+            .map_err(|_| io::Error::other("Codex interaction lock poisoned"))?
+            .take_permission_response(request_id, allow)?;
+        self.respond(rpc_id, result).await
+    }
+
+    pub(super) async fn respond_interaction(
+        &self,
+        request_id: &str,
+        reply: Value,
+    ) -> io::Result<()> {
+        let (rpc_id, result) = self
+            .interactions
+            .lock()
+            .map_err(|_| io::Error::other("Codex interaction lock poisoned"))?
+            .take_interaction_response(request_id, &reply)?;
+        self.respond(rpc_id, result).await
     }
 
     pub(super) fn subscribe(&self) -> broadcast::Receiver<AnalystEvent> {
@@ -187,6 +235,8 @@ async fn protocol_loop<S>(
     events: broadcast::Sender<AnalystEvent>,
     generation: String,
     process: Option<Weak<super::ChildOwner>>,
+    structured_stream: bool,
+    interactions: Arc<Mutex<CodexPendingInteractions>>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -196,6 +246,7 @@ async fn protocol_loop<S>(
     let mut pending_turn_start = None;
     let mut deferred_events = VecDeque::new();
     let mut turn_delegations = HashMap::new();
+    let mut normalizer = CodexStreamNormalizer::default();
     let (terminal_error, diagnostic) = loop {
         tokio::select! {
             _ = async {
@@ -272,11 +323,14 @@ async fn protocol_loop<S>(
                             }
                             deferred_events.push_back(message);
                         } else {
-                            publish_event(
+                            dispatch_inbound_message(
                                 &events,
                                 &generation,
                                 message,
                                 &mut turn_delegations,
+                                structured_stream,
+                                &mut normalizer,
+                                &interactions,
                             );
                         }
                         continue;
@@ -316,11 +370,14 @@ async fn protocol_loop<S>(
                             turn_delegations.insert(turn_id.to_owned(), delegation_id.clone());
                         }
                         while let Some(event) = deferred_events.pop_front() {
-                            publish_event(
+                            dispatch_inbound_message(
                                 &events,
                                 &generation,
                                 event,
                                 &mut turn_delegations,
+                                structured_stream,
+                                &mut normalizer,
+                                &interactions,
                             );
                         }
                     }
@@ -341,6 +398,9 @@ async fn protocol_loop<S>(
             }
         }
     };
+    if let Ok(mut pending_interactions) = interactions.lock() {
+        pending_interactions.clear();
+    }
     let diagnostic = disconnect_diagnostic(diagnostic, &generation, started, process);
     if diagnostic["code"] != "client_closed" {
         // Packaged launches do not require a tracing subscriber. Keep this one-shot
@@ -434,6 +494,57 @@ fn started_turn_id(message: &Value) -> Option<&str> {
                 .filter(|value| !value.is_empty())
         })
         .flatten()
+}
+
+fn dispatch_inbound_message(
+    events: &broadcast::Sender<AnalystEvent>,
+    generation: &str,
+    message: Value,
+    turn_delegations: &mut HashMap<String, String>,
+    structured_stream: bool,
+    normalizer: &mut CodexStreamNormalizer,
+    interactions: &Arc<Mutex<CodexPendingInteractions>>,
+) {
+    if !structured_stream {
+        publish_event(events, generation, message, turn_delegations);
+        return;
+    }
+    // Capture supported interactive server requests (which carry a JSON-RPC `id`)
+    // before they reach `local_headless::output` (which rejects unknown server
+    // requests with `-32601`).
+    if message.get("id").is_some() {
+        if let Ok(mut pending) = interactions.lock()
+            && let Some(notice) = pending.register(&message)
+        {
+            publish_event(events, generation, notice, turn_delegations);
+            return;
+        }
+        publish_event(events, generation, message, turn_delegations);
+        return;
+    }
+    match message.get("method").and_then(Value::as_str) {
+        Some("serverRequest/resolved") => {
+            if let Some(request_id) = message.pointer("/params/requestId")
+                && let Ok(mut pending) = interactions.lock()
+            {
+                pending.clear_by_rpc_id(request_id);
+            }
+            return;
+        }
+        Some("turn/completed") => {
+            if let Ok(mut pending) = interactions.lock() {
+                let turn_id = message
+                    .pointer("/params/turn/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                pending.clear_for_turn(turn_id);
+            }
+        }
+        _ => {}
+    }
+    for normalized in normalizer.normalize(message) {
+        publish_event(events, generation, normalized, turn_delegations);
+    }
 }
 
 fn publish_event(

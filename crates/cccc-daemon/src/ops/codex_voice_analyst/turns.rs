@@ -24,6 +24,7 @@ impl AnalystSession {
             native_tui_command,
             cleanup_paths,
             delegations,
+            launch_mode,
             ..
         } = self;
         protocol.close().await?;
@@ -48,6 +49,7 @@ impl AnalystSession {
             process,
             delegations: delegations.into_inner(),
             purpose: SessionPurpose::VoiceAnalyst,
+            runtime_mode: launch_mode,
         })
         .await
     }

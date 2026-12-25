@@ -515,3 +515,277 @@ fn delivery_sources_forget_only_the_oldest_unopened_inputs() {
     assert_eq!(sources.take("input-1").as_deref(), Some("ev-1"));
     assert_eq!(sources.take("input-1"), None);
 }
+
+#[tokio::test]
+async fn codex_structured_bridges_submitted_turn_and_never_bridges_unsolicited_turn() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::time::{Duration, timeout};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let temp = tempfile::tempdir().expect("isolated codex structured bridge fixture");
+    let config = temp.path().canonicalize().expect("canonical fixture path");
+    let home = HomeLayout::from_path(config.join("home")).expect("isolated home");
+    let store = GroupStore::new(home.clone()).expect("isolated group store");
+    let mut group = store.create("codex structured bridge", "").expect("group");
+    let mut actor = cccc_contracts::Actor::new("codex-1");
+    actor.runtime = cccc_contracts::ActorRuntime::Codex;
+    actor.runtime_mode = cccc_contracts::RuntimeMode::Structured;
+    cccc_core::actors::add(&mut group, actor).expect("add codex actor");
+    store.save(&group).expect("save group");
+
+    let ledger_path = store.ledger_path(&group.group_id).expect("ledger");
+    let mut user_msg_1 = cccc_contracts::Event::new("chat.message", &group.group_id);
+    user_msg_1.by = "user".into();
+    user_msg_1.data.insert("text".into(), json!("check status"));
+    user_msg_1.data.insert("to".into(), json!(["codex-1"]));
+    cccc_core::ledger::append(&ledger_path, &user_msg_1).expect("append user msg 1");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener");
+    let endpoint = format!("ws://{}", listener.local_addr().expect("addr"));
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream)
+            .await
+            .expect("websocket");
+        let mut turn_counter = 0usize;
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let req: Value = serde_json::from_str(&text).expect("json");
+            match req["method"].as_str().unwrap_or_default() {
+                "initialize" | "thread/name/set" => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": req["id"], "result": {}}).to_string().into(),
+                        ))
+                        .await
+                        .expect("ack");
+                }
+                "thread/start" => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": req["id"], "result": {"thread": {"id": "th-bridge"}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .expect("thread/start");
+                }
+                "thread/read" => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": req["id"], "result": {"thread": {"id": "th-bridge", "turns": []}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .expect("thread/read");
+                }
+                "turn/start" => {
+                    turn_counter += 1;
+                    let turn_id = format!("turn-{turn_counter}");
+                    socket
+                        .send(Message::Text(
+                            json!({"id": req["id"], "result": {"turn": {"id": turn_id}}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await
+                        .expect("turn/start ack");
+                    let frames = if turn_counter == 1 {
+                        // Submitted turn 1: commentary (must be dropped) + final_answer (must bridge),
+                        // followed by an unsolicited background turn (must display in stream, never bridge).
+                        vec![
+                            json!({"method": "turn/started", "params": {"threadId": "th-bridge", "turn": {"id": "turn-1", "status": "inProgress"}}}),
+                            json!({"method": "item/started", "params": {"threadId": "th-bridge", "turnId": "turn-1", "item": {"id": "c1", "type": "agentMessage", "phase": "commentary"}}}),
+                            json!({"method": "item/agentMessage/delta", "params": {"threadId": "th-bridge", "turnId": "turn-1", "itemId": "c1", "delta": "Checking workspace..."}}),
+                            json!({"method": "item/started", "params": {"threadId": "th-bridge", "turnId": "turn-1", "item": {"id": "f1", "type": "agentMessage", "phase": "final_answer"}}}),
+                            json!({"method": "item/agentMessage/delta", "params": {"threadId": "th-bridge", "turnId": "turn-1", "itemId": "f1", "delta": "All services are healthy."}}),
+                            json!({"method": "turn/completed", "params": {"threadId": "th-bridge", "turn": {"id": "turn-1", "status": "completed"}}}),
+                            // Unsolicited background turn (nobody submitted)
+                            json!({"method": "turn/started", "params": {"threadId": "th-bridge", "turn": {"id": "turn-unsolicited", "status": "inProgress"}}}),
+                            json!({"method": "item/agentMessage/delta", "params": {"threadId": "th-bridge", "turnId": "turn-unsolicited", "itemId": "bg1", "delta": "Unsolicited background message."}}),
+                            json!({"method": "turn/completed", "params": {"threadId": "th-bridge", "turn": {"id": "turn-unsolicited", "status": "completed"}}}),
+                        ]
+                    } else {
+                        // Submitted turn 2: legacy unphased agentMessage falls back to direct_reply segmentation
+                        vec![
+                            json!({"method": "turn/started", "params": {"threadId": "th-bridge", "turn": {"id": "turn-2", "status": "inProgress"}}}),
+                            json!({"method": "item/started", "params": {"threadId": "th-bridge", "turnId": "turn-2", "item": {"id": "l1", "type": "agentMessage"}}}),
+                            json!({"method": "item/agentMessage/delta", "params": {"threadId": "th-bridge", "turnId": "turn-2", "itemId": "l1", "delta": "我先查一下日志..."}}),
+                            json!({"method": "item/started", "params": {"threadId": "th-bridge", "turnId": "turn-2", "item": {"id": "cmd1", "type": "commandExecution", "command": "git status"}}}),
+                            json!({"method": "item/completed", "params": {"threadId": "th-bridge", "turnId": "turn-2", "item": {"id": "cmd1", "type": "commandExecution", "command": "git status", "status": "completed", "exitCode": 0}}}),
+                            json!({"method": "item/started", "params": {"threadId": "th-bridge", "turnId": "turn-2", "item": {"id": "l2", "type": "agentMessage"}}}),
+                            json!({"method": "item/agentMessage/delta", "params": {"threadId": "th-bridge", "turnId": "turn-2", "itemId": "l2", "delta": "日志无异常，工作树干净。"}}),
+                            json!({"method": "turn/completed", "params": {"threadId": "th-bridge", "turn": {"id": "turn-2", "status": "completed"}}}),
+                        ]
+                    };
+                    for frame in frames {
+                        socket
+                            .send(Message::Text(frame.to_string().into()))
+                            .await
+                            .expect("emit");
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let managed = Arc::new(
+        AnalystSession::connect_structured_actor_for_test(
+            crate::ops::codex_voice_analyst::WorkspaceBinding {
+                root: config.clone(),
+            },
+            "gen-codex-bridge".into(),
+            endpoint,
+            vec!["codex".into()],
+            None,
+        )
+        .await
+        .expect("connect codex structured"),
+    );
+    let mut rx = managed.subscribe();
+    let session = Session {
+        home: home.clone(),
+        group_id: group.group_id.clone(),
+        actor_id: "codex-1".into(),
+        usage_scope_key: None,
+        workspace: Default::default(),
+        managed: Arc::clone(&managed),
+        has_terminal: AtomicBool::new(false),
+        viewer: Mutex::new(None),
+        status: Mutex::new(super::super::HeadlessStatus {
+            status: "idle".into(),
+            task_id: None,
+            updated_at: String::new(),
+            pid: None,
+            reason: None,
+        }),
+        stopped: AtomicBool::new(false),
+        stop_lock: Mutex::new(()),
+        startup_prompt: Mutex::new(None),
+        delivery_sources: Mutex::new(Default::default()),
+        active_turn: Mutex::new(None),
+        journal_private: Vec::new(),
+    };
+
+    // Submit turn 1 with bound source event
+    let input_1 = format!("actor-delivery:{}", user_msg_1.id);
+    session
+        .delivery_sources
+        .lock()
+        .expect("sources")
+        .bind(&input_1, user_msg_1.id.clone());
+    managed
+        .start_turn(managed.generation(), &input_1, "check status")
+        .await
+        .expect("start turn 1");
+
+    // Pump events until both turn-1 and turn-unsolicited complete
+    let mut completed_turns = Vec::new();
+    while completed_turns.len() < 2 {
+        let mut ev = timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("recv timeout")
+            .expect("recv");
+        if ev.message["method"] == "turn/completed" {
+            completed_turns.push(
+                ev.message["params"]["turn"]["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+        }
+        bind_source(&session, &mut ev);
+        handle_message(&session, ev.message);
+    }
+    assert_eq!(completed_turns, ["turn-1", "turn-unsolicited"]);
+
+    // User sends a second message after turn-1's reply (legacy unphased fallback)
+    let mut user_msg_2 = cccc_contracts::Event::new("chat.message", &group.group_id);
+    user_msg_2.by = "user".into();
+    user_msg_2.data.insert("text".into(), json!("legacy turn"));
+    user_msg_2.data.insert("to".into(), json!(["codex-1"]));
+    cccc_core::ledger::append(&ledger_path, &user_msg_2).expect("append user msg 2");
+
+    // Submit turn 2 (legacy unphased fallback)
+    let input_2 = format!("actor-delivery:{}", user_msg_2.id);
+    session
+        .delivery_sources
+        .lock()
+        .expect("sources")
+        .bind(&input_2, user_msg_2.id.clone());
+    managed
+        .start_turn(managed.generation(), &input_2, "legacy turn")
+        .await
+        .expect("start turn 2");
+    loop {
+        let mut ev = timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("recv timeout")
+            .expect("recv");
+        let done = ev.message["method"] == "turn/completed";
+        bind_source(&session, &mut ev);
+        handle_message(&session, ev.message);
+        if done {
+            break;
+        }
+    }
+
+    // Verify group ledger: ONLY the two submitted turns bridged; unsolicited turn NEVER bridged!
+    let ledger_events = cccc_core::ledger::tail(&ledger_path, 20).expect("tail ledger");
+    let bridged: Vec<_> = ledger_events
+        .iter()
+        .filter(|ev| ev.kind == "chat.message" && ev.by == "codex-1")
+        .collect();
+    assert_eq!(
+        bridged.len(),
+        2,
+        "expected exactly 2 bridged replies (no unsolicited turn), got: {bridged:?}"
+    );
+    assert_eq!(
+        bridged[0].data["text"].as_str(),
+        Some("All services are healthy.")
+    );
+    assert_eq!(
+        bridged[0].data["reply_to"].as_str(),
+        Some(user_msg_1.id.as_str())
+    );
+    assert_eq!(
+        bridged[1].data["text"].as_str(),
+        Some("日志无异常，工作树干净。")
+    );
+    assert_eq!(
+        bridged[1].data["reply_to"].as_str(),
+        Some(user_msg_2.id.as_str())
+    );
+
+    // Verify live journal DID display the unsolicited turn in the live stream!
+    let journal_path = store
+        .state_dir(&group.group_id)
+        .expect("state dir")
+        .join("headless/events.jsonl");
+    let journal_raw = std::fs::read_to_string(&journal_path).expect("read journal");
+    let journal_events: Vec<Value> = journal_raw
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("journal line"))
+        .collect();
+    assert!(
+        journal_events.iter().any(|ev| {
+            ev["type"] == "headless.message.delta"
+                && ev["data"]["turn_id"] == "turn-unsolicited"
+                && ev["data"]["delta"] == "Unsolicited background message."
+        }),
+        "unsolicited turn must still be shown in the live stream"
+    );
+    assert!(
+        !journal_events.iter().any(|ev| {
+            ev["type"] == "headless.message.delta" && ev["data"]["delta"] == "Checking workspace..."
+        }),
+        "commentary delta must be suppressed in Structured Codex mode"
+    );
+
+    managed.stop(managed.generation()).await.expect("stop");
+    server.await.expect("server");
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 impl AnalystSession {
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn launch_prepared(
         binding: WorkspaceBinding,
         remote_tui_prefix: Vec<String>,
@@ -16,7 +17,7 @@ impl AnalystSession {
         expected: Option<Change>,
         purpose: SessionPurpose,
     ) -> io::Result<Self> {
-        Self::launch_prepared_with_cancel(
+        Self::launch_prepared_with_mode(
             binding,
             remote_tui_prefix,
             command,
@@ -24,6 +25,31 @@ impl AnalystSession {
             resume_thread_id,
             expected,
             purpose,
+            cccc_contracts::RuntimeMode::Default,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn launch_prepared_with_mode(
+        binding: WorkspaceBinding,
+        remote_tui_prefix: Vec<String>,
+        command: Vec<String>,
+        env: BTreeMap<String, String>,
+        resume_thread_id: Option<String>,
+        expected: Option<Change>,
+        purpose: SessionPurpose,
+        runtime_mode: cccc_contracts::RuntimeMode,
+    ) -> io::Result<Self> {
+        Self::launch_prepared_with_cancel_and_mode(
+            binding,
+            remote_tui_prefix,
+            command,
+            env,
+            resume_thread_id,
+            expected,
+            purpose,
+            runtime_mode,
             None,
         )
         .await
@@ -35,11 +61,37 @@ impl AnalystSession {
     pub(super) async fn launch_prepared_with_cancel(
         binding: WorkspaceBinding,
         remote_tui_prefix: Vec<String>,
+        command: Vec<String>,
+        env: BTreeMap<String, String>,
+        resume_thread_id: Option<String>,
+        expected: Option<Change>,
+        purpose: SessionPurpose,
+        cancellation: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> io::Result<Self> {
+        Self::launch_prepared_with_cancel_and_mode(
+            binding,
+            remote_tui_prefix,
+            command,
+            env,
+            resume_thread_id,
+            expected,
+            purpose,
+            cccc_contracts::RuntimeMode::Default,
+            cancellation,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn launch_prepared_with_cancel_and_mode(
+        binding: WorkspaceBinding,
+        remote_tui_prefix: Vec<String>,
         mut command: Vec<String>,
         env: BTreeMap<String, String>,
         resume_thread_id: Option<String>,
         expected: Option<Change>,
         purpose: SessionPurpose,
+        runtime_mode: cccc_contracts::RuntimeMode,
         mut cancellation: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> io::Result<Self> {
         let generation = uuid::Uuid::new_v4().simple().to_string();
@@ -68,6 +120,7 @@ impl AnalystSession {
                 process: Some(Arc::clone(&process)),
                 delegations: HashMap::new(),
                 purpose,
+                runtime_mode,
             })
             .await
         };
@@ -105,14 +158,18 @@ impl AnalystSession {
             process,
             delegations,
             purpose,
+            runtime_mode,
         } = config;
+        let structured_stream = purpose == SessionPurpose::Actor
+            && runtime_mode == cccc_contracts::RuntimeMode::Structured;
         process::validate_loopback_endpoint(&endpoint)?;
         let socket =
             lifecycle_timing::run("codex.connect", protocol::connect_with_retry(&endpoint)).await?;
-        let protocol = ProtocolClient::new(
+        let protocol = ProtocolClient::new_with_mode(
             socket,
             generation.clone(),
             process.as_ref().map(Arc::downgrade),
+            structured_stream,
         );
         protocol
             .request(
@@ -219,8 +276,9 @@ impl AnalystSession {
         }
         // app-server does not apply a `-m`/`--model` given before `app-server`:
         // a thread opens on the model its config.toml names unless the request
-        // names one. Ask for the model the command declares, new or resumed.
-        let model = super::launch_command::model_from_arguments(&remote_tui_prefix);
+        // names one. Parse model and reasoning effort from the launch command
+        // arguments even in `RuntimeMode::Structured` where no remote TUI is kept.
+        let (model, reasoning_effort) = extract_codex_launch_overrides(&remote_tui_prefix);
         if !model.is_empty() {
             params["model"] = json!(model);
         }
@@ -233,13 +291,8 @@ impl AnalystSession {
             resume_params["threadId"] = json!(thread_id);
             // Like the model, a reasoning effort given before `app-server`
             // does not reach a resumed thread unless the request names it.
-            if purpose == SessionPurpose::Actor {
-                let effort = crate::ops::runtime_session::codex_reasoning_effort(
-                    remote_tui_prefix.get(1..).unwrap_or_default(),
-                );
-                if !effort.is_empty() {
-                    resume_params["config"]["model_reasoning_effort"] = json!(effort);
-                }
+            if purpose == SessionPurpose::Actor && !reasoning_effort.is_empty() {
+                resume_params["config"]["model_reasoning_effort"] = json!(reasoning_effort);
             }
             // Only the thread id is used. Full history arrives as one websocket
             // frame that outgrows its size limit on long threads, and the
@@ -335,7 +388,12 @@ impl AnalystSession {
             generation,
             endpoint,
             thread_id,
-            remote_tui_prefix,
+            // Structured Codex owns the conversation headlessly without a remote TUI attachment.
+            remote_tui_prefix: if structured_stream {
+                Vec::new()
+            } else {
+                remote_tui_prefix
+            },
             environment,
             protocol: ManagedProtocol::Codex(protocol),
             process,
@@ -344,7 +402,7 @@ impl AnalystSession {
             cleanup_paths: Vec::new(),
             runtime: cccc_contracts::ActorRuntime::Codex,
             thread_resumed,
-            launch_mode: cccc_contracts::RuntimeMode::Default,
+            launch_mode: runtime_mode,
             delegations: tokio::sync::Mutex::new(delegations),
         })
     }
@@ -367,9 +425,43 @@ impl AnalystSession {
             process: None,
             delegations: HashMap::new(),
             purpose: SessionPurpose::VoiceAnalyst,
+            runtime_mode: cccc_contracts::RuntimeMode::Default,
         })
         .await
     }
+
+    #[cfg(test)]
+    pub(crate) async fn connect_structured_actor_for_test(
+        binding: WorkspaceBinding,
+        generation: String,
+        endpoint: String,
+        command_prefix: Vec<String>,
+        resume_thread_id: Option<String>,
+    ) -> io::Result<Self> {
+        Self::connect(ConnectConfig {
+            binding,
+            generation,
+            endpoint,
+            remote_tui_prefix: command_prefix,
+            environment: BTreeMap::new(),
+            resume_thread_id,
+            expected: None,
+            process: None,
+            delegations: HashMap::new(),
+            purpose: SessionPurpose::Actor,
+            runtime_mode: cccc_contracts::RuntimeMode::Structured,
+        })
+        .await
+    }
+}
+
+/// Extracts `--model` and `model_reasoning_effort` from Codex launch arguments
+/// independently of whether a native remote TUI attachment will be retained.
+pub(super) fn extract_codex_launch_overrides(arguments: &[String]) -> (String, String) {
+    let model = super::launch_command::model_from_arguments(arguments);
+    let effort =
+        crate::ops::runtime_session::codex_reasoning_effort(arguments.get(1..).unwrap_or_default());
+    (model, effort)
 }
 
 /// The secretary's permission profile names exactly one workspace root: the

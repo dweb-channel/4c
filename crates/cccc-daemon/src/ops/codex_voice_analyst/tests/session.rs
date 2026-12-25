@@ -73,6 +73,7 @@ async fn a_resumed_actor_thread_must_report_the_new_model_and_effort() {
             process: None,
             delegations: HashMap::new(),
             purpose: SessionPurpose::Actor,
+            runtime_mode: cccc_contracts::RuntimeMode::Default,
         })
         .await;
         match result {
@@ -163,6 +164,7 @@ async fn new_codex_sessions_fail_before_attach_if_durable_history_is_unavailable
                 process: None,
                 delegations: HashMap::new(),
                 purpose,
+                runtime_mode: cccc_contracts::RuntimeMode::Default,
             })
             .await;
             assert!(
@@ -197,6 +199,7 @@ async fn one_delegation_maps_to_one_turn_and_supports_steer_interrupt_and_tui() 
         process: None,
         delegations: HashMap::new(),
         purpose: SessionPurpose::VoiceAnalyst,
+        runtime_mode: cccc_contracts::RuntimeMode::Default,
     })
     .await
     .expect("connect");
@@ -356,6 +359,7 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
         process: None,
         delegations: HashMap::new(),
         purpose: SessionPurpose::VoiceAnalyst,
+        runtime_mode: cccc_contracts::RuntimeMode::Default,
     })
     .await
     .expect("connect");
@@ -411,10 +415,9 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
 const DECLARED_MODEL_CAPTURE: &str =
     include_str!("../../fixtures/codex_thread_model_0_159_1.jsonl");
 
-/// Remove with Codex's structured adapter: until then it may not start its
-/// session with a terminal under the new mode's name.
+/// Non-Claude/Codex runtimes are rejected before launching any executable under `structured`.
 #[tokio::test]
-async fn structured_codex_starts_nothing_until_its_adapter_exists() {
+async fn structured_mode_rejects_unsupported_runtimes_without_launching() {
     let temp = tempfile::tempdir().expect("workspace");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
     let refused = AnalystSession::launch_actor(
@@ -424,7 +427,7 @@ async fn structured_codex_starts_nothing_until_its_adapter_exists() {
             workdir: temp.path().into(),
             group_id: "g_fixture".into(),
             actor_id: "member".into(),
-            runtime: cccc_contracts::ActorRuntime::Codex,
+            runtime: cccc_contracts::ActorRuntime::Antigravity,
             runtime_mode: cccc_contracts::RuntimeMode::Structured,
             command: vec![temp.path().join("must-not-run").display().to_string()],
             environment: Default::default(),
@@ -432,7 +435,7 @@ async fn structured_codex_starts_nothing_until_its_adapter_exists() {
     )
     .await
     .err()
-    .expect("structured launch is refused");
-    assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+    .expect("structured launch is refused for runtimes other than Claude and Codex");
+    assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
     assert!(refused.to_string().contains("structured"), "{refused}");
 }

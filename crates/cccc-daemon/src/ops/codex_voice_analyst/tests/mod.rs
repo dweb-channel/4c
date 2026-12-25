@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod antigravity_session;
+mod codex_structured;
 #[cfg(unix)]
 mod grok_redirect;
 #[cfg(unix)]

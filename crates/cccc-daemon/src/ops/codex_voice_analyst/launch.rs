@@ -284,21 +284,14 @@ impl AnalystSession {
             .runtime_mode
             .validate(config.runtime)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        let structured = config.runtime_mode == RuntimeMode::Structured;
-        // It may not fall through to the session with a terminal.
-        if structured && config.runtime != ActorRuntime::Claude {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "runtime_mode=structured is not available in this version",
-            ));
-        }
         let actor = ManagedActorLaunch {
             member_environment: &config.member_environment,
             ids: (&config.group_id, &config.actor_id),
             diagnostic_values,
             preferred_executable,
         };
-        if structured {
+        if config.runtime == ActorRuntime::Claude && config.runtime_mode == RuntimeMode::Structured
+        {
             return Self::launch_claude_stream(
                 home,
                 binding,
@@ -435,7 +428,7 @@ impl AnalystSession {
                 "CCCC executable is unavailable for Codex Actor MCP binding",
             ));
         }
-        let session = Self::launch_prepared(
+        let session = Self::launch_prepared_with_mode(
             binding,
             prepared.remote_tui_prefix,
             command,
@@ -447,6 +440,7 @@ impl AnalystSession {
                 .as_ref()
                 .and_then(|attempt| attempt.change.clone()),
             SessionPurpose::Actor,
+            config.runtime_mode,
         )
         .await;
         let session = super::super::runtime_session::resume_failure::finish_launch(
