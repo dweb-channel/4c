@@ -74,7 +74,9 @@ export function ComposerTriggerMenu({
     // CCCC resolves destinations and catalogues; the popup navigates the resulting choices.
     const rules = { filter: false, pattern: /\S/u, maxLength: Number.MAX_SAFE_INTEGER } as const;
     if (onlyAtGroup) {
-      return [{ char: "@", boundary: "anywhere", items: mentions.map(data), ...rules }];
+      // Chet renders filtered composed <TriggerMenuItem>s directly; omitting static `items`
+      // lets ui-sdk re-settle highlight onto the live filtered items after each keystroke.
+      return [{ char: "@", boundary: "anywhere", ...rules }];
     }
     const contacts = mentions.filter((item) => item.kind === "agent");
     const groups = mentions.filter((item) => item.kind !== "agent");

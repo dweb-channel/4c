@@ -261,3 +261,38 @@ it("shows a limit notice via the hook callback when adding an 11th unique @group
   );
   expect(harness.state.tokens).toHaveLength(10);
 });
+
+it("re-highlights the filtered match after narrowing @group suggestions so Enter selects multiple groups", async () => {
+  const harness = renderControlled({});
+  await harness.mount();
+
+  // First select the default top group (Beta).
+  await typeText("@");
+  await act(async () => {
+    host
+      .querySelector("textarea")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  expect(harness.state.tokens.map((token) => token.groupId)).toEqual(["g_beta"]);
+
+  // Narrow a second @ mention to a non-first group (Alpha) and verify highlight settles on Alpha.
+  await typeText(`${harness.state.draft}@`);
+  await typeText(`${harness.state.draft}Alpha`);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const option = document.querySelector<HTMLElement>('[role="option"]')!;
+  expect(option.textContent).toContain("Alpha");
+  expect(option.getAttribute("aria-selected")).toBe("true");
+
+  await act(async () => {
+    host
+      .querySelector("textarea")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+  });
+  expect(harness.state.tokens.map((token) => token.groupId)).toEqual(["g_beta", "g_alpha"]);
+});
