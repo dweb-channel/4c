@@ -14,7 +14,7 @@ TARGET_TRIPLE="${2:-$(rustc -vV | awk '/^host:/ { print $2 }')}"
 
 if [[ ! -x "${SOURCE_BIN}" ]]; then
   echo "错误：未找到可执行的 cccc 二进制：${SOURCE_BIN}" >&2
-  echo "请先在仓库根目录构建（cargo build --release -p cccc-cli），或显式传入二进制路径。" >&2
+  echo "请先在仓库根目录构建（cargo build --release -p cccc），或显式传入二进制路径。" >&2
   exit 1
 fi
 

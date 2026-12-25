@@ -182,16 +182,18 @@ impl TrayController {
             return;
         };
 
-        // macOS 菜单栏图标旁显示紧凑计数；无待处理时清零标题保持克制
-        let title = if snapshot.total > 0 {
-            Some(format!(" {}", snapshot.total))
+        // 菜单栏图标旁强角标仅显示需人工介入的强提醒计数（不含普通 done_unread），保持克制
+        let title = if snapshot.urgent_count > 0 {
+            Some(format!(" {}", snapshot.urgent_count))
         } else {
             Some(String::new())
         };
         let _ = handles.tray.set_title(title);
 
-        let tooltip = if snapshot.total > 0 {
-            format!("4C · {} 项待处理", snapshot.total)
+        let tooltip = if snapshot.urgent_count > 0 {
+            format!("4C · {} 项待处理", snapshot.urgent_count)
+        } else if snapshot.done_unread > 0 {
+            format!("4C · {} 项已完成未读", snapshot.done_unread)
         } else {
             "4C".to_owned()
         };
@@ -234,16 +236,31 @@ impl TrayController {
 }
 
 fn format_needs_you_summary(snapshot: &NeedsYouSnapshot) -> String {
-    if snapshot.total == 0 {
+    if snapshot.urgent_count == 0 {
+        if snapshot.done_unread > 0 {
+            return format!("待处理：暂无（已完成未读 {}）", snapshot.done_unread);
+        }
         return "待处理：暂无".to_owned();
     }
-    match (snapshot.waiting_approval, snapshot.waiting_reply) {
-        (a, 0) if a > 0 => format!("待处理：{} 项（审批 {}）", snapshot.total, a),
-        (0, r) if r > 0 => format!("待处理：{} 项（回复 {}）", snapshot.total, r),
-        (a, r) if a > 0 || r > 0 => {
-            format!("待处理：{} 项（审批 {} · 回复 {}）", snapshot.total, a, r)
-        }
-        _ => format!("待处理：{} 项", snapshot.total),
+
+    let mut parts = Vec::new();
+    if snapshot.waiting_approval > 0 {
+        parts.push(format!("审批 {}", snapshot.waiting_approval));
+    }
+    if snapshot.waiting_reply > 0 {
+        parts.push(format!("回复 {}", snapshot.waiting_reply));
+    }
+    if snapshot.member_error > 0 {
+        parts.push(format!("异常 {}", snapshot.member_error));
+    }
+    if parts.is_empty() {
+        format!("待处理：{} 项", snapshot.urgent_count)
+    } else {
+        format!(
+            "待处理：{} 项（{}）",
+            snapshot.urgent_count,
+            parts.join(" · ")
+        )
     }
 }
 

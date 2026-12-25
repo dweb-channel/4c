@@ -1,8 +1,9 @@
-//! 系统原生通知分发：聚焦 `waiting-approval` 与 `waiting-reply` 两类需人工介入事件。
+//! 系统原生通知分发：聚焦 `waiting_approval`、`waiting_reply` 与 `member_error` 需人工介入事件。
 //!
 //! 体验策略：
 //! - 首次同步仅建立基线，不对启动前已积压的旧条目集中轰炸。
-//! - 后续仅对新增条目去重推送；单批新增超过 3 条时自动合并为一条摘要通知。
+//! - 普通的 `done_unread` 不触发桌面弹窗，仅对强提醒分类的新增条目去重推送。
+//! - 单批新增超过 3 条时自动合并为一条摘要通知。
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -47,12 +48,25 @@ impl NotificationDispatcher {
                 .iter()
                 .filter(|item| item.kind == NeedsYouKind::WaitingApproval)
                 .count();
-            let replies = new_items.len().saturating_sub(approvals);
-            let body = match (approvals, replies) {
-                (a, 0) => format!("新增 {a} 项审批等待处理"),
-                (0, r) => format!("新增 {r} 条消息等待你回复"),
-                (a, r) => format!("新增 {a} 项审批、{r} 条待回复消息"),
-            };
+            let replies = new_items
+                .iter()
+                .filter(|item| item.kind == NeedsYouKind::WaitingReply)
+                .count();
+            let errors = new_items
+                .iter()
+                .filter(|item| item.kind == NeedsYouKind::MemberError)
+                .count();
+            let mut parts = Vec::new();
+            if approvals > 0 {
+                parts.push(format!("{approvals} 项审批"));
+            }
+            if replies > 0 {
+                parts.push(format!("{replies} 条待回复"));
+            }
+            if errors > 0 {
+                parts.push(format!("{errors} 项成员异常"));
+            }
+            let body = format!("新增 {}", parts.join("、"));
             send_native_notification(app, "4C 有新的待处理事项", &body);
             return;
         }
@@ -61,6 +75,8 @@ impl NotificationDispatcher {
             let title = match item.kind {
                 NeedsYouKind::WaitingApproval => format!("需要你审批 · {}", item.group_title),
                 NeedsYouKind::WaitingReply => format!("等待你回复 · {}", item.group_title),
+                NeedsYouKind::MemberError => format!("成员异常 · {}", item.group_title),
+                NeedsYouKind::DoneUnread => continue,
             };
             let body = item
                 .summary
@@ -80,8 +96,13 @@ impl NotificationDispatcher {
 
     fn collect_new_items(&self, snapshot: &NeedsYouSnapshot) -> Vec<NeedsYouItem> {
         let mut guard = self.lock();
+        let urgent_items: Vec<&NeedsYouItem> = snapshot
+            .items
+            .iter()
+            .filter(|item| item.kind.is_urgent())
+            .collect();
         let current_ids: HashSet<String> =
-            snapshot.items.iter().map(|item| item.id.clone()).collect();
+            urgent_items.iter().map(|item| item.id.clone()).collect();
 
         if !guard.seeded {
             guard.seeded = true;
@@ -90,13 +111,13 @@ impl NotificationDispatcher {
         }
 
         let mut newly_added = Vec::new();
-        for item in &snapshot.items {
+        for item in urgent_items {
             if !guard.notified_ids.contains(&item.id) {
                 newly_added.push(item.clone());
             }
         }
 
-        // 保留仍然活跃的条目并加入新条目，已解决的条目自动回收
+        // 保留仍然活跃的强提醒条目并加入新条目，已解决的条目自动回收
         guard.notified_ids = current_ids;
         newly_added
     }

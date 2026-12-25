@@ -20,29 +20,53 @@ pub const EVENT_UPDATE_AVAILABLE: &str = "cccc://update-available";
 const API_TIMEOUT: Duration = Duration::from_secs(5);
 const STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 待处理项类型，对应 Issue #22 / #24 通知分类。
+/// 待处理项类型，严格对齐 Issue #22 `GET /api/v1/needs-you` 契约。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum NeedsYouKind {
     WaitingApproval,
     WaitingReply,
+    MemberError,
+    DoneUnread,
 }
 
 impl NeedsYouKind {
     pub fn from_raw(raw: &str) -> Self {
-        let lower = raw.trim().to_ascii_lowercase();
-        if lower.contains("approv") || lower.contains("confirm") || lower.contains("permission") {
-            Self::WaitingApproval
-        } else {
-            Self::WaitingReply
+        let normalized = raw.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "waiting_approval" => Self::WaitingApproval,
+            "waiting_reply" => Self::WaitingReply,
+            "member_error" => Self::MemberError,
+            "done_unread" => Self::DoneUnread,
+            other if other.contains("approv") || other.contains("confirm") => Self::WaitingApproval,
+            other if other.contains("error") || other.contains("fail") => Self::MemberError,
+            other if other.contains("done") || other.contains("unread") => Self::DoneUnread,
+            _ => Self::WaitingReply,
         }
+    }
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::WaitingApproval => "waiting_approval",
+            Self::WaitingReply => "waiting_reply",
+            Self::MemberError => "member_error",
+            Self::DoneUnread => "done_unread",
+        }
+    }
+
+    /// 强提醒分类：菜单栏强角标与系统弹窗通知仅聚焦需人工介入的 3 类，避免将普通 `done_unread` 误报。
+    pub fn is_urgent(self) -> bool {
+        matches!(
+            self,
+            Self::WaitingApproval | Self::WaitingReply | Self::MemberError
+        )
     }
 }
 
-/// 单条需要用户介入的条目。
+/// 单条需要用户关注的条目。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NeedsYouItem {
-    /// 稳定去重键（事件 ID、审批 ID 或兼容模式下的群组+修订号）。
+    /// 稳定去重键（优先取 action_payload/resolution 事件 ID，再回退确定性内容键，不依赖列表顺序）。
     pub id: String,
     pub group_id: String,
     pub group_title: String,
@@ -50,7 +74,7 @@ pub struct NeedsYouItem {
     pub title: String,
     pub summary: Option<String>,
     pub actor_id: Option<String>,
-    pub created_at: Option<String>,
+    pub since: Option<String>,
 }
 
 /// 数据来源标记，方便前端与诊断区分 `#22` 正式接口与兼容回退路径。
@@ -66,9 +90,14 @@ pub enum NeedsYouSource {
 /// 聚合后的 `needs-you` 快照，同时服务于菜单栏计数、原生通知与 Tauri Command。
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NeedsYouSnapshot {
-    pub total: usize,
+    /// 与 `#22` `total_count` 对齐的总条目数。
+    pub total_count: usize,
+    /// 强提醒计数（`waiting_approval + waiting_reply + member_error`，用于菜单栏角标）。
+    pub urgent_count: usize,
     pub waiting_approval: usize,
     pub waiting_reply: usize,
+    pub member_error: usize,
+    pub done_unread: usize,
     pub items: Vec<NeedsYouItem>,
     pub source: NeedsYouSource,
     pub degraded_reason: Option<String>,
@@ -278,6 +307,18 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
         return None;
     }
 
+    // 优先从顶层 `result.groups[]` 建立 `group_id -> title` 映射，避免条目回退裸 `group_id`
+    let mut group_titles: HashMap<String, String> = HashMap::new();
+    if let Some(groups) = root.get("groups").and_then(Value::as_array) {
+        for group in groups {
+            if let Some(group_id) = str_field(group, &["group_id", "id"])
+                && let Some(title) = str_field(group, &["title", "name"])
+            {
+                group_titles.insert(group_id, title);
+            }
+        }
+    }
+
     let raw_items = root
         .get("items")
         .or_else(|| root.get("entries"))
@@ -285,10 +326,10 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
 
     let mut items = Vec::new();
     if let Some(entries) = raw_items {
-        for (idx, entry) in entries.iter().enumerate() {
+        for entry in entries {
             let group_id = str_field(entry, &["group_id", "groupId"]).unwrap_or_default();
             let group_title = str_field(entry, &["group_title", "groupTitle", "group_name"])
-                .filter(|v| !v.is_empty())
+                .or_else(|| group_titles.get(&group_id).cloned())
                 .unwrap_or_else(|| {
                     if group_id.is_empty() {
                         "4C".to_owned()
@@ -297,17 +338,24 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
                     }
                 });
             let raw_kind = str_field(entry, &["kind", "category", "type", "state"])
-                .unwrap_or_else(|| "waiting-reply".to_owned());
+                .unwrap_or_else(|| "waiting_reply".to_owned());
             let kind = NeedsYouKind::from_raw(&raw_kind);
-            let id = str_field(entry, &["id", "event_id", "request_id"])
-                .unwrap_or_else(|| format!("{group_id}:{raw_kind}:{idx}"));
+            let actor_id = str_field(entry, &["actor_id", "actorId", "from"]);
+            let since = str_field(entry, &["since", "created_at", "ts", "timestamp"]);
+            let id = resolve_stable_item_id(
+                entry,
+                &group_id,
+                actor_id.as_deref(),
+                kind,
+                since.as_deref(),
+            );
             let title = str_field(entry, &["title", "subject"]).unwrap_or_else(|| match kind {
                 NeedsYouKind::WaitingApproval => format!("{group_title} 需要审批"),
                 NeedsYouKind::WaitingReply => format!("{group_title} 等待回复"),
+                NeedsYouKind::MemberError => format!("{group_title} 成员异常"),
+                NeedsYouKind::DoneUnread => format!("{group_title} 有已完成未读项"),
             });
             let summary = str_field(entry, &["summary", "text", "preview", "message"]);
-            let actor_id = str_field(entry, &["actor_id", "actorId", "from"]);
-            let created_at = str_field(entry, &["created_at", "ts", "timestamp"]);
 
             items.push(NeedsYouItem {
                 id,
@@ -317,7 +365,7 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
                 title,
                 summary,
                 actor_id,
-                created_at,
+                since,
             });
         }
     }
@@ -330,6 +378,14 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
         .iter()
         .filter(|item| item.kind == NeedsYouKind::WaitingReply)
         .count();
+    let counted_errors = items
+        .iter()
+        .filter(|item| item.kind == NeedsYouKind::MemberError)
+        .count();
+    let counted_done_unread = items
+        .iter()
+        .filter(|item| item.kind == NeedsYouKind::DoneUnread)
+        .count();
 
     let waiting_approval = usize_field(
         root,
@@ -338,20 +394,58 @@ fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
     .unwrap_or(counted_approvals);
     let waiting_reply = usize_field(root, &["waiting_reply", "waitingReply", "reply_count"])
         .unwrap_or(counted_replies);
-    let total = usize_field(root, &["total", "count"]).unwrap_or(
-        waiting_approval
-            .saturating_add(waiting_reply)
-            .max(items.len()),
-    );
+    let member_error = usize_field(root, &["member_error", "memberError", "error_count"])
+        .unwrap_or(counted_errors);
+    let done_unread =
+        usize_field(root, &["done_unread", "doneUnread"]).unwrap_or(counted_done_unread);
+    let urgent_count = waiting_approval
+        .saturating_add(waiting_reply)
+        .saturating_add(member_error);
+    let total_count = usize_field(root, &["total_count", "total", "count"])
+        .unwrap_or(urgent_count.saturating_add(done_unread).max(items.len()));
 
     Some(NeedsYouSnapshot {
-        total,
+        total_count,
+        urgent_count,
         waiting_approval,
         waiting_reply,
+        member_error,
+        done_unread,
         items,
         source: NeedsYouSource::NeedsYouApi,
         degraded_reason: None,
     })
+}
+
+/// 提取稳定去重键：优先取 `#22` `action_payload` / `resolution_event_id` 中的真实事件/请求 ID，
+/// 最后回退到确定性内容键，避免依赖列表顺序导致重排时重复弹窗。
+fn resolve_stable_item_id(
+    entry: &Value,
+    group_id: &str,
+    actor_id: Option<&str>,
+    kind: NeedsYouKind,
+    since: Option<&str>,
+) -> String {
+    if let Some(payload) = entry.get("action_payload")
+        && let Some(id) = str_field(payload, &["request_id", "source_event_id", "event_id"])
+    {
+        return id;
+    }
+    if let Some(id) = str_field(
+        entry,
+        &[
+            "resolution_event_id",
+            "id",
+            "request_id",
+            "source_event_id",
+            "event_id",
+        ],
+    ) {
+        return id;
+    }
+    let actor = actor_id.unwrap_or("-");
+    let ts = since.unwrap_or("-");
+    format!("{group_id}:{actor}:{}:{ts}", kind.as_key())
 }
 
 /// 将现有 `/api/v1/reply-requests/summary` 响应映射为统一的 `NeedsYouSnapshot`。
@@ -409,14 +503,17 @@ fn parse_legacy_reply_summary(
             title: format!("{group_title} 有 {pending} 条待回复消息"),
             summary: Some("点击打开主窗口处理待回复请求".to_owned()),
             actor_id: None,
-            created_at: oldest_ts,
+            since: oldest_ts,
         });
     }
 
     NeedsYouSnapshot {
-        total: waiting_reply,
+        total_count: waiting_reply,
+        urgent_count: waiting_reply,
         waiting_approval: 0,
         waiting_reply,
+        member_error: 0,
+        done_unread: 0,
         items,
         source: NeedsYouSource::LegacyFallback,
         degraded_reason: None,
