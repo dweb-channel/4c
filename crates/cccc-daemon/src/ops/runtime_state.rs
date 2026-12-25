@@ -111,7 +111,55 @@ fn control(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let (group, actor_id) = group_actor(home, request)?;
     actor(&group, &actor_id)?;
     let generation = required_arg(request, "generation")?;
-    match required_arg(request, "action")?.as_str() {
+    let action = required_arg(request, "action")?;
+    let idempotency_key = string_arg(request, "idempotency_key")
+        .or_else(|| string_arg(request, "client_id"))
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+
+    // Offline-safe idempotency for permission/interaction approvals: replay the
+    // stored receipt without dispatching a second control call, or reject a
+    // conflicting payload reusing the same key.
+    let idem_context = if let Some(key) = idempotency_key.as_deref() {
+        let store = cccc_core::idempotency_store::ActionIdempotencyStore::new(home.clone())
+            .map_err(OpError::io)?;
+        let scoped_action = format!("headless_control.{action}");
+        let fingerprint = cccc_core::idempotency_store::ActionIdempotencyStore::fingerprint(
+            &scoped_action,
+            &json!({
+                "actor_id": actor_id,
+                "generation": generation,
+                "request_id": request.args.get("request_id"),
+                "allow": request.args.get("allow"),
+                "response": request.args.get("response"),
+            }),
+        );
+        match store
+            .lookup(&group.group_id, key, &scoped_action, &fingerprint)
+            .map_err(OpError::io)?
+        {
+            cccc_core::idempotency_store::IdempotencyLookup::Replay(receipt) => {
+                let mut result = receipt.receipt.as_object().cloned().unwrap_or_default();
+                result.insert("idempotency_key".into(), json!(receipt.idempotency_key));
+                result.insert("replayed".into(), json!(true));
+                result.insert("recorded_at".into(), json!(receipt.recorded_at));
+                return Ok(result);
+            }
+            cccc_core::idempotency_store::IdempotencyLookup::Conflict => {
+                return Err(OpError::new(
+                    "idempotency_conflict",
+                    "idempotency_key was already used for a different control action",
+                ));
+            }
+            cccc_core::idempotency_store::IdempotencyLookup::Fresh => {
+                Some((store, key.to_owned(), scoped_action, fingerprint))
+            }
+        }
+    } else {
+        None
+    };
+
+    let receipt = match action.as_str() {
         "permission" => {
             let request_id = required_arg(request, "request_id")?;
             let allow = request
@@ -127,7 +175,7 @@ fn control(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 allow,
             )
             .map_err(OpError::io)?;
-            object(json!({"responded":true}))
+            json!({"responded":true})
         }
         "interaction" => {
             let request_id = required_arg(request, "request_id")?;
@@ -144,16 +192,38 @@ fn control(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
                 reply,
             )
             .map_err(OpError::io)?;
-            object(json!({"responded":true}))
+            json!({"responded":true})
         }
-        "cancel" => object(
-            json!({"cancelled":super::local_headless::cancel_turn(&group.group_id,&actor_id,&generation).map_err(OpError::io)?}),
-        ),
-        _ => Err(OpError::new(
-            "invalid_action",
-            "Expected permission, interaction or cancel",
-        )),
+        "cancel" => json!({
+            "cancelled": super::local_headless::cancel_turn(&group.group_id, &actor_id, &generation)
+                .map_err(OpError::io)?
+        }),
+        _ => {
+            return Err(OpError::new(
+                "invalid_action",
+                "Expected permission, interaction or cancel",
+            ));
+        }
+    };
+
+    if let Some((store, key, scoped_action, fingerprint)) = idem_context {
+        let saved = store
+            .record(
+                &group.group_id,
+                &key,
+                &scoped_action,
+                &fingerprint,
+                receipt.clone(),
+            )
+            .map_err(OpError::io)?;
+        let mut out = receipt.as_object().cloned().unwrap_or_default();
+        out.insert("idempotency_key".into(), json!(saved.idempotency_key));
+        out.insert("replayed".into(), json!(saved.replayed));
+        out.insert("recorded_at".into(), json!(saved.recorded_at));
+        return Ok(out);
     }
+
+    object(receipt)
 }
 
 fn require_web_model_actor<'a>(

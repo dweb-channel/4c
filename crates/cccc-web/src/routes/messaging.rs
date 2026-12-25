@@ -117,6 +117,7 @@ async fn reply(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let mut args = body_object(body)?;
+    normalize_idempotency_alias(&mut args)?;
     web_authority::prepare_user_message(&mut args, &principal)?;
     args.remove("quote_text");
     oversized_text::dispatch(&state, group_id, "reply", &mut args).await
@@ -155,6 +156,7 @@ async fn reply_request_answer(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let mut args = body_object(body)?;
+    normalize_idempotency_alias(&mut args)?;
     if let Some(key) = args
         .keys()
         .find(|key| !matches!(key.as_str(), "client_id" | "answer"))
@@ -171,6 +173,28 @@ async fn reply_request_answer(
         Value::Bool(principal.is_admin),
     );
     call(&state, "reply_request_answer", args).await
+}
+
+/// Maps the companion API `idempotency_key` field onto the existing ledger
+/// `client_id` deduplication contract without creating a second state store.
+fn normalize_idempotency_alias(args: &mut serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    let Some(raw) = args.remove("idempotency_key") else {
+        return Ok(());
+    };
+    let key = raw
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::bad("idempotency_key must be a non-empty string"))?;
+    if let Some(existing) = args.get("client_id").and_then(Value::as_str)
+        && existing.trim() != key
+    {
+        return Err(ApiError::bad(
+            "idempotency_key and client_id conflict; provide one or matching values",
+        ));
+    }
+    args.insert("client_id".into(), Value::String(key.to_owned()));
+    Ok(())
 }
 #[derive(serde::Deserialize)]
 struct PendingQuery {
