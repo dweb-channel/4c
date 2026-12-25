@@ -325,13 +325,81 @@ export function resolveComposerMentionContext({
   return { scope: "selected", mentionTargetGroupId: "" };
 }
 
-function extractGroupDirectoryName(scopeUrl?: string): string {
+function extractGroupDirectoryName(scopeUrl?: string | null): string {
   const cleaned = String(scopeUrl || "")
     .trim()
     .replace(/[\\/]+$/u, "");
   if (!cleaned) return "";
   const parts = cleaned.split(/[\\/]+/u).filter(Boolean);
   return parts[parts.length - 1] || "";
+}
+
+export interface GroupDisambiguationItem {
+  groupId: string;
+  label: string;
+  scopeUrl?: string | null;
+  /** False for historical message Groups no longer present locally (directory unknown). */
+  known?: boolean;
+}
+
+/**
+ * Shared Group name disambiguation rule used across "@" mentions, the linked-Groups picker,
+ * the pinned strip, and message Group chips.
+ * - `onlyWhenDuplicateName: false` (menus): returns directory name, or `dir · id` / `id` when
+ *   both name and directory collide.
+ * - `onlyWhenDuplicateName: true` (chips): returns nothing for unique names; for duplicate names,
+ *   returns directory name, or `id` only when directories also collide (or are missing on live
+ *   Groups). When `fallbackIdOnUnknownDir` is false, historical Groups whose directory cannot be
+ *   resolved (`known === false`) stay unqualified.
+ */
+export function disambiguateGroupLabels(
+  items: readonly GroupDisambiguationItem[],
+  options: { onlyWhenDuplicateName?: boolean; fallbackIdOnUnknownDir?: boolean } = {},
+): Map<string, string | undefined> {
+  const { onlyWhenDuplicateName = false, fallbackIdOnUnknownDir = true } = options;
+  const normalized = items.map((item) => ({
+    groupId: String(item.groupId || "").trim(),
+    label: String(item.label || "").trim(),
+    dirName: extractGroupDirectoryName(item.scopeUrl),
+    known: item.known !== false,
+  }));
+
+  const nameCounts = new Map<string, number>();
+  const pairCounts = new Map<string, number>();
+  for (const entry of normalized) {
+    nameCounts.set(entry.label, (nameCounts.get(entry.label) || 0) + 1);
+    const pairKey = `${entry.label}\u0000${entry.dirName}`;
+    pairCounts.set(pairKey, (pairCounts.get(pairKey) || 0) + 1);
+  }
+
+  const result = new Map<string, string | undefined>();
+  for (const entry of normalized) {
+    const pairKey = `${entry.label}\u0000${entry.dirName}`;
+    const ambiguousPair = (pairCounts.get(pairKey) || 0) > 1;
+    if (!onlyWhenDuplicateName) {
+      result.set(
+        entry.groupId,
+        ambiguousPair
+          ? entry.dirName
+            ? `${entry.dirName} · ${entry.groupId}`
+            : entry.groupId
+          : entry.dirName || undefined,
+      );
+      continue;
+    }
+    if ((nameCounts.get(entry.label) || 0) <= 1) {
+      result.set(entry.groupId, undefined);
+      continue;
+    }
+    if (entry.dirName && !ambiguousPair) {
+      result.set(entry.groupId, entry.dirName);
+    } else if (!fallbackIdOnUnknownDir && !entry.known) {
+      result.set(entry.groupId, undefined);
+    } else {
+      result.set(entry.groupId, entry.groupId);
+    }
+  }
+  return result;
 }
 
 /** Local Working Groups for Chet "@" mentions: current Group first, then sidebar order. */
@@ -360,40 +428,27 @@ export function buildChetGroupMentionSuggestions(
     ordered.push(group);
   }
 
-  // Count (displayName, directoryName) pairs so internal group IDs only show when two Groups
-  // share both the same name and the same directory (including both having no directory).
   const entries = ordered.map((group) => {
     const groupId = String(group.group_id || "").trim();
     const title = String(group.title || "").trim();
     const topic = String(group.topic || "").trim();
     const label = getGroupRouteDisplayName(group);
     const dirName = extractGroupDirectoryName(group.active_scope_url);
-    return { groupId, title, topic, label, dirName };
+    return { groupId, title, topic, label, dirName, scopeUrl: group.active_scope_url };
   });
-  const pairCounts = new Map<string, number>();
-  for (const entry of entries) {
-    const key = `${entry.label}\u0000${entry.dirName}`;
-    pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
-  }
+  const qualifiers = disambiguateGroupLabels(entries);
 
   return entries
-    .map((entry): ComposerMentionSuggestion => {
-      const pairKey = `${entry.label}\u0000${entry.dirName}`;
-      const ambiguous = (pairCounts.get(pairKey) || 0) > 1;
-      const meta = ambiguous
-        ? entry.dirName
-          ? `${entry.dirName} · ${entry.groupId}`
-          : entry.groupId
-        : entry.dirName || undefined;
-      return {
+    .map(
+      (entry): ComposerMentionSuggestion => ({
         kind: "group",
         value: entry.groupId,
         label: entry.label,
         description: entry.topic || undefined,
-        meta,
+        meta: qualifiers.get(entry.groupId),
         keywords: [entry.groupId, entry.title, entry.topic, entry.dirName].filter(Boolean),
-      };
-    })
+      }),
+    )
     .filter((item) => matchesMentionFilter(item, needle));
 }
 

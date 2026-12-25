@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { FileIcon } from "../../components/Icons";
+import { disambiguateGroupLabels } from "../../pages/chat/chatMentionSuggestions";
 import {
   chetAttachmentUrl,
   type ChetAttachment,
@@ -25,16 +26,51 @@ export function ChetRequestGroupChips({
   onOpenGroup?: (groupId: string) => void;
 }) {
   const knownGroups = useGroupStore((state) => state.groups);
-  const knownIds = useMemo(
-    () => new Set(knownGroups.map((group) => String(group.group_id || "").trim())),
+  const knownById = useMemo(
+    () => new Map(knownGroups.map((group) => [String(group.group_id || "").trim(), group])),
     [knownGroups],
+  );
+  // Only disambiguate duplicates within this message's own Group list; keep old unknown Groups as-is.
+  const qualifiers = useMemo(
+    () =>
+      disambiguateGroupLabels(
+        groups.map((group) => {
+          const meta = knownById.get(group.group_id);
+          return {
+            groupId: group.group_id,
+            label: group.group_title?.trim() || group.group_id,
+            scopeUrl: meta?.active_scope_url,
+            known: Boolean(meta),
+          };
+        }),
+        { onlyWhenDuplicateName: true, fallbackIdOnUnknownDir: false },
+      ),
+    [groups, knownById],
   );
   if (!groups.length) return null;
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5" data-chet-request-groups>
       {groups.map((group) => {
         const label = group.group_title?.trim() || group.group_id;
-        const canOpen = Boolean(onOpenGroup && knownIds.has(group.group_id));
+        const qualifier = qualifiers.get(group.group_id);
+        const accessibleName = qualifier ? `${label} (${qualifier})` : label;
+        const canOpen = Boolean(onOpenGroup && knownById.has(group.group_id));
+        const chipContent = (
+          <>
+            <span aria-hidden="true" className="opacity-65">
+              @
+            </span>
+            <span className="max-w-[14rem] truncate">{label}</span>
+            {qualifier ? (
+              <span
+                data-chet-group-chip-qualifier={group.group_id}
+                className="max-w-[7rem] shrink-0 truncate font-normal text-[var(--color-text-muted)]"
+              >
+                {qualifier}
+              </span>
+            ) : null}
+          </>
+        );
         if (canOpen) {
           return (
             <button
@@ -42,13 +78,10 @@ export function ChetRequestGroupChips({
               type="button"
               data-chet-group-chip={group.group_id}
               onClick={() => onOpenGroup?.(group.group_id)}
-              title={label}
-              className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/80 px-2 py-0.5 text-[11px] font-medium leading-4 text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-border-focus)] hover:text-[var(--color-text-primary)]"
+              title={accessibleName}
+              className="inline-flex max-w-full items-baseline gap-1 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/80 px-2 py-0.5 text-[11px] font-medium leading-4 text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-border-focus)] hover:text-[var(--color-text-primary)]"
             >
-              <span aria-hidden="true" className="opacity-65">
-                @
-              </span>
-              <span className="max-w-[14rem] truncate">{label}</span>
+              {chipContent}
             </button>
           );
         }
@@ -56,13 +89,10 @@ export function ChetRequestGroupChips({
           <span
             key={group.group_id}
             data-chet-group-chip={group.group_id}
-            title={label}
-            className="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/50 px-2 py-0.5 text-[11px] leading-4 text-[var(--color-text-muted)]"
+            title={accessibleName}
+            className="inline-flex max-w-full items-baseline gap-1 rounded-md border border-[var(--glass-border-subtle)] bg-[var(--color-bg-secondary)]/50 px-2 py-0.5 text-[11px] leading-4 text-[var(--color-text-muted)]"
           >
-            <span aria-hidden="true" className="opacity-65">
-              @
-            </span>
-            <span className="max-w-[14rem] truncate">{label}</span>
+            {chipContent}
           </span>
         );
       })}
