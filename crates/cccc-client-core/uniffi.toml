@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "ai.cccc.clientcore"
+cdylib_name = "cccc_client_core"
+
+[bindings.swift]
+module_name = "CcccClientCore"
+ffi_module_name = "CcccClientCoreFFI"
