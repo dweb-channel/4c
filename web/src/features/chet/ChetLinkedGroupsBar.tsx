@@ -116,21 +116,29 @@ export function ChetLinkedGroupsPicker({
           aria-label={count > 0 ? `${label} (${count})` : label}
           title={label}
           className={classNames(
-            "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] disabled:pointer-events-none disabled:opacity-45",
+            "relative inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] disabled:pointer-events-none disabled:opacity-45",
             compact
-              ? "h-8 min-w-8 px-2 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+              ? "h-7 w-7 px-0 pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
               : "h-7 px-2.5",
             count > 0 || open
-              ? "border-[var(--color-border-focus)]/50 bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+              ? "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)] hover:border-[var(--color-border-focus)]/40"
               : "border-transparent text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)]",
           )}
         >
           <Link2 size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
           {!compact ? <span className="whitespace-nowrap">{label}</span> : null}
-          {count > 0 ? (
+          {!compact && count > 0 ? (
             <span
               data-chet-linked-groups-count
               className="tabular-nums text-[11px] text-[var(--color-text-secondary)]"
+            >
+              {count}
+            </span>
+          ) : null}
+          {compact && count > 0 ? (
+            <span
+              data-chet-linked-groups-count
+              className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--color-text-primary)] px-1 text-[9px] font-semibold leading-none tabular-nums text-[var(--color-bg-primary)]"
             >
               {count}
             </span>
@@ -140,6 +148,7 @@ export function ChetLinkedGroupsPicker({
       <PopoverContent
         align="end"
         sideOffset={6}
+        collisionPadding={12}
         data-chet-linked-groups-popover
         className="w-[min(19rem,calc(100vw-1.5rem))] p-0"
         onOpenAutoFocus={(event) => {
@@ -228,7 +237,7 @@ export function ChetLinkedGroupsPicker({
                       "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
                       selected
                         ? "border-[var(--color-text-primary)] bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]"
-                        : "border-[var(--glass-border-subtle)] bg-transparent",
+                        : "border-black/20 bg-transparent dark:border-white/25",
                     )}
                   >
                     {selected ? <Check size={11} strokeWidth={2.5} /> : null}
@@ -237,7 +246,7 @@ export function ChetLinkedGroupsPicker({
                     <span className="block truncate font-medium text-[var(--color-text-primary)]">
                       {item.label}
                     </span>
-                    {item.meta ? (
+                    {item.meta && item.meta !== item.label ? (
                       <span className="block truncate text-[11px] text-[var(--color-text-muted)]">
                         {item.meta}
                       </span>
