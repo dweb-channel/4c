@@ -6,6 +6,15 @@ import { usePendingSummary } from "./usePendingSummary";
 
 const fetchSummary = vi.hoisted(() => vi.fn());
 vi.mock("../../services/api/pendingReplies", () => ({ fetchPendingReplySummary: fetchSummary }));
+vi.mock("../../services/api/companion", () => ({
+  fetchNeedsYouSummary: vi
+    .fn()
+    .mockResolvedValue({
+      ok: false,
+      error: { code: "not_found", message: "not found", httpStatus: 404 },
+    }),
+  isCompanionRouteUnsupported: () => true,
+}));
 
 type Value = ReturnType<typeof usePendingSummary>;
 function Harness({

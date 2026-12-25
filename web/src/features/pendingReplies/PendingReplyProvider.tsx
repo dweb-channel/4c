@@ -17,10 +17,10 @@ export function PendingReplyProvider({
   children: ReactNode;
 }) {
   const [store] = useState(createPendingReplyStore);
-  const { summaries, refresh } = usePendingSummary(enabled, groupIds);
+  const { summaries, needsYou, refresh } = usePendingSummary(enabled, groupIds);
   const denied = Object.values(summaries).some((summary) => summary.accessDenied);
   useAppBadge(enabled && !denied, summaries);
-  const value = useMemo(() => ({ summaries, refresh }), [summaries, refresh]);
+  const value = useMemo(() => ({ summaries, needsYou, refresh }), [needsYou, refresh, summaries]);
   const key = JSON.stringify([...new Set(groupIds.filter(Boolean))].sort());
   // Drafts outlive a virtual row, but never the page credential that created them.
   useLayoutEffect(() => {

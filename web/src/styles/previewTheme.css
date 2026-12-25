@@ -424,10 +424,31 @@
   border-top-right-radius: 6px;
 }
 
-/* Hide stark pending count badges in preview mode */
-/* The assistant's "needs your input" tag in Chet's activity line is not a count: it stays. */
-:root[data-ui-style="preview"] [data-pending-state]:not([data-codex-voice-analyst-bar] *) {
+/* Preview mode keeps only actionable Needs You counts visible with a restrained pill;
+   uncertain "?" and Chet-only pills stay quiet. */
+:root[data-ui-style="preview"]
+  [data-pending-state]:not([data-codex-voice-analyst-bar] *):not([data-pending-tone="attention"]) {
   display: none !important;
+}
+
+:root[data-ui-style="preview"]
+  [data-pending-state="unknown"]:not([data-codex-voice-analyst-bar] *) {
+  display: none !important;
+}
+
+:root[data-ui-style="preview"]
+  [data-pending-state][data-pending-tone="attention"]:not([data-codex-voice-analyst-bar] *) {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--color-accent-primary) 16%, transparent);
+  color: var(--color-text-primary);
+  border: 1px solid color-mix(in srgb, var(--color-accent-primary) 26%, transparent);
 }
 
 /* Remove dock backdrop gradient mask in preview mode */

@@ -282,6 +282,16 @@ export function AppShell({
       }),
     [codexVoice, onSelectGroup],
   );
+  const openActorFromInbox = useCallback(
+    (groupId: string, actorId: string) =>
+      requestWorkspaceNavigation(() => {
+        useUIStore.getState().setPendingInboxOpen(false);
+        codexVoice.closeDetails?.({ history: "push", groupId });
+        useUIStore.getState().selectGroupMemberChat(groupId, actorId);
+        onSelectGroup(groupId);
+      }),
+    [codexVoice, onSelectGroup],
+  );
   const openGroupAutomation = useCallback(
     (groupId: string) => {
       const open = () => {
@@ -389,6 +399,7 @@ export function AppShell({
                 voiceMenuKey={voiceMenuKey}
                 voiceStatusBar={voiceStatusBar}
                 onOpenGroup={openGroupFromInbox}
+                onOpenActor={openActorFromInbox}
                 onOpenMessage={onOpenMessage}
               />
             ) : (

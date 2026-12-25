@@ -68,25 +68,37 @@ export function pendingIndicatorSummaryLabel(t: Translator, indicator: PendingIn
 }
 
 export function pendingIndicator(summary: Summary | undefined): PendingIndicator | null {
-  if (!summary || summary.state === "unknown" || summary.pending === null)
+  const extra = summary?.urgentExtra && summary.urgentExtra > 0 ? summary.urgentExtra : 0;
+  if (!summary || summary.state === "unknown" || summary.pending === null) {
+    if (extra > 0) {
+      return { text: `${countText(extra)}+?`, state: "unknown", count: null, tone: "attention" };
+    }
     return summary?.daemonUnsupported
       ? { text: "?", state: "unknown", count: null, daemonUnsupported: true }
       : { text: "?", state: "unknown", count: null };
+  }
   if (!summary.unattended) {
+    const total = summary.pending + extra;
     if (summary.state === "stale")
-      return {
-        text: summary.pending > 0 ? `~${countText(summary.pending)}` : "?",
-        state: "stale",
-        count: summary.pending,
-      };
-    return summary.pending > 0
-      ? { text: countText(summary.pending), state: "fresh", count: summary.pending }
-      : null;
+      return { text: total > 0 ? `~${countText(total)}` : "?", state: "stale", count: total };
+    return total > 0 ? { text: countText(total), state: "fresh", count: total } : null;
   }
   const { unattended } = summary;
   if (summary.state === "stale") {
-    if (summary.pending === 0) return { text: "?", state: "stale", count: 0, tone: "unknown" };
+    if (summary.pending === 0 && extra === 0) {
+      return { text: "?", state: "stale", count: 0, tone: "unknown" };
+    }
     if (unattended.state === "unknown") {
+      if (extra > 0) {
+        return {
+          text: `~${countText(extra)}+?`,
+          state: "stale",
+          count: extra,
+          tone: "attention",
+          needsUserCount: extra,
+          unknownCount: summary.pending,
+        };
+      }
       return {
         text: "?",
         state: "stale",
@@ -95,7 +107,8 @@ export function pendingIndicator(summary: Summary | undefined): PendingIndicator
         unknownCount: summary.pending,
       };
     }
-    const { needsUser: u, withChet: c, unknown: k } = unattended;
+    const { needsUser, withChet: c, unknown: k } = unattended;
+    const u = needsUser + extra;
     if (u > 0 && k === 0) {
       return {
         text: `~${countText(u)}`,
@@ -148,8 +161,18 @@ export function pendingIndicator(summary: Summary | undefined): PendingIndicator
       unknownCount: summary.pending,
     };
   }
-  if (summary.pending === 0) return null;
+  if (summary.pending === 0 && extra === 0) return null;
   if (unattended.state === "unknown") {
+    if (extra > 0) {
+      return {
+        text: `${countText(extra)}+?`,
+        state: "unknown",
+        count: null,
+        tone: "attention",
+        needsUserCount: extra,
+        unknownCount: summary.pending,
+      };
+    }
     return {
       text: "?",
       state: "unknown",
@@ -158,7 +181,8 @@ export function pendingIndicator(summary: Summary | undefined): PendingIndicator
       unknownCount: summary.pending,
     };
   }
-  const { needsUser: u, withChet: c, unknown: k } = unattended;
+  const { needsUser, withChet: c, unknown: k } = unattended;
+  const u = needsUser + extra;
   if (u > 0 && k === 0) {
     return {
       text: countText(u),
@@ -226,12 +250,15 @@ export function aggregatePendingIndicator(
   let daemonUnsupported = false;
   for (const id of new Set(groupIds)) {
     const summary = summaries[id];
+    const extra = summary?.urgentExtra && summary.urgentExtra > 0 ? summary.urgentExtra : 0;
     if (summary?.daemonUnsupported) daemonUnsupported = true;
     if (summary?.unattended) anyUnattended = true;
     if (!summary || summary.state !== "fresh" || summary.pending === null) {
+      if (extra > 0) totalU = Math.min(Number.MAX_SAFE_INTEGER, totalU + extra);
       outerUnknown = true;
       continue;
     }
+    if (extra > 0) totalU = Math.min(Number.MAX_SAFE_INTEGER, totalU + extra);
     if (summary.pending === 0) continue;
     if (!summary.unattended) {
       totalU = Math.min(Number.MAX_SAFE_INTEGER, totalU + summary.pending);
