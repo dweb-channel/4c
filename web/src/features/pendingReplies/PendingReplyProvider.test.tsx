@@ -10,6 +10,15 @@ import { PendingReplyStoreContext, replyKey, type PendingReplyStoreApi } from ".
 
 const fetchSummary = vi.hoisted(() => vi.fn());
 vi.mock("../../services/api/pendingReplies", () => ({ fetchPendingReplySummary: fetchSummary }));
+vi.mock("../../services/api/companion", () => ({
+  fetchNeedsYouSummary: vi
+    .fn()
+    .mockResolvedValue({
+      ok: false,
+      error: { code: "not_found", message: "not found", httpStatus: 404 },
+    }),
+  isCompanionRouteUnsupported: () => true,
+}));
 
 it.each(["permission_denied", "read_only"])(
   "clears drafts on %s and restores access only after an authorized refresh",

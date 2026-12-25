@@ -210,6 +210,15 @@ async function serveRequest(input: string | URL | Request, init?: RequestInit): 
       })),
     });
   }
+  if (url.pathname === "/api/v1/needs-you") {
+    return jsonResponse({
+      host_id: "fixture-host",
+      generated_at: "2026-12-25T00:00:00Z",
+      total_count: 0,
+      items: [],
+      groups: [],
+    });
+  }
   const groupMatch = /^\/api\/v1\/groups\/([^/]+)(?:\/(.*))?$/.exec(url.pathname);
   if (groupMatch && actorsByGroup[groupMatch[1]]) {
     const [, groupId, resource] = groupMatch;

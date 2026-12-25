@@ -10,11 +10,12 @@ export function appBadgeCount(summaries: Record<string, Summary>): number | null
   let total = 0;
   for (const summary of Object.values(summaries)) {
     if (summary.state !== "fresh" || summary.pending === null) return null;
+    const extra = summary.urgentExtra && summary.urgentExtra > 0 ? summary.urgentExtra : 0;
     if (!summary.unattended) {
-      total += summary.pending;
+      total += summary.pending + extra;
     } else if (summary.unattended.state === "fresh") {
       // With unattended mode, Chet answers some requests: count only the user's.
-      total += summary.unattended.needsUser;
+      total += summary.unattended.needsUser + extra;
     } else {
       return null;
     }
