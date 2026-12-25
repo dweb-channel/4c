@@ -544,6 +544,9 @@ export function GroupWorkArea({
     return shownPaneIds[0] ?? null;
   })();
 
+  const topBarActiveMemberId =
+    tiled && primaryPaneId && primaryPaneId !== GROUP_TERMINAL_TAB ? primaryPaneId : activeMemberId;
+
   return (
     <div
       onFocus={(event) => {
@@ -575,7 +578,7 @@ export function GroupWorkArea({
           readOnly={readOnly}
           actorStatusProvisional={actorStatusProvisional}
           messagesActive={!tiled}
-          activeMemberId={activeMemberId}
+          activeMemberId={topBarActiveMemberId}
           shownPaneIds={shownPaneIds}
           primaryPaneId={primaryPaneId}
           unreadCount={session.chatUnreadCount}
@@ -592,18 +595,20 @@ export function GroupWorkArea({
             }
           }}
           onToggleTuiMode={() => {
-            if (activeMemberId) {
-              if (tiled) {
+            if (tiled) {
+              if (primaryPaneId && primaryPaneId !== GROUP_TERMINAL_TAB) {
+                selectMemberChat(groupId, primaryPaneId);
+              } else if (activeMemberId) {
                 setView(groupId, "messages");
               } else {
-                lastFocused.current = { groupId, actorId: activeMemberId };
-                setActivePane({ groupId, actorId: activeMemberId });
-                revealTerminal(groupId, activeMemberId);
+                selectMessagesTab(groupId);
               }
               return;
             }
-            if (tiled && shownPaneIds.includes(GROUP_TERMINAL_TAB)) {
-              selectMessagesTab(groupId);
+            if (activeMemberId) {
+              lastFocused.current = { groupId, actorId: activeMemberId };
+              setActivePane({ groupId, actorId: activeMemberId });
+              revealTerminal(groupId, activeMemberId);
             } else if (terminalAvailable) {
               lastFocused.current = { groupId, actorId: GROUP_TERMINAL_TAB };
               setActivePane({ groupId, actorId: GROUP_TERMINAL_TAB });

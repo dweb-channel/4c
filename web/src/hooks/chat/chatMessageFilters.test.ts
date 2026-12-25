@@ -5,6 +5,7 @@ import {
   matchesChatFilters,
   matchesDirectMemberChat,
   pinnedEmptyKey,
+  replyTargetMatchesDirectMember,
   shownChatFilter,
 } from "./chatMessageFilters";
 
@@ -80,6 +81,63 @@ it("matchesDirectMemberChat only keeps direct 1-on-1 messages between user and t
   expect(matchesDirectMemberChat(mk("user", ["dev"]), "design", "peer")).toBe(false);
   expect(matchesDirectMemberChat(mk("dev", ["user"]), "design", "peer")).toBe(false);
 
+  // 共享群组：人类发言与收件人使用 user:<handle>，且公屏消息带有 group_chat: true
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "user:alice",
+        data: { text: "hi", to: ["design"] },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "design",
+        data: { text: "reply", to: ["user:alice"] },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "user:alice",
+        data: { text: "public", to: [], group_chat: true },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "design",
+        data: { text: "public reply", to: ["dev"], group_chat: true },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "user:alice",
+        data: { text: "other", to: ["dev"] },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(false);
+
   // 系统通知仅保留指向该成员或全员的提醒
   expect(
     matchesDirectMemberChat(
@@ -95,4 +153,100 @@ it("matchesDirectMemberChat only keeps direct 1-on-1 messages between user and t
       "peer",
     ),
   ).toBe(false);
+});
+
+it("replyTargetMatchesDirectMember keeps matching/cross-group replies and rejects stale local replies", () => {
+  const events: LedgerEvent[] = [
+    {
+      id: "e-a",
+      kind: "chat.message",
+      by: "dev",
+      data: { text: "from dev", to: ["user"] },
+    } as LedgerEvent,
+    {
+      id: "e-b",
+      kind: "chat.message",
+      by: "design",
+      data: { text: "from design", to: ["user"] },
+    } as LedgerEvent,
+    {
+      id: "e-u-a",
+      kind: "chat.message",
+      by: "user",
+      data: { text: "to dev", to: ["dev"] },
+    } as LedgerEvent,
+    {
+      id: "e-u-b",
+      kind: "chat.message",
+      by: "user",
+      data: { text: "to design", to: ["design"] },
+    } as LedgerEvent,
+  ];
+
+  // 同成员对话消息保留
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-b", by: "design", text: "from design" },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(true);
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-u-b", by: "user", text: "to design" },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(true);
+
+  // 切到另一成员 Tab 后，旧成员对话消息与 Chet 回复判定为不匹配（应自动清理）
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-a", by: "dev", text: "from dev" },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(false);
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-u-a", by: "user", text: "to dev" },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(false);
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-chet", by: "Chet", text: "hi", toChet: true },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(false);
+
+  // 跨群与 Connect 固定回复不受本地成员 Tab 清理影响
+  expect(
+    replyTargetMatchesDirectMember(
+      {
+        eventId: "e-remote",
+        by: "dev",
+        text: "remote",
+        crossGroup: { groupId: "g2", to: ["dev"], direction: "incoming" },
+      },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(true);
+  expect(
+    replyTargetMatchesDirectMember(
+      { eventId: "e-connect", by: "dev", text: "connect", connectInstanceId: "inst-1" },
+      "design",
+      "peer",
+      events,
+    ),
+  ).toBe(true);
 });

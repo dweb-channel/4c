@@ -91,7 +91,11 @@ import {
 import { prepareComposerMessage } from "./chat/prepareComposerMessage";
 import { useChatMessageActions } from "./chat/useChatMessageActions";
 import { useChatMessageView } from "./chat/useChatMessageView";
-import { matchesChatFilters, shownChatFilter } from "./chat/chatMessageFilters";
+import {
+  matchesChatFilters,
+  replyTargetMatchesDirectMember,
+  shownChatFilter,
+} from "./chat/chatMessageFilters";
 import { setPinned, usePinStore } from "../features/pins/pinStore";
 import { useTaskReferenceIndex } from "./chat/useTaskReferenceIndex";
 import { useShallow } from "zustand/react/shallow";
@@ -710,6 +714,28 @@ export function useChatTab({
     taskId: webReadOnly ? "" : (taskView?.taskId ?? ""),
     memberIds: taskViewMemberIds,
   };
+  useEffect(() => {
+    if (!directMember?.id) return;
+    const currentReply = useComposerStore.getState().replyTarget;
+    if (!currentReply) return;
+    if (
+      !replyTargetMatchesDirectMember(
+        currentReply,
+        directMember.id,
+        directMember.role,
+        unfilteredLiveChatMessages,
+      )
+    ) {
+      setReplyTarget(null);
+    }
+  }, [
+    directMember?.id,
+    directMember?.role,
+    replyTarget,
+    setReplyTarget,
+    unfilteredLiveChatMessages,
+  ]);
+
   useEffect(() => {
     const hidden = hiddenSendNotice.current;
     if (!hidden) return;

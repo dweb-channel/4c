@@ -708,6 +708,27 @@ describe("Terminal view with the message composer and member bar", () => {
     });
   });
 
+  it("returns to the currently focused pane member when toggling back from split TUI", async () => {
+    await render();
+    // 从 actor-1 进入分屏 TUI（默认 4 格：actor-1..actor-4 同屏展示）。
+    await click('[data-group-tab-member="actor-1"]');
+    await click("[data-group-tui-toggle]");
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "terminals",
+      activeMemberId: "actor-1",
+    });
+
+    // 在分屏 TUI 中聚焦到 actor-3 窗格，再点右上角 [>_] 应直接回到 actor-3 的 1v1 对话。
+    await act(async () => {
+      host.querySelector<HTMLTextAreaElement>('[data-terminal="actor-3"]')!.focus();
+    });
+    await click("[data-group-tui-toggle]");
+    expect(useUIStore.getState().chatSessions.g1).toMatchObject({
+      workView: "messages",
+      activeMemberId: "actor-3",
+    });
+  });
+
   it("places a reveal from the messages by the space the terminal view really has", async () => {
     await render();
     // Switching from the messages adds the terminal view's member bar: four panes no longer
