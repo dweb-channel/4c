@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CCCC</string>
+    <string name="widget_name">CCCC 待处理</string>
+    <string name="widget_description">跨 Host 实时查看等待回复、审批与异常提醒</string>
+</resources>
