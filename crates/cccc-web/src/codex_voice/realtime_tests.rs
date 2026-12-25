@@ -19,6 +19,41 @@ struct Fixture {
     server: JoinHandle<()>,
 }
 
+struct TestDaemon {
+    home: HomeLayout,
+    task: Option<JoinHandle<anyhow::Result<()>>>,
+}
+
+impl TestDaemon {
+    async fn stop(mut self) {
+        cccc_daemon::session_owner::begin_owned_stop(&self.home);
+        let _ = cccc_client::DaemonClient::new(self.home.clone())
+            .call(&cccc_contracts::DaemonRequest {
+                v: 1,
+                op: "shutdown".into(),
+                args: Default::default(),
+            })
+            .await;
+        if let Some(mut task) = self.task.take()
+            && tokio::time::timeout(Duration::from_secs(10), &mut task)
+                .await
+                .is_err()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for TestDaemon {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            cccc_daemon::session_owner::begin_owned_stop(&self.home);
+            task.abort();
+        }
+    }
+}
+
 impl Fixture {
     async fn start(target: SelectedVoiceTarget) -> Self {
         let directory = tempfile::tempdir().expect("fixture home");
@@ -116,7 +151,7 @@ impl Fixture {
             .map(|(socket, _)| socket)
     }
 
-    async fn start_daemon(&self) -> (cccc_client::DaemonClient, JoinHandle<anyhow::Result<()>>) {
+    async fn start_daemon(&self) -> (cccc_client::DaemonClient, TestDaemon) {
         let daemon = tokio::spawn(cccc_daemon::run(self.home.clone()));
         let client = cccc_client::DaemonClient::new(self.home.clone());
         let ping = cccc_contracts::DaemonRequest {
@@ -131,7 +166,13 @@ impl Fixture {
         })
         .await
         .expect("isolated daemon ready");
-        (client, daemon)
+        (
+            client,
+            TestDaemon {
+                home: self.home.clone(),
+                task: Some(daemon),
+            },
+        )
     }
 }
 
@@ -595,7 +636,7 @@ async fn formal_socket_records_and_delivers_only_to_the_selected_member() {
             .expect("actor stop");
         assert!(response.ok, "actor stop: {:?}", response.error);
     }
-    daemon.abort();
+    daemon.stop().await;
 }
 
 #[cfg(unix)]
@@ -900,7 +941,7 @@ async fn stopping_chet_detaches_it_without_stopping_a_formal_call() {
     assert_eq!(refused["recipients"][0]["reason"], "chet_stopped");
     assert_eq!(refused["recipients"][0]["state"], "rejected");
     send(&mut socket, json!({"type":"stop"})).await;
-    daemon.abort();
+    daemon.stop().await;
 }
 
 #[cfg(unix)]
@@ -1171,7 +1212,7 @@ async fn formal_chet_closes_accepted_work_in_history_log_and_output() {
         .count();
     assert_eq!(prompt_count, 1, "unconfirmed request is not replayed");
     send(&mut socket, json!({"type":"stop"})).await;
-    daemon.abort();
+    daemon.stop().await;
 }
 
 #[tokio::test]
@@ -1272,5 +1313,5 @@ async fn formal_notification_preflight_uses_the_owner_and_exact_viewed_result() 
         .expect("suppression response");
     assert!(suppressed["result"]["message"].is_null());
     send(&mut socket, json!({"type":"stop"})).await;
-    daemon.abort();
+    daemon.stop().await;
 }

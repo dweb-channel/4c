@@ -372,6 +372,7 @@ struct ActorScopeFixture {
     group_id: String,
     roots: [std::path::PathBuf; 2],
     daemon: tokio::task::JoinHandle<anyhow::Result<()>>,
+    stopped: bool,
 }
 
 impl ActorScopeFixture {
@@ -397,6 +398,10 @@ impl ActorScopeFixture {
         group.active_scope_key = "scope_a".into();
         for (id, scope) in [("fixed-b", "scope_b"), ("follow", "")] {
             let mut actor = cccc_contracts::Actor::new(id);
+            // Use an inert placeholder command so tests never launch a real provider CLI
+            // (such as local Codex) when messages wake an actor.
+            actor.runtime = cccc_contracts::ActorRuntime::Custom;
+            actor.command = vec!["sh".into(), "-c".into(), "exec sleep 120".into()];
             actor.default_scope_key = scope.into();
             cccc_core::actors::add(&mut group, actor).expect("actor");
         }
@@ -412,6 +417,7 @@ impl ActorScopeFixture {
             group_id: group.group_id,
             roots: roots.map(|root| root.canonicalize().expect("resolved scope root")),
             daemon,
+            stopped: false,
         }
     }
 
@@ -430,20 +436,37 @@ impl ActorScopeFixture {
     }
 
     async fn stop(mut self) {
+        self.stopped = true;
+        cccc_daemon::session_owner::begin_owned_stop(&self.home);
+        let _ = DaemonClient::new(self.home.clone())
+            .call(&DaemonRequest {
+                v: 1,
+                op: "shutdown".into(),
+                args: Map::new(),
+            })
+            .await;
+        if tokio::time::timeout(std::time::Duration::from_secs(10), &mut self.daemon)
+            .await
+            .is_err()
+        {
+            self.daemon.abort();
+            let _ = (&mut self.daemon).await;
+        }
         for actor in ["fixed-b", "follow"] {
             let _ = cccc_runtime::stop(&self.group_id, actor);
         }
-        self.daemon.abort();
-        let _ = (&mut self.daemon).await;
     }
 }
 
 impl Drop for ActorScopeFixture {
     fn drop(&mut self) {
+        if !self.stopped {
+            cccc_daemon::session_owner::begin_owned_stop(&self.home);
+            self.daemon.abort();
+        }
         for actor in ["fixed-b", "follow"] {
             let _ = cccc_runtime::stop(&self.group_id, actor);
         }
-        self.daemon.abort();
     }
 }
 

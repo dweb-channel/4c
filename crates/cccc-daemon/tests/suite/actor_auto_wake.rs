@@ -595,19 +595,31 @@ async fn directed_message_resumes_a_paused_group_and_stopped_actor() {
     drop(temp);
 }
 
+struct DaemonGuard {
+    home: HomeLayout,
+    task: Option<tokio::task::JoinHandle<anyhow::Result<()>>>,
+}
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            cccc_daemon::session_owner::begin_owned_stop(&self.home);
+            task.abort();
+        }
+    }
+}
+
 async fn setup(
     title: &str,
     reads_delivery: bool,
-) -> (
-    tempfile::TempDir,
-    tokio::task::JoinHandle<anyhow::Result<()>>,
-    DaemonClient,
-    String,
-) {
+) -> (tempfile::TempDir, DaemonGuard, DaemonClient, String) {
     let temp = tempfile::tempdir().expect("tempdir");
     let home = HomeLayout::from_path(temp.path().join("rust-home")).expect("home");
     home.initialize().expect("initialize");
-    let daemon = tokio::spawn(cccc_daemon::run(home.clone()));
+    let daemon = DaemonGuard {
+        home: home.clone(),
+        task: Some(tokio::spawn(cccc_daemon::run(home.clone()))),
+    };
     wait_until(|| cccc_daemon::DaemonPaths::new(home.clone()).address.exists()).await;
     let client = DaemonClient::new(home.clone());
     let created = call(&client, "group_create", json!({"title":title,"by":"user"})).await;
@@ -658,13 +670,16 @@ async fn setup(
     (temp, daemon, client, group_id)
 }
 
-async fn shutdown(client: &DaemonClient, daemon: tokio::task::JoinHandle<anyhow::Result<()>>) {
+async fn shutdown(client: &DaemonClient, mut daemon: DaemonGuard) {
+    cccc_daemon::session_owner::begin_owned_stop(&daemon.home);
     call(client, "shutdown", json!({})).await;
-    tokio::time::timeout(Duration::from_secs(5), daemon)
-        .await
-        .expect("daemon shutdown timeout")
-        .expect("daemon task")
-        .expect("daemon result");
+    if let Some(task) = daemon.task.take() {
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("daemon shutdown timeout")
+            .expect("daemon task")
+            .expect("daemon result");
+    }
 }
 
 async fn call(client: &DaemonClient, op: &str, args: Value) -> DaemonResponse {
