@@ -1,0 +1,533 @@
+import { memo, useEffect, useId, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { Hourglass, Mail } from "lucide-react";
+
+import { ActorAvatar } from "../../components/ActorAvatar";
+import { PlusIcon, TerminalIcon, WorkMessagesIcon } from "../../components/Icons";
+import { ScrollFade } from "../../components/ScrollFade";
+import { MemberUsagePopover } from "../../components/usage/MemberUsagePopover";
+import { useVoiceCallMarks } from "../../features/codexVoice/useVoiceCallTargetMarks";
+import { VoiceCallTargetBadge } from "../../features/codexVoice/voiceCallMark";
+import { GROUP_TERMINAL_TAB } from "../../features/groupTerminal/groupTerminalAccess";
+import { useActorDisplayState } from "../../hooks/useActorDisplayState";
+import { useStartupInputWaiting } from "../../hooks/useStartupInputWaiting";
+import { useGroupStore } from "../../stores";
+import { usePublishLiveWorkPhases } from "../../stores/useLiveWorkPhaseStore";
+import type { Actor } from "../../types";
+import { classNames } from "../../utils/classNames";
+import { hasManagedRuntimeOutput } from "../../utils/headlessRuntimeSupport";
+import { manualStartHintShown } from "../../utils/manualStartHint";
+import { nativeSessionStatusKey } from "../../utils/nativeSessionStatus";
+import { runtimeConfirmationKeys } from "../../utils/runtimeConfirmationKeys";
+import { getRuntimeRingTone } from "../../utils/runtimeRingTone";
+import {
+  getTerminalProgramReport,
+  terminalProgramStatusLabelKey,
+} from "../../utils/terminalProgramStatus";
+import { UNOBSERVABLE_WORKING_STATE } from "../../utils/terminalWorkingState";
+import { webModelDeliveryAttention } from "../../utils/webModelDeliveryStatus";
+import type { LiveWorkCard } from "./liveWorkCards";
+import { buildRuntimeDockItems, type RuntimeDockItem } from "./runtimeDockItems";
+
+function getRuntimeStatusLabel(
+  isRunning: boolean,
+  workingState: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (workingState === UNOBSERVABLE_WORKING_STATE)
+    return t("statusUnknown", { defaultValue: "Unknown" });
+  if (!isRunning) return t("stopped", { defaultValue: "Stopped" });
+  if (workingState === "working") return t("working", { defaultValue: "Working" });
+  if (workingState === "waiting") return t("waiting", { defaultValue: "Waiting" });
+  if (workingState === "stuck") return t("stuck", { defaultValue: "Stuck" });
+  if (workingState === "error") return t("error", { defaultValue: "Error" });
+  return t("running", { defaultValue: "Running" });
+}
+
+function getLiveWorkBadgeLabel(
+  card: LiveWorkCard,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (card.phase === "failed") return t("liveWorkPhaseFailed", { defaultValue: "Failed" });
+  if (card.phase === "pending") return t("liveWorkPhaseQueued", { defaultValue: "Queued" });
+  if (card.phase === "streaming") return t("liveWorkPhaseWorking", { defaultValue: "Working" });
+  if (card.phase === "completed") return t("liveWorkPhaseCompleted", { defaultValue: "Recent" });
+  return t("liveWorkPhaseWorking", { defaultValue: "Working" });
+}
+
+function GroupTopMemberTabView({
+  groupId,
+  item,
+  isDark,
+  actorStatusProvisional,
+  activeMode,
+  onSelect,
+}: {
+  groupId: string;
+  item: RuntimeDockItem;
+  isDark: boolean;
+  actorStatusProvisional: boolean;
+  /** primary: 当前单页选中或分屏焦点；visible: 分屏同屏显示中；none: 未在当前屏 */
+  activeMode: "primary" | "visible" | "none";
+  onSelect: (actorId: string) => void;
+}) {
+  const { t } = useTranslation(["chat", "actors", "common"]);
+  const statusId = useId();
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const { isRunning, workingState } = useActorDisplayState({
+    groupId,
+    actor: item.actor,
+    actorStatusProvisional,
+  });
+  const groupState = useGroupStore((state) =>
+    state.groupDoc?.group_id === groupId ? state.groupDoc.state : undefined,
+  );
+  const startupWaiting = useStartupInputWaiting(groupId, item.actor);
+  const inVoiceCall = useVoiceCallMarks(groupId, item.actorId);
+  const inVoiceCallLabel = inVoiceCall ? t("chat:voiceCall.inCall") : "";
+  const ringTone = getRuntimeRingTone(item, isRunning, workingState, startupWaiting);
+  const working =
+    ringTone === "active" &&
+    (Boolean(item.actor.fallback_switching) ||
+      workingState === "working" ||
+      item.liveWorkCard?.phase === "streaming");
+  const isStopped = ringTone === "stopped";
+  const isAttention = ringTone === "attention";
+
+  const useRuntimeStatus =
+    hasManagedRuntimeOutput(item.actor) ||
+    workingState === "error" ||
+    workingState === UNOBSERVABLE_WORKING_STATE;
+  const nativeStatusKey = item.actor.external_session_id
+    ? nativeSessionStatusKey(item.actor, groupState)
+    : null;
+  const confirmationKeys = runtimeConfirmationKeys(
+    item.actor.runtime,
+    item.actor.runtime_confirmation_pause_reason,
+  );
+  const terminalReport = getTerminalProgramReport(item.actor);
+  const statusLabel = (() => {
+    if (item.actor.fallback_switching) return t("actors:fallback.switching");
+    if (item.actor.runtime_retired) return t("actors:runtimeDetection.retired");
+    if (item.actor.runtime_confirmation_required) return t(`actors:${confirmationKeys.pending}`);
+    if (startupWaiting) {
+      const wait = t("actors:runtimeStartupInputPending");
+      return terminalReport?.state === "blocked"
+        ? `${wait}\n${t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`)}`
+        : wait;
+    }
+    if (item.actor.runtime_confirmation_paused === true)
+      return t(`actors:${confirmationKeys.paused}`);
+    if (manualStartHintShown(item.actor, isRunning)) return t("actors:runtimeManualStartRequired");
+    const deliveryAttention = webModelDeliveryAttention(item.actor, isRunning);
+    if (deliveryAttention) return t(`chat:webModelDelivery.activity.${deliveryAttention}`);
+    if (nativeStatusKey) {
+      return t(nativeStatusKey.includes(":") ? nativeStatusKey : `actors:${nativeStatusKey}`);
+    }
+    if (terminalReport) return t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`);
+    if (item.liveWorkCard && !useRuntimeStatus) {
+      return getLiveWorkBadgeLabel(item.liveWorkCard, (key, options) => t(`chat:${key}`, options));
+    }
+    return getRuntimeStatusLabel(isRunning, workingState, (key, options) =>
+      t(key === "error" ? "common:error" : `actors:${key}`, options),
+    );
+  })();
+
+  const observationError = String(item.actor.runtime_observation_error || "").trim();
+  const queuedCount = Math.max(0, Number(item.webModelQueuedCount || 0));
+  const queuedLabel =
+    queuedCount > 0
+      ? t("chat:runtimeDockQueuedForNextTurn", {
+          count: queuedCount,
+          defaultValue: `${queuedCount} queued for next turn`,
+        })
+      : "";
+  const mailCount = item.unreadCount;
+  const mailLabel =
+    mailCount > 0
+      ? t("chat:runtimeDockUnreadMailNoAge", {
+          count: mailCount,
+          defaultValue: `${mailCount} unread mail`,
+        })
+      : "";
+
+  const tooltip = [
+    item.actorLabel,
+    statusLabel,
+    inVoiceCallLabel,
+    queuedLabel,
+    mailLabel,
+    observationError,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  // 外部触发跳转（例如点击消息头像）时，自动把激活的成员 Tab 滚入可见区域。
+  useEffect(() => {
+    if (activeMode !== "primary") return;
+    buttonRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [activeMode]);
+
+  const selected = activeMode !== "none";
+
+  return (
+    <MemberUsagePopover label={tooltip} usage={item.actor.usage_limits}>
+      {(getReferenceProps, setReference) => (
+        <button
+          ref={(node) => {
+            buttonRef.current = node;
+            setReference(node);
+          }}
+          type="button"
+          role="tab"
+          aria-selected={selected}
+          data-group-tab-member={item.actorId}
+          data-group-tab-active={activeMode !== "none" ? activeMode : undefined}
+          data-tone={ringTone}
+          className={classNames(
+            "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+            activeMode === "primary"
+              ? "font-medium text-[var(--color-text-primary)]"
+              : activeMode === "visible"
+                ? "bg-[var(--glass-tab-bg)]/55 font-medium text-[var(--color-text-primary)]"
+                : isStopped
+                  ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]"
+                  : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
+          )}
+          {...getReferenceProps({
+            onClick: () => onSelect(item.actorId),
+            "aria-label":
+              item.runner === "headless"
+                ? t("chat:runtimeDockOpenLiveWork", {
+                    name: item.actorLabel,
+                    defaultValue: `Open live work for ${item.actorLabel}`,
+                  })
+                : t("chat:runtimeDockOpenTerminal", {
+                    name: item.actorLabel,
+                    defaultValue: `Open terminal for ${item.actorLabel}`,
+                  }),
+            "aria-describedby": statusId,
+          })}
+        >
+          <span className="relative inline-flex shrink-0 items-center justify-center">
+            <ActorAvatar
+              avatarUrl={item.actor.avatar_url || undefined}
+              avatarBadge={item.actor.avatar_badge || undefined}
+              runtime={item.runtime}
+              title={item.actorLabel}
+              isDark={isDark}
+              sizeClassName="h-[18px] w-[18px]"
+              textClassName="text-[10px]"
+              className={classNames("rounded-[5px]", isStopped && "opacity-50 grayscale-[40%]")}
+            />
+            {isAttention ? (
+              <span
+                aria-hidden="true"
+                data-member-tab-dot="attention"
+                className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-[1.5px] ring-[var(--color-bg-primary)] dark:bg-amber-400"
+              />
+            ) : working ? (
+              <span
+                aria-hidden="true"
+                data-member-tab-dot="working"
+                className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-[1.5px] ring-[var(--color-bg-primary)] animate-pulse dark:bg-emerald-400"
+              />
+            ) : null}
+            {inVoiceCall ? (
+              <VoiceCallTargetBadge
+                small
+                label={inVoiceCallLabel}
+                className="pointer-events-none absolute -bottom-0.5 -left-0.5 z-10"
+              />
+            ) : null}
+          </span>
+          <span className="max-w-[7.5rem] truncate leading-none">{item.actorLabel}</span>
+          {mailCount > 0 ? (
+            <span
+              aria-hidden="true"
+              data-tab-badge="mail"
+              className={classNames(
+                "inline-flex h-4 items-center gap-0.5 rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+                isDark ? "bg-amber-950/90 text-amber-200" : "bg-amber-100 text-amber-900",
+              )}
+            >
+              <Mail className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
+              {mailCount > 99 ? "99+" : mailCount}
+            </span>
+          ) : null}
+          {queuedCount > 0 ? (
+            <span
+              aria-hidden="true"
+              data-tab-badge="queue"
+              className="inline-flex h-4 items-center gap-0.5 rounded-full bg-[var(--glass-tab-bg)] px-1 text-[10px] font-semibold leading-none tabular-nums text-[var(--color-text-secondary)]"
+            >
+              <Hourglass className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
+              {queuedCount > 99 ? "99+" : queuedCount}
+            </span>
+          ) : null}
+          {activeMode !== "none" ? (
+            <span
+              aria-hidden="true"
+              className={classNames(
+                "pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full",
+                activeMode === "primary"
+                  ? "bg-[var(--color-text-primary)]"
+                  : "bg-[var(--color-text-tertiary)]/55",
+              )}
+            />
+          ) : null}
+          <span id={statusId} className="sr-only">
+            {tooltip}
+          </span>
+        </button>
+      )}
+    </MemberUsagePopover>
+  );
+}
+
+const GroupTopMemberTab = memo(
+  GroupTopMemberTabView,
+  (prev, next) =>
+    prev.groupId === next.groupId &&
+    prev.item.actor === next.item.actor &&
+    prev.item.liveWorkCard === next.item.liveWorkCard &&
+    prev.item.actorId === next.item.actorId &&
+    prev.item.actorLabel === next.item.actorLabel &&
+    prev.item.runtime === next.item.runtime &&
+    prev.item.runner === next.item.runner &&
+    prev.item.webModelQueuedCount === next.item.webModelQueuedCount &&
+    prev.item.unreadCount === next.item.unreadCount &&
+    prev.isDark === next.isDark &&
+    prev.actorStatusProvisional === next.actorStatusProvisional &&
+    prev.activeMode === next.activeMode &&
+    prev.onSelect === next.onSelect,
+);
+
+export interface GroupTopTabsBarProps {
+  groupId: string;
+  actors: Actor[];
+  liveWorkCards: LiveWorkCard[];
+  isDark: boolean;
+  readOnly?: boolean;
+  actorStatusProvisional: boolean;
+  /** 当前是否处于消息视图（false 表示处于终端视图）。 */
+  messagesActive: boolean;
+  /** 终端视图下当前页正在展示的窗格 ID 列表（成员 ID 或 GROUP_TERMINAL_TAB）。 */
+  shownPaneIds: readonly string[];
+  /** 终端视图下主高亮的窗格 ID（单页模式即为当前窗格；分屏模式为最近选中/聚焦窗格）。 */
+  primaryPaneId: string | null;
+  unreadCount: number;
+  terminal: { running: boolean } | null;
+  pager?: ReactNode;
+  onSelectMessages: () => void;
+  onSelectActor: (actorId: string) => void;
+  onAddAgent?: () => void;
+}
+
+/**
+ * 工作组顶部独立细标签栏（位于主顶栏下方）：
+ * 左侧固定「消息」Tab，中间横向可滚动展示成员 Tab（图标 + 名称 + 状态 + 角标 + 悬停额度），
+ * 右侧固定工作组终端 `>_`、添加成员 `+` 及按需出现的分屏翻页控件。
+ */
+export function GroupTopTabsBar({
+  groupId,
+  actors,
+  liveWorkCards,
+  isDark,
+  readOnly,
+  actorStatusProvisional,
+  messagesActive,
+  shownPaneIds,
+  primaryPaneId,
+  unreadCount,
+  terminal,
+  pager,
+  onSelectMessages,
+  onSelectActor,
+  onAddAgent,
+}: GroupTopTabsBarProps) {
+  const { t } = useTranslation("chat");
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+
+  const items = useMemo(
+    () => buildRuntimeDockItems({ actors, liveWorkCards }),
+    [actors, liveWorkCards],
+  );
+  // 保持向侧栏成员状态线同步实时工作阶段。
+  usePublishLiveWorkPhases(groupId, items);
+
+  const shownSet = useMemo(() => new Set(shownPaneIds), [shownPaneIds]);
+  const isTerminalView = !messagesActive;
+  const terminalActiveMode: "primary" | "visible" | "none" =
+    isTerminalView && shownSet.has(GROUP_TERMINAL_TAB)
+      ? primaryPaneId === GROUP_TERMINAL_TAB || shownPaneIds.length === 1
+        ? "primary"
+        : "visible"
+      : "none";
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const tabs = Array.from(
+      tablistRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)') ?? [],
+    );
+    if (tabs.length <= 1) return;
+    const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0) return;
+    event.preventDefault();
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? tabs.length - 1
+          : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next]?.focus();
+  };
+
+  const hasTrailingSection =
+    items.length > 0 || Boolean(terminal) || (!readOnly && Boolean(onAddAgent));
+  const terminalLabel = terminal
+    ? t(terminal.running ? "groupTerminal.dockRunning" : "groupTerminal.dockClosed")
+    : "";
+
+  return (
+    <div
+      ref={tablistRef}
+      role="tablist"
+      aria-label={t("workView.label")}
+      onKeyDown={handleKeyDown}
+      data-group-top-tabs
+      className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--glass-border-subtle)] px-2 sm:px-3 pointer-coarse:h-11"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={messagesActive}
+        data-group-tab="messages"
+        onClick={onSelectMessages}
+        className={classNames(
+          "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+          messagesActive
+            ? "font-medium text-[var(--color-text-primary)]"
+            : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
+        )}
+      >
+        <WorkMessagesIcon size={14} strokeWidth={1.6} aria-hidden="true" />
+        <span className="leading-none">{t("workView.messages")}</span>
+        {unreadCount > 0 ? (
+          <span
+            aria-label={t("workView.unread", { count: unreadCount })}
+            className="rounded-full bg-[var(--color-accent-primary)]/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums text-[var(--color-accent-primary)]"
+          >
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        ) : null}
+        {messagesActive ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--color-text-primary)]"
+          />
+        ) : null}
+      </button>
+
+      {hasTrailingSection ? (
+        <span
+          aria-hidden="true"
+          className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+        />
+      ) : null}
+
+      <ScrollFade
+        className="min-w-0 flex-1"
+        innerClassName="flex w-full items-center gap-0.5 scrollbar-hide"
+        fadeWidth={18}
+      >
+        {items.map((item) => {
+          const activeMode: "primary" | "visible" | "none" =
+            isTerminalView && shownSet.has(item.actorId)
+              ? primaryPaneId === item.actorId || shownPaneIds.length === 1
+                ? "primary"
+                : "visible"
+              : "none";
+          return (
+            <GroupTopMemberTab
+              key={item.actorId}
+              groupId={groupId}
+              item={item}
+              isDark={isDark}
+              actorStatusProvisional={actorStatusProvisional}
+              activeMode={activeMode}
+              onSelect={onSelectActor}
+            />
+          );
+        })}
+      </ScrollFade>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        {terminal ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={terminalActiveMode !== "none"}
+            data-group-terminal-key={terminal.running ? "running" : "closed"}
+            data-group-tab-active={terminalActiveMode !== "none" ? terminalActiveMode : undefined}
+            aria-label={terminalLabel}
+            title={terminalLabel}
+            onClick={() => onSelectActor(GROUP_TERMINAL_TAB)}
+            className={classNames(
+              "relative inline-flex h-9 shrink-0 items-center gap-1 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+              terminalActiveMode === "primary"
+                ? "font-medium text-[var(--color-text-primary)]"
+                : terminalActiveMode === "visible"
+                  ? "bg-[var(--glass-tab-bg)]/55 text-[var(--color-text-primary)]"
+                  : terminal.running
+                    ? "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]"
+                    : "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]",
+            )}
+          >
+            <TerminalIcon size={14} strokeWidth={1.6} aria-hidden="true" />
+            {terminal.running ? (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
+              />
+            ) : null}
+            {terminalActiveMode !== "none" ? (
+              <span
+                aria-hidden="true"
+                className={classNames(
+                  "pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full",
+                  terminalActiveMode === "primary"
+                    ? "bg-[var(--color-text-primary)]"
+                    : "bg-[var(--color-text-tertiary)]/55",
+                )}
+              />
+            ) : null}
+          </button>
+        ) : null}
+
+        {!readOnly && onAddAgent ? (
+          <button
+            type="button"
+            onClick={onAddAgent}
+            data-group-tab-add
+            aria-label={t("addAgent", { defaultValue: "Add an agent" })}
+            title={t("addAgent", { defaultValue: "Add an agent" })}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-9 pointer-coarse:w-9"
+          >
+            <PlusIcon size={15} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {pager ? (
+          <>
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+            />
+            {pager}
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}

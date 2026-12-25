@@ -15,23 +15,17 @@ import type { Actor } from "../../types";
 import { useUIStore } from "../../stores";
 import { getChatSession } from "../../stores/useUIStore";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  TerminalLayoutIcon,
-  WorkGridIcon,
-  WorkMessagesIcon,
-} from "../../components/Icons";
-import { SelectMenu } from "../../components/ui/select-menu";
+import { ChevronLeftIcon, ChevronRightIcon } from "../../components/Icons";
 import { framedTouchIconKey, framedTouchTextKey } from "../../components/ui/toolbarKey";
 import {
   setTerminalPaneLimit,
-  TERMINAL_PANE_LIMITS,
   useTerminalPaneLimit,
   useTerminalRestoreLimit,
   type TerminalPaneLimit,
 } from "../../stores/terminalPaneLimit";
 import { terminalCapacity, terminalPageLayout } from "./groupWorkLayout";
+import { GroupTopTabsBar } from "./GroupTopTabsBar";
+import type { LiveWorkCard } from "./liveWorkCards";
 import {
   useRetainedRuntimeActors,
   type RuntimeActorRenderer,
@@ -98,10 +92,14 @@ type Props = {
   isVisible: boolean;
   covered?: boolean;
   loading: boolean;
-  workControlsHost: HTMLElement | null;
+  workControlsHost?: HTMLElement | null;
   sidePanelControlsHost: HTMLElement | null;
   isSmallScreen: boolean;
   sidePanelControls?: ReactNode;
+  liveWorkCards?: LiveWorkCard[];
+  actorStatusProvisional?: boolean;
+  onAddAgent?: () => void;
+  showTopTabs?: boolean;
   renderActor: RuntimeActorRenderer;
   /** Read during measurement: an expanded composer keeps the terminal layout it found. */
   composerState?: RefObject<ComposerCompactState>;
@@ -136,10 +134,13 @@ export function GroupWorkArea({
   isVisible,
   covered = false,
   loading,
-  workControlsHost,
   sidePanelControlsHost,
   isSmallScreen,
   sidePanelControls,
+  liveWorkCards = [],
+  actorStatusProvisional = false,
+  onAddAgent,
+  showTopTabs = true,
   renderActor,
   composerState,
   children,
@@ -247,9 +248,9 @@ export function GroupWorkArea({
 
   const layoutRef = useRef({ paneIds, pageSize, start, loading, paneLimit, tiled, size });
   const measured = useRef(false);
-  // Opening the layout menu moves focus into it, so remember the pane that had it last.
-  // The area is reused across Groups, and Actor IDs repeat between Groups.
+  // 记录当前组最近点击或聚焦的终端成员，供顶部 Tab 高亮和切换单页/分屏布局时保持锚点。
   const lastFocused = useRef({ groupId: "", actorId: "" });
+  const [activePane, setActivePane] = useState<{ groupId: string; actorId: string } | null>(null);
   // Updated before the browser lays out and reports a resize, so the observer below never
   // sees the layout of the render before.
   useLayoutEffect(() => {
@@ -258,6 +259,28 @@ export function GroupWorkArea({
   useEffect(() => {
     anchor.current = null;
   }, [groupId, tiled]);
+  // 在外观菜单切换「单页 / 双栏 / 四格」时，保持当前关注的成员留在新布局的当前页内。
+  const previousLimit = useRef(paneLimit);
+  useEffect(() => {
+    if (previousLimit.current === paneLimit) return;
+    previousLimit.current = paneLimit;
+    const current = layoutRef.current;
+    if (!current.tiled || current.paneIds.length === 0 || current.size.width <= 0) return;
+    const nextSize = terminalPageLayout(
+      current.paneIds.length,
+      0,
+      current.size.width,
+      anchoredHeight(anchor.current, groupId, current.size.width, current.size.height),
+      paneLimit,
+    ).pageSize;
+    const keepId =
+      lastFocused.current.groupId === groupId &&
+      current.paneIds.includes(lastFocused.current.actorId)
+        ? lastFocused.current.actorId
+        : current.paneIds[current.start];
+    const index = keepId ? current.paneIds.indexOf(keepId) : -1;
+    setPage(groupId, Math.floor((index >= 0 ? index : current.start) / nextSize));
+  }, [groupId, paneLimit, setPage]);
 
   useEffect(() => {
     const element = root.current;
@@ -379,6 +402,8 @@ export function GroupWorkArea({
     if (index < 0 && loading) return;
     clearReveal(reveal.nonce);
     if (index < 0) return;
+    lastFocused.current = { groupId, actorId: reveal.actorId };
+    setActivePane({ groupId, actorId: reveal.actorId });
     setPage(groupId, Math.floor(index / pageSize));
     setRevealed({ groupId, actorId: reveal.actorId, nonce: reveal.nonce });
     focusActor(reveal.actorId, reveal.nonce, { keyboard: !isSmallScreen });
@@ -441,48 +466,8 @@ export function GroupWorkArea({
   const controlClass =
     "inline-flex h-7 shrink-0 items-center justify-center rounded-md hover:bg-[var(--glass-tab-bg)] disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)]";
   const buttonClass = `${controlClass} px-2 ${framedTouchTextKey}`;
-  // 顶栏居中分段胶囊：桌面 24px 按钮 + 2px 上下轨道 = 28px 总高，在 40px 顶栏中留出均匀上下呼吸感。
-  const segmentButtonClass = `inline-flex h-6 shrink-0 items-center justify-center rounded-full px-3 text-[13px] leading-none transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-text-secondary)] ${framedTouchTextKey}`;
-  // 与顶栏胶囊等高对齐，触屏下仍由 framedTouchIconKey 保证 44px 触控热区。
+  // 与顶部细 Tab 栏等高对齐，触屏下仍由 framedTouchIconKey 保证 44px 触控热区。
   const pageButtonClass = `${controlClass} w-7 ${framedTouchIconKey}`;
-
-  const chooseLimit = (next: TerminalPaneLimit) => {
-    if (next === paneLimit) return;
-    // The terminal last in use stays in view, or else the first one on this page.
-    const { groupId: focusedGroupId, actorId: focusedActorId } = lastFocused.current;
-    applyLimit(
-      next,
-      focusedGroupId === groupId && pageIds.has(focusedActorId) ? focusedActorId : null,
-    );
-  };
-  const layoutLabel = (limit: TerminalPaneLimit) => t(`workView.layoutLimit${limit}`);
-  // Only a work area that hides members counts as reduced; a short Group or last page does not.
-  const reducedTo =
-    size.width > 0 && size.height > 0 && pageSize < paneLimit && paneIds.length > pageSize
-      ? pageSize
-      : 0;
-  const layoutNote = reducedTo ? t("workView.layoutReduced", { count: reducedTo }) : undefined;
-  const shownPanes = Math.min(pageSize, paneIds.length);
-  // Like the panes' own size keys: offered only where a limit can change the page.
-  const layoutMenu =
-    tiled && capacity > 1 && paneIds.length > 1 ? (
-      <SelectMenu
-        value={paneLimit}
-        options={TERMINAL_PANE_LIMITS.map((limit) => ({ value: limit, label: layoutLabel(limit) }))}
-        onChange={chooseLimit}
-        ariaLabel={t("workView.layout")}
-        title={[t("workView.layoutTitle", { layout: layoutLabel(paneLimit) }), layoutNote]
-          .filter(Boolean)
-          .join("\n")}
-        note={layoutNote}
-        trigger={
-          <TerminalLayoutIcon panes={shownPanes > 2 ? 4 : shownPanes === 2 ? 2 : 1} size={17} />
-        }
-        className={`${pageButtonClass} min-h-0 pointer-fine:min-h-0 bg-transparent px-0`}
-        contentClassName="w-max"
-        triggerProps={{ "data-lcd-key": "", "data-terminal-layout": "" }}
-      />
-    ) : null;
 
   const pager =
     pageCount > 1 && tiled ? (
@@ -495,12 +480,12 @@ export function GroupWorkArea({
           onClick={() => setPage(groupId, page - 1)}
           aria-label={t("workView.previous")}
         >
-          <ChevronLeftIcon size={18} strokeWidth={1.25} absoluteStrokeWidth={false} />
+          <ChevronLeftIcon size={16} strokeWidth={1.4} absoluteStrokeWidth={false} />
         </button>
         <span
           aria-live="polite"
           aria-atomic="true"
-          className="min-w-8 text-center tabular-nums text-[var(--color-text-secondary)]"
+          className="min-w-7 text-center tabular-nums text-[var(--color-text-secondary)]"
         >
           {page + 1}/{pageCount}
         </span>
@@ -512,7 +497,7 @@ export function GroupWorkArea({
           onClick={() => setPage(groupId, page + 1)}
           aria-label={t("workView.next")}
         >
-          <ChevronRightIcon size={18} strokeWidth={1.25} absoluteStrokeWidth={false} />
+          <ChevronRightIcon size={16} strokeWidth={1.4} absoluteStrokeWidth={false} />
         </button>
         {otherAttention.length > 0 ? (
           <button
@@ -536,23 +521,28 @@ export function GroupWorkArea({
           setPage(groupId, Math.max(0, Math.min(pageCount - 1, page + direction)))
       : undefined;
 
-  const shownView = tiled ? "terminals" : "messages";
-  const unread =
-    session.chatUnreadCount > 0 ? (
-      <span
-        className="ml-1 text-[11px] font-medium tabular-nums"
-        aria-label={t("workView.unread", { count: session.chatUnreadCount })}
-      >
-        {session.chatUnreadCount > 99 ? "99+" : session.chatUnreadCount}
-      </span>
-    ) : null;
+  const primaryPaneId = (() => {
+    if (!tiled) return null;
+    if (activePane?.groupId === groupId && pageIds.has(activePane.actorId)) {
+      return activePane.actorId;
+    }
+    return shownPaneIds[0] ?? null;
+  })();
+
   return (
     <div
-      ref={root}
       onFocus={(event) => {
         const pane = (event.target as HTMLElement).closest<HTMLElement>("[data-runtime-actor-id]");
         if (pane?.dataset.runtimeGroupId === groupId) {
-          lastFocused.current = { groupId, actorId: pane.dataset.runtimeActorId || "" };
+          const actorId = pane.dataset.runtimeActorId || "";
+          lastFocused.current = { groupId, actorId };
+          if (actorId) {
+            setActivePane((current) =>
+              current?.groupId === groupId && current.actorId === actorId
+                ? current
+                : { groupId, actorId },
+            );
+          }
         }
       }}
       inert={covered || undefined}
@@ -560,172 +550,150 @@ export function GroupWorkArea({
       className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       data-group-work-area
     >
-      {workControlsHost
-        ? createPortal(
-            <>
-              <div
-                className="relative hidden shrink-0 grid-cols-[1fr_1fr] items-center rounded-full bg-[var(--glass-tab-bg)] p-0.5 @min-[600px]/group-work-header:inline-grid"
-                role="group"
-                aria-label={t("workView.label")}
-                data-group-view-switch
-              >
-                {/* 选中滑块去硬描边，暗色靠柔和明度差、浅色靠轻浮投影区分层级，平滑滑动切换。 */}
-                <span
-                  aria-hidden="true"
-                  data-group-view-indicator={shownView}
-                  className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-[var(--glass-tab-bg-active)] shadow-[0_1px_2px_rgba(17,18,20,0.08)] transition-transform duration-200 ease-out motion-reduce:transition-none dark:shadow-none"
-                  style={{ transform: shownView === "terminals" ? "translateX(100%)" : undefined }}
-                />
-                {(["messages", "terminals"] as const).map((view) => (
-                  <button
-                    key={view}
-                    type="button"
-                    aria-pressed={shownView === view}
-                    className={`${segmentButtonClass} ${shownView === view ? "font-medium text-[var(--color-text-primary)]" : "font-normal text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)]"}`}
-                    // The lit view stays as it is.
-                    onClick={() => {
-                      if (view !== shownView) setView(groupId, view);
-                    }}
-                  >
-                    <span>{t(`workView.${view}`)}</span>
-                    {view === "messages" ? unread : null}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className={`${buttonClass} @min-[600px]/group-work-header:hidden`}
-                data-group-view-toggle
-                aria-label={t("workView.switchTo", {
-                  view: t(tiled ? "workView.messages" : "workView.terminals"),
-                })}
-                title={t("workView.switchTo", {
-                  view: t(tiled ? "workView.messages" : "workView.terminals"),
-                })}
-                onClick={() => setView(groupId, tiled ? "messages" : "terminals")}
-              >
-                {tiled ? <WorkGridIcon size={17} /> : <WorkMessagesIcon size={17} />}
-                {unread}
-              </button>
-              {!isSmallScreen ? layoutMenu : null}
-              {!isSmallScreen ? pager : null}
-            </>,
-            workControlsHost,
-          )
-        : null}
       {sidePanelControlsHost ? createPortal(sidePanelControls, sidePanelControlsHost) : null}
+      {showTopTabs && groupId ? (
+        <GroupTopTabsBar
+          groupId={groupId}
+          actors={actors}
+          liveWorkCards={liveWorkCards}
+          isDark={isDark}
+          readOnly={readOnly}
+          actorStatusProvisional={actorStatusProvisional}
+          messagesActive={!tiled}
+          shownPaneIds={shownPaneIds}
+          primaryPaneId={primaryPaneId}
+          unreadCount={session.chatUnreadCount}
+          terminal={terminalAvailable ? { running: terminalRunning } : null}
+          pager={!isSmallScreen && paneLimit > 1 ? pager : null}
+          onSelectMessages={() => setView(groupId, "messages")}
+          onSelectActor={(actorId) => {
+            lastFocused.current = { groupId, actorId };
+            setActivePane({ groupId, actorId });
+            revealTerminal(groupId, actorId);
+          }}
+          onAddAgent={!readOnly ? onAddAgent : undefined}
+        />
+      ) : null}
       <div
-        key={groupId}
-        className={
-          tiled
-            ? "hidden"
-            : "relative flex min-h-0 flex-1 flex-col animate-[fade-in_180ms_ease-out]"
-        }
-        inert={tiled ? true : undefined}
-        aria-hidden={tiled ? true : undefined}
-        data-group-message-view
+        ref={root}
+        data-group-work-body
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        {children}
-      </div>
-      <div
-        className={
-          tiled ? "grid min-h-0 min-w-0 flex-1 animate-[fade-in_180ms_ease-out]" : "contents"
-        }
-        style={
-          tiled
-            ? {
-                gridTemplateColumns: `repeat(${gridColumns},minmax(0,1fr))`,
-                gridTemplateRows: gridRows > 1 ? "repeat(2,minmax(0,1fr))" : "minmax(0,1fr)",
-              }
-            : undefined
-        }
-        data-group-terminal-view={tiled ? "visible" : "hidden"}
-      >
-        {orderedEntries.map((entry) => {
-          const { actorId } = entry;
-          const currentGroup = entry.groupId === groupId;
-          const shown = currentGroup && tiled && pageIds.has(actorId);
-          const visible = isVisible && !covered && shown;
-          const framed =
-            currentGroup && revealed?.groupId === groupId && revealed.actorId === actorId;
-          return (
-            <div
-              key={entry.key}
-              className={shown ? paneClass(shownPaneIds.indexOf(actorId)) : "hidden"}
-              tabIndex={-1}
-              data-runtime-actor-id={actorId}
-              data-runtime-group-id={entry.groupId}
-              inert={!visible || undefined}
-              aria-hidden={!visible || undefined}
-            >
-              <div className={`${PANE_BODY} ${visible ? "" : "hidden"}`}>
-                <ErrorBoundary>
-                  {cloneElement(entry.element, {
-                    isVisible: visible,
-                    density: shown && roomyPanes ? "full" : "compact",
-                    isDark,
-                    isSmallScreen,
-                    readOnly,
-                    navigation: shown && isSmallScreen ? pager : undefined,
-                    onPage: shown ? pageBy : undefined,
-                    ...layoutKeys(actorId, shown),
-                  })}
-                </ErrorBoundary>
-                {framed && visible ? <RevealFrame key={revealed.nonce} /> : null}
-              </div>
-            </div>
-          );
-        })}
-        {terminalInGrid
-          ? (() => {
-              const shown = tiled && pageIds.has(GROUP_TERMINAL_TAB);
-              const visible = isVisible && !covered && shown;
-              const framed =
-                revealed?.groupId === groupId && revealed.actorId === GROUP_TERMINAL_TAB;
-              const keys = layoutKeys(GROUP_TERMINAL_TAB, shown);
-              const titleId = `runtime-inspector-${groupId}-group-terminal`;
-              return (
-                <div
-                  key={`group-terminal:${groupId}`}
-                  className={shown ? paneClass(shownPaneIds.indexOf(GROUP_TERMINAL_TAB)) : "hidden"}
-                  tabIndex={-1}
-                  data-runtime-actor-id={GROUP_TERMINAL_TAB}
-                  data-runtime-group-id={groupId}
-                  inert={!visible || undefined}
-                  aria-hidden={!visible || undefined}
-                >
-                  <div className={`${PANE_BODY} ${visible ? "" : "hidden"}`}>
-                    <ErrorBoundary>
-                      <GroupTerminalPane
-                        groupId={groupId}
-                        titleId={titleId}
-                        isVisible={visible}
-                        density={shown && roomyPanes ? "full" : "compact"}
-                        navigation={shown && isSmallScreen ? pager : undefined}
-                        onPage={shown ? pageBy : undefined}
-                        onMaximize={keys.onMaximize}
-                        onRestoreLayout={keys.onRestoreLayout}
-                        restoreLayout={keys.restoreLayout}
-                        onDismissPane={
-                          terminalRequested && !terminalRunning
-                            ? () => forgetTerminalRequest(groupId)
-                            : undefined
-                        }
-                        members={actors}
-                        keyboardFocus={!isSmallScreen}
-                      />
-                    </ErrorBoundary>
-                    {framed && visible ? <RevealFrame key={revealed.nonce} /> : null}
-                  </div>
+        <div
+          key={groupId}
+          className={
+            tiled
+              ? "hidden"
+              : "relative flex min-h-0 flex-1 flex-col animate-[fade-in_180ms_ease-out]"
+          }
+          inert={tiled ? true : undefined}
+          aria-hidden={tiled ? true : undefined}
+          data-group-message-view
+        >
+          {children}
+        </div>
+        <div
+          className={
+            tiled ? "grid min-h-0 min-w-0 flex-1 animate-[fade-in_180ms_ease-out]" : "contents"
+          }
+          style={
+            tiled
+              ? {
+                  gridTemplateColumns: `repeat(${gridColumns},minmax(0,1fr))`,
+                  gridTemplateRows: gridRows > 1 ? "repeat(2,minmax(0,1fr))" : "minmax(0,1fr)",
+                }
+              : undefined
+          }
+          data-group-terminal-view={tiled ? "visible" : "hidden"}
+        >
+          {orderedEntries.map((entry) => {
+            const { actorId } = entry;
+            const currentGroup = entry.groupId === groupId;
+            const shown = currentGroup && tiled && pageIds.has(actorId);
+            const visible = isVisible && !covered && shown;
+            const framed =
+              currentGroup && revealed?.groupId === groupId && revealed.actorId === actorId;
+            return (
+              <div
+                key={entry.key}
+                className={shown ? paneClass(shownPaneIds.indexOf(actorId)) : "hidden"}
+                tabIndex={-1}
+                data-runtime-actor-id={actorId}
+                data-runtime-group-id={entry.groupId}
+                inert={!visible || undefined}
+                aria-hidden={!visible || undefined}
+              >
+                <div className={`${PANE_BODY} ${visible ? "" : "hidden"}`}>
+                  <ErrorBoundary>
+                    {cloneElement(entry.element, {
+                      isVisible: visible,
+                      density: shown && roomyPanes ? "full" : "compact",
+                      isDark,
+                      isSmallScreen,
+                      readOnly,
+                      navigation: shown && isSmallScreen ? pager : undefined,
+                      onPage: shown ? pageBy : undefined,
+                      ...layoutKeys(actorId, shown),
+                    })}
+                  </ErrorBoundary>
+                  {framed && visible ? <RevealFrame key={revealed.nonce} /> : null}
                 </div>
-              );
-            })()
-          : null}
-        {tiled && paneIds.length === 0 ? (
-          <div className="flex min-h-0 items-center justify-center p-6 text-center text-sm text-[var(--color-text-tertiary)]">
-            {t(loading ? "workView.loading" : "workView.empty")}
-          </div>
-        ) : null}
+              </div>
+            );
+          })}
+          {terminalInGrid
+            ? (() => {
+                const shown = tiled && pageIds.has(GROUP_TERMINAL_TAB);
+                const visible = isVisible && !covered && shown;
+                const framed =
+                  revealed?.groupId === groupId && revealed.actorId === GROUP_TERMINAL_TAB;
+                const keys = layoutKeys(GROUP_TERMINAL_TAB, shown);
+                const titleId = `runtime-inspector-${groupId}-group-terminal`;
+                return (
+                  <div
+                    key={`group-terminal:${groupId}`}
+                    className={
+                      shown ? paneClass(shownPaneIds.indexOf(GROUP_TERMINAL_TAB)) : "hidden"
+                    }
+                    tabIndex={-1}
+                    data-runtime-actor-id={GROUP_TERMINAL_TAB}
+                    data-runtime-group-id={groupId}
+                    inert={!visible || undefined}
+                    aria-hidden={!visible || undefined}
+                  >
+                    <div className={`${PANE_BODY} ${visible ? "" : "hidden"}`}>
+                      <ErrorBoundary>
+                        <GroupTerminalPane
+                          groupId={groupId}
+                          titleId={titleId}
+                          isVisible={visible}
+                          density={shown && roomyPanes ? "full" : "compact"}
+                          navigation={shown && isSmallScreen ? pager : undefined}
+                          onPage={shown ? pageBy : undefined}
+                          onMaximize={keys.onMaximize}
+                          onRestoreLayout={keys.onRestoreLayout}
+                          restoreLayout={keys.restoreLayout}
+                          onDismissPane={
+                            terminalRequested && !terminalRunning
+                              ? () => forgetTerminalRequest(groupId)
+                              : undefined
+                          }
+                          members={actors}
+                          keyboardFocus={!isSmallScreen}
+                        />
+                      </ErrorBoundary>
+                      {framed && visible ? <RevealFrame key={revealed.nonce} /> : null}
+                    </div>
+                  </div>
+                );
+              })()
+            : null}
+          {tiled && paneIds.length === 0 ? (
+            <div className="flex min-h-0 items-center justify-center p-6 text-center text-sm text-[var(--color-text-tertiary)]">
+              {t(loading ? "workView.loading" : "workView.empty")}
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );

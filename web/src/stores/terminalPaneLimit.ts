@@ -9,12 +9,12 @@ export type TerminalRestoreLimit = 2 | 4;
 
 export const TERMINAL_PANE_LIMIT_STORAGE_KEY = "cccc-terminal-pane-limit";
 export const TERMINAL_PANE_RESTORE_STORAGE_KEY = "cccc-terminal-pane-restore-limit";
-export const DEFAULT_TERMINAL_PANE_LIMIT: TerminalPaneLimit = 4;
-export const TERMINAL_PANE_LIMITS: readonly TerminalPaneLimit[] = [4, 2, 1];
+export const DEFAULT_TERMINAL_PANE_LIMIT: TerminalPaneLimit = 1;
+export const TERMINAL_PANE_LIMITS: readonly TerminalPaneLimit[] = [1, 2, 4];
 
 export function normalizeTerminalPaneLimit(value: unknown): TerminalPaneLimit {
   const limit = typeof value === "string" ? Number(value) : value;
-  return limit === 1 || limit === 2 ? limit : DEFAULT_TERMINAL_PANE_LIMIT;
+  return limit === 1 || limit === 2 || limit === 4 ? limit : DEFAULT_TERMINAL_PANE_LIMIT;
 }
 
 function normalizeRestoreLimit(value: unknown): TerminalRestoreLimit {

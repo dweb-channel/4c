@@ -42,7 +42,6 @@ export interface AppHeaderProps {
   /** This viewer may read the CCCC host, so the appearance choices offer the status bar. */
   hostStatusAllowed?: boolean;
   workControlsRef?: Ref<HTMLDivElement>;
-  chatFilterControlsRef?: Ref<HTMLDivElement>;
   sidePanelControlsRef?: Ref<HTMLDivElement>;
   mobileReadingHidden?: boolean;
   mobileReadingOverlay?: boolean;
@@ -75,7 +74,6 @@ export function AppHeader({
   hostStatusAllowed = false,
   sseStatus,
   workControlsRef,
-  chatFilterControlsRef,
   sidePanelControlsRef,
   mobileReadingHidden = false,
   mobileReadingOverlay = false,
@@ -126,11 +124,6 @@ export function AppHeader({
     >
       {!webReadOnly && (
         <div className="flex shrink-0 items-center gap-0.5" data-group-work-shortcuts>
-          <div
-            ref={chatFilterControlsRef}
-            className="flex shrink-0 items-center empty:hidden"
-            data-group-chat-filter-host
-          />
           <IconButton
             type="button"
             variant="ghost"
@@ -231,17 +224,11 @@ export function AppHeader({
 
         <div
           ref={workControlsRef}
-          className="flex shrink-0 items-center gap-1"
+          className="flex shrink-0 items-center gap-1 empty:hidden"
           data-group-work-controls-host
         />
         {!isSmallScreen ? (
-          // The tools take the right half, as wide as the identity on the left, so the
-          // view switch between them stays centred. A narrow header shows one toggle
-          // instead of the switch: nothing to centre, so the Group name gets the room.
-          <div
-            className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2 @max-[600px]/group-work-header:flex-none"
-            data-lcd-header-end
-          >
+          <div className="flex min-w-0 shrink-0 items-center justify-end gap-2" data-lcd-header-end>
             {workShortcuts}
           </div>
         ) : (

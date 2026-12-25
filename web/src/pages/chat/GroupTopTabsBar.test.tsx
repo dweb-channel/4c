@@ -1,0 +1,143 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { GROUP_TERMINAL_TAB } from "../../features/groupTerminal/groupTerminalAccess";
+import type { Actor } from "../../types";
+import { GroupTopTabsBar, type GroupTopTabsBarProps } from "./GroupTopTabsBar";
+
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
+
+const baseActors: Actor[] = [
+  {
+    id: "dev",
+    title: "dev",
+    runtime: "claude",
+    running: true,
+    effective_working_state: "working",
+    unread_count: 2,
+  } as Actor,
+  {
+    id: "design",
+    title: "design",
+    runtime: "antigravity",
+    running: true,
+    effective_working_state: "error",
+  } as Actor,
+  { id: "idle-peer", title: "Tester", runtime: "codex", running: false } as Actor,
+];
+
+describe("GroupTopTabsBar", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  async function renderBar(overrides: Partial<GroupTopTabsBarProps> = {}) {
+    const props: GroupTopTabsBarProps = {
+      groupId: "g1",
+      actors: baseActors,
+      liveWorkCards: [],
+      isDark: false,
+      readOnly: false,
+      actorStatusProvisional: false,
+      messagesActive: true,
+      shownPaneIds: [],
+      primaryPaneId: null,
+      unreadCount: 0,
+      terminal: { running: true },
+      onSelectMessages: vi.fn(),
+      onSelectActor: vi.fn(),
+      onAddAgent: vi.fn(),
+      ...overrides,
+    };
+    await act(async () => {
+      root.render(<GroupTopTabsBar {...props} />);
+    });
+    return props;
+  }
+
+  it("renders messages tab, member tabs with status/badges, group terminal, and add button", async () => {
+    const props = await renderBar({ unreadCount: 5 });
+
+    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
+    expect(messagesTab.getAttribute("aria-selected")).toBe("true");
+    expect(messagesTab.textContent).toContain("workView.messages");
+    expect(messagesTab.textContent).toContain("5");
+
+    const devTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="dev"]')!;
+    expect(devTab.textContent).toContain("dev");
+    expect(devTab.querySelector('[data-member-tab-dot="working"]')).not.toBeNull();
+    expect(devTab.querySelector('[data-tab-badge="mail"]')?.textContent).toContain("2");
+
+    const designTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="design"]')!;
+    expect(designTab.querySelector('[data-member-tab-dot="attention"]')).not.toBeNull();
+
+    const stoppedTab = host.querySelector<HTMLButtonElement>(
+      '[data-group-tab-member="idle-peer"]',
+    )!;
+    expect(stoppedTab.dataset.tone).toBe("stopped");
+    expect(stoppedTab.textContent).toContain("Tester");
+
+    await act(async () => devTab.click());
+    expect(props.onSelectActor).toHaveBeenCalledWith("dev");
+
+    const terminalTab = host.querySelector<HTMLButtonElement>("[data-group-terminal-key]")!;
+    expect(terminalTab.dataset.groupTerminalKey).toBe("running");
+    await act(async () => terminalTab.click());
+    expect(props.onSelectActor).toHaveBeenCalledWith(GROUP_TERMINAL_TAB);
+
+    const addBtn = host.querySelector<HTMLButtonElement>("[data-group-tab-add]")!;
+    await act(async () => addBtn.click());
+    expect(props.onAddAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks primary and visible tabs in split mode and switches back to messages", async () => {
+    const props = await renderBar({
+      messagesActive: false,
+      shownPaneIds: ["dev", "design"],
+      primaryPaneId: "design",
+    });
+
+    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
+    const devTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="dev"]')!;
+    const designTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="design"]')!;
+    const stoppedTab = host.querySelector<HTMLButtonElement>(
+      '[data-group-tab-member="idle-peer"]',
+    )!;
+
+    expect(messagesTab.getAttribute("aria-selected")).toBe("false");
+    expect(designTab.dataset.groupTabActive).toBe("primary");
+    expect(devTab.dataset.groupTabActive).toBe("visible");
+    expect(stoppedTab.dataset.groupTabActive).toBeUndefined();
+
+    await act(async () => messagesTab.click());
+    expect(props.onSelectMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports keyboard tablist navigation and hides add button in read-only mode", async () => {
+    await renderBar({ readOnly: true, terminal: null });
+    expect(host.querySelector("[data-group-tab-add]")).toBeNull();
+    expect(host.querySelector("[data-group-terminal-key]")).toBeNull();
+
+    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
+    const devTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="dev"]')!;
+    messagesTab.focus();
+    await act(async () => {
+      messagesTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(devTab);
+  });
+});

@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { TextScale, Theme } from "../../types";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { MobileMenuSheet } from "./MobileMenuSheet";
+import {
+  setTerminalPaneLimit,
+  TERMINAL_PANE_LIMIT_STORAGE_KEY,
+} from "../../stores/terminalPaneLimit";
 import { useUIStore } from "../../stores/useUIStore";
 
 const { changeLanguage } = vi.hoisted(() => ({ changeLanguage: vi.fn() }));
@@ -27,6 +31,7 @@ describe("appearance choices inside their real hosts", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     useUIStore.setState({ showPendingPrompts: true });
+    setTerminalPaneLimit(1);
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -39,6 +44,8 @@ describe("appearance choices inside their real hosts", () => {
     container.remove();
     useUIStore.setState({ showPendingPrompts: true });
     localStorage.removeItem("cccc-pending-prompts");
+    localStorage.removeItem(TERMINAL_PANE_LIMIT_STORAGE_KEY);
+    setTerminalPaneLimit(1);
   });
   async function renderHost(host: "desktop" | "sheet", initialTheme: Theme) {
     function Host() {
@@ -115,10 +122,17 @@ describe("appearance choices inside their real hosts", () => {
         expect(names(preferences).filter((name) => !names(folded).includes(name))).toEqual([
           "theme",
           "language",
+          "terminalLayout",
         ]);
         const language = preferences.querySelector('[data-appearance-choice="language"]')!;
+        const terminalLayout = preferences.querySelector(
+          '[data-appearance-choice="terminalLayout"]',
+        )!;
         expect(
-          language.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
+          language.compareDocumentPosition(terminalLayout) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+          terminalLayout.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
         for (const retired of ["style", "lcdBody", "lcdWidth", "lcdMotion", "pendingPrompts"]) {
           expect(
@@ -178,6 +192,25 @@ describe("appearance choices inside their real hosts", () => {
           expect(outerOpen(host), choice.name).toBe(true);
           expect(onClose, choice.name).not.toHaveBeenCalled();
         }
+
+        const layoutGroup = document.querySelector<HTMLElement>(
+          '[data-appearance-preferences] [data-appearance-choice="terminalLayout"]',
+        )!;
+        const layoutRadios = [...layoutGroup.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+        expect(layoutRadios.map((radio) => radio.textContent)).toEqual([
+          "terminalLayoutSingle",
+          "terminalLayoutSplit2",
+          "terminalLayoutSplit4",
+        ]);
+        expect(
+          layoutRadios
+            .filter((radio) => radio.getAttribute("aria-checked") === "true")
+            .map((radio) => radio.textContent),
+        ).toEqual(["terminalLayoutSingle"]);
+        await click(layoutRadios.find((radio) => radio.textContent === "terminalLayoutSplit4")!);
+        expect(localStorage.getItem(TERMINAL_PANE_LIMIT_STORAGE_KEY)).toBe("4");
+        expect(outerOpen(host), "terminalLayout").toBe(true);
+        expect(onClose, "terminalLayout").not.toHaveBeenCalled();
       });
     }
   }

@@ -192,7 +192,7 @@ beforeEach(() => {
         this.callback = cb;
       }
       observe(element: Element) {
-        if (element.hasAttribute("data-group-work-area")) resize = this.callback;
+        if (element.hasAttribute("data-group-work-body")) resize = this.callback;
       }
       unobserve() {}
       disconnect() {}
@@ -228,63 +228,52 @@ describe("Group work area", () => {
     expect(host.querySelectorAll('[data-terminal][data-visible="true"]')).toHaveLength(2);
   });
 
-  it("offers the layout menu only where a limit can change the page, like the panes' size keys", async () => {
+  it("offers the pane maximize key only where a limit can change the page", async () => {
     useUIStore.getState().setGroupWorkView("g1", "terminals");
     await render();
-    const menu = () => controlsHost.querySelector("[data-terminal-layout]");
-    expect(menu()).not.toBeNull();
-    // Narrower than two readable panes: every limit shows one pane, so there is nothing to pick.
+    expect(host.querySelector("[data-maximize]")).not.toBeNull();
+    // Narrower than two readable panes: every limit shows one pane, so maximize disappears.
     width = 900;
     await act(async () => resize());
     expect(host.querySelectorAll('[data-terminal][data-visible="true"]')).toHaveLength(1);
-    expect(menu()).toBeNull();
     expect(host.querySelector("[data-maximize]")).toBeNull();
     width = 1200;
     await act(async () => resize());
-    expect(menu()).not.toBeNull();
+    expect(host.querySelector("[data-maximize]")).not.toBeNull();
   });
 
   it("keeps an off-page failed owner reachable and clears attention once it is in view", async () => {
     useUIStore.getState().setGroupWorkView("g1", "terminals");
     await render({ errorActorId: "actor-8" });
-    const attention = controlsHost.querySelector<HTMLButtonElement>(
+    const attention = host.querySelector<HTMLButtonElement>(
       '[aria-label="workView.otherAttention"]',
     )!;
     expect(attention).not.toBeNull();
     await act(async () => attention.click());
     expect(useUIStore.getState().chatSessions.g1.terminalPage).toBe(1);
     expect(host.querySelector('[data-terminal="actor-8"][data-visible="true"]')).not.toBeNull();
-    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
+    expect(host.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
     await click('[aria-label="workView.previous"]');
-    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="workView.otherAttention"]')).not.toBeNull();
     await render();
-    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
+    expect(host.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
   });
 
-  it("keeps the terminal last in use when the layout menu takes focus", async () => {
+  it("keeps the terminal last in use when switching terminal layout preference", async () => {
     useUIStore.getState().setGroupWorkView("g1", "terminals");
     await render();
     const terminal = host.querySelector<HTMLTextAreaElement>('[data-terminal="actor-3"]')!;
     terminal.value = "retained input";
     terminal.focus();
-    await click("[data-terminal-layout]");
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="option"][data-value="1"]')!.click();
-    });
+    await act(async () => setTerminalPaneLimit(1));
     expect(useUIStore.getState().chatSessions.g1.terminalPage).toBe(2);
     expect(host.querySelector('[data-terminal="actor-3"][data-visible="true"]')).toBe(terminal);
     expect(terminal.value).toBe("retained input");
     // Another Group with the same Actor IDs does not inherit that focus.
     await render({ groupId: "g2" });
-    await click('[aria-label="workView.label"] button:last-child');
-    await click("[data-terminal-layout]");
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="option"][data-value="4"]')!.click();
-    });
-    await click("[data-terminal-layout]");
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="option"][data-value="2"]')!.click();
-    });
+    await click('[data-group-tab-member="actor-1"]');
+    await act(async () => setTerminalPaneLimit(4));
+    await act(async () => setTerminalPaneLimit(2));
     expect(useUIStore.getState().chatSessions.g2.terminalPage).toBe(0);
   });
 
@@ -335,16 +324,16 @@ describe("Group work area", () => {
     expect(host.querySelector('[data-terminal="actor-2"][data-visible="true"]')).toBe(terminal);
     expect(terminal.value).toBe("unfinished input");
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(controlsHost.querySelector("[data-terminal-layout]")).not.toBeNull();
-    expect(controlsHost.querySelector('[aria-label="workView.pages"]')).not.toBeNull();
+    // 单页模式下每个成员都是独立 Tab，不再重复显示翻页器；直接点下一个成员 Tab 切到 actor-3。
+    expect(host.querySelector('[aria-label="workView.pages"]')).toBeNull();
     terminal.focus();
     for (const key of ["Escape", "Tab"]) {
       const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
       terminal.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(false);
     }
-    // Paging on, then back to four panes on the page that holds the member now shown.
-    await click('[aria-label="workView.next"]');
+    // Switching to actor-3 via its top tab, then restoring back to four panes on its page.
+    await click('[data-group-tab-member="actor-3"]');
     const restore = host.querySelector<HTMLButtonElement>('[data-restore-layout="actor-3"]')!;
     expect(restore.dataset.restoreTo).toBe("4");
     await act(async () => restore.click());
@@ -366,10 +355,7 @@ describe("Group work area", () => {
     useUIStore.getState().setGroupTerminalPage("g1", 1);
     await render();
     host.querySelector<HTMLTextAreaElement>('[data-terminal="actor-7"]')!.focus();
-    await click("[data-terminal-layout]");
-    await act(async () => {
-      document.querySelector<HTMLElement>('[role="option"][data-value="1"]')!.click();
-    });
+    await act(async () => setTerminalPaneLimit(1));
     const fromMenu = outcome();
     expect(fromMenu).toEqual({ limit: "1", page: 6, shown: ["actor-7"] });
 
@@ -483,7 +469,6 @@ it("makes the covered work area inert while keeping portalled header controls us
   const area = host.querySelector("[data-group-work-area]")!;
   expect(area.hasAttribute("inert")).toBe(true);
   expect(area.getAttribute("aria-hidden")).toBe("true");
-  expect(controlsHost.querySelector("button")!.closest("[inert]")).toBeNull();
   expect(panelsHost.querySelector("button")!.closest("[inert]")).toBeNull();
   await render({ covered: false });
   expect(area.hasAttribute("inert")).toBe(false);
@@ -637,8 +622,7 @@ describe("Terminal view with the message composer and member bar", () => {
         view: chatSessions.g1.workView,
         page: chatSessions.g1.terminalPage,
         reveal: terminalReveal,
-        menu: Boolean(controlsHost.querySelector("[data-terminal-layout]")),
-        pager: Boolean(controlsHost.querySelector('[aria-label="workView.pages"]')),
+        pager: Boolean(host.querySelector('[aria-label="workView.pages"]')),
         shown: visiblePanes(),
         framed: host
           .querySelector("[data-terminal-reveal]")
@@ -655,7 +639,6 @@ describe("Terminal view with the message composer and member bar", () => {
       view: "terminals",
       page: 1,
       reveal: null,
-      menu: true,
       pager: true,
       shown: ["actor-5", "actor-6", "actor-7", "actor-8"],
       framed: "actor-6",
@@ -668,13 +651,12 @@ describe("Terminal view with the message composer and member bar", () => {
     await render();
     await act(async () => useUIStore.getState().revealTerminal("g1", "actor-6"));
     expect(state()).toEqual(fromMessages);
-    // Messages is the way back, and the lit Terminals key does nothing.
-    const [messages, terminals] = controlsHost.querySelectorAll<HTMLButtonElement>(
-      '[aria-label="workView.label"] button',
-    );
-    await act(async () => terminals.click());
+    // Clicking the Messages tab in the top bar switches back to messages.
+    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
+    const memberTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="actor-6"]')!;
+    await act(async () => memberTab.click());
     expect(useUIStore.getState().chatSessions.g1.workView).toBe("terminals");
-    await act(async () => messages.click());
+    await act(async () => messagesTab.click());
     expect(useUIStore.getState().chatSessions.g1.workView).toBe("messages");
   });
 

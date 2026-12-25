@@ -1,7 +1,6 @@
 // ChatTab is the main chat page component.
 // Refactored to use useChatTab hook for business logic, reducing prop drilling.
 
-import { createPortal } from "react-dom";
 import { FolderWaitingNotice } from "../../features/sharedGroups/FolderWaitingNotice";
 import {
   lazy,
@@ -46,7 +45,6 @@ import { ChatMembers } from "./ChatMembers";
 import { ChatComposer } from "./ChatComposer";
 import { ComposerFailedSends } from "./ComposerFailedSends";
 import { ActiveFilterBanner } from "./ActiveFilterBanner";
-import { ChatFilterPopover } from "./ChatFilterPopover";
 import { ChatAttachmentList } from "./ChatAttachmentList";
 import { forgetAttachmentListReturns } from "../../hooks/chat/useAttachmentMessages";
 import { TaskViewBanner } from "../../features/taskView/TaskViewBanner";
@@ -58,7 +56,6 @@ import {
   type RuntimeActorRenderer,
 } from "./GroupWorkArea";
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
-import { RuntimeDock } from "./RuntimeDock";
 import { pinnedEmptyKey } from "../../hooks/chat/chatMessageFilters";
 import { useChatTab } from "../../hooks/useChatTab";
 import { useTranslation } from "react-i18next";
@@ -89,7 +86,6 @@ import {
   readChatGptAppPermissionHintDismissed,
 } from "../../utils/chatGptAppPermissionHint";
 import { useRuntimeDockWorkCards } from "./useRuntimeDockWorkCards";
-import { useRuntimeDockHeight } from "./useRuntimeDockHeight";
 import { useWorkspaceTabChoice } from "./useWorkspaceTabChoice";
 import { usePreloadQuickReplyTemplates } from "../../features/quickReplies/templateStore";
 import { type ComposerMentionKind } from "./chatMentionSuggestions";
@@ -108,10 +104,7 @@ import { ensurePresentation } from "../../utils/presentation";
 import { PresentationTrigger } from "../../components/presentation/PresentationTrigger";
 import { MobilePresentationSurface } from "../../components/presentation/MobilePresentationSurface";
 import { useGroupTerminalAvailable } from "../../features/groupTerminal/groupTerminalAccess";
-import {
-  useGroupTerminal,
-  useGroupTerminalStore,
-} from "../../features/groupTerminal/groupTerminalStore";
+import { useGroupTerminalStore } from "../../features/groupTerminal/groupTerminalStore";
 
 // The filter's 44px content row has a 1px bottom border.
 const INTERNAL_CHATTER_STORAGE_KEY = "cccc.chat.collapseInternalChatter";
@@ -228,7 +221,6 @@ export interface ChatTabProps {
   runtimeActors: Actor[];
   renderRuntimeActor: RuntimeActorRenderer;
   workControlsHost?: HTMLElement | null;
-  chatFilterControlsHost?: HTMLElement | null;
   sidePanelControlsHost?: HTMLElement | null;
 
   // Recipient actors for cross-group messaging
@@ -281,7 +273,6 @@ export function ChatTab({
   runtimeActors,
   renderRuntimeActor,
   workControlsHost = null,
-  chatFilterControlsHost = null,
   sidePanelControlsHost = null,
   recipientActors,
   recipientActorsBusy,
@@ -520,27 +511,6 @@ export function ChatTab({
       compact: reported.compact || composerHidden,
     };
   }, [composerHidden, selectedGroupId]);
-  // Both member bars, under the messages and under the terminals, show the member in the
-  // terminal view the same way: its page in the current layout, its pane framed.
-  // A member key opens that member's terminal. Pressed again while its terminal is the one on
-  // screen, it goes back to the messages, so the way back is where the hand already is.
-  const lastRevealed = useRef<{ groupId: string; actorId: string } | null>(null);
-  const jumpToRuntimeActor = useCallback(
-    (actorId: string) => {
-      if (!selectedGroupId) return;
-      const ui = useUIStore.getState();
-      const onTerminals = getChatSession(selectedGroupId, ui.chatSessions).workView === "terminals";
-      const last = lastRevealed.current;
-      if (onTerminals && last?.groupId === selectedGroupId && last.actorId === actorId) {
-        lastRevealed.current = null;
-        ui.setGroupWorkView(selectedGroupId, "messages");
-        return;
-      }
-      lastRevealed.current = { groupId: selectedGroupId, actorId };
-      ui.revealTerminal(selectedGroupId, actorId);
-    },
-    [selectedGroupId],
-  );
   const setChatMobileSurface = useUIStore((state) => state.setChatMobileSurface);
   const showError = useUIStore((state) => state.showError);
   const setQuotedPresentationRef = useComposerStore((state) => state.setQuotedPresentationRef);
@@ -724,7 +694,6 @@ export function ChatTab({
   const chatCovered = resourcePanelCoversChat || showChangesViewer;
   // The Group terminal: read its status for the selected Group, and again when the page
   // returns, so a terminal opened on another device shows here. Reading never starts one.
-  const groupTerminalRunning = useGroupTerminal(selectedGroupId).running;
   const refreshGroupTerminal = useGroupTerminalStore((state) => state.refresh);
   useEffect(() => {
     if (!groupTerminalAvailable) return;
@@ -1326,28 +1295,6 @@ export function ChatTab({
   const currentSharedGroup = useGroupStore((state) =>
     state.groupDoc?.group_id === selectedGroupId ? state.groupDoc.shared_group : undefined,
   );
-  const showChatFilterControl =
-    Boolean(selectedGroupId) &&
-    !readOnly &&
-    displayedView === "messages" &&
-    !peekWindow &&
-    !chatWindowProps;
-  const chatFilterPopoverProps = showChatFilterControl
-    ? {
-        filter: chatFilter,
-        senders: chatSenderFilter,
-        actors,
-        sharedGroup: currentSharedGroup,
-        isDark,
-        pinned: pinnedTabOffered ? { count: pinnedCount } : null,
-        attachmentsOffered: !readOnly,
-        collapseInternalChatter,
-        onToggleCollapseInternalChatter: toggleCollapseInternalChatter,
-        onFilterChange: setChatFilter,
-        onSendersChange: setChatSenderFilter,
-        onClearAll: clearActiveChatFilters,
-      }
-    : null;
   const showSetupNotice =
     !readOnly &&
     (!sharedChat || needsNativeResume) &&
@@ -1439,7 +1386,8 @@ export function ChatTab({
             });
         }
       }
-      const header = workControlsHost?.closest("header");
+      const header =
+        sidePanelControlsHost?.closest("header") ?? workControlsHost?.closest("header");
       const trigger = Array.from(
         header?.querySelectorAll<HTMLButtonElement>(
           "[data-message-search-trigger], [data-group-header-menu]",
@@ -1472,6 +1420,7 @@ export function ChatTab({
     selectedGroupId,
     showError,
     showSearch,
+    sidePanelControlsHost,
     t,
     workControlsHost,
   ]);
@@ -1543,19 +1492,6 @@ export function ChatTab({
     closeModal("search");
   };
   const [scrollLatestHost, setScrollLatestHost] = useState<HTMLDivElement | null>(null);
-  const [memberDock, setMemberDock] = useState<HTMLDivElement | null>(null);
-  const showMemberDock =
-    displayedView === "messages" &&
-    !chatWindowProps &&
-    (runtimeActors.length > 0 || groupTerminalAvailable);
-  // On phones, keep the member dock in normal flow below the message list so it never
-  // covers message text while reading.
-  const floatingMemberDock = showMemberDock && !isSmallScreen;
-  const memberDockHeight = useRuntimeDockHeight(
-    floatingMemberDock ? memberDock : null,
-    selectedGroupId,
-  );
-  const hideMemberDock = hideDockForKeyboard || (floatingMemberDock && reading.hidden);
   useKeepInlineReplyVisible(
     scrollRef,
     (isSmallScreen || shortTouchViewport) && inlineReplyEditor !== null,
@@ -1700,15 +1636,12 @@ export function ChatTab({
                   workControlsHost={workControlsHost}
                   sidePanelControlsHost={sidePanelControlsHost}
                   isSmallScreen={isSmallScreen}
+                  liveWorkCards={liveWorkCards}
+                  actorStatusProvisional={selectedGroupActorStatusProvisional}
+                  onAddAgent={!readOnly ? addAgent : undefined}
                   sidePanelControls={
                     !selectedGroupId ? undefined : !isSmallScreen ? (
                       <>
-                        {chatFilterPopoverProps ? (
-                          <ChatFilterPopover
-                            {...chatFilterPopoverProps}
-                            className="@min-[760px]/group-header:hidden"
-                          />
-                        ) : null}
                         <ResourcePanelTrigger
                           ref={resourcePanelTriggerRef}
                           groupId={selectedGroupId}
@@ -1741,39 +1674,31 @@ export function ChatTab({
                       // A phone's header keeps room for the Group title; its open resources
                       // are listed in the menu instead. Below 440 px, when the header carries the
                       // realtime voice key, the Presentation key moves there too.
-                      <>
-                        {chatFilterPopoverProps ? (
-                          <ChatFilterPopover
-                            {...chatFilterPopoverProps}
-                            mobile
-                            className="@min-[760px]/group-header:hidden"
-                          />
-                        ) : null}
-                        <PresentationTrigger
-                          mobile
-                          className={voiceHeaderKey ? "max-[440px]:hidden" : undefined}
-                          presentation={groupPresentation}
-                          attentionSlots={presentationAttention}
-                          isDark={isDark}
-                          isOpen={mobileSurface === "presentation"}
-                          onOpen={() => setChatMobileSurface(selectedGroupId, "presentation")}
-                        />
-                      </>
+                      <PresentationTrigger
+                        mobile
+                        className={voiceHeaderKey ? "max-[440px]:hidden" : undefined}
+                        presentation={groupPresentation}
+                        attentionSlots={presentationAttention}
+                        isDark={isDark}
+                        isOpen={mobileSurface === "presentation"}
+                        onOpen={() => setChatMobileSurface(selectedGroupId, "presentation")}
+                      />
                     ) : undefined
                   }
                 >
-                  {chatFilterControlsHost && chatFilterPopoverProps
-                    ? createPortal(
-                        <ChatFilterPopover {...chatFilterPopoverProps} />,
-                        chatFilterControlsHost,
-                      )
-                    : null}
                   {showSearch ? (
                     <Suspense fallback={null}>
                       <MessageSearch
                         groupId={selectedGroupId}
                         actors={actors}
                         groupLabelById={messageGroupLabelById}
+                        onOpenPinned={pinnedTabOffered ? () => setChatFilter("pinned") : undefined}
+                        pinnedCount={pinnedCount}
+                        onOpenAttachments={
+                          !readOnly ? () => setChatFilter("attachments") : undefined
+                        }
+                        collapseInternalChatter={collapseInternalChatter}
+                        onToggleCollapseInternalChatter={toggleCollapseInternalChatter}
                         // The body already pads the safe area, so only the header height is cleared.
                         top={overlayMobileChrome ? MOBILE_APP_HEADER_HEIGHT_PX : 0}
                         barInFlow={!showMessageFilters}
@@ -1929,7 +1854,7 @@ export function ChatTab({
                         groupLabelById={messageGroupLabelById}
                         isDark={isDark}
                         readOnly={!!readOnly}
-                        bottomInsetPx={memberDockHeight}
+                        bottomInsetPx={0}
                         onShowInConversation={showInConversation}
                       />
                     ) : isBusinessEmptyState && showSetupCard ? (
@@ -1995,7 +1920,7 @@ export function ChatTab({
                               webModelDeliveryStatusByEventId={webModelDeliveryStatuses.rows}
                               viewKey={chatViewKey}
                               topInsetPx={overlayMobileChrome ? mobileReadingChromeHeightPx : 0}
-                              bottomInsetPx={memberDockHeight}
+                              bottomInsetPx={0}
                               collapseInternalChatter={
                                 collapseInternalChatter &&
                                 !hasChatFilter &&
@@ -2086,51 +2011,17 @@ export function ChatTab({
 
                     <div
                       className={classNames(
-                        "shrink-0 px-3 sm:px-4",
-                        showMemberDock && chatCovered && "hidden",
-                        !floatingMemberDock &&
-                          showMemberDock &&
-                          !hideMemberDock &&
-                          "border-t border-[var(--glass-border-subtle)]",
+                        "shrink-0 px-3 sm:px-4 empty:hidden",
+                        chatCovered && "hidden",
                       )}
                       data-chat-bottom-row
-                      data-floating={floatingMemberDock || undefined}
+                      data-floating={!isSmallScreen || undefined}
                     >
                       <div
-                        className={classNames(
-                          "chat-reading-width flex min-w-0",
-                          floatingMemberDock ? "items-end" : "items-center gap-2",
-                        )}
+                        className="chat-reading-width flex min-w-0 items-end"
                         data-chat-bottom-controls
                         data-read-only={readOnly || undefined}
                       >
-                        {showMemberDock && (
-                          <div
-                            ref={setMemberDock}
-                            className={classNames(
-                              "min-w-0 flex-1 py-1",
-                              hideMemberDock && "hidden",
-                            )}
-                            data-chat-member-dock
-                            data-runtime-dock-keyboard-hidden={hideDockForKeyboard || undefined}
-                          >
-                            <RuntimeDock
-                              motionVisible={!hideMemberDock}
-                              groupId={selectedGroupId}
-                              runtimeActors={runtimeActors}
-                              liveWorkCards={liveWorkCards}
-                              isDark={isDark}
-                              isSmallScreen={isSmallScreen}
-                              readOnly={readOnly}
-                              actorStatusProvisional={selectedGroupActorStatusProvisional}
-                              onAddAgent={!readOnly ? addAgent : undefined}
-                              onOpenRuntimeActor={jumpToRuntimeActor}
-                              terminal={
-                                groupTerminalAvailable ? { running: groupTerminalRunning } : null
-                              }
-                            />
-                          </div>
-                        )}
                         <div
                           ref={setScrollLatestHost}
                           className="ml-auto shrink-0 empty:hidden"
@@ -2165,36 +2056,6 @@ export function ChatTab({
                   </div>
                 ) : null}
               </div>
-              {displayedView === "terminals" &&
-              (runtimeActors.length > 0 || groupTerminalAvailable) ? (
-                <div
-                  className={classNames(
-                    "shrink-0 px-2",
-                    // Like the messages bar: no jumps into terminals a panel is covering.
-                    (hideDockForKeyboard || chatCovered) && "hidden",
-                  )}
-                  data-terminal-member-dock
-                  data-runtime-dock-keyboard-hidden={hideDockForKeyboard || undefined}
-                >
-                  <div className="chat-reading-width flex min-w-0 items-end">
-                    <div className="min-w-0 flex-1 py-1">
-                      <RuntimeDock
-                        motionVisible={!hideDockForKeyboard}
-                        groupId={selectedGroupId}
-                        runtimeActors={runtimeActors}
-                        liveWorkCards={liveWorkCards}
-                        isDark={isDark}
-                        isSmallScreen={isSmallScreen}
-                        readOnly={readOnly}
-                        actorStatusProvisional={selectedGroupActorStatusProvisional}
-                        onAddAgent={!readOnly ? addAgent : undefined}
-                        onOpenRuntimeActor={jumpToRuntimeActor}
-                        terminal={groupTerminalAvailable ? { running: groupTerminalRunning } : null}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : null}
               {!readOnly && (
                 <>
                   {showAppPermissionNotice ? (
