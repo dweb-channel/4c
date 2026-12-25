@@ -28,6 +28,25 @@ pub(crate) fn run(args: &UsageStatuslineArgs) -> anyhow::Result<()> {
         Vec::new()
     };
     let owner = Owner::from_args(args);
+    if let Some(launch) = &args.antigravity_launch {
+        if let Some(owner) = &owner
+            && let Ok(payload) = serde_json::from_slice(&raw)
+        {
+            // The status bar never fails over a record that cannot be written.
+            let _ = cccc_core::terminal_conversation::observe(
+                &owner.home,
+                &owner.group_id,
+                &owner.actor_id,
+                launch,
+                &payload,
+            );
+        }
+        // Without a line of the user's own nothing is printed, so none is added.
+        if let Some(line) = args.forward.as_deref().and_then(|c| forward(c, &raw)) {
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+        }
+        return Ok(());
+    }
     let line = handle(owner.as_ref(), &raw);
     let line = args
         .forward

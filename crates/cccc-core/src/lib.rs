@@ -80,6 +80,7 @@ pub mod settings;
 pub mod shared_group;
 pub mod shared_workspace_v2;
 pub mod system_prompt;
+pub mod terminal_conversation;
 pub mod trackers;
 pub mod unattended;
 #[cfg(unix)]

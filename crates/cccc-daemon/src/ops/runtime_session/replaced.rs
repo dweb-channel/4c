@@ -146,6 +146,12 @@ pub(super) fn message(actor_id: &str, reasons: &Value) -> String {
         .collect();
     let message =
         format!("{actor_id} started a new conversation. The one saved before it was not resumed.");
+    if reasons
+        .as_array()
+        .is_some_and(|reasons| reasons.contains(&json!("conversation_missing")))
+    {
+        return format!("{actor_id} started a new conversation. The saved one no longer exists.");
+    }
     if changed.is_empty() {
         return message;
     }

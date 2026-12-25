@@ -5,7 +5,7 @@ use cccc_runtime::{LaunchSpec, SessionStatus};
 use std::path::{Path, PathBuf};
 
 use crate::dispatch::OpError;
-use crate::ops::actor_profile_runtime;
+use crate::ops::{actor_profile_runtime, terminal_resume};
 
 mod attributed_reap;
 mod confirmation;
@@ -284,17 +284,32 @@ fn apply_resolved_with_claude_resume(
     super::capabilities::apply_actor_startup_baseline(home, group, actor);
     if actor.runtime == ActorRuntime::Deepseek {
         super::deepseek_runtime::start_actor(home, group, actor)?;
+        terminal_resume::forget_others(home, &group.group_id, actor, false);
         return Ok(None);
     }
     if super::local_headless::supports(actor) {
         start_local_headless(home, group, actor)?;
+        terminal_resume::forget_others(home, &group.group_id, actor, false);
         return Ok(None);
     }
     if is_structured(actor) {
         super::runtime_state::record_web_instruction_baseline(home, group, actor);
+        terminal_resume::forget_others(home, &group.group_id, actor, false);
         return Ok(None);
     }
-    start_with_claude_resume(home, group, actor, claude_resume).map(Some)
+    let fresh = kind == "actor.new_session";
+    let mut launch = terminal_resume::Launch::default();
+    match start_terminal(home, group, actor, claude_resume, fresh, &mut launch) {
+        Ok(status) => {
+            launch.started(home, group, actor);
+            terminal_resume::forget_others(home, &group.group_id, actor, true);
+            Ok(Some(status))
+        }
+        Err(error) => {
+            launch.failed(home);
+            Err(error)
+        }
+    }
 }
 
 fn external_lifecycle(kind: &str) -> Result<Option<SessionStatus>, OpError> {
@@ -531,11 +546,13 @@ pub(super) fn resolve_claude_pty_context(
     Some((cwd, config_dir))
 }
 
-fn start_with_claude_resume(
+fn start_terminal(
     home: &HomeLayout,
     group: &GroupDoc,
     actor: &Actor,
     claude_resume: Option<&cccc_core::fallback_primaries::StashedClaudeSession>,
+    fresh: bool,
+    launch: &mut terminal_resume::Launch,
 ) -> Result<SessionStatus, OpError> {
     let actor = environment::resolve_launch_actor(home, group, actor, true)?;
     let mut command = if actor.command.is_empty() {
@@ -616,8 +633,17 @@ fn start_with_claude_resume(
     env.remove(::cccc_runtime::CLAUDE_RESUME_SIGNAL_PATH_ENV);
     if super::runtime_mcp::is_direct_claude_command(actor.runtime, &command) {
         super::usage_limits::claude_statusline::inject_terminal_settings(&mut command, &env, &cwd);
+        // A return from fallback names its conversation; any other start but New Session goes
+        // on with the last one.
+        let own = (claude_resume.is_none() && !fresh)
+            .then(|| terminal_resume::claude(home, group, &actor))
+            .flatten();
         let resumed = claude_resume
+            .or(own.as_ref())
             .is_some_and(|session| maybe_inject_claude_resume(&mut command, &env, &cwd, session));
+        if !resumed && let Some(saved) = &own {
+            launch.left(terminal_resume::claude_left(saved, &command, &cwd));
+        }
         if resumed {
             if let Some(signal_path) =
                 cccc_core::claude_pty_session::record_path(home, &group.group_id, &actor.id)
@@ -632,11 +658,12 @@ fn start_with_claude_resume(
                 );
             }
         } else {
-            // A fresh Claude PTY launch clears any earlier passive session id so
-            // a later fallback switch never attaches a stale conversation.
+            // A new conversation clears the earlier session id, so that a later
+            // start or fallback switch never attaches a stale one.
             let _ = cccc_core::claude_pty_session::remove(home, &group.group_id, &actor.id);
         }
     }
+    launch.antigravity(home, group, &actor, &mut command, &env, &cwd, fresh);
     // Only the PTY registry reads these host-owned attribution fields. Managed
     // providers capture their workspace directly; changing their environment
     // would invalidate otherwise compatible persisted conversation receipts.
@@ -667,20 +694,20 @@ fn start_with_claude_resume(
         cols: 120,
         rows: 40,
     };
-    let launch = cccc_runtime::ActorLaunch {
+    let terminal = cccc_runtime::ActorLaunch {
         runtime: actor.runtime,
         submit: actor.submit,
     };
     #[cfg(unix)]
     let status = if crate::session_owner::enabled(home) {
-        crate::session_owner::launch_pty(home, group, &actor, spec, history, launch)
+        crate::session_owner::launch_pty(home, group, &actor, spec, history, terminal)
             .map_err(OpError::io)?
     } else {
-        cccc_runtime::start_actor_with_history(spec, history, launch).map_err(runtime_error)?
+        cccc_runtime::start_actor_with_history(spec, history, terminal).map_err(runtime_error)?
     };
     #[cfg(not(unix))]
     let status =
-        cccc_runtime::start_actor_with_history(spec, history, launch).map_err(runtime_error)?;
+        cccc_runtime::start_actor_with_history(spec, history, terminal).map_err(runtime_error)?;
     if let Some(snapshot) = instructions {
         super::instruction_files::record(
             home,
@@ -693,7 +720,7 @@ fn start_with_claude_resume(
     Ok(status)
 }
 
-/// Injects `--resume <session_id>` for a fallback-restore Claude PTY launch
+/// Injects `--resume <session_id>` for a Claude PTY launch
 /// only when the user did not supply session flags, the workspace and
 /// `CLAUDE_CONFIG_DIR` still match, and the transcript file exists on disk.
 fn maybe_inject_claude_resume(
@@ -706,12 +733,12 @@ fn maybe_inject_claude_resume(
 
     if claude_pty_session::command_selects_session(command) {
         tracing::info!(
-            "skipping Claude fallback --resume: launch command already specifies a session option"
+            "skipping Claude --resume: launch command already specifies a session option"
         );
         return false;
     }
     if !claude_pty_session::is_valid_session_id(&session.session_id) {
-        tracing::info!("skipping Claude fallback --resume: recorded session_id is invalid");
+        tracing::info!("skipping Claude --resume: recorded session_id is invalid");
         return false;
     }
     let current_cwd = claude_pty_session::normalize_path(cwd);
@@ -720,13 +747,13 @@ fn maybe_inject_claude_resume(
         tracing::info!(
             current_cwd = %current_cwd,
             recorded_cwd = %recorded_cwd,
-            "skipping Claude fallback --resume: working directory changed"
+            "skipping Claude --resume: working directory changed"
         );
         return false;
     }
     let Ok(current_config_dir) = super::codex_voice_analyst::claude_config_dir(env) else {
         tracing::info!(
-            "skipping Claude fallback --resume: could not resolve current Claude config directory"
+            "skipping Claude --resume: could not resolve current Claude config directory"
         );
         return false;
     };
@@ -737,7 +764,7 @@ fn maybe_inject_claude_resume(
         tracing::info!(
             current_config_dir = %normalized_current_cfg,
             recorded_config_dir = %normalized_recorded_cfg,
-            "skipping Claude fallback --resume: CLAUDE_CONFIG_DIR changed"
+            "skipping Claude --resume: CLAUDE_CONFIG_DIR changed"
         );
         return false;
     }
@@ -748,7 +775,7 @@ fn maybe_inject_claude_resume(
     ) {
         tracing::info!(
             session_id = %session.session_id,
-            "skipping Claude fallback --resume: session transcript file is missing"
+            "skipping Claude --resume: session transcript file is missing"
         );
         return false;
     }
@@ -999,6 +1026,7 @@ pub(super) fn actor_is_running(group: &GroupDoc, actor: &Actor) -> bool {
 /// directory against which an existing conversation will be checked.
 pub fn has_workspace_session(home: &HomeLayout, group: &GroupDoc, actor: &Actor) -> bool {
     actor_is_running(group, actor)
+        || terminal_resume::saved(home, group, actor)
         || !matches!(
             super::runtime_session::snapshot(home, &group.group_id, &actor.id),
             Ok(None)

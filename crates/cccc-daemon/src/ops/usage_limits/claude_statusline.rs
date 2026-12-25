@@ -200,6 +200,6 @@ fn user_command(value: &Value) -> Option<&str> {
 }
 
 /// Claude runs status line commands through a POSIX shell, on Windows too.
-fn shell_quote(word: &str) -> String {
+pub(crate) fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }

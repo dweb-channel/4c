@@ -94,6 +94,9 @@ pub(crate) fn isolate_embedded_daemon_test(qualified_name: &str) -> bool {
         .env("GROK_HOME", temp.path().join("grok"))
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
         .env("XDG_DATA_HOME", temp.path().join("data"))
+        // A CCCC member may run the tests; the fixture is not that member.
+        .env_remove("CCCC_GROUP_ID")
+        .env_remove("CCCC_ACTOR_ID")
         .env_remove("GROK_AUTH_PATH")
         .env_remove("CCCC_CODEX_AUTH_PATH")
         .env_remove("CCCC_LAUNCHER_PATH")

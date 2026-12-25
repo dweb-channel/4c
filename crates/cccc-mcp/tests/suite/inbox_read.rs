@@ -475,8 +475,38 @@ impl Drop for ActorScopeFixture {
     }
 }
 
+/// A CCCC member may run the tests, and a call that names no Actor falls back to the
+/// process's own. Run such a test again in a child that is no member.
+async fn run_without_a_member(name: &str) -> bool {
+    if std::env::var_os("CCCC_ACTOR_ID").is_none() && std::env::var_os("CCCC_GROUP_ID").is_none() {
+        return false;
+    }
+    let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env_remove("CCCC_ACTOR_ID")
+        .env_remove("CCCC_GROUP_ID")
+        .kill_on_drop(true)
+        .output()
+        .await
+        .expect("run the test outside the member");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
 #[tokio::test]
 async fn actor_scope_roots_and_file_reads_follow_the_authenticated_actor() {
+    if run_without_a_member(
+        "inbox_read::actor_scope_roots_and_file_reads_follow_the_authenticated_actor",
+    )
+    .await
+    {
+        return;
+    }
     let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let fixture = ActorScopeFixture::new().await;
     for active in ["scope_a", "scope_b", "scope_a"] {
@@ -557,6 +587,13 @@ async fn actor_scope_roots_and_file_reads_follow_the_authenticated_actor() {
 
 #[tokio::test]
 async fn actor_scope_bootstrap_keeps_group_active_separate_from_effective_workspace() {
+    if run_without_a_member(
+        "inbox_read::actor_scope_bootstrap_keeps_group_active_separate_from_effective_workspace",
+    )
+    .await
+    {
+        return;
+    }
     let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
     let fixture = ActorScopeFixture::new().await;
     for active in ["scope_a", "scope_b", "scope_a"] {

@@ -523,6 +523,9 @@ pub struct UsageStatuslineArgs {
     /// instead of CCCC's own line.
     #[arg(long)]
     pub forward: Option<String>,
+    /// An Antigravity member's launch: only its conversation is recorded.
+    #[arg(long)]
+    pub antigravity_launch: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

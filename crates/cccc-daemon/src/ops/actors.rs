@@ -946,6 +946,13 @@ fn remove(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     if let Err(error) = cccc_core::claude_pty_session::remove(home, &group_id, &actor_id) {
         tracing::warn!(%error, %group_id, %actor_id, "post-commit Claude PTY session cleanup failed");
     }
+    if let Err(error) = cccc_core::terminal_conversation::remove(home, &group_id, &actor_id)
+        .and_then(|()| {
+            cccc_core::terminal_conversation::set_replaced(home, &group_id, &actor_id, None)
+        })
+    {
+        tracing::warn!(%error, %group_id, %actor_id, "post-commit terminal conversation cleanup failed");
+    }
     let (closed, failed) = super::actor_retirement::settle(home, &group_id, &actor_id, &event.by);
     // Not with the removal itself: a removal that fails restores the member,
     // which still needs its records. A leftover record names no member and

@@ -5420,12 +5420,24 @@ is accepted.
 `background_session` (default `false`, omitted when false) applies only to a
 Claude Actor. When false, CCCC starts Claude on its own PTY like other terminal
 runtimes, passing the CCCC MCP server with `--mcp-config` for that session only;
-the session does not survive a daemon restart, and the next start is a fresh
-conversation. When true, CCCC runs Claude Code's background session (`--bg`,
+its next start resumes the conversation as described below. When true, CCCC runs Claude Code's background session (`--bg`,
 resumed with `--bg --resume`), which survives daemon restarts but carries Claude
 Code's fixed background-job rule against pushing to or merging into the default
 branch. A Claude Actor whose derived runner is `headless` always uses the
 background session. Changing it applies at the Actor's next start or restart.
+
+A direct Claude or Antigravity launch on CCCC's own PTY goes on with the member's
+last conversation at every start, restart and daemon restoration; only
+`actor_new_session` begins a new one. CCCC learns the conversation from a status
+line command that it sets for that launch only and that also runs the user's own
+status line. A callback counts only for the launch it belongs to. The member's
+command decides when it names a conversation itself, and `CCCC_RUNTIME_RESUME=0`
+turns this off. Automatic input stays held until the resumed conversation shows an
+empty composer. If the working directory changed or the runtime no longer has the
+conversation, the member starts a new one, and CCCC MUST say so with the
+`runtime_session_replaced` notice and `runtime_session_replaced_at`. After a start
+under another runtime, the earlier terminal conversation is not resumed. On Windows,
+Antigravity conversations are not recorded.
 
 `model_label` is declared metadata only. Absence means undeclared, not a detected
 or default model. It neither configures launch nor verifies the serving model;

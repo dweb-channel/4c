@@ -152,7 +152,7 @@ pub(super) fn is_direct_cli_for(program: &str, expected: &str, windows: bool) ->
         })
 }
 
-fn options_end(command: &[String]) -> usize {
+pub(super) fn options_end(command: &[String]) -> usize {
     command
         .iter()
         .skip(1)

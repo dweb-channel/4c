@@ -37,6 +37,7 @@ mod connect_peer;
 mod context;
 mod direct;
 mod shared_group;
+mod terminal_resume;
 pub(crate) mod trackers;
 pub(crate) use connect::ConnectService;
 mod context_projection;

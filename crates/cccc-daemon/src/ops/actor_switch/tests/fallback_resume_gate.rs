@@ -155,7 +155,7 @@ fn fallback_resume_continues_cleanly_when_user_chooses_start_new_conversation() 
 }
 
 #[test]
-fn fallback_resume_keeps_manual_release_for_unknown_modal_and_leaves_ordinary_start_ungated() {
+fn fallback_resume_keeps_manual_release_for_unknown_modal_and_leaves_a_new_session_ungated() {
     let h = FakeClaudeHarness::new();
     prepare_fallback_with_session(&h);
 
@@ -196,17 +196,19 @@ fn fallback_resume_keeps_manual_release_for_unknown_modal_and_leaves_ordinary_st
             .startup_input_pending
     );
 
-    // Ordinary restart (without fallback --resume) must stay completely ungated.
+    // A new conversation (without --resume) must stay completely ungated.
     let _ = std::fs::remove_file(h.control_dir.join("mode"));
-    let restarted = h.fixture.request("actor_restart", json!({"actor_id": "x"}));
-    assert!(restarted.ok, "restart: {:?}", restarted.error);
+    let renewed = h
+        .fixture
+        .request("actor_new_session", json!({"actor_id": "x"}));
+    assert!(renewed.ok, "new session: {:?}", renewed.error);
     let second = &h.wait_for_invocations(2)[1];
     assert_eq!(second["resume_launch_id"].as_str(), Some(""));
     assert!(
         !actor_runtime::status(&h.fixture.group_id, "x")
-            .expect("ordinary restart status")
+            .expect("new session status")
             .startup_input_pending,
-        "ordinary Claude restart must not engage startup_input_pending"
+        "a new Claude conversation must not engage startup_input_pending"
     );
 }
 

@@ -85,13 +85,16 @@ pub(crate) fn announce_replaced(home: &HomeLayout, group_id: &str, actor_id: &st
     let Ok(path) = selected_path(home, group_id, actor_id) else {
         return;
     };
-    let Some(noted) = replaced::take_unannounced(&path) else {
-        return;
-    };
+    if let Some(noted) = replaced::take_unannounced(&path) {
+        announce(home, group_id, actor_id, &noted);
+    }
+}
+
+pub(crate) fn announce(home: &HomeLayout, group_id: &str, actor_id: &str, noted: &Value) {
     let appended = GroupStore::new(home.clone())
         .and_then(|store| store.ledger_path(group_id))
         .and_then(|ledger| {
-            cccc_core::ledger::append(&ledger, &replaced::notice(group_id, actor_id, &noted))
+            cccc_core::ledger::append(&ledger, &replaced::notice(group_id, actor_id, noted))
         });
     if let Err(error) = appended {
         tracing::warn!(%error, %group_id, %actor_id, "failed to record that a saved conversation was not resumed");
@@ -127,7 +130,25 @@ pub(crate) fn replaced_since(
 }
 
 pub fn actor_fields(home: &HomeLayout, group_id: &str, actor_id: &str) -> Map<String, Value> {
-    receipt_fields(paths::selected(home, group_id, actor_id, None))
+    let mut fields = receipt_fields(paths::selected(home, group_id, actor_id, None));
+    note_terminal(&mut fields, home, group_id, actor_id);
+    fields
+}
+
+/// A member on CCCC's own terminal has no receipt to carry the note.
+fn note_terminal(
+    fields: &mut Map<String, Value>,
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+) {
+    if let Some(note) = cccc_core::terminal_conversation::replaced(home, group_id, actor_id) {
+        fields.insert("runtime_session_replaced_at".into(), json!(note.at));
+        fields.insert(
+            "runtime_session_replaced_reasons".into(),
+            json!(note.reasons),
+        );
+    }
 }
 
 /// Also says why the member's last start was refused, while that still applies.
@@ -145,6 +166,7 @@ pub(super) fn listed_actor_fields(
     );
     let mut fields = receipt_fields(slot);
     fields.insert(refusal::FIELD.into(), refused);
+    note_terminal(&mut fields, home, &group.group_id, &actor.id);
     fields
 }
 

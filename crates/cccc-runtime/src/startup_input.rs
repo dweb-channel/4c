@@ -52,6 +52,21 @@ pub fn resolve_antigravity_home(
     resolve_antigravity_home_from(cwd, env, inherited, cfg!(windows))
 }
 
+/// Whether Antigravity still holds this conversation for a launch in this environment.
+#[must_use]
+pub fn antigravity_conversation_exists(
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    id: &str,
+) -> bool {
+    resolve_antigravity_home(cwd, env, false).is_some_and(|home| {
+        let folder = home.join(".gemini/antigravity-cli/conversations");
+        ["db", "pb"]
+            .iter()
+            .any(|kind| folder.join(format!("{id}.{kind}")).is_file())
+    })
+}
+
 pub fn resolve_antigravity_home_from(
     cwd: &Path,
     env: &BTreeMap<String, String>,
@@ -188,7 +203,17 @@ pub(crate) fn antigravity_screen_ready(rows: &[String]) -> bool {
             && matches!(frame[1], ">" | AUTO_MODE_HINT)
             && antigravity_bottom_rule(frame[2])
     });
+    // While a saved conversation loads, its empty composer already shows but is replaced.
+    // Only the line above the composer counts: a conversation may contain these words.
+    let shown = lines
+        .iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    let loading = shown
+        .windows(2)
+        .any(|pair| pair[0].starts_with("Loading conversation") && horizontal_rule(pair[1]));
     input
+        && !loading
         && !antigravity_onboarding_wizard_visible(rows)
         && !has("Trust this workspace")
         && !has("Trust this folder")
@@ -808,6 +833,12 @@ mod tests {
                 "? for shortcuts".to_owned(),
             ];
             assert!(antigravity_screen_ready(&rows));
+            // 1.6.4 shows this above an empty composer until a resumed conversation is in.
+            let mut loading = rows.clone();
+            loading.insert(1, "Loading conversation...".to_owned());
+            assert!(!antigravity_screen_ready(&loading));
+            loading.insert(2, "a reply".to_owned());
+            assert!(antigravity_screen_ready(&loading));
             let mut trust = rows;
             trust[0] = "Yes, I trust this folder".to_owned();
             assert!(!antigravity_screen_ready(&trust));

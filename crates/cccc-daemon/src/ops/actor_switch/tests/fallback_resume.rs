@@ -566,40 +566,27 @@ fn fallback_restore_resumes_claude_without_replaying_old_messages_and_delivers_h
         "handoff notice must be delivered exactly once:\n{second_stdin}"
     );
 
-    // 4. Ordinary stop/start, restart, and new_session must NOT pass `--resume`.
+    // 4. Stop/start and restart go on with the last conversation; only new_session does not.
+    let resumed = |argv: &[String]| {
+        argv.windows(2)
+            .any(|pair| pair[0] == "--resume" && pair[1] == SESSION_ID)
+    };
+    h.record_passive_session(
+        SESSION_ID,
+        &h.fixture.workspace,
+        &h.claude_config_dir,
+        Some(&transcript),
+    );
     let stopped = h.fixture.request("actor_stop", json!({"actor_id": "x"}));
     assert!(stopped.ok, "stop: {:?}", stopped.error);
     let started_again = h.fixture.request("actor_start", json!({"actor_id": "x"}));
     assert!(started_again.ok, "start again: {:?}", started_again.error);
     let third_argv = FakeClaudeHarness::argv_of(&h.wait_for_invocations(3)[2]);
-    assert!(
-        !third_argv.iter().any(|arg| arg == "--resume"),
-        "ordinary start must not pass --resume: {third_argv:?}"
-    );
-
-    // Even if a fresh passive session is recorded now, ordinary restart and new_session stay unchanged.
-    h.record_passive_session(
-        SESSION_ID,
-        &h.fixture.workspace,
-        &h.claude_config_dir,
-        Some(&transcript),
-    );
+    assert!(resumed(&third_argv), "start: {third_argv:?}");
     let restarted = h.fixture.request("actor_restart", json!({"actor_id": "x"}));
     assert!(restarted.ok, "restart: {:?}", restarted.error);
     let fourth_argv = FakeClaudeHarness::argv_of(&h.wait_for_invocations(4)[3]);
-    assert!(
-        !fourth_argv.iter().any(|arg| arg == "--resume"),
-        "ordinary restart must not pass --resume: {fourth_argv:?}"
-    );
-    // Restart cleared the stale passive session record so a subsequent switch cannot pick up old id.
-    assert!(claude_pty_session::read(&h.fixture.home, &h.fixture.group_id, "x").is_none());
-
-    h.record_passive_session(
-        SESSION_ID,
-        &h.fixture.workspace,
-        &h.claude_config_dir,
-        Some(&transcript),
-    );
+    assert!(resumed(&fourth_argv), "restart: {fourth_argv:?}");
     let new_session = h
         .fixture
         .request("actor_new_session", json!({"actor_id": "x"}));
