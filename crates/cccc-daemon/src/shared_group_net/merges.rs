@@ -6,9 +6,10 @@ use super::super::presence::{self, Stage, Stages};
 use super::*;
 use crate::ops::working_state::{Readiness, readiness};
 use cccc_contracts::{ActorRole, Event};
+use cccc_core::shared_group::agents::draft_key;
 use cccc_core::shared_workspace_v2::resolve::Merged;
 use cccc_core::shared_workspace_v2::{FileEntry, WorkspaceError};
-use cccc_core::{GroupDoc, actors};
+use cccc_core::{GroupDoc, actors, group_scope};
 use std::fs;
 use std::time::SystemTime;
 
@@ -159,11 +160,46 @@ pub(super) fn left_to_people(
         .collect())
 }
 
+/// Where each agent here gets its copies: in the folder that it works in. Agents of one person
+/// share a folder, so there each has a place of its own.
+struct Desks(BTreeMap<String, (PathBuf, bool)>);
+
+impl Desks {
+    fn load(home: &HomeLayout, group_id: &str, group: &GroupDoc) -> io::Result<Self> {
+        let folders: Vec<Checkout> = read_json(&checkouts_path(home, group_id))?;
+        let common = folders.iter().find(|c| c.agent == "user");
+        let mut desks: BTreeMap<_, _> = folders
+            .iter()
+            .filter(|c| c.agent != "user")
+            .map(|c| (c.agent.clone(), (c.root.clone(), false)))
+            .collect();
+        if let Some(common) = common {
+            for actor in actors::visible(group) {
+                if group_scope::effective_scope(group, Some(actor))
+                    .is_some_and(|scope| Path::new(&scope.url) == common.root)
+                {
+                    desks.insert(actor.id.clone(), (common.root.clone(), true));
+                }
+            }
+        }
+        Ok(Self(desks))
+    }
+
+    fn place(&self, agent: &str, id: &str) -> Option<PathBuf> {
+        let (folder, common) = self.0.get(agent)?;
+        let mut name: String = id.chars().take(12).collect();
+        if *common {
+            name = format!("{name}-{}", draft_key(agent));
+        }
+        Some(folder.join(PLACE).join(name))
+    }
+}
+
 /// Agents here that work in a shared folder, the foreman first.
 fn own_agents(home: &HomeLayout, group_id: &str, group: &GroupDoc) -> io::Result<Vec<String>> {
-    let folders: Vec<Checkout> = read_json(&checkouts_path(home, group_id))?;
+    let desks = Desks::load(home, group_id, group)?;
     let mut agents: Vec<_> = actors::visible(group)
-        .filter(|a| a.enabled && folders.iter().any(|f| f.agent == a.id))
+        .filter(|a| a.enabled && desks.0.contains_key(&a.id))
         .map(|a| a.id.clone())
         .collect();
     agents.sort_by_key(|a| actors::effective_role(group, a) != Some(ActorRole::Foreman));
@@ -226,12 +262,8 @@ pub(super) fn run(
         presence::set_merges(home, group_id, Stages::new());
         return Ok(false);
     }
-    let folders: BTreeMap<String, PathBuf> =
-        read_json::<Vec<Checkout>>(&checkouts_path(home, group_id))?
-            .into_iter()
-            .map(|c| (c.agent, c.root))
-            .collect();
     let local = GroupStore::new(home.clone())?.load(&members.local_id()?)?;
+    let desks = Desks::load(home, group_id, &local)?;
     let agents = own_agents(home, group_id, &local)?;
     let mut hosts = agent_hosts(&members)?;
     let looks = look(home, &local, &agents);
@@ -247,7 +279,7 @@ pub(super) fn run(
         for (id, merge) in &merges {
             // The latest agent asked may have looked at what an earlier one did.
             for asked in merge.asked.iter().rev() {
-                let Some(place) = folders.get(&asked.agent).map(|f| place(f, id)) else {
+                let Some(place) = desks.place(&asked.agent, id) else {
                     continue;
                 };
                 let result = match finished(&place, quiet) {
@@ -294,8 +326,8 @@ pub(super) fn run(
         for (id, merge) in &merges {
             if open.iter().all(|c| c.record.id != *id) {
                 for asked in &merge.asked {
-                    if let Some(folder) = folders.get(&asked.agent) {
-                        tidy(&place(folder, id));
+                    if let Some(place) = desks.place(&asked.agent, id) {
+                        tidy(&place);
                     }
                 }
             }
@@ -369,8 +401,7 @@ pub(super) fn run(
             }
             // A result that is still being written must not make way for new copies.
             let answering = merge.asked.iter().any(|asked| {
-                folders.get(&asked.agent).is_some_and(|f| {
-                    let place = place(f, &record.id);
+                desks.place(&asked.agent, &record.id).is_some_and(|place| {
                     ANSWERS.iter().any(|name| {
                         fs::symlink_metadata(place.join(name)).is_ok_and(|m| m.is_file())
                     })
@@ -424,7 +455,9 @@ pub(super) fn run(
                     continue;
                 }
             };
-            let place = place(&folders[&agent], &record.id);
+            let Some(place) = desks.place(&agent, &record.id) else {
+                continue;
+            };
             // Asked again, it goes on with the copies it has: a result may be based on them.
             let earlier = merge.asked.iter().position(|a| a.agent == agent);
             let earlier = earlier.map(|i| merge.asked.remove(i).heads);
@@ -517,12 +550,6 @@ fn next(
         _ if order.is_empty() => Err(Stage::Passed),
         _ => Err(Stage::Waiting),
     }
-}
-
-fn place(folder: &Path, id: &str) -> PathBuf {
-    folder
-        .join(PLACE)
-        .join(id.chars().take(12).collect::<String>())
 }
 
 /// Whether the folder exists. Refuses a link on the way: it could lead out of the agent's folder.

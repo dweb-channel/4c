@@ -2,7 +2,8 @@ use cccc_contracts::ActorRole;
 use std::io;
 
 use crate::GroupDoc;
-use crate::actors::effective_role;
+use crate::actors::{effective_role, visible};
+use crate::shared_group::store::SHARED_GROUP_KEY;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActorAction {
@@ -16,6 +17,26 @@ pub enum ActorAction {
 }
 
 // #region actor_lifecycle_permission
+/// The role `actor_id` holds over the agents on this instance. On a member's
+/// replica of a shared Group every agent is a peer in the conversation
+/// (CCCC_SHARED_GROUP_V1 §6), but all agents stored here belong to that member,
+/// so its first agent manages them as a foreman would. Nobody else's agents are
+/// in `group.actors`, so this reaches no other person's.
+fn lifecycle_role(group: &GroupDoc, actor_id: &str) -> Option<ActorRole> {
+    let role = effective_role(group, actor_id)?;
+    let flag = |shared: &serde_json::Value, name: &str| shared[name].as_bool() == Some(true);
+    let leads_member_replica = group.extra.get(SHARED_GROUP_KEY).is_some_and(|shared| {
+        !flag(shared, "owner") && !flag(shared, "read_only") && !flag(shared, "leaving")
+    }) && visible(group)
+        .next()
+        .is_some_and(|first| first.id == actor_id);
+    Some(if leads_member_replica {
+        ActorRole::Foreman
+    } else {
+        role
+    })
+}
+
 pub fn require_actor(
     group: &GroupDoc,
     by: &str,
@@ -69,14 +90,14 @@ pub fn require_actor_in(
             (None, _) => Err(io::Error::other(format!("unknown actor: {who}"))),
         };
     }
-    match (effective_role(group, who), action) {
+    match (lifecycle_role(group, who), action) {
         (Some(_), ActorAction::List) => Ok(()),
         (
             Some(ActorRole::Foreman),
             ActorAction::Add | ActorAction::Start | ActorAction::Stop | ActorAction::Restart,
         ) => Ok(()),
         (Some(ActorRole::Foreman), ActorAction::Remove)
-            if effective_role(group, target) == Some(ActorRole::Peer) =>
+            if lifecycle_role(group, target) == Some(ActorRole::Peer) =>
         {
             Ok(())
         }
@@ -226,6 +247,44 @@ mod tests {
 
         // 未知 actor 拒绝
         assert!(require_actor(&group, "ghost", ActorAction::List, "").is_err());
+    }
+
+    #[test]
+    fn a_members_first_agent_manages_only_that_members_agents() {
+        let shared = |value: serde_json::Value| {
+            let mut group = fixture_group();
+            group.extra.insert(SHARED_GROUP_KEY.into(), value);
+            group
+        };
+        let agents = serde_json::json!([{"id": "main", "handle": "owner", "foreman": true}]);
+        let member = shared(serde_json::json!({"owner": false, "agents": agents}));
+
+        // It stays a peer in the conversation and for Group-wide settings.
+        assert_eq!(effective_role(&member, "lead"), Some(ActorRole::Peer));
+        assert!(require_group(&member, "lead").is_err());
+
+        assert!(require_actor(&member, "lead", ActorAction::Add, "").is_ok());
+        for action in [ActorAction::Start, ActorAction::Stop, ActorAction::Remove] {
+            assert!(require_actor(&member, "lead", action, "worker").is_ok());
+        }
+        assert!(require_actor(&member, "lead", ActorAction::Remove, "lead").is_err());
+        assert!(require_actor(&member, "lead", ActorAction::Update, "worker").is_err());
+        // Another person's agent is not on this instance.
+        assert!(require_actor(&member, "lead", ActorAction::Remove, "main").is_err());
+        assert!(require_actor(&member, "main", ActorAction::Add, "").is_err());
+
+        assert!(require_actor(&member, "worker", ActorAction::Add, "").is_err());
+        assert!(require_actor(&member, "worker", ActorAction::Stop, "lead").is_err());
+
+        // It gains nothing in the member's other Groups.
+        let mut other = fixture_group();
+        other.group_id = "g_other".into();
+        assert!(require_actor_in(&other, Some(&member), "lead", ActorAction::Add, "").is_err());
+
+        for closed in ["read_only", "leaving"] {
+            let group = shared(serde_json::json!({"owner": false, closed: true}));
+            assert!(require_actor(&group, "lead", ActorAction::Add, "").is_err());
+        }
     }
 
     #[test]

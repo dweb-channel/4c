@@ -380,6 +380,29 @@ pub fn has_agent_folder(home: &HomeLayout, group_id: &str, agent: &str) -> bool 
         .is_ok_and(|list| list.iter().any(|c| c.agent == agent))
 }
 
+/// Stop syncing the folder an agent had for itself, once everything in it is shared. The files
+/// stay. Returns whether it is closed.
+pub fn close_agent_folder(home: &HomeLayout, group_id: &str, agent: &str) -> io::Result<bool> {
+    if !has_agent_folder(home, group_id, agent) {
+        return Ok(true);
+    }
+    let reports = update_folders(home, group_id, QUIET, None)?;
+    let shared = reports
+        .iter()
+        .any(|(name, report)| name == agent && matches!(report, Ok(r) if r.step == Step::Current));
+    if !shared {
+        return Ok(false);
+    }
+    let slot = slot(home, group_id);
+    let mut slot = lock(&slot);
+    let path = checkouts_path(home, group_id);
+    let mut list: Vec<Checkout> = read_json(&path)?;
+    list.retain(|c| c.agent != agent);
+    write_secret_json(&path, &list)?;
+    slot.last.remove(agent);
+    Ok(true)
+}
+
 /// Go on with an agent folder of the earlier version. `head` is the last version that was
 /// uploaded from it.
 pub fn continue_draft(
