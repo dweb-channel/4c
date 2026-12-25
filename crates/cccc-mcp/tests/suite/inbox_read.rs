@@ -13,6 +13,15 @@ async fn daemon_fixture_guard() -> tokio::sync::OwnedMutexGuard<()> {
         .await
 }
 
+fn placeholder_actor(id: &str) -> cccc_contracts::Actor {
+    // Use an inert placeholder command so tests never launch a real provider CLI
+    // (such as local Codex) when messages wake an actor.
+    let mut actor = cccc_contracts::Actor::new(id);
+    actor.runtime = cccc_contracts::ActorRuntime::Custom;
+    actor.command = vec!["sh".into(), "-c".into(), "exec sleep 120".into()];
+    actor
+}
+
 #[tokio::test]
 async fn exact_history_read_returns_the_delivered_text_once_without_dropping_metadata() {
     let _daemon_test_lock = crate::DAEMON_TEST_LOCK.lock().await;
@@ -22,7 +31,7 @@ async fn exact_history_read_returns_the_delivered_text_once_without_dropping_met
     home.initialize().expect("initialize home");
     let store = GroupStore::new(home.clone()).expect("store");
     let mut group = store.create("exact history", "").expect("group");
-    cccc_core::actors::add(&mut group, cccc_contracts::Actor::new("peer1")).expect("actor");
+    cccc_core::actors::add(&mut group, placeholder_actor("peer1")).expect("actor");
     store.save(&group).expect("save group");
     let daemon_home = home.clone();
     let daemon_task = tokio::spawn(async move { cccc_daemon::run(daemon_home).await });
@@ -195,7 +204,7 @@ async fn file_send_uses_daemon_owned_preflight_before_blob_storage() {
     std::fs::write(scope_root.join("note.txt"), "deliverable").expect("file");
     let store = GroupStore::new(home.clone()).expect("store");
     let mut group = store.create("file send", "").expect("group");
-    cccc_core::actors::add(&mut group, cccc_contracts::Actor::new("peer1")).expect("actor");
+    cccc_core::actors::add(&mut group, placeholder_actor("peer1")).expect("actor");
     store.save(&group).expect("save group");
     cccc_core::group_scope::attach(
         &store,
@@ -397,11 +406,7 @@ impl ActorScopeFixture {
         }
         group.active_scope_key = "scope_a".into();
         for (id, scope) in [("fixed-b", "scope_b"), ("follow", "")] {
-            let mut actor = cccc_contracts::Actor::new(id);
-            // Use an inert placeholder command so tests never launch a real provider CLI
-            // (such as local Codex) when messages wake an actor.
-            actor.runtime = cccc_contracts::ActorRuntime::Custom;
-            actor.command = vec!["sh".into(), "-c".into(), "exec sleep 120".into()];
+            let mut actor = placeholder_actor(id);
             actor.default_scope_key = scope.into();
             cccc_core::actors::add(&mut group, actor).expect("actor");
         }
