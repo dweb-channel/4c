@@ -7383,6 +7383,9 @@ export function VoiceSecretaryComposerControl({
               }}
               optimizeLabel={promptOptimizeTitle}
               optimizeDisabled={controlDisabled || !!actionBusy || !canOptimizeComposerPrompt}
+              optimizeVisible={
+                (hasPromptText && canOptimizeComposerPrompt) || promptOptimizePending
+              }
               onOptimize={handlePromptOptimizeClick}
               workspaceLabel={openButtonLabel}
               onWorkspace={() => {

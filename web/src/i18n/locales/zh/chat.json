@@ -356,7 +356,7 @@
   "voiceSecretaryOpen": "打开语音秘书",
   "voiceSecretaryLoadFailed": "语音功能加载失败，点击刷新页面后重试。",
   "voiceSecretaryReloadShort": "刷新",
-  "voiceSecretaryOpenWorkspace": "放大语音秘书工作台",
+  "voiceSecretaryOpenWorkspace": "打开语音工作台",
   "voiceSecretaryOpenRecordingWorkspace": "放大语音秘书工作台 - 录音中",
   "voiceSecretaryOpenPendingWorkspace": "打开语音秘书工作台 - {{count}} 个待处理任务",
   "voiceSecretaryClose": "关闭语音秘书",

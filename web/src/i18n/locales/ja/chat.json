@@ -356,7 +356,7 @@
   "voiceSecretaryOpen": "音声秘書を開く",
   "voiceSecretaryLoadFailed": "音声機能を読み込めませんでした。ページを再読み込みして再試行してください。",
   "voiceSecretaryReloadShort": "再読込",
-  "voiceSecretaryOpenWorkspace": "音声秘書ワークスペースを拡大",
+  "voiceSecretaryOpenWorkspace": "音声ワークスペースを開く",
   "voiceSecretaryOpenRecordingWorkspace": "音声秘書ワークスペースを拡大 - 録音中",
   "voiceSecretaryOpenPendingWorkspace": "音声秘書ワークスペースを開く - 保留中 {{count}} 件",
   "voiceSecretaryClose": "音声秘書を閉じる",

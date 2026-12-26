@@ -356,7 +356,7 @@
   "voiceSecretaryOpen": "Open Voice Secretary",
   "voiceSecretaryLoadFailed": "Voice controls failed to load. Reload the page to retry.",
   "voiceSecretaryReloadShort": "Reload",
-  "voiceSecretaryOpenWorkspace": "Expand Voice Secretary workspace",
+  "voiceSecretaryOpenWorkspace": "Open voice workspace",
   "voiceSecretaryOpenRecordingWorkspace": "Expand Voice Secretary workspace - recording",
   "voiceSecretaryOpenPendingWorkspace": "Open Voice Secretary workspace - {{count}} pending jobs",
   "voiceSecretaryClose": "Close Voice Secretary",

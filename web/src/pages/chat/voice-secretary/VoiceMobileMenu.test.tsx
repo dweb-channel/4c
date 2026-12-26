@@ -73,12 +73,62 @@ describe("mobile voice options", () => {
   }
   it("changes language through the collapsible language section", async () => {
     await open();
-    expect(document.querySelector("[data-voice-language-grid]")).toBeNull();
+    const langGrid = document.querySelector<HTMLElement>("[data-voice-language-grid]")!;
+    expect(
+      langGrid.closest<HTMLElement>("[data-smooth-disclosure]")?.dataset.smoothDisclosure,
+    ).toBe("closed");
     const langToggle = document.querySelector<HTMLButtonElement>("[data-voice-language-toggle]")!;
     await act(async () => langToggle.click());
-    expect(document.querySelector("[data-voice-language-grid]")).not.toBeNull();
+    expect(
+      langGrid.closest<HTMLElement>("[data-smooth-disclosure]")?.dataset.smoothDisclosure,
+    ).toBe("open");
     await act(async () => option("English").click());
     expect(onLanguageChange).toHaveBeenCalledWith("en-US");
+  });
+
+  it("renders segmented mode switch, toggles auto-refine switch, and hides optimize when optimizeVisible is false", async () => {
+    await act(async () => {
+      root.render(
+        <VoiceMobileMenu
+          disabled={false}
+          settingsLocked={false}
+          open={true}
+          promptAutoRefine={false}
+          onPromptAutoRefineChange={onPromptAutoRefineChange}
+          mode="prompt"
+          modes={[
+            { key: "prompt", label: "Prompt" },
+            { key: "document", label: "Document" },
+          ]}
+          onModeChange={onModeChange}
+          language="mixed"
+          languageDisabled={false}
+          languages={[{ value: "mixed", label: "Mixed" }]}
+          onLanguageChange={onLanguageChange}
+          optimizeLabel="Optimize"
+          optimizeDisabled={true}
+          optimizeVisible={false}
+          onOptimize={onOptimize}
+          workspaceLabel="Workspace"
+          onWorkspace={onWorkspace}
+        />,
+      );
+    });
+    expect(document.querySelector("[data-voice-mode-segmented]")).not.toBeNull();
+    expect(document.querySelector("[data-voice-optimize-action]")).toBeNull();
+
+    const refineSwitch = document.querySelector<HTMLButtonElement>(
+      "[data-voice-auto-refine-switch]",
+    )!;
+    expect(refineSwitch.getAttribute("aria-checked")).toBe("false");
+    await act(async () => refineSwitch.click());
+    expect(onPromptAutoRefineChange).toHaveBeenCalledWith(true);
+
+    const docMode = document.querySelector<HTMLButtonElement>(
+      '[data-voice-mode-option="document"]',
+    )!;
+    await act(async () => docMode.click());
+    expect(onModeChange).toHaveBeenCalledWith("document");
   });
   it("closes an open menu when its control becomes unavailable", async () => {
     await open();
