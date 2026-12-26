@@ -30,11 +30,13 @@ const DEFAULT_PAIRING_TTL_SECONDS = 300;
 export function CompanionPairingDialog({
   open,
   isDark,
+  defaultBaseUrl,
   onClose,
   onCompleted,
 }: {
   open: boolean;
   isDark: boolean;
+  defaultBaseUrl?: string;
   onClose: () => void;
   onCompleted: () => void;
 }) {
@@ -107,11 +109,12 @@ export function CompanionPairingDialog({
       setCopied(false);
       setShowPayload(false);
       try {
+        const effectiveBaseUrl = trimmedBaseUrl || defaultBaseUrl?.trim() || "";
         const resp = await createCompanionPairing({
           label: label.trim(),
           scopes,
           ttl_seconds: DEFAULT_PAIRING_TTL_SECONDS,
-          ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
+          ...(effectiveBaseUrl ? { base_url: effectiveBaseUrl } : {}),
         });
         if (!openRef.current || seq !== requestSeqRef.current) return;
         if (!resp.ok) {
@@ -131,7 +134,7 @@ export function CompanionPairingDialog({
         }
       }
     },
-    [creating, label, scopes, t],
+    [creating, defaultBaseUrl, label, scopes, t],
   );
 
   const handleCopyPayload = useCallback(async () => {

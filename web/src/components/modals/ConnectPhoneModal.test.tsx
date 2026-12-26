@@ -27,6 +27,7 @@ vi.mock("../../services/api/companion", async () => {
 
 vi.mock("../../services/api/webAccess", () => ({
   fetchRemoteAccessState: vi.fn(),
+  fetchMembership: vi.fn(),
   updateRemoteAccessConfig: vi.fn(),
   applyRemoteAccess: vi.fn(),
   createAccessToken: vi.fn(),
@@ -75,6 +76,10 @@ describe("ConnectPhoneModal", () => {
     vi.mocked(companionApi.fetchCompanionDevices).mockResolvedValue({
       ok: true,
       result: { devices: [] },
+    });
+    vi.mocked(webAccessApi.fetchMembership).mockResolvedValue({
+      ok: true,
+      result: { membership: { logged_in: false } },
     });
   });
 
@@ -261,5 +266,123 @@ describe("ConnectPhoneModal", () => {
     expect(isValidPhoneReachableUrl("http://127.0.0.1:8848")).toBe(false);
     expect(isValidPhoneReachableUrl("http://localhost:8848")).toBe(false);
     expect(isValidPhoneReachableUrl("192.168.1.24:8848")).toBe(false);
+  });
+
+  it("auto-detects active Reach public URL and passes it as base_url straight to QR scan", async () => {
+    vi.mocked(webAccessApi.fetchRemoteAccessState).mockResolvedValue({
+      ok: true,
+      result: {
+        remote_access: {
+          provider: "reach",
+          mode: "tailnet_only",
+          require_access_token: true,
+          enabled: true,
+          status: "running",
+          endpoint: "https://my-host.reach.example.com",
+          config: {
+            web_host: "127.0.0.1",
+            web_port: 8848,
+            web_public_url: "https://my-host.reach.example.com/",
+          },
+        },
+      },
+    });
+    vi.mocked(webAccessApi.fetchMembership).mockResolvedValue({
+      ok: true,
+      result: {
+        membership: {
+          logged_in: true,
+          in_reach: true,
+          reach_enabled: true,
+          reach_status: "online",
+          web_url: "https://my-host.reach.example.com",
+        },
+      },
+    });
+    vi.mocked(companionApi.fetchRelaySettings).mockResolvedValue({
+      ok: true,
+      result: {
+        enabled: false,
+        relay_url: "",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "e2ee-pk",
+        e2ee_fingerprint: "ABCD-1234",
+        auth_token_configured: false,
+        connected: false,
+      },
+    });
+    vi.mocked(companionApi.createCompanionPairing).mockResolvedValue({
+      ok: true,
+      result: makePairingSession({
+        base_url: "https://my-host.reach.example.com",
+        lan_reachable: true,
+      }),
+    });
+
+    await act(async () => {
+      root.render(<ConnectPhoneModal open isDark onClose={vi.fn()} />);
+    });
+    await flushMicrotasks();
+
+    const dialog = document.querySelector<HTMLElement>("[data-connect-phone-modal]")!;
+    expect(dialog.dataset.connectPhoneView).toBe("scan");
+    expect(companionApi.createCompanionPairing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        base_url: "https://my-host.reach.example.com",
+        scopes: ["read", "reply", "approve"],
+      }),
+    );
+
+    // 切换权限档位时应持续复用自动获取到的 Reach 地址，不会退回 127.0.0.1
+    await act(async () => {
+      dialog.querySelector<HTMLButtonElement>('[data-connect-scope-preset="reply"]')!.click();
+    });
+    await flushMicrotasks();
+    expect(companionApi.createCompanionPairing).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        base_url: "https://my-host.reach.example.com",
+        scopes: ["read", "reply"],
+      }),
+    );
+  });
+
+  it("hides conflicting LAN enable button when Reach is active without a detected URL yet", async () => {
+    vi.mocked(webAccessApi.fetchRemoteAccessState).mockResolvedValue({
+      ok: true,
+      result: {
+        remote_access: {
+          provider: "reach",
+          mode: "tailnet_only",
+          require_access_token: true,
+          enabled: true,
+          status: "error",
+          endpoint: null,
+          config: { web_host: "127.0.0.1", web_port: 8848, web_public_url: null },
+        },
+      },
+    });
+    vi.mocked(companionApi.fetchRelaySettings).mockResolvedValue({
+      ok: true,
+      result: {
+        enabled: false,
+        relay_url: "",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "e2ee-pk",
+        e2ee_fingerprint: "ABCD-1234",
+        auth_token_configured: false,
+        connected: false,
+      },
+    });
+
+    await act(async () => {
+      root.render(<ConnectPhoneModal open isDark onClose={vi.fn()} />);
+    });
+    await flushMicrotasks();
+
+    const dialog = document.querySelector<HTMLElement>("[data-connect-phone-modal]")!;
+    expect(dialog.dataset.connectPhoneView).toBe("connect");
+    expect(dialog.querySelector("[data-connect-enable-lan]")).toBeNull();
+    expect(dialog.querySelector("[data-connect-reach-active]")).not.toBeNull();
+    expect(dialog.querySelector("[data-connect-retry-detect]")).not.toBeNull();
   });
 });

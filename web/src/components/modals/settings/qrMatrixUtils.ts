@@ -1,5 +1,6 @@
 import QRCode from "qrcode";
 import type { PairingSessionResponse } from "../../../services/api/companion";
+import type { MembershipState, RemoteAccessState } from "../../../types";
 
 const QR_QUIET_ZONE = 3;
 
@@ -110,6 +111,67 @@ export function isValidPhoneReachableUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** 判断当前实例是否已激活 CCCC Reach 通道（激活时修改局域网远程配置会被后端拒绝）。 */
+export function isReachActive(
+  remote: RemoteAccessState | null | undefined,
+  membership?: MembershipState | null,
+): boolean {
+  const reachProvider = remote?.provider === "reach";
+  const remoteReachRunning =
+    reachProvider &&
+    (remote.enabled ||
+      remote.status === "running" ||
+      Boolean(
+        (remote.diagnostics as { reach_helper_running?: boolean } | null)?.reach_helper_running,
+      ));
+  const membershipReachActive = Boolean(
+    membership &&
+    (membership.reach_enabled ||
+      membership.reach_status === "online" ||
+      membership.reach_status === "connecting" ||
+      membership.cloudflared?.running),
+  );
+  return remoteReachRunning || membershipReachActive;
+}
+
+/**
+ * 自动从远程访问配置与 CCCC Reach 状态中提取手机可直接访问的非回环 URL：
+ * - 优先使用已运行状态的 `endpoint`、已配置的 `web_public_url`、以及 Reach 的 `membership.web_url`；
+ * - 跳过 `127.0.0.1` / `localhost` / `0.0.0.0` 等无效地址，保留原有局域网自动探测链路。
+ */
+export function resolveConfiguredReachableUrl(
+  remote: RemoteAccessState | null | undefined,
+  membership?: MembershipState | null,
+): string | undefined {
+  const candidates: Array<string | null | undefined> = [];
+  const reachActive = isReachActive(remote, membership);
+
+  if (remote) {
+    if (remote.status === "running" && !remote.restart_required) {
+      candidates.push(remote.endpoint);
+    }
+    if (remote.enabled || remote.status === "running" || reachActive) {
+      candidates.push(
+        remote.config?.web_public_url,
+        remote.diagnostics?.web_public_url,
+        remote.diagnostics?.live_remote_url,
+        remote.diagnostics?.desired_remote_url,
+      );
+    }
+  }
+
+  if (membership && (reachActive || membership.in_reach || membership.reach_status === "online")) {
+    candidates.push(membership.web_url);
+  }
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && isValidPhoneReachableUrl(candidate)) {
+      return candidate.trim().replace(/\/+$/, "");
+    }
+  }
+  return undefined;
 }
 
 export function formatPairingCountdown(seconds: number): string {

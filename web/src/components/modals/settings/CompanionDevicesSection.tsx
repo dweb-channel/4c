@@ -32,10 +32,12 @@ export function CompanionDevicesSection({
   isDark,
   active,
   adminAllowed,
+  defaultBaseUrl,
 }: {
   isDark: boolean;
   active: boolean;
   adminAllowed: boolean;
+  defaultBaseUrl?: string;
 }) {
   const { t, i18n } = useTranslation(["settings", "common"]);
   const tRef = useRef(t);
@@ -316,6 +318,7 @@ export function CompanionDevicesSection({
       <CompanionPairingDialog
         open={pairDialogOpen}
         isDark={isDark}
+        defaultBaseUrl={defaultBaseUrl}
         onClose={handleClosePairDialog}
         onCompleted={handlePairCompleted}
       />

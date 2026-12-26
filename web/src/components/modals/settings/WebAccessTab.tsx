@@ -19,6 +19,7 @@ import { WebAccessReachabilityActions } from "./WebAccessReachabilityActions";
 import { WebAccessSections } from "./WebAccessSections";
 import { WebAccessTokenPages } from "./WebAccessTokenPages";
 import { CompanionDevicesSection } from "./CompanionDevicesSection";
+import { resolveConfiguredReachableUrl } from "./qrMatrixUtils";
 import { RelaySettingsSection } from "./RelaySettingsSection";
 import * as api from "../../../services/api";
 import { endConnectFrame } from "../../../features/connect/protocol";
@@ -1460,6 +1461,7 @@ export function WebAccessTab({
               isDark={isDark}
               active={Boolean(isActive && activeSection === "devices")}
               adminAllowed={session ? Boolean(session.is_admin) : true}
+              defaultBaseUrl={resolveConfiguredReachableUrl(remoteState, membership)}
             />
             <RelaySettingsSection
               isDark={isDark}

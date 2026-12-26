@@ -30,10 +30,11 @@ import {
 import {
   applyRemoteAccess,
   createAccessToken,
+  fetchMembership,
   fetchRemoteAccessState,
   updateRemoteAccessConfig,
 } from "../../services/api/webAccess";
-import type { RemoteAccessState } from "../../types";
+import type { MembershipState, RemoteAccessState } from "../../types";
 import { classNames } from "../../utils/classNames";
 import { copyTextToClipboard } from "../../utils/copy";
 import { BodyPortal } from "../ui/BodyPortal";
@@ -44,7 +45,9 @@ import { QrMatrixSvg } from "./settings/QrMatrixSvg";
 import {
   buildPairingDeepLink,
   formatPairingCountdown,
+  isReachActive,
   isValidPhoneReachableUrl,
+  resolveConfiguredReachableUrl,
   secondsUntilIso,
 } from "./settings/qrMatrixUtils";
 
@@ -72,8 +75,10 @@ function isLoopbackHost(host: string | undefined | null): boolean {
 function isRemoteReachableFromState(
   remote: RemoteAccessState | null,
   relay: RelaySettingsView | null,
+  detectedUrl?: string,
 ): boolean {
   if (relay?.enabled && relay.connected) return true;
+  if (detectedUrl) return true;
   if (!remote) return false;
   if (remote.status === "running" && remote.endpoint && !remote.restart_required) {
     return true;
@@ -124,7 +129,9 @@ export function ConnectPhoneModal({
   const [method, setMethod] = useState<ConnectMethod>("lan");
 
   const [remoteState, setRemoteState] = useState<RemoteAccessState | null>(null);
+  const [membershipState, setMembershipState] = useState<MembershipState | null>(null);
   const [relayState, setRelayState] = useState<RelaySettingsView | null>(null);
+  const [autoBaseUrl, setAutoBaseUrl] = useState<string>("");
   const [devices, setDevices] = useState<PairedDeviceView[]>([]);
   const [unsupported, setUnsupported] = useState(false);
 
@@ -177,6 +184,8 @@ export function ConnectPhoneModal({
     setLanRestartHint(false);
     setShowManualUrl(false);
     setManualBaseUrl("");
+    setAutoBaseUrl("");
+    setMembershipState(null);
     setRelayToken("");
     setRelayBusy(false);
     setShowSelfHostHelp(false);
@@ -254,8 +263,11 @@ export function ConnectPhoneModal({
       setError("");
       setLanRestartHint(false);
       try {
-        const [remoteRes, relayRes, devicesRes] = await Promise.allSettled([
+        const [remoteRes, membershipRes, relayRes, devicesRes] = await Promise.allSettled([
           fetchRemoteAccessState(),
+          typeof fetchMembership === "function"
+            ? fetchMembership()
+            : Promise.resolve({ ok: false as const }),
           fetchRelaySettings(),
           fetchCompanionDevices(),
         ]);
@@ -264,6 +276,10 @@ export function ConnectPhoneModal({
         const nextRemote =
           remoteRes.status === "fulfilled" && remoteRes.value.ok
             ? remoteRes.value.result.remote_access
+            : null;
+        const nextMembership =
+          membershipRes.status === "fulfilled" && membershipRes.value.ok
+            ? membershipRes.value.result.membership
             : null;
         const nextRelay =
           relayRes.status === "fulfilled" && relayRes.value.ok ? relayRes.value.result : null;
@@ -280,15 +296,21 @@ export function ConnectPhoneModal({
           setUnsupported(true);
         }
 
+        const detectedUrl = resolveConfiguredReachableUrl(nextRemote, nextMembership);
         setRemoteState(nextRemote);
+        setMembershipState(nextMembership);
         setRelayState(nextRelay);
+        setAutoBaseUrl(detectedUrl || "");
         setDevices(nextDevices);
         if (nextRelay?.relay_url) setRelayUrl(nextRelay.relay_url);
 
-        const ready = isRemoteReachableFromState(nextRemote, nextRelay);
+        const ready = isRemoteReachableFromState(nextRemote, nextRelay, detectedUrl);
         if (ready && autoGenerateIfReady) {
           setShowStepper(false);
-          await generatePairing(activeScopes, { fallbackToConnect: true });
+          await generatePairing(activeScopes, {
+            baseUrlOverride: detectedUrl,
+            fallbackToConnect: true,
+          });
         } else {
           setShowStepper(true);
           setMethod(nextRelay?.enabled && !nextRelay.connected ? "relay" : "lan");
@@ -324,7 +346,7 @@ export function ConnectPhoneModal({
     if (nextPreset === preset) return;
     setPreset(nextPreset);
     const nextScopes = SCOPE_PRESETS.find((item) => item.id === nextPreset)?.scopes ?? activeScopes;
-    const baseOverride = manualBaseUrl.trim() || undefined;
+    const baseOverride = manualBaseUrl.trim() || autoBaseUrl || undefined;
     void generatePairing(nextScopes, { baseUrlOverride: baseOverride });
   };
 
@@ -343,6 +365,7 @@ export function ConnectPhoneModal({
     }
   };
 
+  const reachActive = isReachActive(remoteState, membershipState);
   const needsAdminToken = Boolean(
     remoteState?.diagnostics?.remote_listener_auth_required &&
     !remoteState?.diagnostics?.admin_access_token_present,
@@ -629,9 +652,11 @@ export function ConnectPhoneModal({
               </div>
             ) : view === "connect" ? (
               <div className="space-y-4" data-connect-phone-step="connect">
-                <p className="text-xs leading-5 text-[var(--color-text-secondary)]">
-                  {t("connectPhone.connectIntro")}
-                </p>
+                {!reachActive && !autoBaseUrl ? (
+                  <p className="text-xs leading-5 text-[var(--color-text-secondary)]">
+                    {t("connectPhone.connectIntro")}
+                  </p>
+                ) : null}
 
                 {/* 二选一连接方式 */}
                 <div className="space-y-2.5">
@@ -701,6 +726,42 @@ export function ConnectPhoneModal({
                             >
                               {t("connectPhone.recheckAfterRestart")}
                             </button>
+                          </div>
+                        ) : reachActive ? (
+                          <div className="space-y-2.5" data-connect-reach-active>
+                            <p className="text-xs leading-5 text-[var(--color-text-secondary)]">
+                              {t("connectPhone.reachActiveHint")}
+                            </p>
+                            {autoBaseUrl ? (
+                              <button
+                                type="button"
+                                disabled={creatingQr}
+                                onClick={() =>
+                                  void generatePairing(activeScopes, {
+                                    baseUrlOverride: autoBaseUrl,
+                                  })
+                                }
+                                data-connect-use-detected-url
+                                className={cn(
+                                  buttonVariants({ variant: "default", size: "sm" }),
+                                  "w-full",
+                                )}
+                              >
+                                {t("connectPhone.useDetectedUrlAction")}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void probeStatus(true)}
+                                data-connect-retry-detect
+                                className={cn(
+                                  buttonVariants({ variant: "default", size: "sm" }),
+                                  "w-full",
+                                )}
+                              >
+                                {t("connectPhone.retryDetectAction")}
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <>
@@ -979,7 +1040,9 @@ export function ConnectPhoneModal({
                           ? t("connectPhone.routeRelayOnly")
                           : lanReachable && relayReachable
                             ? t("connectPhone.routeDual")
-                            : t("connectPhone.routeLanOnly")}
+                            : reachActive || Boolean(session.base_url?.startsWith("https://"))
+                              ? t("connectPhone.routePublic")
+                              : t("connectPhone.routeLanOnly")}
                       </span>
                     </div>
                     {session.base_url || session.relay_url ? (
@@ -1010,7 +1073,7 @@ export function ConnectPhoneModal({
                         disabled={creatingQr}
                         onClick={() =>
                           void generatePairing(activeScopes, {
-                            baseUrlOverride: manualBaseUrl.trim() || undefined,
+                            baseUrlOverride: manualBaseUrl.trim() || autoBaseUrl || undefined,
                           })
                         }
                         aria-label={t("connectPhone.refreshQr")}
