@@ -6,13 +6,27 @@
 //! and a concise `display_label` so both the global status bar and per-actor cards
 //! share one normalized representation.
 
-use super::{UsageReport, UsageWindow, reset_time};
-use cccc_runtime::{background_command, capture_command_blocking};
+use super::{
+    UsageRecord, UsageReport, UsageWindow, account_scope_key, record_account_now, reset_time,
+};
+use cccc_contracts::ActorRuntime;
+use cccc_runtime::{background_command, capture_command_blocking, resolve_executable_in_path};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const SOURCE: &str = "antigravity_cli";
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_LIMIT_BYTES: usize = 256 * 1024;
+const NORMAL_COOLDOWN: Duration = Duration::from_secs(120);
+const FAILURE_BACKOFF_STEPS: [Duration; 3] = [
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+    Duration::from_secs(900),
+];
 
 /// Parse stdout JSON from `agy usage --json` into a normalized [`UsageReport`].
 #[must_use]
@@ -122,23 +136,201 @@ fn sanitize_id(raw: &str) -> Option<String> {
     (!trimmed.is_empty() && trimmed.len() <= 64).then_some(trimmed)
 }
 
+fn resolve_cli() -> Option<PathBuf> {
+    resolve_executable_in_path("agy", None)
+}
+
 /// Quickly check whether `agy` is available on `PATH` without spawning a process.
 #[must_use]
 pub fn is_available() -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
+    resolve_cli().is_some()
+}
+
+/// Process-local single-flight, cooldown, and failure exponential backoff gate
+/// shared by daemon turn-completion events and web fallback reads.
+#[derive(Debug, Default)]
+struct ProbeGate {
+    running: bool,
+    last_attempt: Option<Instant>,
+    consecutive_failures: u32,
+}
+
+impl ProbeGate {
+    fn try_begin(&mut self, now: Instant, urgent: bool) -> bool {
+        if self.running {
+            return false;
+        }
+        if !urgent
+            && let Some(last) = self.last_attempt
+            && now.saturating_duration_since(last) < self.current_cooldown()
+        {
+            return false;
+        }
+        self.running = true;
+        self.last_attempt = Some(now);
+        true
+    }
+
+    fn finish(&mut self, now: Instant, succeeded: bool) {
+        self.running = false;
+        self.last_attempt = Some(now);
+        if succeeded {
+            self.consecutive_failures = 0;
+        } else {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        }
+    }
+
+    fn current_cooldown(&self) -> Duration {
+        if self.consecutive_failures == 0 {
+            return NORMAL_COOLDOWN;
+        }
+        let idx = (self.consecutive_failures.saturating_sub(1) as usize)
+            .min(FAILURE_BACKOFF_STEPS.len() - 1);
+        FAILURE_BACKOFF_STEPS[idx]
+    }
+}
+
+fn global_probe_gate() -> &'static Mutex<ProbeGate> {
+    static GATE: OnceLock<Mutex<ProbeGate>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(ProbeGate::default()))
+}
+
+/// Returns `true` while a local `agy usage --json` probe is currently in flight.
+#[must_use]
+pub fn is_probe_running() -> bool {
+    global_probe_gate()
+        .lock()
+        .map(|gate| gate.running)
+        .unwrap_or(false)
+}
+
+/// Event-driven fallback check for read endpoints:
+/// only probe when there is no cached record yet, or when a cached window's
+/// `resets_at` has elapsed since the record was last updated (quota likely reset).
+#[must_use]
+pub fn needs_initial_or_reset_probe(record: Option<&UsageRecord>, now: DateTime<Utc>) -> bool {
+    let Some(record) = record else {
+        return true;
     };
-    let name = if cfg!(windows) { "agy.exe" } else { "agy" };
-    std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
+    let Ok(updated) = DateTime::parse_from_rfc3339(&record.updated_at) else {
+        return true;
+    };
+    let updated_utc = updated.with_timezone(&Utc);
+    record.windows.iter().any(|window| {
+        window
+            .resets_at
+            .as_deref()
+            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+            .map(|ts| ts.with_timezone(&Utc))
+            .is_some_and(|reset| reset <= now && updated_utc < reset)
+    })
+}
+
+/// Synchronously probes `agy usage --json` and records the normalized account
+/// usage when permitted by the single-flight / cooldown / backoff gate.
+pub fn probe_and_record(home: &crate::HomeLayout, urgent: bool) -> Result<bool, String> {
+    let acquired = global_probe_gate()
+        .lock()
+        .map(|mut gate| gate.try_begin(Instant::now(), urgent))
+        .unwrap_or(false);
+    if !acquired {
+        return Ok(false);
+    }
+
+    struct GateGuard {
+        succeeded: bool,
+    }
+    impl Drop for GateGuard {
+        fn drop(&mut self) {
+            if let Ok(mut gate) = global_probe_gate().lock() {
+                gate.finish(Instant::now(), self.succeeded);
+            }
+        }
+    }
+    let mut guard = GateGuard { succeeded: false };
+
+    let Some(scope_key) = account_scope_key(ActorRuntime::Antigravity, &BTreeMap::new()) else {
+        guard.succeeded = true;
+        return Ok(false);
+    };
+    let report = probe_local(PROBE_TIMEOUT)?;
+    if let Some(report) = report {
+        record_account_now(home, &scope_key, report).map_err(|error| error.to_string())?;
+        guard.succeeded = true;
+        return Ok(true);
+    }
+    guard.succeeded = true;
+    Ok(false)
+}
+
+/// Non-blocking background probe trigger for event hooks (turn completed,
+/// quota error, or initial/reset fallback). Skips thread creation when `agy`
+/// is absent or the cooldown/backoff gate declines the attempt.
+/// Returns `true` when a probe is newly started or already running.
+pub fn spawn_probe_if_due(home: crate::HomeLayout, urgent: bool) -> bool {
+    if !is_available() {
+        return false;
+    }
+    let (acquired, already_running) = global_probe_gate()
+        .lock()
+        .map(|mut gate| {
+            if gate.running {
+                (false, true)
+            } else {
+                (gate.try_begin(Instant::now(), urgent), false)
+            }
+        })
+        .unwrap_or((false, false));
+    if already_running {
+        return true;
+    }
+    if !acquired {
+        return false;
+    }
+
+    std::thread::spawn(move || {
+        struct GateGuard {
+            succeeded: bool,
+        }
+        impl Drop for GateGuard {
+            fn drop(&mut self) {
+                if let Ok(mut gate) = global_probe_gate().lock() {
+                    gate.finish(Instant::now(), self.succeeded);
+                }
+            }
+        }
+        let mut guard = GateGuard { succeeded: false };
+        let Some(scope_key) = account_scope_key(ActorRuntime::Antigravity, &BTreeMap::new()) else {
+            guard.succeeded = true;
+            return;
+        };
+        match probe_local(PROBE_TIMEOUT) {
+            Ok(Some(report)) => {
+                if let Err(error) = record_account_now(&home, &scope_key, report) {
+                    tracing::debug!(%error, "failed to record background antigravity usage");
+                } else {
+                    guard.succeeded = true;
+                }
+            }
+            Ok(None) => {
+                guard.succeeded = true;
+            }
+            Err(error) => {
+                tracing::debug!(%error, "background antigravity usage probe failed");
+            }
+        }
+    });
+    true
 }
 
 /// Run `agy usage --json` locally with a strict timeout.
 /// Returns `Ok(None)` when `agy` is not installed on this host.
 pub fn probe_local(timeout: Duration) -> Result<Option<UsageReport>, String> {
-    if !is_available() {
+    let Some(program) = resolve_cli() else {
         return Ok(None);
-    }
-    let mut command = background_command("agy");
+    };
+    let mut command = background_command(program);
     command.args(["usage", "--json"]);
     let response = capture_command_blocking(&mut command, None, timeout, RESPONSE_LIMIT_BYTES)
         .map_err(|error| format!("failed to run agy usage: {error}"))?;
@@ -251,5 +443,83 @@ mod tests {
             Some("Claude / GPT · 7d")
         );
         assert_eq!(report.windows[3].used_percent, 29.9);
+    }
+
+    #[test]
+    fn probe_gate_enforces_cooldown_exponential_backoff_and_urgent_override() {
+        let mut gate = ProbeGate::default();
+        let t0 = Instant::now();
+
+        // First probe acquires; concurrent second probe is rejected (single-flight).
+        assert!(gate.try_begin(t0, false));
+        assert!(!gate.try_begin(t0 + Duration::from_secs(1), true));
+        gate.finish(t0 + Duration::from_secs(5), true);
+
+        // Normal cooldown blocks for 120s, urgent bypasses cooldown.
+        assert!(!gate.try_begin(t0 + Duration::from_secs(60), false));
+        assert!(gate.try_begin(t0 + Duration::from_secs(60), true));
+        // Failure #1 -> 120s backoff
+        gate.finish(t0 + Duration::from_secs(65), false);
+        assert_eq!(gate.current_cooldown(), Duration::from_secs(120));
+        assert!(!gate.try_begin(t0 + Duration::from_secs(180), false));
+        assert!(gate.try_begin(t0 + Duration::from_secs(186), false));
+        // Failure #2 -> 300s backoff
+        gate.finish(t0 + Duration::from_secs(190), false);
+        assert_eq!(gate.current_cooldown(), Duration::from_secs(300));
+        assert!(!gate.try_begin(t0 + Duration::from_secs(400), false));
+        assert!(gate.try_begin(t0 + Duration::from_secs(491), false));
+        // Failure #3 -> 900s backoff; success resets backoff to normal 120s.
+        gate.finish(t0 + Duration::from_secs(495), false);
+        assert_eq!(gate.current_cooldown(), Duration::from_secs(900));
+        assert!(gate.try_begin(t0 + Duration::from_secs(500), true));
+        gate.finish(t0 + Duration::from_secs(505), true);
+        assert_eq!(gate.current_cooldown(), NORMAL_COOLDOWN);
+    }
+
+    #[test]
+    fn needs_initial_or_reset_probe_skips_active_windows_and_probes_on_reset() {
+        let now = DateTime::parse_from_rfc3339("2026-12-26T16:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(needs_initial_or_reset_probe(None, now));
+
+        let active = UsageRecord {
+            v: 1,
+            group_id: String::new(),
+            actor_id: String::new(),
+            scope_key: Some("antigravity:test".into()),
+            source: SOURCE.into(),
+            updated_at: "2026-12-26T15:00:00Z".into(),
+            windows: vec![UsageWindow {
+                id: "gemini_5h".into(),
+                label_key: "five_hour".into(),
+                display_label: Some("Gemini · 5h".into()),
+                window_minutes: Some(300),
+                used_percent: 40.0,
+                resets_at: Some("2026-12-26T18:00:00Z".into()),
+                reached: false,
+                slot: None,
+            }],
+            plan: None,
+        };
+        // Window still active -> do not run periodic idle probes.
+        assert!(!needs_initial_or_reset_probe(Some(&active), now));
+
+        // Window reset time elapsed since updated_at -> probe once to catch fresh quota.
+        let past_reset = UsageRecord {
+            windows: vec![UsageWindow {
+                resets_at: Some("2026-12-26T15:30:00Z".into()),
+                ..active.windows[0].clone()
+            }],
+            ..active.clone()
+        };
+        assert!(needs_initial_or_reset_probe(Some(&past_reset), now));
+
+        // Already refreshed after reset -> no repeat probe.
+        let already_refreshed = UsageRecord {
+            updated_at: "2026-12-26T15:35:00Z".into(),
+            ..past_reset
+        };
+        assert!(!needs_initial_or_reset_probe(Some(&already_refreshed), now));
     }
 }

@@ -6,6 +6,7 @@ export type GlobalUsageProviderPayload = {
   display_name?: string | null;
   usage?: ActorUsageLimits | null;
   error?: string | null;
+  refreshable?: boolean;
 };
 
 export type GlobalUsageLimitsPayload = {

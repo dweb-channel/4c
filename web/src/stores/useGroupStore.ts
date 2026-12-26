@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { normalizeReplySessionTimestamp, upsertReplySession } from "./chatStreamingSessions";
 import { readActorUsageLimits, sameActorUsageLimits } from "../utils/actorUsageLimits";
+import { notifyGlobalUsageMaybeUpdated } from "../features/usageBar/useGlobalUsageLimits";
 import { syncRuntimeCatalog } from "../utils/runtimeCapabilities";
 import {
   buildChatBucketPatch,
@@ -717,9 +718,10 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       const updateById = new Map(updates.map((u) => [String(u.id || "").trim(), u]));
       const applyUpdates = (actors: typeof state.actors) => {
         if (!Array.isArray(actors) || actors.length === 0) {
-          return { actors, changed: false };
+          return { actors, changed: false, usageChanged: false };
         }
         let changed = false;
+        let usageChanged = false;
         const next = actors.map((a) => {
           const u = updateById.get(String(a.id || "").trim());
           if (!u) return a;
@@ -738,6 +740,8 @@ export const useGroupStore = create<GroupState>((set, get) => ({
           );
           // Older daemons omit the field; only a present value replaces the shown report.
           const hasUsageLimits = Object.prototype.hasOwnProperty.call(u, "usage_limits");
+          const usageLimitsDiffers =
+            hasUsageLimits && !sameActorUsageLimits(a.usage_limits, u.usage_limits);
           // Reported for every running ChatGPT Web Model member; null clears it.
           const hasWebModelDeliveryAttention = Object.prototype.hasOwnProperty.call(
             u,
@@ -774,13 +778,14 @@ export const useGroupStore = create<GroupState>((set, get) => ({
             (hasRuntimeSessionLastResumeError &&
               (a.runtime_session_last_resume_error ?? null) !==
                 (u.runtime_session_last_resume_error ?? null)) ||
-            (hasUsageLimits && !sameActorUsageLimits(a.usage_limits, u.usage_limits)) ||
+            usageLimitsDiffers ||
             (hasWebModelDeliveryAttention &&
               (a.web_model_delivery_attention ?? null) !==
                 (u.web_model_delivery_attention ?? null)) ||
             a.runtime_observation_error !== u.runtime_observation_error
           ) {
             changed = true;
+            if (usageLimitsDiffers) usageChanged = true;
             const merged = {
               ...a,
               idle_seconds: u.idle_seconds ?? null,
@@ -819,7 +824,7 @@ export const useGroupStore = create<GroupState>((set, get) => ({
           }
           return a;
         });
-        return { actors: next, changed };
+        return { actors: next, changed, usageChanged };
       };
 
       const normal = applyUpdates(state.actors);
@@ -827,6 +832,9 @@ export const useGroupStore = create<GroupState>((set, get) => ({
       const currentInternalActors = gid ? state.internalRuntimeActorsByGroup[gid] || [] : [];
       const internal = applyUpdates(currentInternalActors);
 
+      if (normal.usageChanged || internal.usageChanged) {
+        notifyGlobalUsageMaybeUpdated();
+      }
       if (!normal.changed && !internal.changed) return state;
       const patch: Partial<typeof state> = {};
       if (normal.changed) {

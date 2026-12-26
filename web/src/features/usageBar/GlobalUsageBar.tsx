@@ -56,23 +56,6 @@ export function GlobalUsageBar({
           />
         ))}
       </div>
-      <button
-        type="button"
-        data-global-usage-refresh
-        disabled={state.refreshing}
-        onClick={() => refreshGlobalUsageLimits()}
-        title={t("usageBar.refresh")}
-        aria-label={t("usageBar.refresh")}
-        className={classNames(
-          "inline-flex shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] disabled:opacity-50",
-          isStatusbar ? "h-4 w-4" : "ml-auto h-5 w-5",
-        )}
-      >
-        <RefreshIcon
-          size={isStatusbar ? 11 : 12}
-          className={state.refreshing ? "animate-spin" : undefined}
-        />
-      </button>
     </div>
   );
 }
@@ -135,15 +118,25 @@ function ProviderUsagePill({
             <ProviderLogo runtime={provider.runtime} size={14} />
             <span className="truncate">{provider.displayName}</span>
           </span>
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={() => refreshGlobalUsageLimits()}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
-          >
-            <RefreshIcon size={11} className={refreshing ? "animate-spin" : undefined} />
-            <span>{t("usageBar.refresh")}</span>
-          </button>
+          {provider.refreshable ? (
+            <button
+              type="button"
+              data-usage-provider-refresh
+              disabled={refreshing}
+              onClick={() => refreshGlobalUsageLimits()}
+              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+            >
+              <RefreshIcon size={11} className={refreshing ? "animate-spin" : undefined} />
+              <span>{t("usageBar.refresh")}</span>
+            </button>
+          ) : (
+            <span
+              data-usage-provider-passive
+              className="shrink-0 text-[11px] text-[var(--color-text-tertiary)]"
+            >
+              {t("usageBar.passive")}
+            </span>
+          )}
         </div>
         {provider.error ? (
           <p className="text-[11px] text-amber-600 dark:text-amber-300">{provider.error}</p>

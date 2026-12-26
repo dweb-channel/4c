@@ -118,45 +118,6 @@ struct UsageLimitsQuery {
     refresh: bool,
 }
 
-const ANTIGRAVITY_PROBE_TIMEOUT_SECS: u64 = 8;
-const ANTIGRAVITY_AUTO_REFRESH_INTERVAL_SECS: i64 = 300;
-
-static ANTIGRAVITY_PROBE_RUNNING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-fn refresh_antigravity_account_usage(home: &cccc_core::HomeLayout) -> Result<bool, String> {
-    use std::sync::atomic::Ordering;
-    if ANTIGRAVITY_PROBE_RUNNING
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return Ok(false);
-    }
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            ANTIGRAVITY_PROBE_RUNNING.store(false, Ordering::Release);
-        }
-    }
-    let _guard = ResetGuard;
-
-    let Some(scope_key) = cccc_core::usage_limits::account_scope_key(
-        ActorRuntime::Antigravity,
-        &std::collections::BTreeMap::new(),
-    ) else {
-        return Ok(false);
-    };
-    let report = cccc_core::usage_limits::antigravity_cli::probe_local(
-        std::time::Duration::from_secs(ANTIGRAVITY_PROBE_TIMEOUT_SECS),
-    )?;
-    if let Some(report) = report {
-        cccc_core::usage_limits::record_account_now(home, &scope_key, report)
-            .map_err(|error| error.to_string())?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
 fn find_latest_account_for_runtime(
     home: &cccc_core::HomeLayout,
     accounts: &[cccc_core::usage_limits::UsageRecord],
@@ -177,20 +138,6 @@ fn find_latest_account_for_runtime(
         .cloned()
 }
 
-fn record_needs_auto_refresh(
-    record: Option<&cccc_core::usage_limits::UsageRecord>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> bool {
-    let Some(record) = record else {
-        return true;
-    };
-    let Ok(updated) = chrono::DateTime::parse_from_rfc3339(&record.updated_at) else {
-        return true;
-    };
-    (now - updated.with_timezone(&chrono::Utc)).num_seconds()
-        >= ANTIGRAVITY_AUTO_REFRESH_INTERVAL_SECS
-}
-
 async fn usage_limits(
     State(state): State<AppState>,
     Query(query): Query<UsageLimitsQuery>,
@@ -198,8 +145,10 @@ async fn usage_limits(
     let home = state.home.clone();
     let force_refresh = query.refresh;
     let payload = tokio::task::spawn_blocking(move || {
+        use cccc_core::usage_limits::antigravity_cli;
+
         let mut agy_error: Option<String> = None;
-        if force_refresh && let Err(error) = refresh_antigravity_account_usage(&home) {
+        if force_refresh && let Err(error) = antigravity_cli::probe_and_record(&home, true) {
             agy_error = Some(error);
         }
 
@@ -207,31 +156,23 @@ async fn usage_limits(
         let accounts = cccc_core::usage_limits::list_accounts(&home);
         let agy_record =
             find_latest_account_for_runtime(&home, &accounts, ActorRuntime::Antigravity);
-        let mut refreshing = false;
+        let mut refreshing = antigravity_cli::is_probe_running();
 
-        // 非强制刷新时，如本机存在 agy 且尚无缓存或超过 5 分钟，后台静默探测一次，绝不阻塞首屏。
+        // 事件驱动为主：仅在无缓存首屏或已过窗口重置点时后台静默补探一次，平时不定时空跑。
         if !force_refresh
-            && record_needs_auto_refresh(agy_record.as_ref(), now)
-            && !ANTIGRAVITY_PROBE_RUNNING.load(std::sync::atomic::Ordering::Acquire)
+            && !refreshing
+            && antigravity_cli::needs_initial_or_reset_probe(agy_record.as_ref(), now)
         {
-            let bg_home = home.clone();
-            if cccc_core::usage_limits::antigravity_cli::is_available() {
-                refreshing = true;
-                std::thread::spawn(move || {
-                    if let Err(error) = refresh_antigravity_account_usage(&bg_home) {
-                        tracing::debug!(%error, "background antigravity usage probe failed");
-                    }
-                });
-            }
+            refreshing = antigravity_cli::spawn_probe_if_due(home.clone(), false);
         }
 
         let ordered = [
-            (ActorRuntime::Claude, "Claude Code"),
-            (ActorRuntime::Antigravity, "Antigravity"),
-            (ActorRuntime::Codex, "Codex"),
+            (ActorRuntime::Claude, "Claude Code", false),
+            (ActorRuntime::Antigravity, "Antigravity", true),
+            (ActorRuntime::Codex, "Codex", false),
         ];
         let mut providers = Vec::new();
-        for (runtime, display_name) in ordered {
+        for (runtime, display_name, refreshable) in ordered {
             let record = if runtime == ActorRuntime::Antigravity {
                 agy_record.clone()
             } else {
@@ -248,6 +189,7 @@ async fn usage_limits(
             providers.push(json!({
                 "runtime": runtime.wire_name(),
                 "display_name": display_name,
+                "refreshable": refreshable,
                 "usage": record
                     .as_ref()
                     .map_or(Value::Null, |rec| cccc_core::usage_limits::projection(rec, now)),

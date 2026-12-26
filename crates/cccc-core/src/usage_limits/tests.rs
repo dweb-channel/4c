@@ -454,7 +454,17 @@ fn account_scope_key_distinguishes_config_dir_and_base_url() {
     assert_eq!(key_a, key_a_slash);
     assert_ne!(key_a, key_b);
     assert_ne!(key_a, key_a_proxy);
-    assert_eq!(account_scope_key(ActorRuntime::Antigravity, &env_a), None);
+    assert_eq!(account_scope_key(ActorRuntime::Cursor, &env_a), None);
+
+    // Antigravity 走本机 OAuth 订阅账号，通用 GEMINI_API_KEY 不应阻断账号作用域。
+    let agy_env = BTreeMap::from([
+        (
+            "ANTIGRAVITY_HOME".to_owned(),
+            dir_a.to_string_lossy().into_owned(),
+        ),
+        ("GEMINI_API_KEY".to_owned(), "fixture".to_owned()),
+    ]);
+    assert!(account_scope_key(ActorRuntime::Antigravity, &agy_env).is_some());
 
     // A token in the environment is an account of its own in the same directory.
     let mut env_a_token = env_a;

@@ -3,15 +3,20 @@ import type { ActorUsageLimits } from "../../types";
 import { fetchGlobalUsageLimits } from "../../services/api/usageLimits";
 import { readActorUsageLimits } from "../../utils/actorUsageLimits";
 
-export const GLOBAL_USAGE_INTERVAL_MS = 60_000;
+// 主要由成员活动/回合结束事件驱动同步；定时兜底放宽至 3 分钟纯读缓存（后端不触发定时探测）。
+export const GLOBAL_USAGE_INTERVAL_MS = 180_000;
 const GLOBAL_USAGE_RETRY_MS = 2_500;
-const GLOBAL_USAGE_TIMEOUT_MS = 12_000;
+const GLOBAL_USAGE_EVENT_DEBOUNCE_MS = 1_500;
+const GLOBAL_USAGE_TIMEOUT_MS = 20_000;
+// 后台 `agy usage --json` 实测约 5s，允许连续短跟进至多 6 次（15s）直至探测落盘。
+const MAX_BG_FOLLOW_UPS = 6;
 
 export type GlobalUsageProvider = {
   runtime: string;
   displayName: string;
   usage: ActorUsageLimits | null;
   error: string | null;
+  refreshable: boolean;
 };
 
 export type GlobalUsageSnapshot = {
@@ -31,8 +36,9 @@ const EMPTY: GlobalUsageSnapshot = {
 let snapshot = EMPTY;
 const listeners = new Set<() => void>();
 let timer: number | undefined;
+let eventDebounceTimer: number | undefined;
 let inflight: AbortController | null = null;
-let bgFollowUpDone = false;
+let bgFollowUpCount = 0;
 
 function publish(next: GlobalUsageSnapshot) {
   snapshot = next;
@@ -42,6 +48,8 @@ function publish(next: GlobalUsageSnapshot) {
 function clearTimer() {
   if (timer !== undefined) window.clearTimeout(timer);
   timer = undefined;
+  if (eventDebounceTimer !== undefined) window.clearTimeout(eventDebounceTimer);
+  eventDebounceTimer = undefined;
 }
 
 function visible() {
@@ -63,7 +71,11 @@ function normalizeProviders(raw: unknown): GlobalUsageProvider[] {
     const usage = readActorUsageLimits(item.usage);
     const error = typeof item.error === "string" && item.error.trim() ? item.error.trim() : null;
     if (!usage && !error) continue;
-    list.push({ runtime, displayName, usage, error });
+    const refreshable =
+      typeof item.refreshable === "boolean"
+        ? item.refreshable
+        : runtime.toLowerCase() === "antigravity";
+    list.push({ runtime, displayName, usage, error, refreshable });
   }
   return list;
 }
@@ -94,17 +106,13 @@ async function fetchNow(forceRefresh: boolean) {
   if (response?.ok) {
     const providers = normalizeProviders(response.result?.providers);
     const backendRefreshing = Boolean(response.result?.refreshing);
-    if (forceRefresh) bgFollowUpDone = false;
-    if (backendRefreshing && !bgFollowUpDone) {
-      bgFollowUpDone = true;
+    if (forceRefresh || !backendRefreshing) bgFollowUpCount = 0;
+    const shouldFollowUp = backendRefreshing && bgFollowUpCount < MAX_BG_FOLLOW_UPS;
+    if (shouldFollowUp) {
+      bgFollowUpCount += 1;
       nextDelayMs = GLOBAL_USAGE_RETRY_MS;
     }
-    publish({
-      providers,
-      refreshing: backendRefreshing && nextDelayMs === GLOBAL_USAGE_RETRY_MS,
-      unavailable: null,
-      failed: false,
-    });
+    publish({ providers, refreshing: shouldFollowUp, unavailable: null, failed: false });
   } else if (response && !response.ok) {
     const status = response.error.httpStatus;
     const code = response.error.code;
@@ -129,7 +137,7 @@ async function fetchNow(forceRefresh: boolean) {
 
 function onVisibilityChange() {
   if (visible()) {
-    bgFollowUpDone = false;
+    bgFollowUpCount = 0;
     void fetchNow(false);
   } else {
     clearTimer();
@@ -174,11 +182,22 @@ export function refreshGlobalUsageLimits() {
   void fetchNow(true);
 }
 
+/** 成员 usage_limits 通过 SSE/activity 变更时合并防抖刷新全局额度条，避免频繁轮询。 */
+export function notifyGlobalUsageMaybeUpdated() {
+  if (!listeners.size || !visible() || snapshot.unavailable) return;
+  if (eventDebounceTimer !== undefined) return;
+  eventDebounceTimer = window.setTimeout(() => {
+    eventDebounceTimer = undefined;
+    if (!listeners.size || !visible() || snapshot.unavailable) return;
+    void fetchNow(false);
+  }, GLOBAL_USAGE_EVENT_DEBOUNCE_MS);
+}
+
 export function resetGlobalUsageLimitsForTests() {
   clearTimer();
   inflight?.abort();
   inflight = null;
   listeners.clear();
-  bgFollowUpDone = false;
+  bgFollowUpCount = 0;
   snapshot = EMPTY;
 }

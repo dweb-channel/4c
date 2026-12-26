@@ -668,6 +668,15 @@ fn complete_turn(session: &Session, message: &Value) {
                 data.insert("error".into(), json!(reason));
             }
             record_managed_turn_failure_signal(session, error, &reason, source.as_deref());
+            #[cfg(not(test))]
+            if session.managed.runtime() == cccc_contracts::ActorRuntime::Antigravity
+                && is_quota_or_rate_limit_error(error, &reason)
+            {
+                cccc_core::usage_limits::antigravity_cli::spawn_probe_if_due(
+                    session.home.clone(),
+                    true,
+                );
+            }
             session.set_status_with_reason("error", None, Some(reason));
             "headless.turn.failed"
         }
@@ -681,6 +690,13 @@ fn complete_turn(session: &Session, message: &Value) {
                 &session.group_id,
                 &session.actor_id,
             );
+            #[cfg(not(test))]
+            if session.managed.runtime() == cccc_contracts::ActorRuntime::Antigravity {
+                cccc_core::usage_limits::antigravity_cli::spawn_probe_if_due(
+                    session.home.clone(),
+                    false,
+                );
+            }
             session.set_status("idle", None);
             "headless.turn.completed"
         }
@@ -704,6 +720,30 @@ fn complete_turn(session: &Session, message: &Value) {
             final_text.as_ref(),
         );
     }
+}
+
+/// Detects quota / rate-limit errors so Antigravity can urgently refresh usage
+/// limits (bypassing the normal 2-minute turn cooldown) to capture reset times.
+fn is_quota_or_rate_limit_error(error: &Value, reason: &str) -> bool {
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("type").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let lower = reason.to_ascii_lowercase();
+    [
+        "quota",
+        "rate_limit",
+        "rate limit",
+        "resource_exhausted",
+        "exhausted",
+        "billing",
+        "too many requests",
+        "429",
+    ]
+    .iter()
+    .any(|needle| code.contains(needle) || lower.contains(needle))
 }
 
 /// Captures managed turn failures (including the interrupted `source_event_id`)

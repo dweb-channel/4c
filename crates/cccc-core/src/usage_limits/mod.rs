@@ -118,7 +118,8 @@ pub fn account_scope_key(
             "ANTIGRAVITY_HOME",
             ".gemini/antigravity-cli",
             "ANTIGRAVITY_BASE_URL",
-            &["ANTIGRAVITY_API_KEY", "GEMINI_API_KEY"],
+            // agy 订阅额度走本机 Google 账号 OAuth，不受通用 GEMINI_API_KEY 影响。
+            &["ANTIGRAVITY_API_KEY"],
         ),
         _ => return None,
     };

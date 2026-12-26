@@ -56,6 +56,7 @@ describe("GlobalUsageBar", () => {
           {
             runtime: "claude",
             display_name: "Claude Code",
+            refreshable: false,
             usage: {
               source: "claude_statusline",
               updated_at: new Date().toISOString(),
@@ -81,6 +82,7 @@ describe("GlobalUsageBar", () => {
           {
             runtime: "antigravity",
             display_name: "Antigravity",
+            refreshable: true,
             usage: {
               source: "antigravity_cli",
               updated_at: new Date().toISOString(),
@@ -100,6 +102,7 @@ describe("GlobalUsageBar", () => {
           {
             runtime: "codex",
             display_name: "Codex",
+            refreshable: false,
             usage: {
               source: "codex_app_server",
               updated_at: new Date().toISOString(),
@@ -126,22 +129,70 @@ describe("GlobalUsageBar", () => {
 
     const bar = host.querySelector('[data-global-usage-bar="statusbar"]');
     expect(bar).not.toBeNull();
-    expect(bar?.querySelector('[data-usage-provider="claude"]')?.textContent).toContain("79%");
-    expect(bar?.querySelector('[data-usage-provider="antigravity"]')?.textContent).toContain("56%");
+    const claudePill = bar?.querySelector('[data-usage-provider="claude"]') as HTMLButtonElement;
+    const agyPill = bar?.querySelector('[data-usage-provider="antigravity"]') as HTMLButtonElement;
+    expect(claudePill?.textContent).toContain("79%");
+    expect(agyPill?.textContent).toContain("56%");
     expect(bar?.querySelector('[data-usage-provider="codex"]')?.textContent).toContain("0%");
 
-    // 点击手动刷新触发 refresh=true
+    // Claude 为被动读取：弹窗内展示 passive 标识，不渲染刷新按钮。
+    await act(async () => {
+      claudePill.click();
+    });
+    const claudeDetails = document.querySelector('[data-usage-provider-details="claude"]');
+    expect(claudeDetails?.querySelector("[data-usage-provider-passive]")?.textContent).toBe(
+      "usageBar.passive",
+    );
+    expect(claudeDetails?.querySelector("[data-usage-provider-refresh]")).toBeNull();
+
+    // 状态栏平时不渲染常驻刷新图标，保持克制无感；点开 Antigravity 详情浮层可按需手动刷新。
+    expect(bar?.querySelector("[data-global-usage-refresh]")).toBeNull();
+
+    // Antigravity 支持主动刷新：弹窗内保留低调刷新按钮。
+    await act(async () => {
+      agyPill.click();
+    });
+    const agyDetails = document.querySelector('[data-usage-provider-details="antigravity"]');
+    const providerRefreshBtn = agyDetails?.querySelector(
+      "[data-usage-provider-refresh]",
+    ) as HTMLButtonElement;
+    expect(providerRefreshBtn).not.toBeNull();
+    expect(agyDetails?.querySelector("[data-usage-provider-passive]")).toBeNull();
+
+    // 点击详情内刷新触发 refresh=true。
     fetchGlobalUsageLimitsMock.mockResolvedValueOnce({
       ok: true,
-      result: { refreshing: false, providers: [] },
+      result: {
+        refreshing: false,
+        providers: [
+          {
+            runtime: "claude",
+            display_name: "Claude Code",
+            refreshable: false,
+            usage: {
+              source: "claude_statusline",
+              updated_at: new Date().toISOString(),
+              windows: [
+                {
+                  id: "seven_day",
+                  label_key: "seven_day",
+                  used_percent: 79,
+                  resets_at: future,
+                  reached: false,
+                },
+              ],
+            },
+            error: null,
+          },
+        ],
+      },
     });
-    const refreshBtn = bar?.querySelector("[data-global-usage-refresh]") as HTMLButtonElement;
-    expect(refreshBtn).not.toBeNull();
     await act(async () => {
-      refreshBtn.click();
+      providerRefreshBtn.click();
     });
     await flushMicrotasks();
     expect(fetchGlobalUsageLimitsMock).toHaveBeenCalledWith(true, expect.any(Object));
+    expect(bar?.querySelector("[data-global-usage-refresh]")).toBeNull();
   });
 
   it("未授权或关闭时不渲染且不发请求", async () => {
