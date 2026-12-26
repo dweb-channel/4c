@@ -108,6 +108,8 @@
     <string name="pair_default_device_name">Android 伴侣</string>
     <string name="pair_scan_hint">扫描主机端生成的配对二维码</string>
     <string name="pair_open_camera">开启相机扫码</string>
+    <string name="pair_camera_denied_hint">相机权限已被关闭，请前往系统设置开启后再扫码</string>
+    <string name="pair_open_settings">前往系统设置</string>
     <string name="pair_or_paste">或粘贴配对链接</string>
     <string name="pair_input_placeholder">cccc://pair?host_id=… 或 JSON</string>
     <string name="pair_fill_demo">填入演示配对码</string>

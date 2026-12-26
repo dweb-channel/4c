@@ -33,6 +33,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.cccc.companion.core.model.NeedsYouItem
+import io.cccc.companion.nativecap.push.WakeNotificationRoute
 import io.cccc.companion.nativecap.push.WakePushCoordinator
 import io.cccc.companion.nativecap.security.BiometricLockManager
 import io.cccc.companion.nativecap.widget.WidgetSummaryCache
@@ -89,6 +90,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         consumeDeepLink(intent)
     }
 
@@ -104,11 +106,16 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun consumeDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme.equals("cccc", ignoreCase = true) &&
+        val data = intent?.data
+        if (data != null &&
+            data.scheme.equals("cccc", ignoreCase = true) &&
             data.host.equals("pair", ignoreCase = true)
         ) {
             pendingPairDeepLink = data.toString()
+            return
+        }
+        WakeNotificationRoute.fromIntent(intent)?.let { route ->
+            viewModel.queueNotificationRoute(route)
         }
     }
 }
@@ -124,6 +131,7 @@ private fun CompanionAppRoot(
     val detailState by viewModel.detailSheet.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
     val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
+    val pendingNotificationRoute by viewModel.pendingNotificationRoute.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -211,6 +219,16 @@ private fun CompanionAppRoot(
     LaunchedEffect(isLocked) {
         if (isLocked) {
             requestUnlock()
+        }
+    }
+
+    // 消费唤醒通知/深链直达路由：锁屏时保持暂存，解锁后立即切回首页并打开目标详情抽屉
+    LaunchedEffect(pendingNotificationRoute, isLocked) {
+        if (!isLocked && pendingNotificationRoute != null) {
+            if (navController.currentDestination?.route != Routes.INBOX) {
+                navController.popBackStack(Routes.INBOX, inclusive = false)
+            }
+            viewModel.consumePendingNotificationRouteIfUnlocked()
         }
     }
 

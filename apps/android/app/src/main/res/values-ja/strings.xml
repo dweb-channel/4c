@@ -108,6 +108,8 @@
     <string name="pair_default_device_name">Android コンパニオン</string>
     <string name="pair_scan_hint">ホスト側で生成したペアリング QR コードをスキャン</string>
     <string name="pair_open_camera">カメラを開く</string>
+    <string name="pair_camera_denied_hint">カメラ権限が無効です。アプリ設定で有効にしてからスキャンしてください</string>
+    <string name="pair_open_settings">アプリ設定を開く</string>
     <string name="pair_or_paste">またはペアリングリンクを貼り付け</string>
     <string name="pair_input_placeholder">cccc://pair?host_id=… または JSON</string>
     <string name="pair_fill_demo">デモコードを入力</string>

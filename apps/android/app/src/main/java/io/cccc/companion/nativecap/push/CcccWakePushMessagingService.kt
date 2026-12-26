@@ -65,19 +65,29 @@ object WakePushCoordinator {
         // 唤醒后直连目标主机刷新最新摘要
         adapter.refreshHost(payload.hostId)
         val snapshot = adapter.snapshot.value
-        val latestForHost = snapshot.items.firstOrNull { it.hostId == payload.hostId }
+        val latestForHost = WakeNotificationRoute.pickTargetItem(
+            items = snapshot.items,
+            hostId = payload.hostId,
+            eventKind = payload.eventKind
+        )
+        val route = WakeNotificationRoute(
+            hostId = payload.hostId,
+            groupId = latestForHost?.groupId,
+            itemId = latestForHost?.stableKey
+        )
 
         val title = localized.getString(payload.eventKind.fallbackTitleRes())
         val body = latestForHost?.let { "${it.groupTitle} · ${it.summary}" }
             ?: localized.getString(R.string.notification_fallback_body)
 
-        postLocalNotification(localized, payload, title, body)
+        postLocalNotification(localized, payload, route, title, body)
         return Result.success(payload)
     }
 
     private fun postLocalNotification(
         context: Context,
         payload: PushWakePayload,
+        route: WakeNotificationRoute,
         title: String,
         body: String
     ) {
@@ -90,12 +100,15 @@ object WakePushCoordinator {
         }
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("wake_host_id", payload.hostId)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(WakeNotificationRoute.EXTRA_HOST_ID, route.hostId)
+            route.groupId?.let { putExtra(WakeNotificationRoute.EXTRA_GROUP_ID, it) }
+            route.itemId?.let { putExtra(WakeNotificationRoute.EXTRA_ITEM_ID, it) }
         }
+        val requestCode = route.requestCode()
         val pendingIntent = PendingIntent.getActivity(
             context,
-            payload.hostId.hashCode(),
+            requestCode,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

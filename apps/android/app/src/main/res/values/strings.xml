@@ -108,6 +108,8 @@
     <string name="pair_default_device_name">Android Companion</string>
     <string name="pair_scan_hint">Scan the pairing QR code generated on your host</string>
     <string name="pair_open_camera">Open camera</string>
+    <string name="pair_camera_denied_hint">Camera permission is disabled. Enable it in App Settings to scan QR codes.</string>
+    <string name="pair_open_settings">Open app settings</string>
     <string name="pair_or_paste">Or paste pairing link</string>
     <string name="pair_input_placeholder">cccc://pair?host_id=… or JSON</string>
     <string name="pair_fill_demo">Fill demo code</string>

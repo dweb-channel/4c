@@ -1,8 +1,14 @@
 package io.cccc.companion.ui.pairing
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -41,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.cccc.companion.R
 import io.cccc.companion.core.model.DevicePairingPayload
 import io.cccc.companion.ui.i18n.labelRes
@@ -69,6 +81,8 @@ fun PairHostScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = remember(context) { context.findActivity() }
     val defaultDeviceName = stringResource(R.string.pair_default_device_name)
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -76,10 +90,36 @@ fun PairHostScreen(
                 == PackageManager.PERMISSION_GRANTED
         )
     }
+    var cameraPermanentlyDenied by remember { mutableStateOf(false) }
+
+    // 从系统设置页开启相机权限返回后自动刷新权限状态
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                hasCameraPermission = granted
+                if (granted) {
+                    cameraPermanentlyDenied = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        cameraPermanentlyDenied = if (granted) {
+            false
+        } else {
+            val shouldShowRationale = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA)
+            } ?: false
+            !shouldShowRationale
+        }
     }
 
     var manualInput by remember { mutableStateOf(initialRawPayload.orEmpty()) }
@@ -164,11 +204,34 @@ fun PairHostScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = stringResource(R.string.pair_scan_hint),
-                            style = MaterialTheme.typography.titleSmall
+                            text = stringResource(
+                                if (cameraPermanentlyDenied) {
+                                    R.string.pair_camera_denied_hint
+                                } else {
+                                    R.string.pair_scan_hint
+                                }
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center
                         )
-                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                            Text(stringResource(R.string.pair_open_camera))
+                        if (cameraPermanentlyDenied) {
+                            Button(
+                                onClick = {
+                                    val settingsIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null)
+                                    ).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(settingsIntent) }
+                                }
+                            ) {
+                                Text(stringResource(R.string.pair_open_settings))
+                            }
+                        } else {
+                            Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                                Text(stringResource(R.string.pair_open_camera))
+                            }
                         }
                     }
                 }
@@ -390,4 +453,10 @@ fun PairHostScreen(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

@@ -16,6 +16,7 @@ import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
 import io.cccc.companion.core.model.OfflineAction
 import io.cccc.companion.core.model.OfflineActionKind
+import io.cccc.companion.nativecap.push.WakeNotificationRoute
 import io.cccc.companion.ui.i18n.UiText
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,9 @@ class CompanionViewModel(
 
     private val _isLocked = MutableStateFlow(biometricLockStore.isEnabled())
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+
+    private val _pendingNotificationRoute = MutableStateFlow<WakeNotificationRoute?>(null)
+    val pendingNotificationRoute: StateFlow<WakeNotificationRoute?> = _pendingNotificationRoute.asStateFlow()
 
     private val _feedback = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val feedback: SharedFlow<UiText> = _feedback.asSharedFlow()
@@ -386,6 +390,51 @@ class CompanionViewModel(
 
     fun unlock() {
         _isLocked.value = false
+    }
+
+    /**
+     * 暂存来自唤醒通知或 `cccc://open` 深链的直达目标；若处于生物识别锁屏态则待解锁后自动消费。
+     */
+    fun queueNotificationRoute(route: WakeNotificationRoute) {
+        _pendingNotificationRoute.value = route
+    }
+
+    fun consumePendingNotificationRouteIfUnlocked() {
+        if (_isLocked.value) return
+        val route = _pendingNotificationRoute.value ?: return
+        _pendingNotificationRoute.value = null
+        viewModelScope.launch {
+            var matched = route.findMatchingItem(adapter.snapshot.value.items)
+            if (matched == null) {
+                adapter.refreshHost(route.hostId)
+                matched = route.findMatchingItem(adapter.snapshot.value.items)
+            }
+            if (matched != null) {
+                _filter.update { current ->
+                    current.copy(
+                        selectedBucket = matched.bucket,
+                        selectedHostId = if (current.selectedHostId != null && current.selectedHostId != matched.hostId) {
+                            matched.hostId
+                        } else {
+                            current.selectedHostId
+                        },
+                        selectedGroupId = if (current.selectedGroupId != null && current.selectedGroupId != matched.groupId) {
+                            matched.groupId
+                        } else {
+                            current.selectedGroupId
+                        }
+                    )
+                }
+                openItemDetail(matched)
+            } else {
+                _filter.update { current ->
+                    current.copy(
+                        selectedHostId = route.hostId,
+                        selectedGroupId = route.groupId
+                    )
+                }
+            }
+        }
     }
 
     fun emitFeedback(message: UiText) {

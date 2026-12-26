@@ -38,8 +38,10 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 原生 CameraX + ZXing QR 码扫描视图（不依赖 Google Play 服务）。
@@ -53,10 +55,16 @@ fun QrScannerView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val detected = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
+    val boundProvider = remember { AtomicReference<ProcessCameraProvider?>(null) }
     val accent = MaterialTheme.colorScheme.primary
 
     DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
+        onDispose {
+            disposed.set(true)
+            runCatching { boundProvider.getAndSet(null)?.unbindAll() }
+            executor.shutdown()
+        }
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "qr_scan_line")
@@ -79,6 +87,11 @@ fun QrScannerView(
                 cameraProviderFuture.addListener({
                     val provider = runCatching { cameraProviderFuture.get() }.getOrNull()
                         ?: return@addListener
+                    if (disposed.get()) {
+                        runCatching { provider.unbindAll() }
+                        return@addListener
+                    }
+                    boundProvider.set(provider)
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
@@ -137,6 +150,116 @@ fun QrScannerView(
     }
 }
 
+internal data class LuminanceFrame(
+    val data: ByteArray,
+    val width: Int,
+    val height: Int
+)
+
+/**
+ * 纯 JVM YUV Y 平面紧致提取与顺时针旋转工具：
+ * 正确跳过硬件行对齐填充（rowStride > width）及非连续 pixelStride，避免扫码画面斜切。
+ */
+internal object YuvLuminanceExtractor {
+    fun extractTightY(
+        buffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int
+    ): ByteArray {
+        require(width > 0 && height > 0) { "invalid frame size: ${width}x$height" }
+        require(rowStride > 0 && pixelStride > 0) { "invalid stride: row=$rowStride pixel=$pixelStride" }
+        val dup = buffer.duplicate()
+        val remaining = dup.remaining()
+        val bytes = ByteArray(remaining)
+        dup.get(bytes)
+        return extractTightY(bytes, width, height, rowStride, pixelStride)
+    }
+
+    fun extractTightY(
+        source: ByteArray,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int
+    ): ByteArray {
+        require(width > 0 && height > 0) { "invalid frame size: ${width}x$height" }
+        require(rowStride > 0 && pixelStride > 0) { "invalid stride: row=$rowStride pixel=$pixelStride" }
+        val output = ByteArray(width * height)
+        if (pixelStride == 1 && rowStride == width && source.size >= output.size) {
+            System.arraycopy(source, 0, output, 0, output.size)
+            return output
+        }
+        for (row in 0 until height) {
+            val rowStart = row * rowStride
+            val destStart = row * width
+            if (rowStart >= source.size) break
+            if (pixelStride == 1) {
+                val copyLen = minOf(width, source.size - rowStart)
+                System.arraycopy(source, rowStart, output, destStart, copyLen)
+            } else {
+                for (col in 0 until width) {
+                    val srcIdx = rowStart + col * pixelStride
+                    if (srcIdx >= source.size) break
+                    output[destStart + col] = source[srcIdx]
+                }
+            }
+        }
+        return output
+    }
+
+    fun rotateClockwise(
+        tightY: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int
+    ): LuminanceFrame {
+        val normalized = ((rotationDegrees % 360) + 360) % 360
+        return when (normalized) {
+            90 -> {
+                val out = ByteArray(width * height)
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        out[x * height + (height - 1 - y)] = tightY[y * width + x]
+                    }
+                }
+                LuminanceFrame(out, height, width)
+            }
+            180 -> {
+                val out = ByteArray(width * height)
+                val last = width * height - 1
+                for (i in tightY.indices) {
+                    out[last - i] = tightY[i]
+                }
+                LuminanceFrame(out, width, height)
+            }
+            270 -> {
+                val out = ByteArray(width * height)
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        out[(width - 1 - x) * height + y] = tightY[y * width + x]
+                    }
+                }
+                LuminanceFrame(out, height, width)
+            }
+            else -> LuminanceFrame(tightY, width, height)
+        }
+    }
+
+    fun extractAndRotate(
+        buffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        rotationDegrees: Int
+    ): LuminanceFrame {
+        val tight = extractTightY(buffer, width, height, rowStride, pixelStride)
+        return rotateClockwise(tight, width, height, rotationDegrees)
+    }
+}
+
 private class ZxingQrAnalyzer(
     private val onResult: (String) -> Unit
 ) : ImageAnalysis.Analyzer {
@@ -154,18 +277,23 @@ private class ZxingQrAnalyzer(
         try {
             if (image.format != ImageFormat.YUV_420_888) return
             val yPlane = image.planes[0]
-            val buffer = yPlane.buffer
-            val data = ByteArray(buffer.remaining())
-            buffer.get(data)
+            val frame = YuvLuminanceExtractor.extractAndRotate(
+                buffer = yPlane.buffer,
+                width = image.width,
+                height = image.height,
+                rowStride = yPlane.rowStride,
+                pixelStride = yPlane.pixelStride,
+                rotationDegrees = image.imageInfo.rotationDegrees
+            )
 
             val source = PlanarYUVLuminanceSource(
-                data,
-                image.width,
-                image.height,
+                frame.data,
+                frame.width,
+                frame.height,
                 0,
                 0,
-                image.width,
-                image.height,
+                frame.width,
+                frame.height,
                 false
             )
             val bitmap = BinaryBitmap(HybridBinarizer(source))
