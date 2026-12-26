@@ -22,6 +22,15 @@ public struct PairingView: View {
     @State private var errorMessage: String?
     @State private var isSubmitting: Bool = false
     @State private var isScannerActive: Bool = true
+    @FocusState private var isPayloadFocused: Bool
+
+    private var hasHardwareCamera: Bool {
+        #if os(iOS)
+        AVCaptureDevice.default(for: .video) != nil
+        #else
+        false
+        #endif
+    }
 
     public init(store: CompanionStore) {
         self.store = store
@@ -57,6 +66,7 @@ public struct PairingView: View {
                 }
                 .padding(CompanionTheme.Spacing.md)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(CompanionTheme.canvas.ignoresSafeArea())
             .navigationTitle("Pair host")
             #if os(iOS)
@@ -65,6 +75,12 @@ public struct PairingView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isPayloadFocused = false
+                    }
                 }
                 if parsedPayload != nil {
                     ToolbarItem(placement: .primaryAction) {
@@ -86,24 +102,21 @@ public struct PairingView: View {
     private var scannerSection: some View {
         ZStack {
             #if os(iOS)
-            QRCodeScannerRepresentable(isRunning: $isScannerActive) { scanned in
-                handleRawPayload(scanned)
+            if hasHardwareCamera {
+                QRCodeScannerRepresentable(isRunning: $isScannerActive) { scanned in
+                    handleRawPayload(scanned)
+                }
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
+                    .frame(width: 196, height: 196)
+            } else {
+                cameraUnavailablePlaceholder
             }
             #else
-            Rectangle()
-                .fill(CompanionTheme.secondarySurface)
-                .overlay {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 42, weight: .ultraLight))
-                        .foregroundStyle(CompanionTheme.inkTertiary)
-                }
+            cameraUnavailablePlaceholder
             #endif
-
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                .frame(width: 196, height: 196)
         }
-        .frame(height: 260)
+        .frame(height: hasHardwareCamera ? 260 : 168)
         .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
@@ -111,15 +124,55 @@ public struct PairingView: View {
         )
     }
 
+    private var cameraUnavailablePlaceholder: some View {
+        Rectangle()
+            .fill(CompanionTheme.secondarySurface)
+            .overlay {
+                VStack(spacing: 8) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 34, weight: .light))
+                        .foregroundStyle(CompanionTheme.inkTertiary)
+                    Text("Camera unavailable")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(CompanionTheme.inkSecondary)
+                }
+            }
+    }
+
     private var manualPasteSection: some View {
         VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
-            Text("Or paste pairing payload")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(CompanionTheme.inkSecondary)
+            HStack {
+                Text("Or paste pairing payload")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                Spacer()
+                #if os(iOS)
+                PasteButton(payloadType: String.self) { items in
+                    if let pasted = items.first,
+                       !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        rawQRInput = pasted
+                        handleRawPayload(pasted)
+                    } else {
+                        errorMessage = "Clipboard is empty."
+                        CompanionHaptics.warning()
+                    }
+                }
+                .labelStyle(.titleAndIcon)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(CompanionTheme.accentCharcoal)
+                #endif
+            }
 
             TextField("Paste QR JSON or cccc://pair link", text: $rawQRInput, axis: .vertical)
                 .lineLimit(2...5)
                 .font(.footnote.monospaced())
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+                .focused($isPayloadFocused)
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
@@ -131,6 +184,7 @@ public struct PairingView: View {
                 )
 
             Button {
+                isPayloadFocused = false
                 handleRawPayload(rawQRInput)
             } label: {
                 Text("Continue")
@@ -294,6 +348,7 @@ public struct PairingView: View {
         errorMessage = nil
         do {
             let payload = try QRPairingParser.parse(raw)
+            isPayloadFocused = false
             withAnimation(CompanionMotion.snappy) {
                 parsedPayload = payload
                 isScannerActive = false
