@@ -2,12 +2,14 @@
 //!
 //! 职责边界：
 //! - 复用仓库 `web/dist` 与本地/外部 daemon Web UI，不复制前端业务代码。
-//! - 协调 `SidecarManager`、`DaemonBridgeClient`、`TrayController`、`NotificationDispatcher`、
-//!   全局快捷键与自动更新骨架。
+//! - 远端多 Host 配对、纯 Ed25519 签名、SQLite 缓存、离线幂等队列与 `mark_read` 统一委托给 `crates/cccc-client-core`。
+//! - 保留本机免配对回环 sidecar / 外部 daemon 的直连探测、SSE 唤醒与 WebView 导航体验。
 
 mod client_bridge;
+mod client_dto;
 mod config;
 mod notifications;
+mod secure_store;
 mod shortcut;
 mod sidecar;
 mod tray;
@@ -22,11 +24,12 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, broadcast::error::RecvError};
 
 use crate::client_bridge::{
-    DaemonBridgeClient, EVENT_DAEMON_STATUS_CHANGED, EVENT_NEEDS_YOU_UPDATED, GroupSummary,
-    NeedsYouSnapshot, NeedsYouSource,
+    ActionRequest, ActionViewDto, CoreEventDto, DaemonBridgeClient, EVENT_CLIENT_CORE,
+    EVENT_DAEMON_STATUS_CHANGED, EVENT_NEEDS_YOU_UPDATED, GroupSummary, HostViewDto,
+    NeedsYouSnapshot, RemoteInboxDto, RemoteMessageDto,
 };
 use crate::config::{DaemonMode, ShellConfig};
 use crate::notifications::NotificationDispatcher;
@@ -58,17 +61,18 @@ struct AppState {
 }
 
 impl AppState {
-    fn new(config: ShellConfig, resource_dir: Option<std::path::PathBuf>) -> Self {
-        Self {
+    fn new(config: ShellConfig, resource_dir: Option<std::path::PathBuf>) -> Result<Self, String> {
+        let bridge = DaemonBridgeClient::open(&config.client_db_path)?;
+        Ok(Self {
             sidecar: SidecarManager::new(config, resource_dir),
-            bridge: DaemonBridgeClient::new(),
+            bridge,
             tray: TrayController::new(),
             notifications: NotificationDispatcher::new(),
             needs_you: Arc::new(Mutex::new(NeedsYouSnapshot::default())),
             refresh_notify: Arc::new(Notify::new()),
             quitting: Arc::new(AtomicBool::new(false)),
             last_navigated_url: Arc::new(Mutex::new(None)),
-        }
+        })
     }
 
     fn current_needs_you(&self) -> NeedsYouSnapshot {
@@ -90,7 +94,7 @@ impl AppState {
 }
 
 // ============================================================================
-// Tauri Commands（为 #22 / #23 前端桥接预留的稳定接口）
+// 既有 Tauri Commands（保持零退化兼容）
 // ============================================================================
 
 #[tauri::command]
@@ -105,6 +109,7 @@ async fn get_needs_you(
     refresh: Option<bool>,
 ) -> Result<NeedsYouSnapshot, String> {
     if refresh.unwrap_or(false) {
+        let _ = state.bridge.refresh_hosts(None).await;
         let snapshot = refresh_needs_you_once(&app, &state).await;
         return Ok(snapshot);
     }
@@ -113,10 +118,8 @@ async fn get_needs_you(
 
 #[tauri::command]
 async fn list_groups(state: State<'_, AppState>) -> Result<Vec<GroupSummary>, String> {
-    let Some(base_url) = state.sidecar.active_base_url() else {
-        return Err("当前未连接到任何 4C daemon。".to_owned());
-    };
-    state.bridge.fetch_groups(&base_url).await
+    let local_base = state.sidecar.active_base_url();
+    state.bridge.fetch_groups(local_base.as_deref()).await
 }
 
 #[tauri::command]
@@ -178,6 +181,132 @@ async fn check_for_updates(app: AppHandle) -> UpdateCheckResult {
 }
 
 // ============================================================================
+// 共享 ClientCore 多 Host Tauri Commands（配对 / 签名请求 / 离线队列 / mark_read）
+// ============================================================================
+
+#[tauri::command]
+async fn pair_remote_host(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    base_url: Option<String>,
+    qr_payload: String,
+    device_name: Option<String>,
+    label: Option<String>,
+) -> Result<HostViewDto, String> {
+    let host = state
+        .bridge
+        .pair_host(
+            base_url,
+            qr_payload,
+            device_name.unwrap_or_default(),
+            label.unwrap_or_default(),
+        )
+        .await?;
+    let _ = refresh_needs_you_once(&app, &state).await;
+    Ok(host)
+}
+
+#[tauri::command]
+fn list_remote_hosts(state: State<'_, AppState>) -> Result<Vec<HostViewDto>, String> {
+    state.bridge.list_hosts()
+}
+
+#[tauri::command]
+async fn set_remote_host_address(
+    state: State<'_, AppState>,
+    host_id: String,
+    base_url: String,
+) -> Result<(), String> {
+    state.bridge.set_host_address(host_id, base_url).await
+}
+
+#[tauri::command]
+async fn remove_remote_host(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+) -> Result<(), String> {
+    state.bridge.remove_host(host_id).await?;
+    let _ = refresh_needs_you_once(&app, &state).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn refresh_remote_hosts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: Option<String>,
+) -> Result<NeedsYouSnapshot, String> {
+    let _ = state.bridge.refresh_hosts(host_id).await?;
+    Ok(refresh_needs_you_once(&app, &state).await)
+}
+
+#[tauri::command]
+fn get_remote_inbox(state: State<'_, AppState>) -> Result<RemoteInboxDto, String> {
+    state.bridge.remote_inbox()
+}
+
+#[tauri::command]
+async fn get_remote_messages(
+    state: State<'_, AppState>,
+    host_id: String,
+    group_id: String,
+    limit: Option<u32>,
+    sync: Option<bool>,
+) -> Result<Vec<RemoteMessageDto>, String> {
+    state
+        .bridge
+        .remote_messages(host_id, group_id, limit.unwrap_or(50), sync.unwrap_or(true))
+        .await
+}
+
+#[tauri::command]
+async fn mark_remote_read(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+    group_id: String,
+    event_id: String,
+) -> Result<(), String> {
+    state.bridge.mark_read(host_id, group_id, event_id).await?;
+    let _ = refresh_needs_you_once(&app, &state).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn submit_remote_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+    request: ActionRequest,
+    idempotency_key: Option<String>,
+) -> Result<ActionViewDto, String> {
+    let view = state
+        .bridge
+        .submit_action(host_id, request, idempotency_key)
+        .await?;
+    let _ = refresh_needs_you_once(&app, &state).await;
+    Ok(view)
+}
+
+#[tauri::command]
+fn list_remote_actions(
+    state: State<'_, AppState>,
+    host_id: String,
+) -> Result<Vec<ActionViewDto>, String> {
+    state.bridge.list_actions(host_id)
+}
+
+#[tauri::command]
+fn discard_remote_action(
+    state: State<'_, AppState>,
+    host_id: String,
+    action_id: String,
+) -> Result<bool, String> {
+    state.bridge.discard_action(host_id, action_id)
+}
+
+// ============================================================================
 // 应用入口与生命周期协调
 // ============================================================================
 
@@ -196,12 +325,23 @@ pub fn run() {
             open_logs_dir,
             focus_main_window,
             check_for_updates,
+            pair_remote_host,
+            list_remote_hosts,
+            set_remote_host_address,
+            remove_remote_host,
+            refresh_remote_hosts,
+            get_remote_inbox,
+            get_remote_messages,
+            mark_remote_read,
+            submit_remote_action,
+            list_remote_actions,
+            discard_remote_action,
         ])
         .setup(|app| {
             let config = ShellConfig::load();
             let wake_shortcut = config.persisted.wake_shortcut.clone();
             let resource_dir = app.path().resource_dir().ok();
-            let state = AppState::new(config, resource_dir);
+            let state = AppState::new(config, resource_dir).map_err(std::io::Error::other)?;
             let initial_status = state.sidecar.status();
 
             app.manage(state.clone());
@@ -222,7 +362,7 @@ pub fn run() {
                 eprintln!("[4c-mac-tauri] {err}");
             }
 
-            // 启动后台协调任务：daemon 探测/拉起、SSE 订阅、needs-you 刷新与更新检查
+            // 启动后台协调任务：ClientCore 多 Host 同步 + 本机免配对 daemon 探测与 SSE 唤醒
             spawn_background_loops(app.handle().clone(), state);
 
             Ok(())
@@ -246,8 +386,9 @@ pub fn run() {
             state.quitting.store(true, Ordering::SeqCst);
         }
         RunEvent::Exit => {
-            // 仅清理本壳自己托管的 sidecar，绝不触碰外部 daemon
+            // 停止 ClientCore 远端后台任务，并仅清理本壳自己托管的 sidecar，绝不触碰外部 daemon
             let state = app_handle.state::<AppState>();
+            state.bridge.stop_core();
             state.sidecar.stop_managed();
         }
         _ => {}
@@ -347,6 +488,7 @@ fn handle_tray_menu(app: &AppHandle, state: &AppState, menu_id: &str) {
         }
         MENU_QUIT => {
             state.quitting.store(true, Ordering::SeqCst);
+            state.bridge.stop_core();
             state.sidecar.stop_managed();
             app.exit(0);
         }
@@ -368,7 +510,34 @@ fn spawn_mode_switch(app: AppHandle, state: AppState, mode: DaemonMode) {
 }
 
 fn spawn_background_loops(app: AppHandle, state: AppState) {
-    // 1. 启动探活/拉起 daemon + 定期健康检查与 needs-you 轮询
+    // 1. 启动共享 ClientCore 多 Host 实时同步，并转发 CoreEvent 唤醒聚合刷新
+    let core_app = app.clone();
+    let core_state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut rx = core_state.bridge.subscribe_core_events();
+        if let Err(err) = core_state.bridge.start_core().await {
+            eprintln!("[4c-mac-tauri] 启动 client-core 失败: {err}");
+        }
+        loop {
+            if core_state.quitting.load(Ordering::SeqCst) {
+                break;
+            }
+            match rx.recv().await {
+                Ok(event) => {
+                    let dto = CoreEventDto::from(event);
+                    let _ = core_app.emit(EVENT_CLIENT_CORE, &dto);
+                    core_state.refresh_notify.notify_one();
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let _ = core_app.emit(EVENT_CLIENT_CORE, &CoreEventDto::Resync);
+                    core_state.refresh_notify.notify_one();
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+
+    // 2. 启动本机免配对回环 daemon 探活/拉起 + 定期健康检查与聚合 needs-you 轮询
     let poll_app = app.clone();
     let poll_state = state.clone();
     tauri::async_runtime::spawn(async move {
@@ -400,7 +569,7 @@ fn spawn_background_loops(app: AppHandle, state: AppState) {
         }
     });
 
-    // 2. SSE 实时事件流订阅：捕获待回复/审批变更后立刻触发刷新，降低通知延迟
+    // 3. 本机免配对回环 daemon 的 SSE 唤醒（已配对远端 Host 的 SSE 由 ClientCore 内部接管）
     let sse_state = state.clone();
     tauri::async_runtime::spawn(async move {
         let mut backoff = STREAM_RETRY_MIN;
@@ -415,7 +584,7 @@ fn spawn_background_loops(app: AppHandle, state: AppState) {
             let notify = sse_state.refresh_notify.clone();
             let result = sse_state
                 .bridge
-                .watch_event_stream(&base_url, move || {
+                .watch_local_event_stream(&base_url, move || {
                     notify.notify_one();
                 })
                 .await;
@@ -428,7 +597,7 @@ fn spawn_background_loops(app: AppHandle, state: AppState) {
         }
     });
 
-    // 3. 定时更新检查（未配置真实公钥时直接跳过）
+    // 4. 定时更新检查（未配置真实公钥时直接跳过）
     let update_app = app;
     let update_state = state;
     tauri::async_runtime::spawn(async move {
@@ -448,13 +617,8 @@ fn spawn_background_loops(app: AppHandle, state: AppState) {
 }
 
 async fn refresh_needs_you_once(app: &AppHandle, state: &AppState) -> NeedsYouSnapshot {
-    let snapshot = match state.sidecar.active_base_url() {
-        Some(base_url) => state.bridge.fetch_needs_you(&base_url).await,
-        None => NeedsYouSnapshot {
-            source: NeedsYouSource::Offline,
-            ..NeedsYouSnapshot::default()
-        },
-    };
+    let local_base = state.sidecar.active_base_url();
+    let snapshot = state.bridge.fetch_needs_you(local_base.as_deref()).await;
 
     state.tray.update_needs_you(&snapshot);
     state.notifications.process_snapshot(app, &snapshot);

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
-use crate::client_bridge::{NeedsYouItem, NeedsYouKind, NeedsYouSnapshot, NeedsYouSource};
+use crate::client_bridge::{
+    NeedsYouItem, NeedsYouKind, NeedsYouSnapshot, NeedsYouSource, is_urgent_kind,
+};
 
 const BATCH_MERGE_THRESHOLD: usize = 3;
 
@@ -72,10 +74,16 @@ impl NotificationDispatcher {
         }
 
         for item in new_items {
+            let scope = match item.host_label.as_deref() {
+                Some(label) if !label.is_empty() && label != "本机" => {
+                    format!("[{label}] {}", item.group_title)
+                }
+                _ => item.group_title.clone(),
+            };
             let title = match item.kind {
-                NeedsYouKind::WaitingApproval => format!("需要你审批 · {}", item.group_title),
-                NeedsYouKind::WaitingReply => format!("等待你回复 · {}", item.group_title),
-                NeedsYouKind::MemberError => format!("成员异常 · {}", item.group_title),
+                NeedsYouKind::WaitingApproval => format!("需要你审批 · {scope}"),
+                NeedsYouKind::WaitingReply => format!("等待你回复 · {scope}"),
+                NeedsYouKind::MemberError => format!("成员异常 · {scope}"),
                 NeedsYouKind::DoneUnread => continue,
             };
             let body = item
@@ -99,7 +107,7 @@ impl NotificationDispatcher {
         let urgent_items: Vec<&NeedsYouItem> = snapshot
             .items
             .iter()
-            .filter(|item| item.kind.is_urgent())
+            .filter(|item| is_urgent_kind(item.kind))
             .collect();
         let current_ids: HashSet<String> =
             urgent_items.iter().map(|item| item.id.clone()).collect();

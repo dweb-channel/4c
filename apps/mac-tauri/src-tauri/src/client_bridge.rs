@@ -1,73 +1,62 @@
-//! Daemon 桥接层：对齐 Epic #21 的 `#22`（`GET /api/v1/needs-you`）与 `#23`（`cccc-client-core`）契约。
-//!
-//! 当前阶段通过 HTTP/SSE 直接与本地或外部 daemon 通信，并对尚未合入 `#22` 的旧版 daemon
-//! 优雅回退到 `/api/v1/reply-requests/summary` 与 `/api/v1/groups`。
-//! 待 `#23` `crates/cccc-client-core` 落盘后，只需替换本模块内部传输实现，
-//! 上层 Tauri Commands、菜单栏与原生通知接口保持零破坏性变更。
+//! Daemon 桥接层：基于共享 `crates/cccc-client-core` 统一管理多 Host 配对、Ed25519 签名、
+//! SQLite 缓存、离线幂等动作队列与 `mark_read`，同时保留本机免配对回环 daemon 的兼容路径。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use cccc_client_core::{ClientCore, ClientError, CoreEvent, HostStatus};
+pub use cccc_contracts::needs_you::NeedsYouKind;
+use cccc_contracts::needs_you::{NeedsYouItem as ContractNeedsYouItem, NeedsYouSummary};
 use futures_util::StreamExt;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::broadcast;
+
+pub use crate::client_dto::{
+    ActionViewDto, CoreEventDto, HostViewDto, RemoteInboxDto, RemoteMessageDto,
+};
+use crate::secure_store::MacKeychainStore;
+
+pub use cccc_client_core::ActionRequest;
 
 pub const EVENT_NEEDS_YOU_UPDATED: &str = "cccc://needs-you-updated";
 pub const EVENT_DAEMON_STATUS_CHANGED: &str = "cccc://daemon-status-changed";
+pub const EVENT_CLIENT_CORE: &str = "cccc://client-core-event";
 pub const EVENT_UPDATE_AVAILABLE: &str = "cccc://update-available";
 
-const API_TIMEOUT: Duration = Duration::from_secs(5);
-const STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_API_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 待处理项类型，严格对齐 Issue #22 `GET /api/v1/needs-you` 契约。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NeedsYouKind {
-    WaitingApproval,
-    WaitingReply,
-    MemberError,
-    DoneUnread,
+/// 强提醒分类：菜单栏强角标与桌面弹窗仅聚焦需人工介入的 3 类，避免将 `done_unread` 误报。
+pub fn is_urgent_kind(kind: NeedsYouKind) -> bool {
+    matches!(
+        kind,
+        NeedsYouKind::WaitingApproval | NeedsYouKind::WaitingReply | NeedsYouKind::MemberError
+    )
 }
 
-impl NeedsYouKind {
-    pub fn from_raw(raw: &str) -> Self {
-        let normalized = raw.trim().to_ascii_lowercase().replace('-', "_");
-        match normalized.as_str() {
-            "waiting_approval" => Self::WaitingApproval,
-            "waiting_reply" => Self::WaitingReply,
-            "member_error" => Self::MemberError,
-            "done_unread" => Self::DoneUnread,
-            other if other.contains("approv") || other.contains("confirm") => Self::WaitingApproval,
-            other if other.contains("error") || other.contains("fail") => Self::MemberError,
-            other if other.contains("done") || other.contains("unread") => Self::DoneUnread,
-            _ => Self::WaitingReply,
-        }
-    }
-
-    pub fn as_key(self) -> &'static str {
-        match self {
-            Self::WaitingApproval => "waiting_approval",
-            Self::WaitingReply => "waiting_reply",
-            Self::MemberError => "member_error",
-            Self::DoneUnread => "done_unread",
-        }
-    }
-
-    /// 强提醒分类：菜单栏强角标与系统弹窗通知仅聚焦需人工介入的 3 类，避免将普通 `done_unread` 误报。
-    pub fn is_urgent(self) -> bool {
-        matches!(
-            self,
-            Self::WaitingApproval | Self::WaitingReply | Self::MemberError
-        )
+fn kind_key(kind: NeedsYouKind) -> &'static str {
+    match kind {
+        NeedsYouKind::WaitingApproval => "waiting_approval",
+        NeedsYouKind::WaitingReply => "waiting_reply",
+        NeedsYouKind::MemberError => "member_error",
+        NeedsYouKind::DoneUnread => "done_unread",
     }
 }
 
-/// 单条需要用户关注的条目。
+/// 单条需要用户关注的条目（聚合本机回环与 `ClientCore` 已配对远端 Host）。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NeedsYouItem {
-    /// 稳定去重键（优先取 action_payload/resolution 事件 ID，再回退确定性内容键，不依赖列表顺序）。
+    /// 跨 Host 唯一且刷新间稳定的去重键。
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_label: Option<String>,
     pub group_id: String,
     pub group_title: String,
     pub kind: NeedsYouKind,
@@ -77,11 +66,15 @@ pub struct NeedsYouItem {
     pub since: Option<String>,
 }
 
-/// 数据来源标记，方便前端与诊断区分 `#22` 正式接口与兼容回退路径。
+/// 数据来源标记，便于前端与诊断区分共享核心、本机回环或兼容回退路径。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NeedsYouSource {
+    /// 聚合自 `cccc-client-core`（含已配对远端 Host，可能同时合并本机免配对回环）。
+    ClientCore,
+    /// 本机免配对回环 `/api/v1/needs-you`。
     NeedsYouApi,
+    /// 旧版未合入 `#22` 的本机 daemon 兼容回退。
     LegacyFallback,
     #[default]
     Offline,
@@ -90,160 +83,377 @@ pub enum NeedsYouSource {
 /// 聚合后的 `needs-you` 快照，同时服务于菜单栏计数、原生通知与 Tauri Command。
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NeedsYouSnapshot {
-    /// 与 `#22` `total_count` 对齐的总条目数。
     pub total_count: usize,
-    /// 强提醒计数（`waiting_approval + waiting_reply + member_error`，用于菜单栏角标）。
     pub urgent_count: usize,
     pub waiting_approval: usize,
     pub waiting_reply: usize,
     pub member_error: usize,
     pub done_unread: usize,
+    pub paired_host_count: usize,
+    pub online_host_count: usize,
     pub items: Vec<NeedsYouItem>,
     pub source: NeedsYouSource,
     pub degraded_reason: Option<String>,
 }
 
-/// 面向桌面壳的轻量群组摘要。
+/// 面向桌面壳的轻量群组摘要（保持既有前端字段兼容，并附带可选 `host_id`）。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GroupSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
     pub group_id: String,
     pub title: String,
     pub state: Option<String>,
     pub running_actors: usize,
 }
 
-/// Daemon 桥接客户端。
+/// 统一桥接客户端：远端多 Host 全部委托给 `cccc_client_core::ClientCore`，
+/// 同时保留本机免配对回环 daemon 的直连兼容路径。
 #[derive(Clone)]
 pub struct DaemonBridgeClient {
-    http: Client,
-    stream_http: Client,
+    core: Arc<ClientCore>,
+    local_http: Client,
+    local_stream_http: Client,
 }
 
 impl DaemonBridgeClient {
-    pub fn new() -> Self {
-        let http = Client::builder()
-            .timeout(API_TIMEOUT)
+    /// 打开共享 `ClientCore`（SQLite 持久化 + macOS Keychain 私钥存储）并初始化本机回环 HTTP 客户端。
+    pub fn open(database_path: &Path) -> Result<Self, String> {
+        if let Some(parent) = database_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("创建 client-core 数据目录失败: {err}"))?;
+        }
+        let core = ClientCore::open(
+            database_path.to_string_lossy().into_owned(),
+            Arc::new(MacKeychainStore),
+        )
+        .map_err(format_core_error)?;
+
+        let local_http = Client::builder()
+            .timeout(LOCAL_API_TIMEOUT)
             .no_proxy()
             .build()
             .unwrap_or_else(|_| Client::new());
-        // SSE 长连接不设整体读取超时，仅保留建连超时
-        let stream_http = Client::builder()
-            .connect_timeout(STREAM_CONNECT_TIMEOUT)
+        let local_stream_http = Client::builder()
+            .connect_timeout(LOCAL_STREAM_CONNECT_TIMEOUT)
             .no_proxy()
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { http, stream_http }
+
+        Ok(Self {
+            core,
+            local_http,
+            local_stream_http,
+        })
     }
 
-    /// 拉取 `needs-you` 待处理快照：优先 `#22` 契约，404/501 时自动回退现有 API。
-    pub async fn fetch_needs_you(&self, base_url: &str) -> NeedsYouSnapshot {
-        let endpoint = format!("{}/api/v1/needs-you", base_url.trim_end_matches('/'));
-        match self.http.get(&endpoint).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                if let Ok(json) = resp.json::<Value>().await
-                    && let Some(snapshot) = parse_needs_you_v1(&json)
-                {
-                    return snapshot;
+    // ------------------------------------------------------------------------
+    // 共享 ClientCore 生命周期与多 Host 能力
+    // ------------------------------------------------------------------------
+
+    pub async fn start_core(&self) -> Result<(), String> {
+        self.core.clone().start().await.map_err(format_core_error)
+    }
+
+    pub fn stop_core(&self) {
+        self.core.stop();
+    }
+
+    pub fn subscribe_core_events(&self) -> broadcast::Receiver<CoreEvent> {
+        self.core.subscribe()
+    }
+
+    pub async fn pair_host(
+        &self,
+        base_url: Option<String>,
+        qr_payload: String,
+        device_name: String,
+        label: String,
+    ) -> Result<HostViewDto, String> {
+        let name = if device_name.trim().is_empty() {
+            "4C Mac".to_owned()
+        } else {
+            device_name
+        };
+        self.core
+            .clone()
+            .pair(base_url, qr_payload, name, label)
+            .await
+            .map(Into::into)
+            .map_err(format_core_error)
+    }
+
+    pub fn list_hosts(&self) -> Result<Vec<HostViewDto>, String> {
+        self.core
+            .hosts()
+            .map(|hosts| hosts.into_iter().map(Into::into).collect())
+            .map_err(format_core_error)
+    }
+
+    pub async fn set_host_address(&self, host_id: String, base_url: String) -> Result<(), String> {
+        self.core
+            .clone()
+            .set_host_address(host_id, base_url)
+            .await
+            .map_err(format_core_error)
+    }
+
+    pub async fn remove_host(&self, host_id: String) -> Result<(), String> {
+        self.core
+            .remove_host(host_id)
+            .await
+            .map_err(format_core_error)
+    }
+
+    pub async fn refresh_hosts(&self, host_id: Option<String>) -> Result<RemoteInboxDto, String> {
+        if let Some(id) = host_id.filter(|v| !v.trim().is_empty()) {
+            self.core
+                .refresh_host(id)
+                .await
+                .map_err(format_core_error)?;
+            return self.remote_inbox();
+        }
+        self.core
+            .refresh()
+            .await
+            .map(Into::into)
+            .map_err(format_core_error)
+    }
+
+    pub fn remote_inbox(&self) -> Result<RemoteInboxDto, String> {
+        self.core.inbox().map(Into::into).map_err(format_core_error)
+    }
+
+    pub async fn remote_messages(
+        &self,
+        host_id: String,
+        group_id: String,
+        limit: u32,
+        sync: bool,
+    ) -> Result<Vec<RemoteMessageDto>, String> {
+        let messages = if sync {
+            self.core.sync_messages(host_id, group_id, limit).await
+        } else {
+            self.core.messages(host_id, group_id, limit)
+        };
+        messages
+            .map(|list| list.into_iter().map(Into::into).collect())
+            .map_err(format_core_error)
+    }
+
+    pub async fn mark_read(
+        &self,
+        host_id: String,
+        group_id: String,
+        event_id: String,
+    ) -> Result<(), String> {
+        self.core
+            .mark_read(host_id, group_id, event_id)
+            .await
+            .map_err(format_core_error)
+    }
+
+    pub async fn submit_action(
+        &self,
+        host_id: String,
+        request: ActionRequest,
+        idempotency_key: Option<String>,
+    ) -> Result<ActionViewDto, String> {
+        self.core
+            .submit(host_id, request, idempotency_key)
+            .await
+            .map(Into::into)
+            .map_err(format_core_error)
+    }
+
+    pub fn list_actions(&self, host_id: String) -> Result<Vec<ActionViewDto>, String> {
+        self.core
+            .actions(host_id)
+            .map(|list| list.into_iter().map(Into::into).collect())
+            .map_err(format_core_error)
+    }
+
+    pub fn discard_action(&self, host_id: String, action_id: String) -> Result<bool, String> {
+        self.core
+            .discard_action(host_id, action_id)
+            .map_err(format_core_error)
+    }
+
+    // ------------------------------------------------------------------------
+    // 聚合视图：合并 ClientCore 已配对远端 Host + 本机免配对回环 daemon
+    // ------------------------------------------------------------------------
+
+    /// 拉取聚合后的 `needs-you` 快照：
+    /// 1. 优先读取 `ClientCore` 本地 SQLite 缓存的已配对多 Host 收件箱（无阻塞）；
+    /// 2. 如存在本机免配对回环 daemon 且其 `host_id` 未与已配对 Host 重复，则合并本机条目。
+    pub async fn fetch_needs_you(&self, local_base_url: Option<&str>) -> NeedsYouSnapshot {
+        let mut items: Vec<NeedsYouItem> = Vec::new();
+        let mut paired_host_ids: HashSet<String> = HashSet::new();
+        let mut paired_host_count = 0usize;
+        let mut online_host_count = 0usize;
+        let mut degraded_reason: Option<String> = None;
+
+        match self.core.inbox() {
+            Ok(inbox) => {
+                paired_host_count = inbox.hosts.len();
+                let mut host_labels: HashMap<String, String> = HashMap::new();
+                for host in &inbox.hosts {
+                    paired_host_ids.insert(host.host_id.clone());
+                    if host.status == HostStatus::Online {
+                        online_host_count = online_host_count.saturating_add(1);
+                    }
+                    let label = if host.label.trim().is_empty() {
+                        host.host_id.clone()
+                    } else {
+                        host.label.clone()
+                    };
+                    host_labels.insert(host.host_id.clone(), label);
+                }
+
+                let mut group_titles: HashMap<(String, String), String> = HashMap::new();
+                for group in &inbox.groups {
+                    group_titles.insert(
+                        (group.host_id.clone(), group.group_id.clone()),
+                        group.title.clone(),
+                    );
+                }
+
+                for entry in inbox.entries {
+                    let group_title = group_titles
+                        .get(&(entry.host_id.clone(), entry.group_id.clone()))
+                        .cloned()
+                        .unwrap_or_else(|| entry.group_id.clone());
+                    let host_label = host_labels.get(&entry.host_id).cloned();
+                    let title = default_item_title(entry.kind, &group_title);
+                    items.push(NeedsYouItem {
+                        id: entry.key,
+                        host_id: Some(entry.host_id),
+                        host_label,
+                        group_id: entry.group_id,
+                        group_title,
+                        kind: entry.kind,
+                        title,
+                        summary: non_empty(&entry.summary),
+                        actor_id: non_empty(&entry.actor_id),
+                        since: non_empty(&entry.since),
+                    });
                 }
             }
-            Ok(resp)
-                if matches!(
-                    resp.status(),
-                    StatusCode::NOT_FOUND
-                        | StatusCode::NOT_IMPLEMENTED
-                        | StatusCode::METHOD_NOT_ALLOWED
-                ) =>
-            {
-                // 当前 daemon 尚未实现 /api/v1/needs-you，静默走兼容回退
-            }
-            Ok(resp) => {
-                return NeedsYouSnapshot {
-                    source: NeedsYouSource::Offline,
-                    degraded_reason: Some(format!("needs-you 接口返回状态 {}", resp.status())),
-                    ..NeedsYouSnapshot::default()
-                };
-            }
             Err(err) => {
-                return NeedsYouSnapshot {
-                    source: NeedsYouSource::Offline,
-                    degraded_reason: Some(format!("连接 daemon 失败: {err}")),
-                    ..NeedsYouSnapshot::default()
-                };
+                degraded_reason = Some(format!("读取多 Host 缓存失败: {}", format_core_error(err)));
             }
         }
 
-        self.fetch_needs_you_legacy(base_url).await
-    }
-
-    /// 兼容当前 main 分支 daemon：组合 `/api/v1/reply-requests/summary` 与 `/api/v1/groups`。
-    async fn fetch_needs_you_legacy(&self, base_url: &str) -> NeedsYouSnapshot {
-        let groups = self.fetch_groups(base_url).await.unwrap_or_default();
-        let title_map: HashMap<String, String> = groups
-            .into_iter()
-            .map(|group| (group.group_id, group.title))
-            .collect();
-
-        let summary_url = format!(
-            "{}/api/v1/reply-requests/summary",
-            base_url.trim_end_matches('/')
-        );
-        let resp = match self.http.get(&summary_url).send().await {
-            Ok(resp) => resp,
-            Err(err) => {
-                return NeedsYouSnapshot {
-                    source: NeedsYouSource::Offline,
-                    degraded_reason: Some(format!("拉取待回复摘要失败: {err}")),
-                    ..NeedsYouSnapshot::default()
-                };
+        let mut local_source = NeedsYouSource::Offline;
+        if let Some(base_url) = local_base_url {
+            let local_fetch = self.fetch_local_needs_you(base_url).await;
+            local_source = local_fetch.source;
+            if degraded_reason.is_none() {
+                degraded_reason = local_fetch.degraded_reason;
             }
+            let duplicate_host = local_fetch
+                .host_id
+                .as_deref()
+                .is_some_and(|hid| paired_host_ids.contains(hid));
+            if !duplicate_host {
+                items.extend(local_fetch.items);
+            }
+        }
+
+        // 按契约优先级排序：waiting_approval -> waiting_reply -> member_error -> done_unread，同级最新优先
+        items.sort_by(|left, right| {
+            left.kind
+                .priority_rank()
+                .cmp(&right.kind.priority_rank())
+                .then_with(|| right.since.cmp(&left.since))
+        });
+
+        let waiting_approval = items
+            .iter()
+            .filter(|item| item.kind == NeedsYouKind::WaitingApproval)
+            .count();
+        let waiting_reply = items
+            .iter()
+            .filter(|item| item.kind == NeedsYouKind::WaitingReply)
+            .count();
+        let member_error = items
+            .iter()
+            .filter(|item| item.kind == NeedsYouKind::MemberError)
+            .count();
+        let done_unread = items
+            .iter()
+            .filter(|item| item.kind == NeedsYouKind::DoneUnread)
+            .count();
+        let urgent_count = waiting_approval
+            .saturating_add(waiting_reply)
+            .saturating_add(member_error);
+        let total_count = items.len();
+
+        let source = if paired_host_count > 0 {
+            NeedsYouSource::ClientCore
+        } else {
+            local_source
         };
 
-        if !resp.status().is_success() {
-            return NeedsYouSnapshot {
-                source: NeedsYouSource::LegacyFallback,
-                degraded_reason: Some(format!(
-                    "兼容端点 /api/v1/reply-requests/summary 返回 {}",
-                    resp.status()
-                )),
-                ..NeedsYouSnapshot::default()
-            };
+        NeedsYouSnapshot {
+            total_count,
+            urgent_count,
+            waiting_approval,
+            waiting_reply,
+            member_error,
+            done_unread,
+            paired_host_count,
+            online_host_count,
+            items,
+            source,
+            degraded_reason,
         }
+    }
 
-        let body: Value = match resp.json().await {
-            Ok(val) => val,
-            Err(err) => {
-                return NeedsYouSnapshot {
-                    source: NeedsYouSource::LegacyFallback,
-                    degraded_reason: Some(format!("解析待回复摘要失败: {err}")),
-                    ..NeedsYouSnapshot::default()
-                };
+    /// 拉取群组列表：合并本机免配对回环与 `ClientCore` 已配对远端 Host 群组。
+    pub async fn fetch_groups(
+        &self,
+        local_base_url: Option<&str>,
+    ) -> Result<Vec<GroupSummary>, String> {
+        let mut results: Vec<GroupSummary> = Vec::new();
+        let mut seen: HashSet<(Option<String>, String)> = HashSet::new();
+
+        if let Some(base_url) = local_base_url
+            && let Ok(local_groups) = self.fetch_local_groups(base_url).await
+        {
+            for group in local_groups {
+                seen.insert((group.host_id.clone(), group.group_id.clone()));
+                results.push(group);
             }
-        };
-
-        parse_legacy_reply_summary(&body, &title_map)
-    }
-
-    /// 拉取群组列表，供托盘、通知标题与前端桥接复用。
-    pub async fn fetch_groups(&self, base_url: &str) -> Result<Vec<GroupSummary>, String> {
-        let url = format!("{}/api/v1/groups", base_url.trim_end_matches('/'));
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|err| format!("请求 /api/v1/groups 失败: {err}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("/api/v1/groups 返回状态 {}", resp.status()));
         }
-        let body: Value = resp
-            .json()
-            .await
-            .map_err(|err| format!("解析 /api/v1/groups 失败: {err}"))?;
-        Ok(parse_groups_payload(&body))
+
+        if let Ok(inbox) = self.core.inbox() {
+            for group in inbox.groups {
+                let key = (Some(group.host_id.clone()), group.group_id.clone());
+                if seen.insert(key) {
+                    results.push(GroupSummary {
+                        host_id: Some(group.host_id),
+                        group_id: group.group_id,
+                        title: group.title,
+                        state: None,
+                        running_actors: group.running_count as usize,
+                    });
+                }
+            }
+        }
+
+        if results.is_empty()
+            && local_base_url.is_none()
+            && self.list_hosts().unwrap_or_default().is_empty()
+        {
+            return Err("当前未连接本机 daemon，也未配对远端 Host。".to_owned());
+        }
+        Ok(results)
     }
 
-    /// 订阅 `/api/v1/events/stream`（SSE）；收到需要用户介入或群组变更信号时立即回调唤醒刷新。
-    pub async fn watch_event_stream<F>(
+    /// 订阅本机免配对回环 daemon 的 `/api/v1/events/stream`（SSE）；
+    /// 已配对远端 Host 的事件流由 `ClientCore::start()` 内部自动托管。
+    pub async fn watch_local_event_stream<F>(
         &self,
         base_url: &str,
         mut on_signal: F,
@@ -253,20 +463,20 @@ impl DaemonBridgeClient {
     {
         let url = format!("{}/api/v1/events/stream", base_url.trim_end_matches('/'));
         let resp = self
-            .stream_http
+            .local_stream_http
             .get(&url)
             .header("Accept", "text/event-stream")
             .send()
             .await
-            .map_err(|err| format!("连接事件流失败: {err}"))?;
+            .map_err(|err| format!("连接本机事件流失败: {err}"))?;
         if !resp.status().is_success() {
-            return Err(format!("事件流返回状态 {}", resp.status()));
+            return Err(format!("本机事件流返回状态 {}", resp.status()));
         }
 
         let mut stream = resp.bytes_stream();
         let mut buffer = String::new();
         while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|err| format!("读取事件流中断: {err}"))?;
+            let bytes = chunk.map_err(|err| format!("读取本机事件流中断: {err}"))?;
             buffer.push_str(&String::from_utf8_lossy(&bytes));
 
             while let Some(newline_pos) = buffer.find('\n') {
@@ -289,202 +499,229 @@ impl DaemonBridgeClient {
         }
         Ok(())
     }
-}
 
-impl Default for DaemonBridgeClient {
-    fn default() -> Self {
-        Self::new()
+    // ------------------------------------------------------------------------
+    // 本机免配对回环 daemon 兼容辅助（直接复用 cccc-contracts::needs_you）
+    // ------------------------------------------------------------------------
+
+    async fn fetch_local_needs_you(&self, base_url: &str) -> LocalNeedsYouResult {
+        let endpoint = format!("{}/api/v1/needs-you", base_url.trim_end_matches('/'));
+        match self.local_http.get(&endpoint).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(body) = resp.json::<Value>().await
+                    && let Some(summary) = decode_contract_needs_you(&body)
+                {
+                    return convert_local_contract_summary(summary);
+                }
+            }
+            Ok(resp)
+                if matches!(
+                    resp.status(),
+                    StatusCode::NOT_FOUND
+                        | StatusCode::NOT_IMPLEMENTED
+                        | StatusCode::METHOD_NOT_ALLOWED
+                ) =>
+            {
+                // 旧版 daemon 尚未提供 /api/v1/needs-you，走轻量兼容回退
+            }
+            Ok(resp) => {
+                return LocalNeedsYouResult {
+                    host_id: None,
+                    items: Vec::new(),
+                    source: NeedsYouSource::Offline,
+                    degraded_reason: Some(format!("本机 needs-you 返回状态 {}", resp.status())),
+                };
+            }
+            Err(err) => {
+                return LocalNeedsYouResult {
+                    host_id: None,
+                    items: Vec::new(),
+                    source: NeedsYouSource::Offline,
+                    degraded_reason: Some(format!("连接本机 daemon 失败: {err}")),
+                };
+            }
+        }
+
+        self.fetch_local_needs_you_legacy(base_url).await
+    }
+
+    async fn fetch_local_needs_you_legacy(&self, base_url: &str) -> LocalNeedsYouResult {
+        let groups = self.fetch_local_groups(base_url).await.unwrap_or_default();
+        let title_map: HashMap<String, String> = groups
+            .into_iter()
+            .map(|group| (group.group_id, group.title))
+            .collect();
+
+        let summary_url = format!(
+            "{}/api/v1/reply-requests/summary",
+            base_url.trim_end_matches('/')
+        );
+        let resp = match self.local_http.get(&summary_url).send().await {
+            Ok(resp) => resp,
+            Err(err) => {
+                return LocalNeedsYouResult {
+                    host_id: None,
+                    items: Vec::new(),
+                    source: NeedsYouSource::Offline,
+                    degraded_reason: Some(format!("拉取本机待回复摘要失败: {err}")),
+                };
+            }
+        };
+        if !resp.status().is_success() {
+            return LocalNeedsYouResult {
+                host_id: None,
+                items: Vec::new(),
+                source: NeedsYouSource::LegacyFallback,
+                degraded_reason: Some(format!("本机待回复摘要返回状态 {}", resp.status())),
+            };
+        }
+        let body: Value = match resp.json().await {
+            Ok(val) => val,
+            Err(err) => {
+                return LocalNeedsYouResult {
+                    host_id: None,
+                    items: Vec::new(),
+                    source: NeedsYouSource::LegacyFallback,
+                    degraded_reason: Some(format!("解析本机待回复摘要失败: {err}")),
+                };
+            }
+        };
+
+        let items = parse_legacy_reply_items(&body, &title_map);
+        LocalNeedsYouResult {
+            host_id: None,
+            items,
+            source: NeedsYouSource::LegacyFallback,
+            degraded_reason: None,
+        }
+    }
+
+    async fn fetch_local_groups(&self, base_url: &str) -> Result<Vec<GroupSummary>, String> {
+        let url = format!("{}/api/v1/groups", base_url.trim_end_matches('/'));
+        let resp = self
+            .local_http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|err| format!("请求 /api/v1/groups 失败: {err}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("/api/v1/groups 返回状态 {}", resp.status()));
+        }
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|err| format!("解析 /api/v1/groups 失败: {err}"))?;
+        Ok(parse_groups_payload(&body))
     }
 }
 
-/// 解析 `#22` `GET /api/v1/needs-you` 响应。
-fn parse_needs_you_v1(body: &Value) -> Option<NeedsYouSnapshot> {
+struct LocalNeedsYouResult {
+    host_id: Option<String>,
+    items: Vec<NeedsYouItem>,
+    source: NeedsYouSource,
+    degraded_reason: Option<String>,
+}
+
+fn decode_contract_needs_you(body: &Value) -> Option<NeedsYouSummary> {
     if body.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let root = body.get("result").unwrap_or(body);
-    if !root.is_object() {
-        return None;
-    }
+    let result = body.get("result").unwrap_or(body).clone();
+    serde_json::from_value::<NeedsYouSummary>(result).ok()
+}
 
-    // 优先从顶层 `result.groups[]` 建立 `group_id -> title` 映射，避免条目回退裸 `group_id`
-    let mut group_titles: HashMap<String, String> = HashMap::new();
-    if let Some(groups) = root.get("groups").and_then(Value::as_array) {
-        for group in groups {
-            if let Some(group_id) = str_field(group, &["group_id", "id"])
-                && let Some(title) = str_field(group, &["title", "name"])
-            {
-                group_titles.insert(group_id, title);
-            }
-        }
-    }
+fn convert_local_contract_summary(summary: NeedsYouSummary) -> LocalNeedsYouResult {
+    let group_titles: HashMap<String, String> = summary
+        .groups
+        .into_iter()
+        .map(|g| (g.group_id, g.title))
+        .collect();
+    let host_id = non_empty(&summary.host_id);
 
-    let raw_items = root
-        .get("items")
-        .or_else(|| root.get("entries"))
-        .and_then(Value::as_array);
-
-    let mut items = Vec::new();
-    if let Some(entries) = raw_items {
-        for entry in entries {
-            let group_id = str_field(entry, &["group_id", "groupId"]).unwrap_or_default();
-            let group_title = str_field(entry, &["group_title", "groupTitle", "group_name"])
-                .or_else(|| group_titles.get(&group_id).cloned())
-                .unwrap_or_else(|| {
-                    if group_id.is_empty() {
-                        "4C".to_owned()
-                    } else {
-                        group_id.clone()
-                    }
-                });
-            let raw_kind = str_field(entry, &["kind", "category", "type", "state"])
-                .unwrap_or_else(|| "waiting_reply".to_owned());
-            let kind = NeedsYouKind::from_raw(&raw_kind);
-            let actor_id = str_field(entry, &["actor_id", "actorId", "from"]);
-            let since = str_field(entry, &["since", "created_at", "ts", "timestamp"]);
-            let id = resolve_stable_item_id(
-                entry,
-                &group_id,
-                actor_id.as_deref(),
-                kind,
-                since.as_deref(),
-            );
-            let title = str_field(entry, &["title", "subject"]).unwrap_or_else(|| match kind {
-                NeedsYouKind::WaitingApproval => format!("{group_title} 需要审批"),
-                NeedsYouKind::WaitingReply => format!("{group_title} 等待回复"),
-                NeedsYouKind::MemberError => format!("{group_title} 成员异常"),
-                NeedsYouKind::DoneUnread => format!("{group_title} 有已完成未读项"),
-            });
-            let summary = str_field(entry, &["summary", "text", "preview", "message"]);
-
-            items.push(NeedsYouItem {
+    let items = summary
+        .items
+        .into_iter()
+        .map(|item| {
+            let group_title = group_titles
+                .get(&item.group_id)
+                .cloned()
+                .unwrap_or_else(|| item.group_id.clone());
+            let id = stable_contract_item_id(&item);
+            let title = default_item_title(item.kind, &group_title);
+            NeedsYouItem {
                 id,
-                group_id,
+                host_id: non_empty(&item.host_id).or_else(|| host_id.clone()),
+                host_label: Some("本机".to_owned()),
+                group_id: item.group_id,
                 group_title,
-                kind,
+                kind: item.kind,
                 title,
-                summary,
-                actor_id,
-                since,
-            });
-        }
-    }
+                summary: non_empty(&item.summary),
+                actor_id: non_empty(&item.actor_id),
+                since: non_empty(&item.since),
+            }
+        })
+        .collect();
 
-    let counted_approvals = items
-        .iter()
-        .filter(|item| item.kind == NeedsYouKind::WaitingApproval)
-        .count();
-    let counted_replies = items
-        .iter()
-        .filter(|item| item.kind == NeedsYouKind::WaitingReply)
-        .count();
-    let counted_errors = items
-        .iter()
-        .filter(|item| item.kind == NeedsYouKind::MemberError)
-        .count();
-    let counted_done_unread = items
-        .iter()
-        .filter(|item| item.kind == NeedsYouKind::DoneUnread)
-        .count();
-
-    let waiting_approval = usize_field(
-        root,
-        &["waiting_approval", "waitingApproval", "approval_count"],
-    )
-    .unwrap_or(counted_approvals);
-    let waiting_reply = usize_field(root, &["waiting_reply", "waitingReply", "reply_count"])
-        .unwrap_or(counted_replies);
-    let member_error = usize_field(root, &["member_error", "memberError", "error_count"])
-        .unwrap_or(counted_errors);
-    let done_unread =
-        usize_field(root, &["done_unread", "doneUnread"]).unwrap_or(counted_done_unread);
-    let urgent_count = waiting_approval
-        .saturating_add(waiting_reply)
-        .saturating_add(member_error);
-    let total_count = usize_field(root, &["total_count", "total", "count"])
-        .unwrap_or(urgent_count.saturating_add(done_unread).max(items.len()));
-
-    Some(NeedsYouSnapshot {
-        total_count,
-        urgent_count,
-        waiting_approval,
-        waiting_reply,
-        member_error,
-        done_unread,
+    LocalNeedsYouResult {
+        host_id,
         items,
         source: NeedsYouSource::NeedsYouApi,
         degraded_reason: None,
-    })
+    }
 }
 
-/// 提取稳定去重键：优先取 `#22` `action_payload` / `resolution_event_id` 中的真实事件/请求 ID，
-/// 最后回退到确定性内容键，避免依赖列表顺序导致重排时重复弹窗。
-fn resolve_stable_item_id(
-    entry: &Value,
-    group_id: &str,
-    actor_id: Option<&str>,
-    kind: NeedsYouKind,
-    since: Option<&str>,
-) -> String {
-    if let Some(payload) = entry.get("action_payload")
-        && let Some(id) = str_field(payload, &["request_id", "source_event_id", "event_id"])
-    {
-        return id;
-    }
+fn stable_contract_item_id(item: &ContractNeedsYouItem) -> String {
     if let Some(id) = str_field(
-        entry,
-        &[
-            "resolution_event_id",
-            "id",
-            "request_id",
-            "source_event_id",
-            "event_id",
-        ],
+        &item.action_payload,
+        &["request_id", "source_event_id", "event_id"],
     ) {
-        return id;
+        return format!("{}:{id}", item.host_id);
     }
-    let actor = actor_id.unwrap_or("-");
-    let ts = since.unwrap_or("-");
-    format!("{group_id}:{actor}:{}:{ts}", kind.as_key())
+    if let Some(res_id) = item
+        .resolution_event_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        return format!("{}:{res_id}", item.host_id);
+    }
+    format!(
+        "{}:{}:{}:{}:{}",
+        item.host_id,
+        item.group_id,
+        item.actor_id,
+        kind_key(item.kind),
+        item.since
+    )
 }
 
-/// 将现有 `/api/v1/reply-requests/summary` 响应映射为统一的 `NeedsYouSnapshot`。
-fn parse_legacy_reply_summary(
+fn parse_legacy_reply_items(
     body: &Value,
     title_map: &HashMap<String, String>,
-) -> NeedsYouSnapshot {
-    let groups = body
+) -> Vec<NeedsYouItem> {
+    let Some(groups) = body
         .get("result")
         .and_then(|res| res.get("groups"))
-        .and_then(Value::as_array);
-
-    let Some(groups) = groups else {
-        return NeedsYouSnapshot {
-            source: NeedsYouSource::LegacyFallback,
-            ..NeedsYouSnapshot::default()
-        };
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
     };
 
     let mut items = Vec::new();
-    let mut waiting_reply = 0usize;
-
     for group in groups {
         let Some(group_id) = group.get("group_id").and_then(Value::as_str) else {
             continue;
         };
-        // 若启用了 Chet 无人值守分解统计，仅将真正需要用户介入的 `needs_user` 计入提醒
         let pending = group
             .get("chet_breakdown")
             .and_then(|bd| bd.get("needs_user"))
             .and_then(Value::as_u64)
             .or_else(|| group.get("pending").and_then(Value::as_u64))
             .unwrap_or(0) as usize;
-
         if pending == 0 {
             continue;
         }
-        waiting_reply = waiting_reply.saturating_add(pending);
-
         let group_title = title_map
             .get(group_id)
             .cloned()
@@ -497,6 +734,8 @@ fn parse_legacy_reply_summary(
 
         items.push(NeedsYouItem {
             id: format!("legacy-reply:{group_id}:{revision}:{pending}"),
+            host_id: None,
+            host_label: Some("本机".to_owned()),
             group_id: group_id.to_owned(),
             group_title: group_title.clone(),
             kind: NeedsYouKind::WaitingReply,
@@ -506,18 +745,7 @@ fn parse_legacy_reply_summary(
             since: oldest_ts,
         });
     }
-
-    NeedsYouSnapshot {
-        total_count: waiting_reply,
-        urgent_count: waiting_reply,
-        waiting_approval: 0,
-        waiting_reply,
-        member_error: 0,
-        done_unread: 0,
-        items,
-        source: NeedsYouSource::LegacyFallback,
-        degraded_reason: None,
-    }
+    items
 }
 
 fn parse_groups_payload(body: &Value) -> Vec<GroupSummary> {
@@ -541,6 +769,7 @@ fn parse_groups_payload(body: &Value) -> Vec<GroupSummary> {
                 .or_else(|| item.get("actors").and_then(Value::as_array).map(Vec::len))
                 .unwrap_or(0);
             Some(GroupSummary {
+                host_id: None,
                 group_id,
                 title,
                 state,
@@ -548,6 +777,15 @@ fn parse_groups_payload(body: &Value) -> Vec<GroupSummary> {
             })
         })
         .collect()
+}
+
+fn default_item_title(kind: NeedsYouKind, group_title: &str) -> String {
+    match kind {
+        NeedsYouKind::WaitingApproval => format!("{group_title} 需要审批"),
+        NeedsYouKind::WaitingReply => format!("{group_title} 等待回复"),
+        NeedsYouKind::MemberError => format!("{group_title} 成员异常"),
+        NeedsYouKind::DoneUnread => format!("{group_title} 有已完成未读项"),
+    }
 }
 
 fn is_relevant_stream_event(value: &Value) -> bool {
@@ -561,6 +799,15 @@ fn is_relevant_stream_event(value: &Value) -> bool {
         || kind.contains("reply")
         || kind.contains("needs_you")
         || kind == "chat.message"
+}
+
+fn non_empty(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
 }
 
 fn str_field(obj: &Value, keys: &[&str]) -> Option<String> {
@@ -577,11 +824,6 @@ fn str_field(obj: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-fn usize_field(obj: &Value, keys: &[&str]) -> Option<usize> {
-    for key in keys {
-        if let Some(num) = obj.get(*key).and_then(Value::as_u64) {
-            return usize::try_from(num).ok();
-        }
-    }
-    None
+fn format_core_error(err: ClientError) -> String {
+    err.to_string()
 }
