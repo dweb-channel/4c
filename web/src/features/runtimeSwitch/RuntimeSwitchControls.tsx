@@ -43,7 +43,9 @@ import { secretsDeletedBySwitch } from "./switchedAwaySecrets";
 import { runtimeSwitchErrorMessage, runtimeSwitchStartError } from "./runtimeSwitchOutcome";
 import { refreshRuntimeSwitchGroup } from "./runtimeSwitchState";
 
-const MANAGED_RUNTIMES = SUPPORTED_RUNTIMES.filter((runtime) => !isWebModelRuntime(runtime));
+const MANAGED_RUNTIMES = SUPPORTED_RUNTIMES.filter(
+  (runtime) => !isWebModelRuntime(runtime) && runtime !== "acp_plugin",
+);
 const WEB_RUNTIMES = SUPPORTED_RUNTIMES.filter((runtime) => isWebModelRuntime(runtime));
 
 export function RuntimeSwitchControls({

@@ -111,14 +111,26 @@ async fn host_status(State(state): State<AppState>) -> Result<impl IntoResponse,
     Ok(([(header::CACHE_CONTROL, "no-store")], result))
 }
 
-async fn runtimes() -> ApiResult {
-    let result = tokio::task::spawn_blocking(|| {
-        runtime_catalog_value(
-            cccc_runtime::detect_runtimes()
-                .into_iter()
-                .map(|runtime| json!(runtime))
-                .collect(),
-        )
+async fn runtimes(State(state): State<AppState>) -> ApiResult {
+    let home = state.home.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut entries = cccc_runtime::detect_runtimes()
+            .into_iter()
+            .map(|runtime| json!(runtime))
+            .collect::<Vec<_>>();
+        // 仅在本机存在可用自定义 ACP 插件时将 acp_plugin 标记为可用，避免未安装插件时占位误导。
+        let acp_plugin_available = cccc_core::acp_plugins::list_plugins(&home)
+            .into_iter()
+            .any(|plugin| plugin.available);
+        entries.push(json!({
+            "name": ActorRuntime::AcpPlugin.wire_name(),
+            "display_name": "ACP Plugin",
+            "available": acp_plugin_available,
+            "command": "",
+            "recommended_command": "",
+            "path": Value::Null,
+        }));
+        runtime_catalog_value(entries)
     })
     .await
     .map_err(|_| {
@@ -393,9 +405,80 @@ mod tests {
                 .expect("WebModel");
             assert_eq!(web_model["category"], "web_model");
             assert_eq!(web_model["voice_mode"], serde_json::Value::Null);
+
+            let acp_plugin = catalog
+                .iter()
+                .find(|item| item["name"] == "acp_plugin")
+                .expect("AcpPlugin");
+            assert_eq!(acp_plugin["available"], false);
+            assert_eq!(acp_plugin["category"], "plugin");
+            assert!(
+                !value["result"]["available"]
+                    .as_array()
+                    .expect("available")
+                    .iter()
+                    .any(|name| name == "acp_plugin")
+            );
         }
         assert!(!home.root().join("runtimes/antigravity-acp").exists());
         assert!(!home.root().join("state/antigravity-acp").exists());
+    }
+
+    #[tokio::test]
+    async fn acp_plugin_runtime_becomes_available_only_with_usable_plugin() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode, header},
+        };
+        use tower::ServiceExt;
+
+        let temp = tempfile::tempdir().expect("temp");
+        let home = cccc_core::HomeLayout::from_path(temp.path()).expect("home");
+        home.initialize().expect("initialize");
+        let plugins_dir = home.acp_plugins_dir();
+        std::fs::create_dir_all(&plugins_dir).expect("acp-plugins dir");
+        let existing_exe = std::env::current_exe().expect("current_exe");
+        std::fs::write(
+            plugins_dir.join("demo.yaml"),
+            format!(
+                "id: demo\ntitle: Demo ACP\ncommand:\n  - {}\n",
+                serde_json::to_string(&existing_exe.to_string_lossy()).expect("json string")
+            ),
+        )
+        .expect("write manifest");
+
+        let token = cccc_core::access_tokens::AccessTokenStore::new(home.clone())
+            .expect("tokens")
+            .create("admin", vec![], true, None)
+            .expect("admin");
+        let response = crate::app(home)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/runtimes")
+                    .header(header::AUTHORIZATION, format!("Bearer {}", token.token))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let value: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        let catalog = value["result"]["runtimes"].as_array().expect("catalog");
+        let acp_plugin = catalog
+            .iter()
+            .find(|item| item["name"] == "acp_plugin")
+            .expect("AcpPlugin");
+        assert_eq!(acp_plugin["available"], true);
+        assert!(
+            value["result"]["available"]
+                .as_array()
+                .expect("available")
+                .iter()
+                .any(|name| name == "acp_plugin")
+        );
     }
 
     #[test]

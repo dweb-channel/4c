@@ -1,5 +1,6 @@
 import { useModalA11y } from "../../../hooks/useModalA11y";
 import {
+  SUPPORTED_RUNTIMES,
   isRetiredRuntime,
   normalizeRuntimeModeForRuntime,
   supportsAcpMode,
@@ -276,7 +277,13 @@ export function ActorProfilesTab({
               <label className={labelClass()}>{t("actorProfiles.runtime")}</label>
               <RuntimeSelector
                 value={editor.runtime}
-                allowedRuntimes={structuredOnly ? structuredVoiceRuntimes : undefined}
+                allowedRuntimes={
+                  structuredOnly
+                    ? structuredVoiceRuntimes
+                    : SUPPORTED_RUNTIMES.filter(
+                        (runtime) => runtime !== "acp_plugin" || editor.runtime === "acp_plugin",
+                      )
+                }
                 runtimeMode={editor.runtimeMode}
                 allowUndetected
                 disabled={editorBusy}
