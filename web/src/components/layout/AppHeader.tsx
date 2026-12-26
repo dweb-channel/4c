@@ -98,10 +98,6 @@ export function AppHeader({
     >
       {!webReadOnly && (
         <div className="flex shrink-0 items-center gap-0.5" data-group-work-shortcuts>
-          <span
-            aria-hidden="true"
-            className="mx-1 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
-          />
           <IconButton
             type="button"
             variant="ghost"

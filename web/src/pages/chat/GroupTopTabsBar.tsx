@@ -365,7 +365,8 @@ export interface GroupTopTabsBarProps {
 /**
  * 工作组顶部独立细标签栏（位于主顶栏下方）：
  * 左侧固定「消息」Tab，中间横向可滚动展示成员 Tab（点击进入该成员对话或切 TUI），
- * 右侧固定「TUI / 对话」切换按钮 `>_`、添加成员 `+` 及按需出现的分屏翻页控件。
+ * 「TUI / 对话」切换按钮 `>_` 与添加成员 `+` 紧跟最后一个成员（成员放不下时仍完整可见），
+ * 最右侧为按需出现的分屏翻页控件。
  */
 export function GroupTopTabsBar({
   groupId,
@@ -494,7 +495,7 @@ export function GroupTopTabsBar({
       ) : null}
 
       <ScrollFade
-        className={classNames("min-w-0 flex-1", embedded && "h-full")}
+        className={classNames("min-w-0", embedded && "h-full")}
         innerClassName={classNames(
           "flex w-full items-center gap-0.5 scrollbar-hide",
           embedded && "h-full",
@@ -589,17 +590,13 @@ export function GroupTopTabsBar({
             <PlusIcon size={15} strokeWidth={1.8} aria-hidden="true" />
           </button>
         ) : null}
-
-        {pager ? (
-          <>
-            <span
-              aria-hidden="true"
-              className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
-            />
-            {pager}
-          </>
-        ) : null}
       </div>
+
+      {pager ? (
+        <div className={classNames("ml-auto flex shrink-0 items-center", embedded && "h-full")}>
+          {pager}
+        </div>
+      ) : null}
     </div>
   );
 }
