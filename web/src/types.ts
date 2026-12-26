@@ -1603,7 +1603,9 @@ export type AutomationRuleAction =
       priority?: "low" | "normal" | "high" | "urgent";
     }
   | { kind: "group_state"; state: "active" | "idle" | "paused" | "stopped" }
-  | { kind: "actor_control"; operation: "start" | "stop" | "restart"; targets?: string[] };
+  | { kind: "actor_control"; operation: "start" | "stop" | "restart"; targets?: string[] }
+  /** Puts idle work back to planned and archives work done long ago. */
+  | { kind: "task_upkeep" };
 
 export type AutomationRule = {
   id: string;

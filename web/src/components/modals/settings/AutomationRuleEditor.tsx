@@ -143,7 +143,7 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
       : "",
   ).trim();
   const kind = ruleDraft.action?.kind || "notify";
-  const scheduleLockedToOneTime = kind !== "notify";
+  const scheduleLockedToOneTime = kind === "group_state" || kind === "actor_control";
   const operationalActionsEnabled = triggerKind === "at";
   const needsOneTimeConversion = scheduleLockedToOneTime && !operationalActionsEnabled;
   const maxRuns =
@@ -227,7 +227,7 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
 
   const chooseAction = (next: AutomationRuleAction["kind"]) => {
     if (next === kind) return;
-    if (next !== "notify" && !operationalActionsEnabled) {
+    if ((next === "group_state" || next === "actor_control") && !operationalActionsEnabled) {
       onSetRulesErr(t("automation.operationalActionsHint"));
       return;
     }
@@ -242,6 +242,8 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
       patchRule({ action: defaultGroupStateAction() });
     } else if (next === "actor_control") {
       patchRule({ action: defaultActorControlAction() });
+    } else if (next === "task_upkeep") {
+      patchRule({ action: { kind: "task_upkeep" } });
     } else {
       patchRule({
         action: defaultNotifyAction(),
@@ -287,10 +289,10 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
             <label className={labelClass(isDark)}>{t("ruleEditor.scheduleType")}</label>
             <SelectCombobox
               items={[
-                ...(kind === "notify" || needsOneTimeConversion
+                ...(!scheduleLockedToOneTime || needsOneTimeConversion
                   ? [{ value: "interval", label: t("ruleEditor.intervalSchedule") }]
                   : []),
-                ...(kind === "notify" || needsOneTimeConversion
+                ...(!scheduleLockedToOneTime || needsOneTimeConversion
                   ? [{ value: "cron", label: t("ruleEditor.recurringSchedule") }]
                   : []),
                 { value: "at", label: t("ruleEditor.oneTimeSchedule") },
@@ -564,6 +566,7 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
             <SelectCombobox
               items={[
                 { value: "notify", label: t("ruleEditor.sendReminder") },
+                { value: "task_upkeep", label: t("ruleEditor.tidyTasks") },
                 {
                   value: "group_state",
                   label: `${t("ruleEditor.setGroupStatus")}${operationalActionsEnabled ? "" : t("automation.oneTimeOnlySuffix")}`,
@@ -580,267 +583,275 @@ export function AutomationRuleEditor(props: AutomationRuleEditorProps) {
               ariaLabel={t("ruleEditor.action")}
               className={inputClass(isDark)}
             />
-            {!operationalActionsEnabled ? (
+            {kind === "task_upkeep" || !operationalActionsEnabled ? (
               <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                {t("automation.operationalActionsOnly")}
+                {kind === "task_upkeep"
+                  ? t("ruleEditor.tidyTasksHint")
+                  : t("automation.operationalActionsOnly")}
               </div>
             ) : null}
           </div>
         </AutomationEditorSection>
-        <AutomationEditorSection title={t("ruleEditor.targetHeading")}>
-          {kind === "notify" ? (
-            <>
-              <div>
-                <label className={labelClass(isDark)}>{t("ruleEditor.sendTo")}</label>
-                <div className="flex flex-wrap gap-2">
-                  {recipients.map((token) => (
-                    <Chip
-                      key={token}
-                      label={token}
-                      isDark={isDark}
-                      onRemove={() =>
-                        patchRule({ to: recipients.filter((item) => item !== token) })
-                      }
+        {kind === "task_upkeep" ? null : (
+          <AutomationEditorSection title={t("ruleEditor.targetHeading")}>
+            {kind === "notify" ? (
+              <>
+                <div>
+                  <label className={labelClass(isDark)}>{t("ruleEditor.sendTo")}</label>
+                  <div className="flex flex-wrap gap-2">
+                    {recipients.map((token) => (
+                      <Chip
+                        key={token}
+                        label={token}
+                        isDark={isDark}
+                        onRemove={() =>
+                          patchRule({ to: recipients.filter((item) => item !== token) })
+                        }
+                      />
+                    ))}
+                    <GroupCombobox
+                      items={availableRecipientOptions.map((option) => ({
+                        value: option.value,
+                        label: option.label,
+                      }))}
+                      value=""
+                      onChange={(value) => {
+                        if (!value || recipients.includes(value)) return;
+                        patchRule({ to: [...recipients, value] });
+                      }}
+                      placeholder={t("automation.addRecipient")}
+                      searchPlaceholder={t("automation.addRecipient")}
+                      emptyText={t("automation.noRecipientsAvailable", {
+                        defaultValue: "No recipients available.",
+                      })}
+                      ariaLabel={t("automation.addRecipient")}
+                      triggerClassName="glass-input min-h-[44px] pointer-fine:min-h-9 min-w-[17rem] px-3 py-2 pointer-fine:py-1.5 text-sm text-[var(--color-text-primary)]"
+                      contentClassName="min-w-[18rem]"
+                      matchTriggerWidth
                     />
-                  ))}
-                  <GroupCombobox
-                    items={availableRecipientOptions.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    }))}
-                    value=""
-                    onChange={(value) => {
-                      if (!value || recipients.includes(value)) return;
-                      patchRule({ to: [...recipients, value] });
-                    }}
-                    placeholder={t("automation.addRecipient")}
-                    searchPlaceholder={t("automation.addRecipient")}
-                    emptyText={t("automation.noRecipientsAvailable", {
-                      defaultValue: "No recipients available.",
-                    })}
-                    ariaLabel={t("automation.addRecipient")}
-                    triggerClassName="glass-input min-h-[44px] pointer-fine:min-h-9 min-w-[17rem] px-3 py-2 pointer-fine:py-1.5 text-sm text-[var(--color-text-primary)]"
-                    contentClassName="min-w-[18rem]"
-                    matchTriggerWidth
-                  />
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label className={labelClass(isDark)}>{t("ruleEditor.notificationSource")}</label>
-                <SelectCombobox
-                  items={[
-                    { value: "snippet", label: t("ruleEditor.messageSnippet") },
-                    { value: "custom", label: t("ruleEditor.typeText") },
-                  ]}
-                  value={contentMode}
-                  onChange={(value) => {
-                    const nextMode = String(value || "custom");
-                    if (nextMode === "snippet") {
-                      if (snippetIds.length === 0) {
-                        onSetRulesErr(t("automation.createSnippetFirst"));
+                <div>
+                  <label className={labelClass(isDark)}>{t("ruleEditor.notificationSource")}</label>
+                  <SelectCombobox
+                    items={[
+                      { value: "snippet", label: t("ruleEditor.messageSnippet") },
+                      { value: "custom", label: t("ruleEditor.typeText") },
+                    ]}
+                    value={contentMode}
+                    onChange={(value) => {
+                      const nextMode = String(value || "custom");
+                      if (nextMode === "snippet") {
+                        if (snippetIds.length === 0) {
+                          onSetRulesErr(t("automation.createSnippetFirst"));
+                          return;
+                        }
+                        onSetRulesErr("");
+                        patchRule({
+                          action: {
+                            ...notifyAction,
+                            snippet_ref: snippetRef || snippetIds[0] || null,
+                          },
+                        });
                         return;
                       }
                       onSetRulesErr("");
-                      patchRule({
-                        action: {
-                          ...notifyAction,
-                          snippet_ref: snippetRef || snippetIds[0] || null,
-                        },
-                      });
-                      return;
-                    }
-                    onSetRulesErr("");
-                    patchRule({ action: { ...notifyAction, snippet_ref: null } });
-                  }}
-                  ariaLabel={t("ruleEditor.notificationSource")}
-                  className={inputClass(isDark)}
-                />
-              </div>
-
-              {contentMode === "snippet" ? (
-                <div>
-                  <label className={labelClass(isDark)}>{t("ruleEditor.selectSnippet")}</label>
-                  <GroupCombobox
-                    items={snippetItems}
-                    value={snippetRef}
-                    onChange={(value) =>
-                      patchRule({ action: { ...notifyAction, snippet_ref: value || null } })
-                    }
-                    placeholder={t("ruleEditor.selectSnippetPlaceholder", {
-                      defaultValue: "Select snippet",
-                    })}
-                    searchPlaceholder={t("ruleEditor.searchSnippetPlaceholder", {
-                      defaultValue: "Search snippets...",
-                    })}
-                    emptyText={t("automation.noSnippetsYet")}
-                    ariaLabel={t("ruleEditor.selectSnippet")}
-                    triggerClassName={`${inputClass(isDark)} font-mono justify-between`}
-                    contentClassName="w-[min(36rem,calc(100vw-1.5rem))]"
-                    descriptionClassName="font-sans"
-                    matchTriggerWidth
+                      patchRule({ action: { ...notifyAction, snippet_ref: null } });
+                    }}
+                    ariaLabel={t("ruleEditor.notificationSource")}
+                    className={inputClass(isDark)}
                   />
-                  {snippetIds.length === 0 ? (
-                    <div
-                      className="mt-1 text-xs text-amber-700 dark:text-amber-300"
-                      data-status-tone="warning"
-                    >
-                      {t("automation.noSnippetsYet")}
-                    </div>
-                  ) : null}
-                  {snippetRef ? (
-                    <div className="mt-3">
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <div className="text-xs font-medium text-[var(--color-text-secondary)]">
-                          {t("ruleEditor.snippetPreview", { defaultValue: "Snippet Preview" })}
-                        </div>
-                        <div className="rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-2 py-0.5 text-[0.625rem] font-mono text-[var(--color-text-secondary)]">
-                          {snippetRef}
-                        </div>
-                      </div>
+                </div>
+
+                {contentMode === "snippet" ? (
+                  <div>
+                    <label className={labelClass(isDark)}>{t("ruleEditor.selectSnippet")}</label>
+                    <GroupCombobox
+                      items={snippetItems}
+                      value={snippetRef}
+                      onChange={(value) =>
+                        patchRule({ action: { ...notifyAction, snippet_ref: value || null } })
+                      }
+                      placeholder={t("ruleEditor.selectSnippetPlaceholder", {
+                        defaultValue: "Select snippet",
+                      })}
+                      searchPlaceholder={t("ruleEditor.searchSnippetPlaceholder", {
+                        defaultValue: "Search snippets...",
+                      })}
+                      emptyText={t("automation.noSnippetsYet")}
+                      ariaLabel={t("ruleEditor.selectSnippet")}
+                      triggerClassName={`${inputClass(isDark)} font-mono justify-between`}
+                      contentClassName="w-[min(36rem,calc(100vw-1.5rem))]"
+                      descriptionClassName="font-sans"
+                      matchTriggerWidth
+                    />
+                    {snippetIds.length === 0 ? (
                       <div
-                        className={`${inputClass(isDark)} min-h-[120px] whitespace-pre-wrap font-mono text-xs leading-6`}
+                        className="mt-1 text-xs text-amber-700 dark:text-amber-300"
+                        data-status-tone="warning"
                       >
-                        {selectedSnippetContent ||
-                          t("ruleEditor.snippetPreviewEmpty", {
-                            defaultValue: "This snippet is empty.",
-                          })}
+                        {t("automation.noSnippetsYet")}
                       </div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <div>
-                  <label className={labelClass(isDark)}>{t("ruleEditor.messageLabel")}</label>
-                  <textarea
-                    value={message}
-                    onChange={(e) =>
-                      patchRule({ action: { ...notifyAction, message: e.target.value } })
-                    }
-                    className={`${inputClass(isDark)} font-mono text-xs`}
-                    style={{ minHeight: 140 }}
-                    placeholder={t("automation.messagePlaceholder")}
-                    spellCheck={false}
-                  />
-                </div>
-              )}
-            </>
-          ) : null}
+                    ) : null}
+                    {snippetRef ? (
+                      <div className="mt-3">
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <div className="text-xs font-medium text-[var(--color-text-secondary)]">
+                            {t("ruleEditor.snippetPreview", { defaultValue: "Snippet Preview" })}
+                          </div>
+                          <div className="rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] px-2 py-0.5 text-[0.625rem] font-mono text-[var(--color-text-secondary)]">
+                            {snippetRef}
+                          </div>
+                        </div>
+                        <div
+                          className={`${inputClass(isDark)} min-h-[120px] whitespace-pre-wrap font-mono text-xs leading-6`}
+                        >
+                          {selectedSnippetContent ||
+                            t("ruleEditor.snippetPreviewEmpty", {
+                              defaultValue: "This snippet is empty.",
+                            })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div>
+                    <label className={labelClass(isDark)}>{t("ruleEditor.messageLabel")}</label>
+                    <textarea
+                      value={message}
+                      onChange={(e) =>
+                        patchRule({ action: { ...notifyAction, message: e.target.value } })
+                      }
+                      className={`${inputClass(isDark)} font-mono text-xs`}
+                      style={{ minHeight: 140 }}
+                      placeholder={t("automation.messagePlaceholder")}
+                      spellCheck={false}
+                    />
+                  </div>
+                )}
+              </>
+            ) : null}
 
-          {kind === "group_state" ? (
-            <div>
-              <label className={labelClass(isDark)}>{t("ruleEditor.groupStatusTarget")}</label>
-              <SelectCombobox
-                items={[
-                  { value: "active", label: groupStateCopy.active.label },
-                  { value: "idle", label: groupStateCopy.idle.label },
-                  { value: "paused", label: groupStateCopy.paused.label },
-                  { value: "stopped", label: groupStateCopy.stopped.label },
-                ]}
-                value={groupStateValue}
-                onChange={(value) =>
-                  patchRule({
-                    action: {
-                      kind: "group_state",
-                      state: String(value || "paused") as "active" | "idle" | "paused" | "stopped",
-                    },
-                  })
-                }
-                ariaLabel={t("ruleEditor.groupStatusTarget")}
-                className={inputClass(isDark)}
-              />
-              <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                {
-                  groupStateCopy[
-                    (groupStateValue as "active" | "idle" | "paused" | "stopped") || "paused"
-                  ].hint
-                }
-              </div>
-            </div>
-          ) : null}
-
-          {kind === "actor_control" ? (
-            <div className="space-y-3">
+            {kind === "group_state" ? (
               <div>
-                <label className={labelClass(isDark)}>{t("ruleEditor.runtimeOperation")}</label>
+                <label className={labelClass(isDark)}>{t("ruleEditor.groupStatusTarget")}</label>
                 <SelectCombobox
                   items={[
-                    { value: "start", label: actorOperationCopy.start.label },
-                    { value: "stop", label: actorOperationCopy.stop.label },
-                    { value: "restart", label: actorOperationCopy.restart.label },
+                    { value: "active", label: groupStateCopy.active.label },
+                    { value: "idle", label: groupStateCopy.idle.label },
+                    { value: "paused", label: groupStateCopy.paused.label },
+                    { value: "stopped", label: groupStateCopy.stopped.label },
                   ]}
-                  value={actorOperation}
+                  value={groupStateValue}
                   onChange={(value) =>
                     patchRule({
                       action: {
-                        kind: "actor_control",
-                        operation: String(value || "restart") as "start" | "stop" | "restart",
-                        targets: actorTargets.length > 0 ? actorTargets : ["@all"],
+                        kind: "group_state",
+                        state: String(value || "paused") as
+                          | "active"
+                          | "idle"
+                          | "paused"
+                          | "stopped",
                       },
                     })
                   }
-                  ariaLabel={t("ruleEditor.runtimeOperation")}
+                  ariaLabel={t("ruleEditor.groupStatusTarget")}
                   className={inputClass(isDark)}
                 />
                 <div className="mt-1 text-xs text-[var(--color-text-muted)]">
                   {
-                    actorOperationCopy[
-                      (actorOperation as "start" | "stop" | "restart") || "restart"
+                    groupStateCopy[
+                      (groupStateValue as "active" | "idle" | "paused" | "stopped") || "paused"
                     ].hint
                   }
                 </div>
               </div>
+            ) : null}
 
-              <div>
-                <label className={labelClass(isDark)}>{t("ruleEditor.targetActors")}</label>
-                <div className="flex flex-wrap gap-2">
-                  {actorTargets.map((token) => (
-                    <Chip
-                      key={token}
-                      label={token}
-                      isDark={isDark}
-                      onRemove={() =>
+            {kind === "actor_control" ? (
+              <div className="space-y-3">
+                <div>
+                  <label className={labelClass(isDark)}>{t("ruleEditor.runtimeOperation")}</label>
+                  <SelectCombobox
+                    items={[
+                      { value: "start", label: actorOperationCopy.start.label },
+                      { value: "stop", label: actorOperationCopy.stop.label },
+                      { value: "restart", label: actorOperationCopy.restart.label },
+                    ]}
+                    value={actorOperation}
+                    onChange={(value) =>
+                      patchRule({
+                        action: {
+                          kind: "actor_control",
+                          operation: String(value || "restart") as "start" | "stop" | "restart",
+                          targets: actorTargets.length > 0 ? actorTargets : ["@all"],
+                        },
+                      })
+                    }
+                    ariaLabel={t("ruleEditor.runtimeOperation")}
+                    className={inputClass(isDark)}
+                  />
+                  <div className="mt-1 text-xs text-[var(--color-text-muted)]">
+                    {
+                      actorOperationCopy[
+                        (actorOperation as "start" | "stop" | "restart") || "restart"
+                      ].hint
+                    }
+                  </div>
+                </div>
+
+                <div>
+                  <label className={labelClass(isDark)}>{t("ruleEditor.targetActors")}</label>
+                  <div className="flex flex-wrap gap-2">
+                    {actorTargets.map((token) => (
+                      <Chip
+                        key={token}
+                        label={token}
+                        isDark={isDark}
+                        onRemove={() =>
+                          patchRule({
+                            action: {
+                              kind: "actor_control",
+                              operation: actorOperation as "start" | "stop" | "restart",
+                              targets: actorTargets.filter((item) => item !== token),
+                            },
+                          })
+                        }
+                      />
+                    ))}
+                    <GroupCombobox
+                      items={availableActorTargetOptions.map((option) => ({
+                        value: option.value,
+                        label: option.label,
+                      }))}
+                      value=""
+                      onChange={(value) => {
+                        if (!value || actorTargets.includes(value)) return;
                         patchRule({
                           action: {
                             kind: "actor_control",
                             operation: actorOperation as "start" | "stop" | "restart",
-                            targets: actorTargets.filter((item) => item !== token),
+                            targets: [...actorTargets, value],
                           },
-                        })
-                      }
+                        });
+                      }}
+                      placeholder={t("automation.addTarget")}
+                      searchPlaceholder={t("automation.addTarget")}
+                      emptyText={t("automation.noTargetsAvailable", {
+                        defaultValue: "No targets available.",
+                      })}
+                      ariaLabel={t("automation.addTarget")}
+                      triggerClassName="glass-input min-h-[44px] pointer-fine:min-h-9 min-w-[17rem] px-3 py-2 pointer-fine:py-1.5 text-sm text-[var(--color-text-primary)]"
+                      contentClassName="min-w-[18rem]"
+                      matchTriggerWidth
                     />
-                  ))}
-                  <GroupCombobox
-                    items={availableActorTargetOptions.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    }))}
-                    value=""
-                    onChange={(value) => {
-                      if (!value || actorTargets.includes(value)) return;
-                      patchRule({
-                        action: {
-                          kind: "actor_control",
-                          operation: actorOperation as "start" | "stop" | "restart",
-                          targets: [...actorTargets, value],
-                        },
-                      });
-                    }}
-                    placeholder={t("automation.addTarget")}
-                    searchPlaceholder={t("automation.addTarget")}
-                    emptyText={t("automation.noTargetsAvailable", {
-                      defaultValue: "No targets available.",
-                    })}
-                    ariaLabel={t("automation.addTarget")}
-                    triggerClassName="glass-input min-h-[44px] pointer-fine:min-h-9 min-w-[17rem] px-3 py-2 pointer-fine:py-1.5 text-sm text-[var(--color-text-primary)]"
-                    contentClassName="min-w-[18rem]"
-                    matchTriggerWidth
-                  />
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : null}
-        </AutomationEditorSection>
+            ) : null}
+          </AutomationEditorSection>
+        )}
         <AutomationEditorSection title={t("ruleEditor.advancedHeading")}>
           <div>
             <label className={labelClass(isDark)}>{t("ruleEditor.ruleName")}</label>

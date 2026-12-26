@@ -3,7 +3,12 @@ import React from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import type { AutomationRule, AutomationRuleAction, AutomationRuleStatus } from "../../../types";
+import type {
+  AutomationRule,
+  AutomationRuleAction,
+  AutomationRuleStatus,
+  AutomationRuleTrigger,
+} from "../../../types";
 import { SparklesIcon } from "../../Icons";
 import {
   settingsWorkspaceShellClass,
@@ -120,9 +125,9 @@ export function defaultActorControlAction(): Extract<
 
 export function actionKind(
   action: AutomationRule["action"] | undefined,
-): "notify" | "group_state" | "actor_control" {
+): AutomationRuleAction["kind"] {
   const kind = String(action?.kind || "notify").trim();
-  if (kind === "group_state" || kind === "actor_control") return kind;
+  if (kind === "group_state" || kind === "actor_control" || kind === "task_upkeep") return kind;
   return "notify";
 }
 
@@ -338,4 +343,37 @@ export function parseTimeInput(input: string): { hour: number; minute: number } 
   const m = /^(\d{1,2}):(\d{1,2})$/.exec(raw);
   if (!m) return { hour: 9, minute: 0 };
   return { hour: clampInt(Number(m[1]), 0, 23), minute: clampInt(Number(m[2]), 0, 59) };
+}
+
+/** When a rule runs, in words. `t` reads the `settings` texts. */
+export function formatAutomationSchedule(
+  trigger: AutomationRuleTrigger | undefined,
+  t: TFunction,
+): string {
+  if (trigger?.kind === "at") {
+    const at = isoToLocalDatetimeInput(trigger.at).replace("T", " ");
+    return at ? t("ruleList.scheduleOneTimeAt", { time: at }) : t("ruleList.scheduleOneTimeUnset");
+  }
+  if (trigger?.kind === "cron") {
+    const expression = String(trigger.cron || "").trim();
+    const schedule = parseCronToPreset(expression);
+    const time = formatTimeInput(schedule.hour, schedule.minute);
+    const weekday =
+      getWeekdayOptions(t).find((option) => option.value === schedule.weekday)?.label ??
+      String(schedule.weekday);
+    const label =
+      schedule.preset === "custom"
+        ? expression
+        : schedule.preset === "daily"
+          ? t("ruleList.scheduleDailyAt", { time })
+          : schedule.preset === "weekly"
+            ? t("ruleList.scheduleWeeklyAt", { weekday, time })
+            : t("ruleList.scheduleMonthlyAt", { day: schedule.dayOfMonth, time });
+    // The hours above are in the rule's own zone, which may not be the browser's.
+    const zone = cronTimeZone(trigger);
+    return zone === localTimeZone() ? label : `${label} (${zone})`;
+  }
+  if (trigger?.kind !== "interval") return t("ruleList.scheduleNotSet");
+  const seconds = clampInt(Number(trigger.every_seconds), 1, 365 * 24 * 3600);
+  return t("ruleList.scheduleEveryMinutes", { count: Math.max(1, Math.round(seconds / 60)) });
 }

@@ -1032,6 +1032,8 @@
     "sendReminder": "リマインダーを送信",
     "setGroupStatus": "グループ状態を設定",
     "controlActorRuntimes": "エージェントランタイムを制御",
+    "tidyTasks": "タスクボードを整理",
+    "tidyTasksHint": "7 日間更新のないタスクを予定に戻し、完了から 14 日たったタスクをアーカイブします。あなたや外部を待つタスクはそのままです。",
     "sendTo": "送信先",
     "notificationSource": "通知元",
     "messageSnippet": "メッセージスニペット",

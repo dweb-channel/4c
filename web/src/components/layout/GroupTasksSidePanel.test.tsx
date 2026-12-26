@@ -25,6 +25,10 @@ vi.mock("../../hooks/chat/useGroupTaskIndex", () => ({
   }),
 }));
 
+vi.mock("../../features/timers/useGroupTimers", () => ({
+  useGroupTimers: () => ({ byGroup: {}, saveFailed: false, refresh: vi.fn(), setEnabled: vi.fn() }),
+}));
+
 describe("GroupTasksSidePanel", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -46,7 +50,7 @@ describe("GroupTasksSidePanel", () => {
     useTaskViewStore.getState().close();
   });
 
-  it("lists active tasks only, opens task conversation on click, and returns to all messages in one click", async () => {
+  it("lists active tasks only, opens task conversation on click, and returns to all messages on a second click", async () => {
     mockEntries.current = [
       { id: "T1", title: "Alpha task", status: "active" },
       { id: "T2", title: "Beta task", status: "active" },
@@ -66,11 +70,10 @@ describe("GroupTasksSidePanel", () => {
     });
     expect(t1.getAttribute("aria-current")).toBe("page");
 
-    // 顶部「全部消息」按钮一步退回
-    const backAll = host.querySelector<HTMLButtonElement>("[data-tasks-panel-all]")!;
-    await act(async () => backAll.click());
+    // 再点一次选中的任务退回全部消息
+    await act(async () => t1.click());
     expect(useTaskViewStore.getState().view).toBeNull();
-    expect(backAll.getAttribute("aria-current")).toBe("page");
+    expect(t1.getAttribute("aria-current")).toBeNull();
   });
 
   it("shows a local filter input when there are many active tasks", async () => {

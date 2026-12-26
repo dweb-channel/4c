@@ -1029,6 +1029,8 @@
     "sendReminder": "发送提醒",
     "setGroupStatus": "设置工作组状态",
     "controlActorRuntimes": "控制智能体运行时",
+    "tidyTasks": "整理任务板",
+    "tidyTasksHint": "7 天没更新的任务退回待办，做完 14 天的归档。等你决定和等外部的不动。",
     "sendTo": "发送至",
     "notificationSource": "通知来源",
     "messageSnippet": "消息模板",

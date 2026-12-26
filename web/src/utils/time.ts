@@ -122,3 +122,16 @@ export function formatElapsed(seconds: number, language: string | undefined): st
           : [seconds, "second"];
   return relativeFormatter(normalizeLanguageCode(language), "long").format(-value, unit);
 }
+
+/** How long until a time, in the page's language: "in 12 minutes". Empty once it is due. */
+export function formatUntil(milliseconds: number, language: string | undefined): string {
+  const minutes = Math.ceil(milliseconds / 60_000);
+  if (!(minutes > 0)) return "";
+  const [value, unit]: [number, Intl.RelativeTimeFormatUnit] =
+    minutes >= 2880
+      ? [Math.round(minutes / 1440), "day"]
+      : minutes >= 120
+        ? [Math.round(minutes / 60), "hour"]
+        : [minutes, "minute"];
+  return relativeFormatter(normalizeLanguageCode(language), "long").format(value, unit);
+}

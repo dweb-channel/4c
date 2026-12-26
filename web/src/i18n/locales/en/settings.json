@@ -1032,6 +1032,8 @@
     "sendReminder": "Send Reminder",
     "setGroupStatus": "Set Group Status",
     "controlActorRuntimes": "Control Agent Runtimes",
+    "tidyTasks": "Tidy the task board",
+    "tidyTasksHint": "Tasks not updated for 7 days go back to planned, and tasks done 14 days ago are archived. Work waiting for you or someone outside stays.",
     "sendTo": "Send To",
     "notificationSource": "Notification Source",
     "messageSnippet": "Message Snippet",

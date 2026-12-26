@@ -2564,7 +2564,7 @@ export function ChatTab({
             keepMounted={showMobileTasks}
             isDark={isDark}
             surface="tasks"
-            label={t("tasksPanel.title")}
+            label={t("tasksPanel.heading")}
             onClose={closeMobileFiles}
           >
             <div className="flex min-h-0 flex-1 flex-col">

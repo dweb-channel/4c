@@ -5,17 +5,11 @@ import type { AutomationRule, AutomationRuleStatus } from "../../../types";
 import { Button } from "../../ui/button";
 import {
   actionKind,
-  clampInt,
-  cronTimeZone,
   formatAutomationLastRun,
   formatAutomationNext,
-  formatTimeInput,
+  formatAutomationSchedule,
   getActorOperationCopy,
   getGroupStateCopy,
-  getWeekdayOptions,
-  isoToLocalDatetimeInput,
-  localTimeZone,
-  parseCronToPreset,
 } from "./automationUtils";
 import { cardClass, dangerButtonClass, secondaryButtonClass } from "./types";
 
@@ -60,7 +54,6 @@ export function AutomationRuleList({
   const { t } = useTranslation("settings");
   const actorOperationCopy = getActorOperationCopy(t);
   const groupStateCopy = getGroupStateCopy(t);
-  const weekdayOptions = getWeekdayOptions(t);
 
   return (
     <div className="space-y-2">
@@ -96,21 +89,6 @@ export function AutomationRuleList({
           ? rule.to.map((x) => String(x || "").trim()).filter(Boolean)
           : [];
         const triggerKind = String(rule.trigger?.kind || "interval");
-        const everySeconds = clampInt(
-          Number(
-            triggerKind === "interval" && rule.trigger && "every_seconds" in rule.trigger
-              ? rule.trigger.every_seconds
-              : 0,
-          ),
-          1,
-          365 * 24 * 3600,
-        );
-        const cronExpr = String(
-          triggerKind === "cron" && rule.trigger && "cron" in rule.trigger ? rule.trigger.cron : "",
-        ).trim();
-        const atRaw = String(
-          triggerKind === "at" && rule.trigger && "at" in rule.trigger ? rule.trigger.at : "",
-        ).trim();
         const kind = actionKind(rule.action);
         const snippetRef = String(
           kind === "notify" && rule.action && "snippet_ref" in rule.action
@@ -125,40 +103,7 @@ export function AutomationRuleList({
         const enabled = rule.enabled !== false;
         const lastRun = formatAutomationLastRun(ruleStatus, t);
         const runBlocked = groupState === "paused" || groupState === "stopped";
-        const schedule = parseCronToPreset(cronExpr);
-        const scheduleTime = formatTimeInput(schedule.hour, schedule.minute);
-        const weekdayLabel =
-          weekdayOptions.find((x) => x.value === schedule.weekday)?.label ||
-          String(schedule.weekday);
-        const atLocal = atRaw ? isoToLocalDatetimeInput(atRaw).replace("T", " ") : "";
-
-        let scheduleLabel = t("ruleList.scheduleNotSet");
-        if (triggerKind === "interval") {
-          scheduleLabel = t("ruleList.scheduleEveryMinutes", {
-            count: Math.max(1, Math.round(everySeconds / 60)),
-          });
-        } else if (triggerKind === "cron") {
-          if (schedule.preset === "custom") scheduleLabel = cronExpr;
-          else if (schedule.preset === "daily")
-            scheduleLabel = t("ruleList.scheduleDailyAt", { time: scheduleTime });
-          else if (schedule.preset === "weekly")
-            scheduleLabel = t("ruleList.scheduleWeeklyAt", {
-              weekday: weekdayLabel,
-              time: scheduleTime,
-            });
-          else
-            scheduleLabel = t("ruleList.scheduleMonthlyAt", {
-              day: schedule.dayOfMonth,
-              time: scheduleTime,
-            });
-          // The hours above are in the rule's own zone, which may not be the browser's.
-          const ruleZone = cronTimeZone(rule.trigger);
-          if (ruleZone !== localTimeZone()) scheduleLabel = `${scheduleLabel} (${ruleZone})`;
-        } else if (triggerKind === "at") {
-          scheduleLabel = atLocal
-            ? t("ruleList.scheduleOneTimeAt", { time: atLocal })
-            : t("ruleList.scheduleOneTimeUnset");
-        }
+        const scheduleLabel = formatAutomationSchedule(rule.trigger, t);
 
         let actionLabel = t("ruleList.actionNotSet");
         if (kind === "notify") {
@@ -203,6 +148,8 @@ export function AutomationRuleList({
             label: actorOperationCopy[normalizedOperation].label,
             targets: targets.length > 0 ? targets.join(", ") : t("ruleList.noTargets"),
           });
+        } else if (kind === "task_upkeep") {
+          actionLabel = t("ruleEditor.tidyTasks");
         }
 
         const hasError = Boolean(ruleStatus.last_error);
