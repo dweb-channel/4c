@@ -58,6 +58,7 @@ async function render(
   value = presentation,
   readOnly = false,
   toggle?: () => void,
+  onClearSlot?: (slotId: string) => void | Promise<void>,
 ) {
   await act(async () =>
     root.render(
@@ -71,6 +72,7 @@ async function render(
         onOpenSlot={open}
         onToggleCompact={toggle}
         onPinSlot={vi.fn()}
+        onClearSlot={onClearSlot}
       />,
     ),
   );
@@ -112,4 +114,24 @@ it("retains keyboard focus on the density control after its layout changes", asy
   expect(document.activeElement).toBe(
     host.querySelector('button[title="presentationExpandSlots"]'),
   );
+});
+
+it("supports inline two-step clear directly from a slot card without opening the slot", async () => {
+  const clear = vi.fn();
+  await render(false, presentation, false, undefined, clear);
+  const clearBtn = host.querySelector<HTMLButtonElement>(
+    '[data-presentation-clear-slot="slot-1"]',
+  )!;
+  expect(clearBtn).not.toBeNull();
+
+  // 第一次点击进入原地确认态，不误打开槽位也不直接删除
+  await act(async () => clearBtn.click());
+  expect(open).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(clearBtn.dataset.presentationClearConfirm).toBe("true");
+
+  // 第二次点击直接执行清空
+  await act(async () => clearBtn.click());
+  expect(clear).toHaveBeenCalledWith("slot-1");
+  expect(open).not.toHaveBeenCalled();
 });

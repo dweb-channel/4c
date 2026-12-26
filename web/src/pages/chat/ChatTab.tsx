@@ -1342,18 +1342,11 @@ export function ChatTab({
     [selectedGroupId, setPresentationPin, setPresentationViewer],
   );
 
-  const handleSplitClearSlot = useCallback(
+  const executeClearPresentationSlot = useCallback(
     async (slotId: string) => {
       const gid = String(selectedGroupId || "").trim();
       const normalized = String(slotId || "").trim();
       if (!gid || !normalized) return;
-      const confirmed = window.confirm(
-        t("presentationClearConfirm", {
-          index: Number(normalized.replace("slot-", "") || 0) || normalized,
-          defaultValue: `Clear ${normalized}?`,
-        }),
-      );
-      if (!confirmed) return;
       const resp = await clearPresentationSlot(gid, normalized);
       if (!resp.ok) {
         showError(formatDaemonError(resp.error));
@@ -1371,8 +1364,23 @@ export function ChatTab({
       setPresentationPin,
       setPresentationViewer,
       showError,
-      t,
     ],
+  );
+
+  const handleSplitClearSlot = useCallback(
+    async (slotId: string) => {
+      const normalized = String(slotId || "").trim();
+      if (!normalized) return;
+      const confirmed = window.confirm(
+        t("presentationClearConfirm", {
+          index: Number(normalized.replace("slot-", "") || 0) || normalized,
+          defaultValue: `Clear ${normalized}?`,
+        }),
+      );
+      if (!confirmed) return;
+      await executeClearPresentationSlot(normalized);
+    },
+    [executeClearPresentationSlot, t],
   );
   const resourcePresentation = useMemo(
     () => ({
@@ -2444,6 +2452,7 @@ export function ChatTab({
                           attentionSlots={presentationAttention}
                           onOpenSlot={openPresentationSlot}
                           onPinSlot={pinPresentationSlot}
+                          onClearSlot={executeClearPresentationSlot}
                           onClose={() => {
                             presentationTriggerRef.current?.focus({ preventScroll: true });
                             selectSidePanel("presentation");
@@ -2593,6 +2602,7 @@ export function ChatTab({
                   attentionSlots={presentationAttention}
                   onOpenSlot={openPresentationSlot}
                   onPinSlot={pinPresentationSlot}
+                  onClearSlot={executeClearPresentationSlot}
                 />
               </Suspense>
             </div>
