@@ -1469,12 +1469,21 @@
     "elapsed": "用时 {{duration}}",
     "failedPrefix": "失败: {{label}}",
     "thoughtSummary": "已思考",
+    "stageReads": "读取 {{count}}",
+    "stageEdits": "修改 {{count}}",
+    "stageCommands": "运行 {{count}}",
+    "stageSearches": "搜索 {{count}}",
+    "stageTools": "工具 {{count}}",
+    "stageThoughts": "思考 {{count}}",
+    "locateFailedStep": "定位到失败步骤",
+    "locateAction": "定位",
     "verbs": {
       "read": "读取",
       "patch": "修改",
       "command": "运行",
       "search": "搜索",
-      "web": "检索"
+      "web": "检索",
+      "thinking": "思考"
     },
     "tools": {
       "actor": "查看成员",

@@ -1,6 +1,7 @@
 import {
   cleanWorkToolSummary,
   isInternalReplyToolActivity,
+  isPureThinkingActivity,
 } from "../../components/messageBubble/workRhythmModel";
 import type {
   Actor,
@@ -73,6 +74,8 @@ export type InlineLiveActorTurn = {
   narrativeBlocks: Array<{ id: string; text: string; live: boolean; streamPhase: string }>;
   completedTools: InlineToolStep[];
   activeTool: InlineToolStep | null;
+  /** 按真实时间顺序穿插编排的完整步骤序列（包含思考块、已完成与进行中工具），供活体时间线直出。 */
+  timelineSteps: InlineToolStep[];
   /** Human-readable live step text when a concrete tool or narrative exists; empty falls back to statusKey via i18n. */
   statusLine: string;
   statusKey: InlineStatusKey;
@@ -501,6 +504,7 @@ export function buildInlineLiveTurnModel(args: {
       let planSteps: InlinePlanStep[] = [];
       const completedTools: InlineToolStep[] = [];
       let activeTool: InlineToolStep | null = null;
+      const timelineSteps: InlineToolStep[] = [];
       let latestActiveToolTsMs: number | null = null;
       let earliestTsMs: number | null = null;
 
@@ -536,18 +540,28 @@ export function buildInlineLiveTurnModel(args: {
           const phaseNorm = String(group.entry.streamPhase || "").toLowerCase();
           if (phaseNorm === "thinking" || phaseNorm === "reasoning") {
             thoughtParts.push(text);
+            timelineSteps.push({
+              id: `thinking:${group.id}`,
+              kind: "thinking",
+              summary: truncateText(text, 92),
+              detail: "",
+              rawDetail: text,
+              status: group.live ? "running" : "completed",
+            });
             continue;
           }
           // Pre-tool commentary belongs to the step trace, keeping the live main block aligned
           // 1:1 with the final bridged bubble for a zero-jump settle.
           if (lastRealToolGroupIdx > gIdx) {
-            completedTools.push({
+            const commentaryStep: InlineToolStep = {
               id: `commentary:${group.id}`,
               kind: "commentary",
               summary: truncateText(text, 92),
               detail: "",
               status: "completed",
-            });
+            };
+            completedTools.push(commentaryStep);
+            timelineSteps.push(commentaryStep);
             continue;
           }
           // Skip exact duplicate of finalized ledger message, or post-reply final_answer chatter.
@@ -585,6 +599,26 @@ export function buildInlineLiveTurnModel(args: {
             const rawStatus = String(act.status || (entry.live ? "running" : "completed"))
               .trim()
               .toLowerCase();
+            if (isPureThinkingActivity(act)) {
+              const thoughtBody = String(act.detail || act.summary || "").trim();
+              if (thoughtBody) {
+                const alreadyCaptured = thoughtParts.some(
+                  (prev) => prev === thoughtBody || prev.includes(thoughtBody),
+                );
+                if (!alreadyCaptured) {
+                  thoughtParts.push(thoughtBody);
+                  timelineSteps.push({
+                    id: entry.id,
+                    kind: "thinking",
+                    summary: truncateText(thoughtBody, 92),
+                    detail: "",
+                    rawDetail: thoughtBody,
+                    status: entry.live && rawStatus !== "completed" ? "running" : "completed",
+                  });
+                }
+              }
+              continue;
+            }
             const isFailed =
               rawStatus === "failed" ||
               rawStatus === "error" ||
@@ -617,9 +651,11 @@ export function buildInlineLiveTurnModel(args: {
             if (entry.live && step.status !== "completed" && step.status !== "failed") {
               if (activeTool) completedTools.push(activeTool);
               activeTool = step;
+              timelineSteps.push({ ...step, status: "running" });
               if (actTsMs !== null) latestActiveToolTsMs = actTsMs;
             } else {
               completedTools.push(step);
+              timelineSteps.push(step);
             }
           }
         }
@@ -689,6 +725,7 @@ export function buildInlineLiveTurnModel(args: {
         narrativeBlocks,
         completedTools,
         activeTool,
+        timelineSteps,
         statusLine,
         statusKey,
         canCancel: running && (cardActive || workingState === "working"),
@@ -747,6 +784,7 @@ export function buildInlineLiveTurnModel(args: {
       narrativeBlocks: [],
       completedTools: [],
       activeTool: null,
+      timelineSteps: [],
       statusLine: extractReadablePtyReason(actor),
       statusKey,
       canCancel: false,
@@ -785,6 +823,7 @@ export function buildInlineLiveTurnModel(args: {
         narrativeBlocks: [],
         completedTools: [],
         activeTool: null,
+        timelineSteps: [],
         statusLine: "",
         statusKey: "thinking",
         canCancel: managed,

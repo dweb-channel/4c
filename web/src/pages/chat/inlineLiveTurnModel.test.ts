@@ -756,4 +756,102 @@ describe("inlineLiveTurnModel", () => {
     expect(optimistic.turns.map((turn) => turn.actorId)).toEqual(["design"]);
     expect(optimistic.turns[0].phase).toBe("thinking");
   });
+
+  it("interleaves thinking blocks and tool calls in chronological order within timelineSteps", () => {
+    const actor: Actor = {
+      id: "claude-1",
+      title: "Claude",
+      runtime: "claude",
+      runner: "headless",
+      runner_effective: "headless",
+      runtime_mode: "structured",
+      running: true,
+      effective_working_state: "working",
+    };
+    const card: LiveWorkCard = {
+      actorId: "claude-1",
+      actorLabel: "Claude",
+      runtime: "claude",
+      phase: "streaming",
+      streamPhase: "commentary",
+      text: "",
+      transcriptBlocks: [],
+      activities: [],
+      previewSessions: [
+        {
+          actorId: "claude-1",
+          pendingEventId: "u-order",
+          currentStreamId: "st-1",
+          phase: "streaming",
+          streamPhase: "commentary",
+          updatedAt: "2026-12-26T10:00:05Z",
+          latestText: "",
+          transcriptBlocks: [
+            {
+              id: "th-1",
+              streamId: "st-1",
+              streamPhase: "thinking",
+              text: "先读取 auth.rs 确认鉴权入口",
+              updatedAt: "2026-12-26T10:00:01Z",
+              completed: true,
+              transient: true,
+            },
+            {
+              id: "th-2",
+              streamId: "st-1",
+              streamPhase: "thinking",
+              text: "已经确认漏了管理员校验，准备修改",
+              updatedAt: "2026-12-26T10:00:03Z",
+              completed: true,
+              transient: true,
+            },
+          ],
+          activities: [
+            {
+              id: "a-read",
+              kind: "read",
+              status: "completed",
+              summary: "Read auth.rs",
+              file_paths: ["src/auth.rs"],
+              ts: "2026-12-26T10:00:02Z",
+            },
+            {
+              id: "a-patch",
+              kind: "patch",
+              status: "started",
+              summary: "Edit auth.rs",
+              file_paths: ["src/auth.rs"],
+              ts: "2026-12-26T10:00:04Z",
+            },
+          ],
+        },
+      ],
+      updatedAt: "2026-12-26T10:00:05Z",
+      streamId: "st-1",
+      pendingEventId: "u-order",
+    };
+
+    const model = buildInlineLiveTurnModel({
+      actors: [actor],
+      liveWorkCards: [card],
+      messages: [
+        {
+          id: "u-order",
+          kind: "chat.message",
+          by: "user",
+          ts: "2026-12-26T10:00:00Z",
+          data: { text: "修复权限校验" },
+        },
+      ],
+    });
+
+    expect(model.turns[0].timelineSteps.map((s) => s.kind)).toEqual([
+      "thinking",
+      "read",
+      "thinking",
+      "patch",
+    ]);
+    expect(model.turns[0].completedTools.map((s) => s.kind)).toEqual(["read"]);
+    expect(model.turns[0].activeTool?.kind).toBe("patch");
+  });
 });

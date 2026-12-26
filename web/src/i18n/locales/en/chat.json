@@ -1469,12 +1469,21 @@
     "elapsed": "{{duration}}",
     "failedPrefix": "Failed: {{label}}",
     "thoughtSummary": "Thought",
+    "stageReads": "Read {{count}}",
+    "stageEdits": "Edit {{count}}",
+    "stageCommands": "Run {{count}}",
+    "stageSearches": "Search {{count}}",
+    "stageTools": "Tools {{count}}",
+    "stageThoughts": "Thought {{count}}",
+    "locateFailedStep": "Jump to failed step",
+    "locateAction": "Locate",
     "verbs": {
       "read": "Read",
       "patch": "Edit",
       "command": "Run",
       "search": "Search",
-      "web": "Web"
+      "web": "Web",
+      "thinking": "Thought"
     },
     "tools": {
       "actor": "Inspect members",

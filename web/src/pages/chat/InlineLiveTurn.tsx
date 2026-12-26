@@ -8,6 +8,7 @@ import { StreamingMarkdownBody } from "../../components/messageBubble/StreamingM
 import { WorkStepTimeline } from "../../components/messageBubble/WorkStepTimeline";
 import {
   buildWorkTimelineStepFromActivity,
+  collapseRepeatedReadSteps,
   type WorkTimelineStep,
   type WorkTimelineTranslator,
 } from "../../components/messageBubble/workRhythmModel";
@@ -298,17 +299,22 @@ function ActorLiveTurnRow({
     [t],
   );
 
-  // Structured / ACP 模式下，将本轮已完成与当前进行中步骤投影为统一的活体时间线直接露出。
+  // Structured / ACP 模式下，按真实时间序穿插思考步骤与工具步骤，并对同路径重复读取自动折叠计数。
   const liveTimelineSteps = useMemo<WorkTimelineStep[]>(() => {
     if (turn.mode !== "structured") return [];
-    const steps: WorkTimelineStep[] = turn.completedTools.map((step) =>
-      inlineToolToTimelineStep(step, translator, false),
+    const sourceSteps =
+      turn.timelineSteps.length > 0
+        ? turn.timelineSteps
+        : [...turn.completedTools, ...(turn.activeTool ? [turn.activeTool] : [])];
+    const mapped = sourceSteps.map((step) =>
+      inlineToolToTimelineStep(
+        step,
+        translator,
+        step.status === "running" || step === turn.activeTool,
+      ),
     );
-    if (turn.activeTool) {
-      steps.push(inlineToolToTimelineStep(turn.activeTool, translator, true));
-    }
-    return steps;
-  }, [translator, turn.activeTool, turn.completedTools, turn.mode]);
+    return collapseRepeatedReadSteps(mapped);
+  }, [translator, turn.activeTool, turn.completedTools, turn.mode, turn.timelineSteps]);
 
   const rawMarkdown = useMemo(
     () =>
@@ -319,7 +325,9 @@ function ActorLiveTurnRow({
     [turn.narrativeBlocks],
   );
   const smoothedMarkdown = useSmoothedStreamText(rawMarkdown, markdownContainerRef);
-  const hasThoughtDisclosure = Boolean(turn.thoughtText);
+  const hasTimelineThinking = liveTimelineSteps.some((step) => step.kind === "thinking");
+  // 若时间线中已按真实顺序穿插思考行，则顶部状态行不再重复折叠同一段思考文本。
+  const hasThoughtDisclosure = Boolean(turn.thoughtText) && !hasTimelineThinking;
 
   // 冷静节流仅作用于变化频繁的动作文本；耗时秒数直接拼接，保证计时顺畅不卡顿。
   const rawActionHeadline = useMemo(() => {
@@ -491,12 +499,13 @@ function ActorLiveTurnRow({
               ) : null}
             </div>
 
-            {/* Structured / ACP 实时直出「活体时间线」：最近 4 步可见，点击单步下钻详情 */}
+            {/* Structured / ACP 实时直出「活体时间线」：最近 4 步可见，思考与工具按真实时间序穿插 */}
             {liveTimelineSteps.length > 0 ? (
               <div className="mb-2" data-inline-live-tools>
                 <WorkStepTimeline
                   steps={liveTimelineSteps}
                   previewLimit={LIVE_TIMELINE_PREVIEW_LIMIT}
+                  disclosurePrefix={disclosureKey}
                 />
               </div>
             ) : null}

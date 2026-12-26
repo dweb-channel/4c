@@ -1,7 +1,8 @@
-import { memo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { Brain, ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useTurnDisclosure } from "../../stores/turnDisclosureStore";
 import { classNames } from "../../utils/classNames";
 import { SmoothDisclosure } from "../ui/SmoothDisclosure";
 import type { WorkTimelineStep } from "./workRhythmModel";
@@ -14,6 +15,12 @@ type WorkStepTimelineProps = {
    * 设为 0 或不传则全量展示（用于落盘后的 WorkRhythmBar 抽屉）。
    */
   previewLimit?: number;
+  /** 供思考步骤展开态跨实时/落盘记忆化的回合键前缀。 */
+  disclosurePrefix?: string | null;
+  /** 由外部（如节拍条点击失败红柱）触发定位高亮的步骤 ID。 */
+  highlightedStepId?: string | null;
+  /** 每次定位触发递增的序号，保证重复点击同一失败步也能重新滚动高亮。 */
+  highlightNonce?: number;
   className?: string;
 };
 
@@ -24,17 +31,63 @@ function hasStepDetails(step: WorkTimelineStep): boolean {
 const WorkStepRow = memo(function WorkStepRow({
   step,
   isLast,
+  disclosurePrefix,
+  isHighlighted,
+  highlightNonce,
 }: {
   step: WorkTimelineStep;
   isLast: boolean;
+  disclosurePrefix?: string | null;
+  isHighlighted: boolean;
+  highlightNonce: number;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const isThinking = step.kind === "thinking";
+  const stepDisclosureKey =
+    isThinking && disclosurePrefix ? `${disclosurePrefix}:step:${step.id}` : null;
+  const [expanded, setExpanded] = useTurnDisclosure(stepDisclosureKey, false);
+  const [pulseActive, setPulseActive] = useState(false);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+
   const expandable = hasStepDetails(step);
   const isRunning = step.status === "running";
   const isFailed = step.status === "failed";
   const showDiff = typeof step.diffAdded === "number" || typeof step.diffRemoved === "number";
+  const showRepeat = typeof step.repeatCount === "number" && step.repeatCount > 1;
 
-  const labelContent = (
+  // 被节拍条定位选中时：自动展开该步详情、平滑滚入视图，并叠加 380ms 克制玫瑰高亮渐隐。
+  useEffect(() => {
+    if (!isHighlighted || highlightNonce <= 0) return;
+    if (expandable) setExpanded(true);
+    setPulseActive(true);
+    const scrollTimer = window.setTimeout(() => {
+      rowRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }, 175);
+    const clearTimer = window.setTimeout(() => {
+      setPulseActive(false);
+    }, 420);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [expandable, highlightNonce, isHighlighted, setExpanded]);
+
+  const labelContent = isThinking ? (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 leading-5">
+      <Brain
+        aria-hidden="true"
+        className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-65"
+        strokeWidth={1.7}
+      />
+      <span
+        className={classNames(
+          "min-w-0 flex-1 truncate italic",
+          isRunning ? "workbench-step-sheen-muted not-italic" : "text-[var(--color-text-tertiary)]",
+        )}
+      >
+        {step.verb}
+      </span>
+    </span>
+  ) : (
     <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-5">
       <span
         className={classNames(
@@ -58,6 +111,14 @@ const WorkStepRow = memo(function WorkStepRow({
           {step.target}
         </span>
       ) : null}
+      {showRepeat ? (
+        <span
+          data-work-step-repeat={step.repeatCount}
+          className="inline-flex shrink-0 items-center rounded bg-black/[0.045] px-1 py-px font-mono text-[10.5px] leading-tight tabular-nums text-[var(--color-text-tertiary)] dark:bg-white/[0.06]"
+        >
+          ×{step.repeatCount}
+        </span>
+      ) : null}
       {showDiff ? (
         <span
           className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums"
@@ -76,10 +137,16 @@ const WorkStepRow = memo(function WorkStepRow({
 
   return (
     <li
-      className={classNames("workbench-work-step", isLast && "workbench-work-step-last")}
+      ref={rowRef}
+      className={classNames(
+        "workbench-work-step",
+        isLast && "workbench-work-step-last",
+        pulseActive && "workbench-work-step-located",
+      )}
       data-work-step={step.id}
       data-work-step-status={step.status}
       data-work-step-kind={step.kind}
+      data-work-step-located={pulseActive ? "true" : undefined}
     >
       <span
         aria-hidden="true"
@@ -89,7 +156,9 @@ const WorkStepRow = memo(function WorkStepRow({
             ? "workbench-work-step-dot-failed"
             : isRunning
               ? "workbench-work-step-dot-running"
-              : "workbench-work-step-dot-done",
+              : isThinking
+                ? "workbench-work-step-dot-thinking"
+                : "workbench-work-step-dot-done",
         )}
       />
 
@@ -120,27 +189,36 @@ const WorkStepRow = memo(function WorkStepRow({
 
         {expandable ? (
           <SmoothDisclosure open={expanded}>
-            <div
-              data-work-step-details
-              className="mt-1 mb-1.5 max-w-full overflow-hidden rounded-md border border-[var(--color-border-primary)]/70 bg-black/[0.025] font-mono text-[11px] leading-[1.45] text-[var(--color-text-secondary)] select-text cursor-text dark:bg-white/[0.03]"
-            >
-              {step.inputDetail ? (
-                <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-all px-2.5 py-1.5 text-[var(--color-text-secondary)]">
-                  {step.inputDetail}
-                </pre>
-              ) : null}
-              {step.inputDetail && step.outputPreview ? (
-                <div className="h-px bg-[var(--color-border-primary)]/70" />
-              ) : null}
-              {step.outputPreview ? (
-                <pre
-                  data-work-step-output
-                  className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all px-2.5 py-1.5 text-[var(--color-text-tertiary)]"
-                >
-                  {step.outputPreview}
-                </pre>
-              ) : null}
-            </div>
+            {isThinking ? (
+              <div
+                data-work-step-thought-body
+                className="mt-0.5 mb-1.5 max-h-60 overflow-y-auto border-l border-[var(--color-border-primary)]/70 pl-2.5 pr-1 text-[11.5px] leading-5 whitespace-pre-wrap break-words text-[var(--color-text-tertiary)] select-text cursor-text"
+              >
+                {step.inputDetail}
+              </div>
+            ) : (
+              <div
+                data-work-step-details
+                className="mt-1 mb-1.5 max-w-full overflow-hidden rounded-md border border-[var(--color-border-primary)]/70 bg-black/[0.025] font-mono text-[11px] leading-[1.45] text-[var(--color-text-secondary)] select-text cursor-text dark:bg-white/[0.03]"
+              >
+                {step.inputDetail ? (
+                  <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-all px-2.5 py-1.5 text-[var(--color-text-secondary)]">
+                    {step.inputDetail}
+                  </pre>
+                ) : null}
+                {step.inputDetail && step.outputPreview ? (
+                  <div className="h-px bg-[var(--color-border-primary)]/70" />
+                ) : null}
+                {step.outputPreview ? (
+                  <pre
+                    data-work-step-output
+                    className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all px-2.5 py-1.5 text-[var(--color-text-tertiary)]"
+                  >
+                    {step.outputPreview}
+                  </pre>
+                ) : null}
+              </div>
+            )}
           </SmoothDisclosure>
         ) : null}
       </div>
@@ -151,21 +229,34 @@ const WorkStepRow = memo(function WorkStepRow({
 /**
  * 统一的紧凑活体时间线：
  * - 实时态（InlineLiveTurn）与落盘态（WorkRhythmBar）共用同一套 1px 细竖轨 + 5px 状态点与单步详情下钻；
+ * - 思考步骤与工具调用按真实时间序穿插呈现，思考行默认单行紧凑预览、点击原地展开完整推理；
  * - 超过 `previewLimit` 时在上方提供一行轻盈展开开关，平滑展开更早历史步骤。
  */
 export const WorkStepTimeline = memo(function WorkStepTimeline({
   steps,
   previewLimit = 0,
+  disclosurePrefix = null,
+  highlightedStepId = null,
+  highlightNonce = 0,
   className,
 }: WorkStepTimelineProps) {
   const { t } = useTranslation("chat");
   const [allExpanded, setAllExpanded] = useState(false);
 
-  if (steps.length === 0) return null;
-
   const shouldTruncate = previewLimit > 0 && steps.length > previewLimit;
   const hiddenSteps = shouldTruncate ? steps.slice(0, steps.length - previewLimit) : [];
   const visibleSteps = shouldTruncate ? steps.slice(steps.length - previewLimit) : steps;
+
+  // 若定位目标位于被折叠的历史步中，自动展开全部使其可见。
+  useEffect(() => {
+    if (!highlightedStepId || highlightNonce <= 0 || !shouldTruncate) return;
+    const cutoff = steps.length - previewLimit;
+    if (steps.slice(0, cutoff).some((step) => step.id === highlightedStepId)) {
+      setAllExpanded(true);
+    }
+  }, [highlightNonce, highlightedStepId, previewLimit, shouldTruncate, steps]);
+
+  if (steps.length === 0) return null;
 
   return (
     <div className={classNames("min-w-0", className)} data-work-step-timeline>
@@ -196,7 +287,14 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
           <SmoothDisclosure open={allExpanded}>
             <ul className="workbench-work-timeline" data-work-timeline-hidden-list>
               {hiddenSteps.map((step) => (
-                <WorkStepRow key={step.id} step={step} isLast={false} />
+                <WorkStepRow
+                  key={step.id}
+                  step={step}
+                  isLast={false}
+                  disclosurePrefix={disclosurePrefix}
+                  isHighlighted={highlightedStepId === step.id}
+                  highlightNonce={highlightNonce}
+                />
               ))}
             </ul>
           </SmoothDisclosure>
@@ -209,7 +307,14 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
         data-continues-rail={shouldTruncate && allExpanded ? "true" : undefined}
       >
         {visibleSteps.map((step, index) => (
-          <WorkStepRow key={step.id} step={step} isLast={index === visibleSteps.length - 1} />
+          <WorkStepRow
+            key={step.id}
+            step={step}
+            isLast={index === visibleSteps.length - 1}
+            disclosurePrefix={disclosurePrefix}
+            isHighlighted={highlightedStepId === step.id}
+            highlightNonce={highlightNonce}
+          />
         ))}
       </ul>
     </div>

@@ -11,8 +11,10 @@ import { WorkRhythmBar } from "./WorkRhythmBar";
 import { WorkStepTimeline } from "./WorkStepTimeline";
 import { resolveBubbleRhythmActivities, resolveBubbleTurnTrace } from "./workRhythmActivities";
 import {
+  buildSettledWorkTimelineSteps,
   buildWorkRhythm,
   buildWorkTimelineStepFromActivity,
+  collapseRepeatedReadSteps,
   MAX_WORK_RHYTHM_BEATS,
 } from "./workRhythmModel";
 
@@ -281,6 +283,216 @@ describe("WorkRhythmBar disclosure continuity & accessibility", () => {
     expect(
       host.querySelector<HTMLElement>("[data-work-timeline-list]")?.dataset.continuesRail,
     ).toBe("true");
+  });
+
+  it("interleaves thinking rows with tools, memorizes thinking expansion, collapses repeated reads and resets on patch", async () => {
+    const key = buildTurnDisclosureKey("g1", "claude-1", "u-batch2")!;
+    const activities: StreamingActivity[] = [
+      {
+        id: "t1",
+        kind: "thinking",
+        status: "completed",
+        summary: "先排查路由鉴权",
+        detail: "第一步完整推理：先排查路由鉴权和令牌解析边界。",
+        ts: "2026-12-26T10:00:01Z",
+      },
+      {
+        id: "r1",
+        kind: "read",
+        status: "completed",
+        summary: "Read auth.rs",
+        file_paths: ["./src/auth.rs"],
+        ts: "2026-12-26T10:00:02Z",
+      },
+      {
+        id: "r2",
+        kind: "read",
+        status: "completed",
+        summary: "Read auth.rs",
+        file_paths: ["src/auth.rs"],
+        ts: "2026-12-26T10:00:03Z",
+      },
+      {
+        id: "t2",
+        kind: "thinking",
+        status: "completed",
+        summary: "准备补齐校验并重读确认",
+        detail: "第二步完整推理：发现缺失 scope 校验，准备修改并回读确认。",
+        ts: "2026-12-26T10:00:04Z",
+      },
+      {
+        id: "p1",
+        kind: "patch",
+        status: "completed",
+        summary: "Edit auth.rs",
+        file_paths: ["src/auth.rs"],
+        diff_added: 5,
+        diff_removed: 1,
+        ts: "2026-12-26T10:00:05Z",
+      },
+      {
+        id: "r3",
+        kind: "read",
+        status: "completed",
+        summary: "Read auth.rs",
+        file_paths: ["src/auth.rs"],
+        ts: "2026-12-26T10:00:06Z",
+      },
+    ];
+
+    const { steps } = buildSettledWorkTimelineSteps(activities);
+    expect(steps.map((s) => `${s.kind}:${s.repeatCount ?? 1}`)).toEqual([
+      "thinking:1",
+      "read:2",
+      "thinking:1",
+      "patch:1",
+      "read:1",
+    ]);
+
+    await act(async () => {
+      root.render(
+        <WorkRhythmBar
+          activities={activities}
+          disclosureKey={key}
+          messageTs="2026-12-26T10:00:08Z"
+        />,
+      );
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-work-rhythm-bar] > button")!.click();
+    });
+
+    const renderedKinds = Array.from(host.querySelectorAll<HTMLElement>("[data-work-step]")).map(
+      (el) => el.dataset.workStepKind,
+    );
+    expect(renderedKinds).toEqual(["thinking", "read", "thinking", "patch", "read"]);
+    expect(host.querySelector("[data-work-step-repeat]")?.textContent).toBe("×2");
+
+    // 点击思考行展开完整推理并被 disclosureStore 记忆化
+    const thinkingToggle = host.querySelector<HTMLButtonElement>(
+      '[data-work-step="t1"] [data-work-step-toggle]',
+    )!;
+    await act(async () => {
+      thinkingToggle.click();
+    });
+    expect(
+      host.querySelector('[data-work-step="t1"] [data-work-step-thought-body]')?.textContent,
+    ).toContain("第一步完整推理");
+    expect(useTurnDisclosureStore.getState().entries.get(`${key}:step:t1`)).toBe(true);
+  });
+
+  it("shows hover stage summary card on mouse hover (not touch) and locates failed step on click", async () => {
+    vi.useFakeTimers();
+    try {
+      const activities: StreamingActivity[] = [
+        {
+          id: "r1",
+          kind: "read",
+          status: "completed",
+          summary: "Read auth.rs",
+          file_paths: ["src/auth.rs"],
+          ts: "2026-12-26T10:00:01Z",
+        },
+        {
+          id: "p1",
+          kind: "patch",
+          status: "completed",
+          summary: "Edit auth.rs",
+          file_paths: ["src/auth.rs"],
+          diff_added: 9,
+          diff_removed: 2,
+          ts: "2026-12-26T10:00:02Z",
+        },
+        {
+          id: "f1",
+          kind: "command",
+          status: "failed",
+          summary: "Run cargo test",
+          command: "cargo test -p cccc-web",
+          output_preview: "assertion failed at auth.rs:42",
+          ts: "2026-12-26T10:00:04Z",
+        },
+      ];
+
+      await act(async () => {
+        root.render(<WorkRhythmBar activities={activities} messageTs="2026-12-26T10:00:06Z" />);
+      });
+
+      const wrapper = host.querySelector<HTMLElement>("[data-work-rhythm-bar]")!;
+
+      // 触摸指针绝不弹出悬停浮层
+      await act(async () => {
+        wrapper.dispatchEvent(
+          new PointerEvent("pointerover", { bubbles: true, pointerType: "touch" }),
+        );
+        vi.advanceTimersByTime(300);
+      });
+      expect(host.querySelector("[data-work-rhythm-summary-card]")).toBeNull();
+
+      // 鼠标悬停延迟 180ms 后出现摘要卡并展示修改文件与失败定位按钮
+      await act(async () => {
+        wrapper.dispatchEvent(
+          new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
+        );
+        vi.advanceTimersByTime(190);
+      });
+      const card = host.querySelector<HTMLElement>("[data-work-rhythm-summary-card]");
+      expect(card).not.toBeNull();
+      expect(card?.querySelector("[data-work-rhythm-edited-files]")?.textContent).toContain(
+        "auth.rs",
+      );
+
+      // 点击摘要卡失败定位按钮 -> 立即展开时间线、展开失败步详情并高亮定位
+      await act(async () => {
+        card!.querySelector<HTMLButtonElement>("[data-rhythm-locate-failed]")!.click();
+      });
+      expect(host.querySelector("[data-work-rhythm-summary-card]")).toBeNull();
+      const failedRow = host.querySelector<HTMLElement>('[data-work-step="f1"]')!;
+      expect(failedRow.dataset.workStepLocated).toBe("true");
+      expect(failedRow.querySelector("[data-work-step-output]")?.textContent).toContain(
+        "assertion failed at auth.rs:42",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("collapseRepeatedReadSteps edge cases", () => {
+  it("merges consecutive/same-phase reads and starts a fresh read after patch on the same path", () => {
+    const raw = [
+      buildWorkTimelineStepFromActivity({
+        id: "r1",
+        kind: "read",
+        status: "completed",
+        summary: "Read a.ts",
+        file_paths: ["./web/src/a.ts"],
+      }),
+      buildWorkTimelineStepFromActivity({
+        id: "r2",
+        kind: "read",
+        status: "completed",
+        summary: "Read a.ts",
+        file_paths: ["web/src/a.ts"],
+      }),
+      buildWorkTimelineStepFromActivity({
+        id: "p1",
+        kind: "patch",
+        status: "completed",
+        summary: "Edit a.ts",
+        file_paths: ["web/src/a.ts"],
+      }),
+      buildWorkTimelineStepFromActivity({
+        id: "r3",
+        kind: "read",
+        status: "completed",
+        summary: "Read a.ts",
+        file_paths: ["web/src/a.ts"],
+      }),
+    ];
+    const collapsed = collapseRepeatedReadSteps(raw);
+    expect(collapsed.map((s) => `${s.id}:${s.repeatCount ?? 1}`)).toEqual(["r1:2", "p1:1", "r3:1"]);
   });
 });
 

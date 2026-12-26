@@ -31,6 +31,7 @@ function makePtyTurn(id: string): InlineLiveActorTurn {
     narrativeBlocks: [],
     completedTools: [],
     activeTool: null,
+    timelineSteps: [],
     statusLine: "",
     statusKey: "ptyWorking",
     canCancel: false,

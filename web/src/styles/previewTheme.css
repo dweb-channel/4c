@@ -858,6 +858,11 @@
   opacity: 0.48;
 }
 
+.workbench-work-step-dot-thinking {
+  background: transparent;
+  border: 1.25px solid color-mix(in srgb, var(--color-text-tertiary) 68%, transparent);
+}
+
 .workbench-work-step-dot-running {
   background: var(--color-text-primary);
   opacity: 0.96;
@@ -933,6 +938,30 @@
   color: rgb(251 113 133);
 }
 
+.workbench-rhythm-beat-interactive {
+  cursor: pointer;
+  transition: transform 120ms ease-out;
+}
+
+.workbench-rhythm-beat-interactive:hover {
+  transform: scaleY(1.16);
+}
+
+/* 点击失败红柱或摘要提示定位后的短暂克制玫瑰微底高亮（380ms 渐隐） */
+@keyframes workbench-step-locate-flash {
+  0% {
+    background-color: color-mix(in srgb, rgb(225 29 72) 15%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.workbench-work-step-located {
+  border-radius: 6px;
+  animation: workbench-step-locate-flash 380ms ease-out;
+}
+
 /* 轻量流式段落块入场微淡入 */
 @keyframes workbench-stream-block-fade {
   from {
@@ -966,7 +995,8 @@
     color: var(--color-text-tertiary);
   }
 
-  .workbench-stream-block-enter {
+  .workbench-stream-block-enter,
+  .workbench-work-step-located {
     animation: none;
   }
 }
