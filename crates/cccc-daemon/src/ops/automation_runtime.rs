@@ -226,21 +226,6 @@ fn notify_idle_mail_recipients_with(
     mail: &Event,
     idle: impl Fn(&cccc_contracts::Actor) -> bool,
 ) {
-    let targets = mail
-        .data
-        .get("to")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .collect::<Vec<_>>();
-    if targets.is_empty()
-        || targets
-            .iter()
-            .any(|target| matches!(*target, "@all" | "@peers" | "@foreman"))
-    {
-        return;
-    }
     let recipients = actors::visible(group)
         .filter(|actor| {
             actor.enabled
@@ -629,6 +614,52 @@ mod tests {
             "held",
         );
         assert!(idle_notice(&home, &group.group_id).is_none());
+    }
+
+    #[test]
+    fn broadcast_mail_notifies_idle_recipients_immediately_and_skips_busy_or_sender() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let group = store.create("broadcast idle mail", "").expect("group");
+        store
+            .mutate(&group.group_id, |group| {
+                group.state = cccc_contracts::GroupState::Active;
+                actors::add(group, Actor::new("lead"))?;
+                actors::add(group, Actor::new("idle_peer"))?;
+                actors::add(group, Actor::new("busy_peer"))?;
+                group
+                    .extra
+                    .insert("delivery".into(), json!({"mail_notice_after_seconds":3600}));
+                Ok(())
+            })
+            .expect("group");
+        let mut mail = Event::new("chat.message", &group.group_id);
+        mail.by = "lead".into();
+        mail.data = json!({"text":"rules","to":["@peers"],"message_mode":"mail"})
+            .as_object()
+            .cloned()
+            .expect("mail");
+        let ledger = store.ledger_path(&group.group_id).expect("ledger");
+        cccc_core::ledger::append(&ledger, &mail).expect("Mail");
+        let group = store.load(&group.group_id).expect("group");
+
+        notify_idle_mail_recipients_with(&home, &group, &mail, |actor| {
+            actor.id == "lead" || actor.id == "idle_peer"
+        });
+
+        let notices = cccc_core::ledger::read_all(&ledger)
+            .expect("events")
+            .into_iter()
+            .filter(|event| event.kind == "system.notify" && event.data["kind"] == "mail_notice")
+            .map(|event| {
+                event.data["target_actor_id"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(notices, vec!["idle_peer".to_owned()]);
     }
 
     use serde_json::json;

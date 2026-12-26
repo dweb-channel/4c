@@ -50,7 +50,6 @@ struct Source {
     position: usize,
     sender: Option<String>,
     mail: bool,
-    notice: bool,
     recipients: Vec<String>,
 }
 
@@ -177,17 +176,6 @@ impl NoticeState {
                         .or_insert(position);
                     self.refresh_mail(id, author);
                 }
-                let broadcast = event
-                    .data
-                    .get("to")
-                    .and_then(Value::as_array)
-                    .is_none_or(|to| {
-                        to.is_empty()
-                            || to
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .any(|id| matches!(id, "@all" | "@peers" | "@foreman"))
-                    });
                 if source {
                     let recipients = group
                         .actors
@@ -206,7 +194,6 @@ impl NoticeState {
                                 .flatten()
                                 .map(str::to_owned),
                             mail: mode == "mail",
-                            notice: mode != "mail" || !broadcast,
                             recipients,
                         });
                         if mode == "mail" {
@@ -467,9 +454,7 @@ impl NoticeState {
             let mut mail = Vec::new();
             let mut replies = Vec::new();
             for source in self.sources.iter().filter(|source| {
-                source.notice
-                    && source.position >= generation
-                    && source.recipients.contains(&actor.id)
+                source.position >= generation && source.recipients.contains(&actor.id)
             }) {
                 let key = (source.id.clone(), actor.id.clone());
                 let replied = self.replies.contains_key(&key);

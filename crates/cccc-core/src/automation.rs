@@ -941,25 +941,11 @@ fn unread_notices(
             let replied = replies.contains_key(&(source.id.clone(), actor.id.clone()));
             let delivery = deliveries.get(&(source.id.clone(), actor.id.clone()));
             if mode == "mail" {
-                let recipients = source
-                    .data
-                    .get("to")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>();
-                let broadcast_like = recipients.is_empty()
-                    || recipients
-                        .iter()
-                        .any(|recipient| matches!(*recipient, "@all" | "@peers" | "@foreman"));
-                if !broadcast_like
-                    && crate::mail_pending::awaiting(
-                        read,
-                        replied,
-                        delivery.map(|(state, _, _)| state.as_str()),
-                    )
-                {
+                if crate::mail_pending::awaiting(
+                    read,
+                    replied,
+                    delivery.map(|(state, _, _)| state.as_str()),
+                ) {
                     mail_pending.push(source);
                 }
                 continue;
@@ -1428,6 +1414,49 @@ mod tests {
 
         let retried = tick().expect("retry");
         assert_eq!(told(&retried), RECIPIENTS);
+    }
+
+    #[test]
+    fn broadcast_mail_notifies_idle_recipients_without_notifying_sender_or_other_roles() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let group = store.create("broadcast mail notice", "").expect("group");
+        store
+            .mutate(&group.group_id, |group| {
+                group.state = GroupState::Active;
+                // First enabled actor becomes foreman; remaining enabled actors are peers.
+                actors::add(group, cccc_contracts::Actor::new("lead"))?;
+                actors::add(group, cccc_contracts::Actor::new("idle_peer"))?;
+                actors::add(group, cccc_contracts::Actor::new("busy_peer"))?;
+                group.extra.insert(
+                    "delivery".into(),
+                    json!({
+                        "mail_notice_after_seconds": 3600,
+                        "mail_notice_idle_after_seconds": 60
+                    }),
+                );
+                Ok(())
+            })
+            .expect("group");
+        let mut mail = Event::new("chat.message", &group.group_id);
+        mail.by = "lead".into();
+        mail.ts = (Utc::now() - chrono::Duration::seconds(120)).to_rfc3339();
+        mail.data = json!({"text": "sync rules", "to": ["@peers"], "message_mode": "mail"})
+            .as_object()
+            .cloned()
+            .expect("mail");
+        ledger::append(&store.ledger_path(&group.group_id).expect("ledger"), &mail).expect("mail");
+
+        let eligible = HashSet::from([
+            "lead".to_owned(),
+            "idle_peer".to_owned(),
+            "busy_peer".to_owned(),
+        ]);
+        let idle = HashSet::from(["lead".to_owned(), "idle_peer".to_owned()]);
+        let tick = tick_group_with_idle_actors(&home, &group.group_id, true, &eligible, &idle)
+            .expect("tick");
+        assert_eq!(told(&tick), vec!["idle_peer".to_owned()]);
     }
 }
 

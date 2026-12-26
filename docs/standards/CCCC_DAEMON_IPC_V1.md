@@ -8833,16 +8833,18 @@ hold: the source event belongs to the recipient's current actor generation, is
 unread, has `message_mode="mail"`, has no reply from that recipient, and has no
 accepted or ambiguous manual-delivery record. Reply and manual delivery suppress
 only the active notice; neither advances the Mail cursor nor removes the message
-from `inbox_peek` / `inbox_read`. Concrete-recipient Mail batches retain the
-earliest eligible deadline. New Mail does not reset it. Broadcast-like Mail
-remains visible in the Inbox but does not start an active runtime notice timer.
+from `inbox_peek` / `inbox_read`. Pending Mail batches retain the
+earliest eligible deadline. New Mail does not reset it. Broadcast-selector Mail
+(`@all`, `@peers`, `@foreman`, or omitted `to`) follows the same active notice
+and idle early-notice rules as explicitly addressed Mail for each eligible
+recipient.
 
 An enabled running actor whose managed Runtime, existing Antigravity lifecycle
 binding, or current PTY program's root OSC 7501 report positively reports idle
 may receive one content-free
 `system.notify(kind="mail_notice")` after
 `min(mail_notice_idle_after_seconds, mail_notice_after_seconds)`. When Mail is
-written while a concrete recipient reports idle, that notice is issued
+written while an eligible recipient reports idle, that notice is issued
 at once by the write itself, under the same Group write permit as the unread
 tick, rather than after the idle delay or at the next tick; the write issues
 only Mail notices, and only for that Mail's recipients. Working or
