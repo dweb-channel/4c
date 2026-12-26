@@ -60,6 +60,7 @@ describe("group selection", () => {
         {
           id: "five_hour",
           label_key: "five_hour",
+          display_label: null,
           window_minutes: 300,
           used_percent: 40,
           resets_at: "2026-12-01T00:00:00Z",
