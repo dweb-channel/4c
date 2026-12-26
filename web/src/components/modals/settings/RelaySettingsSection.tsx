@@ -91,6 +91,53 @@ export function RelaySettingsSection({
     void loadSettings();
   }, [active, adminAllowed, loadSettings]);
 
+  // 保存开启中转后后端异步建连，PUT 往往先返回瞬时 connected=false；
+  // 仅在未连上时按 500ms → 1s → 2s → 3s 轻轮询运行态，且绝不覆盖用户编辑中的输入草稿。
+  useEffect(() => {
+    if (!active || !adminAllowed || unsupported || !saved?.enabled || saved.connected) {
+      return undefined;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    let delayMs = 500;
+
+    const poll = async () => {
+      const seq = requestSeqRef.current;
+      try {
+        const resp = await fetchRelaySettings();
+        if (cancelled || seq !== requestSeqRef.current) return;
+        if (resp.ok && resp.result) {
+          const next = resp.result;
+          setSaved((current) =>
+            current
+              ? {
+                  ...current,
+                  connected: next.connected,
+                  last_error: next.last_error,
+                  e2ee_fingerprint: next.e2ee_fingerprint,
+                  host_e2ee_public_key: next.host_e2ee_public_key,
+                  auth_token_configured: next.auth_token_configured,
+                }
+              : next,
+          );
+          if (next.connected || !next.enabled) return;
+        }
+      } catch {
+        // 静默忽略单次探测抖动，按退避间隔继续。
+      }
+      if (!cancelled) {
+        delayMs = Math.min(3000, delayMs * 2);
+        timer = window.setTimeout(() => void poll(), delayMs);
+      }
+    };
+
+    timer = window.setTimeout(() => void poll(), delayMs);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [active, adminAllowed, saved?.connected, saved?.enabled, unsupported]);
+
   const handleSave = useCallback(async () => {
     if (saving || !adminAllowed) return;
     const trimmedUrl = relayUrl.trim();
@@ -162,7 +209,7 @@ export function RelaySettingsSection({
       ? "connected"
       : "disconnected"
     : "off";
-  const showFields = enabled || Boolean(saved?.enabled) || Boolean(relayUrl.trim()) || dirty;
+  const showFields = enabled || Boolean(saved?.enabled) || dirty;
 
   return (
     <section className={settingsWorkspaceShellClass(isDark)} data-relay-settings-section>

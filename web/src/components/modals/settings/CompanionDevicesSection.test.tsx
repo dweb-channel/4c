@@ -425,3 +425,107 @@ it("saves remote relay settings without echoing auth_token and supports clearing
     host.remove();
   }
 });
+
+it("polls relay status until connected without overwriting edits and collapses when disabled", async () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  mocks.fetchRelay
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: false,
+        relay_url: "",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: false,
+        connected: false,
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: true,
+        relay_url: "https://relay.example.com",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: false,
+        connected: true,
+      },
+    });
+  mocks.updateRelay
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: true,
+        relay_url: "https://relay.example.com",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: false,
+        connected: false,
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: false,
+        relay_url: "https://relay.example.com",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: false,
+        connected: false,
+      },
+    });
+
+  const setInput = (input: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  try {
+    await act(async () =>
+      root.render(<RelaySettingsSection isDark={true} active={true} adminAllowed={true} />),
+    );
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("[data-relay-enable-switch]")!.click(),
+    );
+    await act(async () =>
+      setInput(
+        host.querySelector<HTMLInputElement>("#relay-server-url")!,
+        "https://relay.example.com",
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-relay-save]")!.click());
+    expect(host.querySelector('[data-relay-status="disconnected"]')).not.toBeNull();
+
+    // 用户继续在输入框键入草稿时，轮询变为 connected=true 绝不覆盖输入。
+    await act(async () =>
+      setInput(host.querySelector<HTMLInputElement>("#relay-auth-token")!, "in-progress-token"),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(host.querySelector('[data-relay-status="connected"]')).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>("#relay-auth-token")?.value).toBe(
+      "in-progress-token",
+    );
+
+    // 关闭开关并保存后，即使留有旧 relay_url 也平滑折叠回 off 态。
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("[data-relay-enable-switch]")!.click(),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-relay-save]")!.click());
+    expect(host.querySelector('[data-relay-status="off"]')).not.toBeNull();
+    expect(host.querySelector("#relay-server-url")?.closest("[inert]")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
