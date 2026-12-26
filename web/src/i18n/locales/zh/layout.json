@@ -31,7 +31,11 @@
     "approvalStale": "该审批已结束或失效，请刷新后查看。",
     "approvalFailed": "操作未能完成，请重试。",
     "approvedNotice": "已允许「{{group}}」中 {{actor}} 的请求",
-    "deniedNotice": "已拒绝「{{group}}」中 {{actor}} 的请求"
+    "deniedNotice": "已拒绝「{{group}}」中 {{actor}} 的请求",
+    "reply": "回复",
+    "collapse": "收起",
+    "viewInChat": "在群聊中查看",
+    "replyDefaultSummary": "等待你的回复"
   },
   "daemonVersionMismatch": "Web 服务与 daemon 版本不同，部分功能可能不可用。",
   "daemonVersionMismatchHelp": "处理方法",

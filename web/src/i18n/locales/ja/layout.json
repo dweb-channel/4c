@@ -31,7 +31,11 @@
     "approvalStale": "この承認はすでに終了しています。",
     "approvalFailed": "操作を完了できませんでした。もう一度お試しください。",
     "approvedNotice": "「{{group}}」の {{actor}} を許可しました",
-    "deniedNotice": "「{{group}}」の {{actor}} を拒否しました"
+    "deniedNotice": "「{{group}}」の {{actor}} を拒否しました",
+    "reply": "返信",
+    "collapse": "閉じる",
+    "viewInChat": "チャットで見る",
+    "replyDefaultSummary": "返信待ち"
   },
   "daemonVersionMismatch": "Web サーバーと daemon のバージョンが異なり、一部の機能が使えない場合があります。",
   "daemonVersionMismatchHelp": "対処方法",

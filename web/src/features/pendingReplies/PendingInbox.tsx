@@ -5,40 +5,51 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent as ReactFocusEvent,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageBubble } from "../../components/MessageBubble";
 import { AttachmentLightbox } from "../../components/messageBubble/AttachmentLightbox";
 import { MobileSidebarKey } from "../../components/layout/MobileSidebarKey";
 import { useAttachmentPreviewStore } from "../../stores/useAttachmentPreviewStore";
 import { useUIStore } from "../../stores/useUIStore";
-import type { Actor, GroupMeta, Task } from "../../types";
-import { inboxGroupOrder, inboxReadable, inboxStillOpen, inboxUnknown } from "./inbox";
-import { useInboxStack, useSectionFlip } from "./inboxMotion";
-import { aggregatePendingIndicator, pendingIndicator } from "./indicator";
-import { NeedsYouDoneUnreadSection, NeedsYouUrgentSections } from "./NeedsYouPanels";
-import { PendingIndicatorText } from "./PendingIndicator";
-import { PendingReplyStoreContext, replyKey } from "./store";
+import type { GroupMeta, LedgerEvent } from "../../types";
+import {
+  approvalItemKey,
+  groupTitleFor,
+  inboxGroupOrder,
+  inboxReadable,
+  inboxStillOpen,
+  inboxUnknown,
+} from "./inbox";
+import { aggregatePendingIndicator } from "./indicator";
+import { NeedsYouApprovalRow, NeedsYouDoneUnreadSection, NeedsYouErrorRow } from "./NeedsYouPanels";
 import type { Summary } from "./usePendingSummary";
+
+const EMPTY_SUMMARIES: Record<string, Summary> = {};
+import { PendingIndicatorText } from "./PendingIndicator";
+import { PendingReplyInboxRow } from "./PendingReplyInboxRow";
+import { PendingReplyStoreContext, replyKey } from "./store";
 import { usePendingPages } from "./usePendingPages";
 import { useVisiblePendingSummary } from "./useVisiblePendingSummary";
 
-// Cards here belong to Groups that are not selected: names come from each message's own
-// snapshot, never from the selected Group's members.
-const NO_ACTORS: Actor[] = [];
-const NO_ACTOR_MAP = new Map<string, Actor>();
-const NO_NAMES = new Map<string, string>();
-const NO_TASKS = new Map<string, Task>();
-
 type Shown = Map<string, string>;
 
+type GroupPagesSnapshot = {
+  groupId: string;
+  events: LedgerEvent[];
+  loaded: boolean;
+  loading: boolean;
+  error: boolean;
+  daemonUnsupported: boolean;
+  accessDenied: boolean;
+  unverified: boolean;
+  hasMore: boolean;
+  refresh: () => void;
+  loadMore: () => Promise<void | false> | false;
+};
+
 /**
- * No Group's conversation is on screen here, so neither is its attachment viewer: a picture
- * opened in this list, from whichever Group's card, is shown by this one. The resource panel
- * belongs to a conversation, so it is not offered.
+ * 附件全屏预览层：当前未选中具体工作组会话时，由本页统一托管所有跨群附件看图。
  */
 function InboxAttachmentViewer({ isDark }: { isDark: boolean }) {
   const groupId = useAttachmentPreviewStore((state) => state.viewing?.panelGroupId ?? "");
@@ -47,167 +58,67 @@ function InboxAttachmentViewer({ isDark }: { isDark: boolean }) {
   ) : null;
 }
 
-function InboxSection({
-  group,
-  summary,
-  isDark,
-  groupLabelById,
+/**
+ * 无视图数据采集器：仅对有待回复计数的工作组调用 usePendingPages，
+ * 把结果上抛给 PendingInbox，从而合并渲染为一条无割裂的统一细线待办流。
+ */
+function GroupPendingCollector({
+  groupId,
+  groupTitle,
   shown,
-  onOpenGroup,
-  onOpenMessage,
+  onSnapshot,
+  onRemove,
 }: {
-  group: GroupMeta;
-  summary: Summary | undefined;
-  isDark: boolean;
-  groupLabelById: Record<string, string>;
+  groupId: string;
+  groupTitle: string;
   shown: Shown;
-  onOpenGroup: (groupId: string) => void;
-  onOpenMessage: (groupId: string, eventId: string) => void;
+  onSnapshot: (snapshot: GroupPagesSnapshot) => void;
+  onRemove: (groupId: string) => void;
 }) {
-  const { t } = useTranslation(["layout", "chat", "common"]);
-  const groupId = String(group.group_id || "").trim();
-  const title = String(group.title || "").trim() || groupId;
   const pages = usePendingPages(groupId, true);
-  const events = useMemo(
+  const openEvents = useMemo(
     () => pages.events.filter((event) => event.id && inboxStillOpen(event)),
     [pages.events],
   );
-  // Answers confirmed while a card was on screen get one notice, even once its section is gone.
-  useEffect(() => {
-    for (const event of events) shown.set(replyKey(groupId, event.id!), title);
-  }, [events, groupId, shown, title]);
-  // The same way into the conversation as the Group's own filtered views, here into its Group.
-  const viewInGroup = useCallback(
-    (eventId: string) => onOpenMessage(groupId, eventId),
-    [groupId, onOpenMessage],
-  );
-  // 待回复区标题角标仅统计待回复数，避免把上方已单独列出的审批/异常再算进本区卡片数。
-  const replyOnlySummary = useMemo(
-    () => (summary ? { ...summary, urgentExtra: undefined } : undefined),
-    [summary],
-  );
-  const indicator = pendingIndicator(replyOnlySummary);
-  const titleId = `pending-inbox-${groupId}`;
-  const listId = `pending-inbox-list-${groupId}`;
-  // 多张卡片默认叠成一摞，先处理最上面的一张；点摞、点按钮或用键盘进入下面的卡片都会展开。
-  const [expanded, setExpanded] = useState(false);
-  const listRef = useRef<HTMLUListElement>(null);
-  const ids = useMemo(() => events.map((event) => event.id!), [events]);
-  useInboxStack(listRef, ids, expanded);
-  const stacked = !expanded && events.length > 1;
-  const expandFromStack = (event: ReactMouseEvent | ReactFocusEvent) => {
-    if (stacked && (event.target as Element).closest('[data-inbox-stack="under"]'))
-      setExpanded(true);
-  };
 
-  if (pages.loaded && !pages.error && events.length === 0) return null;
-  return (
-    <section
-      aria-labelledby={titleId}
-      className="flex flex-col gap-3"
-      data-pending-inbox-group={groupId}
-    >
-      <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-        <button
-          type="button"
-          className="min-h-9 min-w-0 truncate text-left text-[var(--color-text-primary)] hover:underline"
-          onClick={() => onOpenGroup(groupId)}
-        >
-          {title}
-        </button>
-        {indicator ? <PendingIndicatorText indicator={indicator} /> : null}
-        {events.length > 1 ? (
-          <button
-            type="button"
-            className="min-h-9 shrink-0 px-1 text-xs font-normal text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-            aria-expanded={!stacked}
-            aria-controls={listId}
-            onClick={() => setExpanded(stacked)}
-          >
-            {stacked
-              ? t("chat:pendingReply.stackExpand", { count: events.length })
-              : t("chat:pendingReply.stackCollapse")}
-          </button>
-        ) : null}
-      </h2>
-      {pages.error ? (
-        <div
-          role="status"
-          className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)]"
-        >
-          <span>
-            {pages.accessDenied
-              ? t("pendingInboxGroupUnavailable")
-              : t(
-                  pages.daemonUnsupported
-                    ? "chat:pendingReply.daemonUnsupported"
-                    : "chat:pendingReply.loadFailed",
-                )}
-          </span>
-          {pages.accessDenied ? null : (
-            <button type="button" className="min-h-9 underline" onClick={pages.refresh}>
-              {t("common:retry")}
-            </button>
-          )}
-        </div>
-      ) : null}
-      {!pages.loaded && pages.loading ? (
-        <div role="status" className="text-xs text-[var(--color-text-tertiary)]">
-          {t("common:loading")}
-        </div>
-      ) : null}
-      {events.length ? (
-        <ul
-          ref={listRef}
-          id={listId}
-          className="inbox-stack flex flex-col gap-4"
-          onClick={expandFromStack}
-          onFocus={expandFromStack}
-        >
-          {events.map((event) => (
-            <li
-              key={event.id}
-              tabIndex={-1}
-              data-pending-inbox-card={event.id}
-              // The band whose hover or focus shows the message's actions (chatMessage.css), not
-              // a row of the conversation, which scripts find by data-message-row="true".
-              data-message-row=""
-              className="outline-none"
-            >
-              <MessageBubble
-                event={event}
-                actorById={NO_ACTOR_MAP}
-                actors={NO_ACTORS}
-                displayNameMap={NO_NAMES}
-                agentState={null}
-                taskById={NO_TASKS}
-                isDark={isDark}
-                // Rows from before a failed read keep their text for context and offer no
-                // answer, also while a retry is on its way.
-                readOnly={pages.unverified}
-                groupId={groupId}
-                groupLabelById={groupLabelById}
-                onViewContext={viewInGroup}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {pages.hasMore && !pages.error ? (
-        <button
-          type="button"
-          className="min-h-9 self-start text-xs underline"
-          disabled={pages.loading}
-          onClick={() => void pages.loadMore()}
-        >
-          {t("pendingInboxShowMore")}
-        </button>
-      ) : null}
-    </section>
-  );
+  useEffect(() => {
+    for (const event of openEvents) shown.set(replyKey(groupId, event.id!), groupTitle);
+  }, [groupId, groupTitle, openEvents, shown]);
+
+  useEffect(() => {
+    onSnapshot({
+      groupId,
+      events: openEvents,
+      loaded: pages.loaded,
+      loading: pages.loading,
+      error: pages.error,
+      daemonUnsupported: pages.daemonUnsupported,
+      accessDenied: pages.accessDenied,
+      unverified: pages.unverified,
+      hasMore: pages.hasMore,
+      refresh: pages.refresh,
+      loadMore: pages.loadMore,
+    });
+  }, [
+    groupId,
+    onSnapshot,
+    openEvents,
+    pages.accessDenied,
+    pages.daemonUnsupported,
+    pages.error,
+    pages.hasMore,
+    pages.loaded,
+    pages.loading,
+    pages.loadMore,
+    pages.refresh,
+    pages.unverified,
+  ]);
+
+  useEffect(() => () => onRemove(groupId), [groupId, onRemove]);
+  return null;
 }
 
-/** Requests waiting for the user in every Group this page can see, answered in place. */
+/** 跨工作组「待你答复 / Needs You」统一极简细线待办流。 */
 export function PendingInbox({
   orderedGroups,
   archivedGroupIds,
@@ -242,10 +153,44 @@ export function PendingInbox({
   );
   const shownRef = useRef<Shown>(new Map());
   const listRef = useRef<HTMLDivElement>(null);
-  const columnRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  useSectionFlip(columnRef);
+  const [resolvedApprovalKeys, setResolvedApprovalKeys] = useState<Record<string, boolean>>({});
+  const [groupSnapshots, setGroupSnapshots] = useState<Record<string, GroupPagesSnapshot>>({});
 
+  const handleSnapshot = useCallback((snapshot: GroupPagesSnapshot) => {
+    setGroupSnapshots((prev) => {
+      const current = prev[snapshot.groupId];
+      if (
+        current &&
+        current.events === snapshot.events &&
+        current.loaded === snapshot.loaded &&
+        current.loading === snapshot.loading &&
+        current.error === snapshot.error &&
+        current.daemonUnsupported === snapshot.daemonUnsupported &&
+        current.accessDenied === snapshot.accessDenied &&
+        current.unverified === snapshot.unverified &&
+        current.hasMore === snapshot.hasMore
+      ) {
+        return prev;
+      }
+      return { ...prev, [snapshot.groupId]: snapshot };
+    });
+  }, []);
+
+  const handleRemoveSnapshot = useCallback((groupId: string) => {
+    setGroupSnapshots((prev) => {
+      if (!(groupId in prev)) return prev;
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+  }, []);
+
+  const markApprovalResolved = useCallback((key: string) => {
+    setResolvedApprovalKeys((prev) => ({ ...prev, [key]: true }));
+  }, []);
+
+  // 已在列表内确认答复后给出一次轻提示。
   useEffect(() => {
     if (!store) return;
     return store.subscribe((state, previous) => {
@@ -258,13 +203,12 @@ export function PendingInbox({
     });
   }, [store, t]);
 
-  // A card that leaves while it holds focus hands it to the next card, or to the heading.
+  // 键盘焦点接力：当前聚焦行离开列表后自动将焦点交给下一条，或回到页面标题。
   useEffect(() => {
     const root = listRef.current;
     if (!root) return;
     let lastIndex: number | null = null;
     const cards = () => Array.from(root.querySelectorAll<HTMLElement>("[data-pending-inbox-card]"));
-    // Remembers the focused card's position, which cards leaving above it also change.
     const remember = (target: Element | null) => {
       const card = target?.closest<HTMLElement>("[data-pending-inbox-card]");
       lastIndex = card && root.contains(card) ? cards().indexOf(card) : null;
@@ -292,15 +236,29 @@ export function PendingInbox({
   }, []);
 
   const openGroup = useCallback((groupId: string) => onOpenGroup(groupId), [onOpenGroup]);
-  const summaries = summary?.summaries ?? {};
+  const openMember = useCallback(
+    (groupId: string, actorId: string) => {
+      if (onOpenActor && actorId) {
+        onOpenActor(groupId, actorId);
+      } else {
+        onOpenGroup(groupId);
+      }
+    },
+    [onOpenActor, onOpenGroup],
+  );
+
+  const summaries = summary?.summaries ?? EMPTY_SUMMARIES;
   const needsYouItems = useMemo(() => summary?.needsYou?.items ?? [], [summary?.needsYou?.items]);
   const groupById = useMemo(
     () => new Map(groups.map((group) => [String(group.group_id || "").trim(), group])),
     [groups],
   );
   const approvalItems = useMemo(
-    () => needsYouItems.filter((item) => item.kind === "waiting_approval"),
-    [needsYouItems],
+    () =>
+      needsYouItems.filter(
+        (item) => item.kind === "waiting_approval" && !resolvedApprovalKeys[approvalItemKey(item)],
+      ),
+    [needsYouItems, resolvedApprovalKeys],
   );
   const errorItems = useMemo(
     () => needsYouItems.filter((item) => item.kind === "member_error"),
@@ -317,22 +275,68 @@ export function PendingInbox({
       )
     : null;
   const daemonUnsupported = groups.some((group) => summaries[group.group_id]?.daemonUnsupported);
-  const readable = groups.filter((group) => inboxReadable(summaries[group.group_id]));
-  const unknown = groups.filter((group) => inboxUnknown(summaries[group.group_id]));
+  const readable = useMemo(
+    () => groups.filter((group) => inboxReadable(summaries[group.group_id])),
+    [groups, summaries],
+  );
+  const unknown = useMemo(
+    () => groups.filter((group) => inboxUnknown(summaries[group.group_id])),
+    [groups, summaries],
+  );
+
+  // 按工作组既有顺序汇总全部待回复行。
+  const replyRows = useMemo(() => {
+    const rows: { groupId: string; groupTitle: string; event: LedgerEvent; readOnly: boolean }[] =
+      [];
+    for (const group of readable) {
+      const groupId = String(group.group_id || "").trim();
+      const snapshot = groupSnapshots[groupId];
+      if (!snapshot) continue;
+      const groupTitle = groupTitleFor(groupId, groupById, groupLabelById);
+      for (const event of snapshot.events) {
+        rows.push({ groupId, groupTitle, event, readOnly: snapshot.unverified });
+      }
+    }
+    return rows;
+  }, [groupById, groupLabelById, groupSnapshots, readable]);
+
+  const loadingReplies = readable.some((group) => {
+    const snapshot = groupSnapshots[group.group_id];
+    return !snapshot || (!snapshot.loaded && snapshot.loading);
+  });
+  const groupErrors = readable
+    .map((group) => ({ group, snapshot: groupSnapshots[group.group_id] }))
+    .filter((entry) => entry.snapshot?.error);
+  const groupHasMore = readable
+    .map((group) => ({ group, snapshot: groupSnapshots[group.group_id] }))
+    .filter((entry) => entry.snapshot?.hasMore && !entry.snapshot?.error);
+
   const allUnknown =
     groups.length > 0 &&
     unknown.length === groups.length &&
     approvalItems.length === 0 &&
     errorItems.length === 0 &&
     doneUnreadItems.length === 0;
+  const hasActionItems = approvalItems.length > 0 || errorItems.length > 0 || replyRows.length > 0;
   const noUrgentItems =
-    readable.length === 0 &&
-    unknown.length === 0 &&
-    approvalItems.length === 0 &&
-    errorItems.length === 0;
+    !hasActionItems && !loadingReplies && groupErrors.length === 0 && unknown.length === 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-pending-inbox>
+      {readable.map((group) => {
+        const groupId = String(group.group_id || "").trim();
+        return (
+          <GroupPendingCollector
+            key={groupId}
+            groupId={groupId}
+            groupTitle={groupTitleFor(groupId, groupById, groupLabelById)}
+            shown={shownRef.current}
+            onSnapshot={handleSnapshot}
+            onRemove={handleRemoveSnapshot}
+          />
+        );
+      })}
+
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--glass-border-subtle)] px-3">
         <MobileSidebarKey onOpenSidebar={onOpenSidebar} chetAttention={chetAttention} />
         {voiceMenuKey}
@@ -345,81 +349,165 @@ export function PendingInbox({
         </h1>
         {total ? <PendingIndicatorText indicator={total} /> : null}
       </div>
+
       {voiceStatusBar}
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        {/* The conversation's column, so cards measure it as they do there: their rules end at
-            its edge and their actions keep its places (lcd.css). */}
-        <div
-          ref={columnRef}
-          className="chat-reading-width relative mx-auto flex flex-col gap-6"
-          data-message-column
-        >
+
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+        <div className="chat-reading-width relative mx-auto" data-message-column>
           {daemonUnsupported ? (
-            <p role="status" className="text-sm text-[var(--color-text-secondary)]">
+            <p role="status" className="px-2 py-4 text-sm text-[var(--color-text-secondary)]">
               {t("chat:pendingReply.daemonUnsupported")}
             </p>
           ) : allUnknown ? (
             <div
               role="status"
-              className="flex items-center gap-2 text-sm text-[var(--color-text-secondary)]"
+              className="flex items-center gap-2 px-2 py-4 text-sm text-[var(--color-text-secondary)]"
             >
               <span>{t("pendingInboxUnavailable")}</span>
-              <button type="button" className="min-h-9 underline" onClick={summary?.refresh}>
+              <button type="button" className="min-h-8 underline" onClick={summary?.refresh}>
                 {t("common:retry")}
               </button>
             </div>
           ) : (
             <>
-              <NeedsYouUrgentSections
-                approvals={approvalItems}
-                errors={errorItems}
-                groupById={groupById}
-                groupLabelById={groupLabelById}
-                onOpenGroup={openGroup}
-                onOpenActor={onOpenActor}
-                onRefresh={summary?.refresh}
-              />
-              {readable.map((group) => (
-                <InboxSection
-                  key={group.group_id}
-                  group={group}
-                  summary={summaries[group.group_id]}
-                  isDark={isDark}
-                  groupLabelById={groupLabelById}
-                  shown={shownRef.current}
-                  onOpenGroup={openGroup}
-                  onOpenMessage={onOpenMessage}
-                />
-              ))}
+              {hasActionItems ? (
+                <ul
+                  data-needs-you-list
+                  className="divide-y divide-[var(--glass-border-subtle)] border-b border-[var(--glass-border-subtle)]"
+                >
+                  {approvalItems.map((item) => (
+                    <NeedsYouApprovalRow
+                      key={approvalItemKey(item)}
+                      item={item}
+                      groupTitle={groupTitleFor(item.group_id, groupById, groupLabelById)}
+                      onOpenGroup={openGroup}
+                      onOpenMember={openMember}
+                      onResolved={markApprovalResolved}
+                      onRefresh={summary?.refresh}
+                    />
+                  ))}
+                  {errorItems.map((item) => (
+                    <NeedsYouErrorRow
+                      key={`${item.group_id}:${item.actor_id}:${item.since}`}
+                      item={item}
+                      groupTitle={groupTitleFor(item.group_id, groupById, groupLabelById)}
+                      onOpenMember={openMember}
+                    />
+                  ))}
+                  {replyRows.map(({ groupId, groupTitle, event, readOnly }) => (
+                    <PendingReplyInboxRow
+                      key={`${groupId}:${event.id}`}
+                      groupId={groupId}
+                      groupTitle={groupTitle}
+                      event={event}
+                      isDark={isDark}
+                      readOnly={readOnly}
+                      onOpenGroup={openGroup}
+                      onOpenMessage={onOpenMessage}
+                    />
+                  ))}
+                </ul>
+              ) : null}
+
+              {loadingReplies ? (
+                <div
+                  role="status"
+                  className="px-2 py-3 text-xs text-[var(--color-text-tertiary)] sm:px-3"
+                >
+                  {t("common:loading")}
+                </div>
+              ) : null}
+
+              {groupHasMore.map(({ group, snapshot }) => {
+                const groupTitle = groupTitleFor(group.group_id, groupById, groupLabelById);
+                return (
+                  <div
+                    key={`more:${group.group_id}`}
+                    className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--color-text-tertiary)] sm:px-3"
+                  >
+                    <span className="truncate">{groupTitle}</span>
+                    <button
+                      type="button"
+                      className="underline hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                      disabled={snapshot.loading}
+                      onClick={() => void snapshot.loadMore()}
+                    >
+                      {t("pendingInboxShowMore")}
+                    </button>
+                  </div>
+                );
+              })}
+
+              {groupErrors.map(({ group, snapshot }) => {
+                const groupTitle = groupTitleFor(group.group_id, groupById, groupLabelById);
+                return (
+                  <div
+                    key={`err:${group.group_id}`}
+                    role="status"
+                    className="flex min-w-0 items-center gap-2 px-2 py-2.5 text-xs text-[var(--color-text-secondary)] sm:px-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openGroup(group.group_id)}
+                      className="min-w-0 truncate font-medium text-[var(--color-text-primary)] hover:underline"
+                    >
+                      {groupTitle}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">
+                      {snapshot.accessDenied
+                        ? t("pendingInboxGroupUnavailable")
+                        : t(
+                            snapshot.daemonUnsupported
+                              ? "chat:pendingReply.daemonUnsupported"
+                              : "chat:pendingReply.loadFailed",
+                          )}
+                    </span>
+                    {snapshot.accessDenied ? null : (
+                      <button
+                        type="button"
+                        className="shrink-0 underline hover:text-[var(--color-text-primary)]"
+                        onClick={snapshot.refresh}
+                      >
+                        {t("common:retry")}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
               {unknown.map((group) => (
                 <div
                   key={group.group_id}
                   role="status"
-                  className="flex min-w-0 items-center gap-2 text-sm text-[var(--color-text-secondary)]"
+                  className="flex min-w-0 items-center gap-2 px-2 py-2.5 text-xs text-[var(--color-text-secondary)] sm:px-3"
                   data-pending-inbox-unknown={group.group_id}
                 >
                   <button
                     type="button"
-                    className="min-h-9 min-w-0 truncate text-left font-semibold text-[var(--color-text-primary)] hover:underline"
+                    className="min-w-0 truncate text-left font-medium text-[var(--color-text-primary)] hover:underline"
                     onClick={() => openGroup(group.group_id)}
                   >
-                    {String(group.title || "").trim() || group.group_id}
+                    {groupTitleFor(group.group_id, groupById, groupLabelById)}
                   </button>
+                  <span aria-hidden="true">·</span>
                   <span className="shrink-0">{t("pendingInboxGroupUnavailable")}</span>
                   <button
                     type="button"
-                    className="min-h-9 shrink-0 underline"
+                    className="shrink-0 underline hover:text-[var(--color-text-primary)]"
                     onClick={summary?.refresh}
                   >
                     {t("common:retry")}
                   </button>
                 </div>
               ))}
+
               {noUrgentItems ? (
-                <p className="py-8 text-center text-sm text-[var(--color-text-tertiary)]">
+                <p className="py-12 text-center text-sm text-[var(--color-text-tertiary)]">
                   {t("pendingInboxEmpty")}
                 </p>
               ) : null}
+
               <NeedsYouDoneUnreadSection
                 items={doneUnreadItems}
                 groupById={groupById}
@@ -431,6 +519,7 @@ export function PendingInbox({
           )}
         </div>
       </div>
+
       <InboxAttachmentViewer isDark={isDark} />
     </div>
   );

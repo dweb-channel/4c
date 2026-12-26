@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRightIcon } from "../../components/Icons";
 import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
@@ -7,6 +7,7 @@ import { fetchHeadlessControlState, sendHeadlessControl } from "../../services/a
 import { useUIStore } from "../../stores/useUIStore";
 import type { GroupMeta } from "../../types";
 import { formatTime } from "../../utils/time";
+import { approvalItemKey, groupTitleFor } from "./inbox";
 
 function payloadString(payload: Record<string, unknown>, key: string): string {
   const value = payload[key];
@@ -18,79 +19,42 @@ function payloadNumber(payload: Record<string, unknown>, key: string): number | 
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function approvalItemKey(item: NeedsYouItem): string {
-  const requestId = payloadString(item.action_payload, "request_id");
-  return `${item.group_id}:${item.actor_id}:${requestId || item.since}`;
-}
-
 function buildApprovalIdempotencyKey(item: NeedsYouItem, allow: boolean): string {
   const requestId = payloadString(item.action_payload, "request_id") || item.since;
   return `needs-you:${item.group_id}:${item.actor_id}:${requestId}:${allow ? "allow" : "deny"}`;
 }
 
-function groupTitleFor(
-  groupId: string,
-  groupById: ReadonlyMap<string, GroupMeta>,
-  groupLabelById: Record<string, string>,
-): string {
-  const meta = groupById.get(groupId);
-  return String(meta?.title || groupLabelById[groupId] || groupId).trim();
-}
-
-export function NeedsYouUrgentSections({
-  approvals,
-  errors,
-  groupById,
-  groupLabelById,
+/** 统一细线待办流中的待审批行（琥珀色点 + 摘要 + 来源 + 右侧拒绝/允许）。 */
+export function NeedsYouApprovalRow({
+  item,
+  groupTitle,
   onOpenGroup,
-  onOpenActor,
+  onOpenMember,
+  onResolved,
   onRefresh,
 }: {
-  approvals: readonly NeedsYouItem[];
-  errors: readonly NeedsYouItem[];
-  groupById: ReadonlyMap<string, GroupMeta>;
-  groupLabelById: Record<string, string>;
+  item: NeedsYouItem;
+  groupTitle: string;
   onOpenGroup: (groupId: string) => void;
-  onOpenActor?: (groupId: string, actorId: string) => void;
+  onOpenMember: (groupId: string, actorId: string) => void;
+  onResolved: (key: string) => void;
   onRefresh?: () => void;
 }) {
   const { t, i18n } = useTranslation(["layout", "common"]);
-  const [busyByKey, setBusyByKey] = useState<Record<string, "allow" | "deny">>({});
-  const [resolvedKeys, setResolvedKeys] = useState<Record<string, boolean>>({});
-  const [errorByKey, setErrorByKey] = useState<Record<string, string>>({});
-
-  const visibleApprovals = useMemo(
-    () => approvals.filter((item) => !resolvedKeys[approvalItemKey(item)]),
-    [approvals, resolvedKeys],
-  );
-
-  const openMember = useCallback(
-    (groupId: string, actorId: string) => {
-      if (onOpenActor && actorId) {
-        onOpenActor(groupId, actorId);
-      } else {
-        onOpenGroup(groupId);
-      }
-    },
-    [onOpenActor, onOpenGroup],
-  );
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [rowError, setRowError] = useState("");
+  const key = approvalItemKey(item);
+  const timeText = formatTime(item.since, i18n.language);
 
   const handleApproval = useCallback(
-    async (item: NeedsYouItem, allow: boolean) => {
-      const key = approvalItemKey(item);
+    async (allow: boolean) => {
       const requestId = payloadString(item.action_payload, "request_id");
       if (!requestId) {
-        openMember(item.group_id, item.actor_id);
+        onOpenMember(item.group_id, item.actor_id);
         return;
       }
-      setBusyByKey((prev) => ({ ...prev, [key]: allow ? "allow" : "deny" }));
-      setErrorByKey((prev) => {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-
+      setBusy(allow ? "allow" : "deny");
+      setRowError("");
       try {
         let generation = payloadString(item.action_payload, "generation");
         if (!generation) {
@@ -100,7 +64,7 @@ export function NeedsYouUrgentSections({
           }
         }
         if (!generation) {
-          setErrorByKey((prev) => ({ ...prev, [key]: t("needsYou.approvalStale") }));
+          setRowError(t("needsYou.approvalStale"));
           return;
         }
         const resp = await sendHeadlessControl(
@@ -111,14 +75,10 @@ export function NeedsYouUrgentSections({
           { idempotencyKey: buildApprovalIdempotencyKey(item, allow) },
         );
         if (!resp.ok) {
-          setErrorByKey((prev) => ({
-            ...prev,
-            [key]: resp.error.message || t("needsYou.approvalFailed"),
-          }));
+          setRowError(resp.error.message || t("needsYou.approvalFailed"));
           return;
         }
-        setResolvedKeys((prev) => ({ ...prev, [key]: true }));
-        const groupTitle = groupTitleFor(item.group_id, groupById, groupLabelById);
+        onResolved(key);
         useUIStore
           .getState()
           .showNotice({
@@ -129,178 +89,153 @@ export function NeedsYouUrgentSections({
           });
         onRefresh?.();
       } catch {
-        setErrorByKey((prev) => ({ ...prev, [key]: t("needsYou.approvalFailed") }));
+        setRowError(t("needsYou.approvalFailed"));
       } finally {
-        setBusyByKey((prev) => {
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
+        setBusy(null);
       }
     },
-    [groupById, groupLabelById, onRefresh, openMember, t],
+    [groupTitle, item, key, onOpenMember, onRefresh, onResolved, t],
   );
 
-  if (visibleApprovals.length === 0 && errors.length === 0) return null;
-
   return (
-    <div className="flex flex-col gap-5">
-      {visibleApprovals.length > 0 ? (
-        <section aria-labelledby="needs-you-approvals-heading" data-needs-you-section="approvals">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2
-              id="needs-you-approvals-heading"
-              className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em] text-[var(--color-text-secondary)]"
+    <li
+      data-needs-you-approval={key}
+      data-needs-you-kind="waiting_approval"
+      className="px-2 py-3 transition-colors hover:bg-[var(--glass-tab-bg)]/40 sm:px-3"
+    >
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+          />
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onOpenMember(item.group_id, item.actor_id)}
+              className="block w-full text-left text-[14px] font-medium leading-snug text-[var(--color-text-primary)] break-words line-clamp-2"
             >
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-primary)]"
-              />
-              <span>{t("needsYou.approvalsHeading")}</span>
-              <span className="font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
-                {visibleApprovals.length}
-              </span>
-            </h2>
-          </div>
-          <ul className="divide-y divide-[var(--glass-border-subtle)] border-y border-[var(--glass-border-subtle)]">
-            {visibleApprovals.map((item) => {
-              const key = approvalItemKey(item);
-              const busy = busyByKey[key];
-              const rowError = errorByKey[key];
-              const groupTitle = groupTitleFor(item.group_id, groupById, groupLabelById);
-              const timeText = formatTime(item.since, i18n.language);
-              return (
-                <li
-                  key={key}
-                  data-needs-you-approval={key}
-                  className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
-                      <button
-                        type="button"
-                        onClick={() => onOpenGroup(item.group_id)}
-                        className="max-w-[160px] truncate font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:underline"
-                      >
-                        {groupTitle}
-                      </button>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={() => openMember(item.group_id, item.actor_id)}
-                        className="max-w-[140px] truncate font-medium text-[var(--color-text-primary)] hover:underline"
-                      >
-                        {item.actor_id}
-                      </button>
-                      {timeText ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="shrink-0 tabular-nums">{timeText}</span>
-                        </>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => openMember(item.group_id, item.actor_id)}
-                      className="mt-1 block w-full text-left text-sm leading-snug text-[var(--color-text-primary)] hover:underline break-words"
-                    >
-                      {item.summary || t("needsYou.approvalDefaultSummary")}
-                    </button>
-                    {rowError ? (
-                      <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
-                        {rowError}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                    <button
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void handleApproval(item, false)}
-                      className="min-h-8 rounded-lg border border-[var(--glass-border-subtle)] bg-transparent px-3 py-1 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
-                    >
-                      {busy === "deny" ? t("needsYou.submitting") : t("needsYou.deny")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void handleApproval(item, true)}
-                      className="min-h-8 rounded-lg bg-[var(--color-accent-primary)] px-3 py-1 text-xs font-medium text-[var(--color-bg-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                    >
-                      {busy === "allow" ? t("needsYou.submitting") : t("needsYou.allow")}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
-
-      {errors.length > 0 ? (
-        <section aria-labelledby="needs-you-errors-heading" data-needs-you-section="errors">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2
-              id="needs-you-errors-heading"
-              className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em] text-[var(--color-text-secondary)]"
-            >
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-rose-500 dark:bg-rose-400"
-              />
-              <span>{t("needsYou.errorsHeading")}</span>
-              <span className="font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
-                {errors.length}
-              </span>
-            </h2>
-          </div>
-          <ul className="divide-y divide-[var(--glass-border-subtle)] border-y border-[var(--glass-border-subtle)]">
-            {errors.map((item) => {
-              const key = `${item.group_id}:${item.actor_id}:${item.since}`;
-              const groupTitle = groupTitleFor(item.group_id, groupById, groupLabelById);
-              const timeText = formatTime(item.since, i18n.language);
-              return (
-                <li key={key} data-needs-you-error={key}>
+              {item.summary || t("needsYou.approvalDefaultSummary")}
+            </button>
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
+              <button
+                type="button"
+                onClick={() => onOpenGroup(item.group_id)}
+                className="max-w-[180px] truncate text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:underline"
+              >
+                {groupTitle}
+              </button>
+              {item.actor_id ? (
+                <>
+                  <span aria-hidden="true">·</span>
                   <button
                     type="button"
-                    onClick={() => openMember(item.group_id, item.actor_id)}
-                    className="group flex w-full items-start justify-between gap-3 py-2.5 text-left transition-colors hover:bg-[var(--glass-tab-bg-hover)]/40 -mx-2 px-2 rounded-lg"
+                    onClick={() => onOpenMember(item.group_id, item.actor_id)}
+                    className="max-w-[140px] truncate hover:text-[var(--color-text-primary)] hover:underline"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
-                        <span className="max-w-[160px] truncate font-medium text-[var(--color-text-secondary)]">
-                          {groupTitle}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="max-w-[140px] truncate font-medium text-rose-600 dark:text-rose-400">
-                          {item.actor_id}
-                        </span>
-                        {timeText ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="shrink-0 tabular-nums">{timeText}</span>
-                          </>
-                        ) : null}
-                      </div>
-                      <p className="mt-0.5 text-sm leading-snug text-[var(--color-text-primary)] break-words">
-                        {item.summary || t("needsYou.errorDefaultSummary")}
-                      </p>
-                    </div>
-                    <ChevronRightIcon
-                      size={14}
-                      className="mt-1 shrink-0 text-[var(--color-text-tertiary)] opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100"
-                    />
+                    {item.actor_id}
                   </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
-    </div>
+                </>
+              ) : null}
+              {timeText ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0 tabular-nums">{timeText}</span>
+                </>
+              ) : null}
+            </div>
+            {rowError ? (
+              <p role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
+                {rowError}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-start sm:pt-0.5">
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void handleApproval(false)}
+            className="h-7 rounded-md border border-[var(--glass-border-subtle)] bg-transparent px-2.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+          >
+            {busy === "deny" ? t("needsYou.submitting") : t("needsYou.deny")}
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void handleApproval(true)}
+            className="h-7 rounded-md bg-[var(--color-accent-primary)] px-2.5 text-xs font-medium text-[var(--color-bg-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {busy === "allow" ? t("needsYou.submitting") : t("needsYou.allow")}
+          </button>
+        </div>
+      </div>
+    </li>
   );
 }
 
+/** 统一细线待办流中的成员异常行（玫瑰色点 + 摘要 + 来源 + 整行点击直达成员）。 */
+export function NeedsYouErrorRow({
+  item,
+  groupTitle,
+  onOpenMember,
+}: {
+  item: NeedsYouItem;
+  groupTitle: string;
+  onOpenMember: (groupId: string, actorId: string) => void;
+}) {
+  const { t, i18n } = useTranslation("layout");
+  const key = `${item.group_id}:${item.actor_id}:${item.since}`;
+  const timeText = formatTime(item.since, i18n.language);
+
+  return (
+    <li data-needs-you-error={key} data-needs-you-kind="member_error">
+      <button
+        type="button"
+        onClick={() => onOpenMember(item.group_id, item.actor_id)}
+        className="group flex w-full items-start justify-between gap-3 px-2 py-3 text-left transition-colors hover:bg-[var(--glass-tab-bg)]/40 sm:px-3"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500 dark:bg-rose-400"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] font-medium leading-snug text-[var(--color-text-primary)] break-words line-clamp-2">
+              {item.summary || t("needsYou.errorDefaultSummary")}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
+              <span className="max-w-[180px] truncate text-[var(--color-text-secondary)]">
+                {groupTitle}
+              </span>
+              {item.actor_id ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="max-w-[140px] truncate text-rose-600/90 dark:text-rose-400/90">
+                    {item.actor_id}
+                  </span>
+                </>
+              ) : null}
+              {timeText ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0 tabular-nums">{timeText}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        <ChevronRightIcon
+          size={14}
+          className="mt-1 shrink-0 text-[var(--color-text-tertiary)] opacity-55 transition-all group-hover:translate-x-0.5 group-hover:opacity-100"
+        />
+      </button>
+    </li>
+  );
+}
+
+/** 底部默认折叠的「已完成未读」轻入口，展开后沿用同一细线单行语言。 */
 export function NeedsYouDoneUnreadSection({
   items,
   groupById,
@@ -323,22 +258,20 @@ export function NeedsYouDoneUnreadSection({
     <section
       aria-labelledby="needs-you-done-heading"
       data-needs-you-section="done-unread"
-      className="border-t border-[var(--glass-border-subtle)] pt-3"
+      className="mt-3 pt-1"
     >
       <button
         id="needs-you-done-heading"
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-1 py-1 text-left text-xs font-medium text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-secondary)]"
+        className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-secondary)] sm:px-3"
       >
-        <span className="flex items-center gap-1.5">
-          <ChevronRightIcon
-            size={14}
-            className={`transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
-          />
-          <span>{t("needsYou.doneUnreadHeading", { count: items.length })}</span>
-        </span>
+        <ChevronRightIcon
+          size={13}
+          className={`transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+        />
+        <span>{t("needsYou.doneUnreadHeading", { count: items.length })}</span>
       </button>
       <SmoothDisclosure open={expanded}>
         <ul className="mt-1 divide-y divide-[var(--glass-border-subtle)]/60">
@@ -357,13 +290,14 @@ export function NeedsYouDoneUnreadSection({
                     if (eventId) onOpenMessage(item.group_id, eventId);
                     else onOpenGroup(item.group_id);
                   }}
-                  className="group flex w-full items-start justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--glass-tab-bg-hover)]/40"
+                  className="group flex w-full items-start justify-between gap-3 px-2 py-2.5 text-left transition-colors hover:bg-[var(--glass-tab-bg)]/40 sm:px-3"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
-                      <span className="max-w-[160px] truncate font-medium text-[var(--color-text-secondary)]">
-                        {groupTitle}
-                      </span>
+                  <div className="min-w-0 flex-1 pl-[18px]">
+                    <p className="truncate text-[13px] text-[var(--color-text-secondary)] group-hover:text-[var(--color-text-primary)]">
+                      {item.summary}
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-text-tertiary)]">
+                      <span className="max-w-[160px] truncate">{groupTitle}</span>
                       {item.actor_id ? (
                         <>
                           <span aria-hidden="true">·</span>
@@ -383,13 +317,10 @@ export function NeedsYouDoneUnreadSection({
                         </>
                       ) : null}
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-[var(--color-text-secondary)]">
-                      {item.summary}
-                    </p>
                   </div>
                   <ChevronRightIcon
                     size={13}
-                    className="mt-1 shrink-0 text-[var(--color-text-tertiary)] opacity-50 transition-transform group-hover:translate-x-0.5 group-hover:opacity-90"
+                    className="mt-0.5 shrink-0 text-[var(--color-text-tertiary)] opacity-45 transition-all group-hover:translate-x-0.5 group-hover:opacity-90"
                   />
                 </button>
               </li>

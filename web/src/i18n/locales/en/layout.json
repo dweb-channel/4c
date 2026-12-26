@@ -31,7 +31,11 @@
     "approvalStale": "This approval is no longer active.",
     "approvalFailed": "Action failed. Try again.",
     "approvedNotice": "Allowed {{actor}} in {{group}}",
-    "deniedNotice": "Denied {{actor}} in {{group}}"
+    "deniedNotice": "Denied {{actor}} in {{group}}",
+    "reply": "Reply",
+    "collapse": "Close",
+    "viewInChat": "View in chat",
+    "replyDefaultSummary": "Waiting for your reply"
   },
   "daemonVersionMismatch": "The Web server and daemon run different versions. Some features may not work.",
   "daemonVersionMismatchHelp": "What to do",

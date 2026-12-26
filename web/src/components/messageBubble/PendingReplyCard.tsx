@@ -47,6 +47,7 @@ export function PendingReplyCard({
   closing,
   closeError,
   quiet,
+  compact,
   draft,
   onDraftChange,
   onSubmit,
@@ -73,6 +74,8 @@ export function PendingReplyCard({
   closeError?: string;
   /** 'Waiting for you' indicators are off: the question without their emphasis. */
   quiet?: boolean;
+  /** Compact inline mode for the unified Needs You inbox: omits top divider and redundant heading. */
+  compact?: boolean;
   draft: ReplyDraft;
   onDraftChange: (draft: ReplyDraft) => void;
   onSubmit: (answer: ReplyAnswer, files: readonly File[]) => void;
@@ -167,7 +170,10 @@ export function PendingReplyCard({
           : state;
     return (
       <div
-        className="border-t border-[var(--glass-border-subtle)] pt-3 text-sm text-[var(--color-text-secondary)]"
+        className={classNames(
+          "text-sm text-[var(--color-text-secondary)]",
+          !compact && "border-t border-[var(--glass-border-subtle)] pt-3",
+        )}
         role="status"
         data-pending-reply-closed
       >
@@ -452,12 +458,12 @@ export function PendingReplyCard({
 
   return (
     <form
-      className="border-t border-[var(--glass-border-subtle)] pt-3"
+      className={classNames(!compact && "border-t border-[var(--glass-border-subtle)] pt-3")}
       data-pending-reply
       data-pending-reply-quiet={quiet || undefined}
       onSubmit={submit}
     >
-      {!quiet ? (
+      {!quiet && !compact ? (
         // A small title set into the frame, in the product's existing words.
         // The button says when the answer is being sent; the title does not repeat it.
         <p className="lcd-ask-title">{t("filterWaitingForYou")}</p>

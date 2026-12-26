@@ -33,6 +33,7 @@ function ReplyEntry({
   onUseComposer,
   checking,
   settled,
+  compact,
 }: {
   store: PendingReplyStoreApi;
   groupId: string;
@@ -40,6 +41,7 @@ function ReplyEntry({
   onUseComposer?: () => void;
   checking?: boolean;
   settled?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation("chat");
   const summary = useContext(PendingSummaryContext);
@@ -262,6 +264,7 @@ function ReplyEntry({
       closing={canCloseRequest && !!entry.closingToken}
       closeError={canCloseRequest && entry.closeError ? entry.closeError : undefined}
       quiet={!prompts}
+      compact={compact}
       onDraftChange={(draft) => store.getState().setDraft(key, draft)}
       onSubmit={submit}
       onRetry={() => {
@@ -282,6 +285,7 @@ export function PendingReplySlot({
   onUseComposer,
   checking,
   settled,
+  compact,
 }: {
   event: LedgerEvent;
   groupId: string;
@@ -291,6 +295,8 @@ export function PendingReplySlot({
   checking?: boolean;
   /** False until a status read has covered the request; absent where none is made. */
   settled?: boolean;
+  /** Compact inline mode for the Needs You inbox row. */
+  compact?: boolean;
 }) {
   const store = useContext(PendingReplyStoreContext);
   if (readOnly || !store || !groupId || !event.id || !pendingReplyView(event)) return null;
@@ -302,6 +308,7 @@ export function PendingReplySlot({
       onUseComposer={onUseComposer}
       checking={checking}
       settled={settled}
+      compact={compact}
     />
   );
 }

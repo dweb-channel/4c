@@ -30,19 +30,13 @@ vi.mock("../../services/api", async (importOriginal) => ({
 
 type RowState = "open" | "answered" | "withdrawn" | "unknown";
 
-// One request also goes to a member, so its footer has a status to show.
-const ALSO_TO_MEMBER = new Set(["a1"]);
 const request = (id: string, group: string): LedgerEvent => ({
   id,
   group_id: group,
   kind: "chat.message",
   by: "peer",
   ts: "2026-12-03T10:00:00Z",
-  data: {
-    to: ALSO_TO_MEMBER.has(id) ? ["user", "worker"] : ["user"],
-    message_mode: "request_reply",
-    text: `Question ${id}`,
-  },
+  data: { to: ["user"], message_mode: "request_reply", text: `Question ${id}` },
 });
 const obligation = (replied: boolean, cancelled: boolean) => ({
   reply_requested: true,
@@ -50,18 +44,15 @@ const obligation = (replied: boolean, cancelled: boolean) => ({
   cancelled,
   delivery_state: "",
 });
-const status = (state: RowState, id = "") => ({
-  obligation_status: {
-    user: obligation(state === "answered", state === "withdrawn"),
-    ...(ALSO_TO_MEMBER.has(id) ? { worker: obligation(false, false) } : {}),
-  },
+const status = (state: RowState) => ({
+  obligation_status: { user: obligation(state === "answered", state === "withdrawn") },
   ...(state === "unknown" ? {} : { user_request: { question: "none", requester: "available" } }),
 });
 const page = (rows: [string, RowState][], group: string, before: string | null = null) => ({
   ok: true,
   result: {
     events: rows.map(([id]) => request(id, group)),
-    statuses: Object.fromEntries(rows.map(([id, state]) => [id, status(state, id)])),
+    statuses: Object.fromEntries(rows.map(([id, state]) => [id, status(state)])),
     has_more: !!before,
     before,
     total: rows.length,
@@ -100,22 +91,16 @@ async function render(
   );
 }
 
-const sections = () =>
-  [...host.querySelectorAll("[data-pending-inbox-group]")].map((node) =>
-    node.getAttribute("data-pending-inbox-group"),
-  );
 const cards = (group?: string) =>
   [
     ...host.querySelectorAll(
       group
-        ? `[data-pending-inbox-group="${group}"] [data-pending-inbox-card]`
+        ? `[data-pending-inbox-group-item="${group}"][data-pending-inbox-card]`
         : "[data-pending-inbox-card]",
     ),
   ].map((node) => node.getAttribute("data-pending-inbox-card"));
 const button = (scope: ParentNode, text: string) =>
   [...scope.querySelectorAll("button")].find((node) => node.textContent === text);
-// The Group's filtered views offer the same way into the conversation, after the time.
-const showInChat = (scope: ParentNode) => scope.querySelector<HTMLButtonElement>(".lcd-row-jump");
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -136,7 +121,7 @@ afterEach(async () => {
   host.remove();
 });
 
-it("lists open requests by Group, working Groups first, and reads only Groups with a count", async () => {
+it("lists open requests in one unified stream, working Groups first, and reads only Groups with a count", async () => {
   pages = {
     g_alpha: page(
       [
@@ -163,14 +148,13 @@ it("lists open requests by Group, working Groups first, and reads only Groups wi
       g_alpha: { state: "fresh", pending: 2, revision: "a" },
       g_beta: { state: "fresh", pending: 0, revision: "b" },
       g_gamma: { state: "unknown", pending: null },
-      // A failed refresh keeps the last count; the list keeps the Group.
       g_eps: { state: "stale", pending: 1, revision: "e" },
     },
-    { archived: ["g_delta"] },
+    { archived: ["g_delta"], store: createPendingReplyStore() },
   );
 
-  expect(sections()).toEqual(["g_alpha", "g_eps", "g_delta"]);
-  // Confirmed answers and withdrawals leave; a row whose state cannot be confirmed stays.
+  // 工作组待办按运行中在前、归档在后平铺到同一细线列表，已答复/撤回过滤掉。
+  expect(cards()).toEqual(["a1", "a3", "e1", "d1"]);
   expect(cards("g_alpha")).toEqual(["a1", "a3"]);
   expect(mocks.page.mock.calls.map(([groupId]) => groupId).sort()).toEqual([
     "g_alpha",
@@ -184,20 +168,51 @@ it("lists open requests by Group, working Groups first, and reads only Groups wi
   expect(unknown[0].textContent).toContain("pendingInboxGroupUnavailable");
   expect(host.textContent).not.toContain("Beta");
 
-  // Cards come from Groups other than the selected one: no Reply action, no recipient list.
+  // 默认收起，点击「回复」才展开行内回复与「在群聊中查看」。
   const card = host.querySelector('[data-pending-inbox-card="a1"]')!;
   expect(card.textContent).toContain("Question a1");
-  expect(button(card, "reply")).toBeUndefined();
-  expect(card.querySelector("[data-status-tone]")).not.toBeNull();
-  expect(card.querySelector("button[data-status-tone]")).toBeNull();
-  expect(showInChat(card)?.textContent).toBe("showInConversation");
-  await act(async () => showInChat(card)!.click());
+  expect(card.getAttribute("data-inbox-expanded")).toBe("false");
+
+  const replyToggle = card.querySelector<HTMLButtonElement>('[data-needs-you-reply-toggle="a1"]')!;
+  await act(async () => replyToggle.click());
+  expect(card.getAttribute("data-inbox-expanded")).toBe("true");
+
+  const openChatBtn = card.querySelector<HTMLButtonElement>('[data-needs-you-open-chat="a1"]')!;
+  await act(async () => openChatBtn.click());
   expect(opened).toEqual([["g_alpha", "a1"]]);
-  await act(async () => button(host, "Alpha")!.click());
+
+  await act(async () => button(card, "Alpha")!.click());
   expect(openedGroups).toEqual(["g_alpha"]);
 });
 
-it("says once when an answer is confirmed, and hands focus on when the card leaves", async () => {
+it("keeps a row expanded when it holds an unsent draft", async () => {
+  const store = createPendingReplyStore();
+  const key = replyKey("g_alpha", "a1");
+  store.getState().setDraft(key, { selection: null, text: "Working on it" });
+  pages = {
+    g_alpha: page(
+      [
+        ["a1", "open"],
+        ["a2", "open"],
+      ],
+      "g_alpha",
+    ),
+  };
+  await render(
+    groups(["g_alpha", "Alpha"]),
+    { g_alpha: { state: "fresh", pending: 2, revision: "r1" } },
+    { store },
+  );
+
+  expect(
+    host.querySelector('[data-pending-inbox-card="a1"]')?.getAttribute("data-inbox-expanded"),
+  ).toBe("true");
+  expect(
+    host.querySelector('[data-pending-inbox-card="a2"]')?.getAttribute("data-inbox-expanded"),
+  ).toBe("false");
+});
+
+it("says once when an answer is confirmed, and hands focus on when the row leaves", async () => {
   const store = createPendingReplyStore();
   const list = groups(["g_alpha", "Alpha"]);
   pages = {
@@ -211,7 +226,7 @@ it("says once when an answer is confirmed, and hands focus on when the card leav
   };
   await render(list, { g_alpha: { state: "fresh", pending: 2, revision: "r1" } }, { store });
   const first = host.querySelector<HTMLElement>('[data-pending-inbox-card="a1"]')!;
-  showInChat(first)!.focus();
+  first.querySelector<HTMLButtonElement>("button")!.focus();
   expect(first.contains(document.activeElement)).toBe(true);
 
   const key = replyKey("g_alpha", "a1");
@@ -234,22 +249,20 @@ it("says once when an answer is confirmed, and hands focus on when the card leav
   expect(cards()).toEqual(["a2"]);
   expect(document.activeElement).toBe(host.querySelector('[data-pending-inbox-card="a2"]'));
 
-  // The last card leaves with its section; focus goes to the heading.
   await render(list, { g_alpha: { state: "fresh", pending: 0, revision: "r3" } }, { store });
   expect(cards()).toEqual([]);
   expect(document.activeElement).toBe(host.querySelector("h1"));
   expect(host.textContent).toContain("pendingInboxEmpty");
 });
 
-it("hands focus to the card after the one that left, also after cards above it left", async () => {
+it("hands focus to the row after the one that left, also after rows above it left", async () => {
   const list = groups(["g_alpha", "Alpha"]);
   const rows = (closed: string[]): [string, RowState][] =>
     ["a1", "a2", "a3", "a4", "a5"].map((id) => [id, closed.includes(id) ? "answered" : "open"]);
   pages = { g_alpha: page(rows([]), "g_alpha") };
   await render(list, { g_alpha: { state: "fresh", pending: 5, revision: "r1" } });
   const third = host.querySelector<HTMLElement>('[data-pending-inbox-card="a3"]')!;
-  // Focus inside a stacked card opens the deck.
-  await act(async () => showInChat(third)!.focus());
+  await act(async () => third.querySelector<HTMLButtonElement>("button")!.focus());
 
   pages = { g_alpha: page(rows(["a1"]), "g_alpha") };
   await render(list, { g_alpha: { state: "fresh", pending: 4, revision: "r2" } });
@@ -271,8 +284,6 @@ it("shows a failed read as read-only until a retry succeeds, and drops a refused
   const answerable = () =>
     !!host.querySelector('[data-pending-inbox-card="a1"] [data-pending-reply]');
   expect(answerable()).toBe(true);
-  // An answer whose fate is unknown offers to send it again, even over a row whose state
-  // could not be confirmed.
   const key = replyKey("g_alpha", "a1");
   await act(async () => {
     const attempt = store.getState().begin(key, { v: 1, text: "Yes" }, [], () => "client-1");
@@ -302,7 +313,6 @@ it("shows a failed read as read-only until a retry succeeds, and drops a refused
 
 it("shows one line when no Group's count is known, or when the daemon lacks the operation", async () => {
   const list = groups(["g_alpha", "Alpha"], ["g_beta", "Beta"]);
-  // Only a current zero means nothing is waiting; a zero kept from before a failed refresh does not.
   await render(list, {
     g_alpha: { state: "fresh", pending: 0, revision: "a" },
     g_beta: { state: "stale", pending: 0, revision: "b" },
@@ -334,99 +344,7 @@ it("shows one line when no Group's count is known, or when the daemon lacks the 
   expect(mocks.page).not.toHaveBeenCalled();
 });
 
-const stackToggle = (group: string) =>
-  host.querySelector<HTMLButtonElement>(
-    `[data-pending-inbox-group="${group}"] h2 button[aria-expanded]`,
-  );
-const under = () =>
-  [...host.querySelectorAll('[data-inbox-stack="under"]')].map((node) =>
-    node.getAttribute("data-pending-inbox-card"),
-  );
-
-it("stacks a Group's cards under the first, and opens them by button, by the deck or by keyboard", async () => {
-  pages = {
-    g_alpha: page(
-      [
-        ["a1", "open"],
-        ["a2", "open"],
-        ["a3", "open"],
-      ],
-      "g_alpha",
-    ),
-    g_beta: page([["b1", "open"]], "g_beta"),
-  };
-  await render(groups(["g_alpha", "Alpha"], ["g_beta", "Beta"]), {
-    g_alpha: { state: "fresh", pending: 3, revision: "a" },
-    g_beta: { state: "fresh", pending: 1, revision: "b" },
-  });
-  // A single card has nothing to stack.
-  expect(stackToggle("g_beta")).toBeNull();
-  const toggle = stackToggle("g_alpha")!;
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(toggle.getAttribute("aria-controls")).toBe(
-    host.querySelector('[data-pending-inbox-group="g_alpha"] ul')!.id,
-  );
-  expect(toggle.textContent).toBe("chat:pendingReply.stackExpand");
-  expect(under()).toEqual(["a2", "a3"]);
-  // Every card stays in the list for screen readers and the keyboard.
-  expect(cards("g_alpha")).toEqual(["a1", "a2", "a3"]);
-
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(toggle.textContent).toBe("chat:pendingReply.stackCollapse");
-  expect(under()).toEqual([]);
-  await act(async () => toggle.click());
-  expect(under()).toEqual(["a2", "a3"]);
-
-  // Clicking the edges that show under the first card opens the deck.
-  await act(async () => host.querySelector<HTMLElement>('[data-pending-inbox-card="a3"]')!.click());
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await act(async () => toggle.click());
-
-  // Tabbing into a card under the first opens the deck too, so focus never lands out of sight.
-  await act(async () => showInChat(host.querySelector('[data-pending-inbox-card="a2"]')!)!.focus());
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(under()).toEqual([]);
-});
-
-it("lets an answered card fade out in place while the rest move up, unless motion is reduced", async () => {
-  const list = groups(["g_alpha", "Alpha"]);
-  const rows = (closed: string[]): [string, RowState][] =>
-    ["a1", "a2", "a3"].map((id) => [id, closed.includes(id) ? "answered" : "open"]);
-  const ghosts = () => host.querySelectorAll(".inbox-ghost");
-  pages = { g_alpha: page(rows([]), "g_alpha") };
-  await render(list, { g_alpha: { state: "fresh", pending: 3, revision: "r1" } });
-
-  pages = { g_alpha: page(rows(["a1"]), "g_alpha") };
-  await render(list, { g_alpha: { state: "fresh", pending: 2, revision: "r2" } });
-  // The next card comes to the top; the answered one is only a shadow that cannot be used.
-  expect(cards()).toEqual(["a2", "a3"]);
-  expect(under()).toEqual(["a3"]);
-  expect(ghosts()).toHaveLength(1);
-  expect(ghosts()[0].getAttribute("aria-hidden")).toBe("true");
-  expect((ghosts()[0] as HTMLElement).inert).toBe(true);
-  expect(ghosts()[0].textContent).toContain("Question a1");
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 400)));
-  expect(ghosts()).toHaveLength(0);
-
-  const matchMedia = window.matchMedia;
-  window.matchMedia = ((query: string) => ({
-    ...matchMedia(query),
-    matches: query.includes("reduced-motion"),
-  })) as typeof window.matchMedia;
-  try {
-    pages = { g_alpha: page(rows(["a1", "a2"]), "g_alpha") };
-    await render(list, { g_alpha: { state: "fresh", pending: 1, revision: "r3" } });
-    expect(cards()).toEqual(["a3"]);
-    expect(ghosts()).toHaveLength(0);
-  } finally {
-    window.matchMedia = matchMedia;
-  }
-});
-
-it("opens a pasted picture from any Group's card in the list's own viewer", async () => {
-  // The list takes the place of the conversation and its viewer; a card from a Group other than
-  // the one last open still shows its waiting picture at full size.
+it("opens a pasted picture from any Group's row in the list's own viewer", async () => {
   const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
   Object.assign(URL, {
     createObjectURL: (item: Blob) => `blob:${(item as File).name}`,
@@ -443,6 +361,9 @@ it("opens a pasted picture from any Group's card in the list's own viewer", asyn
         g_beta: { state: "fresh", pending: 1, revision: "b" },
       },
       { store: createPendingReplyStore() },
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-needs-you-reply-toggle="b1"]')!.click(),
     );
     const box = host.querySelector('[data-pending-inbox-card="b1"] textarea')!;
     const shot = new File(["png"], "shot.png", { type: "image/png" });
