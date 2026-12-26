@@ -33,7 +33,13 @@ export type ChetProactiveSettings = {
 };
 
 export type ChetBriefingItem = {
-  kind: "done" | "waiting_for_person" | "member_stopped" | "no_progress" | "not_started";
+  kind:
+    | "done"
+    | "waiting_for_person"
+    | "waiting_for_user"
+    | "member_stopped"
+    | "no_progress"
+    | "not_started";
   group_id: string;
   group_title: string;
   task_id: string;

@@ -1255,6 +1255,7 @@
       "briefing": "報告",
       "done": "完了",
       "waiting_for_person": "{{member}} が確認を待っています",
+      "waiting_for_user": "確認をお待ちしています",
       "member_stopped": "{{member}} が停止しました",
       "no_progress": "{{member}} は催促後も進展がありません",
       "not_started": "{{member}} はまだ着手していません",

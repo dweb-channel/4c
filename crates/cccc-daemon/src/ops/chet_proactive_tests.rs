@@ -15,6 +15,8 @@ fn task(member: Member, moved_at: DateTime<Utc>) -> Task {
         assignee: "worker".into(),
         started: true,
         worker: Some((member, moved_at)),
+        touched: Some(moved_at),
+        waits: Waits::No,
     }
 }
 
@@ -151,6 +153,62 @@ fn assigned_work_nobody_began_is_followed_up_only_while_the_member_is_free() {
         ]
     );
     assert!(asked(Duration::hours(25)).is_empty());
+}
+
+#[test]
+fn forgotten_work_and_what_waits_for_the_user_come_up_once_a_day() {
+    let start = Utc::now();
+    let old = |id: &str, days: i64| Task {
+        id: id.into(),
+        worker: None,
+        ..task(Member::Quiet, start - Duration::days(days))
+    };
+    let mut tasks = (1..=6)
+        .map(|n| old(&format!("T{n}"), 7 + n))
+        .collect::<Vec<_>>();
+    tasks.push(old("recent", 6));
+    tasks.push(Task {
+        started: false,
+        ..old("planned", 30)
+    });
+    for (id, waits, days) in [
+        ("external", Waits::External, 30),
+        ("shown", Waits::User, 1),
+        ("shown earlier", Waits::User, 20),
+    ] {
+        tasks.push(Task {
+            waits,
+            ..old(id, days)
+        });
+    }
+    let mut memory = GroupMemory::default();
+    let mut check = |hours: i64, foreman: bool| {
+        let now = start + Duration::hours(hours);
+        let (next, found) = judge(&tasks, Some(&memory), foreman, ON, now);
+        memory = next;
+        assert!(found.escalate.is_empty());
+        let ids = |tasks: Vec<Task>| tasks.into_iter().map(|task| task.id).collect::<Vec<_>>();
+        assert!(
+            found
+                .ask
+                .iter()
+                .all(|(_, kind)| *kind == ItemKind::LeftBehind)
+        );
+        (
+            ids(found.ask.into_iter().map(|(task, _)| task).collect()),
+            ids(found.waiting),
+        )
+    };
+    let nothing = (Vec::<String>::new(), Vec::<String>::new());
+    let (asked, waiting) = check(0, true);
+    // The oldest five first, and nothing that has a reason to rest.
+    assert_eq!(asked, ["T6", "T5", "T4", "T3", "T2"]);
+    assert_eq!(waiting, ["shown earlier", "shown"]);
+    assert_eq!(check(23, true), nothing);
+    assert_eq!(check(24, true).0.len(), 5);
+    // A foreman that is not running is not asked; the user still hears.
+    let (asked, waiting) = check(48, false);
+    assert_eq!((asked.len(), waiting.len()), (0, 2));
 }
 
 #[test]

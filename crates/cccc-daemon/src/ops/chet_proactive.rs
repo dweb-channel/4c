@@ -4,7 +4,8 @@
 //! Unattended, it can do exactly two things: append an internal notice to a Group's foreman
 //! and write a report to Chet's own records. It reads everything else. Approvals, pushes,
 //! releases, outside messages and deletions have no code path here; what needs a person ends
-//! up in the report. A Group without assigned open work gets nothing.
+//! up in the report. Once a day it also goes through what the user has to look at and what
+//! everyone forgot. A Group without open work gets nothing.
 use crate::dispatch_concurrency::DispatchLocks;
 use crate::dispatch_timing::Work;
 use crate::ops::working_state::{self, Readiness};
@@ -15,7 +16,7 @@ use cccc_core::chet_personal::proactive::{
 use cccc_core::chet_personal::{documents, secrets};
 use cccc_core::context::{ContextStore, project_task_dependencies, task_has_open_dependencies};
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, actors, chet_linked_groups, chets, ledger};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
@@ -34,6 +35,10 @@ const MIN_QUIET_MINUTES: i64 = 30;
 const RESTART_MINUTES: i64 = 5;
 /// A task nobody touched for this long was left behind, not stuck.
 const FORGOTTEN_HOURS: i64 = 24;
+/// Work under way that nobody touched for this long is finished, dropped or paused, and
+/// the board does not say which.
+const LEFT_BEHIND_DAYS: i64 = 7;
+const REVIEW_HOURS: i64 = 24;
 const MAX_ITEMS: usize = 5;
 const MESSAGES_READ: usize = 200;
 const TITLE_CHARS: usize = 120;
@@ -59,6 +64,15 @@ struct Task {
     started: bool,
     /// Who should be moving it, when nothing outside the Group holds it up.
     worker: Option<(Member, DateTime<Utc>)>,
+    touched: Option<DateTime<Utc>>,
+    waits: Waits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waits {
+    No,
+    User,
+    External,
 }
 
 #[derive(Debug, Default)]
@@ -66,6 +80,8 @@ struct Findings {
     done: Vec<Task>,
     ask: Vec<(Task, ItemKind)>,
     escalate: Vec<(Task, ItemKind)>,
+    /// Once a day: what waits for the user, the longest wait first.
+    waiting: Vec<Task>,
 }
 
 #[derive(Debug)]
@@ -113,6 +129,7 @@ fn judge(
             .map(|task| task.id.clone())
             .collect::<BTreeSet<_>>(),
         stalled: BTreeMap::new(),
+        reviewed_at: memory.and_then(|memory| memory.reviewed_at.clone()),
     };
     let mut found = Findings::default();
     let Some(memory) = memory else {
@@ -168,7 +185,41 @@ fn judge(
             next.stalled.insert(task.id.clone(), state);
         }
     }
+    let due = next
+        .reviewed_at
+        .as_deref()
+        .and_then(parse)
+        .is_none_or(|last| last > now || now - last >= Duration::hours(REVIEW_HOURS));
+    if due {
+        next.reviewed_at = Some(now.to_rfc3339());
+        review(tasks, foreman_listens, now, &mut found);
+    }
     (next, found)
+}
+
+/// Go through the work no other check looks at: what waits for the user, and what everyone
+/// forgot. The foreman hears about the oldest few; settling those brings up the next.
+fn review(tasks: &[Task], foreman_listens: bool, now: DateTime<Utc>, found: &mut Findings) {
+    let mut old = tasks.iter().filter(|task| !task.done).collect::<Vec<_>>();
+    old.sort_by_key(|task| task.touched);
+    found.waiting = old
+        .iter()
+        .filter(|task| task.waits == Waits::User)
+        .map(|task| (*task).clone())
+        .collect();
+    if foreman_listens {
+        let left = old.into_iter().filter(|task| {
+            task.started
+                && task.waits == Waits::No
+                && task
+                    .touched
+                    .is_some_and(|at| now - at >= Duration::days(LEFT_BEHIND_DAYS))
+        });
+        found.ask.extend(
+            left.take(MAX_ITEMS)
+                .map(|task| (task.clone(), ItemKind::LeftBehind)),
+        );
+    }
 }
 
 fn parse(value: &str) -> Option<DateTime<Utc>> {
@@ -249,6 +300,12 @@ fn read_tasks(home: &HomeLayout, group: &GroupDoc) -> io::Result<Vec<Task>> {
                 assignee: assignee.to_owned(),
                 started,
                 worker,
+                touched: parse(text(task, "updated_at")),
+                waits: match text(task, "waiting_on") {
+                    "user" => Waits::User,
+                    "external" => Waits::External,
+                    _ => Waits::No,
+                },
             }
         })
         .collect())
@@ -285,6 +342,7 @@ fn listening_foreman<'a>(
 
 fn briefing(findings: Vec<(GroupDoc, Findings)>, now: DateTime<Utc>) -> Option<Briefing> {
     let mut needs_user = Vec::new();
+    let mut waiting = Vec::new();
     let mut done = Vec::new();
     for (group, found) in findings {
         let item = |kind: ItemKind, task: Task| BriefingItem {
@@ -305,6 +363,12 @@ fn briefing(findings: Vec<(GroupDoc, Findings)>, now: DateTime<Utc>) -> Option<B
                 .into_iter()
                 .map(|(task, kind)| item(kind, task)),
         );
+        waiting.extend(
+            found
+                .waiting
+                .into_iter()
+                .map(|task| item(ItemKind::WaitingForUser, task)),
+        );
         done.extend(
             found
                 .done
@@ -312,8 +376,10 @@ fn briefing(findings: Vec<(GroupDoc, Findings)>, now: DateTime<Utc>) -> Option<B
                 .map(|task| item(ItemKind::Done, task)),
         );
     }
+    // What just got done is news once; what waits comes back tomorrow.
     let mut items = needs_user;
     items.append(&mut done);
+    items.append(&mut waiting);
     if items.is_empty() {
         return None;
     }
@@ -378,7 +444,14 @@ fn check(home: &HomeLayout, now: DateTime<Utc>) -> io::Result<Vec<FollowUp>> {
                 asks: found
                     .ask
                     .iter()
-                    .map(|(task, kind)| (task.clone(), *kind, memory.stalled[&task.id].nudges))
+                    .map(|(task, kind)| {
+                        let round = match memory.stalled.get(&task.id) {
+                            Some(state) if *kind != ItemKind::LeftBehind => state.nudges,
+                            // Tomorrow's review may name the same task again.
+                            _ => now.num_days_from_ce().unsigned_abs(),
+                        };
+                        (task.clone(), *kind, round)
+                    })
                     .collect(),
             });
         }
@@ -442,16 +515,24 @@ fn ask(home: &HomeLayout, follow_up: &FollowUp) -> io::Result<bool> {
         let why = match kind {
             ItemKind::MemberStopped => "is not running",
             ItemKind::NotStarted => "has not started it",
+            ItemKind::LeftBehind => "has not updated it for a week or more",
             _ => "has made no visible progress",
         };
         message.push_str(&format!(
             "\n- {} {}: {} {why}.",
-            task.id, task.title, task.assignee
+            task.id,
+            task.title,
+            if task.assignee.is_empty() {
+                "the Group (nobody is assigned)"
+            } else {
+                &task.assignee
+            }
         ));
     }
     message.push_str(
-        "\nFind out why, get the work going again, and update the task. If you need the user, \
-         ask them. This reminder approves nothing and adds no new work.",
+        "\nFind out why, get the work going again, and update the task. Mark work that is \
+         finished as done, and move work nobody is doing back to planned with the reason. If \
+         you need the user, ask them. This reminder approves nothing and adds no new work.",
     );
     let data = json!({
         "client_id":client_id, "kind":"info", "title":"Follow-up from Chet",

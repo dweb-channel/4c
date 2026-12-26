@@ -1,9 +1,9 @@
-//! After an Actor's removal commits, clear its open task references and working
+//! After an Actor's removal commits, pass its open tasks to the foreman, clear its working
 //! state, and close its open local reply requests. Log any cleanup failures.
 
 use cccc_contracts::Event;
 use cccc_core::context::ContextStore;
-use cccc_core::{GroupStore, HomeLayout, ledger};
+use cccc_core::{GroupStore, HomeLayout, actors, ledger};
 use serde_json::{Map, Value, json};
 
 /// Settles everything the removed Actor left open. `by` is who removed it.
@@ -50,7 +50,7 @@ fn retire_actor_requests(home: &HomeLayout, group_id: &str, actor_id: &str) -> (
     (closed, failed)
 }
 
-/// Retire open task references and working state belonging to a removed Actor.
+/// Pass on open tasks and retire other references and working state belonging to a removed Actor.
 /// One `context.sync` event records the cleanup.
 fn retire_actor_context(
     home: &HomeLayout,
@@ -59,6 +59,12 @@ fn retire_actor_context(
     by: &str,
 ) -> std::io::Result<()> {
     let contexts = ContextStore::new(home.clone())?;
+    // Work nobody answers for is work nobody finishes. Without a foreman it stays unassigned.
+    let heir = GroupStore::new(home.clone())?
+        .load(group_id)
+        .ok()
+        .and_then(|group| Some(actors::unique_available_foreman(&group).ok()?.id.clone()))
+        .filter(|foreman| foreman != actor_id);
     // The version check retries when the board changes between read and write.
     for _ in 0..3 {
         let document = contexts.load(group_id)?;
@@ -84,7 +90,8 @@ fn retire_actor_context(
                 ]);
                 for field in ["assignee", "handoff_to"] {
                     if task.get(field).and_then(Value::as_str) == Some(actor_id) {
-                        operation.insert(field.into(), Value::Null);
+                        let next = heir.as_ref().filter(|_| field == "assignee");
+                        operation.insert(field.into(), json!(next));
                     }
                 }
                 operations.push(operation);

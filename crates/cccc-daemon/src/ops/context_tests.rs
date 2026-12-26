@@ -399,4 +399,7 @@ fn removing_an_actor_clears_their_claims() {
 
     super::actor_retirement::settle(&home, &group_id, "peer-1", "user");
     assert_eq!(claimed_by(&home, &group_id, &task_id), None);
+    // The claim had made the peer responsible; now the foreman is.
+    let tasks = contexts.load(&group_id).expect("load").tasks;
+    assert_eq!(tasks[0]["assignee"], "foreman-1");
 }
