@@ -110,7 +110,6 @@ public final class CompanionStore {
     public func bootstrap() async {
         var storedHosts = await hostStore.loadHosts()
         if let managedHosts = await adapter.loadManagedHosts(), !managedHosts.isEmpty {
-            let demoHosts = storedHosts.filter(\.isDemo)
             let existingById = Dictionary(uniqueKeysWithValues: storedHosts.map { ($0.hostId, $0) })
             let mergedReal = managedHosts.map { managed -> HostRecord in
                 var record = managed
@@ -124,7 +123,7 @@ public final class CompanionStore {
                 }
                 return record
             }
-            storedHosts = mergedReal + demoHosts
+            storedHosts = mergedReal
             try? await hostStore.saveHosts(storedHosts)
         }
         if storedHosts.isEmpty && seedDemoIfEmpty {
@@ -570,6 +569,18 @@ public final class CompanionStore {
             deviceName: deviceName,
             identityStore: identityStore
         )
+
+        // 首次配对真实 Host 后自动退场示例数据，避免演示卡片混入真实收件箱
+        let demoIds = hosts.filter(\.isDemo).map(\.hostId)
+        for demoId in demoIds {
+            summaries.removeValue(forKey: demoId)
+            hostStates.removeValue(forKey: demoId)
+            _ = try? await hostStore.remove(hostId: demoId)
+        }
+        if let selectedHostId, demoIds.contains(selectedHostId) {
+            self.selectedHostId = nil
+            self.selectedGroupKey = nil
+        }
 
         hosts = try await hostStore.upsert(record)
         hostStates[record.hostId] = .online

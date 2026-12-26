@@ -21,7 +21,12 @@ var coreDependencies: [Target.Dependency] = []
 var targets: [Target] = []
 
 if hasRustClientCoreXCFramework {
-    coreDependencies.append("CcccClientCoreBindings")
+    coreDependencies.append(
+        .target(
+            name: "CcccClientCoreBindings",
+            condition: .when(platforms: [.iOS])
+        )
+    )
     targets.append(
         .binaryTarget(
             name: "CcccClientCoreFFI",
@@ -31,7 +36,12 @@ if hasRustClientCoreXCFramework {
     targets.append(
         .target(
             name: "CcccClientCoreBindings",
-            dependencies: ["CcccClientCoreFFI"],
+            dependencies: [
+                .target(
+                    name: "CcccClientCoreFFI",
+                    condition: .when(platforms: [.iOS])
+                ),
+            ],
             path: "Sources/CcccClientCoreBindings",
             // UniFFI 生成代码为 Swift 5 语法风格，独立以 .v5 编译以零修改复用上游绑定。
             swiftSettings: [
