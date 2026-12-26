@@ -417,17 +417,12 @@ impl DaemonBridgeClient {
     ) -> Result<Vec<GroupSummary>, String> {
         let mut results: Vec<GroupSummary> = Vec::new();
         let mut seen: HashSet<(Option<String>, String)> = HashSet::new();
-
-        if let Some(base_url) = local_base_url
-            && let Ok(local_groups) = self.fetch_local_groups(base_url).await
-        {
-            for group in local_groups {
-                seen.insert((group.host_id.clone(), group.group_id.clone()));
-                results.push(group);
-            }
-        }
+        let mut paired_host_ids: HashSet<String> = HashSet::new();
 
         if let Ok(inbox) = self.core.inbox() {
+            for host in &inbox.hosts {
+                paired_host_ids.insert(host.host_id.clone());
+            }
             for group in inbox.groups {
                 let key = (Some(group.host_id.clone()), group.group_id.clone());
                 if seen.insert(key) {
@@ -442,6 +437,21 @@ impl DaemonBridgeClient {
             }
         }
 
+        if let Some(base_url) = local_base_url {
+            let duplicate_host = self
+                .fetch_local_host_id(base_url)
+                .await
+                .as_deref()
+                .is_some_and(|hid| paired_host_ids.contains(hid));
+            if !duplicate_host && let Ok(local_groups) = self.fetch_local_groups(base_url).await {
+                for group in local_groups {
+                    if seen.insert((group.host_id.clone(), group.group_id.clone())) {
+                        results.push(group);
+                    }
+                }
+            }
+        }
+
         if results.is_empty()
             && local_base_url.is_none()
             && self.list_hosts().unwrap_or_default().is_empty()
@@ -449,6 +459,22 @@ impl DaemonBridgeClient {
             return Err("当前未连接本机 daemon，也未配对远端 Host。".to_owned());
         }
         Ok(results)
+    }
+
+    async fn fetch_local_host_id(&self, base_url: &str) -> Option<String> {
+        let url = format!("{}/api/v1/host/identity", base_url.trim_end_matches('/'));
+        let resp = self.local_http.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: Value = resp.json().await.ok()?;
+        body.get("result")
+            .and_then(|res| res.get("host_id"))
+            .or_else(|| body.get("host_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
     }
 
     /// 订阅本机免配对回环 daemon 的 `/api/v1/events/stream`（SSE）；
