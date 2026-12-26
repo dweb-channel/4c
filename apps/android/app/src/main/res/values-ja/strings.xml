@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App & Widget -->
+    <string name="app_name">CCCC</string>
+    <string name="widget_name">CCCC 要対応</string>
+    <string name="widget_description">複数ホストの返信待ち・承認待ち・異常をまとめて確認</string>
+    <string name="widget_all_clear">すべてのホストで対応済みです</string>
+    <string name="widget_empty_hint">CCCC を開いて最新状況を確認</string>
+    <string name="widget_chip_approvals">承認 %1$d</string>
+    <string name="widget_chip_replies">返信 %1$d</string>
+    <string name="widget_chip_errors">異常 %1$d</string>
+
+    <!-- Common -->
+    <string name="common_back">戻る</string>
+    <string name="common_cancel">キャンセル</string>
+    <string name="common_save">保存</string>
+    <string name="common_clear">クリア</string>
+    <string name="common_send">送信</string>
+    <string name="common_all">すべて</string>
+    <string name="common_refresh">更新</string>
+    <string name="common_manage">管理</string>
+    <string name="common_remove">削除</string>
+
+    <!-- Relative Time -->
+    <string name="time_just_now">たった今</string>
+    <string name="time_minutes_ago">%1$d分前</string>
+    <string name="time_hours_ago">%1$d時間前</string>
+    <string name="time_days_ago">%1$d日前</string>
+
+    <!-- Buckets & Item Kinds -->
+    <string name="bucket_needs_you">要対応</string>
+    <string name="bucket_working">進行中</string>
+    <string name="bucket_settled">対応済み</string>
+    <string name="kind_waiting_approval">承認待ち</string>
+    <string name="kind_waiting_reply">返信待ち</string>
+    <string name="kind_member_error">異常</string>
+    <string name="kind_done_unread">完了</string>
+
+    <!-- Device Scopes & Host States -->
+    <string name="scope_read">閲覧</string>
+    <string name="scope_reply">返信</string>
+    <string name="scope_approve">承認</string>
+    <string name="host_state_online">オンライン</string>
+    <string name="host_state_syncing">同期中</string>
+    <string name="host_state_offline">オフライン</string>
+    <string name="host_state_revoked">失効済み</string>
+    <string name="transport_direct">LAN 直接接続</string>
+    <string name="transport_relay">E2EE リレー</string>
+    <string name="transport_offline">オフライン</string>
+
+    <!-- Inbox Screen -->
+    <string name="inbox_hosts_pill">%1$d/%2$d ホスト</string>
+    <string name="inbox_cd_search">検索</string>
+    <string name="inbox_cd_scan_pair">QR でペアリング</string>
+    <string name="inbox_cd_settings">設定</string>
+    <string name="inbox_search_placeholder">グループ、メンバー、要約を検索</string>
+    <string name="inbox_offline_queued">オフライン · %1$d 件待機中</string>
+    <string name="inbox_offline_mode">オフラインモード · 操作は自動でキューに入ります</string>
+    <string name="inbox_queued_pending">未同期のオフライン操作が %1$d 件あります</string>
+    <string name="inbox_sync_now">今すぐ同期</string>
+    <string name="inbox_refresh_working">進行中の状態を更新</string>
+    <string name="inbox_empty_search_title">一致する結果がありません</string>
+    <string name="inbox_empty_search_subtitle">別のキーワードを試すかフィルターを解除してください</string>
+    <string name="inbox_empty_needs_you_title">すべて対応済み</string>
+    <string name="inbox_empty_needs_you_subtitle">新しい承認・返信・異常があるとここに表示されます</string>
+    <string name="inbox_empty_working_title">実行中のグループはありません</string>
+    <string name="inbox_empty_working_subtitle">メンバーが作業を始めると状態がここに同期されます</string>
+    <string name="inbox_empty_settled_title">対応済みの履歴はありません</string>
+    <string name="inbox_empty_settled_subtitle">承認や返信を完了した項目がここに収まります</string>
+
+    <!-- Item Row & Group Detail -->
+    <string name="item_queued_badge">同期待ち</string>
+    <string name="item_action_approve">承認</string>
+    <string name="item_action_reject">拒否</string>
+    <string name="item_action_quick_reply">クイック返信</string>
+    <string name="item_action_hide_reply">入力を閉じる</string>
+    <string name="item_action_voice">音声</string>
+    <string name="item_action_view_context">詳細を見る</string>
+    <string name="item_action_send_command">指示を送る</string>
+    <string name="item_action_acknowledge">確認済み</string>
+    <string name="item_action_view_result">結果を見る</string>
+    <string name="item_reply_placeholder">@%1$s に返信…</string>
+    <string name="item_cd_voice_input">音声入力</string>
+    <string name="working_members_running">%1$d 名が実行中</string>
+    <string name="detail_load_failed">グループの履歴を読み込めませんでした</string>
+
+    <!-- Hosts Screen -->
+    <string name="hosts_title">ペアリング済みホスト</string>
+    <string name="hosts_cd_add">新しいホストをペアリング</string>
+    <string name="hosts_synced_at">%1$s に同期</string>
+    <string name="hosts_action_setup_relay">リレーを設定</string>
+    <string name="hosts_action_relay_settings">リレー設定</string>
+    <string name="hosts_action_go_online">オンラインに戻す</string>
+    <string name="hosts_action_simulate_offline">オフライン検証</string>
+    <string name="hosts_action_revoke">権限を取り消す</string>
+    <string name="hosts_action_repair">再ペアリング</string>
+    <string name="hosts_relay_dialog_title">リモートリレー（E2EE）· %1$s</string>
+    <string name="hosts_relay_dialog_hint">同じ LAN では直接接続を優先し、外出時は E2EE リレーへ自動切替します。URL を空にするとリレーを無効化します。</string>
+    <string name="hosts_relay_url_label">リレーサーバー URL</string>
+    <string name="hosts_relay_url_placeholder">https://relay.example.com</string>
+    <string name="hosts_relay_token_label">アクセストークン（任意・空欄で変更なし）</string>
+    <string name="hosts_revoke_dialog_title">%1$s の権限を取り消しますか？</string>
+    <string name="hosts_revoke_dialog_body">この端末の資格情報を直ちに削除してホストを分離します。他のホストには影響しません。</string>
+    <string name="hosts_revoke_confirm">取り消す</string>
+
+    <!-- Pair Host Screen -->
+    <string name="pair_title">新しいホストをペアリング</string>
+    <string name="pair_default_device_name">Android コンパニオン</string>
+    <string name="pair_scan_hint">ホスト側で生成したペアリング QR コードをスキャン</string>
+    <string name="pair_open_camera">カメラを開く</string>
+    <string name="pair_or_paste">またはペアリングリンクを貼り付け</string>
+    <string name="pair_input_placeholder">cccc://pair?host_id=… または JSON</string>
+    <string name="pair_fill_demo">デモコードを入力</string>
+    <string name="pair_parse_verify">解析して確認</string>
+    <string name="pair_parse_error">ペアリング情報を解析できませんでした</string>
+    <string name="pair_confirm_title">ホストのペアリングを確認</string>
+    <string name="pair_relay_badge">暗号化リレー · %1$s</string>
+    <string name="pair_host_url_label">ホスト URL</string>
+    <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_relay_token_label">リレーアクセストークン（任意）</string>
+    <string name="pair_relay_token_placeholder">リレー側で認証が必要な場合のみ入力</string>
+    <string name="pair_scopes_label">付与する権限</string>
+    <string name="pair_device_name_label">端末の表示名</string>
+    <string name="pair_confirm_button">ペアリングを確定</string>
+
+    <!-- Settings & Language -->
+    <string name="settings_title">設定</string>
+    <string name="settings_section_general">一般</string>
+    <string name="settings_language_title">言語</string>
+    <string name="settings_language_dialog_title">言語を選択</string>
+    <string name="language_system">システムに従う</string>
+    <string name="language_en">English</string>
+    <string name="language_zh_cn">简体中文</string>
+    <string name="language_ja">日本語</string>
+    <string name="settings_section_security">セキュリティとプライバシー</string>
+    <string name="settings_biometric_title">生体認証ロック</string>
+    <string name="settings_biometric_subtitle">アプリ復帰時に指紋・顔認証または端末ロックで解除します</string>
+    <string name="settings_wake_push_title">Wake-only 通知</string>
+    <string name="settings_wake_push_subtitle">通知経路には本文を送らず起動信号のみを伝達します。タップして取得をテスト</string>
+    <string name="settings_wake_push_action">テスト</string>
+    <string name="settings_section_connection">接続とオフラインキュー</string>
+    <string name="settings_hosts_title">ペアリング済みホスト</string>
+    <string name="settings_hosts_subtitle">%1$d 台のホストを接続中（ホスト別分離・即時取り消し対応）</string>
+    <string name="settings_offline_sim_title">オフラインキュー検証</string>
+    <string name="settings_offline_sim_subtitle">承認・返信をべき等キー付きでローカルに保持し、復帰後に自動同期します</string>
+    <string name="settings_queued_title">未同期のオフライン操作</string>
+    <string name="settings_queued_subtitle">べき等キー付き操作が %1$d 件待機中</string>
+
+    <!-- Biometric Lock -->
+    <string name="lock_title">CCCC はロック中</string>
+    <string name="lock_subtitle">認証してホストのタスクを確認・対応します</string>
+    <string name="lock_button">ロック解除</string>
+    <string name="biometric_prompt_title">本人確認</string>
+    <string name="biometric_prompt_subtitle">CCCC コンパニオンのロックを解除します</string>
+    <string name="biometric_enable_title">生体認証ロックを有効化</string>
+    <string name="biometric_enable_subtitle">確認後、ロック保護を有効にします</string>
+    <string name="biometric_unavailable">この端末には指紋・顔認証または画面ロックが設定されていません</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">要対応アラート</string>
+    <string name="notification_channel_description">ペアリング済みホストからの承認・返信・異常通知</string>
+    <string name="notification_fallback_body">CCCC を開いて未対応項目を確認してください</string>
+    <string name="wake_title_approval">承認待ちがあります</string>
+    <string name="wake_title_reply">返信待ちがあります</string>
+    <string name="wake_title_error">メンバーで異常が発生しました</string>
+    <string name="wake_title_done">タスクが完了しました</string>
+
+    <!-- Voice & Feedback Messages -->
+    <string name="voice_prompt_reply">@%1$s に返信</string>
+    <string name="feedback_voice_inserted">音声入力を反映しました</string>
+    <string name="feedback_voice_unavailable">この端末ではシステム音声認識を利用できません</string>
+    <string name="feedback_no_paired_hosts">ペアリング済みホストがありません</string>
+    <string name="feedback_wake_test_ok">Wake-only 起動を実行しホスト状態を更新しました</string>
+    <string name="feedback_wake_test_failed">起動テストに失敗しました</string>
+    <string name="feedback_synced_offline_actions">オフライン操作 %1$d 件を同期しました</string>
+    <string name="feedback_host_refreshed">ホスト状態を更新しました</string>
+    <string name="feedback_approved">承認しました</string>
+    <string name="feedback_rejected">拒否しました</string>
+    <string name="feedback_selected_option">%1$s を選択しました</string>
+    <string name="feedback_replied">返信を送信しました</string>
+    <string name="feedback_acknowledged">確認済みにしました</string>
+    <string name="feedback_queued_offline">オフラインのため同期待ちキューに追加しました</string>
+    <string name="feedback_action_failed">操作を送信できませんでした</string>
+    <string name="feedback_queue_synced">%1$d 件の操作を同期しました</string>
+    <string name="feedback_queue_revoked">ホスト失効のため %1$d 件は送信できませんでした</string>
+    <string name="feedback_queue_remaining">ホストはオフラインのままです（%1$d 件を再試行待ち）</string>
+    <string name="feedback_queue_empty">キューは空です</string>
+    <string name="feedback_paired_host">%1$s をペアリングしました</string>
+    <string name="feedback_pair_failed">ペアリングに失敗しました</string>
+    <string name="feedback_host_revoked">このホストの権限を取り消しました（他ホストには影響しません）</string>
+    <string name="feedback_host_removed">ホストを削除しました</string>
+    <string name="feedback_relay_disabled">リモートリレーを無効にしました</string>
+    <string name="feedback_relay_updated">暗号化リレー設定を更新しました</string>
+    <string name="feedback_relay_update_failed">リモートリレーの更新に失敗しました</string>
+    <string name="feedback_offline_on">オフラインモードに切り替えました</string>
+    <string name="feedback_offline_off">ネットワークに復帰しました</string>
+    <string name="feedback_biometric_on">生体認証ロックを有効にしました</string>
+    <string name="feedback_biometric_off">生体認証ロックを無効にしました</string>
+</resources>

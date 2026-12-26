@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App & Widget -->
+    <string name="app_name">CCCC</string>
+    <string name="widget_name">CCCC 待处理</string>
+    <string name="widget_description">跨主机实时查看待回复、待审批与异常提醒</string>
+    <string name="widget_all_clear">所有主机均已处理完毕</string>
+    <string name="widget_empty_hint">打开 CCCC 查看跨主机动态</string>
+    <string name="widget_chip_approvals">审批 %1$d</string>
+    <string name="widget_chip_replies">回复 %1$d</string>
+    <string name="widget_chip_errors">异常 %1$d</string>
+
+    <!-- Common -->
+    <string name="common_back">返回</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+    <string name="common_clear">清除</string>
+    <string name="common_send">发送</string>
+    <string name="common_all">全部</string>
+    <string name="common_refresh">刷新</string>
+    <string name="common_manage">管理</string>
+    <string name="common_remove">移除</string>
+
+    <!-- Relative Time -->
+    <string name="time_just_now">刚刚</string>
+    <string name="time_minutes_ago">%1$d 分钟前</string>
+    <string name="time_hours_ago">%1$d 小时前</string>
+    <string name="time_days_ago">%1$d 天前</string>
+
+    <!-- Buckets & Item Kinds -->
+    <string name="bucket_needs_you">待处理</string>
+    <string name="bucket_working">进行中</string>
+    <string name="bucket_settled">已处理</string>
+    <string name="kind_waiting_approval">待审批</string>
+    <string name="kind_waiting_reply">待回复</string>
+    <string name="kind_member_error">成员异常</string>
+    <string name="kind_done_unread">已完成</string>
+
+    <!-- Device Scopes & Host States -->
+    <string name="scope_read">只读查看</string>
+    <string name="scope_reply">发送回复</string>
+    <string name="scope_approve">审批操作</string>
+    <string name="host_state_online">在线</string>
+    <string name="host_state_syncing">同步中</string>
+    <string name="host_state_offline">离线</string>
+    <string name="host_state_revoked">已撤销</string>
+    <string name="transport_direct">局域网直连</string>
+    <string name="transport_relay">加密中转</string>
+    <string name="transport_offline">离线</string>
+
+    <!-- Inbox Screen -->
+    <string name="inbox_hosts_pill">%1$d/%2$d 主机</string>
+    <string name="inbox_cd_search">搜索</string>
+    <string name="inbox_cd_scan_pair">扫码配对</string>
+    <string name="inbox_cd_settings">设置</string>
+    <string name="inbox_search_placeholder">搜索群组、成员或摘要</string>
+    <string name="inbox_offline_queued">当前离线 · %1$d 条操作已排队</string>
+    <string name="inbox_offline_mode">当前处于离线模式，操作将自动排队</string>
+    <string name="inbox_queued_pending">%1$d 条离线操作等待同步</string>
+    <string name="inbox_sync_now">立即同步</string>
+    <string name="inbox_refresh_working">刷新进行中状态</string>
+    <string name="inbox_empty_search_title">没有匹配的结果</string>
+    <string name="inbox_empty_search_subtitle">换个关键词或清除筛选条件试试</string>
+    <string name="inbox_empty_needs_you_title">全部处理完毕</string>
+    <string name="inbox_empty_needs_you_subtitle">有新的审批、回复或异常时会自动出现在这里</string>
+    <string name="inbox_empty_working_title">当前没有运行中的工作组</string>
+    <string name="inbox_empty_working_subtitle">成员开始执行任务后会实时同步状态</string>
+    <string name="inbox_empty_settled_title">暂无已处理记录</string>
+    <string name="inbox_empty_settled_subtitle">完成审批或回复后的记录会收纳于此</string>
+
+    <!-- Item Row & Group Detail -->
+    <string name="item_queued_badge">已排队待同步</string>
+    <string name="item_action_approve">批准</string>
+    <string name="item_action_reject">拒绝</string>
+    <string name="item_action_quick_reply">快速回复</string>
+    <string name="item_action_hide_reply">收起输入</string>
+    <string name="item_action_voice">语音</string>
+    <string name="item_action_view_context">查看上下文</string>
+    <string name="item_action_send_command">发送指令</string>
+    <string name="item_action_acknowledge">知道了</string>
+    <string name="item_action_view_result">查看结果</string>
+    <string name="item_reply_placeholder">回复 @%1$s…</string>
+    <string name="item_cd_voice_input">语音输入</string>
+    <string name="working_members_running">%1$d 位成员执行中</string>
+    <string name="detail_load_failed">无法加载群聊记录</string>
+
+    <!-- Hosts Screen -->
+    <string name="hosts_title">已配对主机</string>
+    <string name="hosts_cd_add">配对新主机</string>
+    <string name="hosts_synced_at">同步于 %1$s</string>
+    <string name="hosts_action_setup_relay">配置中转</string>
+    <string name="hosts_action_relay_settings">中转设置</string>
+    <string name="hosts_action_go_online">恢复在线</string>
+    <string name="hosts_action_simulate_offline">模拟离线</string>
+    <string name="hosts_action_revoke">撤销授权</string>
+    <string name="hosts_action_repair">重新配对</string>
+    <string name="hosts_relay_dialog_title">远程中转（E2EE）· %1$s</string>
+    <string name="hosts_relay_dialog_hint">同局域网优先直连；离开局域网自动走端到端加密中转。留空地址可关闭中转。</string>
+    <string name="hosts_relay_url_label">中转服务器地址</string>
+    <string name="hosts_relay_url_placeholder">https://relay.example.com</string>
+    <string name="hosts_relay_token_label">访问口令（可选，留空保持不变）</string>
+    <string name="hosts_revoke_dialog_title">撤销 %1$s？</string>
+    <string name="hosts_revoke_dialog_body">撤销后会立即删除本机凭据并隔离该主机，不影响其他已配对主机。</string>
+    <string name="hosts_revoke_confirm">确认撤销</string>
+
+    <!-- Pair Host Screen -->
+    <string name="pair_title">配对新主机</string>
+    <string name="pair_default_device_name">Android 伴侣</string>
+    <string name="pair_scan_hint">扫描主机端生成的配对二维码</string>
+    <string name="pair_open_camera">开启相机扫码</string>
+    <string name="pair_or_paste">或粘贴配对链接</string>
+    <string name="pair_input_placeholder">cccc://pair?host_id=… 或 JSON</string>
+    <string name="pair_fill_demo">填入演示配对码</string>
+    <string name="pair_parse_verify">解析并校验</string>
+    <string name="pair_parse_error">无法解析配对信息</string>
+    <string name="pair_confirm_title">确认配对主机</string>
+    <string name="pair_relay_badge">端到端加密中转 · %1$s</string>
+    <string name="pair_host_url_label">主机地址</string>
+    <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_relay_token_label">中转访问口令（可选）</string>
+    <string name="pair_relay_token_placeholder">仅在自建中转启用口令时填写</string>
+    <string name="pair_scopes_label">授予权限</string>
+    <string name="pair_device_name_label">本机显示名称</string>
+    <string name="pair_confirm_button">确认配对</string>
+
+    <!-- Settings & Language -->
+    <string name="settings_title">设置</string>
+    <string name="settings_section_general">通用</string>
+    <string name="settings_language_title">语言</string>
+    <string name="settings_language_dialog_title">选择语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_en">English</string>
+    <string name="language_zh_cn">简体中文</string>
+    <string name="language_ja">日本語</string>
+    <string name="settings_section_security">安全与隐私</string>
+    <string name="settings_biometric_title">生物识别锁</string>
+    <string name="settings_biometric_subtitle">回到应用时通过指纹、面容或系统锁屏解锁</string>
+    <string name="settings_wake_push_title">Wake-only 推送</string>
+    <string name="settings_wake_push_subtitle">推送通道仅传递唤醒信号，不经过正文；点击测试本地唤醒拉取</string>
+    <string name="settings_wake_push_action">测试唤醒</string>
+    <string name="settings_section_connection">连接与离线队列</string>
+    <string name="settings_hosts_title">已配对主机</string>
+    <string name="settings_hosts_subtitle">共 %1$d 台主机，支持单机隔离与随时撤销</string>
+    <string name="settings_offline_sim_title">离线排队演练</string>
+    <string name="settings_offline_sim_subtitle">开启后所有审批与回复先入本地幂等队列，恢复后自动同步</string>
+    <string name="settings_queued_title">待同步离线操作</string>
+    <string name="settings_queued_subtitle">当前队列有 %1$d 条带幂等键的操作</string>
+
+    <!-- Biometric Lock -->
+    <string name="lock_title">CCCC 已锁定</string>
+    <string name="lock_subtitle">验证身份后查看并处理跨主机任务</string>
+    <string name="lock_button">解锁</string>
+    <string name="biometric_prompt_title">验证身份</string>
+    <string name="biometric_prompt_subtitle">解锁 CCCC 伴侣端以查看并审批操作</string>
+    <string name="biometric_enable_title">启用生物识别锁</string>
+    <string name="biometric_enable_subtitle">验证通过后开启锁定保护</string>
+    <string name="biometric_unavailable">当前设备尚未设置指纹、面容或锁屏密码</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">待处理提醒</string>
+    <string name="notification_channel_description">来自已配对主机的待审批、待回复与异常提醒</string>
+    <string name="notification_fallback_body">打开 CCCC 查看最新待处理事项</string>
+    <string name="wake_title_approval">有待审批操作</string>
+    <string name="wake_title_reply">有成员等待回复</string>
+    <string name="wake_title_error">有成员遇到异常</string>
+    <string name="wake_title_done">有任务已完成</string>
+
+    <!-- Voice & Feedback Messages -->
+    <string name="voice_prompt_reply">回复 @%1$s</string>
+    <string name="feedback_voice_inserted">已填入语音文字</string>
+    <string name="feedback_voice_unavailable">当前设备未安装系统语音识别服务</string>
+    <string name="feedback_no_paired_hosts">暂无已配对主机</string>
+    <string name="feedback_wake_test_ok">已执行 wake-only 唤醒并拉取主机状态</string>
+    <string name="feedback_wake_test_failed">唤醒测试失败</string>
+    <string name="feedback_synced_offline_actions">已同步 %1$d 条离线操作</string>
+    <string name="feedback_host_refreshed">已刷新主机状态</string>
+    <string name="feedback_approved">已批准</string>
+    <string name="feedback_rejected">已拒绝</string>
+    <string name="feedback_selected_option">已选 %1$s</string>
+    <string name="feedback_replied">已回复</string>
+    <string name="feedback_acknowledged">已归档</string>
+    <string name="feedback_queued_offline">当前离线，已加入待同步队列</string>
+    <string name="feedback_action_failed">操作未能提交</string>
+    <string name="feedback_queue_synced">已同步 %1$d 条操作</string>
+    <string name="feedback_queue_revoked">有 %1$d 条操作因主机已撤销无法提交</string>
+    <string name="feedback_queue_remaining">主机仍离线，保留 %1$d 条待重试</string>
+    <string name="feedback_queue_empty">队列已清空</string>
+    <string name="feedback_paired_host">已配对 %1$s</string>
+    <string name="feedback_pair_failed">配对失败</string>
+    <string name="feedback_host_revoked">已撤销该主机授权，其他主机不受影响</string>
+    <string name="feedback_host_removed">已移除主机</string>
+    <string name="feedback_relay_disabled">已关闭远程中转</string>
+    <string name="feedback_relay_updated">已更新加密中转配置</string>
+    <string name="feedback_relay_update_failed">更新远程中转失败</string>
+    <string name="feedback_offline_on">已切换离线模式，操作将自动排队</string>
+    <string name="feedback_offline_off">已恢复网络</string>
+    <string name="feedback_biometric_on">已开启生物识别锁</string>
+    <string name="feedback_biometric_off">已关闭生物识别锁</string>
+</resources>

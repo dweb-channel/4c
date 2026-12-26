@@ -1,8 +1,10 @@
 package io.cccc.companion.ui
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.cccc.companion.R
 import io.cccc.companion.core.adapter.ClientCoreAdapter
 import io.cccc.companion.core.adapter.NeedsYouAggregator
 import io.cccc.companion.core.adapter.PairingPayloadParser
@@ -14,6 +16,7 @@ import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
 import io.cccc.companion.core.model.OfflineAction
 import io.cccc.companion.core.model.OfflineActionKind
+import io.cccc.companion.ui.i18n.UiText
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,7 +42,7 @@ data class DetailSheetState(
     val item: NeedsYouItem? = null,
     val messages: List<GroupTranscriptMessage> = emptyList(),
     val isLoading: Boolean = false,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 data class InboxUiState(
@@ -65,8 +68,8 @@ class CompanionViewModel(
     private val _isLocked = MutableStateFlow(biometricLockStore.isEnabled())
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
-    private val _feedback = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val feedback: SharedFlow<String> = _feedback.asSharedFlow()
+    private val _feedback = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
+    val feedback: SharedFlow<UiText> = _feedback.asSharedFlow()
 
     val uiState: StateFlow<InboxUiState> = combine(adapter.snapshot, _filter) { snap, filter ->
         val availableGroups = snap.groups.filter { group ->
@@ -140,7 +143,7 @@ class CompanionViewModel(
             adapter.refreshAll()
             val report = adapter.flushOfflineQueue()
             if (report.confirmed > 0) {
-                emitFeedback("已同步 ${report.confirmed} 条离线操作")
+                emitFeedback(UiText.Resource(R.string.feedback_synced_offline_actions, report.confirmed))
             }
         }
     }
@@ -148,16 +151,16 @@ class CompanionViewModel(
     fun refreshHost(hostId: String) {
         viewModelScope.launch {
             adapter.refreshHost(hostId)
-            emitFeedback("已刷新主机状态")
+            emitFeedback(R.string.feedback_host_refreshed)
         }
     }
 
     fun approveItem(item: NeedsYouItem) {
-        submitItemAction(item, OfflineActionKind.APPROVE, successLabel = "已批准")
+        submitItemAction(item, OfflineActionKind.APPROVE, successText = UiText.Resource(R.string.feedback_approved))
     }
 
     fun rejectItem(item: NeedsYouItem) {
-        submitItemAction(item, OfflineActionKind.REJECT, successLabel = "已拒绝")
+        submitItemAction(item, OfflineActionKind.REJECT, successText = UiText.Resource(R.string.feedback_rejected))
     }
 
     fun selectOption(item: NeedsYouItem, optionId: String, optionLabel: String) {
@@ -166,7 +169,7 @@ class CompanionViewModel(
             kind = OfflineActionKind.SELECT_OPTION,
             optionId = optionId,
             text = optionLabel,
-            successLabel = "已选 $optionId"
+            successText = UiText.Resource(R.string.feedback_selected_option, optionId)
         )
     }
 
@@ -177,12 +180,16 @@ class CompanionViewModel(
             item = item,
             kind = OfflineActionKind.REPLY,
             text = trimmed,
-            successLabel = "已回复"
+            successText = UiText.Resource(R.string.feedback_replied)
         )
     }
 
     fun acknowledgeItem(item: NeedsYouItem) {
-        submitItemAction(item, OfflineActionKind.ACKNOWLEDGE, successLabel = "已归档")
+        submitItemAction(
+            item,
+            OfflineActionKind.ACKNOWLEDGE,
+            successText = UiText.Resource(R.string.feedback_acknowledged)
+        )
     }
 
     private fun submitItemAction(
@@ -190,7 +197,7 @@ class CompanionViewModel(
         kind: OfflineActionKind,
         text: String? = null,
         optionId: String? = null,
-        successLabel: String
+        successText: UiText
     ) {
         viewModelScope.launch {
             val action = OfflineAction(
@@ -211,13 +218,18 @@ class CompanionViewModel(
                     val isQueued = adapter.snapshot.value.offlineQueue.any {
                         it.idempotencyKey == action.idempotencyKey
                     }
-                    emitFeedback(if (isQueued) "当前离线，已加入待同步队列" else successLabel)
+                    emitFeedback(
+                        if (isQueued) UiText.Resource(R.string.feedback_queued_offline) else successText
+                    )
                     if (_detailSheet.value.item?.stableKey == item.stableKey) {
                         loadTranscript(item)
                     }
                 },
                 onFailure = { err ->
-                    emitFeedback(err.message ?: "操作未能提交")
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    emitFeedback(
+                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_action_failed)
+                    )
                 }
             )
         }
@@ -227,10 +239,13 @@ class CompanionViewModel(
         viewModelScope.launch {
             val report = adapter.flushOfflineQueue()
             when {
-                report.confirmed > 0 -> emitFeedback("已同步 ${report.confirmed} 条操作")
-                report.blockedByRevokedHost > 0 -> emitFeedback("有 ${report.blockedByRevokedHost} 条操作因主机已撤销无法提交")
-                report.remaining > 0 -> emitFeedback("主机仍离线，保留 ${report.remaining} 条待重试")
-                else -> emitFeedback("队列已清空")
+                report.confirmed > 0 ->
+                    emitFeedback(UiText.Resource(R.string.feedback_queue_synced, report.confirmed))
+                report.blockedByRevokedHost > 0 ->
+                    emitFeedback(UiText.Resource(R.string.feedback_queue_revoked, report.blockedByRevokedHost))
+                report.remaining > 0 ->
+                    emitFeedback(UiText.Resource(R.string.feedback_queue_remaining, report.remaining))
+                else -> emitFeedback(R.string.feedback_queue_empty)
             }
         }
     }
@@ -263,9 +278,11 @@ class CompanionViewModel(
                     }
                 },
                 onFailure = { err ->
+                    val errText = err.message?.takeIf { it.isNotBlank() }?.let { UiText.Dynamic(it) }
+                        ?: UiText.Resource(R.string.detail_load_failed)
                     _detailSheet.update { state ->
                         if (state.item?.stableKey == item.stableKey) {
-                            state.copy(isLoading = false, error = err.message ?: "无法加载群聊记录")
+                            state.copy(isLoading = false, error = errText)
                         } else state
                     }
                 }
@@ -285,11 +302,14 @@ class CompanionViewModel(
             val result = adapter.pairHost(payload, deviceName)
             result.fold(
                 onSuccess = { host ->
-                    emitFeedback("已配对 ${host.label}")
+                    emitFeedback(UiText.Resource(R.string.feedback_paired_host, host.label))
                     onComplete(true)
                 },
                 onFailure = { err ->
-                    emitFeedback(err.message ?: "配对失败")
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    emitFeedback(
+                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_pair_failed)
+                    )
                     onComplete(false)
                 }
             )
@@ -299,14 +319,14 @@ class CompanionViewModel(
     fun revokeHost(hostId: String) {
         viewModelScope.launch {
             adapter.revokeHost(hostId)
-            emitFeedback("已撤销该主机授权，其他主机不受影响")
+            emitFeedback(R.string.feedback_host_revoked)
         }
     }
 
     fun removeHost(hostId: String) {
         viewModelScope.launch {
             adapter.removeHost(hostId)
-            emitFeedback("已移除主机")
+            emitFeedback(R.string.feedback_host_removed)
         }
     }
 
@@ -315,11 +335,18 @@ class CompanionViewModel(
             val result = adapter.setHostRelay(hostId, relayUrl, relayAuthToken)
             result.fold(
                 onSuccess = {
-                    val label = if (relayUrl.isNullOrBlank()) "已关闭远程中转" else "已更新加密中转配置"
-                    emitFeedback(label)
+                    val resId = if (relayUrl.isNullOrBlank()) {
+                        R.string.feedback_relay_disabled
+                    } else {
+                        R.string.feedback_relay_updated
+                    }
+                    emitFeedback(resId)
                 },
                 onFailure = { err ->
-                    emitFeedback(err.message ?: "更新远程中转失败")
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    emitFeedback(
+                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_relay_update_failed)
+                    )
                 }
             )
         }
@@ -334,7 +361,9 @@ class CompanionViewModel(
     fun setGlobalOffline(offline: Boolean) {
         viewModelScope.launch {
             adapter.setGlobalOfflineSimulation(offline)
-            emitFeedback(if (offline) "已切换离线模式，操作将自动排队" else "已恢复网络")
+            emitFeedback(
+                if (offline) R.string.feedback_offline_on else R.string.feedback_offline_off
+            )
         }
     }
 
@@ -344,7 +373,9 @@ class CompanionViewModel(
         if (!enabled) {
             _isLocked.value = false
         }
-        emitFeedback(if (enabled) "已开启生物识别锁" else "已关闭生物识别锁")
+        emitFeedback(
+            if (enabled) R.string.feedback_biometric_on else R.string.feedback_biometric_off
+        )
     }
 
     fun lockIfNeeded() {
@@ -357,8 +388,16 @@ class CompanionViewModel(
         _isLocked.value = false
     }
 
-    fun emitFeedback(message: String) {
+    fun emitFeedback(message: UiText) {
         _feedback.tryEmit(message)
+    }
+
+    fun emitFeedback(@StringRes resId: Int) {
+        _feedback.tryEmit(UiText.Resource(resId))
+    }
+
+    fun emitFeedback(message: String) {
+        _feedback.tryEmit(UiText.Dynamic(message))
     }
 
     class Factory(

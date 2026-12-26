@@ -37,8 +37,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.cccc.companion.R
 import io.cccc.companion.core.model.GroupTranscriptMessage
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
@@ -63,6 +66,7 @@ fun GroupDetailSheet(
     onRequestVoiceInput: (NeedsYouItem) -> Unit
 ) {
     val item = detailState.item ?: return
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -109,7 +113,7 @@ fun GroupDetailSheet(
 
                     detailState.error != null -> {
                         Text(
-                            text = detailState.error,
+                            text = detailState.error.resolve(context),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier
@@ -150,7 +154,7 @@ fun GroupDetailSheet(
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("批准")
+                        Text(stringResource(R.string.item_action_approve))
                     }
                     OutlinedButton(
                         onClick = {
@@ -162,7 +166,7 @@ fun GroupDetailSheet(
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("拒绝")
+                        Text(stringResource(R.string.item_action_reject))
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -180,12 +184,17 @@ fun GroupDetailSheet(
                     value = draft,
                     onValueChange = onDraftChange,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("回复 @${item.actorId}...") },
+                    placeholder = {
+                        Text(stringResource(R.string.item_reply_placeholder, item.actorId))
+                    },
                     maxLines = 3,
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         IconButton(onClick = { onRequestVoiceInput(item) }) {
-                            Icon(Icons.Outlined.Mic, contentDescription = "语音输入")
+                            Icon(
+                                Icons.Outlined.Mic,
+                                contentDescription = stringResource(R.string.item_cd_voice_input)
+                            )
                         }
                     }
                 )
@@ -199,7 +208,7 @@ fun GroupDetailSheet(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "发送",
+                        contentDescription = stringResource(R.string.common_send),
                         tint = if (draft.isNotBlank()) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -214,6 +223,7 @@ fun GroupDetailSheet(
 
 @Composable
 private fun TranscriptBubble(message: GroupTranscriptMessage) {
+    val context = LocalContext.current
     val containerColor = if (message.isUser) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -234,7 +244,7 @@ private fun TranscriptBubble(message: GroupTranscriptMessage) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = RelativeTimeFormatter.format(message.timestamp),
+                text = RelativeTimeFormatter.format(context, message.timestamp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

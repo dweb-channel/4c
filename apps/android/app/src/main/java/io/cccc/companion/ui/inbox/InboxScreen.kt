@@ -59,13 +59,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.cccc.companion.R
 import io.cccc.companion.core.model.HostConnectionState
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
 import io.cccc.companion.ui.InboxUiState
+import io.cccc.companion.ui.i18n.labelRes
 import io.cccc.companion.ui.theme.LocalCompanionColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,7 +116,7 @@ fun InboxScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "CCCC",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineSmall
                         )
                         // 紧凑的跨 Host 状态药丸，点击直达 Host 管理
@@ -141,7 +144,11 @@ fun InboxScreen(
                                         .background(dotColor)
                                 )
                                 Text(
-                                    text = "$onlineCount/$totalHostCount 主机",
+                                    text = stringResource(
+                                        R.string.inbox_hosts_pill,
+                                        onlineCount,
+                                        totalHostCount
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -153,19 +160,19 @@ fun InboxScreen(
                     IconButton(onClick = { onToggleSearch(!filter.isSearchActive) }) {
                         Icon(
                             imageVector = if (filter.isSearchActive) Icons.Rounded.Close else Icons.Outlined.Search,
-                            contentDescription = "搜索"
+                            contentDescription = stringResource(R.string.inbox_cd_search)
                         )
                     }
                     IconButton(onClick = onOpenPair) {
                         Icon(
                             imageVector = Icons.Outlined.QrCodeScanner,
-                            contentDescription = "扫码配对"
+                            contentDescription = stringResource(R.string.inbox_cd_scan_pair)
                         )
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = Icons.Outlined.Settings,
-                            contentDescription = "设置"
+                            contentDescription = stringResource(R.string.inbox_cd_settings)
                         )
                     }
                 }
@@ -189,13 +196,16 @@ fun InboxScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
-                    placeholder = { Text("搜索群组、成员或摘要") },
+                    placeholder = { Text(stringResource(R.string.inbox_search_placeholder)) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         if (filter.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清除")
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.common_clear)
+                                )
                             }
                         }
                     }
@@ -303,7 +313,7 @@ private fun BucketSegmentedBar(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = bucket.label,
+                        text = stringResource(bucket.labelRes()),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge
@@ -346,7 +356,7 @@ private fun FilterChipStrip(
             FilterChip(
                 selected = filter.selectedHostId == null && filter.selectedGroupId == null,
                 onClick = { onSelectHost(null) },
-                label = { Text("全部") },
+                label = { Text(stringResource(R.string.common_all)) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
                 )
@@ -429,9 +439,9 @@ private fun OfflineQueueBanner(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = when {
-                    isOffline && queuedCount > 0 -> "当前离线 · $queuedCount 条操作已排队"
-                    isOffline -> "当前处于离线模式，操作将自动排队"
-                    else -> "$queuedCount 条离线操作等待同步"
+                    isOffline && queuedCount > 0 -> stringResource(R.string.inbox_offline_queued, queuedCount)
+                    isOffline -> stringResource(R.string.inbox_offline_mode)
+                    else -> stringResource(R.string.inbox_queued_pending, queuedCount)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -439,7 +449,7 @@ private fun OfflineQueueBanner(
             )
             if (queuedCount > 0 && !isOffline) {
                 TextButton(onClick = onFlush, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text("立即同步")
+                    Text(stringResource(R.string.inbox_sync_now))
                 }
             }
         }
@@ -539,7 +549,7 @@ private fun WorkingGroupList(
                 TextButton(onClick = onRefresh) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("刷新进行中状态")
+                    Text(stringResource(R.string.inbox_refresh_working))
                 }
             }
         }
@@ -573,20 +583,20 @@ private fun EmptyStateView(
             )
             Text(
                 text = when {
-                    hasSearch -> "没有匹配的结果"
-                    bucket == NeedsYouBucket.NEEDS_YOU -> "全部处理完毕"
-                    bucket == NeedsYouBucket.WORKING -> "当前没有运行中的工作组"
-                    else -> "暂无已处理记录"
+                    hasSearch -> stringResource(R.string.inbox_empty_search_title)
+                    bucket == NeedsYouBucket.NEEDS_YOU -> stringResource(R.string.inbox_empty_needs_you_title)
+                    bucket == NeedsYouBucket.WORKING -> stringResource(R.string.inbox_empty_working_title)
+                    else -> stringResource(R.string.inbox_empty_settled_title)
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = when {
-                    hasSearch -> "换个关键词或清除筛选条件试试"
-                    bucket == NeedsYouBucket.NEEDS_YOU -> "有新的审批、回复或异常时会自动出现在这里"
-                    bucket == NeedsYouBucket.WORKING -> "成员开始执行任务后会实时同步状态"
-                    else -> "完成审批或回复后的记录会收纳于此"
+                    hasSearch -> stringResource(R.string.inbox_empty_search_subtitle)
+                    bucket == NeedsYouBucket.NEEDS_YOU -> stringResource(R.string.inbox_empty_needs_you_subtitle)
+                    bucket == NeedsYouBucket.WORKING -> stringResource(R.string.inbox_empty_working_subtitle)
+                    else -> stringResource(R.string.inbox_empty_settled_subtitle)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

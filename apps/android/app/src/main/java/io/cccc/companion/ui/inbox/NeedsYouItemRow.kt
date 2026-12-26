@@ -47,14 +47,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.cccc.companion.R
 import io.cccc.companion.core.model.GroupSummary
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
 import io.cccc.companion.core.model.NeedsYouKind
+import io.cccc.companion.ui.i18n.labelRes
 import io.cccc.companion.ui.theme.LocalCompanionColors
 import io.cccc.companion.ui.theme.RelativeTimeFormatter
 
@@ -73,6 +77,7 @@ fun NeedsYouItemRow(
     onOpenDetail: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val semantic = LocalCompanionColors.current
     val haptic = LocalHapticFeedback.current
     var inlineReplyExpanded by rememberSaveable(item.stableKey) { mutableStateOf(draft.isNotBlank()) }
@@ -128,7 +133,11 @@ fun NeedsYouItemRow(
                     }
                 ) {
                     Text(
-                        text = if (item.bucket == NeedsYouBucket.SETTLED) "已处理" else item.kind.label,
+                        text = if (item.bucket == NeedsYouBucket.SETTLED) {
+                            stringResource(R.string.bucket_settled)
+                        } else {
+                            stringResource(item.kind.labelRes())
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (item.bucket == NeedsYouBucket.SETTLED) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -149,7 +158,7 @@ fun NeedsYouItemRow(
                 )
 
                 Text(
-                    text = RelativeTimeFormatter.format(item.since),
+                    text = RelativeTimeFormatter.format(context, item.since),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -190,7 +199,7 @@ fun NeedsYouItemRow(
                             tint = semantic.offlineDot
                         )
                         Text(
-                            text = "已排队待同步",
+                            text = stringResource(R.string.item_queued_badge),
                             style = MaterialTheme.typography.labelSmall,
                             color = semantic.offlineDot
                         )
@@ -215,7 +224,7 @@ fun NeedsYouItemRow(
                             ) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("批准")
+                                Text(stringResource(R.string.item_action_approve))
                             }
                             OutlinedButton(
                                 onClick = {
@@ -227,7 +236,7 @@ fun NeedsYouItemRow(
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("拒绝")
+                                Text(stringResource(R.string.item_action_reject))
                             }
                         }
                     }
@@ -279,7 +288,15 @@ fun NeedsYouItemRow(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text(if (inlineReplyExpanded) "收起输入" else "快速回复")
+                                Text(
+                                    stringResource(
+                                        if (inlineReplyExpanded) {
+                                            R.string.item_action_hide_reply
+                                        } else {
+                                            R.string.item_action_quick_reply
+                                        }
+                                    )
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
@@ -291,7 +308,7 @@ fun NeedsYouItemRow(
                             ) {
                                 Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("语音")
+                                Text(stringResource(R.string.item_action_voice))
                             }
                         }
                     }
@@ -307,14 +324,14 @@ fun NeedsYouItemRow(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("查看上下文")
+                                Text(stringResource(R.string.item_action_view_context))
                             }
                             OutlinedButton(
                                 onClick = { inlineReplyExpanded = !inlineReplyExpanded },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("发送指令")
+                                Text(stringResource(R.string.item_action_send_command))
                             }
                         }
                     }
@@ -331,14 +348,14 @@ fun NeedsYouItemRow(
                             ) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("知道了")
+                                Text(stringResource(R.string.item_action_acknowledge))
                             }
                             OutlinedButton(
                                 onClick = onOpenDetail,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text("查看结果")
+                                Text(stringResource(R.string.item_action_view_result))
                             }
                         }
                     }
@@ -361,12 +378,17 @@ fun NeedsYouItemRow(
                             value = draft,
                             onValueChange = onDraftChange,
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("回复 @${item.actorId}...") },
+                            placeholder = {
+                                Text(stringResource(R.string.item_reply_placeholder, item.actorId))
+                            },
                             maxLines = 3,
                             shape = RoundedCornerShape(12.dp),
                             trailingIcon = {
                                 IconButton(onClick = onRequestVoiceInput) {
-                                    Icon(Icons.Outlined.Mic, contentDescription = "语音输入")
+                                    Icon(
+                                        Icons.Outlined.Mic,
+                                        contentDescription = stringResource(R.string.item_cd_voice_input)
+                                    )
                                 }
                             }
                         )
@@ -382,7 +404,7 @@ fun NeedsYouItemRow(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "发送",
+                                contentDescription = stringResource(R.string.common_send),
                                 tint = if (draft.isNotBlank()) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -429,7 +451,7 @@ fun WorkingGroupRow(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "${group.runningCount} 位成员执行中",
+                    text = stringResource(R.string.working_members_running, group.runningCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = semantic.onlineDot

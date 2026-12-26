@@ -1,21 +1,23 @@
 package io.cccc.companion.ui.theme
 
+import android.content.Context
+import io.cccc.companion.R
 import java.time.Duration
 import java.time.Instant
 
 /**
- * 简洁自然的中文相对时间展示。
+ * 本地化相对时间格式化（支持英 / 简中 / 日语）。
  */
 object RelativeTimeFormatter {
-    fun format(isoTimestamp: String?, now: Instant = Instant.now()): String {
+    fun format(context: Context, isoTimestamp: String?, now: Instant = Instant.now()): String {
         if (isoTimestamp.isNullOrBlank()) return ""
         val target = runCatching { Instant.parse(isoTimestamp) }.getOrNull() ?: return ""
         val seconds = Duration.between(target, now).seconds.coerceAtLeast(0)
         return when {
-            seconds < 45 -> "刚刚"
-            seconds < 3600 -> "${seconds / 60} 分钟前"
-            seconds < 86400 -> "${seconds / 3600} 小时前"
-            else -> "${seconds / 86400} 天前"
+            seconds < 45 -> context.getString(R.string.time_just_now)
+            seconds < 3600 -> context.getString(R.string.time_minutes_ago, seconds / 60)
+            seconds < 86400 -> context.getString(R.string.time_hours_ago, seconds / 3600)
+            else -> context.getString(R.string.time_days_ago, seconds / 86400)
         }
     }
 }

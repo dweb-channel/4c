@@ -4,6 +4,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import io.cccc.companion.R
 
 /**
  * 原生 AndroidX BiometricPrompt 生物识别锁封装。
@@ -22,13 +23,13 @@ object BiometricLockManager {
 
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "验证身份",
-        subtitle: String = "解锁 CCCC 伴侣端以查看并审批操作",
+        title: String = activity.getString(R.string.biometric_prompt_title),
+        subtitle: String = activity.getString(R.string.biometric_prompt_subtitle),
         onSuccess: () -> Unit,
         onFailure: (String) -> Unit
     ) {
         if (!canAuthenticate(activity)) {
-            onFailure("当前设备尚未设置指纹、面容或锁屏密码")
+            onFailure(activity.getString(R.string.biometric_unavailable))
             return
         }
 

@@ -1,6 +1,7 @@
 package io.cccc.companion
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -34,8 +35,12 @@ import androidx.navigation.compose.rememberNavController
 import io.cccc.companion.core.model.NeedsYouItem
 import io.cccc.companion.nativecap.push.WakePushCoordinator
 import io.cccc.companion.nativecap.security.BiometricLockManager
+import io.cccc.companion.nativecap.widget.WidgetSummaryCache
 import io.cccc.companion.ui.CompanionViewModel
 import io.cccc.companion.ui.hosts.HostsScreen
+import io.cccc.companion.ui.i18n.AppLanguage
+import io.cccc.companion.ui.i18n.AppLocaleController
+import io.cccc.companion.ui.i18n.UiText
 import io.cccc.companion.ui.inbox.GroupDetailSheet
 import io.cccc.companion.ui.inbox.InboxScreen
 import io.cccc.companion.ui.lock.BiometricLockOverlay
@@ -43,7 +48,6 @@ import io.cccc.companion.ui.pairing.PairHostScreen
 import io.cccc.companion.ui.settings.SettingsScreen
 import io.cccc.companion.ui.theme.CcccCompanionTheme
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private object Routes {
     const val INBOX = "inbox"
@@ -61,10 +65,15 @@ class MainActivity : FragmentActivity() {
 
     private var pendingPairDeepLink by mutableStateOf<String?>(null)
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleController.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         consumeDeepLink(intent)
+        WakePushCoordinator.ensureNotificationChannel(this)
 
         setContent {
             CcccCompanionTheme {
@@ -120,6 +129,7 @@ private fun CompanionAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    var currentLanguage by remember { mutableStateOf(AppLocaleController.currentLanguage(activity)) }
     var voiceTargetItem by remember { mutableStateOf<NeedsYouItem?>(null) }
 
     val speechLauncher = rememberLauncherForActivityResult(
@@ -136,7 +146,7 @@ private fun CompanionAppRoot(
                 val existing = uiState.snapshot.drafts[target.stableKey].orEmpty()
                 val merged = if (existing.isBlank()) spoken else "$existing $spoken"
                 viewModel.saveDraft(target.stableKey, merged)
-                viewModel.emitFeedback("已填入语音文字")
+                viewModel.emitFeedback(R.string.feedback_voice_inserted)
             }
         }
     }
@@ -147,12 +157,15 @@ private fun CompanionAppRoot(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "回复 @${item.actorId}")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, AppLocaleController.currentSpeechLocale(activity))
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                activity.getString(R.string.voice_prompt_reply, item.actorId)
+            )
         }
         val canHandle = intent.resolveActivity(activity.packageManager) != null
         if (!canHandle) {
-            viewModel.emitFeedback("当前设备未安装系统语音识别服务")
+            viewModel.emitFeedback(R.string.feedback_voice_unavailable)
             return
         }
         voiceTargetItem = item
@@ -167,10 +180,21 @@ private fun CompanionAppRoot(
         )
     }
 
+    fun selectAppLanguage(language: AppLanguage) {
+        if (language == currentLanguage) return
+        currentLanguage = language
+        AppLocaleController.applyLanguage(activity, language)
+        scope.launch {
+            val localized = AppLocaleController.wrapContext(activity.applicationContext)
+            WakePushCoordinator.ensureNotificationChannel(localized)
+            WidgetSummaryCache.syncAndRefreshWidget(localized, uiState.snapshot)
+        }
+    }
+
     // 统一消费一次性操作反馈
     LaunchedEffect(Unit) {
         viewModel.feedback.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            snackbarHostState.showSnackbar(message.resolve(activity))
         }
     }
 
@@ -265,16 +289,18 @@ private fun CompanionAppRoot(
 
             composable(Routes.SETTINGS) {
                 SettingsScreen(
+                    currentLanguage = currentLanguage,
                     biometricEnabled = biometricEnabled,
                     isOfflineSimulated = uiState.snapshot.isOfflineSimulated,
                     queuedActionCount = uiState.snapshot.offlineQueue.size,
                     hostCount = uiState.snapshot.hosts.size,
+                    onSelectLanguage = ::selectAppLanguage,
                     onToggleBiometric = { enable ->
                         if (enable) {
                             BiometricLockManager.authenticate(
                                 activity = activity,
-                                title = "启用生物识别锁",
-                                subtitle = "验证通过后开启锁定保护",
+                                title = activity.getString(R.string.biometric_enable_title),
+                                subtitle = activity.getString(R.string.biometric_enable_subtitle),
                                 onSuccess = { viewModel.setBiometricLockEnabled(true) },
                                 onFailure = { err -> viewModel.emitFeedback(err) }
                             )
@@ -287,22 +313,26 @@ private fun CompanionAppRoot(
                     onTriggerWakeTest = {
                         val firstHost = uiState.snapshot.hosts.firstOrNull()?.hostId
                         if (firstHost == null) {
-                            viewModel.emitFeedback("暂无已配对主机")
+                            viewModel.emitFeedback(R.string.feedback_no_paired_hosts)
                         } else {
                             val app = activity.application as CcccCompanionApplication
                             scope.launch {
                                 val res = WakePushCoordinator.handleWakeSignal(
-                                    context = activity.applicationContext,
+                                    context = activity,
                                     adapter = app.adapter,
                                     rawPayloadMap = mapOf(
                                         "host_id" to firstHost,
                                         "event_kind" to "waiting_approval"
                                     )
                                 )
-                                viewModel.emitFeedback(
-                                    if (res.isSuccess) "已执行 wake-only 唤醒并拉取主机状态"
-                                    else res.exceptionOrNull()?.message ?: "唤醒测试失败"
-                                )
+                                val feedback = if (res.isSuccess) {
+                                    UiText.Resource(R.string.feedback_wake_test_ok)
+                                } else {
+                                    res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                                        ?.let { UiText.Dynamic(it) }
+                                        ?: UiText.Resource(R.string.feedback_wake_test_failed)
+                                }
+                                viewModel.emitFeedback(feedback)
                             }
                         }
                     },

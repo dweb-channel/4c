@@ -1,6 +1,199 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- App & Widget -->
     <string name="app_name">CCCC</string>
-    <string name="widget_name">CCCC 待处理</string>
-    <string name="widget_description">跨 Host 实时查看等待回复、审批与异常提醒</string>
+    <string name="widget_name">CCCC Needs You</string>
+    <string name="widget_description">Track pending replies, approvals, and member issues across hosts</string>
+    <string name="widget_all_clear">All caught up across hosts</string>
+    <string name="widget_empty_hint">Open CCCC to view updates across hosts</string>
+    <string name="widget_chip_approvals">Approve %1$d</string>
+    <string name="widget_chip_replies">Reply %1$d</string>
+    <string name="widget_chip_errors">Error %1$d</string>
+
+    <!-- Common -->
+    <string name="common_back">Back</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_save">Save</string>
+    <string name="common_clear">Clear</string>
+    <string name="common_send">Send</string>
+    <string name="common_all">All</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_manage">Manage</string>
+    <string name="common_remove">Remove</string>
+
+    <!-- Relative Time -->
+    <string name="time_just_now">Just now</string>
+    <string name="time_minutes_ago">%1$dm ago</string>
+    <string name="time_hours_ago">%1$dh ago</string>
+    <string name="time_days_ago">%1$dd ago</string>
+
+    <!-- Buckets & Item Kinds -->
+    <string name="bucket_needs_you">Needs You</string>
+    <string name="bucket_working">Working</string>
+    <string name="bucket_settled">Settled</string>
+    <string name="kind_waiting_approval">Approval</string>
+    <string name="kind_waiting_reply">Reply</string>
+    <string name="kind_member_error">Error</string>
+    <string name="kind_done_unread">Done</string>
+
+    <!-- Device Scopes & Host States -->
+    <string name="scope_read">Read only</string>
+    <string name="scope_reply">Reply</string>
+    <string name="scope_approve">Approve</string>
+    <string name="host_state_online">Online</string>
+    <string name="host_state_syncing">Syncing</string>
+    <string name="host_state_offline">Offline</string>
+    <string name="host_state_revoked">Revoked</string>
+    <string name="transport_direct">LAN Direct</string>
+    <string name="transport_relay">E2EE Relay</string>
+    <string name="transport_offline">Offline</string>
+
+    <!-- Inbox Screen -->
+    <string name="inbox_hosts_pill">%1$d/%2$d hosts</string>
+    <string name="inbox_cd_search">Search</string>
+    <string name="inbox_cd_scan_pair">Scan to pair</string>
+    <string name="inbox_cd_settings">Settings</string>
+    <string name="inbox_search_placeholder">Search groups, members, or summaries</string>
+    <string name="inbox_offline_queued">Offline · %1$d queued</string>
+    <string name="inbox_offline_mode">Offline mode · actions will queue automatically</string>
+    <string name="inbox_queued_pending">%1$d offline actions waiting to sync</string>
+    <string name="inbox_sync_now">Sync now</string>
+    <string name="inbox_refresh_working">Refresh active groups</string>
+    <string name="inbox_empty_search_title">No matching results</string>
+    <string name="inbox_empty_search_subtitle">Try another keyword or clear filters</string>
+    <string name="inbox_empty_needs_you_title">All caught up</string>
+    <string name="inbox_empty_needs_you_subtitle">New approvals, replies, and member alerts appear here</string>
+    <string name="inbox_empty_working_title">No active groups right now</string>
+    <string name="inbox_empty_working_subtitle">Live status appears here while members are working</string>
+    <string name="inbox_empty_settled_title">No settled items yet</string>
+    <string name="inbox_empty_settled_subtitle">Completed approvals and replies are collected here</string>
+
+    <!-- Item Row & Group Detail -->
+    <string name="item_queued_badge">Queued to sync</string>
+    <string name="item_action_approve">Approve</string>
+    <string name="item_action_reject">Reject</string>
+    <string name="item_action_quick_reply">Quick reply</string>
+    <string name="item_action_hide_reply">Hide input</string>
+    <string name="item_action_voice">Voice</string>
+    <string name="item_action_view_context">View context</string>
+    <string name="item_action_send_command">Send instruction</string>
+    <string name="item_action_acknowledge">Got it</string>
+    <string name="item_action_view_result">View result</string>
+    <string name="item_reply_placeholder">Reply to @%1$s…</string>
+    <string name="item_cd_voice_input">Voice input</string>
+    <string name="working_members_running">%1$d running</string>
+    <string name="detail_load_failed">Unable to load group transcript</string>
+
+    <!-- Hosts Screen -->
+    <string name="hosts_title">Paired Hosts</string>
+    <string name="hosts_cd_add">Pair new host</string>
+    <string name="hosts_synced_at">Synced %1$s</string>
+    <string name="hosts_action_setup_relay">Set up relay</string>
+    <string name="hosts_action_relay_settings">Relay settings</string>
+    <string name="hosts_action_go_online">Go online</string>
+    <string name="hosts_action_simulate_offline">Simulate offline</string>
+    <string name="hosts_action_revoke">Revoke</string>
+    <string name="hosts_action_repair">Pair again</string>
+    <string name="hosts_relay_dialog_title">Remote Relay (E2EE) · %1$s</string>
+    <string name="hosts_relay_dialog_hint">Uses LAN direct connection when on the same network, and switches to E2EE relay automatically when away. Leave URL empty to disable relay.</string>
+    <string name="hosts_relay_url_label">Relay server URL</string>
+    <string name="hosts_relay_url_placeholder">https://relay.example.com</string>
+    <string name="hosts_relay_token_label">Access token (optional, blank keeps existing)</string>
+    <string name="hosts_revoke_dialog_title">Revoke %1$s?</string>
+    <string name="hosts_revoke_dialog_body">This immediately removes local credentials and isolates this host without affecting other paired hosts.</string>
+    <string name="hosts_revoke_confirm">Revoke access</string>
+
+    <!-- Pair Host Screen -->
+    <string name="pair_title">Pair New Host</string>
+    <string name="pair_default_device_name">Android Companion</string>
+    <string name="pair_scan_hint">Scan the pairing QR code generated on your host</string>
+    <string name="pair_open_camera">Open camera</string>
+    <string name="pair_or_paste">Or paste pairing link</string>
+    <string name="pair_input_placeholder">cccc://pair?host_id=… or JSON</string>
+    <string name="pair_fill_demo">Fill demo code</string>
+    <string name="pair_parse_verify">Parse &amp; verify</string>
+    <string name="pair_parse_error">Unable to parse pairing payload</string>
+    <string name="pair_confirm_title">Confirm Host Pairing</string>
+    <string name="pair_relay_badge">E2EE Relay · %1$s</string>
+    <string name="pair_host_url_label">Host URL</string>
+    <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_relay_token_label">Relay access token (optional)</string>
+    <string name="pair_relay_token_placeholder">Fill only if your relay requires an auth token</string>
+    <string name="pair_scopes_label">Granted scopes</string>
+    <string name="pair_device_name_label">Device display name</string>
+    <string name="pair_confirm_button">Confirm pairing</string>
+
+    <!-- Settings & Language -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_general">General</string>
+    <string name="settings_language_title">Language</string>
+    <string name="settings_language_dialog_title">Choose Language</string>
+    <string name="language_system">Follow system</string>
+    <string name="language_en">English</string>
+    <string name="language_zh_cn">简体中文</string>
+    <string name="language_ja">日本語</string>
+    <string name="settings_section_security">Security &amp; Privacy</string>
+    <string name="settings_biometric_title">Biometric lock</string>
+    <string name="settings_biometric_subtitle">Require fingerprint, face, or device credentials when returning to the app</string>
+    <string name="settings_wake_push_title">Wake-only push</string>
+    <string name="settings_wake_push_subtitle">Push delivers wake signals only without message text; tap to test local wake fetch</string>
+    <string name="settings_wake_push_action">Test wake</string>
+    <string name="settings_section_connection">Connection &amp; Offline Queue</string>
+    <string name="settings_hosts_title">Paired hosts</string>
+    <string name="settings_hosts_subtitle">%1$d hosts paired, with per-host isolation and instant revocation</string>
+    <string name="settings_offline_sim_title">Offline queue simulation</string>
+    <string name="settings_offline_sim_subtitle">Queue approvals and replies locally with idempotency keys, then auto-sync when back online</string>
+    <string name="settings_queued_title">Pending offline actions</string>
+    <string name="settings_queued_subtitle">%1$d queued actions with idempotency keys</string>
+
+    <!-- Biometric Lock -->
+    <string name="lock_title">CCCC Locked</string>
+    <string name="lock_subtitle">Authenticate to view and handle tasks across hosts</string>
+    <string name="lock_button">Unlock</string>
+    <string name="biometric_prompt_title">Verify identity</string>
+    <string name="biometric_prompt_subtitle">Unlock CCCC Companion to view and approve actions</string>
+    <string name="biometric_enable_title">Enable biometric lock</string>
+    <string name="biometric_enable_subtitle">Verify to turn on lock protection</string>
+    <string name="biometric_unavailable">No fingerprint, face, or screen lock is configured on this device</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">Needs You alerts</string>
+    <string name="notification_channel_description">Approvals, replies, and member alerts from paired hosts</string>
+    <string name="notification_fallback_body">Open CCCC to view pending items</string>
+    <string name="wake_title_approval">Approval needed</string>
+    <string name="wake_title_reply">Reply needed</string>
+    <string name="wake_title_error">Member needs attention</string>
+    <string name="wake_title_done">Task completed</string>
+
+    <!-- Voice & Feedback Messages -->
+    <string name="voice_prompt_reply">Reply to @%1$s</string>
+    <string name="feedback_voice_inserted">Voice text inserted</string>
+    <string name="feedback_voice_unavailable">System speech recognition is not available on this device</string>
+    <string name="feedback_no_paired_hosts">No paired hosts yet</string>
+    <string name="feedback_wake_test_ok">Wake-only signal processed and host refreshed</string>
+    <string name="feedback_wake_test_failed">Wake test failed</string>
+    <string name="feedback_synced_offline_actions">Synced %1$d offline actions</string>
+    <string name="feedback_host_refreshed">Host status refreshed</string>
+    <string name="feedback_approved">Approved</string>
+    <string name="feedback_rejected">Rejected</string>
+    <string name="feedback_selected_option">Selected %1$s</string>
+    <string name="feedback_replied">Reply sent</string>
+    <string name="feedback_acknowledged">Archived</string>
+    <string name="feedback_queued_offline">Offline · queued for sync</string>
+    <string name="feedback_action_failed">Unable to submit action</string>
+    <string name="feedback_queue_synced">Synced %1$d actions</string>
+    <string name="feedback_queue_revoked">%1$d actions blocked because the host was revoked</string>
+    <string name="feedback_queue_remaining">Host still offline · %1$d actions kept for retry</string>
+    <string name="feedback_queue_empty">Queue is empty</string>
+    <string name="feedback_paired_host">Paired %1$s</string>
+    <string name="feedback_pair_failed">Pairing failed</string>
+    <string name="feedback_host_revoked">Host revoked; other hosts remain unaffected</string>
+    <string name="feedback_host_removed">Host removed</string>
+    <string name="feedback_relay_disabled">Remote relay disabled</string>
+    <string name="feedback_relay_updated">Encrypted relay settings updated</string>
+    <string name="feedback_relay_update_failed">Failed to update remote relay</string>
+    <string name="feedback_offline_on">Offline mode enabled · actions will queue</string>
+    <string name="feedback_offline_off">Network restored</string>
+    <string name="feedback_biometric_on">Biometric lock enabled</string>
+    <string name="feedback_biometric_off">Biometric lock disabled</string>
 </resources>

@@ -20,6 +20,8 @@ import io.cccc.companion.core.adapter.ClientCoreAdapter
 import io.cccc.companion.core.adapter.WakePushPayloadParser
 import io.cccc.companion.core.model.PushWakeEventKind
 import io.cccc.companion.core.model.PushWakePayload
+import io.cccc.companion.ui.i18n.AppLocaleController
+import io.cccc.companion.ui.i18n.fallbackTitleRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,14 +40,15 @@ object WakePushCoordinator {
     const val CHANNEL_ID = "cccc_needs_you_wake"
 
     fun ensureNotificationChannel(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val localized = AppLocaleController.wrapContext(context)
+        val manager = localized.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // 总是调用 createNotificationChannel：在渠道已存在时系统会幂等更新其本地化名称与描述
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "待处理提醒",
+            localized.getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "来自已配对主机的待审批、待回复与异常提醒"
+            description = localized.getString(R.string.notification_channel_description)
         }
         manager.createNotificationChannel(channel)
     }
@@ -55,6 +58,7 @@ object WakePushCoordinator {
         adapter: ClientCoreAdapter,
         rawPayloadMap: Map<String, String>
     ): Result<PushWakePayload> {
+        val localized = AppLocaleController.wrapContext(context)
         val parsed = WakePushPayloadParser.parseMap(rawPayloadMap)
         val payload = parsed.getOrElse { return Result.failure(it) }
 
@@ -63,11 +67,11 @@ object WakePushCoordinator {
         val snapshot = adapter.snapshot.value
         val latestForHost = snapshot.items.firstOrNull { it.hostId == payload.hostId }
 
-        val title = payload.eventKind.fallbackTitle
+        val title = localized.getString(payload.eventKind.fallbackTitleRes())
         val body = latestForHost?.let { "${it.groupTitle} · ${it.summary}" }
-            ?: "打开 CCCC 查看最新待处理事项"
+            ?: localized.getString(R.string.notification_fallback_body)
 
-        postLocalNotification(context, payload, title, body)
+        postLocalNotification(localized, payload, title, body)
         return Result.success(payload)
     }
 

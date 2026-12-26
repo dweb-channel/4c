@@ -18,7 +18,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.cccc.companion.R
 
 /**
  * 生物识别锁定遮罩：切后台回归或冷启动时保护所有待审批与主机状态。
@@ -45,17 +47,17 @@ fun BiometricLockOverlay(
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "CCCC 已锁定",
+                text = stringResource(R.string.lock_title),
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "验证身份后查看并处理跨主机任务",
+                text = stringResource(R.string.lock_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
             Button(onClick = onRequestUnlock) {
-                Text("解锁")
+                Text(stringResource(R.string.lock_button))
             }
         }
     }

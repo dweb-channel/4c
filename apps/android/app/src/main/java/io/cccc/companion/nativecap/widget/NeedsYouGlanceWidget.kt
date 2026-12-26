@@ -28,9 +28,11 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import io.cccc.companion.MainActivity
+import io.cccc.companion.R
 import io.cccc.companion.core.model.CompanionSnapshot
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouKind
+import io.cccc.companion.ui.i18n.AppLocaleController
 
 /**
  * 桌面小组件轻状态缓存（跨进程/AppWidgetProvider 安全读取）。
@@ -52,12 +54,13 @@ object WidgetSummaryCache {
     )
 
     fun save(context: Context, snapshot: CompanionSnapshot) {
+        val localized = AppLocaleController.wrapContext(context)
         val pending = snapshot.items.filter { it.bucket == NeedsYouBucket.NEEDS_YOU }
         val approvals = pending.count { it.kind == NeedsYouKind.WAITING_APPROVAL }
         val replies = pending.count { it.kind == NeedsYouKind.WAITING_REPLY }
         val errors = pending.count { it.kind == NeedsYouKind.MEMBER_ERROR }
         val top = pending.firstOrNull()?.let { "${it.groupTitle.ifBlank { it.groupId }} · ${it.summary}" }
-            ?: "所有主机均已处理完毕"
+            ?: localized.getString(R.string.widget_all_clear)
 
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -70,13 +73,16 @@ object WidgetSummaryCache {
     }
 
     fun load(context: Context): WidgetSummary {
+        val localized = AppLocaleController.wrapContext(context)
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return WidgetSummary(
             total = prefs.getInt(KEY_TOTAL, 0),
             approvals = prefs.getInt(KEY_APPROVAL, 0),
             replies = prefs.getInt(KEY_REPLY, 0),
             errors = prefs.getInt(KEY_ERROR, 0),
-            topLine = prefs.getString(KEY_TOP_LINE, "打开 CCCC 查看跨主机动态").orEmpty()
+            topLine = prefs.getString(KEY_TOP_LINE, null)
+                ?.takeIf { it.isNotBlank() }
+                ?: localized.getString(R.string.widget_empty_hint)
         )
     }
 
@@ -91,16 +97,35 @@ object WidgetSummaryCache {
  */
 class NeedsYouGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val summary = WidgetSummaryCache.load(context)
+        val localized = AppLocaleController.wrapContext(context)
+        val summary = WidgetSummaryCache.load(localized)
+        val widgetTitle = localized.getString(R.string.widget_name)
+        val approvalsLabel = localized.getString(R.string.widget_chip_approvals, summary.approvals)
+        val repliesLabel = localized.getString(R.string.widget_chip_replies, summary.replies)
+        val errorsLabel = localized.getString(R.string.widget_chip_errors, summary.errors)
         provideContent {
             GlanceTheme {
-                WidgetContent(summary)
+                WidgetContent(
+                    title = widgetTitle,
+                    total = summary.total,
+                    approvalsLabel = approvalsLabel,
+                    repliesLabel = repliesLabel,
+                    errorsLabel = errorsLabel,
+                    topLine = summary.topLine
+                )
             }
         }
     }
 
     @Composable
-    private fun WidgetContent(summary: WidgetSummaryCache.WidgetSummary) {
+    private fun WidgetContent(
+        title: String,
+        total: Int,
+        approvalsLabel: String,
+        repliesLabel: String,
+        errorsLabel: String,
+        topLine: String
+    ) {
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -115,7 +140,7 @@ class NeedsYouGlanceWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "CCCC 待处理",
+                    text = title,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 12.sp,
@@ -124,7 +149,7 @@ class NeedsYouGlanceWidget : GlanceAppWidget() {
                     modifier = GlanceModifier.defaultWeight()
                 )
                 Text(
-                    text = summary.total.toString(),
+                    text = total.toString(),
                     style = TextStyle(
                         color = GlanceTheme.colors.primary,
                         fontSize = 22.sp,
@@ -136,17 +161,17 @@ class NeedsYouGlanceWidget : GlanceAppWidget() {
             Spacer(modifier = GlanceModifier.height(6.dp))
 
             Row(modifier = GlanceModifier.fillMaxWidth()) {
-                MetricChip("审批 ${summary.approvals}")
+                MetricChip(approvalsLabel)
                 Spacer(modifier = GlanceModifier.width(8.dp))
-                MetricChip("回复 ${summary.replies}")
+                MetricChip(repliesLabel)
                 Spacer(modifier = GlanceModifier.width(8.dp))
-                MetricChip("异常 ${summary.errors}")
+                MetricChip(errorsLabel)
             }
 
             Spacer(modifier = GlanceModifier.height(8.dp))
 
             Text(
-                text = summary.topLine,
+                text = topLine,
                 maxLines = 2,
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,10 +50,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.cccc.companion.R
 import io.cccc.companion.core.model.DevicePairingPayload
+import io.cccc.companion.ui.i18n.labelRes
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -67,6 +69,7 @@ fun PairHostScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val defaultDeviceName = stringResource(R.string.pair_default_device_name)
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
@@ -84,7 +87,7 @@ fun PairHostScreen(
     var pendingPayload by remember { mutableStateOf<DevicePairingPayload?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     var deviceName by remember {
-        mutableStateOf("${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android 伴侣" })
+        mutableStateOf("${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { defaultDeviceName })
     }
 
     LaunchedEffect(initialRawPayload) {
@@ -94,7 +97,7 @@ fun PairHostScreen(
                     pendingPayload = it
                     parseError = null
                 },
-                onFailure = { parseError = it.message }
+                onFailure = { parseError = it.message ?: context.getString(R.string.pair_parse_error) }
             )
         }
     }
@@ -106,7 +109,7 @@ fun PairHostScreen(
                 pendingPayload = payload
             },
             onFailure = { err ->
-                parseError = err.message ?: "无法解析配对信息"
+                parseError = err.message ?: context.getString(R.string.pair_parse_error)
             }
         )
     }
@@ -114,10 +117,13 @@ fun PairHostScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("配对新主机") },
+                title = { Text(stringResource(R.string.pair_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.common_back)
+                        )
                     }
                 }
             )
@@ -158,11 +164,11 @@ fun PairHostScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "扫描主机端生成的配对二维码",
+                            text = stringResource(R.string.pair_scan_hint),
                             style = MaterialTheme.typography.titleSmall
                         )
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                            Text("开启相机扫码")
+                            Text(stringResource(R.string.pair_open_camera))
                         }
                     }
                 }
@@ -171,7 +177,7 @@ fun PairHostScreen(
             // 手动粘贴配对链接或 JSON
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "或粘贴配对链接",
+                    text = stringResource(R.string.pair_or_paste),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -182,7 +188,7 @@ fun PairHostScreen(
                         parseError = null
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("cccc://pair?host_id=... 或 JSON") },
+                    placeholder = { Text(stringResource(R.string.pair_input_placeholder)) },
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(14.dp)
@@ -212,14 +218,14 @@ fun PairHostScreen(
                             handleRaw(sample)
                         }
                     ) {
-                        Text("填入演示配对码")
+                        Text(stringResource(R.string.pair_fill_demo))
                     }
 
                     Button(
                         onClick = { handleRaw(manualInput) },
                         enabled = manualInput.isNotBlank()
                     ) {
-                        Text("解析并校验")
+                        Text(stringResource(R.string.pair_parse_verify))
                     }
                 }
             }
@@ -253,7 +259,7 @@ fun PairHostScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "确认配对主机",
+                        text = stringResource(R.string.pair_confirm_title),
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
@@ -280,7 +286,7 @@ fun PairHostScreen(
                         }
                         if (hasRelay) {
                             Text(
-                                text = "端到端加密中转 · ${payload.relayUrl}",
+                                text = stringResource(R.string.pair_relay_badge, payload.relayUrl),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -293,8 +299,8 @@ fun PairHostScreen(
                         value = hostBaseUrl,
                         onValueChange = { hostBaseUrl = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("主机地址") },
-                        placeholder = { Text("http://192.168.1.10:8848") },
+                        label = { Text(stringResource(R.string.pair_host_url_label)) },
+                        placeholder = { Text(stringResource(R.string.pair_host_url_placeholder)) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
                     )
@@ -305,8 +311,8 @@ fun PairHostScreen(
                         value = relayAuthToken,
                         onValueChange = { relayAuthToken = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("中转访问口令（可选）") },
-                        placeholder = { Text("仅在自建中转启用口令时填写") },
+                        label = { Text(stringResource(R.string.pair_relay_token_label)) },
+                        placeholder = { Text(stringResource(R.string.pair_relay_token_placeholder)) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
@@ -315,7 +321,7 @@ fun PairHostScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "授予权限",
+                        text = stringResource(R.string.pair_scopes_label),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -323,7 +329,7 @@ fun PairHostScreen(
                         payload.scopes.forEach { scope ->
                             AssistChip(
                                 onClick = {},
-                                label = { Text(scope.label) }
+                                label = { Text(stringResource(scope.labelRes())) }
                             )
                         }
                     }
@@ -333,7 +339,7 @@ fun PairHostScreen(
                     value = deviceName,
                     onValueChange = { deviceName = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("本机显示名称") },
+                    label = { Text(stringResource(R.string.pair_device_name_label)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
@@ -351,7 +357,7 @@ fun PairHostScreen(
                         enabled = !isSubmitting,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("取消")
+                        Text(stringResource(R.string.common_cancel))
                     }
                     Button(
                         onClick = {
@@ -360,7 +366,7 @@ fun PairHostScreen(
                                 baseUrl = hostBaseUrl.trim(),
                                 relayAuthToken = relayAuthToken.trim().takeIf { it.isNotEmpty() }
                             )
-                            onConfirmPairing(finalPayload, deviceName.ifBlank { "Android 伴侣" }) { ok ->
+                            onConfirmPairing(finalPayload, deviceName.ifBlank { defaultDeviceName }) { ok ->
                                 isSubmitting = false
                                 if (ok) {
                                     pendingPayload = null
@@ -377,7 +383,7 @@ fun PairHostScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Text("确认配对")
+                            Text(stringResource(R.string.pair_confirm_button))
                         }
                     }
                 }
