@@ -1318,5 +1318,17 @@
     "downloadFailed": "You joined the Group, but the folder download failed.",
     "noDownload": "Couldn’t confirm the shared folder location.",
     "enterGroup": "Open Group"
+  },
+  "workspaceTrust": {
+    "title": "Confirm workspace trust · {{name}}",
+    "setupTitle": "Finish setup · {{name}}",
+    "description": "The first run in this folder needs your confirmation once. After you trust it, this repository and its future worktrees won't ask again, and this dialog closes automatically.",
+    "setupDescription": "Finish the initial setup below. Once complete, this dialog closes automatically and the member resumes.",
+    "waitingAutoClose": "Waiting for your confirmation — closes automatically once accepted",
+    "openTerminal": "Open in terminal",
+    "later": "Later",
+    "terminalHint": "Review the prompt in the terminal above and choose an option.",
+    "terminalClosed": "Confirmation terminal closed",
+    "terminalClosedHint": "This confirmation terminal closed. Start the member again to retry."
   }
 }

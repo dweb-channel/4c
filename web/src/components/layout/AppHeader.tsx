@@ -3,7 +3,7 @@ import { useModalStore } from "../../stores/useModalStore";
 import { type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { GroupDoc, GroupRuntimeStatus, TextScale, Theme } from "../../types";
-import { ClipboardIcon, SearchIcon, MoreIcon } from "../Icons";
+import { SearchIcon, MoreIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
 import { useSseErrorDetailText } from "../../hooks/useSseErrorDetailText";
 import type { GroupControl } from "../../utils/groupControls";
@@ -28,7 +28,7 @@ export interface AppHeaderProps {
   onOpenSearch: () => void;
   /** Search is open over the messages on a desktop; the button then reads as pressed. */
   searchOpen?: boolean;
-  onOpenContext: () => void;
+  onOpenContext?: () => void;
   /** Non-running header pill can resume/launch when present; full controls live in sidebar/mobile menu. */
   onControlGroup?: (groupId: string, control: GroupControl) => void;
   onOpenSettings: () => void;
@@ -60,7 +60,6 @@ export function AppHeader({
   onOpenSidebar,
   onOpenSearch,
   searchOpen = false,
-  onOpenContext,
   onControlGroup,
   onOpenSettings,
   canAccessAccount,
@@ -139,17 +138,6 @@ export function AppHeader({
             data-message-search-trigger
           >
             <SearchIcon size={15} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onOpenContext}
-            disabled={!selectedGroupId}
-            className="text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
-            label={t("context")}
-          >
-            <ClipboardIcon size={15} strokeWidth={1.5} />
           </IconButton>
         </div>
       )}

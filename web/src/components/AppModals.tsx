@@ -75,6 +75,11 @@ const CapabilityCenterWorkspace = lazy(() =>
     default: module.CapabilityCenterWorkspace,
   })),
 );
+const WorkspaceTrustDialog = lazy(() =>
+  import("./modals/WorkspaceTrustDialog").then((module) => ({
+    default: module.WorkspaceTrustDialog,
+  })),
+);
 
 const NO_ACTORS: Actor[] = [];
 
@@ -1980,6 +1985,25 @@ export function AppModals({
         onSaveAsProfile={handleSaveNewActorAsProfile}
         onCancel={handleCloseAddActor}
       />
+
+      {!readOnly &&
+      selectedGroupId &&
+      actors.some(
+        (actor) =>
+          actor.runtime_confirmation_required === true &&
+          actor.runtime_retired !== true &&
+          !actor.internal_kind,
+      ) ? (
+        <Suspense fallback={null}>
+          <WorkspaceTrustDialog
+            groupId={selectedGroupId}
+            groupDoc={groupDoc?.group_id === selectedGroupId ? groupDoc : null}
+            actors={actors}
+            isDark={isDark}
+            readOnly={readOnly}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

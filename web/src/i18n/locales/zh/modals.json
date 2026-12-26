@@ -1318,5 +1318,17 @@
     "downloadFailed": "已加入工作组，共享文件夹下载失败。",
     "noDownload": "无法确认共享文件夹的保存位置。",
     "enterGroup": "先进入工作组"
+  },
+  "workspaceTrust": {
+    "title": "确认信任工作目录 · {{name}}",
+    "setupTitle": "完成初始配置 · {{name}}",
+    "description": "首次在此目录启动需要您本人确认一次；确认后该仓库及后续 worktree 不再询问，弹窗会自动关闭并继续。",
+    "setupDescription": "请在下方完成一次初始配置；完成后弹窗会自动关闭并继续启动。",
+    "waitingAutoClose": "等待确认中，确认后将自动关闭",
+    "openTerminal": "在终端中打开",
+    "later": "稍后处理",
+    "terminalHint": "请在上方终端里查看提示并选择。",
+    "terminalClosed": "确认终端已关闭",
+    "terminalClosedHint": "确认终端已关闭。如需重试，请重新启动该成员。"
   }
 }
