@@ -112,6 +112,8 @@ pub async fn authorize(
     let secure_cookie = crate::request_origin::is_https(&state, request.headers());
     let session_cookie_name = cookie_name(&state, request.headers());
     let (raw, mut token_source) = request_token(&request, &session_cookie_name);
+    // 显式携带 Bearer 或伴侣设备签名头的请求，认证失败时严禁静默回退为回环 local 管理员。
+    let explicit_credentials = has_explicit_non_cookie_credentials(&request, token_source);
     let mut principal = match store.lookup(&raw) {
         Ok(Some(token)) => Some(Principal::from_token(token)),
         Ok(None) => None,
@@ -140,6 +142,7 @@ pub async fn authorize(
         }
     }
     if principal.is_none()
+        && !explicit_credentials
         && accepts_local_principal(request.method(), request.uri().path())
         && crate::local_browser_auth::allowed(&request)
     {
@@ -154,6 +157,13 @@ pub async fn authorize(
     if tokens.is_empty() && principal.is_none() {
         if is_public(request.method(), request.uri().path()) {
             return next.run(request).await;
+        }
+        if explicit_credentials {
+            return failure_text(
+                StatusCode::UNAUTHORIZED,
+                "auth_required",
+                "valid access token required",
+            );
         }
         return failure_text(
             StatusCode::UNAUTHORIZED,
@@ -284,6 +294,29 @@ fn request_token(request: &Request, cookie_name: &str) -> (String, TokenSource) 
         || (String::new(), TokenSource::None),
         |token| (token, TokenSource::Cookie),
     )
+}
+
+fn has_explicit_non_cookie_credentials(request: &Request, token_source: TokenSource) -> bool {
+    if token_source == TokenSource::Bearer {
+        return true;
+    }
+    let headers = request.headers();
+    if headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            let trimmed = value.trim();
+            trimmed.eq_ignore_ascii_case("bearer")
+                || trimmed
+                    .split_once(char::is_whitespace)
+                    .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        })
+    {
+        return true;
+    }
+    headers.contains_key("x-cccc-device-id")
+        || headers.contains_key("x-cccc-device-timestamp")
+        || headers.contains_key("x-cccc-device-signature")
 }
 
 fn is_unsafe_method(method: &Method) -> bool {

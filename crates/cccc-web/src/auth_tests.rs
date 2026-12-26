@@ -222,3 +222,166 @@ fn request_token_reads_split_cookie_headers_and_case_insensitive_bearer() {
     assert_eq!(token, "secret-token");
     assert!(source == TokenSource::Bearer);
 }
+
+#[tokio::test]
+async fn loopback_invalid_or_revoked_explicit_credentials_never_escalate_to_local_admin() {
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use base64::Engine;
+    use cccc_contracts::companion::{
+        DeviceScope, PairingExchangeRequest, PairingSessionCreateRequest, pairing_signing_material,
+        request_signing_material,
+    };
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::Value;
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = cccc_core::HomeLayout::from_path(temp.path()).expect("home");
+    home.initialize().expect("init");
+
+    // 零 admin token 状态下注册一个只读伴侣设备，同时覆盖 tokens.is_empty() 与回环防提权路径。
+    let store = CompanionDeviceStore::new(home.clone()).expect("companion store");
+    let pairing = store
+        .create_pairing_session(PairingSessionCreateRequest {
+            label: "Loopback QA".into(),
+            scopes: vec![DeviceScope::Read],
+            allowed_groups: vec![],
+            ttl_seconds: Some(120),
+            base_url: Some("http://127.0.0.1:8848".into()),
+        })
+        .expect("create pairing");
+    let signing = SigningKey::from_bytes(&[9u8; 32]);
+    let pub_b64 =
+        base64::engine::general_purpose::STANDARD.encode(signing.verifying_key().as_bytes());
+    let pair_sig = base64::engine::general_purpose::STANDARD.encode(
+        signing
+            .sign(&pairing_signing_material(
+                &pairing.pairing_id,
+                &pairing.pairing_code,
+                &pairing.host_id,
+            ))
+            .to_bytes(),
+    );
+    let exchanged = store
+        .exchange_pairing(PairingExchangeRequest {
+            pairing_id: pairing.pairing_id,
+            pairing_code: pairing.pairing_code,
+            device_name: "QA Phone".into(),
+            public_key: pub_b64,
+            signature: pair_sig,
+            issue_device_token: Some(false),
+        })
+        .expect("exchange");
+    let device_id = exchanged.device.device_id;
+
+    let router = crate::app(home.clone());
+    let loopback = |mut req: Request| {
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 51234))));
+        req
+    };
+    let read_json = |resp: Response| async move {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        serde_json::from_slice::<Value>(&bytes).expect("json")
+    };
+    let sign = |method: &str, path: &str, ts: i64| {
+        base64::engine::general_purpose::STANDARD.encode(
+            signing
+                .sign(&request_signing_material(method, path, ts))
+                .to_bytes(),
+        )
+    };
+    let ts = chrono::Utc::now().timestamp();
+
+    // 1. 伪造签名或单缺签名头访问管理员接口：必须 401 auth_required，绝不回退 local 返回 200。
+    for forged in [
+        loopback(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/devices")
+                .header(header::HOST, "127.0.0.1:8848")
+                .header("x-cccc-device-id", &device_id)
+                .header("x-cccc-device-timestamp", ts.to_string())
+                .header("x-cccc-device-signature", "AAAA_invalid_signature")
+                .body(Body::empty())
+                .expect("forged sig"),
+        ),
+        loopback(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/devices")
+                .header(header::HOST, "127.0.0.1:8848")
+                .header("x-cccc-device-id", &device_id)
+                .body(Body::empty())
+                .expect("partial header"),
+        ),
+        loopback(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/devices")
+                .header(header::HOST, "127.0.0.1:8848")
+                .header(header::AUTHORIZATION, "Bearer invalid-token")
+                .body(Body::empty())
+                .expect("invalid bearer"),
+        ),
+    ] {
+        let resp = router.clone().oneshot(forged).await.expect("resp");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(read_json(resp).await["error"]["code"], "auth_required");
+    }
+
+    // 2. 撤销伴侣设备后，在回环连接下继续用其签名访问受保护接口必须立即 401 auth_required。
+    store.revoke(&device_id).expect("revoke");
+    let revoked_req = loopback(
+        Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/needs-you")
+            .header(header::HOST, "127.0.0.1:8848")
+            .header("x-cccc-device-id", &device_id)
+            .header("x-cccc-device-timestamp", ts.to_string())
+            .header(
+                "x-cccc-device-signature",
+                sign("GET", "/api/v1/needs-you", ts),
+            )
+            .body(Body::empty())
+            .expect("revoked req"),
+    );
+    let resp = router.clone().oneshot(revoked_req).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(resp).await["error"]["code"], "auth_required");
+
+    // 3. 公开端点在携带已撤销/无效显式凭据时仍正常放行（供客户端校验 host_id/server_time）。
+    let public_req = loopback(
+        Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/host/identity")
+            .header(header::HOST, "127.0.0.1:8848")
+            .header("x-cccc-device-id", &device_id)
+            .header("x-cccc-device-timestamp", ts.to_string())
+            .header(
+                "x-cccc-device-signature",
+                sign("GET", "/api/v1/host/identity", ts),
+            )
+            .body(Body::empty())
+            .expect("public req"),
+    );
+    let resp = router.clone().oneshot(public_req).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 4. 保留本地浏览器兼容：不带显式 Bearer/设备头、仅带过期 Cookie 的回环请求仍回退 local。
+    let browser_req = loopback(
+        Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/devices")
+            .header(header::HOST, "127.0.0.1:8848")
+            .header(header::COOKIE, "cccc_session=stale-expired-cookie")
+            .body(Body::empty())
+            .expect("browser req"),
+    );
+    let resp = router.clone().oneshot(browser_req).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+}
