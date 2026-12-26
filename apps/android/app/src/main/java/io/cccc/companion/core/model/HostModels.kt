@@ -82,7 +82,8 @@ data class PairingExchangeRequest(
     @SerialName("pairing_code") val pairingCode: String,
     @SerialName("device_name") val deviceName: String,
     @SerialName("public_key") val publicKey: String,
-    val signature: String
+    val signature: String,
+    @SerialName("issue_device_token") val issueDeviceToken: Boolean? = false
 )
 
 /**
@@ -107,5 +108,5 @@ data class PairedDeviceView(
 data class PairingExchangeResponse(
     @SerialName("host_id") val hostId: String,
     val device: PairedDeviceView,
-    @SerialName("device_token") val deviceToken: String
+    @SerialName("device_token") val deviceToken: String = ""
 )

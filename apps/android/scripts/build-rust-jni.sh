@@ -90,15 +90,18 @@ if [[ ! -f "$CRATE_DIR/Cargo.toml" ]]; then
   exit 1
 fi
 
-# 校验所需 Rust target 是否已安装
-declare -A ABI_TO_TRIPLE=(
-  ["arm64-v8a"]="aarch64-linux-android"
-  ["x86_64"]="x86_64-linux-android"
-)
+# 校验所需 Rust target 是否已安装（兼容 macOS 默认 Bash 3.2，不用 declare -A）
+abi_to_triple() {
+  case "$1" in
+    arm64-v8a) echo "aarch64-linux-android" ;;
+    x86_64) echo "x86_64-linux-android" ;;
+    *) echo "" ;;
+  esac
+}
 
 MISSING_TARGETS=()
 for abi in "${TARGETS[@]}"; do
-  triple="${ABI_TO_TRIPLE[$abi]:-}"
+  triple="$(abi_to_triple "$abi")"
   if [[ -z "$triple" ]]; then
     echo "错误: 不支持的 ABI '$abi'（仅支持 arm64-v8a / x86_64）" >&2
     exit 1

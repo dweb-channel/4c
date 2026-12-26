@@ -157,6 +157,25 @@ class RustClientCoreAdapterTest {
             // 5. 验证 FCM 推送注册
             assertTrue(adapter.registerWakePushToken("h1", "fcm_tok_123").isSuccess)
             assertEquals(Pair("h1", RustPushPlatform.FCM), fakeCore.lastPushRegister)
+
+            // 6. 验证服务端拒绝（ActionState.FAILED）必须返回失败且保留草稿
+            adapter.saveDraft("fail_item", "别丢草稿")
+            fakeCore.nextSubmitState = ActionState.FAILED
+            val failedRes = adapter.submitAction(
+                OfflineAction(
+                    idempotencyKey = "k_fail_1",
+                    hostId = "h1",
+                    groupId = "g1",
+                    actorId = "design",
+                    itemKey = "fail_item",
+                    kind = OfflineActionKind.REPLY,
+                    text = "别丢草稿",
+                    actionPayload = buildJsonObject { put("source_event_id", "evt_2") },
+                    createdAt = "2026-12-26T00:03:00Z"
+                )
+            )
+            assertTrue(failedRes.isFailure)
+            assertEquals("别丢草稿", adapter.snapshot.value.drafts["fail_item"])
         } finally {
             scope.cancel()
         }
@@ -168,6 +187,7 @@ class RustClientCoreAdapterTest {
         var lastPairBaseUrl: String? = "UNSET"
         var lastPairQr: String? = null
         var lastPushRegister: Pair<String, RustPushPlatform>? = null
+        var nextSubmitState: ActionState = ActionState.DONE
 
         private val host = HostView(
             hostId = "h1",
@@ -256,14 +276,16 @@ class RustClientCoreAdapterTest {
             idempotencyKey: String?
         ): ActionView {
             submittedRequests.add(request)
+            val state = nextSubmitState
+            nextSubmitState = ActionState.DONE
             return ActionView(
                 actionId = idempotencyKey ?: "act_1",
                 hostId = hostId,
                 request = request,
-                state = ActionState.DONE,
+                state = state,
                 createdAt = "2026-12-26T00:02:00Z",
-                errorCode = null,
-                errorDetail = null
+                errorCode = if (state == ActionState.FAILED) "rejected" else null,
+                errorDetail = if (state == ActionState.FAILED) "主机拒绝了该操作" else null
             )
         }
 

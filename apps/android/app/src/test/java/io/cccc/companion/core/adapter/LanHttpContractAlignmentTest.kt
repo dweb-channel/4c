@@ -27,7 +27,7 @@ class LanHttpContractAlignmentTest {
             itemKey = "item_1",
             kind = OfflineActionKind.APPROVE,
             actionPayload = buildJsonObject {
-                put("generation", 3)
+                put("generation", "gen-uuid-3")
                 put("request_id", "req_9")
                 put("interaction_kind", "permission")
             },
@@ -36,7 +36,8 @@ class LanHttpContractAlignmentTest {
         val (apprPath, apprBodyRaw) = transport.buildActionRequest(approve)
         assertEquals("/api/v1/groups/g1/actors/claude-1/headless/control", apprPath)
         val apprBody = Json.parseToJsonElement(apprBodyRaw).jsonObject
-        assertEquals("3", apprBody["generation"]?.jsonPrimitive?.content)
+        assertEquals("gen-uuid-3", apprBody["generation"]?.jsonPrimitive?.content)
+        assertTrue(apprBody["generation"]?.jsonPrimitive?.isString == true)
         assertEquals("permission", apprBody["action"]?.jsonPrimitive?.content)
         assertEquals("req_9", apprBody["request_id"]?.jsonPrimitive?.content)
         assertEquals("true", apprBody["allow"]?.jsonPrimitive?.content)

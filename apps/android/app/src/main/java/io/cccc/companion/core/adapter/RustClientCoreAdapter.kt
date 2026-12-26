@@ -44,6 +44,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.IOException
 import java.time.Instant
 import ai.cccc.clientcore.DeviceScope as RustDeviceScope
 import ai.cccc.clientcore.GroupSummary as RustGroupSummary
@@ -160,6 +161,13 @@ class RustClientCoreAdapter(
                     request = request,
                     idempotencyKey = action.idempotencyKey
                 )
+                if (view.state == ActionState.FAILED) {
+                    reprojectFromCache()
+                    val detail = view.errorDetail?.takeIf { it.isNotBlank() }
+                        ?: view.errorCode?.takeIf { it.isNotBlank() }
+                        ?: "操作被主机拒绝"
+                    throw IOException(detail)
+                }
                 clearDraft(action.itemKey)
                 if (view.state == ActionState.DONE) {
                     recordSettledLocally(action)

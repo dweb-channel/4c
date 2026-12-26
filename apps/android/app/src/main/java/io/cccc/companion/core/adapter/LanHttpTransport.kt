@@ -116,7 +116,8 @@ class LanHttpTransport(
                     pairingCode = payload.pairingCode,
                     deviceName = deviceName,
                     publicKey = proof.publicKeyBase64,
-                    signature = proof.signatureBase64
+                    signature = proof.signatureBase64,
+                    issueDeviceToken = false
                 )
             )
             val url = "${payload.baseUrl.trimEnd('/')}/api/v1/devices/pairing/exchange"
@@ -188,7 +189,7 @@ class LanHttpTransport(
         val payload = action.actionPayload
         return when (action.kind) {
             OfflineActionKind.APPROVE, OfflineActionKind.REJECT -> {
-                val generation = payload["generation"]?.jsonPrimitive?.longOrNull ?: 0L
+                val generation = payload["generation"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val requestId = payload["request_id"]?.jsonPrimitive?.contentOrNull
                     ?: action.resolutionEventId.orEmpty()
                 val interactionKind = payload["interaction_kind"]?.jsonPrimitive?.contentOrNull
@@ -345,27 +346,43 @@ class LanHttpTransport(
         }
     }
 
-    private fun <T> executeSignedRequest(
+    private fun fetchHostIdentity(baseUrl: String): Pair<String, Long?>? {
+        val url = "${baseUrl.trimEnd('/')}/api/v1/host/identity"
+        val request = Request.Builder().url(url).get().build()
+        return runCatching {
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string().orEmpty()
+                val obj = unwrapResultElement(raw) as? JsonObject ?: return@use null
+                val hostId = obj["host_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@use null
+                val serverTime = obj["server_time"]?.jsonPrimitive?.longOrNull
+                hostId to serverTime
+            }
+        }.getOrNull()
+    }
+
+    private fun buildSignedRequest(
         host: HostRecord,
         method: String,
         pathAndQuery: String,
         bodyJson: String?,
-        extraHeaders: Map<String, String> = emptyMap(),
-        parser: (String) -> T
-    ): Result<T> {
-        val token = tokenStore.loadDeviceToken(host.hostId)
-            ?: return Result.failure(HostRevokedException(host.hostId, "本地设备凭据不存在，请重新配对"))
-
-        val timestamp = Instant.now().epochSecond
+        timestamp: Long,
+        legacyBearerToken: String?,
+        extraHeaders: Map<String, String>
+    ): Request {
         val proof = tokenStore.signRequest(method, pathAndQuery, timestamp)
         val url = "${host.baseUrl.trimEnd('/')}$pathAndQuery"
 
         val builder = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer $token")
             .header("X-CCCC-Device-Id", host.deviceId)
             .header("X-CCCC-Device-Timestamp", timestamp.toString())
             .header("X-CCCC-Device-Signature", proof.signatureBase64)
+
+        if (!legacyBearerToken.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $legacyBearerToken")
+        }
 
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
 
@@ -379,15 +396,66 @@ class LanHttpTransport(
             "POST" -> builder.post((bodyJson ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
             else -> builder.method(method, bodyJson?.toRequestBody(JSON_MEDIA_TYPE))
         }
+        return builder.build()
+    }
+
+    private fun <T> executeSignedRequest(
+        host: HostRecord,
+        method: String,
+        pathAndQuery: String,
+        bodyJson: String?,
+        extraHeaders: Map<String, String> = emptyMap(),
+        parser: (String) -> T
+    ): Result<T> {
+        val legacyBearerToken = tokenStore.loadDeviceToken(host.hostId)?.takeIf { it.isNotBlank() }
+        val localTimestamp = Instant.now().epochSecond
+        val request = buildSignedRequest(
+            host = host,
+            method = method,
+            pathAndQuery = pathAndQuery,
+            bodyJson = bodyJson,
+            timestamp = localTimestamp,
+            legacyBearerToken = legacyBearerToken,
+            extraHeaders = extraHeaders
+        )
 
         return try {
-            client.newCall(builder.build()).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (response.code in 200..299) {
-                    Result.success(parser(raw))
-                } else {
-                    Result.failure(classifyHttpError(host.hostId, response.code, raw))
+                    return Result.success(parser(raw))
                 }
+                if (response.code != 401) {
+                    return Result.failure(classifyHttpError(host.hostId, response.code, raw))
+                }
+
+                // 401 时先查公开主机身份：区分时钟偏差、换主机与真正撤销，避免误清离线队列。
+                val identity = fetchHostIdentity(host.baseUrl)
+                    ?: return Result.failure(HostUnreachableException(host.hostId, "无法核验主机身份，暂保留本地队列"))
+                val (remoteHostId, serverTime) = identity
+                if (remoteHostId != host.hostId) {
+                    return Result.failure(HostUnreachableException(host.hostId, "当前地址对应的主机身份已变更"))
+                }
+                if (serverTime != null && kotlin.math.abs(serverTime - localTimestamp) > 60L) {
+                    val retriedRequest = buildSignedRequest(
+                        host = host,
+                        method = method,
+                        pathAndQuery = pathAndQuery,
+                        bodyJson = bodyJson,
+                        timestamp = serverTime,
+                        legacyBearerToken = legacyBearerToken,
+                        extraHeaders = extraHeaders
+                    )
+                    client.newCall(retriedRequest).execute().use { retryResp ->
+                        val retryRaw = retryResp.body?.string().orEmpty()
+                        return if (retryResp.code in 200..299) {
+                            Result.success(parser(retryRaw))
+                        } else {
+                            Result.failure(classifyHttpError(host.hostId, retryResp.code, retryRaw))
+                        }
+                    }
+                }
+                Result.failure(classifyHttpError(host.hostId, response.code, raw))
             }
         } catch (e: IOException) {
             Result.failure(HostUnreachableException(host.hostId, "无法连接主机 ${host.label}", e))
