@@ -13,6 +13,7 @@ fn task(member: Member, moved_at: DateTime<Utc>) -> Task {
         revision: 1,
         done: false,
         assignee: "worker".into(),
+        started: true,
         worker: Some((member, moved_at)),
     }
 }
@@ -48,6 +49,84 @@ fn reminders_stop_at_the_limit_and_then_reach_the_user_once() {
     assert_eq!(watch(&held, start, 12), (0, 0));
     let old = task(Member::Quiet, start - Duration::days(3));
     assert_eq!(watch(&old, start, 12), (0, 0));
+}
+
+#[test]
+fn assigned_work_nobody_began_is_followed_up_only_while_the_member_is_free() {
+    let start = Utc::now();
+    let planned = |member, moved_at| Task {
+        started: false,
+        ..task(member, moved_at)
+    };
+    assert_eq!(watch(&planned(Member::Quiet, start), start, 12), (2, 1));
+    for member in [Member::Working, Member::Stopped, Member::WaitingForPerson] {
+        assert_eq!(watch(&planned(member, start), start, 12), (0, 0));
+    }
+
+    let temp = tempfile::tempdir().expect("home");
+    let home = HomeLayout::from_path(temp.path()).expect("layout");
+    let mut group = GroupStore::new(home.clone())
+        .expect("store")
+        .create("Release", "")
+        .expect("group");
+    for id in ["worker", "busy"] {
+        let mut actor = cccc_contracts::Actor::new(id);
+        actor.runtime = ActorRuntime::WebModel;
+        group.actors.push(actor);
+    }
+    let create = |title: &str, status: &str, assignee: &str, more: Value| {
+        let mut operation = json!({
+            "op":"task.create", "title":title, "status":status, "assignee":assignee,
+        });
+        let operation = operation.as_object_mut().expect("task");
+        operation.extend(more.as_object().expect("fields").clone());
+        operation.clone()
+    };
+    let operations = [
+        create("late", "planned", "worker", json!({"waiting_on":"actor"})),
+        create("nobody", "planned", "", json!({})),
+        create(
+            "blocked",
+            "planned",
+            "worker",
+            json!({"blocked_by":["T001"]}),
+        ),
+        create("user", "planned", "worker", json!({"waiting_on":"user"})),
+        create("doing", "active", "busy", json!({})),
+        create("queued", "planned", "busy", json!({})),
+    ];
+    ContextStore::new(home.clone())
+        .expect("context")
+        .sync(&group.group_id, &operations, None, "user", false)
+        .expect("tasks");
+    // Talking about other work a day later does not make the planned task new again.
+    let mut said = cccc_contracts::Event::new("chat.message", &group.group_id);
+    said.by = "worker".into();
+    said.ts = (start + Duration::hours(24)).to_rfc3339();
+    let path = GroupStore::new(home.clone())
+        .expect("store")
+        .ledger_path(&group.group_id)
+        .expect("path");
+    ledger::append(&path, &said).expect("message");
+
+    let tasks = read_tasks(&home, &group).expect("tasks");
+    let asked = |after: Duration| {
+        let memory = GroupMemory::default();
+        let (_, found) = judge(&tasks, Some(&memory), true, ON, Utc::now() + after);
+        found
+            .ask
+            .into_iter()
+            .map(|(task, kind)| (task.title, kind))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asked(Duration::minutes(40)),
+        [
+            ("late".to_owned(), ItemKind::NotStarted),
+            ("doing".to_owned(), ItemKind::NoProgress),
+        ]
+    );
+    assert!(asked(Duration::hours(25)).is_empty());
 }
 
 #[test]

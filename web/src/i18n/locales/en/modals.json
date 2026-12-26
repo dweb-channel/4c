@@ -1253,6 +1253,7 @@
       "waiting_for_person": "{{member}} is waiting for you",
       "member_stopped": "{{member}} stopped running",
       "no_progress": "{{member}} made no progress after reminders",
+      "not_started": "{{member}} has not started",
       "more": "{{count}} more"
     },
     "linkedGroups": {

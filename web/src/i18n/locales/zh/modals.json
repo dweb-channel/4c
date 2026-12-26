@@ -1253,6 +1253,7 @@
       "waiting_for_person": "{{member}} 在等你确认",
       "member_stopped": "{{member}} 已停止运行",
       "no_progress": "{{member}} 提醒后仍没有进展",
+      "not_started": "{{member}} 还没有开始",
       "more": "另有 {{count}} 项"
     },
     "linkedGroups": {
