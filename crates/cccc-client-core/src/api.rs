@@ -531,14 +531,21 @@ fn refusal(answer: &Answer) -> ClientError {
     if code == "daemon_unavailable" {
         return ClientError::unavailable(detail);
     }
-    let temporary = status.is_server_error()
-        || matches!(
-            status,
-            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
-        )
-        || ["_busy", "_unavailable", "_unconfirmed"]
-            .iter()
-            .any(|suffix| code.ends_with(suffix));
+    // Permanent reply-request rejections whose code happens to end with
+    // `_unavailable` must never be retried as transient Busy errors.
+    let permanent_request_rejection = matches!(
+        code.as_str(),
+        "requester_unavailable" | "question_unavailable"
+    );
+    let temporary = !permanent_request_rejection
+        && (status.is_server_error()
+            || matches!(
+                status,
+                StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+            )
+            || ["_busy", "_unavailable", "_unconfirmed"]
+                .iter()
+                .any(|suffix| code.ends_with(suffix)));
     if temporary {
         return ClientError::Busy { code, detail };
     }

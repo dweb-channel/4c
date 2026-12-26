@@ -776,6 +776,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_cccc_client_core_checksum_method_clientcore_actions(
     ): Int
+    external fun uniffi_cccc_client_core_checksum_method_clientcore_cancel_reply_request(
+    ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_discard_action(
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_hosts(
@@ -854,6 +856,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_actions(`ptr`: Long,`hostId`: RustBuffer.ByValue,uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
+    external fun uniffi_cccc_client_core_fn_method_clientcore_cancel_reply_request(`ptr`: Long,`hostId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`sourceEventId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_discard_action(`ptr`: Long,`hostId`: RustBuffer.ByValue,`actionId`: RustBuffer.ByValue,uniffi_out_err: Pointer,
     ): Byte
     external fun uniffi_cccc_client_core_fn_method_clientcore_hosts(`ptr`: Long,uniffi_out_err: Pointer,
@@ -1030,6 +1034,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_actions() and 0xFFFF) != 31449) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_cancel_reply_request() and 0xFFFF) != 32406) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_discard_action() and 0xFFFF) != 27863) {
@@ -1593,6 +1600,12 @@ public interface ClientCoreInterface {
     fun `actions`(`hostId`: kotlin.String): List<ActionView>
 
     /**
+     * Cancels an open reply request so it leaves the user's Needs You list.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    suspend fun `cancelReplyRequest`(`hostId`: kotlin.String, `groupId`: kotlin.String, `sourceEventId`: kotlin.String)
+
+    /**
      * Takes back an action that was never sent, or clears a failed one.
      * `false` means it may already have reached the Host.
      */
@@ -1827,6 +1840,35 @@ open class ClientCore: Disposable, AutoCloseable, ClientCoreInterface
     )
     }
 
+
+
+    /**
+     * Cancels an open reply request so it leaves the user's Needs You list.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    @Throws(ClientException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `cancelReplyRequest`(`hostId`: kotlin.String, `groupId`: kotlin.String, `sourceEventId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cccc_client_core_fn_method_clientcore_cancel_reply_request(
+                uniffiHandle,
+
+        FfiConverterString.lower(`hostId`),
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`sourceEventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cccc_client_core_rust_future_free_void(future) },
+        // lift function
+        { },
+
+        // Error FFI converter
+        ClientException.ErrorHandler,
+    )
+    }
 
 
     /**

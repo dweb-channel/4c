@@ -90,11 +90,8 @@ fi
 
 BINDINGS_SRC_DIR="${REPO_ROOT}/crates/cccc-client-core/bindings/swift"
 if [[ "${REFRESH_BINDINGS}" -eq 1 ]]; then
-  echo "==> Regenerating UniFFI Swift bindings"
-  (
-    cd "${REPO_ROOT}"
-    cargo run -p cccc-client-core --features bindgen --bin cccc-client-core-bindgen
-  )
+  echo "==> Regenerating UniFFI Swift/Kotlin bindings"
+  "${REPO_ROOT}/scripts/generate_client_core_bindings.sh"
 fi
 
 for required_file in CcccClientCore.swift CcccClientCoreFFI.h CcccClientCoreFFI.modulemap; do

@@ -14,6 +14,7 @@ public struct ActionDetailSheet: View {
     @State private var dictationPrefix: String = ""
     @State private var showGroupContext: Bool = false
     @State private var isSubmitting: Bool = false
+    @State private var showDismissConfirm: Bool = false
     @State private var dictation = SpeechDictationService()
     @FocusState private var isComposerFocused: Bool
 
@@ -30,6 +31,20 @@ public struct ActionDetailSheet: View {
 
     private var threadKey: String {
         "\(row.item.hostId)::\(row.item.groupId)"
+    }
+
+    private var canDismissRequest: Bool {
+        row.item.kind == .waitingReply
+            && !row.item.isResolved
+            && (row.item.sourceEventId?.isEmpty == false)
+    }
+
+    private var isStaleRequester: Bool {
+        store.staleRequesterItemIds.contains(row.id)
+    }
+
+    private var isDismissing: Bool {
+        store.dismissingItemIds.contains(row.id)
     }
 
     public var body: some View {
@@ -62,26 +77,51 @@ public struct ActionDetailSheet: View {
                         dismiss()
                     }
                 }
-                if let onOpenGroupChat {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            dictation.stop()
-                            CompanionHaptics.lightImpact()
-                            let targetGroup = store.groupSummary(
-                                hostId: row.item.hostId,
-                                groupId: row.item.groupId,
-                                fallbackHostName: row.hostName,
-                                fallbackTitle: row.groupTitle
-                            )
-                            onOpenGroupChat(targetGroup)
-                        } label: {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(CompanionTheme.inkPrimary)
+                if canDismissRequest || onOpenGroupChat != nil {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if canDismissRequest {
+                            Button {
+                                dictation.stop()
+                                showDismissConfirm = true
+                            } label: {
+                                Text(L10n.t("action.dismiss_request"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(CompanionTheme.errorCrimson)
+                            }
+                            .disabled(isSubmitting || isDismissing)
                         }
-                        .accessibilityLabel(L10n.t("detail.open_chat_a11y"))
+                        if let onOpenGroupChat {
+                            Button {
+                                dictation.stop()
+                                CompanionHaptics.lightImpact()
+                                let targetGroup = store.groupSummary(
+                                    hostId: row.item.hostId,
+                                    groupId: row.item.groupId,
+                                    fallbackHostName: row.hostName,
+                                    fallbackTitle: row.groupTitle
+                                )
+                                onOpenGroupChat(targetGroup)
+                            } label: {
+                                Image(systemName: "bubble.left.and.bubble.right")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(CompanionTheme.inkPrimary)
+                            }
+                            .accessibilityLabel(L10n.t("detail.open_chat_a11y"))
+                        }
                     }
                 }
+            }
+            .confirmationDialog(
+                L10n.t("detail.dismiss_confirm_title"),
+                isPresented: $showDismissConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(L10n.t("action.dismiss_request"), role: .destructive) {
+                    performDismissRequest()
+                }
+                Button(L10n.t("common.cancel"), role: .cancel) {}
+            } message: {
+                Text(L10n.t("detail.dismiss_confirm_message"))
             }
             .onChange(of: replyText) { _, newValue in
                 store.saveDraft(newValue, for: row.id)
@@ -119,11 +159,16 @@ public struct ActionDetailSheet: View {
 
     private var summaryBlock: some View {
         VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
-            Text(row.item.summary)
+            Text(row.item.displaySummary)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(CompanionTheme.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
 
-            if let detail = row.item.detailPrompt, !detail.isEmpty, detail != row.item.summary {
+            if let detail = row.item.detailPrompt,
+               !detail.isEmpty,
+               detail != row.item.summary,
+               detail != row.item.displaySummary
+            {
                 let isCodeLike = row.item.kind == .waitingApproval || row.item.kind == .memberError
                 Group {
                     if isCodeLike {
@@ -201,6 +246,40 @@ public struct ActionDetailSheet: View {
                         )
                 }
                 .disabled(isSubmitting)
+                .buttonStyle(TactileButtonStyle())
+            }
+        } else if isStaleRequester && canDismissRequest {
+            VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
+                Text(L10n.t("detail.stale_requester_hint"))
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(role: .destructive) {
+                    performDismissRequest()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isDismissing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(CompanionTheme.errorCrimson)
+                        }
+                        Text(
+                            isDismissing
+                                ? L10n.t("action.dismissing_request")
+                                : L10n.t("action.dismiss_request")
+                        )
+                        .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .foregroundStyle(CompanionTheme.errorCrimson)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(CompanionTheme.errorCrimson.opacity(0.10))
+                    )
+                }
+                .disabled(isSubmitting || isDismissing)
                 .buttonStyle(TactileButtonStyle())
             }
         } else if !row.item.quickOptions.isEmpty && !row.item.isResolved {
@@ -496,6 +575,18 @@ public struct ActionDetailSheet: View {
             .padding(.vertical, 10)
         }
         .background(CompanionTheme.canvas)
+    }
+
+    private func performDismissRequest() {
+        guard !isSubmitting && !isDismissing else { return }
+        dictation.stop()
+        CompanionHaptics.warning()
+        Task {
+            let dismissed = await store.dismissReplyRequest(item: row.item)
+            if dismissed {
+                dismiss()
+            }
+        }
     }
 
     private var normalizedReplyOrNil: String? {

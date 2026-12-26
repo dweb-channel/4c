@@ -45,7 +45,8 @@ public struct NeedsYouInboxView: View {
     public var body: some View {
         let _ = store.language
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: CompanionTheme.Spacing.md, pinnedViews: []) {
+            // 使用普通 VStack 承载顶层区块，避免双层 LazyVStack 嵌套在乐观更新回滚时触发文本几何缓存错位
+            VStack(alignment: .leading, spacing: CompanionTheme.Spacing.md) {
                 // 顶部一行极简连接状态（全健康时克制交代，有异常/离线待发时一键直达处理）
                 if !store.hosts.isEmpty {
                     connectionStatusLine
@@ -197,12 +198,16 @@ public struct NeedsYouInboxView: View {
             }
         } else {
             let rows = store.needsYouRows
-            LazyVStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            let lastRowId = rows.last?.id
+            VStack(spacing: 0) {
+                ForEach(rows) { row in
                     NeedsYouRowCard(
                         row: row,
                         isSettled: false,
                         showHostName: showHostNameInRows,
+                        isStaleRequester: store.staleRequesterItemIds.contains(row.id),
+                        isDismissing: store.dismissingItemIds.contains(row.id),
+                        showBottomDivider: row.id != lastRowId,
                         onTap: {
                             CompanionHaptics.lightImpact()
                             onSelectRow(row)
@@ -224,16 +229,15 @@ public struct NeedsYouInboxView: View {
                             Task {
                                 await store.selectOption(item: row.item, option: option)
                             }
+                        },
+                        onDismiss: {
+                            CompanionHaptics.warning()
+                            Task {
+                                await store.dismissReplyRequest(item: row.item)
+                            }
                         }
                     )
-                    .transition(.asymmetric(
-                        insertion: .opacity,
-                        removal: .opacity.combined(with: .move(edge: .top))
-                    ))
-
-                    if index < rows.count - 1 {
-                        insetDivider(leading: 34)
-                    }
+                    .transition(.opacity)
                 }
             }
             .background(
@@ -367,14 +371,16 @@ public struct NeedsYouInboxView: View {
 
                 if showSettled {
                     let settled = store.settledRows
-                    LazyVStack(spacing: 0) {
+                    let lastSettledId = settled.last?.id
+                    VStack(spacing: 0) {
                         insetDivider(leading: CompanionTheme.Spacing.md)
 
-                        ForEach(Array(settled.enumerated()), id: \.element.id) { index, row in
+                        ForEach(settled) { row in
                             NeedsYouRowCard(
                                 row: row,
                                 isSettled: true,
                                 showHostName: showHostNameInRows,
+                                showBottomDivider: row.id != lastSettledId,
                                 onTap: {
                                     CompanionHaptics.lightImpact()
                                     onSelectRow(row)
@@ -383,9 +389,6 @@ public struct NeedsYouInboxView: View {
                                 onDeny: {},
                                 onSelectOption: { _ in }
                             )
-                            if index < settled.count - 1 {
-                                insetDivider(leading: 34)
-                            }
                         }
                     }
                     .transition(.opacity)

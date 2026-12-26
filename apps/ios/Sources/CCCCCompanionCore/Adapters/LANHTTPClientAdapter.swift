@@ -48,7 +48,7 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             }
             return try decoder.decode(NeedsYouSummary.self, from: data)
         } catch let error as ClientCoreError {
-            if case .serverRejected(let code, _) = error, code == 404 {
+            if case .serverRejected(let code, _, _) = error, code == 404 {
                 return try await fetchLegacyNeedsYouFallback(host: host)
             }
             throw error
@@ -333,6 +333,20 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         )
     }
 
+    public func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        guard host.hasScope(.reply) else {
+            throw ClientCoreError.insufficientScope(.reply)
+        }
+        let escapedGroup = groupId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? groupId
+        let escapedEvent = sourceEventId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceEventId
+        _ = try await performAuthenticatedRequest(
+            host: host,
+            method: "POST",
+            pathAndQuery: "/api/v1/groups/\(escapedGroup)/messages/\(escapedEvent)/reply-request/cancel",
+            bodyData: Data("{}".utf8)
+        )
+    }
+
     // MARK: - Wake-Only Push Registration
 
     public func registerPushToken(
@@ -490,22 +504,26 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         case 401:
             throw ClientCoreError.unauthorizedRevoked
         case 403:
-            let message = extractErrorMessage(from: data) ?? "Permission denied"
+            let payload = extractErrorPayload(from: data)
+            let message = payload.message ?? "Permission denied"
             if message.localizedCaseInsensitiveContains("revoked") {
                 throw ClientCoreError.unauthorizedRevoked
             }
-            throw ClientCoreError.serverRejected(statusCode: 403, message: message)
+            throw ClientCoreError.serverRejected(statusCode: 403, code: payload.code, message: message)
         default:
-            let message = extractErrorMessage(from: data) ?? "HTTP \(response.statusCode)"
-            throw ClientCoreError.serverRejected(statusCode: response.statusCode, message: message)
+            let payload = extractErrorPayload(from: data)
+            let message = payload.message ?? "HTTP \(response.statusCode)"
+            throw ClientCoreError.serverRejected(statusCode: response.statusCode, code: payload.code, message: message)
         }
     }
 
-    private func extractErrorMessage(from data: Data) -> String? {
-        guard let root = try? decoder.decode(JSONValue.self, from: data) else { return nil }
-        return root["error"]?["message"]?.stringValue
+    private func extractErrorPayload(from data: Data) -> (code: String?, message: String?) {
+        guard let root = try? decoder.decode(JSONValue.self, from: data) else { return (nil, nil) }
+        let code = root["error"]?["code"]?.stringValue ?? root["code"]?.stringValue
+        let message = root["error"]?["message"]?.stringValue
             ?? root["error"]?.stringValue
             ?? root["message"]?.stringValue
+        return (code, message)
     }
 
     private func buildURL(base: URL, pathAndQuery: String) -> URL {

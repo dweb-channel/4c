@@ -160,6 +160,33 @@ public actor PreviewClientAdapter: ClientCoreAdapter {
         summariesByHost.removeValue(forKey: host.hostId)
     }
 
+    public func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        guard var summary = summariesByHost[host.hostId] else { return }
+        let updatedItems = summary.items.filter { item in
+            !(item.groupId == groupId && item.sourceEventId == sourceEventId)
+        }
+        let updatedGroups = summary.groups.map { group -> GroupNeedsYouCounts in
+            let remaining = updatedItems.filter {
+                $0.groupId == group.groupId && $0.kind.defaultBucket == .needsYou && !$0.isResolved
+            }.count
+            return GroupNeedsYouCounts(
+                groupId: group.groupId,
+                title: group.title,
+                unreadCount: remaining,
+                runningCount: group.runningCount,
+                needsYouCount: remaining
+            )
+        }
+        summary = NeedsYouSummary(
+            hostId: summary.hostId,
+            generatedAt: ISO8601DateParser.format(),
+            totalCount: updatedItems.filter { !$0.isResolved && $0.kind.defaultBucket == .needsYou }.count,
+            items: updatedItems,
+            groups: updatedGroups
+        )
+        summariesByHost[host.hostId] = summary
+    }
+
     public func registerPushToken(
         host: HostRecord,
         request: PushDeviceRegisterRequest

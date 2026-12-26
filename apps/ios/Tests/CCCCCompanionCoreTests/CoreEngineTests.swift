@@ -746,18 +746,193 @@ struct CoreEngineTests {
         #expect(store2.hosts.first(where: { $0.hostId == host.hostId })?.displayName == "Office Mac Studio")
         #expect(store2.lastRecipient(forHostId: host.hostId, groupId: "g_core") == "dev")
     }
+
+    @Test("NeedsYouSummaryFormatter strips markdown noise, collapses leading newlines, and falls back cleanly")
+    func summaryFormatterCleansAndFallsBack() {
+        let withMarkdown = NeedsYouSummaryFormatter.clean(
+            "\n\n  本周定时更新草稿已发送，**尚未提交钉钉**。查看 [周报](https://example.com) 与 `T-5149`  \n第二行"
+        )
+        #expect(withMarkdown == "本周定时更新草稿已发送，尚未提交钉钉。查看 周报 与 T-5149")
+
+        let emptyWithPrompt = NeedsYouItem(
+            hostId: "h1",
+            groupId: "g1",
+            actorId: "claude-1",
+            kind: .waitingReply,
+            since: ISO8601DateParser.format(),
+            summary: "\n   \n",
+            actionPayload: .object([
+                "question": .object(["prompt": .string("## 要不要合并 **自动切换**？")]),
+            ])
+        )
+        #expect(emptyWithPrompt.displaySummary == "要不要合并 自动切换？")
+
+        let totallyEmpty = NeedsYouItem(
+            hostId: "h1",
+            groupId: "g1",
+            actorId: "claude-1",
+            kind: .waitingReply,
+            since: ISO8601DateParser.format(),
+            summary: "   \n\t  "
+        )
+        #expect(!totallyEmpty.displaySummary.isEmpty)
+    }
+
+    @Test("Server rejection codes localize cleanly and never expose raw requester_unknown text")
+    func serverRejectionLocalization() {
+        let rawDetail = "the ledger cannot confirm the Actor that asked is still the same; close the request or send a new message"
+        let byCode = ClientCoreError.serverRejected(
+            statusCode: 400,
+            code: "requester_unknown",
+            message: rawDetail
+        )
+        #expect(byCode.isStaleRequesterError)
+        #expect(!byCode.localizedDescription.contains("ledger"))
+
+        let zhByCode = ClientCoreError.localizedServerRejection(
+            statusCode: 400,
+            code: "requester_unknown",
+            message: rawDetail,
+            language: .zhHans
+        )
+        #expect(zhByCode.contains("无法确认原提问成员"))
+
+        let byLegacyMessage = ClientCoreError.serverRejected(
+            statusCode: 400,
+            code: nil,
+            message: rawDetail
+        )
+        #expect(byLegacyMessage.isStaleRequesterError)
+        let zhByLegacy = ClientCoreError.localizedServerRejection(
+            statusCode: 400,
+            code: nil,
+            message: rawDetail,
+            language: .zhHans
+        )
+        #expect(zhByLegacy == zhByCode)
+
+        let closed = ClientCoreError.serverRejected(
+            statusCode: 409,
+            code: "reply_request_closed",
+            message: "reply request is already cancelled"
+        )
+        #expect(closed.isRequestAlreadyClosed)
+        let zhClosed = ClientCoreError.localizedServerRejection(
+            statusCode: 409,
+            code: "reply_request_closed",
+            message: "reply request is already cancelled",
+            language: .zhHans
+        )
+        #expect(zhClosed.contains("已答复或已关闭"))
+    }
+
+    @Test("Stale requester error marks row dismissible and dismissReplyRequest clears it via backend")
+    @MainActor
+    func staleRequesterMarksDismissibleAndDismisses() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cccc-ios-dismiss-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let backend = StubRustCoreBackend()
+        await backend.setNextSubmitResult(
+            state: .failed,
+            errorCode: "requester_unknown",
+            errorDetail: "the ledger cannot confirm the Actor that asked is still the same"
+        )
+        await backend.seedWaitingReply(
+            hostId: "host_a",
+            groupId: "g_1",
+            actorId: "claude-1",
+            eventId: "evt_stale_1",
+            summary: "「备用 Profile」做好了，要不要合并？"
+        )
+
+        let rustAdapter = RustClientCoreAdapter(backend: backend)
+        let hostStore = HostStore(directoryURL: tempDir)
+        let host = HostRecord(
+            hostId: "host_a",
+            displayName: "Studio",
+            baseURL: URL(string: "http://192.168.1.24:8848")!,
+            hostPublicKey: "pk",
+            deviceId: "dev_a",
+            deviceName: "iPhone",
+            scopes: [.read, .reply, .approve]
+        )
+        try await hostStore.saveHosts([host])
+
+        let store = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: rustAdapter, previewAdapter: PreviewClientAdapter()),
+            hostStore: hostStore,
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: false
+        )
+        await store.bootstrap()
+
+        let row = try #require(store.needsYouRows.first(where: { $0.item.sourceEventId == "evt_stale_1" }))
+        let accepted = await store.selectOption(
+            item: row.item,
+            option: QuickOption(id: "A", label: "合并构建")
+        )
+        #expect(!accepted)
+        #expect(store.staleRequesterItemIds.contains(row.id))
+
+        let dismissed = await store.dismissReplyRequest(item: row.item)
+        #expect(dismissed)
+        #expect(await backend.lastCancelled == "host_a::g_1::evt_stale_1")
+        #expect(!store.staleRequesterItemIds.contains(row.id))
+        #expect(!store.needsYouRows.contains(where: { $0.id == row.id }))
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {
     var lastCommand: RustActionCommand?
     var lastMarkRead: String?
+    var lastCancelled: String?
     var lastPairBaseUrl: String?
     var lastRelayToken: String?
     var lastSetRelay: String?
     var nextSubmitState: RustActionDeliveryState = .done
+    var nextSubmitErrorCode: String?
+    var nextSubmitErrorDetail: String?
+    private nonisolated(unsafe) var extraEntries: [RustInboxEntrySnapshot] = []
 
     func setNextSubmitState(_ state: RustActionDeliveryState) {
         nextSubmitState = state
+        nextSubmitErrorCode = nil
+        nextSubmitErrorDetail = state == .failed ? "Rejected by host" : nil
+    }
+
+    func setNextSubmitResult(
+        state: RustActionDeliveryState,
+        errorCode: String?,
+        errorDetail: String?
+    ) {
+        nextSubmitState = state
+        nextSubmitErrorCode = errorCode
+        nextSubmitErrorDetail = errorDetail
+    }
+
+    func seedWaitingReply(
+        hostId: String,
+        groupId: String,
+        actorId: String,
+        eventId: String,
+        summary: String
+    ) {
+        extraEntries.append(
+            RustInboxEntrySnapshot(
+                key: "\(hostId)::\(groupId)::\(eventId)",
+                hostId: hostId,
+                groupId: groupId,
+                actorId: actorId,
+                kind: .waitingReply,
+                since: ISO8601DateParser.format(),
+                summary: summary,
+                eventId: eventId
+            )
+        )
     }
 
     nonisolated func hosts() throws -> [RustHostSnapshot] { [] }
@@ -797,7 +972,7 @@ private actor StubRustCoreBackend: RustCoreBackend {
                     approvalGeneration: "gen_2",
                     approvalRequestId: "req_1"
                 ),
-            ],
+            ] + extraEntries,
             groups: [
                 RustGroupSnapshot(
                     hostId: "host_a",
@@ -859,7 +1034,8 @@ private actor StubRustCoreBackend: RustCoreBackend {
         return RustActionSubmission(
             actionId: idempotencyKey ?? "act_1",
             state: nextSubmitState,
-            errorDetail: nextSubmitState == .failed ? "Rejected by host" : nil
+            errorCode: nextSubmitErrorCode,
+            errorDetail: nextSubmitErrorDetail ?? (nextSubmitState == .failed ? "Rejected by host" : nil)
         )
     }
 
@@ -867,6 +1043,11 @@ private actor StubRustCoreBackend: RustCoreBackend {
 
     func markRead(hostId: String, groupId: String, eventId: String) async throws {
         lastMarkRead = "\(hostId)::\(groupId)::\(eventId)"
+    }
+
+    func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) async throws {
+        lastCancelled = "\(hostId)::\(groupId)::\(sourceEventId)"
+        extraEntries.removeAll { $0.hostId == hostId && $0.groupId == groupId && $0.eventId == sourceEventId }
     }
 
     func removeHost(hostId: String) async throws {}

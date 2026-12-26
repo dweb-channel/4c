@@ -72,6 +72,10 @@ public struct UnavailableRustCoreAdapter: ClientCoreAdapter, Sendable {
     public func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
         throw failure
     }
+
+    public func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        throw failure
+    }
 }
 
 /// 组合适配器：
@@ -199,6 +203,10 @@ public final class CompositeClientAdapter: ClientCoreAdapter, Sendable {
 
     public func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
         try await adapter(for: host).markRead(host: host, groupId: groupId, eventId: eventId)
+    }
+
+    public func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        try await adapter(for: host).cancelReplyRequest(host: host, groupId: groupId, sourceEventId: sourceEventId)
     }
 
     public func revokeDevice(host: HostRecord, deviceId: String) async throws {

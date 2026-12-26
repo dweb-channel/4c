@@ -200,22 +200,28 @@ public struct CompanionRootView: View {
     }
 
     private func feedbackPill(_ banner: FeedbackBanner) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Circle()
                 .fill(toneColor(banner.tone))
                 .frame(width: 7, height: 7)
             Text(banner.message)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(CompanionTheme.inkInverse)
-                .lineLimit(2)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            Capsule()
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(CompanionTheme.accentCharcoal)
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture {
+            store.dismissBanner()
+        }
     }
 
     private func toneColor(_ tone: FeedbackBanner.Tone) -> Color {

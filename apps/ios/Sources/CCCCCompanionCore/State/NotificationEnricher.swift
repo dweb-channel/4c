@@ -162,7 +162,7 @@ public struct WakeNotificationEnricher: Sendable {
         return EnrichedNotificationPayload(
             title: "\(hostName) · \(groupTitle)",
             subtitle: "\(item.actorId) · \(item.kind.shortLabel)",
-            body: item.summary,
+            body: item.displaySummary,
             categoryIdentifier: category,
             badgeCount: badgeCount,
             threadIdentifier: "\(item.hostId)::\(item.groupId)",

@@ -625,6 +625,12 @@ public protocol ClientCoreProtocol: AnyObject, Sendable {
     func actions(hostId: String) throws  -> [ActionView]
 
     /**
+     * Cancels an open reply request so it leaves the user's Needs You list.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+    func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) async throws
+
+    /**
      * Takes back an action that was never sent, or clears a failed one.
      * `false` means it may already have reached the Host.
      */
@@ -811,6 +817,26 @@ open func actions(hostId: String)throws  -> [ActionView]  {
         FfiConverterString.lower(hostId),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Cancels an open reply request so it leaves the user's Needs You list.
+     * Safe to repeat, so it is not queued: call it again if it fails.
+     */
+open func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cccc_client_core_fn_method_clientcore_cancel_reply_request(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(hostId),FfiConverterString.lower(groupId),FfiConverterString.lower(sourceEventId)
+                )
+            },
+            pollFunc: ffi_cccc_client_core_rust_future_poll_void,
+            completeFunc: ffi_cccc_client_core_rust_future_complete_void,
+            freeFunc: ffi_cccc_client_core_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientError_lift
+        )
 }
 
     /**
@@ -3504,6 +3530,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_cccc_client_core_checksum_method_clientcore_actions() != 31449) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cccc_client_core_checksum_method_clientcore_cancel_reply_request() != 32406) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cccc_client_core_checksum_method_clientcore_discard_action() != 27863) {

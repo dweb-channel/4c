@@ -188,6 +188,32 @@ async fn fake_stream(State(fake): State<Shared>) -> impl IntoResponse {
     )]))
 }
 
+async fn fake_cancel_reply_request(
+    State(fake): State<Shared>,
+    Path((group_id, source_event_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let mut fake = fake.lock().expect("fake");
+    if body != json!({}) {
+        return refusal(StatusCode::BAD_REQUEST, "non_empty_cancel_body");
+    }
+    if let Some(code) = fake.refuse {
+        let status = match code {
+            "scope_denied" => StatusCode::FORBIDDEN,
+            "reply_request_closed" => StatusCode::CONFLICT,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        return refusal(status, code);
+    }
+    fake.calls.push(json!({
+        "op": "cancel_reply_request",
+        "group_id": group_id,
+        "source_event_id": source_event_id,
+    }));
+    fake.summary = "cancelled".into();
+    Json(json!({"ok": true, "result": {"cancelled": true}})).into_response()
+}
+
 async fn fake_host(host_id: &str) -> (Shared, String) {
     let fake = Arc::new(Mutex::new(Fake {
         host_id: host_id.into(),
@@ -202,6 +228,10 @@ async fn fake_host(host_id: &str) -> (Shared, String) {
         .route(
             "/api/v1/groups/{group}/actors/{actor}/headless/control",
             post(fake_control),
+        )
+        .route(
+            "/api/v1/groups/{group}/messages/{source_event_id}/reply-request/cancel",
+            post(fake_cancel_reply_request),
         )
         .with_state(fake.clone());
     (fake, serve(app).await)
@@ -925,4 +955,48 @@ async fn a_relay_reaches_the_host_whenever_the_direct_address_does_not() {
         0,
         "the relay token goes with the key"
     );
+}
+
+#[tokio::test]
+async fn cancel_reply_request_posts_empty_body_and_refreshes_inbox() {
+    let client = client();
+    let (fake, _) = pair_fake(&client, "host_cancel").await;
+    client
+        .core
+        .cancel_reply_request("host_cancel".into(), "g_1".into(), "evt_stale".into())
+        .await
+        .expect("cancelled");
+    let calls = fake.lock().expect("fake").calls.clone();
+    assert_eq!(
+        calls,
+        vec![json!({
+            "op": "cancel_reply_request",
+            "group_id": "g_1",
+            "source_event_id": "evt_stale",
+        })]
+    );
+    let inbox = client.core.inbox().expect("inbox");
+    assert_eq!(inbox.entries[0].summary, "cancelled");
+
+    // 403 scope_denied, 409 reply_request_closed, and 400 requester_unavailable must all
+    // surface as ClientError::Rejected with their exact error.code (never transient Busy).
+    for (expected_status, expected_code) in [
+        (403_u16, "scope_denied"),
+        (409_u16, "reply_request_closed"),
+        (400_u16, "requester_unavailable"),
+    ] {
+        edit(&fake, |f| f.refuse = Some(expected_code));
+        let err = client
+            .core
+            .cancel_reply_request("host_cancel".into(), "g_1".into(), "evt_stale".into())
+            .await
+            .expect_err("expected refusal");
+        match err {
+            ClientError::Rejected { status, code, .. } => {
+                assert_eq!(status, expected_status);
+                assert_eq!(code, expected_code);
+            }
+            other => panic!("expected ClientError::Rejected for {expected_code}, got {other:?}"),
+        }
+    }
 }

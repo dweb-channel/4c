@@ -85,6 +85,10 @@ public final class CompanionStore {
     public private(set) var threadMessagesByKey: [String: [ThreadMessage]] = [:]
     public private(set) var loadingThreadKeys: Set<String> = []
     public private(set) var retryingHostIds: Set<String> = []
+    /// 记录后端已明确返回 `requester_unknown` / `requester_unavailable` 的待回复条目，供 UI 就地露出「废弃」一键入口。
+    public private(set) var staleRequesterItemIds: Set<String> = []
+    /// 正在执行废弃操作的条目 ID（防止重复提交）。
+    public private(set) var dismissingItemIds: Set<String> = []
     // 按条目 ID 自动持久化的未发送回复草稿（防切页/误下滑丢失）
     public private(set) var draftsByItemId: [String: String] = [:]
     // 按群记住上次选中的收件人
@@ -363,6 +367,7 @@ public final class CompanionStore {
 
         let currentNeedsYou = allRows(for: .needsYou)
         let currentIds = Set(currentNeedsYou.map(\.id))
+        staleRequesterItemIds.formIntersection(currentIds)
         if hasCompletedInitialSync {
             newlyAppeared = currentNeedsYou.filter { !knownNeedsYouIds.contains($0.id) }
         }
@@ -777,6 +782,59 @@ public final class CompanionStore {
         }
     }
 
+    /// 主动或针对失效提问方废弃待回复请求（幂等安全，不塞离线队列）。
+    @discardableResult
+    public func dismissReplyRequest(item: NeedsYouItem) async -> Bool {
+        guard item.kind == .waitingReply,
+              !dismissingItemIds.contains(item.id),
+              let host = hosts.first(where: { $0.hostId == item.hostId }),
+              let sourceEventId = item.sourceEventId,
+              !sourceEventId.isEmpty
+        else {
+            return false
+        }
+
+        dismissingItemIds.insert(item.id)
+        defer { dismissingItemIds.remove(item.id) }
+
+        do {
+            try await adapter.cancelReplyRequest(
+                host: host,
+                groupId: item.groupId,
+                sourceEventId: sourceEventId
+            )
+            completeDismissal(for: item, host: host)
+            return true
+        } catch let error as ClientCoreError where error.isRequestAlreadyClosed {
+            // 服务端已关闭视为幂等成功，立即从列表清掉幽灵卡片
+            completeDismissal(for: item, host: host)
+            return true
+        } catch let error as ClientCoreError where error.normalizedServerCode == "scope_denied" {
+            showBanner(L10n.t("error.dismiss_host_outdated"), tone: .warning)
+            return false
+        } catch {
+            showBanner(error.localizedDescription, tone: .error)
+            return false
+        }
+    }
+
+    private func completeDismissal(for item: NeedsYouItem, host: HostRecord) {
+        optimisticallyResolvedIds.insert(item.id)
+        staleRequesterItemIds.remove(item.id)
+        clearDraft(for: item.id)
+        showBanner(L10n.t("banner.request_dismissed"), tone: .success)
+        publishWidgetSnapshot()
+        Task { [weak self] in
+            guard let self else { return }
+            if let refreshed = try? await self.adapter.fetchNeedsYou(host: host) {
+                self.summaries[host.hostId] = refreshed
+                let stillActive = Set(self.allRows(for: .needsYou).map(\.id))
+                self.staleRequesterItemIds.formIntersection(stillActive)
+                self.publishWidgetSnapshot()
+            }
+        }
+    }
+
     /// 支持从系统交互通知栏直接触发审批/回复（无需先切进详情页）。
     public func handleNotificationAction(
         actionIdentifier: String,
@@ -868,7 +926,7 @@ public final class CompanionStore {
                 optimisticallyResolvedIds.remove(action.targetItemId)
                 submittedActionTargets.removeValue(forKey: action.idempotencyKey)
                 await reloadPendingOfflineActions()
-                showBanner(error.localizedDescription, tone: .error)
+                handleActionFailure(error, targetItemId: action.targetItemId, host: host)
                 publishWidgetSnapshot()
                 return false
             }
@@ -894,13 +952,42 @@ public final class CompanionStore {
             let reason = pendingOfflineActions
                 .first(where: { $0.idempotencyKey == action.idempotencyKey })?
                 .lastError ?? L10n.t("banner.action_rejected")
-            showBanner(reason, tone: .error)
+            let mappedError = ClientCoreError.serverRejected(statusCode: 400, code: nil, message: reason)
+            let host = hosts.first(where: { $0.hostId == action.hostId })
+            handleActionFailure(mappedError, targetItemId: action.targetItemId, host: host)
             publishWidgetSnapshot()
             return false
         } else {
             showBanner(L10n.t("banner.queued_offline"), tone: .warning)
             return true
         }
+    }
+
+    /// 统一处理动作被服务端拒绝后的体验收敛：
+    /// - 已答复/关闭：自动静默刷新清掉幽灵卡片；
+    /// - 原提问者失效：标记为可就地一键废弃并弹出三语友好提示；
+    /// - 其余拒绝：展示本地化后的友好提示。
+    private func handleActionFailure(_ error: any Error, targetItemId: String, host: HostRecord?) {
+        if let coreError = error as? ClientCoreError {
+            if coreError.isRequestAlreadyClosed {
+                staleRequesterItemIds.remove(targetItemId)
+                showBanner(coreError.localizedDescription, tone: .neutral)
+                if let host {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        if let refreshed = try? await self.adapter.fetchNeedsYou(host: host) {
+                            self.summaries[host.hostId] = refreshed
+                            self.publishWidgetSnapshot()
+                        }
+                    }
+                }
+                return
+            }
+            if coreError.isStaleRequesterError {
+                staleRequesterItemIds.insert(targetItemId)
+            }
+        }
+        showBanner(error.localizedDescription, tone: .error)
     }
 
     @discardableResult
@@ -1143,10 +1230,14 @@ public final class CompanionStore {
         let current = FeedbackBanner(message: message, tone: tone)
         banner = current
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.8))
+            try? await Task.sleep(for: .seconds(3.6))
             guard let self, self.banner?.id == current.id else { return }
             self.banner = nil
         }
+    }
+
+    public func dismissBanner() {
+        banner = nil
     }
 
     // MARK: - Snapshot Sync (WidgetKit & ActivityKit)
@@ -1168,7 +1259,7 @@ public final class CompanionStore {
                 groupTitle: row.groupTitle,
                 actorId: row.item.actorId,
                 kind: row.item.kind,
-                summary: row.item.summary
+                summary: row.item.displaySummary
             )
         }
 

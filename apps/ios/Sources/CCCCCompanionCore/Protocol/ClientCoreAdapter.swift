@@ -8,7 +8,7 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
     case invalidPairingPayload(String)
     case pairingExpired
     case invalidResponse(String)
-    case serverRejected(statusCode: Int, message: String)
+    case serverRejected(statusCode: Int, code: String? = nil, message: String)
     case missingHostCredential(String)
     case conflict(String)
     case hostMismatch
@@ -28,8 +28,8 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
             return L10n.t("error.pairing_expired")
         case .invalidResponse(let detail):
             return L10n.f("error.invalid_response", detail)
-        case .serverRejected(_, let message):
-            return message
+        case .serverRejected(let statusCode, let code, let message):
+            return Self.localizedServerRejection(statusCode: statusCode, code: code, message: message)
         case .missingHostCredential:
             return L10n.t("error.missing_credential")
         case .conflict(let detail):
@@ -46,11 +46,90 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
         switch self {
         case .hostUnreachable:
             return true
-        case .serverRejected(let statusCode, _):
+        case .serverRejected(let statusCode, _, _):
             return statusCode >= 500 || statusCode == 408 || statusCode == 429
         case .unauthorizedRevoked, .insufficientScope, .invalidPairingPayload, .pairingExpired,
             .invalidResponse, .missingHostCredential, .conflict, .hostMismatch, .secureStorage:
             return false
+        }
+    }
+
+    /// 归一化后的服务端业务错误码（优先读取结构化 `code`，旧版底层未透传时回退匹配已知后端文案特征）。
+    public var normalizedServerCode: String? {
+        guard case .serverRejected(let statusCode, let code, let message) = self else {
+            return nil
+        }
+        if let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            return raw
+        }
+        let lower = message.lowercased()
+        if lower.contains("cannot confirm the actor") || lower.contains("requester_unknown") {
+            return "requester_unknown"
+        }
+        if lower.contains("was removed or added again") || lower.contains("requester_unavailable") {
+            return "requester_unavailable"
+        }
+        if lower.contains("reply_request_closed")
+            || lower.contains("already answered")
+            || lower.contains("already cancelled")
+            || lower.contains("request is closed")
+        {
+            return "reply_request_closed"
+        }
+        if lower.contains("came from another group") || lower.contains("unsupported_request_source") {
+            return "unsupported_request_source"
+        }
+        if lower.contains("cannot be read reliably") || lower.contains("question_unavailable") {
+            return "question_unavailable"
+        }
+        if lower.contains("receives text only") || lower.contains("attachments_unsupported") {
+            return "attachments_unsupported"
+        }
+        if statusCode == 403 && lower.contains("scope") {
+            return "scope_denied"
+        }
+        return nil
+    }
+
+    /// 提问方已变更或无法确认身份，无法直接答复，需引导用户废弃该请求。
+    public var isStaleRequesterError: Bool {
+        guard let code = normalizedServerCode else { return false }
+        return code == "requester_unknown" || code == "requester_unavailable"
+    }
+
+    /// 该提问请求已在主机端完成答复或被关闭。
+    public var isRequestAlreadyClosed: Bool {
+        normalizedServerCode == "reply_request_closed"
+    }
+
+    /// 将已知后端内部错误码转换为三语自然人话，避免在 iOS 端直接弹出原始英文长句。
+    public static func localizedServerRejection(
+        statusCode: Int,
+        code: String?,
+        message: String,
+        language: CompanionLanguage? = nil
+    ) -> String {
+        let probe = ClientCoreError.serverRejected(statusCode: statusCode, code: code, message: message)
+        switch probe.normalizedServerCode {
+        case "requester_unknown":
+            return L10n.t("error.requester_unknown", language: language)
+        case "requester_unavailable":
+            return L10n.t("error.requester_unavailable", language: language)
+        case "reply_request_closed":
+            return L10n.t("error.reply_request_closed", language: language)
+        case "unsupported_request_source":
+            return L10n.t("error.unsupported_request_source", language: language)
+        case "question_unavailable":
+            return L10n.t("error.question_unavailable", language: language)
+        case "attachments_unsupported":
+            return L10n.t("error.attachments_unsupported", language: language)
+        case "scope_denied":
+            return L10n.t("error.scope_denied", language: language)
+        case "cancel_unsupported_in_core":
+            return L10n.t("error.dismiss_requires_update", language: language)
+        default:
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? L10n.t("banner.action_rejected", language: language) : trimmed
         }
     }
 }
@@ -125,6 +204,13 @@ public protocol ClientCoreAdapter: Sendable {
         host: HostRecord,
         groupId: String,
         eventId: String
+    ) async throws
+
+    /// 废弃/关闭指定待回复请求（幂等安全，不入离线重放队列）。
+    func cancelReplyRequest(
+        host: HostRecord,
+        groupId: String,
+        sourceEventId: String
     ) async throws
 
     /// 若底层核心（如 Rust `cccc-client-core`）自有 SQLite 持久化 Host 列表，返回其托管记录。
@@ -226,6 +312,17 @@ public extension ClientCoreAdapter {
             payload: .markRead(actorId: "user", eventId: eventId)
         )
         _ = try await executeAction(action, host: host)
+    }
+
+    func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        _ = host
+        _ = groupId
+        _ = sourceEventId
+        throw ClientCoreError.serverRejected(
+            statusCode: 501,
+            code: "cancel_unsupported_in_core",
+            message: L10n.t("error.dismiss_requires_update")
+        )
     }
 
     var managesOfflineQueue: Bool { false }

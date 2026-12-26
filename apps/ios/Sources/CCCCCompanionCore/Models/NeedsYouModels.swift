@@ -281,6 +281,121 @@ public struct NeedsYouItem: Codable, Sendable, Hashable, Identifiable {
     public var sinceDate: Date? {
         ISO8601DateParser.parse(since)
     }
+
+    /// 供首页列表、详情标题与小组件使用的干净展示摘要：
+    /// 自动折叠换行/前导空白、剥离行内 Markdown 符号，并在 `summary` 为空时依次回退 `detailPrompt` 与本地化兜底文案。
+    public var displaySummary: String {
+        NeedsYouSummaryFormatter.plainSummary(
+            summary: summary,
+            fallbackPrompt: detailPrompt,
+            kind: kind
+        )
+    }
+}
+
+/// 轻量列表摘要清洗器：只去除列表标题里的视觉噪音（前导空行、换行、粗体/反引号/链接语法），不改动原始数据。
+public enum NeedsYouSummaryFormatter {
+    public static func plainSummary(
+        summary: String,
+        fallbackPrompt: String? = nil,
+        kind: NeedsYouKind
+    ) -> String {
+        let primary = clean(summary)
+        if !primary.isEmpty { return primary }
+        if let fallbackPrompt {
+            let secondary = clean(fallbackPrompt)
+            if !secondary.isEmpty { return secondary }
+        }
+        switch kind {
+        case .waitingApproval:
+            return L10n.t("notify.fallback_approval")
+        case .waitingReply:
+            return L10n.t("notify.fallback_reply")
+        case .memberError:
+            return L10n.t("notify.fallback_error")
+        case .doneUnread:
+            return L10n.t("notify.fallback_done")
+        }
+    }
+
+    public static func clean(_ raw: String) -> String {
+        let firstNonEmptyLine = raw
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        guard !firstNonEmptyLine.isEmpty else { return "" }
+
+        var text = stripLeadingMarkdownMarker(firstNonEmptyLine)
+        text = stripMarkdownLinks(text)
+        text = stripPairedMarker("**", in: text)
+        text = stripPairedMarker("__", in: text)
+        text = stripPairedMarker("~~", in: text)
+        text = stripPairedMarker("`", in: text)
+        return collapseWhitespace(text)
+    }
+
+    private static func stripLeadingMarkdownMarker(_ line: String) -> String {
+        var result = line
+        // 剥离行首标题/引用/无序列表前缀（如 `## `、`> `、`- `）
+        while let first = result.first, first == "#" || first == ">" {
+            result.removeFirst()
+            result = result.trimmingCharacters(in: .whitespaces)
+        }
+        if result.hasPrefix("- ") || result.hasPrefix("* ") {
+            result.removeFirst(2)
+            result = result.trimmingCharacters(in: .whitespaces)
+        }
+        return result
+    }
+
+    /// 将 `[label](url)` 收敛为可读的 `label`。
+    private static func stripMarkdownLinks(_ input: String) -> String {
+        var output = input
+        while let openBracket = output.firstIndex(of: "["),
+              let closeBracket = output[openBracket...].firstIndex(of: "]")
+        {
+            let afterBracket = output.index(after: closeBracket)
+            guard afterBracket < output.endIndex,
+                  output[afterBracket] == "(",
+                  let closeParen = output[afterBracket...].firstIndex(of: ")")
+            else {
+                break
+            }
+            let label = output[output.index(after: openBracket)..<closeBracket]
+            output.replaceSubrange(openBracket...closeParen, with: label)
+        }
+        return output
+    }
+
+    private static func stripPairedMarker(_ marker: String, in input: String) -> String {
+        guard input.contains(marker) else { return input }
+        var output = ""
+        var cursor = input.startIndex
+        while cursor < input.endIndex {
+            guard let start = input.range(of: marker, range: cursor..<input.endIndex) else {
+                output.append(contentsOf: input[cursor...])
+                break
+            }
+            let contentStart = start.upperBound
+            guard contentStart < input.endIndex,
+                  let end = input.range(of: marker, range: contentStart..<input.endIndex)
+            else {
+                output.append(contentsOf: input[cursor...])
+                break
+            }
+            output.append(contentsOf: input[cursor..<start.lowerBound])
+            output.append(contentsOf: input[contentStart..<end.lowerBound])
+            cursor = end.upperBound
+        }
+        return output
+    }
+
+    private static func collapseWhitespace(_ input: String) -> String {
+        input
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 /// 组级轻量计数器，对齐 #22 `GroupNeedsYouCounts`。

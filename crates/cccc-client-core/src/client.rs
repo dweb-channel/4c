@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use cccc_contracts::Event;
 use cccc_contracts::companion::{
-    PairingExchangeResponse, PushDeviceRegisterRequest, PushDeviceView, PushPlatform,
+    DeviceScope, PairingExchangeResponse, PushDeviceRegisterRequest, PushDeviceView, PushPlatform,
 };
 use cccc_contracts::needs_you::{NeedsYouItem, NeedsYouKind, NeedsYouSummary};
 use cccc_contracts::relay_crypto::{decode_key_b64, e2ee_key_fingerprint};
@@ -376,6 +376,37 @@ impl ClientCore {
         let (host, api) = self.connect(&host_id)?;
         let path = ["groups", &group_id, "inbox", "user", "read"];
         let body = serde_json::json!({"event_id": event_id});
+        let result = api.post::<Value>(&path, &body).await;
+        self.settle(&host, result)?;
+        self.sync_host(&host_id).await
+    }
+
+    /// Cancels an open reply request so it leaves the user's Needs You list.
+    /// Safe to repeat, so it is not queued: call it again if it fails.
+    pub async fn cancel_reply_request(
+        &self,
+        host_id: String,
+        group_id: String,
+        source_event_id: String,
+    ) -> Result<(), ClientError> {
+        if group_id.trim().is_empty() || source_event_id.trim().is_empty() {
+            return Err(ClientError::invalid("the request reference is incomplete"));
+        }
+        let (host, api) = self.connect(&host_id)?;
+        if !host.scopes.contains(&DeviceScope::Reply) {
+            return Err(ClientError::invalid(
+                "this device is not allowed to do that",
+            ));
+        }
+        let path = [
+            "groups",
+            &group_id,
+            "messages",
+            &source_event_id,
+            "reply-request",
+            "cancel",
+        ];
+        let body = serde_json::json!({});
         let result = api.post::<Value>(&path, &body).await;
         self.settle(&host, result)?;
         self.sync_host(&host_id).await

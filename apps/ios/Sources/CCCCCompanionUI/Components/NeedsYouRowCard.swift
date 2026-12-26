@@ -11,36 +11,63 @@ public struct NeedsYouRowCard: View {
     let row: InboxRowModel
     let isSettled: Bool
     let showHostName: Bool
+    let isStaleRequester: Bool
+    let isDismissing: Bool
+    let showBottomDivider: Bool
     let onTap: () -> Void
     let onApprove: () -> Void
     let onDeny: () -> Void
     let onSelectOption: (QuickOption) -> Void
+    let onDismiss: (() -> Void)?
 
     public init(
         row: InboxRowModel,
         isSettled: Bool = false,
         showHostName: Bool = true,
+        isStaleRequester: Bool = false,
+        isDismissing: Bool = false,
+        showBottomDivider: Bool = false,
         onTap: @escaping () -> Void,
         onApprove: @escaping () -> Void,
         onDeny: @escaping () -> Void,
-        onSelectOption: @escaping (QuickOption) -> Void
+        onSelectOption: @escaping (QuickOption) -> Void,
+        onDismiss: (() -> Void)? = nil
     ) {
         self.row = row
         self.isSettled = isSettled
         self.showHostName = showHostName
+        self.isStaleRequester = isStaleRequester
+        self.isDismissing = isDismissing
+        self.showBottomDivider = showBottomDivider
         self.onTap = onTap
         self.onApprove = onApprove
         self.onDeny = onDeny
         self.onSelectOption = onSelectOption
+        self.onDismiss = onDismiss
+    }
+
+    private var canDismissRequest: Bool {
+        !isSettled
+            && !row.item.isResolved
+            && row.item.kind == .waitingReply
+            && (row.item.sourceEventId?.isEmpty == false)
+            && onDismiss != nil
     }
 
     private var showsInlineActions: Bool {
-        !isSettled && !row.item.isResolved && QuickChoiceStrip.hasInlineActions(for: row.item)
+        guard !isSettled && !row.item.isResolved else { return false }
+        if isStaleRequester && canDismissRequest {
+            return true
+        }
+        return QuickChoiceStrip.hasInlineActions(for: row.item)
     }
 
     private var statusDotColor: Color {
         if isSettled || row.item.isResolved {
             return CompanionTheme.inkTertiary.opacity(0.45)
+        }
+        if isStaleRequester {
+            return CompanionTheme.approvalAmber
         }
         return CompanionTheme.tint(for: row.item.kind)
     }
@@ -72,13 +99,14 @@ public struct NeedsYouRowCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(row.item.summary)
+                        Text(row.item.displaySummary)
                             .font(isSettled ? .subheadline : .body.weight(.medium))
                             .foregroundStyle(
                                 isSettled ? CompanionTheme.inkSecondary : CompanionTheme.inkPrimary
                             )
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         HStack(spacing: 5) {
                             Text(metadataLine)
@@ -114,7 +142,10 @@ public struct NeedsYouRowCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
 
-                if showsInlineActions {
+                if isStaleRequester && canDismissRequest {
+                    staleRequesterStrip
+                        .padding(.top, 4)
+                } else if showsInlineActions {
                     QuickChoiceStrip(
                         item: row.item,
                         onApprove: onApprove,
@@ -128,10 +159,62 @@ public struct NeedsYouRowCard: View {
         }
         .padding(.horizontal, CompanionTheme.Spacing.md)
         .padding(.vertical, isSettled ? 11 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {
             if !showsInlineActions {
                 onTap()
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if showBottomDivider {
+                Rectangle()
+                    .fill(CompanionTheme.hairline)
+                    .frame(height: 0.5)
+                    .padding(.leading, 34)
+            }
+        }
+        .contextMenu {
+            if canDismissRequest, let onDismiss {
+                Button(role: .destructive, action: onDismiss) {
+                    Label(L10n.t("action.dismiss_request"), systemImage: "xmark.circle")
+                }
+            }
+        }
+    }
+
+    private var staleRequesterStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("detail.stale_requester_hint"))
+                .font(.caption)
+                .foregroundStyle(CompanionTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    HStack(spacing: 6) {
+                        if isDismissing {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(CompanionTheme.errorCrimson)
+                        }
+                        Text(
+                            isDismissing
+                                ? L10n.t("action.dismissing_request")
+                                : L10n.t("action.dismiss_request")
+                        )
+                        .font(.footnote.weight(.semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(CompanionTheme.errorCrimson)
+                    .background(
+                        Capsule()
+                            .fill(CompanionTheme.errorCrimson.opacity(0.10))
+                    )
+                }
+                .disabled(isDismissing)
+                .buttonStyle(TactileButtonStyle())
             }
         }
     }

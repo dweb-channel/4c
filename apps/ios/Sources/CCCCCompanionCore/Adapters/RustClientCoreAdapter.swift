@@ -152,11 +152,18 @@ public enum RustActionDeliveryState: String, Sendable, Equatable {
 public struct RustActionSubmission: Sendable, Equatable {
     public let actionId: String
     public let state: RustActionDeliveryState
+    public let errorCode: String?
     public let errorDetail: String?
 
-    public init(actionId: String, state: RustActionDeliveryState, errorDetail: String? = nil) {
+    public init(
+        actionId: String,
+        state: RustActionDeliveryState,
+        errorCode: String? = nil,
+        errorDetail: String? = nil
+    ) {
         self.actionId = actionId
         self.state = state
+        self.errorCode = errorCode
         self.errorDetail = errorDetail
     }
 }
@@ -173,6 +180,7 @@ public protocol RustCoreBackend: Sendable {
     func submit(hostId: String, command: RustActionCommand, idempotencyKey: String?) async throws -> RustActionSubmission
     func syncMessages(hostId: String, groupId: String, limit: UInt32) async throws -> [ThreadMessage]
     func markRead(hostId: String, groupId: String, eventId: String) async throws
+    func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) async throws
     func removeHost(hostId: String) async throws
     func registerPush(hostId: String, platform: PushPlatform, pushToken: String, sandbox: Bool) async throws
     func pendingActions(hostId: String) throws -> [OfflineAction]
@@ -203,6 +211,16 @@ public extension RustCoreBackend {
     func pendingActions(hostId: String) throws -> [OfflineAction] { [] }
     func discardAction(hostId: String, actionId: String) throws -> Bool { false }
     func startListening(onEvent: @escaping @Sendable () -> Void) -> Task<Void, Never>? { nil }
+    func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) async throws {
+        _ = hostId
+        _ = groupId
+        _ = sourceEventId
+        throw ClientCoreError.serverRejected(
+            statusCode: 501,
+            code: "cancel_unsupported_in_core",
+            message: L10n.t("error.dismiss_requires_update")
+        )
+    }
 }
 
 // MARK: - RustClientCoreAdapter
@@ -310,6 +328,7 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
         if result.state == .failed {
             throw ClientCoreError.serverRejected(
                 statusCode: 400,
+                code: result.errorCode,
                 message: result.errorDetail ?? L10n.t("banner.action_rejected")
             )
         }
@@ -432,6 +451,14 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
 
     public func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
         try await backend.markRead(hostId: host.hostId, groupId: groupId, eventId: eventId)
+    }
+
+    public func cancelReplyRequest(host: HostRecord, groupId: String, sourceEventId: String) async throws {
+        try await backend.cancelReplyRequest(
+            hostId: host.hostId,
+            groupId: groupId,
+            sourceEventId: sourceEventId
+        )
     }
 
     public func revokeDevice(host: HostRecord, deviceId: String) async throws {
@@ -930,6 +957,7 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
             return RustActionSubmission(
                 actionId: view.actionId,
                 state: mappedState,
+                errorCode: view.errorCode,
                 errorDetail: view.errorDetail
             )
         } catch {
@@ -957,6 +985,18 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
     public func markRead(hostId: String, groupId: String, eventId: String) async throws {
         do {
             try await core.markRead(hostId: hostId, groupId: groupId, eventId: eventId)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    public func cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) async throws {
+        do {
+            try await core.cancelReplyRequest(
+                hostId: hostId,
+                groupId: groupId,
+                sourceEventId: sourceEventId
+            )
         } catch {
             throw Self.mapError(error)
         }
@@ -1179,10 +1219,10 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
             return .unauthorizedRevoked
         case .Unavailable(let detail):
             return .hostUnreachable(detail)
-        case .Busy(_, let detail):
-            return .serverRejected(statusCode: 503, message: detail)
-        case .Rejected(let status, _, let detail):
-            return .serverRejected(statusCode: Int(status), message: detail)
+        case .Busy(let code, let detail):
+            return .serverRejected(statusCode: 503, code: code, message: detail)
+        case .Rejected(let status, let code, let detail):
+            return .serverRejected(statusCode: Int(status), code: code, message: detail)
         case .Conflict(let detail):
             return .conflict(detail)
         case .HostMismatch:
