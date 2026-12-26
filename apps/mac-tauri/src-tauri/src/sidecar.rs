@@ -64,25 +64,37 @@ struct ManagedProcess {
 }
 
 struct ManagerInner {
-    config: ShellConfig,
     managed: Option<ManagedProcess>,
     status: DaemonStatus,
     resource_dir: Option<PathBuf>,
 }
 
 /// 线程安全的 Daemon / Sidecar 生命周期管理器。
+/// 与 `AppState` 共享同一份 `Arc<Mutex<ShellConfig>>`，避免多副本覆写 `shell-config.json`。
 #[derive(Clone)]
 pub struct SidecarManager {
+    config: Arc<Mutex<ShellConfig>>,
     inner: Arc<Mutex<ManagerInner>>,
     http: Client,
 }
 
 impl SidecarManager {
-    pub fn new(config: ShellConfig, resource_dir: Option<PathBuf>) -> Self {
+    pub fn new(config: Arc<Mutex<ShellConfig>>, resource_dir: Option<PathBuf>) -> Self {
         let sidecar_path =
             discover_sidecar_binary(resource_dir.as_deref()).map(|p| p.display().to_string());
+        let (mode, sidecar_log_path, logs_dir, wake_shortcut) = {
+            let cfg = config
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                cfg.persisted.mode,
+                cfg.sidecar_log_path.display().to_string(),
+                cfg.logs_dir.display().to_string(),
+                cfg.persisted.wake_shortcut.clone(),
+            )
+        };
         let status = DaemonStatus {
-            mode: config.persisted.mode,
+            mode,
             connection: ConnectionState::Disconnected,
             base_url: None,
             web_ui_url: None,
@@ -90,9 +102,9 @@ impl SidecarManager {
             managed_pid: None,
             managed_port: None,
             sidecar_path,
-            sidecar_log_path: config.sidecar_log_path.display().to_string(),
-            logs_dir: config.logs_dir.display().to_string(),
-            wake_shortcut: config.persisted.wake_shortcut.clone(),
+            sidecar_log_path,
+            logs_dir,
+            wake_shortcut,
             last_error: None,
         };
         let http = Client::builder()
@@ -102,13 +114,20 @@ impl SidecarManager {
             .unwrap_or_else(|_| Client::new());
 
         Self {
+            config,
             inner: Arc::new(Mutex::new(ManagerInner {
-                config,
                 managed: None,
                 status,
                 resource_dir,
             })),
             http,
+        }
+    }
+
+    fn lock_config(&self) -> std::sync::MutexGuard<'_, ShellConfig> {
+        match self.config.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
         }
     }
 
@@ -126,10 +145,7 @@ impl SidecarManager {
 
     /// 返回当前配置中的日志目录，并在缺失时自动创建。
     pub fn ensure_logs_dir(&self) -> Result<PathBuf, String> {
-        let logs_dir = {
-            let guard = self.lock();
-            guard.config.logs_dir.clone()
-        };
+        let logs_dir = self.lock_config().logs_dir.clone();
         fs::create_dir_all(&logs_dir).map_err(|err| format!("创建日志目录失败: {err}"))?;
         Ok(logs_dir)
     }
@@ -140,11 +156,8 @@ impl SidecarManager {
     /// - `Auto`：先探测外部 daemon，若未在线则拉起内置 sidecar。
     pub async fn ensure_ready(&self) -> DaemonStatus {
         let (mode, external_candidates) = {
-            let guard = self.lock();
-            (
-                guard.config.persisted.mode,
-                guard.config.external_candidates(),
-            )
+            let cfg = self.lock_config();
+            (cfg.persisted.mode, cfg.external_candidates())
         };
 
         match mode {
@@ -175,29 +188,29 @@ impl SidecarManager {
         external_url: Option<String>,
     ) -> Result<DaemonStatus, String> {
         {
-            let mut guard = self.lock();
-            guard.config.persisted.mode = mode;
+            let mut cfg = self.lock_config();
+            cfg.persisted.mode = mode;
             if let Some(raw_url) = external_url {
                 let normalized = normalize_base_url(&raw_url);
-                guard.config.persisted.external_url = if normalized.is_empty() {
+                cfg.persisted.external_url = if normalized.is_empty() {
                     None
                 } else {
                     Some(normalized)
                 };
             }
+            cfg.save()?;
+        }
+        {
+            let mut guard = self.lock();
             guard.status.mode = mode;
             guard.status.last_error = None;
-            guard.config.save()?;
         }
         Ok(self.ensure_ready().await)
     }
 
     /// 重启本壳托管的内置 sidecar（外部 daemon 模式下不执行破坏性操作）。
     pub async fn restart_managed(&self) -> Result<DaemonStatus, String> {
-        let mode = {
-            let guard = self.lock();
-            guard.config.persisted.mode
-        };
+        let mode = self.lock_config().persisted.mode;
         if mode == DaemonMode::External {
             return Err(
                 "当前为外部 Daemon 模式，为避免影响外部会话，不直接重启外部进程。".to_owned(),
@@ -315,15 +328,18 @@ impl SidecarManager {
             return running;
         }
 
-        let (resource_dir, preferred_port, managed_home, sidecar_log_path) = {
+        let resource_dir = {
             let mut guard = self.lock();
             guard.status.connection = ConnectionState::Starting;
             guard.status.last_error = None;
+            guard.resource_dir.clone()
+        };
+        let (preferred_port, managed_home, sidecar_log_path) = {
+            let cfg = self.lock_config();
             (
-                guard.resource_dir.clone(),
-                guard.config.persisted.managed_port,
-                guard.config.managed_home.clone(),
-                guard.config.sidecar_log_path.clone(),
+                cfg.persisted.managed_port,
+                cfg.managed_home.clone(),
+                cfg.sidecar_log_path.clone(),
             )
         };
 
@@ -636,4 +652,55 @@ fn is_executable(path: &Path) -> bool {
     fs::metadata(path)
         .map(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::PersistedShellConfig;
+
+    #[tokio::test]
+    async fn shared_config_prevents_mode_and_preference_saves_from_overwriting_each_other() {
+        let dir = env::temp_dir().join(format!(
+            "cccc-mac-tauri-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let config_path = dir.join("shell-config.json");
+        let shared = Arc::new(Mutex::new(ShellConfig {
+            persisted: PersistedShellConfig::default(),
+            config_path: config_path.clone(),
+            client_db_path: dir.join("client.sqlite3"),
+            managed_home: dir.join("home"),
+            logs_dir: dir.join("logs"),
+            sidecar_log_path: dir.join("logs/sidecar.log"),
+        }));
+        let manager = SidecarManager::new(Arc::clone(&shared), None);
+
+        // 1. Switch mode through SidecarManager -> persists `External`.
+        let _ = manager
+            .switch_mode(DaemonMode::External, Some("http://127.0.0.1:1".into()))
+            .await
+            .expect("switch mode");
+
+        // 2. Toggle notification & tray preferences on the shared config -> persists both.
+        {
+            let mut cfg = shared.lock().unwrap();
+            cfg.persisted.notifications_enabled = false;
+            cfg.persisted.keep_in_tray_on_close = false;
+            cfg.save().expect("save prefs");
+        }
+
+        let reloaded: PersistedShellConfig =
+            serde_json::from_str(&fs::read_to_string(&config_path).expect("read saved config"))
+                .expect("parse config");
+        assert_eq!(reloaded.mode, DaemonMode::External);
+        assert!(!reloaded.notifications_enabled);
+        assert!(!reloaded.keep_in_tray_on_close);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

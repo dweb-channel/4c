@@ -52,10 +52,18 @@ pub struct PersistedShellConfig {
     pub managed_port: Option<u16>,
     #[serde(default = "default_wake_shortcut")]
     pub wake_shortcut: String,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub keep_in_tray_on_close: bool,
 }
 
 fn default_wake_shortcut() -> String {
     DEFAULT_WAKE_SHORTCUT.to_owned()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for PersistedShellConfig {
@@ -65,6 +73,8 @@ impl Default for PersistedShellConfig {
             external_url: None,
             managed_port: None,
             wake_shortcut: default_wake_shortcut(),
+            notifications_enabled: true,
+            keep_in_tray_on_close: true,
         }
     }
 }

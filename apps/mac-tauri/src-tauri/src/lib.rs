@@ -13,6 +13,7 @@ mod secure_store;
 mod shortcut;
 mod sidecar;
 mod tray;
+mod tray_icon;
 mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,13 +36,15 @@ use crate::config::{DaemonMode, ShellConfig};
 use crate::notifications::NotificationDispatcher;
 use crate::sidecar::{DaemonStatus, SidecarManager};
 use crate::tray::{
-    MENU_CHECK_UPDATES, MENU_MODE_AUTO, MENU_MODE_EXTERNAL, MENU_MODE_MANAGED, MENU_NEEDS_YOU,
-    MENU_OPEN_LOGS, MENU_OPEN_MAIN, MENU_QUIT, MENU_RESTART_DAEMON, TrayController,
+    MENU_CHECK_UPDATES, MENU_HIDE_TRAY, MENU_MODE_AUTO, MENU_MODE_EXTERNAL, MENU_MODE_MANAGED,
+    MENU_NEEDS_YOU, MENU_OPEN_LOGS, MENU_OPEN_MAIN, MENU_QUIT, MENU_RESTART_DAEMON,
+    MENU_TEST_NOTIFICATION, MENU_TOGGLE_KEEP_IN_TRAY, MENU_TOGGLE_NOTIFICATIONS, TrayController,
 };
 use crate::updater::UpdateCheckResult;
 
 const MAIN_WINDOW_LABEL: &str = "main";
-const NEEDS_YOU_POLL_INTERVAL: Duration = Duration::from_secs(5);
+// 主要靠 `/api/v1/events/stream`（SSE）实时唤醒，定时器仅保留为断线兜底。
+const NEEDS_YOU_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_secs(15);
 const STREAM_RETRY_MIN: Duration = Duration::from_secs(2);
 const STREAM_RETRY_MAX: Duration = Duration::from_secs(20);
@@ -50,6 +53,7 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// 全局共享桌面壳状态，注册到 Tauri `manage`。
 #[derive(Clone)]
 struct AppState {
+    config: Arc<Mutex<ShellConfig>>,
     sidecar: SidecarManager,
     bridge: DaemonBridgeClient,
     tray: TrayController,
@@ -57,22 +61,65 @@ struct AppState {
     needs_you: Arc<Mutex<NeedsYouSnapshot>>,
     refresh_notify: Arc<Notify>,
     quitting: Arc<AtomicBool>,
+    tray_hidden: Arc<AtomicBool>,
     last_navigated_url: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
     fn new(config: ShellConfig, resource_dir: Option<std::path::PathBuf>) -> Result<Self, String> {
         let bridge = DaemonBridgeClient::open(&config.client_db_path)?;
+        let notifications_enabled = config.persisted.notifications_enabled;
+        let shared_config = Arc::new(Mutex::new(config));
         Ok(Self {
-            sidecar: SidecarManager::new(config, resource_dir),
+            sidecar: SidecarManager::new(Arc::clone(&shared_config), resource_dir),
+            config: shared_config,
             bridge,
             tray: TrayController::new(),
-            notifications: NotificationDispatcher::new(),
+            notifications: NotificationDispatcher::new(notifications_enabled),
             needs_you: Arc::new(Mutex::new(NeedsYouSnapshot::default())),
             refresh_notify: Arc::new(Notify::new()),
             quitting: Arc::new(AtomicBool::new(false)),
+            tray_hidden: Arc::new(AtomicBool::new(false)),
             last_navigated_url: Arc::new(Mutex::new(None)),
         })
+    }
+
+    fn keep_in_tray_on_close(&self) -> bool {
+        if self.tray_hidden.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .persisted
+            .keep_in_tray_on_close
+    }
+
+    fn toggle_notifications(&self) -> (bool, bool) {
+        let mut cfg = self
+            .config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cfg.persisted.notifications_enabled = !cfg.persisted.notifications_enabled;
+        let _ = cfg.save();
+        let enabled = cfg.persisted.notifications_enabled;
+        let keep_in_tray = cfg.persisted.keep_in_tray_on_close;
+        drop(cfg);
+        self.notifications.set_enabled(enabled);
+        (enabled, keep_in_tray)
+    }
+
+    fn toggle_keep_in_tray(&self) -> (bool, bool) {
+        let mut cfg = self
+            .config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cfg.persisted.keep_in_tray_on_close = !cfg.persisted.keep_in_tray_on_close;
+        let _ = cfg.save();
+        (
+            cfg.persisted.notifications_enabled,
+            cfg.persisted.keep_in_tray_on_close,
+        )
     }
 
     fn current_needs_you(&self) -> NeedsYouSnapshot {
@@ -359,6 +406,8 @@ pub fn run() {
         .setup(|app| {
             let config = ShellConfig::load();
             let wake_shortcut = config.persisted.wake_shortcut.clone();
+            let notifications_enabled = config.persisted.notifications_enabled;
+            let keep_in_tray_on_close = config.persisted.keep_in_tray_on_close;
             let resource_dir = app.path().resource_dir().ok();
             let state = AppState::new(config, resource_dir).map_err(std::io::Error::other)?;
             let initial_status = state.sidecar.status();
@@ -370,11 +419,15 @@ pub fn run() {
 
             // 初始化菜单栏托盘
             let tray_state = state.clone();
-            state
-                .tray
-                .setup(app.handle(), &initial_status, move |handle, menu_id| {
+            state.tray.setup(
+                app.handle(),
+                &initial_status,
+                notifications_enabled,
+                keep_in_tray_on_close,
+                move |handle, menu_id| {
                     handle_tray_menu(handle, &tray_state, menu_id);
-                })?;
+                },
+            )?;
 
             // 注册全局唤醒快捷键（冲突时仅记录日志，不阻断启动）
             if let Err(err) = shortcut::register_wake_shortcut(app.handle(), &wake_shortcut) {
@@ -440,8 +493,9 @@ fn build_main_window(app: &AppHandle, state: &AppState) -> tauri::Result<Webview
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event
             && !close_state.quitting.load(Ordering::SeqCst)
+            && close_state.keep_in_tray_on_close()
         {
-            // 关闭窗口时隐藏到菜单栏常驻，保持后台通知与快捷键唤醒
+            // 允许用户通过菜单关闭「保留菜单栏」；仅开启常驻且托盘可见时隐藏到菜单栏
             api.prevent_close();
             let _ = close_window.hide();
         }
@@ -477,6 +531,23 @@ fn is_allowed_in_app_url(url: &Url, active_base_url: Option<&str>) -> bool {
 fn handle_tray_menu(app: &AppHandle, state: &AppState, menu_id: &str) {
     match menu_id {
         MENU_OPEN_MAIN | MENU_NEEDS_YOU => show_and_focus_main(app),
+        MENU_TOGGLE_NOTIFICATIONS => {
+            let (enabled, keep_in_tray) = state.toggle_notifications();
+            state.tray.update_preferences(enabled, keep_in_tray);
+        }
+        MENU_TOGGLE_KEEP_IN_TRAY => {
+            let (enabled, keep_in_tray) = state.toggle_keep_in_tray();
+            state.tray.update_preferences(enabled, keep_in_tray);
+        }
+        MENU_TEST_NOTIFICATION => {
+            state.notifications.send_test(app);
+        }
+        MENU_HIDE_TRAY => {
+            // 用户主动关闭顶部菜单栏图标：确保主窗口可见，且下次关窗直接退出，避免后台失控。
+            state.tray_hidden.store(true, Ordering::SeqCst);
+            state.tray.set_visible(false);
+            show_and_focus_main(app);
+        }
         MENU_MODE_AUTO => spawn_mode_switch(app.clone(), state.clone(), DaemonMode::Auto),
         MENU_MODE_EXTERNAL => spawn_mode_switch(app.clone(), state.clone(), DaemonMode::External),
         MENU_MODE_MANAGED => {

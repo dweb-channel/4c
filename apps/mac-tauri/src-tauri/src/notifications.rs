@@ -20,18 +20,48 @@ const BATCH_MERGE_THRESHOLD: usize = 3;
 #[derive(Default)]
 struct DispatcherState {
     seeded: bool,
+    enabled: bool,
     notified_ids: HashSet<String>,
 }
 
 /// 线程安全的去重原生通知分发器。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct NotificationDispatcher {
     state: Arc<Mutex<DispatcherState>>,
 }
 
+impl Default for NotificationDispatcher {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
 impl NotificationDispatcher {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(DispatcherState {
+                seeded: false,
+                enabled,
+                notified_ids: HashSet::new(),
+            })),
+        }
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        let mut guard = self.lock();
+        guard.enabled = enabled;
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.lock().enabled
+    }
+
+    pub fn send_test(&self, app: &AppHandle) {
+        send_native_notification(
+            app,
+            "4C 通知已就绪",
+            "需要你审批或回复时，这里会第一时间提醒你。",
+        );
     }
 
     /// 消费最新 `needs-you` 快照，按需发送 macOS 原生通知。
@@ -41,7 +71,7 @@ impl NotificationDispatcher {
         }
 
         let new_items = self.collect_new_items(snapshot);
-        if new_items.is_empty() {
+        if !self.is_enabled() || new_items.is_empty() {
             return;
         }
 

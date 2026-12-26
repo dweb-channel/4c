@@ -838,16 +838,20 @@ fn default_item_title(kind: NeedsYouKind, group_title: &str) -> String {
 }
 
 fn is_relevant_stream_event(value: &Value) -> bool {
+    if value.get("needs_you").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
     let kind = value
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let user_flag = value.get("user").and_then(Value::as_str);
-    user_flag == Some("request")
+    matches!(user_flag, Some("request" | "message"))
         || kind.contains("approval")
         || kind.contains("reply")
         || kind.contains("needs_you")
         || kind == "chat.message"
+        || kind == "group.deleted"
 }
 
 fn non_empty(raw: &str) -> Option<String> {

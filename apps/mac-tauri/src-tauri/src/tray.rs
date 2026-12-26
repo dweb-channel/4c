@@ -2,7 +2,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
@@ -10,6 +9,7 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::client_bridge::NeedsYouSnapshot;
 use crate::config::DaemonMode;
 use crate::sidecar::{ConnectionState, DaemonStatus};
+use crate::tray_icon::{detect_dark_menu_bar, render_tray_icon};
 
 pub const TRAY_ID: &str = "cccc-main-tray";
 
@@ -21,10 +21,12 @@ pub const MENU_MODE_EXTERNAL: &str = "mode_external";
 pub const MENU_MODE_MANAGED: &str = "mode_managed";
 pub const MENU_RESTART_DAEMON: &str = "restart_daemon";
 pub const MENU_OPEN_LOGS: &str = "open_logs";
+pub const MENU_TOGGLE_NOTIFICATIONS: &str = "toggle_notifications";
+pub const MENU_TOGGLE_KEEP_IN_TRAY: &str = "toggle_keep_in_tray";
+pub const MENU_TEST_NOTIFICATION: &str = "test_notification";
+pub const MENU_HIDE_TRAY: &str = "hide_tray";
 pub const MENU_CHECK_UPDATES: &str = "check_updates";
 pub const MENU_QUIT: &str = "quit_app";
-
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
 
 struct TrayHandles {
     tray: TrayIcon<Wry>,
@@ -34,6 +36,9 @@ struct TrayHandles {
     mode_auto_item: MenuItem<Wry>,
     mode_external_item: MenuItem<Wry>,
     mode_managed_item: MenuItem<Wry>,
+    notifications_item: MenuItem<Wry>,
+    keep_in_tray_item: MenuItem<Wry>,
+    last_icon_state: Option<(usize, bool)>,
 }
 
 /// 菜单栏状态控制器，封装动态计数和状态文案刷新。
@@ -52,6 +57,8 @@ impl TrayController {
         &self,
         app: &AppHandle,
         initial_status: &DaemonStatus,
+        notifications_enabled: bool,
+        keep_in_tray_on_close: bool,
         on_menu: F,
     ) -> tauri::Result<()>
     where
@@ -102,6 +109,41 @@ impl TrayController {
             &[&mode_auto_item, &mode_external_item, &mode_managed_item],
         )?;
 
+        let notifications_item = MenuItem::with_id(
+            app,
+            MENU_TOGGLE_NOTIFICATIONS,
+            toggle_label("桌面通知", notifications_enabled),
+            true,
+            None::<&str>,
+        )?;
+        let keep_in_tray_item = MenuItem::with_id(
+            app,
+            MENU_TOGGLE_KEEP_IN_TRAY,
+            toggle_label("关闭窗口时保留菜单栏", keep_in_tray_on_close),
+            true,
+            None::<&str>,
+        )?;
+        let test_notification =
+            MenuItem::with_id(app, MENU_TEST_NOTIFICATION, "发送测试通知", true, None::<&str>)?;
+        let hide_tray = MenuItem::with_id(
+            app,
+            MENU_HIDE_TRAY,
+            "关闭菜单栏图标（不退出主窗口）",
+            true,
+            None::<&str>,
+        )?;
+        let notify_submenu = Submenu::with_items(
+            app,
+            "通知与菜单栏",
+            true,
+            &[
+                &notifications_item,
+                &keep_in_tray_item,
+                &test_notification,
+                &hide_tray,
+            ],
+        )?;
+
         let restart_item = MenuItem::with_id(
             app,
             MENU_RESTART_DAEMON,
@@ -125,6 +167,7 @@ impl TrayController {
                 &needs_you_item,
                 &daemon_status_item,
                 &sep1,
+                &notify_submenu,
                 &mode_submenu,
                 &restart_item,
                 &open_logs,
@@ -135,9 +178,10 @@ impl TrayController {
             ],
         )?;
 
-        let icon = Image::from_bytes(TRAY_ICON_PNG)?;
+        let initial_dark = detect_dark_menu_bar();
+        let initial_icon = render_tray_icon(0, initial_dark);
         let tray = TrayIconBuilder::with_id(TRAY_ID)
-            .icon(icon)
+            .icon_templated(initial_icon.image)
             .tooltip("4C")
             .menu(&menu)
             .show_menu_on_left_click(true)
@@ -171,24 +215,58 @@ impl TrayController {
             mode_auto_item,
             mode_external_item,
             mode_managed_item,
+            notifications_item,
+            keep_in_tray_item,
+            last_icon_state: Some((0, initial_dark)),
         });
         Ok(())
     }
 
-    /// 刷新菜单栏待处理角标计数与文案。
-    pub fn update_needs_you(&self, snapshot: &NeedsYouSnapshot) {
+    pub fn update_preferences(&self, notifications_enabled: bool, keep_in_tray_on_close: bool) {
         let guard = self.lock();
         let Some(handles) = guard.as_ref() else {
             return;
         };
+        let _ = handles
+            .notifications_item
+            .set_text(toggle_label("桌面通知", notifications_enabled));
+        let _ = handles
+            .keep_in_tray_item
+            .set_text(toggle_label("关闭窗口时保留菜单栏", keep_in_tray_on_close));
+    }
 
-        // 菜单栏图标旁强角标仅显示需人工介入的强提醒计数（不含普通 done_unread），保持克制
-        let title = if snapshot.urgent_count > 0 {
-            Some(format!(" {}", snapshot.urgent_count))
-        } else {
-            Some(String::new())
+    /// 隐藏或重新显示顶部菜单栏图标（允许用户主动关闭菜单栏常驻）。
+    pub fn set_visible(&self, visible: bool) {
+        let guard = self.lock();
+        if let Some(handles) = guard.as_ref() {
+            let _ = handles.tray.set_visible(visible);
+        }
+    }
+
+    /// 刷新菜单栏待处理角标计数与文案。
+    pub fn update_needs_you(&self, snapshot: &NeedsYouSnapshot) {
+        let mut guard = self.lock();
+        let Some(handles) = guard.as_mut() else {
+            return;
         };
-        let _ = handles.tray.set_title(title);
+
+        // 待处理数字直接渲染在 Chet 图标右上角蓝色圆形角标上，移除图标旁冗余纯文本数字
+        let _ = handles.tray.set_title(Some(String::new()));
+        let dark_menu_bar = if snapshot.urgent_count > 0 {
+            detect_dark_menu_bar()
+        } else {
+            false
+        };
+        let next_icon_state = (snapshot.urgent_count, dark_menu_bar);
+        if handles.last_icon_state != Some(next_icon_state) {
+            let rendered = render_tray_icon(snapshot.urgent_count, dark_menu_bar);
+            if rendered.is_template {
+                let _ = handles.tray.set_icon_templated(Some(rendered.image));
+            } else {
+                let _ = handles.tray.set_icon(Some(rendered.image));
+            }
+            handles.last_icon_state = Some(next_icon_state);
+        }
 
         let tooltip = if snapshot.urgent_count > 0 {
             format!("4C · {} 项待处理", snapshot.urgent_count)
@@ -280,6 +358,11 @@ fn daemon_status_text(status: &DaemonStatus) -> String {
         ConnectionState::Disconnected => "状态：Daemon 未连接".to_owned(),
         ConnectionState::Error => "状态：Daemon 启动异常（可查看日志）".to_owned(),
     }
+}
+
+fn toggle_label(label: &str, enabled: bool) -> String {
+    let prefix = if enabled { "✓ " } else { "   " };
+    format!("{prefix}{label}")
 }
 
 fn mode_label(item_mode: DaemonMode, current_mode: DaemonMode) -> String {
