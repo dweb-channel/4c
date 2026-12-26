@@ -67,6 +67,8 @@ pub enum ItemKind {
     WaitingForPerson,
     MemberStopped,
     NoProgress,
+    /// Assigned, but the member never began.
+    NotStarted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

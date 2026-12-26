@@ -4,7 +4,7 @@
 //! Unattended, it can do exactly two things: append an internal notice to a Group's foreman
 //! and write a report to Chet's own records. It reads everything else. Approvals, pushes,
 //! releases, outside messages and deletions have no code path here; what needs a person ends
-//! up in the report. A Group without active work gets nothing.
+//! up in the report. A Group without assigned open work gets nothing.
 use crate::dispatch_concurrency::DispatchLocks;
 use crate::dispatch_timing::Work;
 use crate::ops::working_state::{self, Readiness};
@@ -55,7 +55,9 @@ struct Task {
     revision: u64,
     done: bool,
     assignee: String,
-    /// Who works on it, when it is active and nothing outside the Group holds it up.
+    /// False while it is only planned.
+    started: bool,
+    /// Who should be moving it, when nothing outside the Group holds it up.
     worker: Option<(Member, DateTime<Utc>)>,
 }
 
@@ -84,6 +86,9 @@ fn stuck(task: &Task, settings: Settings, now: DateTime<Utc>) -> Option<ItemKind
         return None;
     }
     match member {
+        // Only a member free to begin is late; the rest is about other work.
+        _ if !task.started => (member == Member::Quiet && quiet >= quiet_time(settings))
+            .then_some(ItemKind::NotStarted),
         Member::Working => None,
         Member::WaitingForPerson => Some(ItemKind::WaitingForPerson),
         Member::Stopped => {
@@ -189,21 +194,31 @@ fn read_tasks(home: &HomeLayout, group: &GroupDoc) -> io::Result<Vec<Task>> {
             }
         }
     }
+    let held = |task: &Map<String, Value>| {
+        matches!(text(task, "waiting_on"), "user" | "external") || task_has_open_dependencies(task)
+    };
+    // Planned work of a member with a task under way is a queue, not late.
+    let busy = tasks
+        .iter()
+        .filter(|task| text(task, "status") == "active" && !held(task))
+        .map(|task| text(task, "assignee"))
+        .collect::<BTreeSet<_>>();
     Ok(tasks
         .iter()
         .filter(|task| text(task, "parent_id").is_empty())
         .map(|task| {
             let assignee = text(task, "assignee");
-            let held = matches!(text(task, "waiting_on"), "user" | "external")
-                || task_has_open_dependencies(task);
-            let worker = (text(task, "status") == "active" && !held)
+            let started = text(task, "status") == "active";
+            let due = started || (text(task, "status") == "planned" && !busy.contains(assignee));
+            let worker = (due && !held(task))
                 .then(|| actors::visible(group).find(|actor| actor.id == assignee))
                 .flatten()
                 // The user turned this member off.
                 .filter(|actor| actor.enabled)
                 .and_then(|actor| {
                     let touched = parse(text(task, "updated_at"))?;
-                    let spoke = last_words.get(assignee).copied();
+                    // Talk about other work neither begins this task nor makes an old one new.
+                    let spoke = last_words.get(assignee).filter(|_| started).copied();
                     let member = match working_state::readiness(home, group, actor) {
                         Readiness::Working => Member::Working,
                         Readiness::Blocked => Member::WaitingForPerson,
@@ -221,6 +236,7 @@ fn read_tasks(home: &HomeLayout, group: &GroupDoc) -> io::Result<Vec<Task>> {
                 revision: task.get("rev").and_then(Value::as_u64).unwrap_or_default(),
                 done: cccc_core::context::task_is_completed(task),
                 assignee: assignee.to_owned(),
+                started,
                 worker,
             }
         })
@@ -386,7 +402,7 @@ fn ask(home: &HomeLayout, follow_up: &FollowUp) -> io::Result<bool> {
         .filter(|(asked, _, _)| {
             current.iter().any(|task| {
                 text(task, "id") == asked.id
-                    && text(task, "status") == "active"
+                    && matches!(text(task, "status"), "planned" | "active")
                     && task.get("rev").and_then(Value::as_u64) == Some(asked.revision)
             })
         })
@@ -410,10 +426,11 @@ fn ask(home: &HomeLayout, follow_up: &FollowUp) -> io::Result<bool> {
         return Ok(false);
     }
     let mut message =
-        "Chet checked this Group for the user. These tasks stopped moving:".to_owned();
+        "Chet checked this Group for the user. These tasks are not moving:".to_owned();
     for (task, kind, _) in &asks {
         let why = match kind {
             ItemKind::MemberStopped => "is not running",
+            ItemKind::NotStarted => "has not started it",
             _ => "has made no visible progress",
         };
         message.push_str(&format!(

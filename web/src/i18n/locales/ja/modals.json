@@ -1253,6 +1253,7 @@
       "waiting_for_person": "{{member}} が確認を待っています",
       "member_stopped": "{{member}} が停止しました",
       "no_progress": "{{member}} は催促後も進展がありません",
+      "not_started": "{{member}} はまだ着手していません",
       "more": "ほか {{count}} 件"
     },
     "linkedGroups": {
