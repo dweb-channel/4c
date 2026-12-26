@@ -17,9 +17,21 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
+ * 二进制密钥隔离存储抽象（供 UniFFI `SecureStore` 桥接与本地加密存储复用）。
+ *
+ * 约定：`loadSecretBytes` 仅在指定 `name` 不存在时返回 `null`；
+ * 若存在密文但 Keystore 锁定或解密失败，必须抛出异常而非误返回 `null`。
+ */
+interface ByteSecretStore {
+    fun loadSecretBytes(name: String): ByteArray?
+    fun saveSecretBytes(name: String, secret: ByteArray)
+    fun deleteSecretBytes(name: String)
+}
+
+/**
  * 凭据隔离存储接口（遵循安全红线：per-device token 与设备私钥仅保存在设备隔离加密区，绝不落明文与日志）。
  */
-interface TokenStore {
+interface TokenStore : ByteSecretStore {
     fun saveDeviceToken(hostId: String, token: String)
     fun loadDeviceToken(hostId: String): String?
     fun removeDeviceToken(hostId: String)
@@ -71,6 +83,24 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
         prefs.edit().remove("$TOKEN_PREFIX$hostId").apply()
     }
 
+    override fun loadSecretBytes(name: String): ByteArray? {
+        val key = "$SECRET_PREFIX$name"
+        if (!prefs.contains(key)) return null
+        val encoded = prefs.getString(key, null) ?: return null
+        return decryptBytesOrThrow(encoded)
+    }
+
+    override fun saveSecretBytes(name: String, secret: ByteArray) {
+        val encoded = encryptBytes(secret)
+        check(prefs.edit().putString("$SECRET_PREFIX$name", encoded).commit()) {
+            "无法写入加密凭据存储"
+        }
+    }
+
+    override fun deleteSecretBytes(name: String) {
+        prefs.edit().remove("$SECRET_PREFIX$name").apply()
+    }
+
     override fun signPairingProof(
         pairingId: String,
         pairingCode: String,
@@ -97,15 +127,18 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
         return Base64.getEncoder().encodeToString(iv + ciphertext)
     }
 
-    private fun decryptBytes(encoded: String): ByteArray? = runCatching {
+    private fun decryptBytes(encoded: String): ByteArray? =
+        runCatching { decryptBytesOrThrow(encoded) }.getOrNull()
+
+    private fun decryptBytesOrThrow(encoded: String): ByteArray {
         val raw = Base64.getDecoder().decode(encoded)
-        if (raw.size <= GCM_IV_LENGTH) return null
+        require(raw.size > GCM_IV_LENGTH) { "加密凭据格式损坏" }
         val iv = raw.copyOfRange(0, GCM_IV_LENGTH)
         val ciphertext = raw.copyOfRange(GCM_IV_LENGTH, raw.size)
         val cipher = Cipher.getInstance(AES_GCM)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        cipher.doFinal(ciphertext)
-    }.getOrNull()
+        return cipher.doFinal(ciphertext)
+    }
 
     private fun getOrCreateAesKey(): SecretKey {
         val existing = keyStore.getKey(AES_KEY_ALIAS, null) as? SecretKey
@@ -211,6 +244,7 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
         private const val GCM_TAG_BITS = 128
         private const val PREF_NAME = "cccc_secure_tokens"
         private const val TOKEN_PREFIX = "tok_"
+        private const val SECRET_PREFIX = "rust_sec_"
         private const val ED25519_PRIV_ENC_KEY = "device_ed25519_priv_enc_v1"
         private const val ED25519_PUB_KEY = "device_ed25519_pub_v1"
         private const val FALLBACK_SEED_ENC_KEY = "device_signing_seed_enc_v1"
@@ -219,6 +253,7 @@ class AndroidSecureTokenStore(context: Context) : TokenStore {
 
 class InMemoryTokenStore : TokenStore {
     private val tokens = mutableMapOf<String, String>()
+    private val secrets = mutableMapOf<String, ByteArray>()
 
     override fun saveDeviceToken(hostId: String, token: String) {
         tokens[hostId] = token
@@ -228,6 +263,16 @@ class InMemoryTokenStore : TokenStore {
 
     override fun removeDeviceToken(hostId: String) {
         tokens.remove(hostId)
+    }
+
+    override fun loadSecretBytes(name: String): ByteArray? = secrets[name]?.copyOf()
+
+    override fun saveSecretBytes(name: String, secret: ByteArray) {
+        secrets[name] = secret.copyOf()
+    }
+
+    override fun deleteSecretBytes(name: String) {
+        secrets.remove(name)
     }
 
     override fun signPairingProof(

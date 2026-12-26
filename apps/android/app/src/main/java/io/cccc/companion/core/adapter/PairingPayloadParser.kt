@@ -40,6 +40,7 @@ object PairingPayloadParser {
 
     private fun parseJson(raw: String): Result<DevicePairingPayload> = runCatching {
         json.decodeFromString(DevicePairingPayload.serializer(), raw)
+            .copy(rawQrPayload = raw)
     }
 
     private fun parseUri(raw: String): Result<DevicePairingPayload> = runCatching {

@@ -45,6 +45,16 @@ android {
         buildConfig = true
     }
 
+    sourceSets {
+        getByName("main") {
+            // 直接引用主仓库 #23 crates/cccc-client-core 生成的 UniFFI Kotlin 绑定，保持单源真值
+            val uniffiKotlinDir = rootProject.file("../../crates/cccc-client-core/bindings/kotlin")
+            if (uniffiKotlinDir.exists()) {
+                kotlin.srcDir(uniffiKotlinDir)
+            }
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -80,9 +90,11 @@ dependencies {
     implementation(libs.zxing.core)
 
     implementation(libs.okhttp)
+    implementation("${libs.jna.android.get()}@aar")
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.jna.android)
     testImplementation(libs.kotlinx.coroutines.test)
 }

@@ -3,9 +3,7 @@ package io.cccc.companion
 import android.app.Application
 import io.cccc.companion.core.adapter.AndroidSecureTokenStore
 import io.cccc.companion.core.adapter.ClientCoreAdapter
-import io.cccc.companion.core.adapter.DefaultClientCoreAdapter
-import io.cccc.companion.core.adapter.LanHttpTransport
-import io.cccc.companion.core.adapter.OfflineActionQueue
+import io.cccc.companion.core.adapter.CompanionAdapterFactory
 import io.cccc.companion.core.adapter.SharedPreferencesCompanionStorage
 import io.cccc.companion.nativecap.push.WakePushCoordinator
 import io.cccc.companion.nativecap.widget.WidgetSummaryCache
@@ -18,8 +16,8 @@ import kotlinx.coroutines.launch
 /**
  * CCCC Android 伴侣客户端应用入口。
  *
- * 严格保持纯伴侣定位：仅组合 `ClientCoreAdapter`、隔离加密存储与本地队列，
- * 绝不启动任何本地 daemon 或 agent 进程。
+ * 严格保持纯伴侣定位：优先加载 `#23 crates/cccc-client-core` 共享核心，
+ * 未打包原生 `.so` 时优雅回退至本地 Kotlin 协议实现，绝不启动任何本地 daemon 或 agent 进程。
  */
 class CcccCompanionApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -28,6 +26,9 @@ class CcccCompanionApplication : Application() {
         private set
 
     lateinit var adapter: ClientCoreAdapter
+        private set
+
+    var isUsingRustCore: Boolean = false
         private set
 
     lateinit var biometricPreferences: BiometricPreferenceStore
@@ -39,21 +40,20 @@ class CcccCompanionApplication : Application() {
 
         storage = SharedPreferencesCompanionStorage(this)
         val tokenStore = AndroidSecureTokenStore(this)
-        val queue = OfflineActionQueue(storage)
-        val transport = LanHttpTransport(tokenStore)
 
-        adapter = DefaultClientCoreAdapter(
-            transport = transport,
+        val result = CompanionAdapterFactory.create(
+            context = this,
+            storage = storage,
             tokenStore = tokenStore,
-            queue = queue,
-            persistedHostsLoader = { storage.loadHosts() },
-            persistedHostsSaver = { hosts -> storage.saveHosts(hosts) },
+            scope = appScope,
             onSnapshotChanged = { snapshot ->
                 appScope.launch {
                     WidgetSummaryCache.syncAndRefreshWidget(applicationContext, snapshot)
                 }
             }
         )
+        adapter = result.adapter
+        isUsingRustCore = result.usingRustCore
 
         biometricPreferences = object : BiometricPreferenceStore {
             override fun isEnabled(): Boolean = storage.isBiometricLockEnabled()

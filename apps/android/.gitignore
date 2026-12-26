@@ -9,5 +9,6 @@ local.properties
 google-services.json
 .cxx/
 .externalNativeBuild/
+app/src/main/jniLibs/
 .idea/
 *.iml

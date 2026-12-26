@@ -69,4 +69,10 @@ interface ClientCoreAdapter {
 
     /** 注册 FCM wake-only 推送设备令牌。 */
     suspend fun registerWakePushToken(hostId: String, fcmToken: String): Result<Unit>
+
+    /** 应用回到前台时启动后台实时事件跟进（默认空实现，供 Rust ClientCore 覆盖）。 */
+    fun onAppForeground() {}
+
+    /** 应用退到后台时断开实时连接并保留待发离线队列（默认空实现）。 */
+    fun onAppBackground() {}
 }

@@ -2,6 +2,7 @@ package io.cccc.companion.core.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * 配对设备的最小权限范围（对齐 `cccc_contracts::companion::DeviceScope`）。
@@ -68,7 +69,8 @@ data class DevicePairingPayload(
     val label: String = "",
     val scopes: List<DeviceScope> = listOf(DeviceScope.READ, DeviceScope.REPLY, DeviceScope.APPROVE),
     @SerialName("allowed_groups") val allowedGroups: List<String> = emptyList(),
-    @SerialName("expires_at") val expiresAt: String
+    @SerialName("expires_at") val expiresAt: String,
+    @Transient val rawQrPayload: String? = null
 )
 
 /**

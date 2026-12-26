@@ -83,8 +83,14 @@ class MainActivity : FragmentActivity() {
         consumeDeepLink(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as? CcccCompanionApplication)?.adapter?.onAppForeground()
+    }
+
     override fun onStop() {
         super.onStop()
+        (application as? CcccCompanionApplication)?.adapter?.onAppBackground()
         viewModel.lockIfNeeded()
     }
 
