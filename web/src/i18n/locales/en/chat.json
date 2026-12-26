@@ -1469,6 +1469,13 @@
     "elapsed": "{{duration}}",
     "failedPrefix": "Failed: {{label}}",
     "thoughtSummary": "Thought",
+    "verbs": {
+      "read": "Read",
+      "patch": "Edit",
+      "command": "Run",
+      "search": "Search",
+      "web": "Web"
+    },
     "tools": {
       "actor": "Inspect members",
       "actor_notes": "Member notes",
@@ -1512,6 +1519,10 @@
     "planProgress": "Plan · {{done}}/{{total}}",
     "showAllSteps": "Show all ({{count}})",
     "collapseSteps": "Collapse",
+    "showAllTimelineSteps": "Show all {{count}} steps",
+    "collapseTimelineSteps": "Collapse earlier steps",
+    "multiWorking": "{{names}} working",
+    "multiWorkingMore": "{{names}} and {{count}} total working",
     "delegationDone": "{{name}} finished",
     "delegationSent": "Dispatched to {{name}}"
   }

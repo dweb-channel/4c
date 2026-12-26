@@ -939,7 +939,8 @@ export function useSSE({ activeTabRef, chatAtBottomRef, actorsRef }: UseSSEOptio
       if (
         eventType === "headless.activity.started" ||
         eventType === "headless.activity.updated" ||
-        eventType === "headless.activity.completed"
+        eventType === "headless.activity.completed" ||
+        eventType === "headless.activity.failed"
       ) {
         const activity = parseHeadlessActivity(ev);
         if (activity) queueHeadlessActivity(activity);

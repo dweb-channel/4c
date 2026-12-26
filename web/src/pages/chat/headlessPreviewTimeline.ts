@@ -227,9 +227,11 @@ export function buildHeadlessPreviewTimelineEntries(
         ts: String(activity.ts || session.updatedAt || "").trim(),
         live:
           liveSession &&
-          String(activity.status || "")
-            .trim()
-            .toLowerCase() !== "completed",
+          !["completed", "failed"].includes(
+            String(activity.status || "")
+              .trim()
+              .toLowerCase(),
+          ),
         activity: {
           ...activity,
           id: String(activity.id || "").trim() || `activity-${order}`,

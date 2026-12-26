@@ -1,3 +1,7 @@
+import {
+  cleanWorkToolSummary,
+  isInternalReplyToolActivity,
+} from "../../components/messageBubble/workRhythmModel";
 import type {
   Actor,
   ChatMessageData,
@@ -19,6 +23,14 @@ export type InlineToolStep = {
   summary: string;
   detail: string;
   status: string;
+  toolName?: string;
+  command?: string;
+  filePaths?: string[];
+  query?: string;
+  rawDetail?: string;
+  outputPreview?: string;
+  diffAdded?: number;
+  diffRemoved?: number;
 };
 
 export type InlineDelegationRow = {
@@ -128,31 +140,6 @@ export function isInternalMcpHousekeepingText(text: string): boolean {
   return false;
 }
 
-const DEFAULT_LIVE_CCCC_TOOL_LABELS: Record<string, string> = {
-  actor: "Inspect members",
-  actor_notes: "Member notes",
-  agent_state: "Update state",
-  backlog: "Update backlog",
-  capability_search: "Search skills",
-  capability_use: "Load skill",
-  connect: "Cross-group link",
-  context_get: "Read context",
-  coordination: "Sync coordination",
-  debug: "Diagnostics",
-  file: "Read file",
-  file_send: "Send attachment",
-  group: "Group info",
-  help: "Protocol help",
-  message_deliver: "Deliver message",
-  message_history: "Message history",
-  presentation: "Update board",
-  repo: "Repository",
-  runtime_list: "Detect runtimes",
-  task: "Update tasks",
-  terminal: "Inspect terminal",
-  tracker: "Track status",
-};
-
 const OPTIMISTIC_THINKING_WINDOW_MS = 12_000;
 
 function humanizeLiveToolSummary(
@@ -160,31 +147,12 @@ function humanizeLiveToolSummary(
   translateToolLabel?: (toolKey: string, fallback: string) => string,
   formatFailedTool?: (label: string) => string,
 ): string {
-  const cleaned = oneLine(raw);
-  if (!cleaned) return "Working";
-  const failedMatch = /^failed:\s*(.+)$/i.exec(cleaned);
-  let body = (failedMatch ? failedMatch[1] : cleaned).trim();
-  body = body.replace(/^run\s+/i, "").trim();
-  const formatFailure = (label: string) =>
-    formatFailedTool ? formatFailedTool(label) : `Failed: ${label}`;
-  const ccccMatch = /^(?:mcp__?cccc__?)?cccc_([a-z0-9_]+)$/i.exec(body);
-  if (ccccMatch) {
-    const key = ccccMatch[1].toLowerCase();
-    const fallback = DEFAULT_LIVE_CCCC_TOOL_LABELS[key] || key.replace(/_/g, " ");
-    const label = translateToolLabel ? translateToolLabel(key, fallback) : fallback;
-    return failedMatch ? formatFailure(label) : label;
+  const parsed = cleanWorkToolSummary(raw, translateToolLabel);
+  if (!parsed.label) return "Working";
+  if (parsed.failed) {
+    return formatFailedTool ? formatFailedTool(parsed.label) : `Failed: ${parsed.label}`;
   }
-  const genericMcp = /^mcp__?([a-z0-9_-]+)__([a-z0-9_-]+)$/i.exec(body);
-  if (genericMcp) {
-    const label = `${genericMcp[1]}:${genericMcp[2]}`;
-    return failedMatch ? formatFailure(label) : label;
-  }
-  return cleaned;
-}
-
-function isInternalCcccReplyTool(activity: StreamingActivity): boolean {
-  const raw = `${activity.tool_name || ""} ${activity.summary || ""}`.toLowerCase();
-  return /cccc_message_(?:reply|send)|cccc_inbox_read|cccc_bootstrap/.test(raw);
+  return parsed.label;
 }
 
 function formatActivityDetail(activity: StreamingActivity): string {
@@ -548,7 +516,7 @@ export function buildInlineLiveTurnModel(args: {
             (e) =>
               e.activity.kind !== "plan" &&
               e.activity.kind !== "queued" &&
-              !isInternalCcccReplyTool(e.activity),
+              !isInternalReplyToolActivity(e.activity),
           )
         ) {
           lastRealToolGroupIdx = gIdx;
@@ -612,8 +580,18 @@ export function buildInlineLiveTurnModel(args: {
               }));
               continue;
             }
-            if (act.kind === "queued" || isInternalCcccReplyTool(act)) continue;
+            if (act.kind === "queued" || isInternalReplyToolActivity(act)) continue;
             const actTsMs = parseTsMs(act.ts || group.ts);
+            const rawStatus = String(act.status || (entry.live ? "running" : "completed"))
+              .trim()
+              .toLowerCase();
+            const isFailed =
+              rawStatus === "failed" ||
+              rawStatus === "error" ||
+              String(act.kind || "")
+                .trim()
+                .toLowerCase() === "error" ||
+              /^failed:/i.test(String(act.summary || "").trim());
             const step: InlineToolStep = {
               id: entry.id,
               kind: String(act.kind || "tool"),
@@ -626,9 +604,17 @@ export function buildInlineLiveTurnModel(args: {
                 92,
               ),
               detail: formatActivityDetail(act),
-              status: String(act.status || (entry.live ? "running" : "completed")).toLowerCase(),
+              status: isFailed ? "failed" : rawStatus,
+              toolName: act.tool_name,
+              command: act.command,
+              filePaths: act.file_paths,
+              query: act.query,
+              rawDetail: act.detail,
+              outputPreview: act.output_preview,
+              diffAdded: act.diff_added,
+              diffRemoved: act.diff_removed,
             };
-            if (entry.live && step.status !== "completed") {
+            if (entry.live && step.status !== "completed" && step.status !== "failed") {
               if (activeTool) completedTools.push(activeTool);
               activeTool = step;
               if (actTsMs !== null) latestActiveToolTsMs = actTsMs;

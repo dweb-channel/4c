@@ -1469,6 +1469,13 @@
     "elapsed": "{{duration}}",
     "failedPrefix": "失敗: {{label}}",
     "thoughtSummary": "思考済み",
+    "verbs": {
+      "read": "読取",
+      "patch": "編集",
+      "command": "実行",
+      "search": "検索",
+      "web": "Web検索"
+    },
     "tools": {
       "actor": "メンバー確認",
       "actor_notes": "メンバーメモ",
@@ -1512,6 +1519,10 @@
     "planProgress": "実行計画 · {{done}}/{{total}}",
     "showAllSteps": "すべて表示（{{count}}）",
     "collapseSteps": "折りたたむ",
+    "showAllTimelineSteps": "全 {{count}} ステップを表示",
+    "collapseTimelineSteps": "前のステップを折りたたむ",
+    "multiWorking": "{{names}} が処理中",
+    "multiWorkingMore": "{{names}} ほか計 {{count}} 名が処理中",
     "delegationDone": "{{name}} が完了しました",
     "delegationSent": "{{name}} に送信しました"
   }

@@ -53,8 +53,12 @@ export function formatStreamingActivityKind(kind: string): string {
       return "think";
     case "plan":
       return "plan";
+    case "read":
+      return "read";
     case "search":
       return "search";
+    case "web":
+      return "web";
     case "command":
       return "run";
     case "patch":

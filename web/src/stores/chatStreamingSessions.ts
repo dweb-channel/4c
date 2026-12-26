@@ -36,6 +36,11 @@ function normalizeActivityStringList(value: unknown): string[] | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
+function normalizeNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.trunc(value);
+}
+
 export function mergeStreamingActivity(
   previous: StreamingActivity | undefined,
   next: StreamingActivity | undefined,
@@ -54,6 +59,12 @@ export function mergeStreamingActivity(
     previousFilePaths || nextFilePaths
       ? normalizeActivityStringList([...(previousFilePaths || []), ...(nextFilePaths || [])])
       : undefined;
+  const nextOutputPreview = normalizeActivityText(next?.output_preview);
+  const prevOutputPreview = normalizeActivityText(previous?.output_preview);
+  const diffAdded =
+    normalizeNonNegativeInt(next?.diff_added) ?? normalizeNonNegativeInt(previous?.diff_added);
+  const diffRemoved =
+    normalizeNonNegativeInt(next?.diff_removed) ?? normalizeNonNegativeInt(previous?.diff_removed);
 
   return {
     id: activityId,
@@ -88,6 +99,9 @@ export function mergeStreamingActivity(
         : Array.isArray(previous?.plan_entries) && previous.plan_entries.length > 0
           ? previous.plan_entries
           : undefined,
+    output_preview: nextOutputPreview || prevOutputPreview || undefined,
+    diff_added: diffAdded,
+    diff_removed: diffRemoved,
   };
 }
 

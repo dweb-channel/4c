@@ -1469,6 +1469,13 @@
     "elapsed": "用时 {{duration}}",
     "failedPrefix": "失败: {{label}}",
     "thoughtSummary": "已思考",
+    "verbs": {
+      "read": "读取",
+      "patch": "修改",
+      "command": "运行",
+      "search": "搜索",
+      "web": "检索"
+    },
     "tools": {
       "actor": "查看成员",
       "actor_notes": "成员备注",
@@ -1512,6 +1519,10 @@
     "planProgress": "执行计划 · {{done}}/{{total}}",
     "showAllSteps": "展开全部（{{count}}）",
     "collapseSteps": "收起",
+    "showAllTimelineSteps": "展开全部 {{count}} 步",
+    "collapseTimelineSteps": "收起较早步骤",
+    "multiWorking": "{{names}} 正在处理中",
+    "multiWorkingMore": "{{names}} 等 {{count}} 位正在处理中",
     "delegationDone": "{{name}} 已完成",
     "delegationSent": "已派发 {{name}}"
   }

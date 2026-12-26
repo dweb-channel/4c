@@ -795,6 +795,158 @@
   animation: workbench-live-shimmer-sweep 2.6s ease-in-out infinite;
 }
 
+/* =====================================================================
+   Cindy 风格活体时间线、2.4s 柔和扫光、4 级真实节拍条与流式块微淡入
+   ===================================================================== */
+
+.workbench-work-timeline {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workbench-work-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  padding-left: 16px;
+}
+
+/* 1px 细竖轨：居中于 5px 状态圆点（left: 5px），最后一步不向下延伸 */
+.workbench-work-step::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--color-border-primary) 78%, transparent);
+  pointer-events: none;
+}
+
+.workbench-work-step:first-child::before {
+  top: 11px;
+}
+
+.workbench-work-timeline[data-continues-rail="true"] > .workbench-work-step:first-child::before {
+  top: 0;
+}
+
+.workbench-work-step.workbench-work-step-last::before {
+  bottom: auto;
+  height: 11px;
+}
+
+.workbench-work-timeline:not([data-continues-rail="true"])
+  > .workbench-work-step:first-child.workbench-work-step-last::before {
+  display: none;
+}
+
+.workbench-work-step-dot {
+  position: absolute;
+  left: 3px;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--color-text-tertiary);
+  z-index: 1;
+}
+
+.workbench-work-step-dot-done {
+  opacity: 0.48;
+}
+
+.workbench-work-step-dot-running {
+  background: var(--color-text-primary);
+  opacity: 0.96;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+}
+
+/* 失败步骤以玫瑰红方块点呈现，颜色 + 形状双编码 */
+.workbench-work-step-dot-failed {
+  border-radius: 1px;
+  background: rgb(225 29 72);
+  opacity: 0.95;
+}
+
+.dark .workbench-work-step-dot-failed {
+  background: rgb(251 113 133);
+}
+
+@keyframes workbench-step-sheen-sweep {
+  0% {
+    background-position: 160% 50%;
+  }
+  100% {
+    background-position: -160% 50%;
+  }
+}
+
+.workbench-step-sheen {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-secondary) 0%,
+    var(--color-text-secondary) 38%,
+    var(--color-text-primary) 50%,
+    var(--color-text-secondary) 62%,
+    var(--color-text-secondary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: workbench-step-sheen-sweep 2.4s ease-in-out infinite;
+}
+
+.workbench-step-sheen-muted {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-tertiary) 0%,
+    var(--color-text-tertiary) 38%,
+    var(--color-text-secondary) 50%,
+    var(--color-text-tertiary) 62%,
+    var(--color-text-tertiary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: workbench-step-sheen-sweep 2.4s ease-in-out infinite;
+}
+
+/* 4 级真实节拍柱（2px / 5px / 9px / 13px，单色克制，报错步玫瑰红） */
+.workbench-rhythm-beat {
+  display: block;
+  width: 2px;
+  border-radius: 9999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.workbench-rhythm-beat-error {
+  color: rgb(225 29 72);
+}
+
+.dark .workbench-rhythm-beat-error {
+  color: rgb(251 113 133);
+}
+
+/* 轻量流式段落块入场微淡入 */
+@keyframes workbench-stream-block-fade {
+  from {
+    opacity: 0.42;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.workbench-stream-block-enter {
+  animation: workbench-stream-block-fade 140ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .workbench-rhythm-live > i {
     animation: none;
@@ -802,9 +954,19 @@
     transform: none;
   }
 
-  .workbench-live-shimmer {
+  .workbench-live-shimmer,
+  .workbench-step-sheen,
+  .workbench-step-sheen-muted {
     animation: none;
     background-image: none;
     color: var(--color-text-secondary);
+  }
+
+  .workbench-step-sheen-muted {
+    color: var(--color-text-tertiary);
+  }
+
+  .workbench-stream-block-enter {
+    animation: none;
   }
 }

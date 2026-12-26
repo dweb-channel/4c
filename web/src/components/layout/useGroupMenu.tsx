@@ -47,7 +47,7 @@ export function useGroupMenu(
   options?: GroupMenuOptions,
 ) {
   const [open, setOpen] = useState(false);
-  const { refs, floatingStyles, context } = useFloating({
+  const { refs, floatingStyles, context, isPositioned, placement } = useFloating({
     open,
     onOpenChange: setOpen,
     placement: "bottom-end",
@@ -63,90 +63,104 @@ export function useGroupMenu(
     if (trigger instanceof HTMLElement) trigger.focus();
   };
   const hasIcons = actions.some((action) => action.icon);
+  const originClass = placement.startsWith("top")
+    ? placement.endsWith("start")
+      ? "origin-bottom-left"
+      : "origin-bottom-right"
+    : placement.endsWith("start")
+      ? "origin-top-left"
+      : "origin-top-right";
   const menu =
     open && actions.length > 0 ? (
       <FloatingPortal>
         <FloatingFocusManager context={context} modal={false} returnFocus={false}>
+          {/* 外层仅负责 Floating UI 的固定定位，禁止叠放 transform 动画类，避免覆写 translate(x,y) 导致菜单从左侧飘出 */}
           <div
             ref={refs.setFloating}
-            style={floatingStyles}
-            {...getFloatingProps({
-              "aria-label": label,
-              onKeyDown(event: React.KeyboardEvent) {
-                if (event.key === "Escape" || event.key === "Tab") {
-                  if (event.key === "Escape") event.preventDefault();
-                  event.stopPropagation();
-                  focusTrigger();
-                  setOpen(false);
-                }
-                if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-                event.preventDefault();
-                event.stopPropagation();
-                const items = Array.from(
-                  refs.floating.current?.querySelectorAll<HTMLElement>(
-                    '[role="menuitem"]:not(:disabled)',
-                  ) || [],
-                );
-                if (!items.length) return;
-                const current = items.indexOf(document.activeElement as HTMLElement);
-                const next =
-                  event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? items.length - 1
-                      : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-                        items.length;
-                items[next]?.focus();
-              },
-            })}
-            // A column: its items are inline-flex buttons, and in a block container the
-            // width to fit would be that of adjacent items placed side by side.
-            className={classNames(
-              "z-max flex min-w-[188px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-[var(--color-bg-elevated)] p-1.5 shadow-[0_12px_36px_-8px_rgba(0,0,0,0.22),0_2px_8px_-2px_rgba(0,0,0,0.08)] ring-1 ring-inset ring-white/[0.06] backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.97] duration-150 motion-reduce:animate-none dark:border-white/[0.1] dark:shadow-[0_18px_48px_-10px_rgba(0,0,0,0.72),0_4px_12px_-2px_rgba(0,0,0,0.42)]",
-              options?.panelClassName,
-            )}
-            data-group-menu
+            style={{ ...floatingStyles, visibility: isPositioned ? "visible" : "hidden" }}
+            className="z-max"
           >
-            {options?.header ? (
-              <div
-                className="mb-1 border-b border-[var(--glass-border-subtle)]/80 px-2 pb-2 pt-1.5"
-                data-group-menu-header
-              >
-                {options.header}
-              </div>
-            ) : null}
-            {actions.map((action, index) => (
-              <Fragment key={action.label}>
-                {/* Only a destructive group is set apart, so it is not hit by accident;
-                    a handful of items needs no other rules. */}
-                {index > 0 &&
-                action.tone === "danger" &&
-                actions[index - 1]?.section !== action.section ? (
-                  <div
-                    className="mx-1.5 my-1 border-t border-[var(--glass-border-subtle)]/75"
-                    role="separator"
-                  />
-                ) : null}
-                <GroupMenuAction
-                  label={action.label}
-                  detail={action.detail}
-                  ariaLabel={action.ariaLabel}
-                  title={action.title}
-                  itemKey={action.itemKey}
-                  icon={action.icon}
-                  iconSlot={hasIcons}
-                  tone={action.tone}
-                  disabled={action.disabled}
-                  onClick={() => {
-                    // A menu item disappears when it opens a dialog. Focus its durable
-                    // trigger first so the dialog has somewhere to return to.
+            <div
+              {...getFloatingProps({
+                "aria-label": label,
+                onKeyDown(event: React.KeyboardEvent) {
+                  if (event.key === "Escape" || event.key === "Tab") {
+                    if (event.key === "Escape") event.preventDefault();
+                    event.stopPropagation();
                     focusTrigger();
                     setOpen(false);
-                    action.onClick();
-                  }}
-                />
-              </Fragment>
-            ))}
+                  }
+                  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const items = Array.from(
+                    refs.floating.current?.querySelectorAll<HTMLElement>(
+                      '[role="menuitem"]:not(:disabled)',
+                    ) || [],
+                  );
+                  if (!items.length) return;
+                  const current = items.indexOf(document.activeElement as HTMLElement);
+                  const next =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? items.length - 1
+                        : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
+                          items.length;
+                  items[next]?.focus();
+                },
+              })}
+              // A column: its items are inline-flex buttons, and in a block container the
+              // width to fit would be that of adjacent items placed side by side.
+              className={classNames(
+                "flex min-w-[188px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-[var(--color-bg-elevated)] p-1.5 shadow-[0_12px_36px_-8px_rgba(0,0,0,0.22),0_2px_8px_-2px_rgba(0,0,0,0.08)] ring-1 ring-inset ring-white/[0.06] backdrop-blur-xl motion-reduce:animate-none dark:border-white/[0.1] dark:shadow-[0_18px_48px_-10px_rgba(0,0,0,0.72),0_4px_12px_-2px_rgba(0,0,0,0.42)]",
+                originClass,
+                isPositioned && "animate-in fade-in-0 zoom-in-[0.96] duration-150 ease-out",
+                options?.panelClassName,
+              )}
+              data-group-menu
+            >
+              {options?.header ? (
+                <div
+                  className="mb-1 border-b border-[var(--glass-border-subtle)]/80 px-2 pb-2 pt-1.5"
+                  data-group-menu-header
+                >
+                  {options.header}
+                </div>
+              ) : null}
+              {actions.map((action, index) => (
+                <Fragment key={action.label}>
+                  {/* Only a destructive group is set apart, so it is not hit by accident;
+                      a handful of items needs no other rules. */}
+                  {index > 0 &&
+                  action.tone === "danger" &&
+                  actions[index - 1]?.section !== action.section ? (
+                    <div
+                      className="mx-1.5 my-1 border-t border-[var(--glass-border-subtle)]/75"
+                      role="separator"
+                    />
+                  ) : null}
+                  <GroupMenuAction
+                    label={action.label}
+                    detail={action.detail}
+                    ariaLabel={action.ariaLabel}
+                    title={action.title}
+                    itemKey={action.itemKey}
+                    icon={action.icon}
+                    iconSlot={hasIcons}
+                    tone={action.tone}
+                    disabled={action.disabled}
+                    onClick={() => {
+                      // A menu item disappears when it opens a dialog. Focus its durable
+                      // trigger first so the dialog has somewhere to return to.
+                      focusTrigger();
+                      setOpen(false);
+                      action.onClick();
+                    }}
+                  />
+                </Fragment>
+              ))}
+            </div>
           </div>
         </FloatingFocusManager>
       </FloatingPortal>

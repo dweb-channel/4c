@@ -210,8 +210,19 @@ export type StreamingPlanEntry = {
 
 export type StreamingActivity = {
   id: string;
-  kind: "queued" | "thinking" | "plan" | "search" | "command" | "patch" | "tool" | "reply" | string;
-  status: "started" | "updated" | "completed" | string;
+  kind:
+    | "queued"
+    | "thinking"
+    | "plan"
+    | "read"
+    | "search"
+    | "web"
+    | "command"
+    | "patch"
+    | "tool"
+    | "reply"
+    | string;
+  status: "started" | "updated" | "completed" | "failed" | string;
   summary: string;
   detail?: string;
   ts?: string;
@@ -223,6 +234,9 @@ export type StreamingActivity = {
   file_paths?: string[];
   query?: string;
   plan_entries?: StreamingPlanEntry[];
+  output_preview?: string;
+  diff_added?: number;
+  diff_removed?: number;
 };
 
 export type HeadlessPreviewBlock = {
