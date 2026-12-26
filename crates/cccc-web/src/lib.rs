@@ -550,6 +550,9 @@ async fn static_asset(method: axum::http::Method, uri: Uri) -> Response {
             .into_response();
     }
     let requested = uri.path().trim_start_matches('/');
+    if web_assets::is_unsafe_asset_path(requested) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let path = requested.strip_prefix("ui/").unwrap_or(requested);
     let path = if path.is_empty() || path == "ui" {
         "index.html"
@@ -558,16 +561,21 @@ async fn static_asset(method: axum::http::Method, uri: Uri) -> Response {
     };
     // The push worker's scope holds no pages, so nothing there falls back
     // to the app: a missing worker must not be answered with index.html.
-    let asset = WebAssets::get(path).map(|asset| (asset, path)).or_else(|| {
-        (!path.starts_with("push/")
-            && !path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.contains('.')))
-        .then(|| WebAssets::get("index.html").map(|asset| (asset, "index.html")))
-        .flatten()
-    });
-    let Some((asset, served_path)) = asset else {
+    let asset = web_assets::get_asset(path)
+        .map(|(data, from_disk)| (data, path, from_disk))
+        .or_else(|| {
+            (!path.starts_with("push/")
+                && !path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.contains('.')))
+            .then(|| {
+                web_assets::get_asset("index.html")
+                    .map(|(data, from_disk)| (data, "index.html", from_disk))
+            })
+            .flatten()
+        });
+    let Some((data, served_path, from_disk)) = asset else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mime = mime_guess::from_path(served_path).first_or_octet_stream();
@@ -576,14 +584,14 @@ async fn static_asset(method: axum::http::Method, uri: Uri) -> Response {
             (header::CONTENT_TYPE, mime.as_ref()),
             (
                 header::CACHE_CONTROL,
-                if path.starts_with("assets/") {
+                if !from_disk && served_path.starts_with("assets/") {
                     "public, max-age=31536000, immutable"
                 } else {
                     "no-cache"
                 },
             ),
         ],
-        Body::from(asset.data.into_owned()),
+        Body::from(data.into_owned()),
     )
         .into_response()
 }

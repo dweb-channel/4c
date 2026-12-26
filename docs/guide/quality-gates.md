@@ -16,11 +16,13 @@ scripts/quality_gate.sh fast
 It selects checks from changed files:
 
 - Rust changes run formatting, focused Clippy, `cargo check --tests` for affected
-  crates, and fast `--lib` unit tests for pure sub-second library crates. Heavy
+  crates, and fast `--lib` unit tests for impacted light/medium crates. Heavy
   process/integration suites (such as `cccc-pair-daemon` and `cccc-pair-runtime`)
   are skipped by default locally and run in `full` mode (`CCCC_PRE_COMMIT_FULL=1`
   or `scripts/quality_gate.sh full`) and GitHub CI.
-- Web changes run format, lint, and TypeScript checks.
+- Web changes run format, lint, TypeScript checks, and impacted frontend tests
+  via `npm -C web run test:changed` (exits `0` in ~0s when no frontend tests are
+  affected).
 - Release scripts, repository tests, workflows, and contract documentation run
   the small Python tooling suite. This suite does not import or launch a CCCC
   Python product implementation.
@@ -55,6 +57,7 @@ Individual commands remain available:
 
 ```bash
 npm -C web run check
+npm -C web run test:changed
 npm -C web test
 npm -C web run build
 uvx ruff check scripts tests
@@ -76,6 +79,46 @@ rebuilding the Rust executable; `scripts/build_web.sh` and
 `scripts/build_web.ps1` are convenience wrappers. `./scripts/build_package.sh`
 builds both the frontend and the native archive. Restart the running CCCC process
 with the resulting executable to load the new embedded UI.
+
+### Live Disk `web/dist` Mode (Skip Re-linking Rust During Frontend Dev)
+
+Production `release` builds always serve embedded `rust-embed` assets by default
+so single-binary distribution behavior stays unchanged. When iterating on the
+frontend locally, you can serve `web/dist` directly from disk without relinking
+the Rust binary:
+
+```bash
+npm -C web run build
+CCCC_WEB_DIST_DIR="$PWD/web/dist" cccc web
+```
+
+- Setting `CCCC_WEB_DIST_DIR` to a directory containing `index.html` serves
+  updated files directly from disk with `Cache-Control: no-cache` and strict
+  path-traversal / symlink-escape protection.
+- Debug builds (`debug_assertions`) also auto-enable `./web/dist` when
+  `CCCC_WEB_DIST_DIR` is unset and `./web/dist/index.html` exists.
+- Set `CCCC_WEB_EMBED_ONLY=1` to force embedded `rust-embed` assets (for
+  example, when verifying embedded bundle output in a debug build).
+
+### Multi-Worktree Build Cache & Cleanup
+
+Each linked Git worktree defaults to its own `target/` directory, which can
+multiply disk usage and cold Rust compile times across parallel branches:
+
+- **Share compilation artifacts with `sccache`** (recommended, no repo config
+  changes required): install `sccache` and opt in locally per command or shell:
+
+  ```bash
+  RUSTC_WRAPPER=sccache cargo test --locked -p cccc-pair-web --lib
+  ```
+
+- **Prune finished worktrees regularly** to reclaim duplicate `target/` space:
+
+  ```bash
+  git worktree list
+  git worktree remove <worktree-path>
+  git worktree prune
+  ```
 
 The Web build script tracks inputs and exports its asset directory relative to
 the current Rust package. This also applies when checkouts share a Cargo target
