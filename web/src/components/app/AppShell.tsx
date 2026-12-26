@@ -101,7 +101,7 @@ type AppShellProps = {
   onControlGroup: (groupId: string, control: GroupControl) => void;
   onDeleteGroup: (groupId: string) => void;
   onOpenSidebar: () => void;
-  onOpenGroupEdit: (() => void) | undefined;
+  onOpenGroupEdit: ((groupId?: string) => void) | undefined;
   onOpenSearch: () => void;
   searchOpen?: boolean;
   onOpenContext: () => void;
@@ -316,6 +316,31 @@ export function AppShell({
       selectedGroupId,
     ],
   );
+  const openGroupEdit = useCallback(
+    (groupId: string) => {
+      if (!onOpenGroupEdit) return;
+      const open = () => {
+        onCloseSidebar();
+        onOpenGroupEdit(groupId);
+      };
+      // 编辑工作组弹窗绑定当前选中工作组，因此先切到目标工作组再打开。
+      if (!workspaceReplaced && groupId === selectedGroupId) open();
+      else
+        requestWorkspaceNavigation(() => {
+          codexVoice.closeDetails?.({ history: "push", groupId });
+          onSelectGroup(groupId);
+          open();
+        });
+    },
+    [
+      codexVoice,
+      onCloseSidebar,
+      onOpenGroupEdit,
+      onSelectGroup,
+      workspaceReplaced,
+      selectedGroupId,
+    ],
+  );
   const activeChetName = chetShown
     ? codexVoice.openFurtherId
       ? codexVoice.furtherChets.find((item) => item.id === codexVoice.openFurtherId)?.name || "Chet"
@@ -376,6 +401,7 @@ export function AppShell({
               !webReadOnly && canAccessAccount ? setGroupConnections : undefined
             }
             onOpenGroupAutomation={webReadOnly ? undefined : openGroupAutomation}
+            onEditGroup={!webReadOnly && onOpenGroupEdit ? openGroupEdit : undefined}
             pendingInbox={
               onOpenMessage ? { active: inboxShown, onOpen: openPendingInbox } : undefined
             }
@@ -420,7 +446,7 @@ export function AppShell({
                   selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
                   sseStatus={sseStatus}
                   onOpenSidebar={onOpenSidebar}
-                  onOpenGroupEdit={onOpenGroupEdit}
+                  onOpenGroupEdit={onOpenGroupEdit ? () => onOpenGroupEdit() : undefined}
                   onOpenSearch={onOpenSearch}
                   searchOpen={searchOpen}
                   onOpenContext={onOpenContext}

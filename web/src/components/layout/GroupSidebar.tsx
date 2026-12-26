@@ -10,6 +10,7 @@ import { groupRunMenuActions } from "./groupRunMenuActions";
 import { getGroupStatusFromSource } from "../../utils/groupStatus";
 import {
   CloseIcon,
+  EditIcon,
   FolderIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -78,6 +79,8 @@ export interface GroupSidebarProps {
   onOpenGroupConnections?: (groupId: string) => void;
   /** Open a group's Automation settings from its menu; omitted for read-only viewers. */
   onOpenGroupAutomation?: (groupId: string) => void;
+  /** Open a group's edit dialog (rename/details) from its menu; omitted for read-only viewers. */
+  onEditGroup?: (groupId: string) => void;
   /** The entry to the list of requests from every Group; shown where those requests are. */
   pendingInbox?: { active: boolean; onOpen: () => void };
   /** Launch/pause/stop a group from its menu; omitted for read-only viewers. */
@@ -112,6 +115,7 @@ export function GroupSidebar({
   onRestoreGroup,
   onOpenGroupConnections,
   onOpenGroupAutomation,
+  onEditGroup,
   onControlGroup,
   onDeleteGroup,
   onSelectChet,
@@ -255,9 +259,21 @@ export function GroupSidebar({
             },
           ]
         : [];
-      return [...runActions, ...automation];
+      const edit =
+        onEditGroup && !group.shared?.read_only
+          ? [
+              {
+                label: t("editGroup"),
+                icon: <EditIcon size={15} />,
+                section: "edit",
+                itemKey: "edit-group",
+                onClick: () => onEditGroup(gid),
+              },
+            ]
+          : [];
+      return [...runActions, ...automation, ...edit];
     },
-    [onControlGroup, onOpenGroupAutomation, readOnly, t, controlsBusy],
+    [onControlGroup, onEditGroup, onOpenGroupAutomation, readOnly, t, controlsBusy],
   );
 
   const trailingActionsFor = useCallback(

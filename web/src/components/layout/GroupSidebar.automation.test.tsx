@@ -73,6 +73,51 @@ it("opens a group's Automation settings from that group's menu", async () => {
   }
 });
 
+it("opens a group's edit dialog from the desktop sidebar menu and hides it for read-only groups", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const editGroup = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <GroupSidebar
+          {...sidebar}
+          orderedGroups={
+            [
+              { group_id: "working", title: "Working" },
+              {
+                group_id: "shared-ro",
+                title: "SharedRO",
+                shared: { owner: false, read_only: true },
+              },
+            ] as GroupMeta[]
+          }
+          onEditGroup={editGroup}
+        />,
+      ),
+    );
+    const item = await openMenuItem(host, "Working", "editGroup");
+    expect(item).toBeDefined();
+    await act(async () => item!.click());
+    expect(editGroup).toHaveBeenCalledWith("working");
+
+    // 只读共享工作组不提供编辑入口。
+    const sharedEdit = await openMenuItem(host, "SharedRO", "editGroup");
+    expect(sharedEdit).toBeUndefined();
+
+    // 只读模式隐藏编辑入口。
+    await act(async () =>
+      root.render(<GroupSidebar {...sidebar} readOnly onEditGroup={editGroup} />),
+    );
+    expect(document.body.textContent).not.toContain("editGroup");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it("resizes the focused desktop sidebar with the arrow keys within its limits", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const initial = useUIStore.getState().sidebarWidth;

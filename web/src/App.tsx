@@ -746,12 +746,16 @@ export default function App({
           onOpenSidebar={onOpenParentSidebar || (() => setSidebarOpen(true))}
           onOpenGroupEdit={
             canManageGroups
-              ? () => {
-                  if (groupDoc) {
-                    setEditGroupTitle(groupDoc.title || "");
-                    setEditGroupTopic(groupDoc.topic || "");
-                    openModal("groupEdit");
-                  }
+              ? (targetGroupId?: string) => {
+                  const gid = String(targetGroupId || selectedGroupId || "").trim();
+                  if (!gid) return;
+                  const doc =
+                    groupDoc && String(groupDoc.group_id || "").trim() === gid ? groupDoc : null;
+                  const meta = groups.find((g) => String(g.group_id || "").trim() === gid);
+                  if (!doc && !meta) return;
+                  setEditGroupTitle(doc?.title ?? meta?.title ?? "");
+                  setEditGroupTopic(doc?.topic ?? meta?.topic ?? "");
+                  openModal("groupEdit");
                 }
               : undefined
           }
