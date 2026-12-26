@@ -118,21 +118,18 @@ describe("appearance choices inside their real hosts", () => {
           );
         expect(more.getAttribute("aria-expanded")).toBe("false");
         expect(folded.hidden).toBe(true);
-        expect(names(folded)).toEqual(["textScale"]);
+        expect(names(folded)).toEqual(["terminalLayout", "textScale"]);
         expect(names(preferences).filter((name) => !names(folded).includes(name))).toEqual([
           "theme",
           "language",
-          "terminalLayout",
         ]);
         const language = preferences.querySelector('[data-appearance-choice="language"]')!;
-        const terminalLayout = preferences.querySelector(
-          '[data-appearance-choice="terminalLayout"]',
-        )!;
+        const terminalLayout = folded.querySelector('[data-appearance-choice="terminalLayout"]')!;
         expect(
-          language.compareDocumentPosition(terminalLayout) & Node.DOCUMENT_POSITION_FOLLOWING,
+          language.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
         expect(
-          terminalLayout.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
+          more.compareDocumentPosition(terminalLayout) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
         for (const retired of ["style", "lcdBody", "lcdWidth", "lcdMotion", "pendingPrompts"]) {
           expect(

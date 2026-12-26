@@ -108,17 +108,6 @@ export function AppearancePreferences({
           { value: "ja", label: "日本語" },
         ]}
       />
-      <AppearanceChoice<TerminalPaneLimit>
-        name="terminalLayout"
-        label={t("terminalLayoutLabel")}
-        value={terminalPaneLimit}
-        onChange={setTerminalPaneLimit}
-        options={[
-          { value: 1, label: t("terminalLayoutSingle") },
-          { value: 2, label: t("terminalLayoutSplit2") },
-          { value: 4, label: t("terminalLayoutSplit4") },
-        ]}
-      />
       <button
         type="button"
         className="flex min-h-10 w-full items-center gap-2.5 rounded-[10px] px-2 text-left text-[13px] text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)] focus-visible:outline-2 pointer-coarse:min-h-11"
@@ -135,6 +124,17 @@ export function AppearancePreferences({
         />
       </button>
       <div id={moreId} hidden={!moreOpen}>
+        <AppearanceChoice<TerminalPaneLimit>
+          name="terminalLayout"
+          label={t("terminalLayoutLabel")}
+          value={terminalPaneLimit}
+          onChange={setTerminalPaneLimit}
+          options={[
+            { value: 1, label: t("terminalLayoutSingle") },
+            { value: 2, label: t("terminalLayoutSplit2") },
+            { value: 4, label: t("terminalLayoutSplit4") },
+          ]}
+        />
         {/* Each key shows or hides one reading; the reading order stays fixed. */}
         {statusBarChoices ? (
           <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
