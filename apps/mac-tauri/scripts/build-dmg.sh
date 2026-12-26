@@ -41,6 +41,12 @@ if [[ -n "${SIDECAR_BIN:-}" ]]; then
   EXTRA_CONFIG_ARGS+=(--config '{"bundle":{"externalBin":["binaries/cccc"]}}')
 fi
 
+# 支持通过 TAURI_UPDATER_PUBKEY 在打包期注入正式 minisign 公钥，避免仓库残留占位符
+if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+  PUBKEY_ESCAPED="${TAURI_UPDATER_PUBKEY//\"/\\\"}"
+  EXTRA_CONFIG_ARGS+=(--config "{\"plugins\":{\"updater\":{\"pubkey\":\"${PUBKEY_ESCAPED}\"}}}")
+fi
+
 # 本地未提供 minisign 私钥时自动关闭 updater 签名产物生成，确保本地构建零报错
 if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
   echo ">>> 未设置 TAURI_SIGNING_PRIVATE_KEY，跳过 updater 签名产物（本地构建模式）。"

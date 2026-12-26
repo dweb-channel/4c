@@ -2,7 +2,7 @@ name: Retry jobs without a runner
 
 on:
   workflow_run:
-    workflows: [CI, Shared workspace, Nightly, Release CCCC]
+    workflows: [CI, Shared workspace, Nightly, Release CCCC, "Release Apple Apps (Mac & iOS)"]
     types: [completed]
 
 permissions:

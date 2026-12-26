@@ -1,0 +1,157 @@
+name: Release Apple Apps (Mac & iOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing GitHub Release tag (e.g. v0.4.87) to attach the built Mac DMG"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apple-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mac-desktop:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.19.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build shared Web UI
+        run: node scripts/prepare_rust_web_assets.mjs --install-deps
+
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Install Rust 1.94.0 for Tauri 2 shell
+        run: rustup toolchain install 1.94.0 --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: apple-release-cccc-aarch64
+
+      - name: Build cccc release sidecar
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          touch web/dist/index.html
+          cargo build --release --locked --features standalone \
+            --target aarch64-apple-darwin \
+            -p cccc --bin cccc
+          strip target/aarch64-apple-darwin/release/cccc
+
+      - name: Install tauri-cli
+        run: |
+          unset RUSTUP_TOOLCHAIN
+          cargo +1.94.0 install tauri-cli --version "^2" --locked
+
+      - name: Import Apple Developer ID certificate (when configured)
+        if: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD || 'ci-temp-keychain' }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+      - name: Build 4C macOS App and DMG
+        env:
+          SKIP_WEB_BUILD: "1"
+          SIDECAR_BIN: ${{ github.workspace }}/target/aarch64-apple-darwin/release/cccc
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          ./apps/mac-tauri/scripts/build-dmg.sh
+
+      - name: Collect Mac release bundle artifacts
+        run: |
+          mkdir -p dist-mac
+          find apps/mac-tauri/src-tauri/target/release/bundle -type f \
+            \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \) \
+            -exec cp {} dist-mac/ \;
+          ls -la dist-mac
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cccc-mac-desktop-aarch64
+          path: dist-mac/*
+          if-no-files-found: error
+
+      - name: Upload Mac DMG to GitHub Release (on tag or explicit release_tag)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if gh release view "$TARGET_TAG" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" dist-mac/* --clobber
+          else
+            gh release create "$TARGET_TAG" dist-mac/* \
+              --title "4C Desktop ${TARGET_TAG}" \
+              --notes "macOS Desktop release bundle for ${TARGET_TAG}." \
+              --prerelease
+          fi
+
+  ios-verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@1.91.0
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Build dual-arch Rust XCFramework for iOS
+        run: ./apps/ios/scripts/build-rust-xcframework.sh --release
+
+      - name: Run iOS Companion core tests
+        run: cd apps/ios && swift test
+
+      - name: Build iOS App, NotificationServiceExtension, and Widgets
+        run: |
+          xcodebuild \
+            -project apps/ios/CCCCCompanion.xcodeproj \
+            -scheme CCCCCompanion \
+            -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO \
+            build
