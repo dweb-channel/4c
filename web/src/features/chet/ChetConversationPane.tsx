@@ -13,7 +13,7 @@ import { useChetDomId, useChetName, useChetScope } from "./chetScope";
 import { useVoiceViewedChetResults } from "../codexVoice/useVoiceViewedMessages";
 import { isAcpAuthenticationCode } from "../../utils/runtimeConfirmationKeys";
 import { ChetComposer } from "./ChetComposer";
-import { ChetLifecycleKey, ChetStopWorkButton } from "./ChetLifecycleKey";
+import { ChetLifecycleKey } from "./ChetLifecycleKey";
 import {
   chetConfirmationGeneration,
   chetDimTipKey,
@@ -251,21 +251,6 @@ export function ChetConversationPane({
             onReviewRecovery,
           }}
         />
-        {!pause && controller.analystWorking && desktopActivity !== "open" ? (
-          <div
-            className="flex flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 py-1.5 text-xs text-[var(--color-text-muted)]"
-            data-chet-working
-          >
-            <span
-              aria-hidden="true"
-              data-status-dot="active"
-              data-status-motion="working"
-              className="h-2 w-2 flex-none rounded-full bg-emerald-400"
-            />
-            <span>{t("chet.assistantWorking", { name })}</span>
-            <ChetStopWorkButton controller={controller} className="ml-auto !min-h-8" />
-          </div>
-        ) : null}
         {/* Covered: the draft stays, but nothing here can be typed or sent. */}
         <div inert={masked}>
           <ChetComposer
@@ -279,6 +264,8 @@ export function ChetConversationPane({
             storageAvailable={chet.storageAvailable}
             problem={chet.composerProblem}
             duplicateRisk={chet.duplicateRisk}
+            working={!pause && controller.analystWorking && desktopActivity !== "open"}
+            onStopWork={() => void controller.cancelInvestigation()}
             onText={chet.setText}
             onGroupTokens={chet.setGroupTokens}
             onAppendFiles={chet.appendFiles}

@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { AttachmentIcon, SendIcon } from "../../components/Icons";
+import { AttachmentIcon, SendIcon, StopIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import {
   pruneComposerGroupMentionTokens,
@@ -103,6 +103,8 @@ export function ChetComposer({
   onRetryLinkedGroups,
   onDismissProblem,
   onReviewRecovery,
+  working = false,
+  onStopWork,
   sendBlocked = "",
   pausedNotice,
 }: {
@@ -130,6 +132,9 @@ export function ChetComposer({
   onRetryLinkedGroups?: () => void;
   onDismissProblem(): void;
   onReviewRecovery(owners: ProcessRecoveryOwner[]): void;
+  /** Chet 当前正在处理任务：输入框为空时右下角切换为简洁停止按钮。 */
+  working?: boolean;
+  onStopWork?: () => void;
   /** Why nothing can be sent now (Chet is stopped); the draft stays editable. */
   sendBlocked?: string;
   /** What a stopped Chet says above the box, with the key that lets it take messages again. */
@@ -673,16 +678,32 @@ export function ChetComposer({
                 </div>
               ) : null}
             </div>
-            <Button
-              type="submit"
-              size="sm"
-              className="shrink-0 max-sm:min-h-11"
-              disabled={!canSend}
-              title={sendBlocked || undefined}
-            >
-              <SendIcon size={15} aria-hidden="true" />
-              {t("modals:chet.composer.send")}
-            </Button>
+            {working && onStopWork && !draft.trim() && files.length === 0 && !isUploading ? (
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                data-chet-stop-work
+                className="shrink-0 max-sm:min-h-11"
+                onClick={onStopWork}
+                aria-label={t("chat:stopActiveTurn", { defaultValue: "停止当前执行" })}
+                title={t("chat:stopActiveTurn", { defaultValue: "停止当前执行" })}
+              >
+                <StopIcon size={12} strokeWidth={1.6} aria-hidden="true" />
+                {t("chat:stopAction", { defaultValue: "停止" })}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="sm"
+                className="shrink-0 max-sm:min-h-11"
+                disabled={!canSend}
+                title={sendBlocked || undefined}
+              >
+                <SendIcon size={15} aria-hidden="true" />
+                {t("modals:chet.composer.send")}
+              </Button>
+            )}
           </div>
         </div>
       </div>

@@ -236,16 +236,19 @@ it("covers a stopped Chet's conversation with its Launch key, and explains an un
   expect(mask()).toBeNull();
   expect(composer().closest("[inert]")).toBeNull();
 
-  // Running: the working line keeps the cancel key, now words only.
+  // Running + empty draft: composer exposes the inline Stop button instead of a separate bar.
+  renderConversation(settled("running", { draft: "" }), working);
+  expect(host.querySelector("[data-chet-working]")).toBeNull();
+  expect(host.querySelector("[data-chet-stop-work]")).not.toBeNull();
+
+  // Running + non-empty draft: send remains enabled so follow-up messages can still be submitted.
   renderConversation(settled("running", { draft: "hello" }), working);
-  const cancel = host.querySelector("[data-chet-working]")?.querySelector("button");
-  expect(cancel?.textContent).toBe("actors:acpControls.cancel");
-  expect(cancel?.querySelector("svg")).toBeNull();
+  expect(host.querySelector("[data-chet-stop-work]")).toBeNull();
   expect(buttonByText("chet.composer.send")?.disabled).toBe(false);
 
-  // Not started: no line; a sent message starts Chet as before.
+  // Not started: no stop button; a sent message starts Chet as before.
   renderConversation(settled("not_started", { draft: "hello" }));
-  expect(host.querySelector("[data-chet-working]")).toBeNull();
+  expect(host.querySelector("[data-chet-stop-work]")).toBeNull();
   expect(buttonByText("chet.composer.send")?.disabled).toBe(false);
 });
 

@@ -447,7 +447,7 @@
     "deny": "Deny",
     "permission": "Permission required",
     "send": "Send",
-    "cancel": "Cancel current and queued inputs",
+    "cancel": "Stop",
     "input": "Additional instruction",
     "queued": "Queued inputs: {{count}}",
     "snapshotStale": "Status could not be refreshed. Showing the last update; checking again automatically.",

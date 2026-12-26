@@ -5,11 +5,13 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode 
 import { useTranslation } from "react-i18next";
 import {
   ChevronDownIcon,
+  ClockIcon,
   FileIcon,
   ImageIcon,
   MessageSquareQuoteIcon,
   VoiceWaveformIcon,
 } from "../../components/Icons";
+import { Loader2 } from "lucide-react";
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { Button } from "../../components/ui/button";
 import type { ChetTextRequest } from "../../services/api/chet";
@@ -542,6 +544,27 @@ function StateLine({
           : state === "completed" && item.outcomeShownLater
             ? t("chet.state.completedLater")
             : t(`chet.state.${state}`);
+  if (state === "queued" && item.source === "text") {
+    return (
+      <div
+        className="ml-auto flex w-fit items-center justify-end gap-1.5 pr-0.5 text-[11.5px] leading-4 text-[var(--color-text-muted)]"
+        data-chet-queued-indicator
+        data-chet-viewable={resultIds ? "true" : undefined}
+        data-chet-result-ids={resultIds}
+      >
+        <ClockIcon
+          size={12}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="shrink-0 opacity-75"
+        />
+        <span>{label}</span>
+      </div>
+    );
+  }
+
+  const isWorkingSpin = state === "working" || state === "preparing";
+
   return (
     <div className="space-y-1">
       <div
@@ -549,15 +572,25 @@ function StateLine({
         data-chet-viewable={resultIds ? "true" : undefined}
         data-chet-result-ids={resultIds}
       >
-        <span
-          aria-hidden="true"
-          data-status-dot={dot}
-          data-status-motion={state === "preparing" || state === "working" ? "working" : undefined}
-          className={classNames("h-2 w-2 flex-none rounded-full", DOT_CLASS[dot])}
-        />
+        {isWorkingSpin ? (
+          <Loader2
+            aria-hidden="true"
+            data-status-dot={dot}
+            data-status-motion="working"
+            className="h-3.5 w-3.5 flex-none animate-spin text-[var(--color-text-secondary)] motion-reduce:animate-none"
+            strokeWidth={1.85}
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            data-status-dot={dot}
+            className={classNames("h-2 w-2 flex-none rounded-full", DOT_CLASS[dot])}
+          />
+        )}
         <span
           className={classNames(
             "min-w-0 break-words",
+            isWorkingSpin && "workbench-live-shimmer font-medium",
             dot === "attention" && "text-amber-700 dark:text-amber-300",
             dot === "failed" && "text-rose-600 dark:text-rose-300",
           )}

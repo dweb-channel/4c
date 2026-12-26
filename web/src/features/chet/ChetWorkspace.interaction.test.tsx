@@ -338,12 +338,10 @@ describe("ChetWorkspace settings navigation", () => {
       };
       await render("analyst-1", false, true);
       const toggle = buttonByLabel(host, "codexVoiceShowAnalyst");
-      // While Activity is closed, no disabled Ctrl+C clutters the chat pane, and the chat cancel button stays available.
+      // While Activity is closed, no disabled Ctrl+C clutters the chat pane, and the composer stop button stays available.
       expect(host.querySelector("[data-chet-interrupt]")).toBeNull();
-      expect(host.querySelector("[data-chet-working]")).not.toBeNull();
-      expect(host.querySelector("[data-chet-working] button")?.textContent).toBe(
-        "actors:acpControls.cancel",
-      );
+      expect(host.querySelector("[data-chet-working]")).toBeNull();
+      expect(host.querySelector("[data-chet-stop-work]")).not.toBeNull();
 
       await act(async () => toggle.click());
       const signal = host.querySelector<HTMLButtonElement>(
