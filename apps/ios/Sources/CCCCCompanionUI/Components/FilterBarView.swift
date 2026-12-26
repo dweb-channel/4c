@@ -139,8 +139,6 @@ public struct FilterBarView: View {
                     }
                 }
             }
-            .padding(.top, 2)
-            .padding(.bottom, 10)
         }
     }
 
@@ -187,7 +185,7 @@ public struct FilterBarView: View {
                     .font(.system(size: 9, weight: .semibold))
             }
             .foregroundStyle(
-                selectedGroupKey == nil ? CompanionTheme.inkSecondary : CompanionTheme.inkPrimary
+                selectedGroupKey == nil ? CompanionTheme.inkSecondary : CompanionTheme.inkInverse
             )
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -195,8 +193,8 @@ public struct FilterBarView: View {
                 Capsule()
                     .fill(
                         selectedGroupKey == nil
-                            ? CompanionTheme.subtleFill.opacity(0.75)
-                            : CompanionTheme.subtleFill
+                            ? CompanionTheme.groupedSurface
+                            : CompanionTheme.accentCharcoal
                     )
             )
         }
@@ -229,7 +227,7 @@ public struct FilterBarView: View {
             .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(isSelected ? CompanionTheme.accentCharcoal : CompanionTheme.subtleFill.opacity(0.65))
+                    .fill(isSelected ? CompanionTheme.accentCharcoal : CompanionTheme.groupedSurface)
             )
         }
         .buttonStyle(TactileButtonStyle())

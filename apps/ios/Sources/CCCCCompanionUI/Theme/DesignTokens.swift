@@ -13,24 +13,34 @@ public enum CompanionTheme {
         adaptiveColor(light: 0xFFFFFF, dark: 0x0C0D0F)
     }
 
+    /// Apple 原生 HIG 分组列表画布（浅色系统浅灰 / 深色纯黑）。
+    public static var groupedCanvas: Color {
+        adaptiveColor(light: 0xF2F2F7, dark: 0x000000)
+    }
+
+    /// Apple 原生 HIG 分组容器表面（浅色纯白 / 深色温润深灰，靠明度分层无需硬描边）。
+    public static var groupedSurface: Color {
+        adaptiveColor(light: 0xFFFFFF, dark: 0x1C1C1E)
+    }
+
     public static var secondarySurface: Color {
-        adaptiveColor(light: 0xF5F5F4, dark: 0x16181C)
+        adaptiveColor(light: 0xF5F5F7, dark: 0x242426)
     }
 
     public static var elevatedSurface: Color {
-        adaptiveColor(light: 0xFFFFFF, dark: 0x1B1D22)
+        adaptiveColor(light: 0xFFFFFF, dark: 0x1C1C1E)
     }
 
     public static var subtleFill: Color {
-        adaptiveColor(light: 0xEFEFED, dark: 0x22252C)
+        adaptiveColor(light: 0xEBEBF0, dark: 0x2C2C2E)
     }
 
     public static var hairline: Color {
-        adaptiveColor(light: 0xE2E5EB, dark: 0x272A32)
+        adaptiveColor(light: 0xE5E5EA, dark: 0x2C2C2E)
     }
 
     public static var strongHairline: Color {
-        adaptiveColor(light: 0xCDD3DC, dark: 0x353944)
+        adaptiveColor(light: 0xD1D1D6, dark: 0x3A3A3C)
     }
 
     // MARK: - Typography Ink
@@ -92,7 +102,7 @@ public enum CompanionTheme {
     public enum Radius {
         public static let chip: CGFloat = 999
         public static let control: CGFloat = 10
-        public static let card: CGFloat = 14
+        public static let card: CGFloat = 16
         public static let sheet: CGFloat = 20
     }
 

@@ -90,14 +90,14 @@ struct NeedsYouLiveActivityWidget: Widget {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
-                Image(systemName: "checkmark.shield")
-                    .font(.caption2.weight(.semibold))
+                Image(systemName: "tray")
+                    .font(.caption2.weight(.medium))
             } compactTrailing: {
                 Text("\(context.state.totalNeedsYouCount)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .font(.caption.weight(.semibold).monospacedDigit())
             } minimal: {
                 Text("\(context.state.totalNeedsYouCount)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .font(.caption.weight(.semibold).monospacedDigit())
             }
         }
     }

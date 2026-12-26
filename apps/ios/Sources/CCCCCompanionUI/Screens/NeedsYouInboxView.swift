@@ -1,14 +1,14 @@
 import CCCCCompanionCore
 import SwiftUI
 
-/// 首屏：极简平铺 `Needs You` 收件箱。
+/// 首屏：纯正 Apple HIG 分组极简 `Needs You` 收件箱。
 ///
 /// 布局克制聚焦：
-/// - 导航栏大标题 + 右侧轻量 Hosts 入口与 QR 扫码图标；
+/// - 浅色系统浅灰画布 + 纯白无描边大圆角分组容器 + 极细分隔线；深色纯黑画布 + 温润深灰容器；
 /// - 搜索框按需下拉展开，不常驻抢占首屏；
 /// - 单 Host 且活跃 Group ≤ 1 时隐藏顶部筛选；多 Host/Group 收口为最多 1 行轻切换；
-/// - 主体只呈现「现在要你拍板的事」全宽细分隔线平铺流；
-/// - `Working` 与 `Settled` 默认折叠收于底部两行极简折叠项，按需展开。
+/// - 顶部连接/同步异常用一行极简「圆点 + 短句」交代，绝不用厚重彩色横幅；
+/// - 主体只呈现「现在要你拍板的事」；`Working` 与 `Settled` 默认折叠收于底部独立分组容器。
 public struct NeedsYouInboxView: View {
     @Bindable var store: CompanionStore
     let onSelectRow: (InboxRowModel) -> Void
@@ -36,7 +36,14 @@ public struct NeedsYouInboxView: View {
 
     public var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
+            LazyVStack(alignment: .leading, spacing: CompanionTheme.Spacing.md, pinnedViews: []) {
+                // 顶部一行极简连接状态（全健康时克制交代，有异常/离线待发时一键直达处理）
+                if !store.hosts.isEmpty {
+                    connectionStatusLine
+                        .padding(.horizontal, CompanionTheme.Spacing.md + 4)
+                        .padding(.top, 2)
+                }
+
                 FilterBarView(
                     hosts: store.hosts,
                     hostStates: store.hostStates,
@@ -45,25 +52,17 @@ public struct NeedsYouInboxView: View {
                     selectedGroupKey: $store.selectedGroupKey
                 )
 
-                // 单 Host 离线/撤销与离线队列内联条（彼此隔离，绝不遮挡正常 Host 数据）
-                if !store.pendingOfflineActions.isEmpty || !store.unhealthyHosts.isEmpty {
-                    statusStrip
-                        .padding(.horizontal, CompanionTheme.Spacing.md)
-                        .padding(.bottom, CompanionTheme.Spacing.sm)
-                }
-
-                // 主体：待拍板平铺流
+                // 主体：待拍板极简分组容器
                 needsYouStream
 
-                // 底部次要分区：Working 与 Settled 默认折叠，把首屏呼吸感还给核心待办
+                // 底部次要分区：Working 与 Settled 默认折叠收于纯白分组容器
                 if !store.workingGroups.isEmpty || !store.settledRows.isEmpty {
                     secondaryCollapsedSections
-                        .padding(.top, CompanionTheme.Spacing.sm)
                 }
             }
             .padding(.bottom, CompanionTheme.Spacing.xl)
         }
-        .background(CompanionTheme.canvas.ignoresSafeArea())
+        .background(CompanionTheme.groupedCanvas.ignoresSafeArea())
         .refreshable {
             await store.refreshAll()
         }
@@ -84,14 +83,9 @@ public struct NeedsYouInboxView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: onOpenHosts) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(hostsIndicatorColor)
-                            .frame(width: 6, height: 6)
-                        Text("Hosts")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(CompanionTheme.inkPrimary)
+                    Text("Hosts")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(CompanionTheme.inkPrimary)
                 }
                 .accessibilityLabel("Manage paired hosts")
 
@@ -103,6 +97,63 @@ public struct NeedsYouInboxView: View {
                 .accessibilityLabel("Scan pairing QR code")
             }
         }
+    }
+
+    // MARK: - Top One-Line Connection Status
+
+    private var connectionStatusLine: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 7, height: 7)
+
+            if !store.unhealthyHosts.isEmpty {
+                Button(action: onOpenHosts) {
+                    Text(unhealthySummaryText)
+                        .font(.footnote)
+                        .foregroundStyle(CompanionTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+            } else if !store.pendingOfflineActions.isEmpty {
+                Text("\(store.pendingOfflineActions.count) queued offline")
+                    .font(.footnote)
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                Button("Retry") {
+                    Task { await store.flushOfflineQueue() }
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(CompanionTheme.inkPrimary)
+            } else {
+                Text(healthySummaryText)
+                    .font(.footnote)
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var statusDotColor: Color {
+        if !store.unhealthyHosts.isEmpty { return CompanionTheme.approvalAmber }
+        if !store.pendingOfflineActions.isEmpty { return CompanionTheme.approvalAmber }
+        return CompanionTheme.settledEmerald
+    }
+
+    private var healthySummaryText: String {
+        if store.hosts.count == 1, let only = store.hosts.first {
+            return "Connected to \(only.displayName)"
+        }
+        return "\(store.hosts.count) hosts connected"
+    }
+
+    private var unhealthySummaryText: String {
+        let count = store.unhealthyHosts.count
+        if count == 1, let first = store.unhealthyHosts.first {
+            return "\(first.displayName) unreachable"
+        }
+        return "\(count) hosts unreachable"
     }
 
     // MARK: - Primary Needs You Stream
@@ -126,8 +177,6 @@ public struct NeedsYouInboxView: View {
         } else {
             let rows = store.needsYouRows
             LazyVStack(spacing: 0) {
-                insetDivider(leading: 0)
-
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     NeedsYouRowCard(
                         row: row,
@@ -161,9 +210,17 @@ public struct NeedsYouInboxView: View {
                         removal: .opacity.combined(with: .move(edge: .top))
                     ))
 
-                    insetDivider(leading: index < rows.count - 1 ? 34 : 0)
+                    if index < rows.count - 1 {
+                        insetDivider(leading: 34)
+                    }
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                    .fill(CompanionTheme.groupedSurface)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
+            .padding(.horizontal, CompanionTheme.Spacing.md)
             .animation(CompanionMotion.snappy, value: rows.map(\.id))
         }
     }
@@ -187,6 +244,8 @@ public struct NeedsYouInboxView: View {
                 if showWorking {
                     let groups = store.workingGroups
                     VStack(spacing: 0) {
+                        insetDivider(leading: CompanionTheme.Spacing.md)
+
                         ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                             HStack(spacing: 12) {
                                 Circle()
@@ -231,7 +290,9 @@ public struct NeedsYouInboxView: View {
                     .transition(.opacity)
                 }
 
-                insetDivider(leading: store.settledRows.isEmpty ? 0 : CompanionTheme.Spacing.md)
+                if !store.settledRows.isEmpty {
+                    insetDivider(leading: CompanionTheme.Spacing.md)
+                }
             }
 
             if !store.settledRows.isEmpty {
@@ -249,6 +310,8 @@ public struct NeedsYouInboxView: View {
                 if showSettled {
                     let settled = store.settledRows
                     LazyVStack(spacing: 0) {
+                        insetDivider(leading: CompanionTheme.Spacing.md)
+
                         ForEach(Array(settled.enumerated()), id: \.element.id) { index, row in
                             NeedsYouRowCard(
                                 row: row,
@@ -269,10 +332,14 @@ public struct NeedsYouInboxView: View {
                     }
                     .transition(.opacity)
                 }
-
-                insetDivider(leading: 0)
             }
         }
+        .background(
+            RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                .fill(CompanionTheme.groupedSurface)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
+        .padding(.horizontal, CompanionTheme.Spacing.md)
     }
 
     private func collapsibleHeaderRow(
@@ -284,7 +351,7 @@ public struct NeedsYouInboxView: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text("\(title) · \(count)")
-                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .font(.subheadline.weight(.medium).monospacedDigit())
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -293,65 +360,10 @@ public struct NeedsYouInboxView: View {
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
             .padding(.horizontal, CompanionTheme.Spacing.md)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    // MARK: - Inline Status Strip
-
-    private var statusStrip: some View {
-        VStack(spacing: 6) {
-            if !store.pendingOfflineActions.isEmpty {
-                HStack(spacing: CompanionTheme.Spacing.xs) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(CompanionTheme.approvalAmber)
-                    Text("\(store.pendingOfflineActions.count) queued offline")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(CompanionTheme.inkPrimary)
-                    Spacer()
-                    Button("Retry") {
-                        Task { await store.flushOfflineQueue() }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(CompanionTheme.inkPrimary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(CompanionTheme.approvalAmber.opacity(0.10))
-                )
-            }
-
-            if !store.unhealthyHosts.isEmpty {
-                let names = store.unhealthyHosts.map(\.displayName).joined(separator: ", ")
-                Button(action: onOpenHosts) {
-                    HStack(spacing: CompanionTheme.Spacing.xs) {
-                        Image(systemName: "wifi.exclamationmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(CompanionTheme.errorCrimson)
-                        Text("\(names) unreachable")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(CompanionTheme.inkPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(CompanionTheme.inkTertiary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(CompanionTheme.errorCrimson.opacity(0.08))
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
     }
 
     // MARK: - Helpers
@@ -361,11 +373,5 @@ public struct NeedsYouInboxView: View {
             .fill(CompanionTheme.hairline)
             .frame(height: 0.5)
             .padding(.leading, leading)
-    }
-
-    private var hostsIndicatorColor: Color {
-        if store.hosts.isEmpty { return CompanionTheme.inkTertiary }
-        if !store.unhealthyHosts.isEmpty { return CompanionTheme.approvalAmber }
-        return CompanionTheme.settledEmerald
     }
 }

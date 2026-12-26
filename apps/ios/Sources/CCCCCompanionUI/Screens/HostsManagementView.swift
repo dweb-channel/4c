@@ -28,6 +28,19 @@ public struct HostsManagementView: View {
     public var body: some View {
         NavigationStack {
             List {
+                // 顶部一行极简连接状态交代
+                Section {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(overallStatusColor)
+                            .frame(width: 8, height: 8)
+                        Text(overallStatusText)
+                            .font(.subheadline)
+                            .foregroundStyle(CompanionTheme.inkPrimary)
+                    }
+                    .padding(.vertical, 2)
+                }
+
                 // 已配对 Hosts
                 Section {
                     if store.hosts.isEmpty {
@@ -157,25 +170,40 @@ public struct HostsManagementView: View {
         }
     }
 
+    private var overallStatusColor: Color {
+        if store.hosts.isEmpty { return CompanionTheme.inkTertiary }
+        if !store.unhealthyHosts.isEmpty { return CompanionTheme.approvalAmber }
+        return CompanionTheme.settledEmerald
+    }
+
+    private var overallStatusText: String {
+        if store.hosts.isEmpty { return "No hosts paired" }
+        let unhealthy = store.unhealthyHosts.count
+        if unhealthy == 0 {
+            return store.hosts.count == 1
+                ? "Connected"
+                : "All \(store.hosts.count) hosts connected"
+        }
+        return "\(unhealthy) of \(store.hosts.count) hosts unreachable"
+    }
+
     private func hostRow(_ host: HostRecord) -> some View {
         let state = store.hostStates[host.hostId] ?? (host.isRevoked ? .revoked : .online)
-        return VStack(alignment: .leading, spacing: 8) {
+        let scopesSummary = host.scopes.map(\.displayName).joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 HostStatusDot(state: state)
                 Text(host.displayName)
-                    .font(.body.weight(.semibold))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(CompanionTheme.inkPrimary)
                 if host.isDemo {
                     Text("Preview")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(CompanionTheme.inkSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(CompanionTheme.subtleFill))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(CompanionTheme.inkTertiary)
                 }
                 Spacer()
                 Text(state.label)
-                    .font(.caption.weight(.medium))
+                    .font(.caption)
                     .foregroundStyle(state.isHealthy ? CompanionTheme.settledEmerald : CompanionTheme.errorCrimson)
             }
 
@@ -184,20 +212,15 @@ public struct HostsManagementView: View {
                 .foregroundStyle(CompanionTheme.inkTertiary)
                 .lineLimit(1)
 
-            HStack(spacing: 6) {
-                ForEach(host.scopes) { scope in
-                    Text(scope.displayName)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(CompanionTheme.inkSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(CompanionTheme.subtleFill))
-                }
+            HStack {
+                Text(scopesSummary)
+                    .font(.caption)
+                    .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
                 Button("Disconnect") {
                     hostPendingRevoke = host
                 }
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(CompanionTheme.errorCrimson)
                 .buttonStyle(.borderless)
             }
