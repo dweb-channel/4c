@@ -52,6 +52,30 @@ fn reminders_stop_at_the_limit_and_then_reach_the_user_once() {
 }
 
 #[test]
+fn a_reported_task_is_followed_up_again_once_the_reason_went_away_or_changed() {
+    let start = Utc::now();
+    let mut memory = GroupMemory::default();
+    let mut check = |member: Member, minutes: i64| {
+        let now = start + Duration::minutes(minutes);
+        let (next, found) = judge(&[task(member, start)], Some(&memory), true, ON, now);
+        memory = next;
+        (found.ask.len(), found.escalate.len())
+    };
+    // The user is told about the prompt once and answers it; then the member stops.
+    assert_eq!(check(Member::WaitingForPerson, 15), (0, 1));
+    assert_eq!(check(Member::WaitingForPerson, 30), (0, 0));
+    assert_eq!(check(Member::Working, 45), (0, 0));
+    assert_eq!(check(Member::Quiet, 60), (1, 0));
+    assert_eq!(check(Member::Quiet, 90), (1, 0));
+    assert_eq!(check(Member::Quiet, 120), (0, 1));
+    assert_eq!(check(Member::Quiet, 150), (0, 0));
+    // Another reason without a pause, then the first one again after work went on.
+    assert_eq!(check(Member::WaitingForPerson, 165), (0, 1));
+    assert_eq!(check(Member::Working, 180), (0, 0));
+    assert_eq!(check(Member::WaitingForPerson, 195), (0, 1));
+}
+
+#[test]
 fn assigned_work_nobody_began_is_followed_up_only_while_the_member_is_free() {
     let start = Utc::now();
     let planned = |member, moved_at| Task {

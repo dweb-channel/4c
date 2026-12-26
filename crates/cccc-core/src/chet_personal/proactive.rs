@@ -57,6 +57,9 @@ pub struct Stalled {
     pub nudges: u32,
     pub nudged_at: Option<String>,
     pub escalated: bool,
+    /// What the user was told. Another reason, or the same one after it went away, is news.
+    #[serde(default)]
+    pub reason: Option<ItemKind>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

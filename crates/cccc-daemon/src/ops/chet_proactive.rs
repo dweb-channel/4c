@@ -134,7 +134,17 @@ fn judge(
                 revision: task.revision,
                 ..Stalled::default()
             });
-        if let Some(reason) = stuck(task, settings, now)
+        let reason = stuck(task, settings, now);
+        if state.escalated {
+            // A record from before reasons were kept takes the present one.
+            state.reason = state.reason.or(reason);
+            // The reminders already sent still count: the same ones are never sent twice.
+            state.escalated = reason.is_some() && reason == state.reason;
+        }
+        if !state.escalated {
+            state.reason = None;
+        }
+        if let Some(reason) = reason
             && !state.escalated
         {
             let waited = state
@@ -146,6 +156,7 @@ fn judge(
             let hopeless = reason == ItemKind::WaitingForPerson || !foreman_listens;
             if hopeless || (waited && state.nudges >= settings.max_nudges) {
                 state.escalated = true;
+                state.reason = Some(reason);
                 found.escalate.push((task.clone(), reason));
             } else if waited && found.ask.len() < MAX_ITEMS {
                 state.nudges += 1;

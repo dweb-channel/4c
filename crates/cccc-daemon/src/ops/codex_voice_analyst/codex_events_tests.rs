@@ -377,12 +377,62 @@ fn clears_pending_interactions_by_rpc_id_and_turn_completion() {
     assert_eq!(pending.descriptors().len(), 3);
 
     // Completing/cancelling turn-1 clears turn-1 and unscoped entries, keeping turn-2.
-    pending.clear_for_turn("turn-1");
+    pending.clear_for_turn(&json!({"threadId": "th-1", "turn": {"id": "turn-1"}}));
     let remaining = pending.descriptors();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0]["title"], "Two");
 
     // Completing turn-2 empties the table.
-    pending.clear_for_turn("turn-2");
+    pending.clear_for_turn(&json!({"threadId": "th-1", "turn": {"id": "turn-2"}}));
+    assert!(pending.descriptors().is_empty());
+}
+
+#[test]
+fn a_sub_agents_turn_leaves_the_main_reply_and_its_cards_alone() {
+    let item = |method: &str, extra: Value| {
+        let mut params = json!({"threadId": "main", "turnId": "t-1"});
+        params
+            .as_object_mut()
+            .expect("params")
+            .extend(extra.as_object().expect("fields").clone());
+        json!({"method": method, "params": params})
+    };
+    let mut normalizer = CodexStreamNormalizer::default();
+    for (id, phase) in [("note", "commentary"), ("reply", "final_answer")] {
+        normalizer.normalize(item(
+            "item/started",
+            json!({"item": {"id": id, "type": "agentMessage", "phase": phase}}),
+        ));
+    }
+    let delta = |id: &str| {
+        item(
+            "item/agentMessage/delta",
+            json!({"itemId": id, "delta": "Done."}),
+        )
+    };
+    assert_eq!(normalizer.normalize(delta("reply")).len(), 1);
+    let mut pending = CodexPendingInteractions::default();
+    let ask = item(
+        "mcpServer/elicitation/request",
+        json!({"turnId": null, "serverName": "github", "message": "Auth"}),
+    );
+    let mut request = ask;
+    request["id"] = json!(1);
+    pending.register(&request).expect("card");
+
+    for method in ["turn/started", "turn/completed"] {
+        let turn = json!({"threadId": "child", "turn": {"id": "c-1"}});
+        normalizer.normalize(json!({"method": method, "params": turn}));
+        pending.clear_for_turn(&turn);
+    }
+
+    assert!(normalizer.normalize(delta("note")).is_empty());
+    let completed = item(
+        "item/completed",
+        json!({"item": {"id": "reply", "type": "agentMessage", "text": "Done."}}),
+    );
+    assert!(normalizer.normalize(completed).is_empty());
+    assert_eq!(pending.descriptors().len(), 1);
+    pending.clear_for_turn(&json!({"threadId": "main", "turn": {"id": "t-1"}}));
     assert!(pending.descriptors().is_empty());
 }

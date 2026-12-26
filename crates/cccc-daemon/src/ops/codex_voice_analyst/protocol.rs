@@ -529,11 +529,7 @@ fn dispatch_inbound_message(
         }
         Some("turn/completed") => {
             if let Ok(mut pending) = interactions.lock() {
-                let turn_id = message
-                    .pointer("/params/turn/id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                pending.clear_for_turn(turn_id);
+                pending.clear_for_turn(message.get("params").unwrap_or(&Value::Null));
             }
         }
         _ => {}

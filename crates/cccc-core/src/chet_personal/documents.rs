@@ -5,7 +5,8 @@
 //! those changes afterwards and records them, so the user can see and undo each one.
 //! Two limits hold for them. Text that seems to hold a credential never enters the history;
 //! the file is reported until it is cleaned. A SOUL.md changed while Chet worked only on
-//! another member's message is put back, and the change waits for the user in the history.
+//! another member's message is put back, whatever it holds. The change waits for the user in
+//! the history, without its text when that may not be kept.
 use super::{load, load_lines, locked, push_line, secrets};
 use crate::chet_history::{Record, Store};
 use crate::{HomeLayout, codex_voice_settings, fs as files};
@@ -77,6 +78,26 @@ pub struct Change {
     pub removed: usize,
     /// What the user gets by restoring: the text before this change, or the refused text.
     pub snapshot: String,
+    /// Why a refused text was not kept, so it cannot be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<Withheld>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Withheld {
+    Secret,
+    TooLong,
+}
+
+impl Withheld {
+    fn of(text: &str) -> Option<Self> {
+        if text.len() > MAX_BYTES {
+            Some(Self::TooLong)
+        } else {
+            secrets::contains_secret(text).then_some(Self::Secret)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -127,6 +148,15 @@ fn write(folder: &Path, file: File, text: &str) -> Result<(), Error> {
     Ok(files::atomic_write_preserving_mode(&path, text.as_bytes())?)
 }
 
+/// Undo a refused change. A link goes itself; the file it names stays as it is.
+fn put_back(folder: &Path, file: File, text: &str) -> io::Result<()> {
+    let path = folder.join(file.name());
+    if path.symlink_metadata()?.is_symlink() {
+        fs::remove_file(&path)?;
+    }
+    files::atomic_write_preserving_mode(&path, text.as_bytes())
+}
+
 fn change(file: File, origin: Origin, before: &str, after: &str) -> Change {
     let (mut added, mut removed) = (0, 0);
     let (mut first_added, mut first_removed) = (None, None);
@@ -158,6 +188,7 @@ fn change(file: File, origin: Origin, before: &str, after: &str) -> Change {
             _ => before,
         }
         .to_owned(),
+        withheld: None,
     }
 }
 
@@ -222,7 +253,13 @@ fn refused(home: &HomeLayout, folder: &Path, file: File) -> io::Result<bool> {
     if file != File::Soul || home.chet().is_some() {
         return Ok(false);
     }
-    let changed_at = DateTime::<Utc>::from(fs::metadata(folder.join(file.name()))?.modified()?);
+    let path = folder.join(file.name());
+    // A new link can name an old file, so the link's own time counts too.
+    let changed_at = path
+        .metadata()?
+        .modified()?
+        .max(path.symlink_metadata()?.modified()?);
+    let changed_at = DateTime::<Utc>::from(changed_at);
     let page = Store::for_home(home)
         .page(None, 100)
         .map_err(io::Error::other)?;
@@ -236,24 +273,33 @@ fn reconcile_locked(home: &HomeLayout, root: &Path, folder: &Path) -> io::Result
         let Some(text) = read(folder, file)? else {
             continue;
         };
-        if known.get(&file) == Some(&text)
-            || text.len() > MAX_BYTES
-            || secrets::contains_secret(&text)
+        if known.get(&file) == Some(&text) {
+            continue;
+        }
+        let withheld = Withheld::of(&text);
+        if let Some(before) = known.get(&file)
+            && refused(home, folder, file)?
         {
+            if let Err(error) = put_back(folder, file, before) {
+                // Never accepted: the next check tries again.
+                tracing::warn!(%error, "a refused change could not be put back yet");
+                continue;
+            }
+            let mut entry = change(file, Origin::Refused, before, &text);
+            if withheld.is_some() {
+                entry.withheld = withheld;
+                entry.excerpt.clear();
+                entry.snapshot.clear();
+            }
+            push_line(&root.join(HISTORY), entry, KEPT_CHANGES)?;
+            continue;
+        }
+        if withheld.is_some() {
             continue;
         }
         if let Some(before) = known.get(&file) {
-            let refuse = refused(home, folder, file)? && write(folder, file, before).is_ok();
-            let origin = if refuse {
-                Origin::Refused
-            } else {
-                Origin::Folder
-            };
-            let entry = change(file, origin, before, &text);
+            let entry = change(file, Origin::Folder, before, &text);
             push_line(&root.join(HISTORY), entry, KEPT_CHANGES)?;
-            if refuse {
-                continue;
-            }
         }
         known.insert(file, text);
         files::write_secret_json(&root.join(KNOWN), &known)?;
@@ -327,11 +373,15 @@ pub fn restore(home: &HomeLayout, id: Uuid) -> Result<(), Error> {
         .file;
     let folder = codex_voice_settings::workdir(home)?;
     replace(home, &folder, file, Origin::Restore, |root, _| {
-        load_lines::<Change>(&root.join(HISTORY))?
+        let change = load_lines::<Change>(&root.join(HISTORY))?
             .into_iter()
             .find(|change| change.id == id)
-            .map(|change| change.snapshot)
-            .ok_or(Error::UnknownChange)
+            .ok_or(Error::UnknownChange)?;
+        match change.withheld {
+            Some(Withheld::Secret) => Err(Error::Secret),
+            Some(Withheld::TooLong) => Err(Error::TooLong),
+            None => Ok(change.snapshot),
+        }
     })
 }
 

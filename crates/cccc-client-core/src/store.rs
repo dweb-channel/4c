@@ -3,15 +3,20 @@
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use cccc_contracts::Event;
 use cccc_contracts::companion::DeviceScope;
 use cccc_contracts::needs_you::NeedsYouSummary;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, params,
+};
 
 use crate::{ActionRequest, ActionState, ActionView, ClientError};
 
 const SCHEMA_VERSION: i64 = 1;
+/// The app and its notification extension open the same file; one waits for the other.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGES_KEPT_PER_GROUP: i64 = 500;
 const FINISHED_ACTIONS_KEPT: i64 = 200;
 
@@ -73,14 +78,17 @@ pub(crate) struct Store(Mutex<Connection>);
 impl Store {
     pub fn open(path: &Path) -> Result<Self, ClientError> {
         let mut db = Connection::open(path)?;
+        db.busy_timeout(BUSY_TIMEOUT)?;
+        use_write_ahead_log(&db)?;
         // Overwrite deleted rows, so a revoked Host's messages do not linger.
         db.pragma_update(None, "secure_delete", true)?;
         db.pragma_update(None, "foreign_keys", true)?;
-        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        // Read the version under the write lock: two processes can open a new file together.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
-            SCHEMA_VERSION => {}
+            SCHEMA_VERSION => drop(tx),
             0 => {
-                let tx = db.transaction()?;
                 tx.execute_batch(SCHEMA)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
@@ -164,13 +172,14 @@ impl Store {
     pub fn remove_host(&self, host_id: &str) -> Result<(), ClientError> {
         self.db()
             .execute("DELETE FROM hosts WHERE host_id = ?1", [host_id])?;
+        self.empty_log();
         Ok(())
     }
 
     /// Clears everything held for a revoked pairing. Returns `false` when the
     /// refusal was for an older pairing that has already been replaced.
     pub fn revoke(&self, host: &Host) -> Result<bool, ClientError> {
-        self.write(|tx| {
+        let revoked = self.write(|tx| {
             let changed = tx.execute(
                 "UPDATE hosts SET revoked = 1, push_device_id = NULL
                  WHERE host_id = ?1 AND device_id = ?2",
@@ -186,7 +195,11 @@ impl Store {
                 )?;
             }
             Ok(true)
-        })
+        })?;
+        if revoked {
+            self.empty_log();
+        }
+        Ok(revoked)
     }
 
     pub fn put_inbox(&self, host: &Host, summary: &NeedsYouSummary) -> Result<(), ClientError> {
@@ -387,6 +400,19 @@ impl Store {
         )? == 1)
     }
 
+    /// The write-ahead log still holds what was just deleted. When another process is
+    /// reading, the log stays until a later checkpoint; the deletion itself is done.
+    fn empty_log(&self) {
+        let emptied = self
+            .db()
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            });
+        if !matches!(emptied, Ok(0)) {
+            tracing::warn!("the cache log could not be emptied yet");
+        }
+    }
+
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -396,7 +422,9 @@ impl Store {
         change: impl FnOnce(&Transaction<'_>) -> Result<T, ClientError>,
     ) -> Result<T, ClientError> {
         let mut db = self.db();
-        let tx = db.transaction()?;
+        // Taking the write lock up front waits for the other process. A transaction that
+        // reads first fails at once if the other one wrote in between.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = change(&tx)?;
         tx.commit()?;
         Ok(result)
@@ -454,4 +482,75 @@ fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, name: &str) -> rus
     serde_json::from_str(&text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     })
+}
+
+/// SQLite does not apply its busy timeout to this switch, so two processes opening a new
+/// file together need a wait here.
+fn use_write_ahead_log(db: &Connection) -> rusqlite::Result<()> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match db.pragma_update(None, "journal_mode", "WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(id: &str) -> Host {
+        Host {
+            host_id: id.into(),
+            base_url: "https://host.test/".into(),
+            label: String::new(),
+            device_id: "device".into(),
+            scopes: Vec::new(),
+            credential: "key".into(),
+            push_device_id: None,
+            revoked: false,
+        }
+    }
+
+    #[test]
+    fn two_processes_share_the_cache_and_a_revocation_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("cache.db");
+        // Each connection has its own locks, as in the app and its extension.
+        std::thread::scope(|scope| {
+            for writer in ["app", "extension"] {
+                let path = &path;
+                scope.spawn(move || {
+                    let store = Store::open(path).expect("open");
+                    let host = host(writer);
+                    store.put_host(&host).expect("host");
+                    for count in 0..100 {
+                        let mut event = Event::new("chat.message", "g_1");
+                        event.id = format!("{writer}-{count}");
+                        event.data.insert("text".into(), "private words".into());
+                        store
+                            .put_messages(&host, "g_1", &[event], false)
+                            .expect("write");
+                        store.messages(writer, "g_1", 10).expect("read");
+                    }
+                });
+            }
+        });
+        let store = Store::open(&path).expect("open");
+        for writer in ["app", "extension"] {
+            let kept = store.messages(writer, "g_1", 200).expect("messages");
+            assert_eq!(kept.len(), 100);
+            assert!(store.revoke(&host(writer)).expect("revoke"));
+        }
+        for file in std::fs::read_dir(folder.path()).expect("files") {
+            let bytes = std::fs::read(file.expect("file").path()).expect("bytes");
+            assert!(!bytes.windows(13).any(|part| part == b"private words"));
+        }
+    }
 }

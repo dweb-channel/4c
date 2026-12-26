@@ -36,8 +36,16 @@ impl AgentMessagePhase {
 /// frames (which carry only `itemId`) can drop `commentary` narration while
 /// keeping `final_answer` / `partial_answer` and falling back to `direct_reply`
 /// segmentation when `phase` is absent.
+///
+/// Sub-agents share the connection but run on threads of their own, so each
+/// thread keeps its own turn.
 #[derive(Debug, Default)]
 pub(super) struct CodexStreamNormalizer {
+    threads: HashMap<String, TurnItems>,
+}
+
+#[derive(Debug, Default)]
+struct TurnItems {
     item_phases: HashMap<String, Option<AgentMessagePhase>>,
     streamed_items: HashSet<String>,
     reasoning_parts_seen: HashSet<String>,
@@ -49,32 +57,36 @@ impl CodexStreamNormalizer {
             return Vec::new();
         };
         let params = message.get("params").unwrap_or(&Value::Null);
+        let thread = thread_id(params);
+        if matches!(method, "turn/started" | "turn/completed") {
+            self.threads.remove(thread);
+            return vec![message];
+        }
+        if method == "turn/plan/updated" {
+            return plan_updated(params);
+        }
+        if !method.starts_with("item/") {
+            // Session, rate-limit and status notifications consumed by `output.rs`.
+            return vec![message];
+        }
+        let items = self.threads.entry(thread.to_owned()).or_default();
         match method {
-            "turn/started" => {
-                self.reset_turn_state();
-                vec![message]
-            }
-            "turn/completed" => {
-                self.reset_turn_state();
-                vec![message]
-            }
-            "item/started" => self.handle_item_started(params),
-            "item/completed" => self.handle_item_completed(params),
-            "item/agentMessage/delta" => self.handle_agent_message_delta(message),
-            "item/reasoning/summaryPartAdded" => self.handle_reasoning_part_added(params),
-            "item/reasoning/summaryTextDelta" => self.handle_reasoning_text_delta(params),
-            "turn/plan/updated" => self.handle_plan_updated(params),
-            // Pass through session/rate-limit/status notifications consumed by `output.rs`.
+            "item/started" => items.handle_item_started(params),
+            "item/completed" => items.handle_item_completed(params),
+            "item/agentMessage/delta" => items.handle_agent_message_delta(message),
+            "item/reasoning/summaryPartAdded" => items.handle_reasoning_part_added(params),
+            "item/reasoning/summaryTextDelta" => items.handle_reasoning_text_delta(params),
             _ => vec![message],
         }
     }
+}
 
-    fn reset_turn_state(&mut self) {
-        self.item_phases.clear();
-        self.streamed_items.clear();
-        self.reasoning_parts_seen.clear();
-    }
+/// The thread a notification or request names, or `""`.
+fn thread_id(params: &Value) -> &str {
+    params["threadId"].as_str().unwrap_or_default().trim()
+}
 
+impl TurnItems {
     fn handle_item_started(&mut self, params: &Value) -> Vec<Value> {
         let Some(item) = params.get("item") else {
             return Vec::new();
@@ -192,32 +204,32 @@ impl CodexStreamNormalizer {
         }
         vec![frame(params, ProtocolEvent::ThoughtDelta(delta))]
     }
+}
 
-    fn handle_plan_updated(&self, params: &Value) -> Vec<Value> {
-        let Some(plan) = params.get("plan").and_then(Value::as_array) else {
-            return Vec::new();
-        };
-        let entries: Vec<Value> = plan
-            .iter()
-            .take(MAX_PLAN_ENTRIES)
-            .filter_map(|step| {
-                let content = step.get("step").and_then(Value::as_str)?.trim();
-                if content.is_empty() {
-                    return None;
-                }
-                let status = match step.get("status").and_then(Value::as_str) {
-                    Some("completed") => "completed",
-                    Some("inProgress" | "in_progress") => "in_progress",
-                    _ => "pending",
-                };
-                Some(json!({"content": content, "status": status}))
-            })
-            .collect();
-        if entries.is_empty() {
-            return Vec::new();
-        }
-        vec![frame(params, ProtocolEvent::Plan(entries.into()))]
+fn plan_updated(params: &Value) -> Vec<Value> {
+    let Some(plan) = params.get("plan").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let entries: Vec<Value> = plan
+        .iter()
+        .take(MAX_PLAN_ENTRIES)
+        .filter_map(|step| {
+            let content = step.get("step").and_then(Value::as_str)?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let status = match step.get("status").and_then(Value::as_str) {
+                Some("completed") => "completed",
+                Some("inProgress" | "in_progress") => "in_progress",
+                _ => "pending",
+            };
+            Some(json!({"content": content, "status": status}))
+        })
+        .collect();
+    if entries.is_empty() {
+        return Vec::new();
     }
+    vec![frame(params, ProtocolEvent::Plan(entries.into()))]
 }
 
 fn item_failed(item_type: &str, item: &Value) -> bool {
@@ -421,6 +433,7 @@ enum PendingKind {
 #[derive(Debug, Clone)]
 struct PendingEntry {
     rpc_id: Value,
+    thread_id: String,
     turn_id: Option<String>,
     kind: PendingKind,
     descriptor: Value,
@@ -443,10 +456,7 @@ impl CodexPendingInteractions {
         let rpc_id = message.get("id")?.clone();
         let method = message.get("method").and_then(Value::as_str)?;
         let params = message.get("params").unwrap_or(&Value::Null);
-        let thread_id = params
-            .get("threadId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let thread_id = thread_id(params);
         let turn_id = params
             .get("turnId")
             .and_then(Value::as_str)
@@ -465,6 +475,7 @@ impl CodexPendingInteractions {
             request_id.clone(),
             PendingEntry {
                 rpc_id,
+                thread_id: thread_id.to_owned(),
                 turn_id: (!turn_id.is_empty()).then(|| turn_id.to_owned()),
                 kind,
                 descriptor,
@@ -491,15 +502,19 @@ impl CodexPendingInteractions {
 
     /// Removes pending interactions belonging to a completed/cancelled turn (plus
     /// any turn-unscoped requests on the same thread, e.g. MCP elicitations
-    /// emitted without `turnId`), so stale cards never linger in the UI.
-    pub(super) fn clear_for_turn(&mut self, turn_id: &str) {
-        let turn_id = turn_id.trim();
-        if turn_id.is_empty() {
-            self.entries.clear();
-            return;
-        }
-        self.entries
-            .retain(|_, entry| entry.turn_id.as_deref().is_some_and(|id| id != turn_id));
+    /// emitted without `turnId`), so stale cards never linger in the UI. A
+    /// sub-agent's turn leaves the cards of every other thread alone.
+    pub(super) fn clear_for_turn(&mut self, params: &Value) {
+        let thread_id = thread_id(params);
+        let turn_id = params["turn"]["id"].as_str().unwrap_or_default().trim();
+        self.entries.retain(|_, entry| {
+            let other_thread = !thread_id.is_empty()
+                && !entry.thread_id.is_empty()
+                && entry.thread_id != thread_id;
+            let other_turn =
+                !turn_id.is_empty() && entry.turn_id.as_deref().is_some_and(|id| id != turn_id);
+            other_thread || other_turn
+        });
     }
 
     /// Removes a pending interaction when Codex emits `serverRequest/resolved`.
