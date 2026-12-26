@@ -1,10 +1,10 @@
 import CCCCCompanionCore
 import SwiftUI
 
-/// 内联快捷操作条：
-/// - `waitingApproval`：一键 Approve / Deny
-/// - `waitingReply` 且含选项：直接点选选项（推荐项视觉突出）
-/// - `waitingReply` / `memberError`：一键打开回复输入
+/// 极简内联快捷操作区：
+/// - `waitingApproval`：左对齐紧凑 `Approve` / `Deny` 双操作；
+/// - `waitingReply` 且含快捷选项：最多 3 个轻盈紧凑快选条，去重边框；
+/// - 普通待回复 / 异常：不堆叠冗余按钮，轻点整行直达 `ActionDetailSheet`。
 public struct QuickChoiceStrip: View {
     let item: NeedsYouItem
     let onApprove: () -> Void
@@ -26,18 +26,30 @@ public struct QuickChoiceStrip: View {
         self.onOpenReply = onOpenReply
     }
 
+    /// 供父级判断是否需要额外展示内联动作区。
+    public static func hasInlineActions(for item: NeedsYouItem) -> Bool {
+        switch item.kind {
+        case .waitingApproval:
+            return true
+        case .waitingReply:
+            return !item.quickOptions.isEmpty
+        case .memberError, .doneUnread:
+            return false
+        }
+    }
+
     public var body: some View {
         switch item.kind {
         case .waitingApproval:
-            HStack(spacing: CompanionTheme.Spacing.xs) {
+            HStack(spacing: 8) {
                 Button(action: onApprove) {
-                    Label("Approve", systemImage: "checkmark")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
+                    Text("Approve")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
                         .foregroundStyle(CompanionTheme.inkInverse)
                         .background(
-                            RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            Capsule()
                                 .fill(CompanionTheme.accentCharcoal)
                         )
                 }
@@ -45,36 +57,37 @@ public struct QuickChoiceStrip: View {
 
                 Button(action: onDeny) {
                     Text("Deny")
-                        .font(.subheadline.weight(.medium))
-                        .frame(minWidth: 76)
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 14)
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
                         .foregroundStyle(CompanionTheme.errorCrimson)
                         .background(
-                            RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            Capsule()
                                 .fill(CompanionTheme.errorCrimson.opacity(0.09))
                         )
                 }
                 .buttonStyle(TactileButtonStyle())
+
+                Spacer(minLength: 0)
             }
 
         case .waitingReply:
             let options = item.quickOptions
             if !options.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     ForEach(options.prefix(3)) { option in
                         Button {
                             onSelectOption(option)
                         } label: {
                             HStack(spacing: 8) {
                                 Text(option.id)
-                                    .font(.caption2.weight(.bold).monospaced())
+                                    .font(.caption2.weight(.semibold).monospaced())
                                     .foregroundStyle(
                                         option.isRecommended
                                             ? CompanionTheme.inkInverse
                                             : CompanionTheme.inkSecondary
                                     )
-                                    .frame(width: 20, height: 20)
+                                    .frame(width: 18, height: 18)
                                     .background(
                                         Circle()
                                             .fill(
@@ -84,69 +97,25 @@ public struct QuickChoiceStrip: View {
                                             )
                                     )
                                 Text(option.label)
-                                    .font(.subheadline.weight(option.isRecommended ? .semibold : .regular))
+                                    .font(.footnote.weight(option.isRecommended ? .semibold : .regular))
                                     .foregroundStyle(CompanionTheme.inkPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(CompanionTheme.inkTertiary)
                             }
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 7)
                             .background(
-                                RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(CompanionTheme.secondarySurface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
-                                    .strokeBorder(
-                                        option.isRecommended
-                                            ? CompanionTheme.strongHairline
-                                            : CompanionTheme.hairline,
-                                        lineWidth: option.isRecommended ? 1 : 0.75
-                                    )
                             )
                         }
                         .buttonStyle(TactileButtonStyle())
                     }
                 }
-            } else {
-                replyTriggerButton(title: "Reply")
             }
 
-        case .memberError:
-            replyTriggerButton(title: "Respond")
-
-        case .doneUnread:
+        case .memberError, .doneUnread:
             EmptyView()
         }
-    }
-
-    private func replyTriggerButton(title: String) -> some View {
-        Button(action: onOpenReply) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrowshape.turn.up.left")
-                    .font(.caption.weight(.semibold))
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Image(systemName: "mic")
-                    .font(.caption)
-                    .foregroundStyle(CompanionTheme.inkTertiary)
-            }
-            .foregroundStyle(CompanionTheme.inkPrimary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
-                    .fill(CompanionTheme.secondarySurface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
-                    .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
-            )
-        }
-        .buttonStyle(TactileButtonStyle())
     }
 }

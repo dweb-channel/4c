@@ -1,10 +1,15 @@
 import CCCCCompanionCore
 import SwiftUI
 
-/// 收件箱核心条卡：高密度但不拥挤，采用平实精确的层级和细边框，支持点击进入详情与首页内联一键处理。
+/// 极简平铺列表行（Apple Mail / Linear Inbox 风格）：
+/// 去卡片化、无彩色大胶囊，仅保留三层核心信息：
+/// 1. 左侧 6px 语义状态点 + 清晰高对比摘要（最多 2 行）；
+/// 2. 单行克制元信息（单 Host 自动省略 Host 名，无 toolName 噪音）；
+/// 3. 按需出现的最直接操作（审批 / 快选）；普通待回复整行可点，右侧极轻箭头引导。
 public struct NeedsYouRowCard: View {
     let row: InboxRowModel
     let isSettled: Bool
+    let showHostName: Bool
     let onTap: () -> Void
     let onApprove: () -> Void
     let onDeny: () -> Void
@@ -13,6 +18,7 @@ public struct NeedsYouRowCard: View {
     public init(
         row: InboxRowModel,
         isSettled: Bool = false,
+        showHostName: Bool = true,
         onTap: @escaping () -> Void,
         onApprove: @escaping () -> Void,
         onDeny: @escaping () -> Void,
@@ -20,82 +26,104 @@ public struct NeedsYouRowCard: View {
     ) {
         self.row = row
         self.isSettled = isSettled
+        self.showHostName = showHostName
         self.onTap = onTap
         self.onApprove = onApprove
         self.onDeny = onDeny
         self.onSelectOption = onSelectOption
     }
 
+    private var showsInlineActions: Bool {
+        !isSettled && !row.item.isResolved && QuickChoiceStrip.hasInlineActions(for: row.item)
+    }
+
+    private var statusDotColor: Color {
+        if isSettled || row.item.isResolved {
+            return CompanionTheme.inkTertiary.opacity(0.45)
+        }
+        return CompanionTheme.tint(for: row.item.kind)
+    }
+
+    private var metadataLine: String {
+        var parts: [String] = []
+        if showHostName {
+            parts.append(row.hostName)
+        }
+        if !row.groupTitle.isEmpty {
+            parts.append(row.groupTitle)
+        }
+        if !row.item.actorId.isEmpty {
+            parts.append(row.item.actorId)
+        }
+        parts.append(CompactRelativeTime.string(from: row.item.since))
+        return parts.joined(separator: " · ")
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
-            // 第一层：精确的来源定位 + 状态胶囊 + 相对时间
-            HStack(alignment: .center, spacing: 6) {
-                KindPill(kind: row.item.kind)
+        HStack(alignment: .top, spacing: 12) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 6, height: 6)
+                .padding(.top, 8)
+                .accessibilityHidden(true)
 
-                Text("\(row.hostName) · \(row.groupTitle)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(CompanionTheme.inkSecondary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.item.summary)
+                            .font(isSettled ? .subheadline : .body.weight(.medium))
+                            .foregroundStyle(
+                                isSettled ? CompanionTheme.inkSecondary : CompanionTheme.inkPrimary
+                            )
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
 
-                Spacer(minLength: 4)
+                        HStack(spacing: 5) {
+                            Text(metadataLine)
+                                .font(.caption)
+                                .foregroundStyle(CompanionTheme.inkTertiary)
+                                .lineLimit(1)
 
-                if row.hasPendingOfflineAction {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(CompanionTheme.approvalAmber)
-                        .accessibilityLabel("Queued offline")
-                }
+                            if row.hasPendingOfflineAction {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(CompanionTheme.approvalAmber)
+                                    .accessibilityLabel("Queued offline")
+                            }
+                        }
+                    }
 
-                Text(CompactRelativeTime.string(from: row.item.since))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(CompanionTheme.inkTertiary)
-            }
+                    Spacer(minLength: 4)
 
-            // 第二层：高对比核心决策摘要与触发成员
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.item.summary)
-                    .font(.body.weight(isSettled ? .regular : .medium))
-                    .foregroundStyle(isSettled ? CompanionTheme.inkSecondary : CompanionTheme.inkPrimary)
-                    .lineLimit(isSettled ? 2 : 3)
-                    .multilineTextAlignment(.leading)
-
-                HStack(spacing: 6) {
-                    Text(row.item.actorId)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(CompanionTheme.inkTertiary)
-
-                    if let tool = row.item.toolName, !tool.isEmpty {
-                        Text("· \(tool)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(CompanionTheme.inkTertiary)
+                    if !showsInlineActions {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.55))
+                            .padding(.top, 5)
                     }
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
 
-            // 第三层：仅待处理条目展示直接动作，Settled 保持克制简洁
-            if !isSettled && !row.item.isResolved {
-                QuickChoiceStrip(
-                    item: row.item,
-                    onApprove: onApprove,
-                    onDeny: onDeny,
-                    onSelectOption: onSelectOption,
-                    onOpenReply: onTap
-                )
+                if showsInlineActions {
+                    QuickChoiceStrip(
+                        item: row.item,
+                        onApprove: onApprove,
+                        onDeny: onDeny,
+                        onSelectOption: onSelectOption,
+                        onOpenReply: onTap
+                    )
+                    .padding(.top, 4)
+                }
             }
         }
-        .padding(CompanionTheme.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
-                .fill(isSettled ? CompanionTheme.secondarySurface.opacity(0.65) : CompanionTheme.elevatedSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
-                .strokeBorder(
-                    isSettled ? CompanionTheme.hairline.opacity(0.75) : CompanionTheme.hairline,
-                    lineWidth: 0.75
-                )
-        )
+        .padding(.horizontal, CompanionTheme.Spacing.md)
+        .padding(.vertical, isSettled ? 11 : 14)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !showsInlineActions {
+                onTap()
+            }
+        }
     }
 }

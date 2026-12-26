@@ -1,7 +1,9 @@
 import CCCCCompanionCore
 import SwiftUI
 
-/// 顶部 Host / Group 横向筛选胶囊条：零多余装饰，一键切换全局或单 Host/单 Group 视图。
+/// 极简顶部筛选条：
+/// - 单 Host 且活跃待办 Group ≤ 1 时完全隐藏，不占任何首屏高度；
+/// - 多 Host 时仅占单行轻盈切换；多 Group 时同行右侧收进紧凑筛选菜单（单 Host 多 Group 则直接单行轻切换）。
 public struct FilterBarView: View {
     let hosts: [HostRecord]
     let hostStates: [String: HostConnectionState]
@@ -23,152 +25,211 @@ public struct FilterBarView: View {
         self._selectedGroupKey = selectedGroupKey
     }
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: CompanionTheme.Spacing.xs) {
-            if hosts.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: CompanionTheme.Spacing.xs) {
-                        filterChip(
-                            title: "All hosts",
-                            isSelected: selectedHostId == nil,
-                            dotState: nil,
-                            badgeCount: nil
-                        ) {
-                            withAnimation(CompanionMotion.snappy) {
-                                selectedHostId = nil
-                                selectedGroupKey = nil
-                            }
-                            CompanionHaptics.selection()
-                        }
+    /// 仅统计有待办的 Group（或当前已选中的 Group），避免空组堆满首屏。
+    private var visibleGroups: [GroupSummary] {
+        groups.filter { $0.needsYouCount > 0 || $0.id == selectedGroupKey }
+    }
 
-                        ForEach(hosts) { host in
-                            let state = hostStates[host.hostId] ?? (host.isRevoked ? .revoked : .online)
-                            filterChip(
-                                title: host.displayName,
-                                isSelected: selectedHostId == host.hostId,
-                                dotState: state,
-                                badgeCount: nil
+    private var showHostSwitcher: Bool {
+        hosts.count > 1 || selectedHostId != nil
+    }
+
+    private var showGroupFilter: Bool {
+        visibleGroups.count > 1 || selectedGroupKey != nil
+    }
+
+    public var isVisible: Bool {
+        showHostSwitcher || showGroupFilter
+    }
+
+    private var selectedGroupTitle: String {
+        guard let selectedGroupKey,
+              let match = groups.first(where: { $0.id == selectedGroupKey })
+        else {
+            return "All groups"
+        }
+        return match.title
+    }
+
+    public var body: some View {
+        if isVisible {
+            HStack(spacing: CompanionTheme.Spacing.xs) {
+                if showHostSwitcher {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            compactChip(
+                                title: "All",
+                                isSelected: selectedHostId == nil,
+                                dotState: nil
                             ) {
                                 withAnimation(CompanionMotion.snappy) {
-                                    if selectedHostId == host.hostId {
-                                        selectedHostId = nil
-                                    } else {
-                                        selectedHostId = host.hostId
-                                    }
+                                    selectedHostId = nil
                                     selectedGroupKey = nil
                                 }
                                 CompanionHaptics.selection()
                             }
+
+                            ForEach(hosts) { host in
+                                let state = hostStates[host.hostId] ?? (host.isRevoked ? .revoked : .online)
+                                compactChip(
+                                    title: host.displayName,
+                                    isSelected: selectedHostId == host.hostId,
+                                    dotState: state
+                                ) {
+                                    withAnimation(CompanionMotion.snappy) {
+                                        selectedHostId = (selectedHostId == host.hostId) ? nil : host.hostId
+                                        selectedGroupKey = nil
+                                    }
+                                    CompanionHaptics.selection()
+                                }
+                            }
+                        }
+                        .padding(.leading, CompanionTheme.Spacing.md)
+                        .padding(.trailing, showGroupFilter ? 18 : CompanionTheme.Spacing.md)
+                    }
+                    .mask {
+                        if showGroupFilter {
+                            HStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(
+                                    colors: [.black, .clear],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                                .frame(width: 18)
+                            }
+                        } else {
+                            Color.black
                         }
                     }
-                    .padding(.horizontal, CompanionTheme.Spacing.md)
-                }
-            }
 
-            if !groups.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: CompanionTheme.Spacing.xs) {
-                        groupChip(
-                            title: "All groups",
-                            count: nil,
-                            isSelected: selectedGroupKey == nil
-                        ) {
-                            withAnimation(CompanionMotion.snappy) {
-                                selectedGroupKey = nil
-                            }
-                            CompanionHaptics.selection()
-                        }
-
-                        ForEach(groups) { group in
-                            groupChip(
-                                title: group.title,
-                                count: group.needsYouCount > 0 ? group.needsYouCount : nil,
-                                isSelected: selectedGroupKey == group.id
+                    if showGroupFilter {
+                        groupMenuButton
+                            .padding(.trailing, CompanionTheme.Spacing.md)
+                    }
+                } else if showGroupFilter {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            compactChip(
+                                title: "All",
+                                isSelected: selectedGroupKey == nil,
+                                dotState: nil
                             ) {
                                 withAnimation(CompanionMotion.snappy) {
-                                    selectedGroupKey = (selectedGroupKey == group.id) ? nil : group.id
+                                    selectedGroupKey = nil
                                 }
                                 CompanionHaptics.selection()
                             }
+
+                            ForEach(visibleGroups) { group in
+                                compactChip(
+                                    title: group.title,
+                                    count: group.needsYouCount > 0 ? group.needsYouCount : nil,
+                                    isSelected: selectedGroupKey == group.id,
+                                    dotState: nil
+                                ) {
+                                    withAnimation(CompanionMotion.snappy) {
+                                        selectedGroupKey = (selectedGroupKey == group.id) ? nil : group.id
+                                    }
+                                    CompanionHaptics.selection()
+                                }
+                            }
                         }
+                        .padding(.horizontal, CompanionTheme.Spacing.md)
                     }
-                    .padding(.horizontal, CompanionTheme.Spacing.md)
                 }
             }
+            .padding(.top, 2)
+            .padding(.bottom, 10)
         }
     }
 
-    private func filterChip(
-        title: String,
-        isSelected: Bool,
-        dotState: HostConnectionState?,
-        badgeCount: Int?,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let dotState {
-                    HostStatusDot(state: dotState)
+    private var groupMenuButton: some View {
+        Menu {
+            Button {
+                withAnimation(CompanionMotion.snappy) {
+                    selectedGroupKey = nil
                 }
-                Text(title)
-                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                    .lineLimit(1)
-                if let badgeCount, badgeCount > 0 {
-                    Text("\(badgeCount)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .opacity(0.8)
+                CompanionHaptics.selection()
+            } label: {
+                if selectedGroupKey == nil {
+                    Label("All groups", systemImage: "checkmark")
+                } else {
+                    Text("All groups")
                 }
             }
-            .foregroundStyle(isSelected ? CompanionTheme.inkInverse : CompanionTheme.inkPrimary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+
+            Divider()
+
+            ForEach(visibleGroups) { group in
+                Button {
+                    withAnimation(CompanionMotion.snappy) {
+                        selectedGroupKey = (selectedGroupKey == group.id) ? nil : group.id
+                    }
+                    CompanionHaptics.selection()
+                } label: {
+                    let labelText = group.needsYouCount > 0
+                        ? "\(group.title) (\(group.needsYouCount))"
+                        : group.title
+                    if selectedGroupKey == group.id {
+                        Label(labelText, systemImage: "checkmark")
+                    } else {
+                        Text(labelText)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selectedGroupTitle)
+                    .font(.caption.weight(selectedGroupKey == nil ? .medium : .semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(
+                selectedGroupKey == nil ? CompanionTheme.inkSecondary : CompanionTheme.inkPrimary
+            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(isSelected ? CompanionTheme.accentCharcoal : CompanionTheme.secondarySurface)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isSelected ? Color.clear : CompanionTheme.hairline,
-                        lineWidth: 0.75
+                    .fill(
+                        selectedGroupKey == nil
+                            ? CompanionTheme.subtleFill.opacity(0.75)
+                            : CompanionTheme.subtleFill
                     )
             )
         }
-        .buttonStyle(TactileButtonStyle())
+        .accessibilityLabel("Filter by group")
     }
 
-    private func groupChip(
+    private func compactChip(
         title: String,
-        count: Int?,
+        count: Int? = nil,
         isSelected: Bool,
+        dotState: HostConnectionState?,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
+                if let dotState {
+                    HostStatusDot(state: dotState)
+                }
                 Text(title)
                     .font(.caption.weight(isSelected ? .semibold : .medium))
                     .lineLimit(1)
                 if let count {
                     Text("\(count)")
                         .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(
-                            isSelected ? CompanionTheme.inkInverse.opacity(0.85) : CompanionTheme.approvalAmber
-                        )
+                        .opacity(isSelected ? 0.82 : 0.65)
                 }
             }
             .foregroundStyle(isSelected ? CompanionTheme.inkInverse : CompanionTheme.inkSecondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(isSelected ? CompanionTheme.accentCharcoal : Color.clear)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isSelected ? Color.clear : CompanionTheme.hairline,
-                        lineWidth: 0.75
-                    )
+                    .fill(isSelected ? CompanionTheme.accentCharcoal : CompanionTheme.subtleFill.opacity(0.65))
             )
         }
         .buttonStyle(TactileButtonStyle())
