@@ -52,7 +52,29 @@ export type PairingSessionResponse = {
   expires_at: string;
   base_url?: string | null;
   lan_reachable?: boolean;
+  relay_url?: string | null;
+  host_e2ee_public_key?: string | null;
+  relay_reachable?: boolean;
   qr_payload: string;
+};
+
+export type RelaySettingsView = {
+  enabled: boolean;
+  relay_url: string;
+  e2ee_enabled: boolean;
+  host_e2ee_public_key: string;
+  e2ee_fingerprint: string;
+  auth_token_configured: boolean;
+  connected: boolean;
+  last_error?: string | null;
+};
+
+export type RelaySettingsUpdateRequest = {
+  enabled?: boolean;
+  relay_url?: string;
+  auth_token?: string;
+  clear_auth_token?: boolean;
+  e2ee_enabled?: boolean;
 };
 
 export type PairedDeviceView = {
@@ -101,5 +123,16 @@ export async function createCompanionPairing(request: PairingSessionCreateReques
 export async function revokeCompanionDevice(deviceId: string) {
   return apiJson<RevokeDeviceResponse>(`/api/v1/devices/${encodeURIComponent(deviceId)}`, {
     method: "DELETE",
+  });
+}
+
+export async function fetchRelaySettings(init?: RequestInit) {
+  return apiJson<RelaySettingsView>("/api/v1/relay/settings", { ...init, cache: "no-store" });
+}
+
+export async function updateRelaySettings(request: RelaySettingsUpdateRequest) {
+  return apiJson<RelaySettingsView>("/api/v1/relay/settings", {
+    method: "PUT",
+    body: JSON.stringify(request),
   });
 }

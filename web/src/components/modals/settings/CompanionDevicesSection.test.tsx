@@ -3,18 +3,27 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { CompanionDevicesSection } from "./CompanionDevicesSection";
+import { RelaySettingsSection } from "./RelaySettingsSection";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), createPairing: vi.fn(), revoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
+  createPairing: vi.fn(),
+  revoke: vi.fn(),
+  fetchRelay: vi.fn(),
+  updateRelay: vi.fn(),
+}));
 
 vi.mock("../../../services/api/companion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../services/api/companion")>()),
   fetchCompanionDevices: mocks.list,
   createCompanionPairing: mocks.createPairing,
   revokeCompanionDevice: mocks.revoke,
+  fetchRelaySettings: mocks.fetchRelay,
+  updateRelaySettings: mocks.updateRelay,
 }));
 
 beforeEach(() => {
@@ -22,6 +31,8 @@ beforeEach(() => {
   mocks.list.mockReset();
   mocks.createPairing.mockReset();
   mocks.revoke.mockReset();
+  mocks.fetchRelay.mockReset();
+  mocks.updateRelay.mockReset();
 });
 
 afterEach(() => vi.useRealTimers());
@@ -263,6 +274,152 @@ it("drops a late pairing response after closing the dialog so it never leaks on 
 
     await act(async () => pairBtn.click());
     expect(document.body.querySelector("[data-companion-qr-svg]")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("renders QR code directly for relay-only pairing when lan_reachable is false", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  mocks.list.mockResolvedValue({ ok: true, result: { devices: [] } });
+  mocks.createPairing.mockResolvedValueOnce({
+    ok: true,
+    result: {
+      pairing_id: "pair_relay",
+      pairing_code: "RLY888",
+      host_id: "host_1",
+      host_public_key: "pk_host",
+      label: "",
+      scopes: ["read", "reply", "approve"],
+      allowed_groups: [],
+      expires_at: "2099-01-01T00:05:00Z",
+      base_url: "http://127.0.0.1:8848",
+      lan_reachable: false,
+      relay_url: "https://relay.example.com",
+      host_e2ee_public_key: "x25519_pk",
+      relay_reachable: true,
+      qr_payload: "cccc://pair?code=RLY888&relay=https%3A%2F%2Frelay.example.com",
+    },
+  });
+
+  try {
+    await act(async () =>
+      root.render(<CompanionDevicesSection isDark={true} active={true} adminAllowed={true} />),
+    );
+    const pairBtn = [...host.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "webAccess.companion.pairNew",
+    )!;
+    await act(async () => pairBtn.click());
+    const generateBtn = [...document.body.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "webAccess.companion.generateQr",
+    )!;
+    await act(async () => generateBtn.click());
+
+    // lan_reachable=false 但 relay_reachable=true 时直接出码，不拦 localhost。
+    expect(document.body.querySelector("[data-companion-lan-unreachable]")).toBeNull();
+    expect(document.body.querySelector("[data-companion-qr-svg]")).not.toBeNull();
+    const routeEl = document.body.querySelector('[data-companion-qr-route="relay-only"]');
+    expect(routeEl?.textContent).toContain("webAccess.companion.relayOnlyRoute");
+    expect(routeEl?.textContent).toContain("https://relay.example.com");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("saves remote relay settings without echoing auth_token and supports clearing token", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  mocks.fetchRelay.mockResolvedValueOnce({
+    ok: true,
+    result: {
+      enabled: false,
+      relay_url: "",
+      e2ee_enabled: true,
+      host_e2ee_public_key: "x25519_pub",
+      e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+      auth_token_configured: false,
+      connected: false,
+    },
+  });
+  mocks.updateRelay
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: true,
+        relay_url: "https://relay.example.com",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: true,
+        connected: true,
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        enabled: true,
+        relay_url: "https://relay.example.com",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "x25519_pub",
+        e2ee_fingerprint: "A1B2-C3D4-E5F6-7890",
+        auth_token_configured: false,
+        connected: true,
+      },
+    });
+
+  const setInput = (input: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  try {
+    await act(async () =>
+      root.render(<RelaySettingsSection isDark={true} active={true} adminAllowed={true} />),
+    );
+    expect(host.querySelector("[data-relay-fingerprint]")?.textContent).toBe("A1B2-C3D4-E5F6-7890");
+    expect(host.querySelector('[data-relay-status="off"]')).not.toBeNull();
+
+    const toggle = host.querySelector<HTMLInputElement>("[data-relay-enable-switch]")!;
+    await act(async () => toggle.click());
+
+    const urlInput = host.querySelector<HTMLInputElement>("#relay-server-url")!;
+    const tokenInput = host.querySelector<HTMLInputElement>("#relay-auth-token")!;
+    await act(async () => {
+      setInput(urlInput, "https://relay.example.com");
+      setInput(tokenInput, "demo-relay-secret");
+    });
+
+    const saveBtn = host.querySelector<HTMLButtonElement>("[data-relay-save]")!;
+    await act(async () => saveBtn.click());
+    expect(mocks.updateRelay).toHaveBeenNthCalledWith(1, {
+      enabled: true,
+      relay_url: "https://relay.example.com",
+      e2ee_enabled: true,
+      auth_token: "demo-relay-secret",
+    });
+    // 保存后口令输入框立即清空，不回显明文。
+    expect(host.querySelector<HTMLInputElement>("#relay-auth-token")?.value).toBe("");
+    expect(host.querySelector('[data-relay-status="connected"]')).not.toBeNull();
+
+    // 点击清除口令并保存，传 clear_auth_token: true。
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("[data-relay-clear-token]")!.click(),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-relay-save]")!.click());
+    expect(mocks.updateRelay).toHaveBeenNthCalledWith(2, {
+      enabled: true,
+      relay_url: "https://relay.example.com",
+      e2ee_enabled: true,
+      clear_auth_token: true,
+    });
   } finally {
     await act(async () => root.unmount());
     host.remove();

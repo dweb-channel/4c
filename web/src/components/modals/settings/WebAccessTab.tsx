@@ -19,6 +19,7 @@ import { WebAccessReachabilityActions } from "./WebAccessReachabilityActions";
 import { WebAccessSections } from "./WebAccessSections";
 import { WebAccessTokenPages } from "./WebAccessTokenPages";
 import { CompanionDevicesSection } from "./CompanionDevicesSection";
+import { RelaySettingsSection } from "./RelaySettingsSection";
 import * as api from "../../../services/api";
 import { endConnectFrame } from "../../../features/connect/protocol";
 import { unbindBeforeSignOut } from "../../../features/pushNotifications/subscription";
@@ -1454,11 +1455,18 @@ export function WebAccessTab({
         reachSectionRef={reachSectionRef}
         onSectionChange={setActiveSection}
         devices={
-          <CompanionDevicesSection
-            isDark={isDark}
-            active={Boolean(isActive && activeSection === "devices")}
-            adminAllowed={session ? Boolean(session.is_admin) : true}
-          />
+          <div className="space-y-4">
+            <CompanionDevicesSection
+              isDark={isDark}
+              active={Boolean(isActive && activeSection === "devices")}
+              adminAllowed={session ? Boolean(session.is_admin) : true}
+            />
+            <RelaySettingsSection
+              isDark={isDark}
+              active={Boolean(isActive && activeSection === "devices")}
+              adminAllowed={session ? Boolean(session.is_admin) : true}
+            />
+          </div>
         }
         tokens={
           <section className={settingsWorkspaceShellClass(isDark)}>

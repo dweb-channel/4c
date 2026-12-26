@@ -214,8 +214,10 @@ export function CompanionPairingDialog({
   if (!open) return null;
 
   const lanReachable = session ? session.lan_reachable !== false : true;
+  const relayReachable = Boolean(session?.relay_reachable);
+  const canShowQr = lanReachable || relayReachable;
   const remainingSeconds = session ? secondsUntil(session.expires_at, nowMs) : 0;
-  const expired = Boolean(session) && lanReachable && remainingSeconds <= 0;
+  const expired = Boolean(session) && canShowQr && remainingSeconds <= 0;
 
   return (
     <BodyPortal>
@@ -245,7 +247,7 @@ export function CompanionPairingDialog({
               <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                 {!session
                   ? t("webAccess.companion.pairDialogSubtitle")
-                  : lanReachable
+                  : canShowQr
                     ? t("webAccess.companion.scanSubtitle")
                     : t("webAccess.companion.unreachableSubtitle")}
               </p>
@@ -319,7 +321,7 @@ export function CompanionPairingDialog({
                   </div>
                 </div>
               </div>
-            ) : !lanReachable ? (
+            ) : !canShowQr ? (
               <div className="space-y-4" data-companion-lan-unreachable>
                 <SettingsNotice tone="warning" role="status">
                   {t("webAccess.companion.lanUnreachableHint")}
@@ -364,7 +366,25 @@ export function CompanionPairingDialog({
                   expired={expired}
                 />
 
-                {session.base_url ? (
+                {!lanReachable && relayReachable ? (
+                  <div
+                    className="flex w-full flex-col items-center gap-1 text-center text-xs text-[var(--color-text-secondary)]"
+                    data-companion-qr-route="relay-only"
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                      />
+                      <span>{t("webAccess.companion.relayOnlyRoute")}</span>
+                    </span>
+                    {session.relay_url ? (
+                      <span className="max-w-full truncate font-mono text-[11px] text-[var(--color-text-muted)]">
+                        {session.relay_url}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : session.base_url ? (
                   <div className="w-full space-y-2" data-companion-qr-base-url>
                     <div className="flex items-center justify-center gap-2 text-xs text-[var(--color-text-muted)]">
                       <span className="max-w-full truncate font-mono text-[11px] text-[var(--color-text-secondary)]">
@@ -381,6 +401,14 @@ export function CompanionPairingDialog({
                         {editingBaseUrl ? t("common:cancel") : t("webAccess.companion.changeUrl")}
                       </button>
                     </div>
+                    {relayReachable ? (
+                      <p
+                        className="text-center text-[11px] text-[var(--color-text-muted)]"
+                        data-companion-qr-route="lan-and-relay"
+                      >
+                        {t("webAccess.companion.dualRoute")}
+                      </p>
+                    ) : null}
                     {editingBaseUrl ? (
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <input
@@ -462,7 +490,9 @@ export function CompanionPairingDialog({
                   {expired ? (
                     <button
                       type="button"
-                      onClick={() => void handleCreate(session.base_url || undefined)}
+                      onClick={() =>
+                        void handleCreate(lanReachable ? session.base_url || undefined : undefined)
+                      }
                       disabled={creating}
                       className={cn(
                         buttonVariants({ variant: "default", size: "sm" }),
@@ -509,7 +539,7 @@ export function CompanionPairingDialog({
                     : t("webAccess.companion.generateQr")}
                 </button>
               </>
-            ) : !lanReachable ? (
+            ) : !canShowQr ? (
               <button type="button" onClick={handleClose} className={secondaryButtonClass("sm")}>
                 {t("common:close")}
               </button>
