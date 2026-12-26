@@ -196,26 +196,28 @@ export function ChetConversationPane({
       {notices.length ? (
         <div
           role="status"
-          className="flex-none border-b border-[var(--glass-border-subtle)] px-4 py-2 sm:px-6"
+          className="flex-none border-b border-[var(--glass-border-subtle)] px-3 py-2 sm:px-6"
         >
-          <SettingsNotice
-            tone="warning"
-            action={
-              freshStartToken ? (
-                <Button type="button" variant="outline" size="sm" onClick={startNewSession}>
-                  {t("chet.newSessionStart")}
-                </Button>
-              ) : undefined
-            }
-          >
-            <div className="space-y-1 break-words">
-              {notices.map((notice) => (
-                <p key={notice} className="whitespace-pre-line">
-                  {notice}
-                </p>
-              ))}
-            </div>
-          </SettingsNotice>
+          <div className="chat-reading-width">
+            <SettingsNotice
+              tone="warning"
+              action={
+                freshStartToken ? (
+                  <Button type="button" variant="outline" size="sm" onClick={startNewSession}>
+                    {t("chet.newSessionStart")}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <div className="space-y-1 break-words">
+                {notices.map((notice) => (
+                  <p key={notice} className="whitespace-pre-line">
+                    {notice}
+                  </p>
+                ))}
+              </div>
+            </SettingsNotice>
+          </div>
         </div>
       ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">

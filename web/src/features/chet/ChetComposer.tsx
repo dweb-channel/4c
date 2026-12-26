@@ -470,14 +470,14 @@ export function ChetComposer({
 
   return (
     <form
-      className="flex-none border-t border-[var(--glass-border-subtle)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pb-[max(0.875rem,env(safe-area-inset-bottom,0px))]"
+      className="flex-none px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pb-[max(0.875rem,env(safe-area-inset-bottom,0px))]"
       data-chet-composer
       onSubmit={(event) => {
         event.preventDefault();
         if (canSend) onSend();
       }}
     >
-      <div className="mx-auto flex max-w-3xl flex-col gap-2">
+      <div className="chat-reading-width flex flex-col gap-2">
         {notice}
         <input
           ref={fileInputRef}
@@ -493,7 +493,7 @@ export function ChetComposer({
         />
         <div
           ref={composerBoxRef}
-          className="relative flex min-w-0 flex-col rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] transition-[border-color,margin-top] duration-200 ease-out motion-reduce:transition-none focus-within:border-[var(--color-border-focus)]"
+          className="relative flex min-w-0 flex-col rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-panel-bg)] px-1.5 pt-1 shadow-sm transition-[border-color,box-shadow,margin-top] duration-150 ease-out motion-reduce:transition-none focus-within:border-[var(--color-border-secondary)]"
           style={floatingTrayClearance ? { marginTop: `${floatingTrayClearance}px` } : undefined}
           data-composer-surface
           data-chet-composer-box
