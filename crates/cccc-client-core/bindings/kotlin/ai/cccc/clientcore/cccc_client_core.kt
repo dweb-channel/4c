@@ -788,6 +788,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_pair(
     ): Int
+    external fun uniffi_cccc_client_core_checksum_method_clientcore_pair_with_relay_token(
+    ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_refresh(
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_refresh_host(
@@ -797,6 +799,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cccc_client_core_checksum_method_clientcore_remove_host(
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_set_host_address(
+    ): Int
+    external fun uniffi_cccc_client_core_checksum_method_clientcore_set_host_relay(
     ): Int
     external fun uniffi_cccc_client_core_checksum_method_clientcore_submit(
     ): Int
@@ -862,6 +866,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cccc_client_core_fn_method_clientcore_pair(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_cccc_client_core_fn_method_clientcore_pair_with_relay_token(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`qrPayload`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,`relayAuthToken`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_refresh(`ptr`: Long,
     ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_refresh_host(`ptr`: Long,`hostId`: RustBuffer.ByValue,
@@ -871,6 +877,8 @@ internal object UniffiLib {
     external fun uniffi_cccc_client_core_fn_method_clientcore_remove_host(`ptr`: Long,`hostId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_set_host_address(`ptr`: Long,`hostId`: RustBuffer.ByValue,`baseUrl`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_cccc_client_core_fn_method_clientcore_set_host_relay(`ptr`: Long,`hostId`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`relayAuthToken`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_cccc_client_core_fn_method_clientcore_submit(`ptr`: Long,`hostId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`idempotencyKey`: RustBuffer.ByValue,
     ): Long
@@ -1042,6 +1050,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_pair() and 0xFFFF) != 23028) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_pair_with_relay_token() and 0xFFFF) != 41329) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_refresh() and 0xFFFF) != 22963) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1055,6 +1066,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_set_host_address() and 0xFFFF) != 23486) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_set_host_relay() and 0xFFFF) != 33958) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cccc_client_core_checksum_method_clientcore_submit() and 0xFFFF) != 29490) {
@@ -1611,6 +1625,12 @@ public interface ClientCoreInterface {
     suspend fun `pair`(`baseUrl`: kotlin.String?, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String): HostView
 
     /**
+     * Like `pair`, for a relay that asks for an access token. The code never holds
+     * that token, so the user has to supply it.
+     */
+    suspend fun `pairWithRelayToken`(`baseUrl`: kotlin.String?, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String, `relayAuthToken`: kotlin.String?): HostView
+
+    /**
      * Updates every Host at once and returns the inbox. A Host that fails only
      * changes its own status.
      */
@@ -1637,6 +1657,16 @@ public interface ClientCoreInterface {
      * For a Host that moved to another address. The pairing stays valid.
      */
     suspend fun `setHostAddress`(`hostId`: kotlin.String, `baseUrl`: kotlin.String)
+
+    /**
+     * Sets the relay for a Host, or turns it off with `None`; the Host's own setting
+     * then no longer changes it. The relay is used once the Host's key is known, from
+     * the pairing code or from a direct connection.
+     *
+     * Without `relay_auth_token` the stored one is kept for the same relay and dropped
+     * for another; an empty one removes it.
+     */
+    suspend fun `setHostRelay`(`hostId`: kotlin.String, `relayUrl`: kotlin.String?, `relayAuthToken`: kotlin.String?)
 
     /**
      * Stores an action, then tries to send it. An unreachable Host is not an
@@ -1931,6 +1961,36 @@ open class ClientCore: Disposable, AutoCloseable, ClientCoreInterface
 
 
     /**
+     * Like `pair`, for a relay that asks for an access token. The code never holds
+     * that token, so the user has to supply it.
+     */
+    @Throws(ClientException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pairWithRelayToken`(`baseUrl`: kotlin.String?, `qrPayload`: kotlin.String, `deviceName`: kotlin.String, `label`: kotlin.String, `relayAuthToken`: kotlin.String?) : HostView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cccc_client_core_fn_method_clientcore_pair_with_relay_token(
+                uniffiHandle,
+
+        FfiConverterOptionalString.lower(`baseUrl`),
+        FfiConverterString.lower(`qrPayload`),
+        FfiConverterString.lower(`deviceName`),
+        FfiConverterString.lower(`label`),
+        FfiConverterOptionalString.lower(`relayAuthToken`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_cccc_client_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeHostView.lift(it) },
+        // Error FFI converter
+        ClientException.ErrorHandler,
+    )
+    }
+
+
+    /**
      * Updates every Host at once and returns the inbox. A Host that fails only
      * changes its own status.
      */
@@ -2051,6 +2111,39 @@ open class ClientCore: Disposable, AutoCloseable, ClientCoreInterface
 
         FfiConverterString.lower(`hostId`),
         FfiConverterString.lower(`baseUrl`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cccc_client_core_rust_future_free_void(future) },
+        // lift function
+        { },
+
+        // Error FFI converter
+        ClientException.ErrorHandler,
+    )
+    }
+
+
+    /**
+     * Sets the relay for a Host, or turns it off with `None`; the Host's own setting
+     * then no longer changes it. The relay is used once the Host's key is known, from
+     * the pairing code or from a direct connection.
+     *
+     * Without `relay_auth_token` the stored one is kept for the same relay and dropped
+     * for another; an empty one removes it.
+     */
+    @Throws(ClientException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setHostRelay`(`hostId`: kotlin.String, `relayUrl`: kotlin.String?, `relayAuthToken`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cccc_client_core_fn_method_clientcore_set_host_relay(
+                uniffiHandle,
+
+        FfiConverterString.lower(`hostId`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterOptionalString.lower(`relayAuthToken`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_cccc_client_core_rust_future_poll_void(future, callback, continuation) },
@@ -3111,6 +3204,9 @@ public object FfiConverterTypeGroupSummary: FfiConverterRustBuffer<GroupSummary>
 data class HostView (
     var `hostId`: kotlin.String
     ,
+    /**
+     * Empty for a Host that is only reachable through its relay.
+     */
     var `baseUrl`: kotlin.String
     ,
     var `label`: kotlin.String
@@ -3120,6 +3216,16 @@ data class HostView (
     var `scopes`: List<DeviceScope>
     ,
     var `status`: HostStatus
+    ,
+    var `transportMode`: TransportMode
+    ,
+    var `relayUrl`: kotlin.String?
+    ,
+    /**
+     * For comparing with the one the Host shows. Absent until its key is known, and
+     * the relay is not used before then.
+     */
+    var `e2eeFingerprint`: kotlin.String?
     ,
     /**
      * When the Host built the inbox data shown for it.
@@ -3147,6 +3253,9 @@ public object FfiConverterTypeHostView: FfiConverterRustBuffer<HostView> {
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeDeviceScope.read(buf),
             FfiConverterTypeHostStatus.read(buf),
+            FfiConverterTypeTransportMode.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
         )
     }
@@ -3158,6 +3267,9 @@ public object FfiConverterTypeHostView: FfiConverterRustBuffer<HostView> {
             FfiConverterString.allocationSize(value.`deviceId`) +
             FfiConverterSequenceTypeDeviceScope.allocationSize(value.`scopes`) +
             FfiConverterTypeHostStatus.allocationSize(value.`status`) +
+            FfiConverterTypeTransportMode.allocationSize(value.`transportMode`) +
+            FfiConverterOptionalString.allocationSize(value.`relayUrl`) +
+            FfiConverterOptionalString.allocationSize(value.`e2eeFingerprint`) +
             FfiConverterOptionalString.allocationSize(value.`syncedAt`)
     )
 
@@ -3168,6 +3280,9 @@ public object FfiConverterTypeHostView: FfiConverterRustBuffer<HostView> {
             FfiConverterString.write(value.`deviceId`, buf)
             FfiConverterSequenceTypeDeviceScope.write(value.`scopes`, buf)
             FfiConverterTypeHostStatus.write(value.`status`, buf)
+            FfiConverterTypeTransportMode.write(value.`transportMode`, buf)
+            FfiConverterOptionalString.write(value.`relayUrl`, buf)
+            FfiConverterOptionalString.write(value.`e2eeFingerprint`, buf)
             FfiConverterOptionalString.write(value.`syncedAt`, buf)
     }
 }
@@ -4246,6 +4361,47 @@ public object FfiConverterTypeSecureStoreError : FfiConverterRustBuffer<SecureSt
     }
 
 }
+
+
+
+/**
+ * How the Host was last reached.
+ */
+
+enum class TransportMode {
+
+    DIRECT,
+    /**
+     * Through the relay, which cannot read what passes.
+     */
+    RELAY,
+    OFFLINE;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTransportMode: FfiConverterRustBuffer<TransportMode> {
+    override fun read(buf: ByteBuffer) = try {
+        TransportMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TransportMode) = 4UL
+
+    override fun write(value: TransportMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 

@@ -6,7 +6,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::api::{EventStream, Via, unreached};
 use crate::client::Live;
+use crate::store::Host;
 use crate::{ClientCore, ClientError, CoreEvent};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -15,6 +17,9 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 const STABLE: Duration = Duration::from_secs(30);
 /// Busy Groups send many events; one refresh covers a burst.
 const SETTLE: Duration = Duration::from_millis(750);
+/// The Host reports only the first message of a burst to its relay, at most one every
+/// two seconds. One more refresh after that finds the rest.
+const RELAY_BURST: Duration = Duration::from_millis(2500);
 /// Some changes, such as a permission closing, do not always send an event.
 const IDLE_REFRESH: Duration = Duration::from_secs(60);
 
@@ -76,7 +81,8 @@ impl ClientCore {
             match self.follow_once(&host_id).await {
                 Err(ClientError::Revoked | ClientError::NotPaired) => return,
                 Err(error) => tracing::debug!(%error, "Host connection ended"),
-                Ok(never) => match never {},
+                // Another way to the Host works now; use it for the stream too.
+                Ok(()) => continue,
             }
             if started.elapsed() > STABLE {
                 retry = FIRST_RETRY;
@@ -86,18 +92,32 @@ impl ClientCore {
         }
     }
 
-    async fn follow_once(&self, host_id: &str) -> Result<std::convert::Infallible, ClientError> {
+    async fn follow_once(&self, host_id: &str) -> Result<(), ClientError> {
         let (host, api) = self.connect(host_id)?;
         // The stream does not replay. Opening it before the refresh leaves no
         // gap; refreshing even when it fails covers proxies that block streams.
         let stream = api.events().await;
         self.sync_host(host_id).await?;
-        let mut stream = self.settle(&host, stream)?;
+        let mut stream = self.settle_stream(&host, stream)?;
         let mut refresh_at = Instant::now() + IDLE_REFRESH;
+        let mut woken = false;
         loop {
             tokio::select! {
                 frames = stream.next() => {
-                    for frame in self.settle(&host, frames)? {
+                    if stream.via == Via::Relay {
+                        // It says that something changed, but not in which Group.
+                        if frames?.iter().any(|frame| frame.event != "connected") {
+                            refresh_at = refresh_at.min(Instant::now() + SETTLE);
+                            woken = true;
+                        }
+                        continue;
+                    }
+                    let frames = match frames {
+                        // The next attempt finds out whether the relay still works.
+                        Err(error) if api.link.relay.is_some() => return Err(error),
+                        frames => self.settle(&host, frames)?,
+                    };
+                    for frame in frames {
                         refresh_at = refresh_at.min(Instant::now() + SETTLE);
                         if frame.event == "event"
                             && let Ok(notice) = serde_json::from_str::<Notice>(&frame.data)
@@ -112,10 +132,45 @@ impl ClientCore {
                 }
                 () = sleep_until(refresh_at) => {
                     self.sync_host(host_id).await?;
-                    refresh_at = Instant::now() + IDLE_REFRESH;
+                    if api.route.via() != stream.via {
+                        return Ok(());
+                    }
+                    refresh_at = Instant::now() + if woken { RELAY_BURST } else { IDLE_REFRESH };
+                    if std::mem::take(&mut woken) || stream.via == Via::Relay {
+                        self.messages_may_have_changed(host_id)?;
+                    }
                 }
             }
         }
+    }
+
+    /// With a relay, a stream that failed or that only the relay opened says nothing
+    /// about the Host itself.
+    fn settle_stream(
+        &self,
+        host: &Host,
+        stream: Result<EventStream, ClientError>,
+    ) -> Result<EventStream, ClientError> {
+        let about_host = match &stream {
+            Ok(stream) => stream.via == Via::Direct,
+            Err(error) => host.relay_url.is_none() || !unreached(error),
+        };
+        if about_host {
+            self.settle(host, stream)
+        } else {
+            stream
+        }
+    }
+
+    fn messages_may_have_changed(&self, host_id: &str) -> Result<(), ClientError> {
+        let groups = self.store.inbox(host_id)?.map(|summary| summary.groups);
+        for group in groups.unwrap_or_default() {
+            self.emit(CoreEvent::MessagesChanged {
+                host_id: host_id.to_owned(),
+                group_id: group.group_id,
+            });
+        }
+        Ok(())
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {

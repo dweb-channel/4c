@@ -10,12 +10,14 @@ use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use cccc_client_core::{
     ActionRequest, ActionState, ClientCore, ClientError, CoreEvent, HostStatus, SecureStore,
-    SecureStoreError,
+    SecureStoreError, TransportMode,
 };
 use cccc_contracts::DaemonRequest;
 use cccc_contracts::companion::{PairingSessionCreateRequest, PushPlatform};
+use cccc_contracts::relay_crypto::{e2ee_key_fingerprint, encode_key_b64};
 use cccc_core::companion_devices::CompanionDeviceStore;
 use cccc_core::push_devices::PushDeviceStore;
+use cccc_core::relay_config::{RelayConfig, RelayE2eeIdentity};
 use cccc_core::{GroupStore, HomeLayout};
 use serde_json::{Value, json};
 
@@ -98,6 +100,8 @@ struct Fake {
     clock_ahead: i64,
     /// Another Host now answers here, one that never knew the device.
     replaced: bool,
+    /// The relay address and key this Host names.
+    relay: Option<(&'static str, [u8; 32])>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -128,8 +132,11 @@ async fn fake_identity(State(fake): State<Shared>) -> Json<Value> {
         &fake.host_id
     };
     let server_time = chrono::Utc::now().timestamp() + fake.clock_ahead;
+    let relay_url = fake.relay.map(|(url, _)| url);
+    let key = fake.relay.map(|(_, key)| encode_key_b64(&key));
     Json(json!({"ok": true, "result":
-        {"host_id": host_id, "host_public_key": "", "server_time": server_time}}))
+        {"host_id": host_id, "host_public_key": "", "server_time": server_time,
+         "relay_url": relay_url, "host_e2ee_public_key": key}}))
 }
 
 async fn fake_needs_you(State(fake): State<Shared>, headers: HeaderMap) -> Response {
@@ -428,6 +435,42 @@ async fn an_action_is_sent_again_with_its_key_until_the_host_settles_it() {
     assert_eq!(retried.state, ActionState::Done);
 }
 
+async fn start_daemon(home: &HomeLayout) {
+    let daemon_home = home.clone();
+    tokio::spawn(async move { cccc_daemon::run(daemon_home).await });
+    let address_file = home.daemon_dir().join("ccccd.addr.json");
+    until("daemon", async || address_file.exists()).await;
+}
+
+fn ask_daemon(
+    home: &HomeLayout,
+    group_id: &str,
+    op: &str,
+    args: Value,
+) -> impl Future<Output = serde_json::Map<String, Value>> + use<> {
+    let client = cccc_client::DaemonClient::new(home.clone());
+    let mut args = args.as_object().cloned().expect("args");
+    args.insert("group_id".into(), json!(group_id));
+    let op = op.to_owned();
+    async move {
+        let answer = client.call(&DaemonRequest { v: 1, op, args }).await;
+        let answer = answer.expect("daemon call");
+        assert!(answer.ok, "{:?}", answer.error);
+        answer.result
+    }
+}
+
+async fn until(what: &str, reached: impl AsyncFn() -> bool) {
+    let waiting = async {
+        while !reached().await {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .unwrap_or_else(|_| panic!("timed out: {what}"));
+}
+
 /// The whole path against the real daemon and Web server.
 #[tokio::test(flavor = "multi_thread")]
 async fn works_with_a_real_host_from_pairing_to_revocation() {
@@ -435,28 +478,8 @@ async fn works_with_a_real_host_from_pairing_to_revocation() {
     let home = HomeLayout::from_path(folder.path().join("home")).expect("home");
     let groups = GroupStore::new(home.clone()).expect("groups");
     let group = groups.create("fixture", "").expect("group");
-    let daemon_home = home.clone();
-    tokio::spawn(async move { cccc_daemon::run(daemon_home).await });
-    let address_file = home.daemon_dir().join("ccccd.addr.json");
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while !address_file.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("daemon");
-    let daemon = |op: &str, args: Value| {
-        let client = cccc_client::DaemonClient::new(home.clone());
-        let mut args = args.as_object().cloned().expect("args");
-        args.insert("group_id".into(), json!(group.group_id));
-        let op = op.to_owned();
-        async move {
-            let answer = client.call(&DaemonRequest { v: 1, op, args }).await;
-            let answer = answer.expect("daemon call");
-            assert!(answer.ok, "{:?}", answer.error);
-            answer.result
-        }
-    };
+    start_daemon(&home).await;
+    let daemon = |op: &str, args: Value| ask_daemon(&home, &group.group_id, op, args);
     daemon(
         "actor_add",
         json!({"actor_id": "lead", "runtime": "custom", "by": "user"}),
@@ -653,4 +676,253 @@ fn repeat_send(home: &HomeLayout, group_id: &str) -> Request {
 async fn tower_call(app: Router, request: Request) -> Response {
     use tower::ServiceExt;
     app.oneshot(request).await.expect("response")
+}
+
+/// Anyone on the network can answer at a plain HTTP address.
+#[tokio::test]
+async fn a_plain_address_can_name_a_relay_but_not_replace_the_hosts_key() {
+    let client = client();
+    let (fake, address) = pair_fake(&client, "host").await;
+    let refreshed = async |url, key| {
+        edit(&fake, |fake| fake.relay = Some((url, key)));
+        // Setting the address again also asks about the relay again.
+        let core = client.core.clone();
+        core.set_host_address("host".into(), address.clone())
+            .await
+            .expect("address");
+        client.core.refresh().await.expect("inbox").hosts.remove(0)
+    };
+    let known = Some(e2ee_key_fingerprint(&[1; 32]));
+    let host = refreshed("https://one.test", [1; 32]).await;
+    assert_eq!(host.relay_url.as_deref(), Some("https://one.test"));
+    assert_eq!(host.e2ee_fingerprint, known);
+    client
+        .core
+        .clone()
+        .set_host_relay("host".into(), host.relay_url, Some(RELAY_TOKEN.into()))
+        .await
+        .expect("token");
+    assert_eq!(client.secrets.count(), 2);
+
+    let host = refreshed("https://two.test", [2; 32]).await;
+    assert_eq!(host.relay_url.as_deref(), Some("https://one.test"));
+    assert_eq!(host.e2ee_fingerprint, known);
+    // The Host moved to another relay, which must not receive the token of the first.
+    let host = refreshed("https://two.test", [1; 32]).await;
+    assert_eq!(host.relay_url.as_deref(), Some("https://two.test"));
+    assert_eq!(client.secrets.count(), 1);
+    // What the user turned off stays off.
+    client
+        .core
+        .clone()
+        .set_host_relay("host".into(), None, None)
+        .await
+        .expect("off");
+    let host = refreshed("https://two.test", [1; 32]).await;
+    assert_eq!(host.relay_url, None);
+}
+
+const RELAY_TOKEN: &str = "fixture-relay-token";
+
+async fn relay() -> String {
+    serve(cccc_relay::router(cccc_relay::RelayServerConfig {
+        auth_token: Some(RELAY_TOKEN.into()),
+        ..Default::default()
+    }))
+    .await
+}
+
+/// A network path to `target` that can be cut together with its open connections.
+async fn network(address: &str, target: String) -> tokio::task::JoinHandle<()> {
+    let listener = tokio::net::TcpListener::bind(address.trim_start_matches("http://"))
+        .await
+        .expect("listener");
+    tokio::spawn(async move {
+        let mut open = tokio::task::JoinSet::new();
+        while let Ok((mut near, _)) = listener.accept().await {
+            let target = target.clone();
+            open.spawn(async move {
+                let mut far = tokio::net::TcpStream::connect(target).await?;
+                tokio::io::copy_bidirectional(&mut near, &mut far).await
+            });
+        }
+    })
+}
+
+/// A real Host behind a real relay. First only the relay reaches it, then a direct
+/// address appears, disappears and comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_reaches_the_host_whenever_the_direct_address_does_not() {
+    let folder = tempfile::tempdir().expect("folder");
+    let home = HomeLayout::from_path(folder.path().join("home")).expect("home");
+    let groups = GroupStore::new(home.clone()).expect("groups");
+    let group = groups.create("fixture", "").expect("group");
+    start_daemon(&home).await;
+    let daemon = |op: &str, args: Value| ask_daemon(&home, &group.group_id, op, args);
+    daemon(
+        "actor_add",
+        json!({"actor_id": "lead", "runtime": "custom", "by": "user"}),
+    )
+    .await;
+    let relay_url = relay().await;
+    RelayConfig::update(
+        &home,
+        serde_json::from_value(
+            json!({"enabled": true, "relay_url": relay_url, "auth_token": RELAY_TOKEN}),
+        )
+        .expect("settings"),
+    )
+    .expect("relay settings");
+    let web = nowhere().await.trim_start_matches("http://").to_owned();
+    let port = web.rsplit(':').next().expect("port").parse().expect("port");
+    let web_home = home.clone();
+    tokio::spawn(async move { cccc_web::serve(web_home, "127.0.0.1", port).await });
+    until("Host connects to its relay", async || {
+        let health = reqwest::get(format!("{relay_url}/healthz")).await;
+        let health: Value = health.expect("relay").json().await.expect("health");
+        health["connected_hosts"] == 1
+    })
+    .await;
+
+    let devices = CompanionDeviceStore::new(home.clone()).expect("devices");
+    let code = devices
+        .create_pairing_session(PairingSessionCreateRequest::default())
+        .expect("session")
+        .qr_payload;
+    let client = client();
+    let core = &client.core;
+    let pair = |token: Option<&str>| {
+        core.clone().pair_with_relay_token(
+            None,
+            code.clone(),
+            "phone".into(),
+            "Mac".into(),
+            token.map(str::to_owned),
+        )
+    };
+    // Without its token the relay refuses, which does not use up the code.
+    assert!(matches!(
+        pair(None).await,
+        Err(ClientError::Unavailable { .. })
+    ));
+    assert_eq!(client.secrets.count(), 0);
+    let host = pair(Some(RELAY_TOKEN)).await.expect("paired");
+    let host_id = host.host_id.clone();
+    assert_eq!(
+        (host.base_url.as_str(), host.transport_mode),
+        ("", TransportMode::Relay)
+    );
+    let key = RelayE2eeIdentity::load_or_create(&home).expect("key");
+    assert_eq!(host.e2ee_fingerprint, Some(key.fingerprint()));
+
+    // A relay the Host is not connected to means offline, never revoked.
+    let send = |text: &str| ActionRequest::Send {
+        group_id: group.group_id.clone(),
+        to: vec!["user".into()],
+        text: text.into(),
+    };
+    let token = Some(RELAY_TOKEN.to_owned());
+    core.clone()
+        .set_host_relay(host_id.clone(), Some(relay().await), token.clone())
+        .await
+        .expect("other relay");
+    let waiting = core.submit(host_id.clone(), send("Queued"), None).await;
+    assert_eq!(waiting.expect("stored").state, ActionState::Pending);
+    let shown = &core.hosts().expect("hosts")[0];
+    assert_eq!(
+        (shown.status, shown.transport_mode),
+        (HostStatus::Offline, TransportMode::Offline)
+    );
+    core.clone()
+        .set_host_relay(host_id.clone(), Some(relay_url.clone()), token)
+        .await
+        .expect("relay again");
+    core.refresh().await.expect("sent");
+    assert_eq!(
+        core.actions(host_id.clone()).expect("actions")[0].state,
+        ActionState::Done
+    );
+
+    let mut events = core.subscribe();
+    core.clone().start().await.expect("live");
+    let mut wait_for = async |wanted: CoreEvent| {
+        let seen = async { while events.recv().await.expect("event") != wanted {} };
+        tokio::time::timeout(Duration::from_secs(20), seen)
+            .await
+            .expect("live event");
+    };
+    wait_for(CoreEvent::InboxChanged {
+        host_id: host_id.clone(),
+    })
+    .await;
+    let asked = daemon(
+        "send",
+        json!({"by": "lead", "to": ["user"], "message_mode": "request_reply", "text": "Deploy?",
+            "question": {"v": 1, "prompt": "Deploy?", "options": [{"label": "Yes"}, {"label": "No"}]}}),
+    )
+    .await;
+    wait_for(CoreEvent::MessagesChanged {
+        host_id: host_id.clone(),
+        group_id: group.group_id.clone(),
+    })
+    .await;
+    let question = asked["event"]["id"].as_str().expect("question").to_owned();
+    let entries = core.inbox().expect("inbox").entries;
+    assert_eq!(entries[0].event_id.as_ref(), Some(&question));
+    let later = daemon(
+        "send",
+        json!({"by": "lead", "to": ["user"], "message_mode": "send", "text": "Later"}),
+    )
+    .await;
+    let later = later["event"]["id"].as_str().expect("message").to_owned();
+    // The Host reports only the first message of a burst.
+    until("the second message", async || {
+        core.inbox().expect("inbox").entries.len() == 2
+    })
+    .await;
+    core.mark_read(host_id.clone(), group.group_id.clone(), later)
+        .await
+        .expect("read");
+    assert_eq!(core.inbox().expect("inbox").entries.len(), 1);
+
+    let mode = || core.hosts().expect("hosts")[0].transport_mode;
+    let lan = nowhere().await;
+    let direct = network(&lan, web.clone()).await;
+    core.clone()
+        .set_host_address(host_id.clone(), lan.clone())
+        .await
+        .expect("direct address");
+    until("direct", async || mode() == TransportMode::Direct).await;
+    let mut modes = core.subscribe();
+    direct.abort();
+    until("back to the relay", async || mode() == TransportMode::Relay).await;
+    let sent = core.submit(host_id.clone(), send("Away"), None).await;
+    assert_eq!(sent.expect("sent").state, ActionState::Done);
+    let direct = network(&lan, web).await;
+    until("direct again", async || {
+        core.refresh_host(host_id.clone()).await.expect("refresh");
+        mode() == TransportMode::Direct
+    })
+    .await;
+    let mut changes = 0;
+    while let Ok(event) = modes.try_recv() {
+        changes += usize::from(matches!(event, CoreEvent::HostChanged { .. }));
+    }
+    assert_eq!(changes, 2, "it was never shown as offline in between");
+    core.stop();
+    direct.abort();
+
+    for file in std::fs::read_dir(client.database.parent().expect("folder")).expect("files") {
+        let bytes = std::fs::read(file.expect("file").path()).expect("bytes");
+        let token = RELAY_TOKEN.as_bytes();
+        assert!(!bytes.windows(token.len()).any(|part| part == token));
+    }
+    devices.revoke(&host.device_id).expect("revoked");
+    let inbox = core.refresh().await.expect("inbox");
+    assert_eq!(inbox.hosts[0].status, HostStatus::Revoked);
+    assert_eq!(
+        client.secrets.count(),
+        0,
+        "the relay token goes with the key"
+    );
 }

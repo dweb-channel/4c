@@ -815,6 +815,7 @@ dependencies = [
  "cccc-pair-contracts",
  "cccc-pair-core",
  "cccc-pair-daemon",
+ "cccc-pair-relay",
  "cccc-pair-web",
  "chrono",
  "ed25519-dalek 2.2.0",

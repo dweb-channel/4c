@@ -1,25 +1,29 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use cccc_contracts::Event;
 use cccc_contracts::companion::{
     PairingExchangeResponse, PushDeviceRegisterRequest, PushDeviceView, PushPlatform,
 };
 use cccc_contracts::needs_you::{NeedsYouItem, NeedsYouKind, NeedsYouSummary};
+use cccc_contracts::relay_crypto::{decode_key_b64, e2ee_key_fingerprint};
 use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use crate::actions::{answer_subject, decision_subject};
-use crate::api::{ClockOffset, HostApi, Http, parse_base_url};
+use crate::api::{ClockOffset, HostApi, Http, Link, Route, Via, parse_base_url};
 use crate::credentials::Credential;
+use crate::relay::{Relay, clean_token, parse_relay_url};
 use crate::store::{Host, Store};
 use crate::{
     ActionRequest, ActionState, ActionView, Approval, ClientError, CoreEvent, GroupSummary,
-    HostStatus, HostView, Inbox, InboxEntry, Message, PairingQr, SecureStore,
+    HostStatus, HostView, Inbox, InboxEntry, Message, PairingQr, SecureStore, TransportMode,
 };
 
 const EVENT_BUFFER: usize = 256;
@@ -27,6 +31,8 @@ const MAX_KEY_CHARS: usize = 200;
 const SYNC_PAGE: &str = "200";
 /// Further behind than this, a Group starts again from its newest messages.
 const MAX_SYNC_PAGES: usize = 5;
+/// How often a Host is asked whether its relay changed.
+const RELAY_CHECK: Duration = Duration::from_secs(600);
 
 /// All paired Hosts. Reads come from the local cache and never wait for the
 /// network; `CoreEvent` says when to read again.
@@ -43,9 +49,15 @@ pub struct ClientCore {
 /// What is known about a Host only while the app runs.
 #[derive(Default)]
 struct Session {
-    online: bool,
+    /// What the apps were last told.
+    mode: TransportMode,
+    /// Set on first use, from the way that worked before the app restarted.
+    route: Option<Arc<Route>>,
+    relay_checked: Option<Instant>,
     /// Kept in memory so that a phone locked later can still sync.
     credential: Option<(String, Arc<Credential>)>,
+    /// Likewise; the inner `None` means that there is none.
+    relay_token: Option<Option<String>>,
     clock: ClockOffset,
     /// One sender at a time keeps a Host's actions in order.
     sending: Arc<tokio::sync::Mutex<()>>,
@@ -103,14 +115,49 @@ impl ClientCore {
         device_name: String,
         label: String,
     ) -> Result<HostView, ClientError> {
+        self.pair_with_relay_token(base_url, qr_payload, device_name, label, None)
+            .await
+    }
+
+    /// Like `pair`, for a relay that asks for an access token. The code never holds
+    /// that token, so the user has to supply it.
+    pub async fn pair_with_relay_token(
+        self: Arc<Self>,
+        base_url: Option<String>,
+        qr_payload: String,
+        device_name: String,
+        label: String,
+        relay_auth_token: Option<String>,
+    ) -> Result<HostView, ClientError> {
         let qr = PairingQr::parse(&qr_payload)?;
-        let base = qr.address(base_url.as_deref())?;
+        let given = base_url.as_deref().filter(|given| !given.trim().is_empty());
+        let mut token = clean_token(relay_auth_token.as_deref().unwrap_or_default())?;
+        let known = self.store.host(&qr.host_id)?;
+        if token.is_none() && known.is_some_and(|known| known.relay_url == qr.relay_url) {
+            token = self.relay_token(&qr.host_id);
+        }
+        let relay = Relay::new(
+            qr.relay_url.as_deref(),
+            qr.host_e2ee_public_key.as_deref(),
+            token.clone(),
+        );
+        let base = match qr.address(given) {
+            Ok(base) => Some(base),
+            Err(_) if given.is_none() && relay.is_some() => None,
+            Err(error) => return Err(error),
+        };
+        let link = Link {
+            http: self.http.clone(),
+            host_id: qr.host_id.clone(),
+            direct: base.clone(),
+            relay,
+        };
         let name = format!("cccc.device.{}", uuid::Uuid::new_v4().simple());
         let credential = Credential::generate()?;
         // The code works once. Find out that secrets cannot be stored before using it.
         credential.save(&self.secrets, &name)?;
-        let paired = self.exchange(&base, &qr, &credential, &device_name).await;
-        let paired = match paired {
+        let paired = exchange(&link, &qr, &credential, &device_name).await;
+        let (via, paired) = match paired {
             Ok(paired) => paired,
             Err(error) => {
                 self.forget_secret(&name);
@@ -120,13 +167,17 @@ impl ClientCore {
         let replaced = self.store.host(&paired.host_id)?;
         let host = Host {
             host_id: paired.host_id,
-            base_url: base.to_string(),
+            base_url: base.map(String::from).unwrap_or_default(),
             label: label.trim().to_owned(),
             device_id: paired.device.device_id,
             scopes: paired.device.scopes,
             credential: name,
             push_device_id: None,
             revoked: false,
+            relay_url: link.relay.as_ref().and(qr.relay_url),
+            relay_chosen: false,
+            host_e2ee_public_key: link.relay.as_ref().and(qr.host_e2ee_public_key),
+            via,
         };
         if let Err(error) = self.store.put_host(&host) {
             self.forget_secret(&host.credential);
@@ -136,10 +187,16 @@ impl ClientCore {
             self.stop_host(&host.host_id);
             self.forget_secret(&replaced.credential);
         }
+        if let Err(error) = self.put_relay_token(&host.host_id, token) {
+            // The pairing is done; the token can be entered again.
+            tracing::warn!(%error, "could not store the relay access token");
+        }
         {
             let mut sessions = self.sessions();
             let session = sessions.entry(host.host_id.clone()).or_default();
-            session.online = true;
+            session.mode = mode(via);
+            session.route = None;
+            session.relay_checked = None;
             session.credential = Some((host.device_id.clone(), Arc::new(credential)));
         }
         self.emit(CoreEvent::HostChanged {
@@ -163,9 +220,41 @@ impl ClientCore {
         let base = parse_base_url(&base_url)?;
         self.active(&host_id)?;
         self.store.set_base_url(&host_id, base.as_str())?;
-        self.stop_host(&host_id);
-        self.resume_host(&host_id);
-        self.emit(CoreEvent::HostChanged { host_id });
+        self.reconnect(host_id);
+        Ok(())
+    }
+
+    /// Sets the relay for a Host, or turns it off with `None`; the Host's own setting
+    /// then no longer changes it. The relay is used once the Host's key is known, from
+    /// the pairing code or from a direct connection.
+    ///
+    /// Without `relay_auth_token` the stored one is kept for the same relay and dropped
+    /// for another; an empty one removes it.
+    pub async fn set_host_relay(
+        self: Arc<Self>,
+        host_id: String,
+        relay_url: Option<String>,
+        relay_auth_token: Option<String>,
+    ) -> Result<(), ClientError> {
+        let mut host = self.active(&host_id)?;
+        let given = relay_url.filter(|given| !given.trim().is_empty());
+        let url = given.as_deref().map(parse_relay_url).transpose()?;
+        let known = host.relay_url.as_deref().map(parse_relay_url);
+        let same = url.is_some() && known.and_then(Result::ok) == url;
+        let token = match relay_auth_token {
+            Some(token) if url.is_some() => Some(clean_token(&token)?),
+            _ if same => None,
+            _ => Some(None),
+        };
+        if let Some(token) = token {
+            self.put_relay_token(&host_id, token)?;
+        }
+        if !same {
+            host.relay_url = url.map(String::from);
+            host.relay_chosen = true;
+            self.store.set_relay(&host)?;
+        }
+        self.reconnect(host_id);
         Ok(())
     }
 
@@ -181,6 +270,7 @@ impl ClientCore {
         self.store.remove_host(&host_id)?;
         self.sessions().remove(&host_id);
         self.forget_secret(&host.credential);
+        self.forget_secret(&relay_token_name(&host_id));
         self.emit(CoreEvent::HostChanged { host_id });
         Ok(())
     }
@@ -409,13 +499,40 @@ impl ClientCore {
                 loaded
             }
         };
+        let direct = (!host.base_url.is_empty())
+            .then(|| parse_base_url(&host.base_url))
+            .transpose()?;
+        let mut relay = Relay::new(
+            host.relay_url.as_deref(),
+            host.host_e2ee_public_key.as_deref(),
+            None,
+        );
+        if let Some(relay) = &mut relay {
+            relay.token = self.relay_token(host_id);
+        }
+        let via = match (&direct, &relay) {
+            (Some(_), None) => Via::Direct,
+            (None, Some(_)) => Via::Relay,
+            _ => host.via,
+        };
+        let route = self
+            .sessions()
+            .entry(host_id.to_owned())
+            .or_default()
+            .route
+            .get_or_insert_with(|| Arc::new(Route::new(via)))
+            .clone();
         let api = HostApi {
-            http: self.http.clone(),
-            base: parse_base_url(&host.base_url)?,
-            host_id: host.host_id.clone(),
+            link: Link {
+                http: self.http.clone(),
+                host_id: host.host_id.clone(),
+                direct,
+                relay,
+            },
             device_id: host.device_id.clone(),
             credential,
             clock,
+            route,
         };
         Ok((host, api))
     }
@@ -428,11 +545,11 @@ impl ClientCore {
     ) -> Result<T, ClientError> {
         match &result {
             Ok(_) | Err(ClientError::Rejected { .. } | ClientError::Busy { .. }) => {
-                self.set_online(&host.host_id, true)
+                self.set_mode(&host.host_id, true)
             }
             Err(ClientError::Revoked) => self.drop_revoked(host)?,
             Err(ClientError::Unavailable { .. } | ClientError::HostMismatch) => {
-                self.set_online(&host.host_id, false);
+                self.set_mode(&host.host_id, false);
             }
             Err(_) => {}
         }
@@ -457,9 +574,70 @@ impl ClientCore {
         let summary = self.settle(&host, result)?;
         self.store.put_inbox(&host, &summary)?;
         self.emit(CoreEvent::InboxChanged {
-            host_id: host.host_id,
+            host_id: host.host_id.clone(),
         });
+        self.learn_relay(host, &api).await;
         Ok(())
+    }
+
+    /// Follows the relay setting of the Host, now and then. Only an authenticated
+    /// connection may replace a known key: whoever answers at a plain HTTP address
+    /// could otherwise read everything that is relayed later.
+    async fn learn_relay(&self, mut host: Host, api: &HostApi) {
+        let now = Instant::now();
+        {
+            let mut sessions = self.sessions();
+            let session = sessions.entry(host.host_id.clone()).or_default();
+            if session
+                .relay_checked
+                .is_some_and(|at| now < at + RELAY_CHECK)
+            {
+                return;
+            }
+            session.relay_checked = Some(now);
+        }
+        let via = api.route.via();
+        let Ok(identity) = api.link.identity(via).await else {
+            return;
+        };
+        let (Some(url), Some(key)) = (identity.relay_url, identity.host_e2ee_public_key) else {
+            return;
+        };
+        let valid = Relay::new(Some(&url), Some(&key), None).is_some();
+        if !valid || identity.host_id != host.host_id {
+            return;
+        }
+        let authenticated = via == Via::Relay
+            || api
+                .link
+                .direct
+                .as_ref()
+                .is_some_and(|at| at.scheme() == "https");
+        let new_key = host.host_e2ee_public_key.as_ref() != Some(&key);
+        if new_key && host.host_e2ee_public_key.is_some() && !authenticated {
+            tracing::warn!("ignored a new relay key from an unprotected address");
+            return;
+        }
+        let known = host.relay_url.as_deref().map(parse_relay_url);
+        let moved = !host.relay_chosen && known != Some(parse_relay_url(&url));
+        if !moved && !new_key {
+            return;
+        }
+        if moved {
+            // The token belongs to the relay it was entered for.
+            if let Err(error) = self.put_relay_token(&host.host_id, None) {
+                tracing::warn!(%error, "kept the known relay");
+                return;
+            }
+            host.relay_url = Some(url);
+        }
+        host.host_e2ee_public_key = Some(key);
+        match self.store.set_relay(&host) {
+            Ok(()) => self.emit(CoreEvent::HostChanged {
+                host_id: host.host_id,
+            }),
+            Err(error) => tracing::warn!(%error, "could not store the relay"),
+        }
     }
 
     /// Sends waiting actions in order. A Group that is busy keeps its later
@@ -549,31 +727,17 @@ impl ClientCore {
         self.store.put_messages(host, group_id, &page.events, true)
     }
 
-    async fn exchange(
-        &self,
-        base: &url::Url,
-        qr: &PairingQr,
-        credential: &Credential,
-        device_name: &str,
-    ) -> Result<PairingExchangeResponse, ClientError> {
-        let request = credential.pairing_request(qr, device_name);
-        let paired: PairingExchangeResponse = self.http.exchange_pairing(base, &request).await?;
-        if paired.host_id == qr.host_id {
-            Ok(paired)
-        } else {
-            Err(ClientError::HostMismatch)
-        }
-    }
-
     fn drop_revoked(&self, host: &Host) -> Result<(), ClientError> {
         if !self.store.revoke(host)? {
             return Ok(());
         }
         if let Some(session) = self.sessions().get_mut(&host.host_id) {
-            session.online = false;
+            session.mode = TransportMode::Offline;
             session.credential = None;
+            session.relay_token = None;
         }
         self.forget_secret(&host.credential);
+        self.forget_secret(&relay_token_name(&host.host_id));
         self.emit(CoreEvent::HostChanged {
             host_id: host.host_id.clone(),
         });
@@ -596,17 +760,79 @@ impl ClientCore {
         Ok(host)
     }
 
-    fn set_online(&self, host_id: &str, online: bool) {
-        let previous = {
+    fn set_mode(&self, host_id: &str, online: bool) {
+        let (previous, current, via) = {
             let mut sessions = self.sessions();
             let session = sessions.entry(host_id.to_owned()).or_default();
-            std::mem::replace(&mut session.online, online)
+            let via = session
+                .route
+                .as_ref()
+                .map_or(Via::Direct, |route| route.via());
+            let current = if online {
+                mode(via)
+            } else {
+                TransportMode::Offline
+            };
+            (std::mem::replace(&mut session.mode, current), current, via)
         };
-        if previous != online {
-            self.emit(CoreEvent::HostChanged {
-                host_id: host_id.to_owned(),
-            });
+        if previous == current {
+            return;
         }
+        if online && let Err(error) = self.store.set_via(host_id, via) {
+            tracing::warn!(%error, "could not store how the Host was reached");
+        }
+        self.emit(CoreEvent::HostChanged {
+            host_id: host_id.to_owned(),
+        });
+    }
+
+    /// Starts again with new addresses.
+    fn reconnect(self: &Arc<Self>, host_id: String) {
+        self.stop_host(&host_id);
+        if let Some(session) = self.sessions().get_mut(&host_id) {
+            session.route = None;
+            session.relay_checked = None;
+        }
+        self.resume_host(&host_id);
+        self.emit(CoreEvent::HostChanged { host_id });
+    }
+
+    /// A token that cannot be read now must not keep the direct address from working.
+    fn relay_token(&self, host_id: &str) -> Option<String> {
+        let cached = self
+            .sessions()
+            .get(host_id)
+            .and_then(|session| session.relay_token.clone());
+        if let Some(token) = cached {
+            return token;
+        }
+        match self.secrets.load(relay_token_name(host_id)) {
+            Ok(secret) => {
+                let token = secret.and_then(|secret| String::from_utf8(secret).ok());
+                self.sessions()
+                    .entry(host_id.to_owned())
+                    .or_default()
+                    .relay_token = Some(token.clone());
+                token
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not read the relay access token");
+                None
+            }
+        }
+    }
+
+    fn put_relay_token(&self, host_id: &str, token: Option<String>) -> Result<(), ClientError> {
+        let name = relay_token_name(host_id);
+        match &token {
+            Some(token) => self.secrets.save(name, token.clone().into_bytes())?,
+            None => self.secrets.delete(name)?,
+        }
+        self.sessions()
+            .entry(host_id.to_owned())
+            .or_default()
+            .relay_token = Some(token);
+        Ok(())
     }
 
     fn view(&self, host: &Host) -> Result<HostView, ClientError> {
@@ -615,21 +841,28 @@ impl ClientCore {
     }
 
     fn view_with(&self, host: &Host, summary: Option<&NeedsYouSummary>) -> HostView {
-        let online = self
+        let transport_mode = self
             .sessions()
             .get(&host.host_id)
-            .is_some_and(|session| session.online);
+            .map(|session| session.mode)
+            .unwrap_or_default();
+        let key = host.host_e2ee_public_key.as_deref();
         HostView {
             host_id: host.host_id.clone(),
             base_url: host.base_url.clone(),
             label: host.label.clone(),
             device_id: host.device_id.clone(),
             scopes: host.scopes.clone(),
-            status: match (host.revoked, online) {
+            status: match (host.revoked, transport_mode != TransportMode::Offline) {
                 (true, _) => HostStatus::Revoked,
                 (false, true) => HostStatus::Online,
                 (false, false) => HostStatus::Offline,
             },
+            transport_mode,
+            relay_url: host.relay_url.clone(),
+            e2ee_fingerprint: key
+                .and_then(|key| decode_key_b64(key).ok())
+                .map(|key| e2ee_key_fingerprint(&key)),
             synced_at: summary.map(|summary| summary.generated_at.clone()),
         }
     }
@@ -641,6 +874,32 @@ impl ClientCore {
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<String, Session>> {
         self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn mode(via: Via) -> TransportMode {
+    match via {
+        Via::Direct => TransportMode::Direct,
+        Via::Relay => TransportMode::Relay,
+    }
+}
+
+fn relay_token_name(host_id: &str) -> String {
+    format!("relay_token:{host_id}")
+}
+
+async fn exchange(
+    link: &Link,
+    qr: &PairingQr,
+    credential: &Credential,
+    device_name: &str,
+) -> Result<(Via, PairingExchangeResponse), ClientError> {
+    let request = credential.pairing_request(qr, device_name);
+    let (via, paired): (_, PairingExchangeResponse) = link.exchange_pairing(&request).await?;
+    if paired.host_id == qr.host_id {
+        Ok((via, paired))
+    } else {
+        Err(ClientError::HostMismatch)
     }
 }
 

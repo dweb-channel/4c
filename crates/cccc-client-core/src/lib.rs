@@ -21,6 +21,7 @@ mod error;
 mod ffi;
 mod live;
 mod model;
+mod relay;
 mod sse;
 mod store;
 
@@ -30,6 +31,7 @@ pub use credentials::{PairingQr, SecureStore, SecureStoreError};
 pub use error::ClientError;
 pub use model::{
     Approval, CoreEvent, GroupSummary, HostStatus, HostView, Inbox, InboxEntry, Message,
+    TransportMode,
 };
 
 #[cfg(feature = "mobile")]

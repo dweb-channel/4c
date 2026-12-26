@@ -39,6 +39,10 @@ pub struct PairingQr {
     pub expires_at: String,
     #[serde(default)]
     pub base_url: Option<String>,
+    #[serde(default)]
+    pub relay_url: Option<String>,
+    #[serde(default)]
+    pub host_e2ee_public_key: Option<String>,
 }
 
 impl PairingQr {

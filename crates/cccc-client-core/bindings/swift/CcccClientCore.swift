@@ -657,6 +657,12 @@ public protocol ClientCoreProtocol: AnyObject, Sendable {
     func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: String) async throws  -> HostView
 
     /**
+     * Like `pair`, for a relay that asks for an access token. The code never holds
+     * that token, so the user has to supply it.
+     */
+    func pairWithRelayToken(baseUrl: String?, qrPayload: String, deviceName: String, label: String, relayAuthToken: String?) async throws  -> HostView
+
+    /**
      * Updates every Host at once and returns the inbox. A Host that fails only
      * changes its own status.
      */
@@ -683,6 +689,16 @@ public protocol ClientCoreProtocol: AnyObject, Sendable {
      * For a Host that moved to another address. The pairing stays valid.
      */
     func setHostAddress(hostId: String, baseUrl: String) async throws
+
+    /**
+     * Sets the relay for a Host, or turns it off with `None`; the Host's own setting
+     * then no longer changes it. The relay is used once the Host's key is known, from
+     * the pairing code or from a direct connection.
+     *
+     * Without `relay_auth_token` the stored one is kept for the same relay and dropped
+     * for another; an empty one removes it.
+     */
+    func setHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?) async throws
 
     /**
      * Stores an action, then tries to send it. An unreachable Host is not an
@@ -891,6 +907,26 @@ open func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: S
 }
 
     /**
+     * Like `pair`, for a relay that asks for an access token. The code never holds
+     * that token, so the user has to supply it.
+     */
+open func pairWithRelayToken(baseUrl: String?, qrPayload: String, deviceName: String, label: String, relayAuthToken: String?)async throws  -> HostView  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cccc_client_core_fn_method_clientcore_pair_with_relay_token(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(baseUrl),FfiConverterString.lower(qrPayload),FfiConverterString.lower(deviceName),FfiConverterString.lower(label),FfiConverterOptionString.lower(relayAuthToken)
+                )
+            },
+            pollFunc: ffi_cccc_client_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cccc_client_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cccc_client_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeHostView_lift,
+            errorHandler: FfiConverterTypeClientError_lift
+        )
+}
+
+    /**
      * Updates every Host at once and returns the inbox. A Host that fails only
      * changes its own status.
      */
@@ -978,6 +1014,30 @@ open func setHostAddress(hostId: String, baseUrl: String)async throws   {
             rustFutureFunc: {
                 uniffi_cccc_client_core_fn_method_clientcore_set_host_address(
                         self.uniffiCloneHandle(),FfiConverterString.lower(hostId),FfiConverterString.lower(baseUrl)
+                )
+            },
+            pollFunc: ffi_cccc_client_core_rust_future_poll_void,
+            completeFunc: ffi_cccc_client_core_rust_future_complete_void,
+            freeFunc: ffi_cccc_client_core_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientError_lift
+        )
+}
+
+    /**
+     * Sets the relay for a Host, or turns it off with `None`; the Host's own setting
+     * then no longer changes it. The relay is used once the Host's key is known, from
+     * the pairing code or from a direct connection.
+     *
+     * Without `relay_auth_token` the stored one is kept for the same relay and dropped
+     * for another; an empty one removes it.
+     */
+open func setHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cccc_client_core_fn_method_clientcore_set_host_relay(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(hostId),FfiConverterOptionString.lower(relayUrl),FfiConverterOptionString.lower(relayAuthToken)
                 )
             },
             pollFunc: ffi_cccc_client_core_rust_future_poll_void,
@@ -1782,11 +1842,21 @@ public func FfiConverterTypeGroupSummary_lift(_ buf: RustBuffer) throws -> Group
 
 public struct HostView: Equatable, Hashable {
     public var hostId: String
+    /**
+     * Empty for a Host that is only reachable through its relay.
+     */
     public var baseUrl: String
     public var label: String
     public var deviceId: String
     public var scopes: [DeviceScope]
     public var status: HostStatus
+    public var transportMode: TransportMode
+    public var relayUrl: String?
+    /**
+     * For comparing with the one the Host shows. Absent until its key is known, and
+     * the relay is not used before then.
+     */
+    public var e2eeFingerprint: String?
     /**
      * When the Host built the inbox data shown for it.
      */
@@ -1794,7 +1864,14 @@ public struct HostView: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(hostId: String, baseUrl: String, label: String, deviceId: String, scopes: [DeviceScope], status: HostStatus,
+    public init(hostId: String,
+        /**
+         * Empty for a Host that is only reachable through its relay.
+         */baseUrl: String, label: String, deviceId: String, scopes: [DeviceScope], status: HostStatus, transportMode: TransportMode, relayUrl: String?,
+        /**
+         * For comparing with the one the Host shows. Absent until its key is known, and
+         * the relay is not used before then.
+         */e2eeFingerprint: String?,
         /**
          * When the Host built the inbox data shown for it.
          */syncedAt: String?) {
@@ -1804,6 +1881,9 @@ public struct HostView: Equatable, Hashable {
         self.deviceId = deviceId
         self.scopes = scopes
         self.status = status
+        self.transportMode = transportMode
+        self.relayUrl = relayUrl
+        self.e2eeFingerprint = e2eeFingerprint
         self.syncedAt = syncedAt
     }
 
@@ -1829,6 +1909,9 @@ public struct FfiConverterTypeHostView: FfiConverterRustBuffer {
                 deviceId: FfiConverterString.read(from: &buf),
                 scopes: FfiConverterSequenceTypeDeviceScope.read(from: &buf),
                 status: FfiConverterTypeHostStatus.read(from: &buf),
+                transportMode: FfiConverterTypeTransportMode.read(from: &buf),
+                relayUrl: FfiConverterOptionString.read(from: &buf),
+                e2eeFingerprint: FfiConverterOptionString.read(from: &buf),
                 syncedAt: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1840,6 +1923,9 @@ public struct FfiConverterTypeHostView: FfiConverterRustBuffer {
         FfiConverterString.write(value.deviceId, into: &buf)
         FfiConverterSequenceTypeDeviceScope.write(value.scopes, into: &buf)
         FfiConverterTypeHostStatus.write(value.status, into: &buf)
+        FfiConverterTypeTransportMode.write(value.transportMode, into: &buf)
+        FfiConverterOptionString.write(value.relayUrl, into: &buf)
+        FfiConverterOptionString.write(value.e2eeFingerprint, into: &buf)
         FfiConverterOptionString.write(value.syncedAt, into: &buf)
     }
 }
@@ -2980,6 +3066,85 @@ public func FfiConverterTypeSecureStoreError_lift(_ buf: RustBuffer) throws -> S
     return FfiConverterTypeSecureStoreError.lower(value)
 }
 
+
+/**
+ * How the Host was last reached.
+ */
+
+public enum TransportMode: Equatable, Hashable {
+
+    case direct
+    /**
+     * Through the relay, which cannot read what passes.
+     */
+    case relay
+    case offline
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TransportMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTransportMode: FfiConverterRustBuffer {
+    typealias SwiftType = TransportMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TransportMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .direct
+
+        case 2: return .relay
+
+        case 3: return .offline
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TransportMode, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .direct:
+            writeInt(&buf, Int32(1))
+
+
+        case .relay:
+            writeInt(&buf, Int32(2))
+
+
+        case .offline:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTransportMode_lift(_ buf: RustBuffer) throws -> TransportMode {
+    return try FfiConverterTypeTransportMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTransportMode_lower(_ value: TransportMode) -> RustBuffer {
+    return FfiConverterTypeTransportMode.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -3359,6 +3524,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cccc_client_core_checksum_method_clientcore_pair() != 23028) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cccc_client_core_checksum_method_clientcore_pair_with_relay_token() != 41329) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cccc_client_core_checksum_method_clientcore_refresh() != 22963) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3372,6 +3540,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cccc_client_core_checksum_method_clientcore_set_host_address() != 23486) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cccc_client_core_checksum_method_clientcore_set_host_relay() != 33958) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cccc_client_core_checksum_method_clientcore_submit() != 29490) {

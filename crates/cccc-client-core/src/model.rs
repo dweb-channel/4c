@@ -12,15 +12,32 @@ pub enum HostStatus {
     Revoked,
 }
 
+/// How the Host was last reached.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "mobile", derive(uniffi::Enum))]
+pub enum TransportMode {
+    Direct,
+    /// Through the relay, which cannot read what passes.
+    Relay,
+    #[default]
+    Offline,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "mobile", derive(uniffi::Record))]
 pub struct HostView {
     pub host_id: String,
+    /// Empty for a Host that is only reachable through its relay.
     pub base_url: String,
     pub label: String,
     pub device_id: String,
     pub scopes: Vec<DeviceScope>,
     pub status: HostStatus,
+    pub transport_mode: TransportMode,
+    pub relay_url: Option<String>,
+    /// For comparing with the one the Host shows. Absent until its key is known, and
+    /// the relay is not used before then.
+    pub e2ee_fingerprint: Option<String>,
     /// When the Host built the inbox data shown for it.
     pub synced_at: Option<String>,
 }

@@ -12,9 +12,10 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, params,
 };
 
+use crate::api::Via;
 use crate::{ActionRequest, ActionState, ActionView, ClientError};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 /// The app and its notification extension open the same file; one waits for the other.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGES_KEPT_PER_GROUP: i64 = 500;
@@ -60,6 +61,15 @@ CREATE UNIQUE INDEX one_decision_per_subject
     ON actions (host_id, subject) WHERE subject IS NOT NULL AND state <> 'failed';
 ";
 
+/// `relay_chosen` marks a relay the user set or turned off; the Host's own setting no
+/// longer changes it. `transport_mode` is the way that worked last.
+const RELAY_COLUMNS: &str = "
+ALTER TABLE hosts ADD COLUMN relay_url TEXT;
+ALTER TABLE hosts ADD COLUMN relay_chosen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE hosts ADD COLUMN host_e2ee_public_key TEXT;
+ALTER TABLE hosts ADD COLUMN transport_mode TEXT;
+";
+
 #[derive(Debug, Clone)]
 pub(crate) struct Host {
     pub host_id: String,
@@ -71,6 +81,10 @@ pub(crate) struct Host {
     pub credential: String,
     pub push_device_id: Option<String>,
     pub revoked: bool,
+    pub relay_url: Option<String>,
+    pub relay_chosen: bool,
+    pub host_e2ee_public_key: Option<String>,
+    pub via: Via,
 }
 
 pub(crate) struct Store(Mutex<Connection>);
@@ -88,8 +102,11 @@ impl Store {
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             SCHEMA_VERSION => drop(tx),
-            0 => {
-                tx.execute_batch(SCHEMA)?;
+            0 | 1 => {
+                if version == 0 {
+                    tx.execute_batch(SCHEMA)?;
+                }
+                tx.execute_batch(RELAY_COLUMNS)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
@@ -113,19 +130,26 @@ impl Store {
                 )?;
             }
             tx.execute(
-                "INSERT INTO hosts (host_id, base_url, label, device_id, scopes, credential)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO hosts (host_id, base_url, label, device_id, scopes, credential,
+                     relay_url, host_e2ee_public_key, transport_mode)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (host_id) DO UPDATE SET
                      base_url = excluded.base_url, label = excluded.label,
                      device_id = excluded.device_id, scopes = excluded.scopes,
-                     credential = excluded.credential, push_device_id = NULL, revoked = 0",
+                     credential = excluded.credential, push_device_id = NULL, revoked = 0,
+                     relay_url = excluded.relay_url, relay_chosen = 0,
+                     host_e2ee_public_key = excluded.host_e2ee_public_key,
+                     transport_mode = excluded.transport_mode",
                 params![
                     host.host_id,
                     host.base_url,
                     host.label,
                     host.device_id,
                     serde_json::to_string(&host.scopes)?,
-                    host.credential
+                    host.credential,
+                    host.relay_url,
+                    host.host_e2ee_public_key,
+                    via_name(host.via)
                 ],
             )?;
             Ok(())
@@ -152,8 +176,34 @@ impl Store {
 
     pub fn set_base_url(&self, host_id: &str, base_url: &str) -> Result<(), ClientError> {
         self.db().execute(
-            "UPDATE hosts SET base_url = ?2 WHERE host_id = ?1",
+            "UPDATE hosts SET base_url = ?2, transport_mode = NULL WHERE host_id = ?1",
             [host_id, base_url],
+        )?;
+        Ok(())
+    }
+
+    /// Stores the relay settings of `host`, unless it was paired again meanwhile.
+    pub fn set_relay(&self, host: &Host) -> Result<(), ClientError> {
+        self.write(|tx| {
+            require_current(tx, host)?;
+            tx.execute(
+                "UPDATE hosts SET relay_url = ?2, relay_chosen = ?3, host_e2ee_public_key = ?4
+                 WHERE host_id = ?1",
+                params![
+                    host.host_id,
+                    host.relay_url,
+                    host.relay_chosen,
+                    host.host_e2ee_public_key
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_via(&self, host_id: &str, via: Via) -> Result<(), ClientError> {
+        self.db().execute(
+            "UPDATE hosts SET transport_mode = ?2 WHERE host_id = ?1",
+            [host_id, via_name(via)],
         )?;
         Ok(())
     }
@@ -458,7 +508,21 @@ fn read_host(row: &Row<'_>) -> rusqlite::Result<Host> {
         credential: row.get("credential")?,
         push_device_id: row.get("push_device_id")?,
         revoked: row.get("revoked")?,
+        relay_url: row.get("relay_url")?,
+        relay_chosen: row.get("relay_chosen")?,
+        host_e2ee_public_key: row.get("host_e2ee_public_key")?,
+        via: match row.get::<_, Option<String>>("transport_mode")?.as_deref() {
+            Some("relay") => Via::Relay,
+            _ => Via::Direct,
+        },
     })
+}
+
+fn via_name(via: Via) -> &'static str {
+    match via {
+        Via::Direct => "direct",
+        Via::Relay => "relay",
+    }
 }
 
 fn read_action(row: &Row<'_>) -> rusqlite::Result<ActionView> {
@@ -515,6 +579,41 @@ mod tests {
             credential: "key".into(),
             push_device_id: None,
             revoked: false,
+            relay_url: None,
+            relay_chosen: false,
+            host_e2ee_public_key: None,
+            via: Via::Direct,
+        }
+    }
+
+    #[test]
+    fn a_cache_from_before_relays_keeps_everything() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("cache.db");
+        let old = Connection::open(&path).expect("open");
+        old.execute_batch(SCHEMA).expect("old schema");
+        old.execute_batch(
+            "INSERT INTO hosts (host_id, base_url, label, device_id, scopes, credential)
+             VALUES ('h', 'http://mac.test/', 'Mac', 'd', '[\"read\"]', 'key');
+             INSERT INTO actions (host_id, action_id, request, created_at)
+             VALUES ('h', 'a', '{}', '');
+             PRAGMA user_version = 1;",
+        )
+        .expect("old data");
+        drop(old);
+        for _ in 0..2 {
+            let store = Store::open(&path).expect("upgraded");
+            let host = store.host("h").expect("read").expect("kept");
+            assert_eq!(
+                (host.label.as_str(), host.credential.as_str()),
+                ("Mac", "key")
+            );
+            assert_eq!(host.relay_url, None);
+            let waiting: i64 = store
+                .db()
+                .query_row("SELECT count(*) FROM actions", [], |row| row.get(0))
+                .expect("actions");
+            assert_eq!(waiting, 1);
         }
     }
 
