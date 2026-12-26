@@ -11,13 +11,16 @@
 //!                          || len(request_id) || request_id || c_eph_pk || host_pk || ss_req)`.
 //!    - Encrypts JSON `RelayHttpRequestPayload` with AES-256-GCM, random 96-bit
 //!      nonce, and AAD `"cccc-relay-req-v1:1:{host_id}:{request_id}:{c_eph_pk_b64}"`.
-//! 2. Response (`host -> client`):
+//! 2. Response (`host -> client`, Noise-style dual-DH `ee + se`):
 //!    - Host generates a fresh ephemeral X25519 keypair `(h_eph_sk, h_eph_pk)`.
-//!    - Shared secret `ss_resp = X25519(h_eph_sk, c_eph_pk)`.
-//!    - Key `k_resp = SHA256("cccc-relay-resp-v1" || len(host_id) || host_id
-//!                           || len(request_id) || request_id || h_eph_pk || c_eph_pk || ss_resp)`.
+//!    - Ephemeral DH `ss_eph = X25519(h_eph_sk, c_eph_pk)` (forward secrecy).
+//!    - Authenticated DH `ss_auth = X25519(host_sk, c_eph_pk)` (proves host
+//!      possession of `host_sk`; a blind relay cannot forge responses).
+//!    - Key `k_resp = SHA256("cccc-relay-resp-v2" || len(host_id) || host_id
+//!                           || len(request_id) || request_id || h_eph_pk || c_eph_pk
+//!                           || host_pk || ss_eph || ss_auth)`.
 //!    - Encrypts JSON `RelayHttpResponsePayload` with AES-256-GCM, random 96-bit
-//!      nonce, and AAD `"cccc-relay-resp-v1:1:{host_id}:{request_id}:{h_eph_pk_b64}"`.
+//!      nonce, and AAD `"cccc-relay-resp-v2:1:{host_id}:{request_id}:{h_eph_pk_b64}"`.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
@@ -34,7 +37,7 @@ use crate::relay::{
 };
 
 const REQUEST_DOMAIN: &str = "cccc-relay-req-v1";
-const RESPONSE_DOMAIN: &str = "cccc-relay-resp-v1";
+const RESPONSE_DOMAIN: &str = "cccc-relay-resp-v2";
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RelayCryptoError {
@@ -109,8 +112,8 @@ pub fn seal_request(
 
     let client_eph_secret = generate_x25519_secret_key();
     let client_eph_public = x25519_public_key_from_secret(&client_eph_secret);
-    let shared = diffie_hellman(&client_eph_secret, host_public_key);
-    let aes_key = derive_aes_key(
+    let shared = diffie_hellman(&client_eph_secret, host_public_key)?;
+    let aes_key = derive_request_aes_key(
         REQUEST_DOMAIN,
         host_id,
         request_id,
@@ -159,8 +162,8 @@ pub fn open_request(
 
     let client_eph_public = decode_key_b64(&envelope.ephemeral_public_key)?;
     let host_public = x25519_public_key_from_secret(host_secret_key);
-    let shared = diffie_hellman(host_secret_key, &client_eph_public);
-    let aes_key = derive_aes_key(
+    let shared = diffie_hellman(host_secret_key, &client_eph_public)?;
+    let aes_key = derive_request_aes_key(
         REQUEST_DOMAIN,
         &envelope.host_id,
         &envelope.request_id,
@@ -182,11 +185,14 @@ pub fn open_request(
     Ok((payload, client_eph_public))
 }
 
-/// Encrypts an HTTP response payload on the host with a fresh ephemeral X25519
-/// keypair against the client's request ephemeral public key (bidirectional PFS).
+/// Encrypts an HTTP response payload on the host using Noise-style dual DH:
+/// - `ss_eph = X25519(h_eph_sk, c_eph_pk)` for forward secrecy (`ee`);
+/// - `ss_auth = X25519(host_sk, c_eph_pk)` to authenticate the host (`se`) so
+///   a malicious relay holding only `c_eph_pk` and `host_pk` cannot forge responses.
 pub fn seal_response(
     host_id: &str,
     request_id: &str,
+    host_secret_key: &[u8; 32],
     client_ephemeral_public: &[u8; 32],
     payload: &RelayHttpResponsePayload,
 ) -> Result<RelayEnvelope, RelayCryptoError> {
@@ -196,16 +202,20 @@ pub fn seal_response(
         return Err(RelayCryptoError::MetadataMismatch);
     }
 
+    let host_public = x25519_public_key_from_secret(host_secret_key);
     let host_eph_secret = generate_x25519_secret_key();
     let host_eph_public = x25519_public_key_from_secret(&host_eph_secret);
-    let shared = diffie_hellman(&host_eph_secret, client_ephemeral_public);
-    let aes_key = derive_aes_key(
+    let ss_eph = diffie_hellman(&host_eph_secret, client_ephemeral_public)?;
+    let ss_auth = diffie_hellman(host_secret_key, client_ephemeral_public)?;
+    let aes_key = derive_response_aes_key(
         RESPONSE_DOMAIN,
         host_id,
         request_id,
         &host_eph_public,
         client_ephemeral_public,
-        &shared,
+        &host_public,
+        &ss_eph,
+        &ss_auth,
     );
 
     let plaintext = serde_json::to_vec(payload).map_err(|_| RelayCryptoError::InvalidPayload)?;
@@ -229,10 +239,11 @@ pub fn seal_response(
     })
 }
 
-/// Decrypts a response envelope on the client using the ephemeral secret key
-/// returned by [`seal_request`].
+/// Decrypts and authenticates a response envelope on the client using both the
+/// ephemeral request secret key (`ee`) and the pinned `host_public_key` (`se`).
 pub fn open_response(
     client_ephemeral_secret: &[u8; 32],
+    host_public_key: &[u8; 32],
     expected_host_id: &str,
     expected_request_id: &str,
     envelope: &RelayEnvelope,
@@ -246,14 +257,17 @@ pub fn open_response(
 
     let host_eph_public = decode_key_b64(&envelope.ephemeral_public_key)?;
     let client_eph_public = x25519_public_key_from_secret(client_ephemeral_secret);
-    let shared = diffie_hellman(client_ephemeral_secret, &host_eph_public);
-    let aes_key = derive_aes_key(
+    let ss_eph = diffie_hellman(client_ephemeral_secret, &host_eph_public)?;
+    let ss_auth = diffie_hellman(client_ephemeral_secret, host_public_key)?;
+    let aes_key = derive_response_aes_key(
         RESPONSE_DOMAIN,
         &envelope.host_id,
         &envelope.request_id,
         &host_eph_public,
         &client_eph_public,
-        &shared,
+        host_public_key,
+        &ss_eph,
+        &ss_auth,
     );
 
     let aad = build_aad(
@@ -267,13 +281,17 @@ pub fn open_response(
     serde_json::from_slice(&plaintext).map_err(|_| RelayCryptoError::InvalidPayload)
 }
 
-fn diffie_hellman(secret: &[u8; 32], peer_public: &[u8; 32]) -> [u8; 32] {
+fn diffie_hellman(secret: &[u8; 32], peer_public: &[u8; 32]) -> Result<[u8; 32], RelayCryptoError> {
     let sk = StaticSecret::from(*secret);
     let pk = PublicKey::from(*peer_public);
-    sk.diffie_hellman(&pk).to_bytes()
+    let shared = sk.diffie_hellman(&pk).to_bytes();
+    if shared == [0u8; 32] {
+        return Err(RelayCryptoError::InvalidKey);
+    }
+    Ok(shared)
 }
 
-fn derive_aes_key(
+fn derive_request_aes_key(
     domain: &str,
     host_id: &str,
     request_id: &str,
@@ -290,6 +308,34 @@ fn derive_aes_key(
     hasher.update(ephemeral_pk);
     hasher.update(recipient_pk);
     hasher.update(shared_secret);
+    let digest = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    key
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_response_aes_key(
+    domain: &str,
+    host_id: &str,
+    request_id: &str,
+    host_ephemeral_pk: &[u8; 32],
+    client_ephemeral_pk: &[u8; 32],
+    host_pk: &[u8; 32],
+    ss_eph: &[u8; 32],
+    ss_auth: &[u8; 32],
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(domain.as_bytes());
+    hasher.update((host_id.len() as u64).to_be_bytes());
+    hasher.update(host_id.as_bytes());
+    hasher.update((request_id.len() as u64).to_be_bytes());
+    hasher.update(request_id.as_bytes());
+    hasher.update(host_ephemeral_pk);
+    hasher.update(client_ephemeral_pk);
+    hasher.update(host_pk);
+    hasher.update(ss_eph);
+    hasher.update(ss_auth);
     let digest = hasher.finalize();
     let mut key = [0u8; 32];
     key.copy_from_slice(&digest);
@@ -403,7 +449,7 @@ mod tests {
             Err(RelayCryptoError::DecryptFailed)
         );
 
-        // Response roundtrip with independent ephemeral keypair.
+        // Response roundtrip with Noise-style dual DH (PFS + host authentication).
         let resp = RelayHttpResponsePayload {
             status: 200,
             headers: vec![RelayHttpHeader {
@@ -412,10 +458,38 @@ mod tests {
             }],
             body_b64: STANDARD.encode(br#"{"ok":true}"#),
         };
-        let resp_env =
-            seal_response("12D3KooWHost", "req-1", &client_eph_pk, &resp).expect("seal resp");
+        let resp_env = seal_response("12D3KooWHost", "req-1", &host_sk, &client_eph_pk, &resp)
+            .expect("seal resp");
         let opened_resp =
-            open_response(&client_eph_sk, "12D3KooWHost", "req-1", &resp_env).expect("open resp");
+            open_response(&client_eph_sk, &host_pk, "12D3KooWHost", "req-1", &resp_env)
+                .expect("open resp");
         assert_eq!(opened_resp, resp);
+
+        // Malicious relay holding only `client_eph_pk` + `host_pk` (without `host_sk`)
+        // cannot forge a fake 401 response that passes client decryption.
+        let attacker_sk = generate_x25519_secret_key();
+        let forged_401 = RelayHttpResponsePayload {
+            status: 401,
+            headers: vec![],
+            body_b64: STANDARD.encode(br#"{"ok":false,"error":{"code":"auth_required"}}"#),
+        };
+        let forged_env = seal_response(
+            "12D3KooWHost",
+            "req-1",
+            &attacker_sk,
+            &client_eph_pk,
+            &forged_401,
+        )
+        .expect("attacker seals with wrong host_sk");
+        assert_eq!(
+            open_response(
+                &client_eph_sk,
+                &host_pk,
+                "12D3KooWHost",
+                "req-1",
+                &forged_env
+            ),
+            Err(RelayCryptoError::DecryptFailed)
+        );
     }
 }

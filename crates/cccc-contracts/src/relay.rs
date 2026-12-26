@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 
 pub const RELAY_PROTOCOL_VERSION: u8 = 1;
 pub const MAX_RELAY_ENVELOPE_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_RELAY_BODY_BYTES: usize = 3 * 1024 * 1024;
+/// Raw HTTP body limit (2 MiB): after inner `body_b64` + outer `ciphertext`
+/// base64 expansion (~1.78x) and JSON envelope framing, the wire frame stays
+/// safely under `MAX_RELAY_ENVELOPE_BYTES` (4 MiB).
+pub const MAX_RELAY_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Encrypted envelope blindly forwarded between companion clients and a host.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -37,7 +37,157 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const WAKE_DEBOUNCE: Duration = Duration::from_secs(2);
+const APPROVAL_POLL_INTERVAL: Duration = Duration::from_secs(3);
 const RELAY_SYNTHETIC_HOST: &str = "relay.cccc.invalid";
+
+/// Trailing-edge wake throttle: emits immediately when outside the debounce
+/// window, and coalesces bursts inside the window by urgency so the final wake
+/// is flushed right when cooldown ends (never drops trailing events).
+struct WakeThrottle {
+    debounce: Duration,
+    last_sent: Option<Instant>,
+    pending: Option<&'static str>,
+}
+
+impl WakeThrottle {
+    fn new(debounce: Duration) -> Self {
+        Self {
+            debounce,
+            last_sent: None,
+            pending: None,
+        }
+    }
+
+    fn record(&mut self, kind: &'static str, now: Instant) -> Option<&'static str> {
+        let ready = self
+            .last_sent
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= self.debounce);
+        if ready {
+            self.last_sent = Some(now);
+            self.pending = None;
+            return Some(kind);
+        }
+        self.pending = Some(match self.pending {
+            Some(existing) if wake_urgency(existing) >= wake_urgency(kind) => existing,
+            _ => kind,
+        });
+        None
+    }
+
+    fn next_flush_deadline(&self) -> Option<Instant> {
+        self.pending?;
+        self.last_sent.map(|prev| prev + self.debounce)
+    }
+
+    fn flush_due(&mut self, now: Instant) -> Option<&'static str> {
+        let kind = self.pending?;
+        let ready = self
+            .last_sent
+            .is_none_or(|prev| now.saturating_duration_since(prev) >= self.debounce);
+        if ready {
+            self.last_sent = Some(now);
+            self.pending = None;
+            Some(kind)
+        } else {
+            None
+        }
+    }
+}
+
+fn wake_urgency(kind: &str) -> u8 {
+    match kind {
+        "waiting_approval" => 4,
+        "waiting_reply" => 3,
+        "member_error" => 2,
+        _ => 1,
+    }
+}
+
+/// Maps ledger/activity events to body-less relay wake kinds (never leaks text).
+fn classify_ledger_wake(event: &cccc_contracts::Event) -> Option<&'static str> {
+    match event.kind.as_str() {
+        "chat.message" => Some(if cccc_core::user_requests::is_request(event) {
+            "waiting_reply"
+        } else {
+            "update"
+        }),
+        "system.notify" => Some("update"),
+        kind if kind == "actor.activity" || kind.starts_with("headless.") => {
+            let sub = event
+                .data
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if matches!(sub, "approval" | "permission" | "interaction")
+                || kind.contains("approval")
+                || kind.contains("permission")
+                || kind.contains("interaction")
+            {
+                Some("waiting_approval")
+            } else if matches!(sub, "error" | "stuck") {
+                Some("member_error")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Tracks newly arrived urgent items (`waiting_approval` / `member_error`) from
+/// daemon's live `needs_you_summary` so in-memory permission approvals wake
+/// relayed companion clients within seconds without waiting for 60s polling.
+struct UrgentSummaryWatcher {
+    initialized: bool,
+    seen: std::collections::HashSet<String>,
+}
+
+impl UrgentSummaryWatcher {
+    fn new() -> Self {
+        Self {
+            initialized: false,
+            seen: std::collections::HashSet::new(),
+        }
+    }
+
+    fn observe(
+        &mut self,
+        summary: &cccc_contracts::needs_you::NeedsYouSummary,
+    ) -> Option<&'static str> {
+        use cccc_contracts::needs_you::NeedsYouKind;
+        let mut current = std::collections::HashSet::new();
+        let mut strongest: Option<&'static str> = None;
+        for item in &summary.items {
+            let wake_kind = match item.kind {
+                NeedsYouKind::WaitingApproval => "waiting_approval",
+                NeedsYouKind::MemberError => "member_error",
+                NeedsYouKind::WaitingReply | NeedsYouKind::DoneUnread => continue,
+            };
+            let fp = match item.kind {
+                NeedsYouKind::WaitingApproval => {
+                    let req = item.action_payload["request_id"]
+                        .as_str()
+                        .unwrap_or(&item.since);
+                    format!("approval:{}:{}:{req}", item.group_id, item.actor_id)
+                }
+                _ => format!("error:{}:{}:{}", item.group_id, item.actor_id, item.since),
+            };
+            if self.initialized && !self.seen.contains(&fp) {
+                strongest = Some(match strongest {
+                    Some(prev) if wake_urgency(prev) >= wake_urgency(wake_kind) => prev,
+                    _ => wake_kind,
+                });
+            }
+            current.insert(fp);
+        }
+        self.seen = current;
+        if !self.initialized {
+            self.initialized = true;
+            return None;
+        }
+        strongest
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct RelayRuntimeStatus {
@@ -75,11 +225,13 @@ impl RelayRuntime {
 pub(crate) fn spawn(state: crate::AppState, router: Router) {
     let shutdown = state.shutdown.subscribe();
     let ledger_events = state.ledger_events.clone();
+    let daemon_client = state.client.clone();
     tokio::spawn(run_bridge_loop(
         state.home,
         state.relay,
         router,
         Some(ledger_events),
+        Some(daemon_client),
         shutdown,
     ));
 }
@@ -91,6 +243,7 @@ pub(crate) async fn run_bridge_loop(
     runtime: Arc<RelayRuntime>,
     router: Router,
     ledger_events: Option<crate::ledger_event_hub::LedgerEventHub>,
+    daemon_client: Option<cccc_client::DaemonClient>,
     mut shutdown: broadcast::Receiver<()>,
 ) {
     let mut backoff = INITIAL_BACKOFF;
@@ -156,6 +309,7 @@ pub(crate) async fn run_bridge_loop(
             Arc::clone(&runtime),
             router.clone(),
             ledger_events.clone(),
+            daemon_client.clone(),
             &mut shutdown,
         )
         .await;
@@ -207,6 +361,7 @@ async fn run_single_connection(
     runtime: Arc<RelayRuntime>,
     router: Router,
     ledger_events: Option<crate::ledger_event_hub::LedgerEventHub>,
+    daemon_client: Option<cccc_client::DaemonClient>,
     shutdown: &mut broadcast::Receiver<()>,
 ) -> ConnectionExit {
     let mut request = match ws_url.into_client_request() {
@@ -281,17 +436,56 @@ async fn run_single_connection(
     });
 
     let mut global_events = ledger_events.map(|hub| hub.subscribe_global());
-    let mut last_wake: Option<Instant> = None;
+    let mut wake_throttle = WakeThrottle::new(WAKE_DEBOUNCE);
+    let mut urgent_watcher = UrgentSummaryWatcher::new();
+    let mut approval_poll = tokio::time::interval(APPROVAL_POLL_INTERVAL);
+    approval_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let exit = loop {
+        let flush_deadline = wake_throttle.next_flush_deadline();
         tokio::select! {
             _ = shutdown.recv() => break ConnectionExit::Shutdown,
             _ = runtime.reload.notified() => break ConnectionExit::Reload,
             _ = ping_interval.tick() => {
                 if outbound_tx.try_send(RelayWireMessage::Ping { ts: chrono::Utc::now().timestamp() }).is_err() {
                     break ConnectionExit::Disconnected("relay outbound queue closed".into());
+                }
+            }
+            _ = async {
+                match flush_deadline {
+                    Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(kind) = wake_throttle.flush_due(Instant::now()) {
+                    let _ = outbound_tx.try_send(RelayWireMessage::Wake {
+                        host_id: host_id.clone(),
+                        event_kind: kind.to_owned(),
+                    });
+                }
+            }
+            _ = approval_poll.tick(), if daemon_client.is_some() => {
+                if let Some(client) = daemon_client.as_ref() {
+                    let req = cccc_contracts::DaemonRequest {
+                        v: 1,
+                        op: "needs_you_summary".into(),
+                        args: Default::default(),
+                    };
+                    if let Ok(resp) = client.call(&req).await
+                        && resp.ok
+                        && let Ok(summary) = serde_json::from_value::<cccc_contracts::needs_you::NeedsYouSummary>(
+                            serde_json::Value::Object(resp.result),
+                        )
+                        && let Some(kind) = urgent_watcher.observe(&summary)
+                        && let Some(to_send) = wake_throttle.record(kind, Instant::now())
+                    {
+                        let _ = outbound_tx.try_send(RelayWireMessage::Wake {
+                            host_id: host_id.clone(),
+                            event_kind: to_send.to_owned(),
+                        });
+                    }
                 }
             }
             ev = async {
@@ -301,19 +495,13 @@ async fn run_single_connection(
                 }
             } => {
                 if let Ok(event) = ev
-                    && event.kind == "chat.message"
-                    && last_wake.is_none_or(|prev| prev.elapsed() >= WAKE_DEBOUNCE)
+                    && let Some(kind) = classify_ledger_wake(&event)
+                    && let Some(to_send) = wake_throttle.record(kind, Instant::now())
                 {
-                    let kind = if cccc_core::user_requests::is_request(&event) {
-                        "waiting_reply"
-                    } else {
-                        "update"
-                    };
                     let _ = outbound_tx.try_send(RelayWireMessage::Wake {
                         host_id: host_id.clone(),
-                        event_kind: kind.to_owned(),
+                        event_kind: to_send.to_owned(),
                     });
-                    last_wake = Some(Instant::now());
                 }
             }
             frame = ws_stream.next() => {
@@ -444,7 +632,13 @@ async fn handle_rpc_envelope(
         body_b64: STANDARD.encode(&body_bytes),
     };
 
-    match seal_response(host_id, &request_id, &client_eph_pk, &resp_payload) {
+    match seal_response(
+        host_id,
+        &request_id,
+        e2ee.secret_key(),
+        &client_eph_pk,
+        &resp_payload,
+    ) {
         Ok(reply_envelope) => RelayWireMessage::RpcResponse {
             envelope: reply_envelope,
         },
@@ -639,6 +833,7 @@ mod tests {
             Arc::clone(&relay_runtime),
             local_router,
             None,
+            None,
             shutdown_rx,
         ));
 
@@ -717,8 +912,14 @@ mod tests {
             .expect("send valid");
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         let reply_env: RelayEnvelope = resp.json().await.expect("reply envelope");
-        let opened = open_response(&c_eph_sk, &host_identity.peer_id, "req-valid-1", &reply_env)
-            .expect("open response");
+        let opened = open_response(
+            &c_eph_sk,
+            e2ee_identity.public_key(),
+            &host_identity.peer_id,
+            "req-valid-1",
+            &reply_env,
+        )
+        .expect("open response");
         assert_eq!(opened.status, 200);
         let body_bytes = STANDARD.decode(&opened.body_b64).expect("body b64");
         let body_json: Value = serde_json::from_slice(&body_bytes).expect("body json");
@@ -769,6 +970,7 @@ mod tests {
         let reply_env: RelayEnvelope = resp.json().await.expect("forged reply env");
         let opened = open_response(
             &forged_eph_sk,
+            e2ee_identity.public_key(),
             &host_identity.peer_id,
             "req-relay-forge-1",
             &reply_env,
@@ -823,6 +1025,7 @@ mod tests {
         let reply_env: RelayEnvelope = resp.json().await.expect("settings reply env");
         let opened = open_response(
             &settings_eph_sk,
+            e2ee_identity.public_key(),
             &host_identity.peer_id,
             "req-relay-settings-deny",
             &reply_env,
@@ -834,5 +1037,38 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(2), bridge_task).await;
         relay_task.abort();
         daemon_task.abort();
+    }
+
+    #[test]
+    fn wake_throttle_flushes_trailing_approval_and_body_limit_fits_under_4mb_frame() {
+        // Two layers of base64 expansion (~1.78x) on MAX_RELAY_BODY_BYTES must stay < 4 MiB.
+        assert_eq!(MAX_RELAY_BODY_BYTES, 2 * 1024 * 1024);
+        assert!((MAX_RELAY_BODY_BYTES * 16 / 9) < cccc_contracts::relay::MAX_RELAY_ENVELOPE_BYTES);
+
+        let mut throttle = WakeThrottle::new(Duration::from_secs(2));
+        let t0 = Instant::now();
+        assert_eq!(throttle.record("update", t0), Some("update"));
+        // Within 2s cooldown: ordinary update + urgent approval coalesce to approval without dropping.
+        assert_eq!(
+            throttle.record("update", t0 + Duration::from_millis(500)),
+            None
+        );
+        assert_eq!(
+            throttle.record("waiting_approval", t0 + Duration::from_millis(900)),
+            None
+        );
+        assert!(throttle.next_flush_deadline().is_some());
+        assert_eq!(throttle.flush_due(t0 + Duration::from_millis(1999)), None);
+        assert_eq!(
+            throttle.flush_due(t0 + Duration::from_secs(2)),
+            Some("waiting_approval")
+        );
+        assert!(throttle.next_flush_deadline().is_none());
+
+        let mut approval_ev = cccc_contracts::Event::new("headless.activity.updated", "g_1");
+        approval_ev
+            .data
+            .insert("kind".into(), serde_json::json!("approval"));
+        assert_eq!(classify_ledger_wake(&approval_ev), Some("waiting_approval"));
     }
 }
