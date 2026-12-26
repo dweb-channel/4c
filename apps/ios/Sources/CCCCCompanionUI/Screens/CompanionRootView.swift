@@ -8,6 +8,8 @@ public struct CompanionRootView: View {
     @State private var biometric = BiometricAuthService()
     @State private var liveActivity = LiveActivityCoordinator()
     @State private var networkPath = NetworkPathCoordinator()
+    @State private var updateChecker = AppUpdateChecker()
+    @State private var hasBootstrappedSession = false
 
     private struct PairingSheetSession: Identifiable {
         let id = UUID()
@@ -31,6 +33,7 @@ public struct CompanionRootView: View {
             NavigationStack {
                 NeedsYouInboxView(
                     store: store,
+                    updateChecker: updateChecker,
                     onSelectRow: { row in
                         selectedRow = row
                     },
@@ -62,7 +65,17 @@ public struct CompanionRootView: View {
         .animation(CompanionMotion.smooth, value: biometric.isUnlocked)
         .environment(\.locale, store.resolvedLocale)
         .sheet(item: $selectedRow) { row in
-            ActionDetailSheet(row: row, store: store)
+            ActionDetailSheet(
+                row: row,
+                store: store,
+                onOpenGroupChat: { group in
+                    selectedRow = nil
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(220))
+                        selectedGroupChat = group
+                    }
+                }
+            )
                 .environment(\.locale, store.resolvedLocale)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -78,6 +91,7 @@ public struct CompanionRootView: View {
                 store: store,
                 biometric: biometric,
                 pushManager: pushManager,
+                updateChecker: updateChecker,
                 onOpenPairing: {
                     pairingSession = PairingSheetSession(initialPayload: nil)
                 }
@@ -138,26 +152,36 @@ public struct CompanionRootView: View {
                 manager?.registerTokenForHost(host)
             }
             await companionStore.bootstrap()
+            hasBootstrappedSession = true
             networkPath.start { [weak companionStore] in
-                await companionStore?.refreshAll()
+                await companionStore?.resumeLiveSync()
             }
             if let target = manager.consumePendingRouteTarget() {
                 await openNotificationTarget(target)
             }
+            await updateChecker.checkIfNeeded()
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
+                guard hasBootstrappedSession else { return }
                 let companionStore = store
                 networkPath.start { [weak companionStore] in
-                    await companionStore?.refreshAll()
+                    await companionStore?.resumeLiveSync()
                 }
                 Task {
-                    await store.refreshAll()
+                    await companionStore.resumeLiveSync()
+                }
+                Task {
+                    await updateChecker.checkIfNeeded()
                 }
             case .background:
                 networkPath.stop()
                 biometric.lockIfNeeded()
+                let companionStore = store
+                Task {
+                    await companionStore.stopLiveSync()
+                }
             default:
                 break
             }

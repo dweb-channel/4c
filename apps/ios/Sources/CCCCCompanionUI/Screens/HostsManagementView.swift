@@ -1,30 +1,40 @@
 import CCCCCompanionCore
 import SwiftUI
 
+#if os(iOS)
+import UIKit
+#endif
+
 /// Host 管理与安全设置页（纯正 Apple HIG 分组质感）：
 /// - 顶部一行克制交代整体连接状态；
 /// - 每个 Host 展示当前连接通道（`LAN Direct` / `Encrypted Relay` / `Offline` / `Revoked`）、只读 E2EE 指纹、
-///   权限与设备标识，点击非演示 Host 可配置/清空远端中转与可选访问口令；
-/// - 展示本机密钥说明、Face ID 锁开关、APNs wake-only 通知状态与离线待同步队列。
+///   权限与设备标识，支持重命名、离线原因提示与原地重试、点击配置/清空远端中转与可选访问口令；
+/// - 展示本机密钥说明、Face ID 锁开关、APNs wake-only 通知状态（被拒直达系统设置）、离线待同步队列与版本更新检查。
 public struct HostsManagementView: View {
     @Bindable var store: CompanionStore
     @Bindable var biometric: BiometricAuthService
     @Bindable var pushManager: WakePushManager
+    let updateChecker: AppUpdateChecker?
     let onOpenPairing: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var hostPendingRevoke: HostRecord?
     @State private var hostEditingRelay: HostRecord?
+    @State private var hostRenaming: HostRecord?
+    @State private var renameDraft: String = ""
 
     public init(
         store: CompanionStore,
         biometric: BiometricAuthService,
         pushManager: WakePushManager,
+        updateChecker: AppUpdateChecker? = nil,
         onOpenPairing: @escaping () -> Void
     ) {
         self.store = store
         self.biometric = biometric
         self.pushManager = pushManager
+        self.updateChecker = updateChecker
         self.onOpenPairing = onOpenPairing
     }
 
@@ -119,9 +129,26 @@ public struct HostsManagementView: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(CompanionTheme.settledEmerald)
                         case .denied:
+                            #if os(iOS)
+                            Button {
+                                if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                                    openURL(settingsURL)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(L10n.t("hosts.open_settings"))
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CompanionTheme.errorCrimson)
+                            }
+                            .buttonStyle(.borderless)
+                            #else
                             Text(L10n.t("hosts.denied_in_settings"))
                                 .font(.caption)
                                 .foregroundStyle(CompanionTheme.errorCrimson)
+                            #endif
                         default:
                             Button(L10n.t("common.enable")) {
                                 Task { await pushManager.requestPermissionAndRegister() }
@@ -147,6 +174,11 @@ public struct HostsManagementView: View {
                 } header: {
                     Text(L10n.t("hosts.section_security"))
                 }
+
+                // 应用版本与更新检查
+                if let checker = updateChecker {
+                    appUpdateSection(checker)
+                }
             }
             .navigationTitle(L10n.t("hosts.title"))
             #if os(iOS)
@@ -171,6 +203,25 @@ public struct HostsManagementView: View {
                     .environment(\.locale, store.resolvedLocale)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+            }
+            .alert(
+                L10n.t("hosts.rename_title"),
+                isPresented: Binding(
+                    get: { hostRenaming != nil },
+                    set: { if !$0 { hostRenaming = nil } }
+                )
+            ) {
+                TextField(L10n.t("hosts.rename_placeholder"), text: $renameDraft)
+                Button(L10n.t("common.cancel"), role: .cancel) {
+                    hostRenaming = nil
+                }
+                Button(L10n.t("common.save")) {
+                    if let target = hostRenaming {
+                        let nextName = renameDraft
+                        Task { await store.renameHost(target, displayName: nextName) }
+                    }
+                    hostRenaming = nil
+                }
             }
             .confirmationDialog(
                 L10n.f("hosts.disconnect_confirm_title", hostPendingRevoke?.displayName ?? L10n.t("relay.host_label")),
@@ -266,6 +317,13 @@ public struct HostsManagementView: View {
                     .lineLimit(1)
             }
 
+            if case .offline(let reason) = state, !reason.isEmpty {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(CompanionTheme.approvalAmber)
+                    .lineLimit(2)
+            }
+
             if !host.isDemo, !state.isHealthy, let lastSynced = host.lastSyncedAt {
                 Text(lastSyncedDisplay(lastSynced))
                     .font(.caption2)
@@ -273,11 +331,28 @@ public struct HostsManagementView: View {
                     .lineLimit(1)
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Text(scopesSummary)
                     .font(.caption)
                     .foregroundStyle(CompanionTheme.inkSecondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if case .offline = state, !host.isDemo {
+                    Button {
+                        CompanionHaptics.selection()
+                        Task { await store.retryHost(host) }
+                    } label: {
+                        if store.retryingHostIds.contains(host.hostId) {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text(L10n.t("hosts.retry_connect"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CompanionTheme.inkPrimary)
+                        }
+                    }
+                    .disabled(store.retryingHostIds.contains(host.hostId))
+                    .buttonStyle(.borderless)
+                }
                 if state == .revoked || host.isRevoked {
                     Button(L10n.t("hosts.re_pair")) {
                         dismiss()
@@ -287,6 +362,14 @@ public struct HostsManagementView: View {
                     .foregroundStyle(CompanionTheme.inkPrimary)
                     .buttonStyle(.borderless)
                 } else if !host.isDemo {
+                    Button(L10n.t("hosts.rename")) {
+                        renameDraft = host.displayName
+                        hostRenaming = host
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+                    .buttonStyle(.borderless)
+
                     Button(L10n.t("hosts.remote_relay")) {
                         hostEditingRelay = host
                     }
@@ -363,6 +446,92 @@ public struct HostsManagementView: View {
             return L10n.t("hosts.last_synced_now")
         }
         return L10n.f("hosts.last_synced", CompactRelativeTime.string(from: date))
+    }
+
+    private func appUpdateSection(_ checker: AppUpdateChecker) -> some View {
+        Section {
+            HStack {
+                Label(L10n.t("update.current_version"), systemImage: "info.circle")
+                Spacer()
+                Text("v\(checker.currentVersion.displayString)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(CompanionTheme.inkSecondary)
+            }
+
+            if let update = checker.availableUpdate {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.f("update.available_title", update.displayVersion))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(CompanionTheme.inkPrimary)
+                        Spacer()
+                        if let actionURL = checker.resolvedActionURL(for: update) {
+                            Button(
+                                actionURL.scheme == "itms-beta"
+                                    ? L10n.t("update.open_testflight")
+                                    : L10n.t("update.action_update")
+                            ) {
+                                CompanionHaptics.selection()
+                                openURL(actionURL)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CompanionTheme.inkInverse)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(CompanionTheme.accentCharcoal))
+                            .buttonStyle(.borderless)
+                        }
+                    }
+
+                    if let notes = update.releaseNotes, !notes.isEmpty {
+                        Text(notes)
+                            .font(.caption)
+                            .foregroundStyle(CompanionTheme.inkSecondary)
+                            .lineLimit(3)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Button {
+                CompanionHaptics.selection()
+                Task { await checker.checkNow() }
+            } label: {
+                HStack {
+                    Text(
+                        checker.isChecking
+                            ? L10n.t("update.checking")
+                            : L10n.t("update.check_now")
+                    )
+                    .foregroundStyle(CompanionTheme.inkPrimary)
+                    Spacer()
+                    if checker.isChecking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        updateStatusTrailingLabel(checker)
+                    }
+                }
+            }
+            .disabled(checker.isChecking)
+        } header: {
+            Text(L10n.t("update.section_title"))
+        }
+    }
+
+    @ViewBuilder
+    private func updateStatusTrailingLabel(_ checker: AppUpdateChecker) -> some View {
+        switch checker.status {
+        case .upToDate:
+            Text(L10n.t("update.up_to_date"))
+                .font(.caption)
+                .foregroundStyle(CompanionTheme.settledEmerald)
+        case .failed:
+            Text(L10n.t("update.check_failed"))
+                .font(.caption)
+                .foregroundStyle(CompanionTheme.errorCrimson)
+        default:
+            EmptyView()
+        }
     }
 
     private func abbreviatedDeviceId(_ id: String) -> String {

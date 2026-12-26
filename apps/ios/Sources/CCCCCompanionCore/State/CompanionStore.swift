@@ -84,8 +84,13 @@ public final class CompanionStore {
     // 按需懒加载的群聊上下文缓存（仅在打开详情展开时填充）
     public private(set) var threadMessagesByKey: [String: [ThreadMessage]] = [:]
     public private(set) var loadingThreadKeys: Set<String> = []
+    public private(set) var retryingHostIds: Set<String> = []
     // 按条目 ID 自动持久化的未发送回复草稿（防切页/误下滑丢失）
     public private(set) var draftsByItemId: [String: String] = [:]
+    // 按群记住上次选中的收件人
+    @ObservationIgnored private var lastRecipientByGroupKey: [String: String] = [:]
+    // 用户自定义主机别名（合并 Rust 托管主机时保留，避免重启被覆盖）
+    @ObservationIgnored private var hostAliasesById: [String: String] = [:]
 
     // 本地乐观完成的条目（减少操作后等待网络往返的迟滞感）
     private var optimisticallyResolvedIds: Set<String> = []
@@ -109,6 +114,7 @@ public final class CompanionStore {
     @ObservationIgnored private let hostStore: HostStore
     @ObservationIgnored private let identityStore: DeviceIdentityStore
     @ObservationIgnored private let offlineQueue: OfflineActionQueue
+    @ObservationIgnored private let preferencesStore: CompanionPreferencesStore
     @ObservationIgnored private let snapshotDirectoryURL: URL?
     @ObservationIgnored private let seedDemoIfEmpty: Bool
     @ObservationIgnored private var knownNeedsYouIds: Set<String> = []
@@ -127,6 +133,7 @@ public final class CompanionStore {
         self.hostStore = hostStore
         self.identityStore = identityStore
         self.offlineQueue = offlineQueue
+        self.preferencesStore = CompanionPreferencesStore(directoryURL: snapshotDirectoryURL)
         self.snapshotDirectoryURL = snapshotDirectoryURL
         self.seedDemoIfEmpty = seedDemoIfEmpty
     }
@@ -140,6 +147,10 @@ public final class CompanionStore {
     }
 
     private func loadInitialHostsAndQueue() async {
+        hostAliasesById = preferencesStore.loadHostAliases()
+        lastRecipientByGroupKey = preferencesStore.loadLastRecipients()
+        draftsByItemId = preferencesStore.loadDrafts()
+
         var storedHosts = await hostStore.loadHosts()
         if let managedHosts = await adapter.loadManagedHosts(), !managedHosts.isEmpty {
             let existingById = Dictionary(uniqueKeysWithValues: storedHosts.map { ($0.hostId, $0) })
@@ -153,11 +164,20 @@ public final class CompanionStore {
                         record.deviceName = existing.deviceName
                     }
                 }
+                if let alias = hostAliasesById[managed.hostId], !alias.isEmpty {
+                    record.displayName = alias
+                }
                 return record
             }
             storedHosts = mergedReal
             await hostStore.markDemoHostsRetired()
             try? await hostStore.saveHosts(storedHosts)
+        } else {
+            for idx in storedHosts.indices {
+                if let alias = hostAliasesById[storedHosts[idx].hostId], !alias.isEmpty {
+                    storedHosts[idx].displayName = alias
+                }
+            }
         }
         let demoRetired = await hostStore.hasRetiredDemoHosts()
         if storedHosts.isEmpty && seedDemoIfEmpty && !demoRetired {
@@ -165,17 +185,11 @@ public final class CompanionStore {
             try? await hostStore.saveHosts(storedHosts)
         }
         hosts = storedHosts
-        draftsByItemId = loadDraftsFromDisk()
         await reloadPendingOfflineActions()
         hasBootstrapped = true
     }
 
-    // MARK: - Draft Persistence
-
-    private var draftsFileURL: URL {
-        let base = snapshotDirectoryURL ?? CompanionAppGroup.sharedDirectoryURL()
-        return base.appendingPathComponent("reply_drafts.json")
-    }
+    // MARK: - Draft, Recipient & Host Alias Persistence
 
     public func draft(for itemId: String) -> String {
         draftsByItemId[itemId] ?? ""
@@ -185,38 +199,50 @@ public final class CompanionStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             if draftsByItemId.removeValue(forKey: itemId) != nil {
-                persistDraftsToDisk()
+                preferencesStore.saveDrafts(draftsByItemId)
             }
             return
         }
         if draftsByItemId[itemId] != text {
             draftsByItemId[itemId] = text
-            persistDraftsToDisk()
+            preferencesStore.saveDrafts(draftsByItemId)
         }
     }
 
     public func clearDraft(for itemId: String) {
         if draftsByItemId.removeValue(forKey: itemId) != nil {
-            persistDraftsToDisk()
+            preferencesStore.saveDrafts(draftsByItemId)
         }
     }
 
-    private func loadDraftsFromDisk() -> [String: String] {
-        guard let data = try? Data(contentsOf: draftsFileURL),
-              let decoded = try? JSONDecoder().decode([String: String].self, from: data)
-        else { return [:] }
-        return decoded
+    public func lastRecipient(forHostId hostId: String, groupId: String) -> String {
+        let key = "\(hostId)::\(groupId)"
+        let stored = lastRecipientByGroupKey[key]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (stored?.isEmpty == false) ? stored! : "@foreman"
     }
 
-    private func persistDraftsToDisk() {
-        let url = draftsFileURL
-        let snapshot = draftsByItemId
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: url, options: [.atomic])
+    public func saveLastRecipient(_ recipient: String, forHostId hostId: String, groupId: String) {
+        let cleaned = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let key = "\(hostId)::\(groupId)"
+        if lastRecipientByGroupKey[key] != cleaned {
+            lastRecipientByGroupKey[key] = cleaned
+            preferencesStore.saveLastRecipients(lastRecipientByGroupKey)
+        }
+    }
+
+    /// 重命名主机显示名并持久化至别名表（重连或重启合并 Rust 托管主机时保持生效）。
+    public func renameHost(_ host: HostRecord, displayName: String) async {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = hosts.firstIndex(where: { $0.hostId == host.hostId })
+        else { return }
+        hosts[idx].displayName = trimmed
+        hostAliasesById[host.hostId] = trimmed
+        preferencesStore.saveHostAliases(hostAliasesById)
+        try? await hostStore.saveHosts(hosts)
+        publishWidgetSnapshot()
+        showBanner(L10n.f("banner.host_renamed", trimmed), tone: .success)
     }
 
     public func bootstrap() async {
@@ -230,8 +256,27 @@ public final class CompanionStore {
         await adapter.startLiveSync()
     }
 
+    /// 前台恢复或网络路径切换后重建实时流并同步最新状态，防止 iOS 后台挂起 TCP 后 SSE 假死断流。
+    public func resumeLiveSync() async {
+        await ensureBootstrapped()
+        await refreshAll()
+        await adapter.startLiveSync()
+    }
+
     public func stopLiveSync() async {
         await adapter.stopLiveSync()
+    }
+
+    /// 供主机页对单台离线主机发起原地重试连接。
+    public func retryHost(_ host: HostRecord) async {
+        guard !retryingHostIds.contains(host.hostId), !host.isRevoked else { return }
+        retryingHostIds.insert(host.hostId)
+        hostStates[host.hostId] = .syncing
+        defer { retryingHostIds.remove(host.hostId) }
+
+        let outcomes = await adapter.refreshAllHosts([host])
+        applyRefreshOutcomes(outcomes)
+        await reloadPendingOfflineActions()
     }
 
     /// 收到 Rust `CoreEvent`（SSE 实时推送/动作状态变更）时，直接从本地 SQLite 缓存无阻塞重投影 UI。
@@ -338,21 +383,16 @@ public final class CompanionStore {
         }
     }
 
-    /// 收到 APNs wake-only 推送后仅精准唤醒目标 Host（若无匹配则全量刷新）。
+    /// 收到 APNs wake-only 推送后仅精准唤醒目标 Host（若无匹配则全量刷新），统一复用完整状态投影。
     public func handleWakeNotification(payload: PushWakePayload) async {
+        await ensureBootstrapped()
         guard let host = hosts.first(where: { $0.hostId == payload.hostId }) else {
             await refreshAll()
             return
         }
         let outcomes = await adapter.refreshAllHosts([host])
-        for outcome in outcomes {
-            hostStates[outcome.hostId] = outcome.connectionState
-            if let summary = outcome.summary {
-                summaries[outcome.hostId] = summary
-            }
-        }
-        lastUpdatedAt = Date()
-        publishWidgetSnapshot()
+        applyRefreshOutcomes(outcomes)
+        await reloadPendingOfflineActions()
     }
 
     // MARK: - Derived Projections (Needs you / Working / Settled)
@@ -423,6 +463,32 @@ public final class CompanionStore {
             }
             return true
         }
+    }
+
+    /// 当前筛选下暂无活跃运行任务的空闲工作组（使首页有待办时也能随时点进空闲群发指令）。
+    public var idleChatGroups: [GroupSummary] {
+        chatGroups.filter { $0.runningCount == 0 }
+    }
+
+    /// 查找或构造指定工作组摘要（供待办详情页一键直达群聊抽屉）。
+    public func groupSummary(
+        hostId: String,
+        groupId: String,
+        fallbackHostName: String,
+        fallbackTitle: String
+    ) -> GroupSummary {
+        if let existing = allGroups.first(where: { $0.hostId == hostId && $0.groupId == groupId }) {
+            return existing
+        }
+        return GroupSummary(
+            hostId: hostId,
+            hostName: fallbackHostName,
+            groupId: groupId,
+            title: fallbackTitle,
+            unreadCount: 0,
+            runningCount: 0,
+            needsYouCount: 0
+        )
     }
 
     public var needsYouRows: [InboxRowModel] {
@@ -676,7 +742,7 @@ public final class CompanionStore {
         let accepted = await submitAction(action, successMessage: L10n.t("banner.message_sent"))
         if accepted {
             clearDraft(for: draftKey)
-            await loadGroupContextIfNeeded(hostId: hostId, groupId: groupId, limit: 24, force: true)
+            await loadGroupContextIfNeeded(hostId: hostId, groupId: groupId, limit: 24, force: true, silent: true)
             // 若离线排队中，服务端尚未返回刚发的消息，保留本地乐观气泡让用户清晰看到已发出内容
             if let current = threadMessagesByKey[threadKey],
                !current.contains(where: { $0.isUser && $0.text == trimmed })
@@ -910,7 +976,8 @@ public final class CompanionStore {
         hostId: String,
         groupId: String,
         limit: Int = 12,
-        force: Bool = false
+        force: Bool = false,
+        silent: Bool = false
     ) async {
         let key = "\(hostId)::\(groupId)"
         if !force && threadMessagesByKey[key] != nil { return }
@@ -918,14 +985,22 @@ public final class CompanionStore {
               let host = hosts.first(where: { $0.hostId == hostId })
         else { return }
 
-        loadingThreadKeys.insert(key)
-        defer { loadingThreadKeys.remove(key) }
+        if !silent {
+            loadingThreadKeys.insert(key)
+        }
+        defer {
+            if !silent {
+                loadingThreadKeys.remove(key)
+            }
+        }
 
         do {
             let messages = try await adapter.fetchGroupContext(host: host, groupId: groupId, limit: limit)
             threadMessagesByKey[key] = messages
         } catch {
-            showBanner(error.localizedDescription, tone: .warning)
+            if !silent {
+                showBanner(error.localizedDescription, tone: .warning)
+            }
         }
     }
 
@@ -1009,7 +1084,15 @@ public final class CompanionStore {
         let removedDrafts = draftsByItemId.keys.filter { $0.hasPrefix(hostPrefix) }
         if !removedDrafts.isEmpty {
             for key in removedDrafts { draftsByItemId.removeValue(forKey: key) }
-            persistDraftsToDisk()
+            preferencesStore.saveDrafts(draftsByItemId)
+        }
+        let removedRecipients = lastRecipientByGroupKey.keys.filter { $0.hasPrefix(hostPrefix) }
+        if !removedRecipients.isEmpty {
+            for key in removedRecipients { lastRecipientByGroupKey.removeValue(forKey: key) }
+            preferencesStore.saveLastRecipients(lastRecipientByGroupKey)
+        }
+        if hostAliasesById.removeValue(forKey: host.hostId) != nil {
+            preferencesStore.saveHostAliases(hostAliasesById)
         }
         if selectedHostId == host.hostId {
             selectedHostId = nil

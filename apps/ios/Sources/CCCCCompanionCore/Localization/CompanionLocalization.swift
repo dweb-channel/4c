@@ -214,6 +214,7 @@ public enum L10n {
         "inbox.queued_offline_a11y": "Queued offline",
         "inbox.draft_a11y": "Unsent draft",
         "inbox.working_active_count": "%d active",
+        "inbox.other_groups": "Other groups",
 
         // Actions & detail sheet
         "action.approve": "Approve",
@@ -229,6 +230,7 @@ public enum L10n {
         "detail.reply_a11y_send": "Send reply",
         "detail.dictate_start_a11y": "Dictate reply",
         "detail.dictate_stop_a11y": "Stop dictation",
+        "detail.open_chat_a11y": "Open group chat",
 
         // Group chat
         "chat.groups_section": "Groups",
@@ -237,6 +239,9 @@ public enum L10n {
         "chat.send_a11y": "Send message",
         "chat.refresh_a11y": "Refresh messages",
         "chat.you": "You",
+        "chat.copy_message": "Copy message",
+        "chat.copied": "Copied",
+        "chat.reply_to_sender": "Message %@",
 
         // Feedback banners
         "banner.approved": "Approved",
@@ -253,6 +258,7 @@ public enum L10n {
         "banner.disconnected": "Disconnected %@",
         "banner.relay_saved": "Remote relay saved",
         "banner.relay_cleared": "Remote relay cleared",
+        "banner.host_renamed": "Renamed to %@",
 
         // Hosts management
         "hosts.title": "Hosts",
@@ -267,14 +273,32 @@ public enum L10n {
         "hosts.wake_notifications": "Wake-only notifications",
         "hosts.apns_ready": "APNs ready",
         "hosts.denied_in_settings": "Denied in Settings",
+        "hosts.open_settings": "Open Settings",
         "hosts.device_key": "Device key",
         "hosts.device_keys": "Device keys",
         "hosts.per_host_ed25519": "Per-host Ed25519",
         "hosts.device_prefix": "Device · %@",
         "hosts.relay_configured_suffix": "%@ · Relay configured",
         "hosts.remote_relay": "Remote Relay",
+        "hosts.rename": "Rename",
+        "hosts.rename_title": "Rename host",
+        "hosts.rename_placeholder": "Host display name",
+        "hosts.retry_connect": "Retry",
         "hosts.re_pair": "Re-pair",
         "hosts.disconnect": "Disconnect",
+
+        // App updates
+        "update.section_title": "App & updates",
+        "update.current_version": "Version",
+        "update.check_now": "Check for updates",
+        "update.checking": "Checking…",
+        "update.up_to_date": "Up to date",
+        "update.banner_available": "Update available · %@",
+        "update.available_title": "New version %@",
+        "update.action_update": "Update",
+        "update.open_testflight": "Open TestFlight",
+        "update.dismiss_a11y": "Dismiss update notice",
+        "update.check_failed": "Could not check for updates",
         "hosts.last_synced": "Last synced · %@",
         "hosts.last_synced_now": "Synced just now",
         "hosts.status_none": "No hosts paired",
@@ -438,6 +462,7 @@ public enum L10n {
         "inbox.queued_offline_a11y": "离线排队中",
         "inbox.draft_a11y": "有未发送草稿",
         "inbox.working_active_count": "%d 个运行中",
+        "inbox.other_groups": "其他工作组",
 
         // Actions & detail sheet
         "action.approve": "允许",
@@ -453,6 +478,7 @@ public enum L10n {
         "detail.reply_a11y_send": "发送回复",
         "detail.dictate_start_a11y": "语音输入",
         "detail.dictate_stop_a11y": "停止录音",
+        "detail.open_chat_a11y": "打开群聊",
 
         // Group chat
         "chat.groups_section": "工作组",
@@ -461,6 +487,9 @@ public enum L10n {
         "chat.send_a11y": "发送消息",
         "chat.refresh_a11y": "刷新消息",
         "chat.you": "我",
+        "chat.copy_message": "复制消息",
+        "chat.copied": "已复制",
+        "chat.reply_to_sender": "发给 %@",
 
         // Feedback banners
         "banner.approved": "已允许",
@@ -477,6 +506,7 @@ public enum L10n {
         "banner.disconnected": "已断开 %@",
         "banner.relay_saved": "远端中转已保存",
         "banner.relay_cleared": "已清空远端中转",
+        "banner.host_renamed": "已重命名为 %@",
 
         // Hosts management
         "hosts.title": "主机",
@@ -491,14 +521,32 @@ public enum L10n {
         "hosts.wake_notifications": "静默唤醒通知",
         "hosts.apns_ready": "APNs 已就绪",
         "hosts.denied_in_settings": "已在系统设置中关闭",
+        "hosts.open_settings": "前往设置",
         "hosts.device_key": "设备密钥",
         "hosts.device_keys": "设备密钥",
         "hosts.per_host_ed25519": "每台主机独立 Ed25519",
         "hosts.device_prefix": "设备 · %@",
         "hosts.relay_configured_suffix": "%@ · 已配中转",
         "hosts.remote_relay": "远端中转",
+        "hosts.rename": "重命名",
+        "hosts.rename_title": "重命名主机",
+        "hosts.rename_placeholder": "主机显示名称",
+        "hosts.retry_connect": "重试",
         "hosts.re_pair": "重新配对",
         "hosts.disconnect": "断开",
+
+        // App updates
+        "update.section_title": "应用与更新",
+        "update.current_version": "当前版本",
+        "update.check_now": "检查更新",
+        "update.checking": "检查中…",
+        "update.up_to_date": "已是最新版本",
+        "update.banner_available": "发现新版本 %@",
+        "update.available_title": "可更新至 %@",
+        "update.action_update": "更新",
+        "update.open_testflight": "打开 TestFlight",
+        "update.dismiss_a11y": "忽略更新提示",
+        "update.check_failed": "检查更新失败，请稍后重试",
         "hosts.last_synced": "上次同步 · %@",
         "hosts.last_synced_now": "刚刚同步",
         "hosts.status_none": "尚未配对主机",
@@ -662,6 +710,7 @@ public enum L10n {
         "inbox.queued_offline_a11y": "オフライン保留中",
         "inbox.draft_a11y": "未送信の下書き",
         "inbox.working_active_count": "%d 件稼働中",
+        "inbox.other_groups": "その他のグループ",
 
         // Actions & detail sheet
         "action.approve": "許可",
@@ -677,6 +726,7 @@ public enum L10n {
         "detail.reply_a11y_send": "返信を送信",
         "detail.dictate_start_a11y": "音声入力",
         "detail.dictate_stop_a11y": "音声入力を停止",
+        "detail.open_chat_a11y": "グループチャットを開く",
 
         // Group chat
         "chat.groups_section": "グループ",
@@ -685,6 +735,9 @@ public enum L10n {
         "chat.send_a11y": "メッセージを送信",
         "chat.refresh_a11y": "メッセージを更新",
         "chat.you": "自分",
+        "chat.copy_message": "メッセージをコピー",
+        "chat.copied": "コピーしました",
+        "chat.reply_to_sender": "%@ に送信",
 
         // Feedback banners
         "banner.approved": "許可しました",
@@ -701,6 +754,7 @@ public enum L10n {
         "banner.disconnected": "%@ を切断しました",
         "banner.relay_saved": "リモートリレーを保存しました",
         "banner.relay_cleared": "リモートリレーを解除しました",
+        "banner.host_renamed": "%@ に名前を変更しました",
 
         // Hosts management
         "hosts.title": "ホスト",
@@ -715,14 +769,32 @@ public enum L10n {
         "hosts.wake_notifications": "ウェイク通知",
         "hosts.apns_ready": "APNs 準備完了",
         "hosts.denied_in_settings": "設定で無効",
+        "hosts.open_settings": "設定を開く",
         "hosts.device_key": "デバイス鍵",
         "hosts.device_keys": "デバイス鍵",
         "hosts.per_host_ed25519": "ホストごとに独立 Ed25519",
         "hosts.device_prefix": "デバイス · %@",
         "hosts.relay_configured_suffix": "%@ · リレー設定済み",
         "hosts.remote_relay": "リモートリレー",
+        "hosts.rename": "名前を変更",
+        "hosts.rename_title": "ホスト名を変更",
+        "hosts.rename_placeholder": "ホスト表示名",
+        "hosts.retry_connect": "再試行",
         "hosts.re_pair": "再ペアリング",
         "hosts.disconnect": "切断",
+
+        // App updates
+        "update.section_title": "アプリとアップデート",
+        "update.current_version": "現在のバージョン",
+        "update.check_now": "アップデートを確認",
+        "update.checking": "確認中…",
+        "update.up_to_date": "最新バージョンです",
+        "update.banner_available": "新しいバージョン %@ があります",
+        "update.available_title": "%@ へアップデート可能",
+        "update.action_update": "更新",
+        "update.open_testflight": "TestFlight を開く",
+        "update.dismiss_a11y": "アップデート通知を閉じる",
+        "update.check_failed": "アップデートの確認に失敗しました",
         "hosts.last_synced": "最終同期 · %@",
         "hosts.last_synced_now": "たった今同期",
         "hosts.status_none": "ホストが未接続です",

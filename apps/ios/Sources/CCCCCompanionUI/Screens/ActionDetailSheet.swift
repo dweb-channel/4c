@@ -7,17 +7,24 @@ import SwiftUI
 public struct ActionDetailSheet: View {
     let row: InboxRowModel
     @Bindable var store: CompanionStore
+    let onOpenGroupChat: ((GroupSummary) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     @State private var replyText: String = ""
     @State private var dictationPrefix: String = ""
     @State private var showGroupContext: Bool = false
+    @State private var isSubmitting: Bool = false
     @State private var dictation = SpeechDictationService()
     @FocusState private var isComposerFocused: Bool
 
-    public init(row: InboxRowModel, store: CompanionStore) {
+    public init(
+        row: InboxRowModel,
+        store: CompanionStore,
+        onOpenGroupChat: ((GroupSummary) -> Void)? = nil
+    ) {
         self.row = row
         self.store = store
+        self.onOpenGroupChat = onOpenGroupChat
         self._replyText = State(initialValue: store.draft(for: row.id))
     }
 
@@ -53,6 +60,26 @@ public struct ActionDetailSheet: View {
                     Button(L10n.t("common.close")) {
                         dictation.stop()
                         dismiss()
+                    }
+                }
+                if let onOpenGroupChat {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            dictation.stop()
+                            CompanionHaptics.lightImpact()
+                            let targetGroup = store.groupSummary(
+                                hostId: row.item.hostId,
+                                groupId: row.item.groupId,
+                                fallbackHostName: row.hostName,
+                                fallbackTitle: row.groupTitle
+                            )
+                            onOpenGroupChat(targetGroup)
+                        } label: {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(CompanionTheme.inkPrimary)
+                        }
+                        .accessibilityLabel(L10n.t("detail.open_chat_a11y"))
                     }
                 }
             }
@@ -97,22 +124,28 @@ public struct ActionDetailSheet: View {
                 .foregroundStyle(CompanionTheme.inkPrimary)
 
             if let detail = row.item.detailPrompt, !detail.isEmpty, detail != row.item.summary {
-                Text(detail)
-                    .font(row.item.kind == .waitingApproval || row.item.kind == .memberError
-                        ? .footnote.monospaced()
-                        : .subheadline)
-                    .foregroundStyle(CompanionTheme.inkSecondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(CompanionTheme.Spacing.sm)
-                    .background(
-                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
-                            .fill(CompanionTheme.secondarySurface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
-                            .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
-                    )
+                let isCodeLike = row.item.kind == .waitingApproval || row.item.kind == .memberError
+                Group {
+                    if isCodeLike {
+                        Text(detail)
+                            .font(.footnote.monospaced())
+                    } else {
+                        CompanionMarkdownText(detail)
+                            .font(.subheadline)
+                    }
+                }
+                .foregroundStyle(CompanionTheme.inkSecondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(CompanionTheme.Spacing.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                        .fill(CompanionTheme.secondarySurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                        .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                )
             }
         }
     }
@@ -122,10 +155,14 @@ public struct ActionDetailSheet: View {
         if row.item.kind == .waitingApproval && !row.item.isResolved {
             HStack(spacing: CompanionTheme.Spacing.sm) {
                 Button {
+                    guard !isSubmitting else { return }
+                    dictation.stop()
+                    isSubmitting = true
                     CompanionHaptics.success()
                     Task {
-                        await store.approve(item: row.item, note: normalizedReplyOrNil)
-                        dismiss()
+                        defer { isSubmitting = false }
+                        let accepted = await store.approve(item: row.item, note: normalizedReplyOrNil)
+                        if accepted { dismiss() }
                     }
                 } label: {
                     Label(L10n.t("action.approve"), systemImage: "checkmark")
@@ -138,13 +175,18 @@ public struct ActionDetailSheet: View {
                                 .fill(CompanionTheme.accentCharcoal)
                         )
                 }
+                .disabled(isSubmitting)
                 .buttonStyle(TactileButtonStyle())
 
                 Button {
+                    guard !isSubmitting else { return }
+                    dictation.stop()
+                    isSubmitting = true
                     CompanionHaptics.warning()
                     Task {
-                        await store.deny(item: row.item, reason: normalizedReplyOrNil)
-                        dismiss()
+                        defer { isSubmitting = false }
+                        let accepted = await store.deny(item: row.item, reason: normalizedReplyOrNil)
+                        if accepted { dismiss() }
                     }
                 } label: {
                     Text(L10n.t("action.deny"))
@@ -158,20 +200,25 @@ public struct ActionDetailSheet: View {
                                 .fill(CompanionTheme.errorCrimson.opacity(0.10))
                         )
                 }
+                .disabled(isSubmitting)
                 .buttonStyle(TactileButtonStyle())
             }
         } else if !row.item.quickOptions.isEmpty && !row.item.isResolved {
             VStack(alignment: .leading, spacing: CompanionTheme.Spacing.xs) {
                 ForEach(row.item.quickOptions) { option in
                     Button {
+                        guard !isSubmitting else { return }
+                        dictation.stop()
+                        isSubmitting = true
                         CompanionHaptics.success()
                         Task {
-                            await store.selectOption(
+                            defer { isSubmitting = false }
+                            let accepted = await store.selectOption(
                                 item: row.item,
                                 option: option,
                                 note: normalizedReplyOrNil
                             )
-                            dismiss()
+                            if accepted { dismiss() }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
@@ -227,13 +274,17 @@ public struct ActionDetailSheet: View {
                                 )
                         )
                     }
+                    .disabled(isSubmitting)
                     .buttonStyle(TactileButtonStyle())
                 }
             }
         } else if row.item.kind == .doneUnread && !row.item.isResolved {
             Button {
+                guard !isSubmitting else { return }
+                isSubmitting = true
                 CompanionHaptics.success()
                 Task {
+                    defer { isSubmitting = false }
                     await store.markRead(item: row.item)
                     dismiss()
                 }
@@ -248,6 +299,7 @@ public struct ActionDetailSheet: View {
                             .fill(CompanionTheme.accentCharcoal)
                     )
             }
+            .disabled(isSubmitting)
             .buttonStyle(TactileButtonStyle())
         }
     }
@@ -312,7 +364,7 @@ public struct ActionDetailSheet: View {
                                         .font(.caption2.monospacedDigit())
                                         .foregroundStyle(CompanionTheme.inkTertiary)
                                 }
-                                Text(msg.text)
+                                CompanionMarkdownText(msg.text)
                                     .font(.subheadline)
                                     .foregroundStyle(CompanionTheme.inkPrimary)
                                     .textSelection(.enabled)
@@ -403,30 +455,40 @@ public struct ActionDetailSheet: View {
                 .focused($isComposerFocused)
 
                 Button {
-                    guard let text = normalizedReplyOrNil else { return }
+                    guard let text = normalizedReplyOrNil, !isSubmitting else { return }
                     dictation.stop()
+                    isSubmitting = true
                     CompanionHaptics.success()
                     Task {
+                        defer { isSubmitting = false }
                         let accepted = await store.reply(to: row.item, text: text)
                         if accepted {
                             dismiss()
                         }
                     }
                 } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(CompanionTheme.inkInverse)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            Circle()
-                                .fill(
-                                    normalizedReplyOrNil == nil
-                                        ? CompanionTheme.inkTertiary.opacity(0.35)
-                                        : CompanionTheme.accentCharcoal
-                                )
-                        )
+                    Group {
+                        if isSubmitting {
+                            ProgressView()
+                                .tint(CompanionTheme.inkInverse)
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(CompanionTheme.inkInverse)
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(
+                                normalizedReplyOrNil == nil || isSubmitting
+                                    ? CompanionTheme.inkTertiary.opacity(0.35)
+                                    : CompanionTheme.accentCharcoal
+                            )
+                    )
                 }
-                .disabled(normalizedReplyOrNil == nil)
+                .disabled(normalizedReplyOrNil == nil || isSubmitting)
                 .buttonStyle(TactileButtonStyle())
                 .accessibilityLabel(L10n.t("detail.reply_a11y_send"))
             }

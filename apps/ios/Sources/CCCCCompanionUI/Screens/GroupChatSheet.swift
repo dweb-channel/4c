@@ -1,9 +1,13 @@
 import CCCCCompanionCore
 import SwiftUI
 
+#if os(iOS)
+import UIKit
+#endif
+
 /// 轻量群聊抽屉（Apple HIG 极简克制风格）：
 /// - 点击任意主机的工作组即可查看最近 ~24 条对话，并主动通过文字或语音向 `@foreman`、`@all` 或活跃成员发新指令；
-/// - 复用 `CompanionStore` 按群草稿持久防丢、幂等离线队列与 Rust SSE 实时刷新，不破坏首屏收件箱的轻盈定位。
+/// - 复用 `CompanionStore` 按群草稿持久防丢、按群收件人记忆、幂等离线队列与 Rust SSE 静默同步。
 public struct GroupChatSheet: View {
     let group: GroupSummary
     @Bindable var store: CompanionStore
@@ -11,8 +15,9 @@ public struct GroupChatSheet: View {
 
     @State private var messageText: String
     @State private var dictationPrefix: String = ""
-    @State private var selectedRecipient: String = "@foreman"
+    @State private var selectedRecipient: String
     @State private var isSending: Bool = false
+    @State private var suppressNextAutoRefresh: Bool = false
     @State private var dictation = SpeechDictationService()
     @FocusState private var isComposerFocused: Bool
 
@@ -21,6 +26,9 @@ public struct GroupChatSheet: View {
         self.store = store
         let draftKey = CompanionStore.groupChatDraftKey(hostId: group.hostId, groupId: group.groupId)
         self._messageText = State(initialValue: store.draft(for: draftKey))
+        self._selectedRecipient = State(
+            initialValue: store.lastRecipient(forHostId: group.hostId, groupId: group.groupId)
+        )
     }
 
     private var threadKey: String {
@@ -39,10 +47,15 @@ public struct GroupChatSheet: View {
         store.loadingThreadKeys.contains(threadKey)
     }
 
-    /// 供用户一键切换的极简收件人列表：`@foreman`（默认） / `@all` + 最近在群里发言过的成员。
+    /// 供用户一键切换的极简收件人列表：`@foreman` / `@all` + 已选成员 + 最近在群里发言过的成员。
     private var recipientOptions: [String] {
         var result = ["@foreman", "@all"]
         var seen = Set(result)
+        let current = selectedRecipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty, !seen.contains(current) {
+            seen.insert(current)
+            result.append(current)
+        }
         for msg in messages.reversed() where !msg.isUser {
             let sender = msg.sender.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !sender.isEmpty, sender != "user", sender != "You", !seen.contains(sender) else {
@@ -115,13 +128,21 @@ public struct GroupChatSheet: View {
             .onChange(of: messageText) { _, newValue in
                 store.saveDraft(newValue, for: draftKey)
             }
+            .onChange(of: selectedRecipient) { _, newValue in
+                store.saveLastRecipient(newValue, forHostId: group.hostId, groupId: group.groupId)
+            }
             .onChange(of: store.lastUpdatedAt) { _, _ in
+                if suppressNextAutoRefresh {
+                    suppressNextAutoRefresh = false
+                    return
+                }
                 Task {
                     await store.loadGroupContextIfNeeded(
                         hostId: group.hostId,
                         groupId: group.groupId,
                         limit: 24,
-                        force: true
+                        force: true,
+                        silent: true
                     )
                 }
             }
@@ -212,7 +233,7 @@ public struct GroupChatSheet: View {
                         .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.8))
                 }
 
-                Text(msg.text)
+                CompanionMarkdownText(msg.text, isInverseSurface: msg.isUser)
                     .font(.subheadline)
                     .foregroundStyle(msg.isUser ? CompanionTheme.inkInverse : CompanionTheme.inkPrimary)
                     .textSelection(.enabled)
@@ -222,6 +243,33 @@ public struct GroupChatSheet: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(msg.isUser ? CompanionTheme.accentCharcoal : CompanionTheme.secondarySurface)
                     )
+                    .contextMenu {
+                        Button {
+                            #if os(iOS)
+                            UIPasteboard.general.string = msg.text
+                            #endif
+                            CompanionHaptics.selection()
+                            store.showBanner(L10n.t("chat.copied"))
+                        } label: {
+                            Label(L10n.t("chat.copy_message"), systemImage: "doc.on.doc")
+                        }
+
+                        if !msg.isUser {
+                            let senderName = msg.sender.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !senderName.isEmpty && senderName != "user" {
+                                Button {
+                                    selectedRecipient = senderName
+                                    CompanionHaptics.selection()
+                                    isComposerFocused = true
+                                } label: {
+                                    Label(
+                                        L10n.f("chat.reply_to_sender", senderName),
+                                        systemImage: "arrowshape.turn.up.left"
+                                    )
+                                }
+                            }
+                        }
+                    }
             }
 
             if !msg.isUser { Spacer(minLength: 44) }
@@ -366,6 +414,7 @@ public struct GroupChatSheet: View {
         guard let text = normalizedTextOrNil, !isSending else { return }
         dictation.stop()
         isSending = true
+        suppressNextAutoRefresh = true
         CompanionHaptics.success()
         Task {
             defer { isSending = false }
@@ -378,6 +427,8 @@ public struct GroupChatSheet: View {
             if accepted {
                 messageText = ""
                 dictationPrefix = ""
+            } else {
+                suppressNextAutoRefresh = false
             }
         }
     }

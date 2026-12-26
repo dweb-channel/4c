@@ -614,6 +614,138 @@ struct CoreEngineTests {
         let threadKey = "\(targetGroup.hostId)::\(targetGroup.groupId)"
         #expect(store.threadMessagesByKey[threadKey]?.last?.text == "Run smoke tests")
     }
+
+    @Test("AppVersion comparison, iOS-only release parsing, update banner dismissal and TestFlight fallback")
+    @MainActor
+    func appUpdateVersionParsingAndCheckerFlow() async throws {
+        // 语义化版本与 build 号对比
+        let v1b2 = try #require(AppVersion(shortVersion: "0.1.0", build: 2))
+        let v1b3 = try #require(AppVersion(shortVersion: "ios-v0.1.0+3"))
+        let v2 = try #require(AppVersion(shortVersion: "v0.2.0"))
+        #expect(v1b2 < v1b3)
+        #expect(v1b3 < v2)
+        #expect(!(v2 < v1b2))
+
+        // GitHub Releases 严格忽略桌面端 v0.4.87，仅匹配 ios-v* 并优先提取 TestFlight 链接
+        let ghJSON = """
+        [
+          {
+            "tag_name": "v0.4.87",
+            "html_url": "https://github.com/dweb-channel/4c/releases/tag/v0.4.87",
+            "body": "Desktop release"
+          },
+          {
+            "tag_name": "ios-v0.1.0+3",
+            "html_url": "https://github.com/dweb-channel/4c/releases/tag/ios-v0.1.0+3",
+            "body": "## What's New\\nMarkdown bubbles and update checker.\\nhttps://testflight.apple.com/join/abcd1234"
+          }
+        ]
+        """
+        let parsedGH = try #require(AppUpdateParser.parseGitHubIOSReleases(Data(ghJSON.utf8)))
+        #expect(parsedGH.version == "0.1.0")
+        #expect(parsedGH.build == 3)
+        #expect(parsedGH.downloadURL?.absoluteString == "https://testflight.apple.com/join/abcd1234")
+
+        // App Store Lookup 解析
+        let lookupJSON = """
+        {
+          "resultCount": 1,
+          "results": [
+            {
+              "version": "0.2.0",
+              "trackViewUrl": "https://apps.apple.com/app/id123456789",
+              "releaseNotes": "Faster live sync."
+            }
+          ]
+        }
+        """
+        let parsedStore = try #require(AppUpdateParser.parseAppStoreLookup(Data(lookupJSON.utf8)))
+        #expect(parsedStore.version == "0.2.0")
+        #expect(parsedStore.downloadURL?.absoluteString == "https://apps.apple.com/app/id123456789")
+
+        // AppUpdateChecker 端到端：发现更新 → 同版本忽略 → TestFlight 无显式 URL 回退 itms-beta://
+        let suiteName = "cccc.test.update.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manifestJSON = #"{"version":"0.1.0","build":4,"notes":"Bug fixes"}"#
+        let checker = AppUpdateChecker(
+            currentVersion: v1b2,
+            bundleId: "io.cccc.companion.test",
+            isTestFlightBuild: true,
+            manifestURL: URL(string: "https://example.invalid/ios-latest.json"),
+            githubReleasesURL: nil,
+            userDefaults: defaults,
+            fetchData: { _ in Data(manifestJSON.utf8) }
+        )
+
+        await checker.checkNow()
+        let update = try #require(checker.bannerUpdate)
+        #expect(update.updateIdentifier == "0.1.0+4")
+        #expect(checker.resolvedActionURL(for: update) == AppUpdateChecker.testFlightAppURL)
+
+        checker.dismissBanner(for: update)
+        #expect(checker.bannerUpdate == nil)
+        #expect(checker.availableUpdate == update)
+
+        // 当 App Store 返回空结果且 GitHub 私有仓库返回 404 时，手动检查应判定为已是最新，不误报错误
+        let upToDateChecker = AppUpdateChecker(
+            currentVersion: v1b2,
+            bundleId: "io.cccc.companion.unlisted",
+            isTestFlightBuild: true,
+            manifestURL: nil,
+            githubReleasesURL: URL(string: "https://api.github.com/repos/example/private/releases"),
+            userDefaults: defaults,
+            fetchData: { url in
+                if url.host?.contains("itunes.apple.com") == true {
+                    return Data(#"{"resultCount":0,"results":[]}"#.utf8)
+                }
+                throw URLError(.fileDoesNotExist)
+            }
+        )
+        await upToDateChecker.checkNow()
+        if case .upToDate = upToDateChecker.status {
+            #expect(true)
+        } else {
+            Issue.record("Expected .upToDate when unlisted app and 404 repo, got \(upToDateChecker.status)")
+        }
+    }
+
+    @Test("Host rename alias and per-group last recipient persist across store restarts")
+    @MainActor
+    func hostRenameAndRecipientMemoryPersistence() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cccc-ios-prefs-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store1 = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store1.bootstrap()
+        let host = try #require(store1.hosts.first)
+        await store1.renameHost(host, displayName: "Office Mac Studio")
+        store1.saveLastRecipient("dev", forHostId: host.hostId, groupId: "g_core")
+        #expect(store1.hosts.first(where: { $0.hostId == host.hostId })?.displayName == "Office Mac Studio")
+        #expect(store1.lastRecipient(forHostId: host.hostId, groupId: "g_core") == "dev")
+
+        // 重新启动新实例验证别名与收件人记忆持久化
+        let store2 = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store2.bootstrap()
+        #expect(store2.hosts.first(where: { $0.hostId == host.hostId })?.displayName == "Office Mac Studio")
+        #expect(store2.lastRecipient(forHostId: host.hostId, groupId: "g_core") == "dev")
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {

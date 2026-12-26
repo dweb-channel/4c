@@ -11,22 +11,27 @@ import SwiftUI
 /// - 主体只呈现「现在要你拍板的事」；`Working` 与 `Settled` 默认折叠收于底部独立分组容器。
 public struct NeedsYouInboxView: View {
     @Bindable var store: CompanionStore
+    let updateChecker: AppUpdateChecker?
     let onSelectRow: (InboxRowModel) -> Void
     let onSelectGroup: (GroupSummary) -> Void
     let onOpenHosts: () -> Void
     let onOpenPairing: () -> Void
 
+    @Environment(\.openURL) private var openURL
     @State private var showWorking = false
+    @State private var showIdleGroups = false
     @State private var showSettled = false
 
     public init(
         store: CompanionStore,
+        updateChecker: AppUpdateChecker? = nil,
         onSelectRow: @escaping (InboxRowModel) -> Void,
         onSelectGroup: @escaping (GroupSummary) -> Void = { _ in },
         onOpenHosts: @escaping () -> Void,
         onOpenPairing: @escaping () -> Void
     ) {
         self.store = store
+        self.updateChecker = updateChecker
         self.onSelectRow = onSelectRow
         self.onSelectGroup = onSelectGroup
         self.onOpenHosts = onOpenHosts
@@ -48,6 +53,11 @@ public struct NeedsYouInboxView: View {
                         .padding(.top, 2)
                 }
 
+                // 发现新版本时的克制一行轻提示（可按版本忽略，不打扰日常处理）
+                if let checker = updateChecker, let update = checker.bannerUpdate {
+                    updateNoticeBar(update, checker: checker)
+                }
+
                 FilterBarView(
                     hosts: store.hosts,
                     hostStates: store.hostStates,
@@ -59,8 +69,8 @@ public struct NeedsYouInboxView: View {
                 // 主体：待拍板极简分组容器
                 needsYouStream
 
-                // 底部次要分区：Working 与 Settled 默认折叠收于纯白分组容器
-                if !store.workingGroups.isEmpty || !store.settledRows.isEmpty {
+                // 底部次要分区：Working、空闲工作组（非空态时）与 Settled 默认折叠收于纯白分组容器
+                if hasSecondarySections {
                     secondaryCollapsedSections
                 }
             }
@@ -236,7 +246,65 @@ public struct NeedsYouInboxView: View {
         }
     }
 
-    // MARK: - Collapsed Secondary Sections (Working / Settled)
+    private var showsIdleGroupsInSecondary: Bool {
+        !store.needsYouRows.isEmpty && !store.idleChatGroups.isEmpty
+    }
+
+    private var hasSecondarySections: Bool {
+        !store.workingGroups.isEmpty || showsIdleGroupsInSecondary || !store.settledRows.isEmpty
+    }
+
+    private func updateNoticeBar(_ update: AppUpdateInfo, checker: AppUpdateChecker) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(CompanionTheme.inkSecondary)
+
+            Text(L10n.f("update.banner_available", update.displayVersion))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(CompanionTheme.inkPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if let targetURL = checker.resolvedActionURL(for: update) {
+                Button(L10n.t("update.action_update")) {
+                    CompanionHaptics.selection()
+                    openURL(targetURL)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CompanionTheme.inkInverse)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(CompanionTheme.accentCharcoal))
+                .buttonStyle(TactileButtonStyle())
+            }
+
+            Button {
+                withAnimation(CompanionMotion.snappy) {
+                    checker.dismissBanner(for: update)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CompanionTheme.inkTertiary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("update.dismiss_a11y"))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                .fill(CompanionTheme.groupedSurface)
+        )
+        .padding(.horizontal, CompanionTheme.Spacing.md)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    // MARK: - Collapsed Secondary Sections (Working / Other Groups / Settled)
 
     private var secondaryCollapsedSections: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -253,53 +321,31 @@ public struct NeedsYouInboxView: View {
                 }
 
                 if showWorking {
-                    let groups = store.workingGroups
-                    VStack(spacing: 0) {
-                        insetDivider(leading: CompanionTheme.Spacing.md)
+                    groupRowsList(store.workingGroups, showActiveBadge: true)
+                }
 
-                        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                            HStack(spacing: 12) {
-                                Circle()
-                                    .fill(CompanionTheme.settledEmerald)
-                                    .frame(width: 6, height: 6)
+                if showsIdleGroupsInSecondary || !store.settledRows.isEmpty {
+                    insetDivider(leading: CompanionTheme.Spacing.md)
+                }
+            }
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(group.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(CompanionTheme.inkPrimary)
-                                        .lineLimit(1)
-                                    if showHostNameInRows {
-                                        Text(group.hostName)
-                                            .font(.caption)
-                                            .foregroundStyle(CompanionTheme.inkTertiary)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                Spacer()
-
-                                Text(L10n.f("inbox.working_active_count", group.runningCount))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(CompanionTheme.inkTertiary)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.55))
-                            }
-                            .padding(.horizontal, CompanionTheme.Spacing.md)
-                            .padding(.vertical, 11)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                CompanionHaptics.lightImpact()
-                                onSelectGroup(group)
-                            }
-
-                            if index < groups.count - 1 {
-                                insetDivider(leading: 34)
-                            }
-                        }
+            if showsIdleGroupsInSecondary {
+                let idleTitle = store.workingGroups.isEmpty
+                    ? L10n.t("chat.groups_section")
+                    : L10n.t("inbox.other_groups")
+                collapsibleHeaderRow(
+                    title: idleTitle,
+                    count: store.idleChatGroups.count,
+                    isExpanded: showIdleGroups
+                ) {
+                    withAnimation(CompanionMotion.snappy) {
+                        showIdleGroups.toggle()
                     }
-                    .transition(.opacity)
+                    CompanionHaptics.selection()
+                }
+
+                if showIdleGroups {
+                    groupRowsList(store.idleChatGroups, showActiveBadge: false)
                 }
 
                 if !store.settledRows.isEmpty {
@@ -352,6 +398,61 @@ public struct NeedsYouInboxView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
         .padding(.horizontal, CompanionTheme.Spacing.md)
+    }
+
+    private func groupRowsList(_ groups: [GroupSummary], showActiveBadge: Bool) -> some View {
+        VStack(spacing: 0) {
+            insetDivider(leading: CompanionTheme.Spacing.md)
+
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(
+                            group.runningCount > 0
+                                ? CompanionTheme.settledEmerald
+                                : CompanionTheme.inkTertiary.opacity(0.45)
+                        )
+                        .frame(width: 6, height: 6)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(group.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(CompanionTheme.inkPrimary)
+                            .lineLimit(1)
+                        if showHostNameInRows {
+                            Text(group.hostName)
+                                .font(.caption)
+                                .foregroundStyle(CompanionTheme.inkTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer()
+
+                    if showActiveBadge && group.runningCount > 0 {
+                        Text(L10n.f("inbox.working_active_count", group.runningCount))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(CompanionTheme.inkTertiary)
+                    }
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.55))
+                }
+                .padding(.horizontal, CompanionTheme.Spacing.md)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    CompanionHaptics.lightImpact()
+                    onSelectGroup(group)
+                }
+
+                if index < groups.count - 1 {
+                    insetDivider(leading: 34)
+                }
+            }
+        }
+        .transition(.opacity)
     }
 
     private func collapsibleHeaderRow(
