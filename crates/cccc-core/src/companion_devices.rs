@@ -36,6 +36,7 @@ const MIN_PAIRING_TTL_SECONDS: u64 = 30;
 const MAX_PAIRING_TTL_SECONDS: u64 = 900;
 const MAX_SIGNATURE_SKEW_SECONDS: i64 = 300;
 const MAX_LABEL_CHARS: usize = 120;
+const MAX_PAIRING_FAILED_ATTEMPTS: u32 = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredPairingSession {
@@ -47,6 +48,8 @@ struct StoredPairingSession {
     allowed_groups: Vec<String>,
     created_at: String,
     expires_at: String,
+    #[serde(default)]
+    failed_attempts: u32,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -152,6 +155,7 @@ impl CompanionDeviceStore {
             allowed_groups: allowed_groups.clone(),
             created_at,
             expires_at: expires_at.clone(),
+            failed_attempts: 0,
         };
 
         self.mutate_sessions(|doc| {
@@ -223,26 +227,50 @@ impl CompanionDeviceStore {
             ));
         }
 
+        enum SessionOutcome {
+            Consumed(StoredPairingSession),
+            InvalidCode { exhausted: bool },
+        }
+
         let now = Utc::now();
-        let session = self.mutate_sessions(|doc| {
+        let outcome = self.mutate_sessions(|doc| {
             prune_expired_sessions(doc, now);
-            let Some(existing) = doc.sessions.get(pairing_id) else {
+            let Some(existing) = doc.sessions.get_mut(pairing_id) else {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "pairing session is missing, expired, or already used",
                 ));
             };
             if !constant_time_eq(&existing.code_hash, &sha256_hex(pairing_code)) {
+                existing.failed_attempts = existing.failed_attempts.saturating_add(1);
+                let exhausted = existing.failed_attempts >= MAX_PAIRING_FAILED_ATTEMPTS;
+                if exhausted {
+                    doc.sessions.remove(pairing_id);
+                }
+                // Return Ok so the updated failed_attempts / removal is persisted atomically.
+                return Ok(SessionOutcome::InvalidCode { exhausted });
+            }
+            // Single-use: remove immediately upon verified match.
+            let consumed = doc.sessions.remove(pairing_id).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "pairing session already consumed")
+            })?;
+            Ok(SessionOutcome::Consumed(consumed))
+        })?;
+        let session = match outcome {
+            SessionOutcome::Consumed(session) => session,
+            SessionOutcome::InvalidCode { exhausted: true } => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "pairing session invalidated after too many failed attempts",
+                ));
+            }
+            SessionOutcome::InvalidCode { exhausted: false } => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "invalid pairing code",
                 ));
             }
-            // Single-use: remove immediately upon verified match.
-            doc.sessions.remove(pairing_id).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "pairing session already consumed")
-            })
-        })?;
+        };
 
         let device_name = sanitize_label(&request.device_name, &session.label);
         let device_id = format!("dev_{}", Uuid::new_v4().simple());
@@ -700,5 +728,49 @@ mod tests {
                 .expect("sig-only auth")
                 .is_some()
         );
+
+        // P2-1: Pairing session is invalidated after MAX_PAIRING_FAILED_ATTEMPTS wrong codes.
+        let brute_session = store
+            .create_pairing_session(PairingSessionCreateRequest::default())
+            .expect("brute session");
+        let wrong_code = "00000000000000000000000000000000";
+        let wrong_mat = pairing_signing_material(
+            &brute_session.pairing_id,
+            wrong_code,
+            &brute_session.host_id,
+        );
+        let wrong_sig = base64::engine::general_purpose::STANDARD.encode(keypair.sign(&wrong_mat));
+        let pk = base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref());
+        for _ in 0..MAX_PAIRING_FAILED_ATTEMPTS {
+            let err = store
+                .exchange_pairing(PairingExchangeRequest {
+                    pairing_id: brute_session.pairing_id.clone(),
+                    pairing_code: wrong_code.into(),
+                    device_name: "Attacker".into(),
+                    public_key: pk.clone(),
+                    signature: wrong_sig.clone(),
+                    issue_device_token: Some(false),
+                })
+                .expect_err("wrong code must fail");
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        }
+        // Session is now deleted: even the real pairing code is rejected with NotFound.
+        let real_mat = pairing_signing_material(
+            &brute_session.pairing_id,
+            &brute_session.pairing_code,
+            &brute_session.host_id,
+        );
+        let real_sig = base64::engine::general_purpose::STANDARD.encode(keypair.sign(&real_mat));
+        let err = store
+            .exchange_pairing(PairingExchangeRequest {
+                pairing_id: brute_session.pairing_id,
+                pairing_code: brute_session.pairing_code,
+                device_name: "Late Legit".into(),
+                public_key: pk,
+                signature: real_sig,
+                issue_device_token: Some(false),
+            })
+            .expect_err("exhausted session must be removed");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }

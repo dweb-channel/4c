@@ -385,3 +385,139 @@ async fn loopback_invalid_or_revoked_explicit_credentials_never_escalate_to_loca
     let resp = router.clone().oneshot(browser_req).await.expect("resp");
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn companion_scope_blocks_interactive_ws_ai_inbox_read_and_im_endpoints() {
+    use axum::body::Body;
+    use base64::Engine;
+    use cccc_contracts::companion::{
+        DeviceScope, PairingExchangeRequest, PairingSessionCreateRequest, pairing_signing_material,
+    };
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = cccc_core::HomeLayout::from_path(temp.path()).expect("home");
+    home.initialize().expect("init");
+    let store = CompanionDeviceStore::new(home.clone()).expect("companion store");
+    let pairing = store
+        .create_pairing_session(PairingSessionCreateRequest {
+            label: "Scope Guard".into(),
+            scopes: vec![DeviceScope::Read, DeviceScope::Reply],
+            allowed_groups: vec!["g_demo".into()],
+            ttl_seconds: Some(120),
+            base_url: None,
+        })
+        .expect("pairing");
+    let sk = SigningKey::from_bytes(&[11u8; 32]);
+    let pk = base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().as_bytes());
+    let sig = base64::engine::general_purpose::STANDARD.encode(
+        sk.sign(&pairing_signing_material(
+            &pairing.pairing_id,
+            &pairing.pairing_code,
+            &pairing.host_id,
+        ))
+        .to_bytes(),
+    );
+    let token = store
+        .exchange_pairing(PairingExchangeRequest {
+            pairing_id: pairing.pairing_id,
+            pairing_code: pairing.pairing_code,
+            device_name: "Phone".into(),
+            public_key: pk,
+            signature: sig,
+            issue_device_token: Some(true),
+        })
+        .expect("exchange")
+        .device_token;
+
+    let router = crate::app(home);
+    let read_json = |resp: Response| async move {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        serde_json::from_slice::<Value>(&bytes).expect("json")
+    };
+
+    // P0-1: 伴侣设备无论是否携带 WS Upgrade 头，都严禁访问交互式终端、浏览器表面及其他非事件流 WS。
+    for (uri, upgrade) in [
+        ("/api/v1/groups/g_demo/actors/codex-1/term", true),
+        ("/api/v1/groups/g_demo/actors/codex-1/term", false),
+        (
+            "/api/v1/groups/g_demo/presentation/browser_surface/ws",
+            true,
+        ),
+        (
+            "/api/v1/groups/g_demo/presentation/browser_surface/session?slot=slot-1",
+            false,
+        ),
+        ("/api/v1/groups/g_demo/assistants/voice/ws", true),
+    ] {
+        let mut builder = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        if upgrade {
+            builder = builder
+                .header(header::UPGRADE, "websocket")
+                .header(header::CONNECTION, "Upgrade");
+        }
+        let resp = router
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("req"))
+            .await
+            .expect("resp");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "must block {uri}");
+        assert_eq!(read_json(resp).await["error"]["code"], "scope_denied");
+    }
+
+    // P0-2: 伴侣设备严禁通过 /inbox/{actor_id}/read 篡改 AI 成员游标；仅允许 user / @user。
+    let ai_read = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/groups/g_demo/inbox/claude-1/read")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"event_id":"ev_1"}"#))
+        .expect("ai read");
+    let resp = router.clone().oneshot(ai_read).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(resp).await["error"]["code"], "scope_denied");
+
+    // P2-2: 伴侣设备禁止访问 /api/im/*（含 pending 绑定码查询）。
+    let im_pending = Request::builder()
+        .method(Method::GET)
+        .uri("/api/im/pending?group_id=g_demo")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("im pending");
+    let resp = router.clone().oneshot(im_pending).await.expect("resp");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(resp).await["error"]["code"], "scope_denied");
+
+    // 允许项核验：只读事件流 WS 与 user 已读路径均通过 companion_scope_allows。
+    let device = AuthenticatedDevice {
+        device_id: "dev_1".into(),
+        device_name: "Phone".into(),
+        scopes: vec![DeviceScope::Read, DeviceScope::Reply],
+        allowed_groups: vec!["g_demo".into()],
+    };
+    let events_ws = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/events/ws")
+        .header(header::UPGRADE, "websocket")
+        .body(Body::empty())
+        .expect("events ws");
+    assert!(companion_scope_allows(&device, &events_ws));
+    for allowed_read in [
+        "/api/v1/groups/g_demo/inbox/user/read",
+        "/api/v1/groups/g_demo/inbox/%40user/read",
+    ] {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(allowed_read)
+            .body(Body::empty())
+            .expect("user read");
+        assert!(companion_scope_allows(&device, &req), "{allowed_read}");
+    }
+}

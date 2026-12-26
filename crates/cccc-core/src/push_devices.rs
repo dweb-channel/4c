@@ -183,8 +183,38 @@ impl PushDeviceStore {
             .filter(|item| item.platform == PushPlatform::Apns)
             .map(|item| ApnsDeliveryTarget {
                 push_device_id: item.push_device_id,
+                device_id: item.device_id,
                 device_token: item.device_token,
                 sandbox: item.sandbox,
+            })
+            .collect())
+    }
+
+    /// Returns APNs targets authorized to receive wake notifications for `group_id`.
+    /// Companion-bound targets are filtered against active (non-revoked) devices and
+    /// their `allowed_groups` scope to prevent cross-group wake metadata leakage.
+    pub fn apns_targets_for_group(&self, group_id: &str) -> io::Result<Vec<ApnsDeliveryTarget>> {
+        let targets = self.apns_targets()?;
+        if targets.is_empty() {
+            return Ok(targets);
+        }
+        let devices = crate::companion_devices::CompanionDeviceStore::new(self.home.clone())?
+            .list()?
+            .into_iter()
+            .map(|device| (device.device_id.clone(), device))
+            .collect::<std::collections::HashMap<_, _>>();
+        Ok(targets
+            .into_iter()
+            .filter(|target| match target.device_id.as_deref() {
+                None => true,
+                Some(device_id) => devices.get(device_id).is_some_and(|device| {
+                    device.revoked_at.is_none()
+                        && (device.allowed_groups.is_empty()
+                            || device
+                                .allowed_groups
+                                .iter()
+                                .any(|allowed| allowed == "*" || allowed == group_id))
+                }),
             })
             .collect())
     }
@@ -258,6 +288,7 @@ pub fn build_apns_wake_envelope(host_id: impl Into<String>, kind: NeedsYouKind) 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApnsDeliveryTarget {
     pub push_device_id: String,
+    pub device_id: Option<String>,
     pub device_token: String,
     pub sandbox: bool,
 }
@@ -278,6 +309,7 @@ impl fmt::Debug for ApnsDeliveryTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ApnsDeliveryTarget")
             .field("push_device_id", &self.push_device_id)
+            .field("device_id", &self.device_id)
             .field("sandbox", &self.sandbox)
             .field("device_token", &"[redacted]")
             .finish()
@@ -474,5 +506,88 @@ mod tests {
 
         assert_eq!(store.unregister_for_device("dev_abc").expect("purge"), 1);
         assert!(store.list().expect("list").is_empty());
+    }
+
+    #[test]
+    fn apns_targets_for_group_enforces_companion_allowed_groups_and_revocation() {
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        use base64::Engine;
+        use cccc_contracts::companion::{
+            DeviceScope, PairingExchangeRequest, PairingSessionCreateRequest,
+            pairing_signing_material,
+        };
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        home.initialize().expect("init");
+        let devices =
+            crate::companion_devices::CompanionDeviceStore::new(home.clone()).expect("devices");
+        let pair_device = |seed: u8, allowed_groups: Vec<String>| -> String {
+            let session = devices
+                .create_pairing_session(PairingSessionCreateRequest {
+                    label: "Phone".into(),
+                    scopes: vec![DeviceScope::Read],
+                    allowed_groups,
+                    ttl_seconds: Some(120),
+                    base_url: None,
+                })
+                .expect("session");
+            let keypair = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).expect("keypair");
+            let pk = base64::engine::general_purpose::STANDARD.encode(keypair.public_key());
+            let sig = base64::engine::general_purpose::STANDARD.encode(keypair.sign(
+                &pairing_signing_material(
+                    &session.pairing_id,
+                    &session.pairing_code,
+                    &session.host_id,
+                ),
+            ));
+            devices
+                .exchange_pairing(PairingExchangeRequest {
+                    pairing_id: session.pairing_id,
+                    pairing_code: session.pairing_code,
+                    device_name: "Phone".into(),
+                    public_key: pk,
+                    signature: sig,
+                    issue_device_token: Some(false),
+                })
+                .expect("exchange")
+                .device
+                .device_id
+        };
+
+        let dev_a = pair_device(1, vec!["g_a".into()]);
+        let dev_all = pair_device(2, vec![]);
+        let push = PushDeviceStore::new(home).expect("push");
+        push.register(PushDeviceRegisterRequest {
+            platform: PushPlatform::Apns,
+            device_token: "token-group-a".into(),
+            device_id: Some(dev_a.clone()),
+            sandbox: true,
+        })
+        .expect("reg a");
+        push.register(PushDeviceRegisterRequest {
+            platform: PushPlatform::Apns,
+            device_token: "token-all-groups".into(),
+            device_id: Some(dev_all),
+            sandbox: true,
+        })
+        .expect("reg all");
+
+        // 群 g_b 的唤醒绝不能推给仅授权 g_a 的设备。
+        let for_b = push.apns_targets_for_group("g_b").expect("targets g_b");
+        assert_eq!(for_b.len(), 1);
+        assert_eq!(for_b[0].device_token, "token-all-groups");
+
+        // 群 g_a 两台设备都可收到；撤销 dev_a 后立即排除。
+        assert_eq!(
+            push.apns_targets_for_group("g_a")
+                .expect("targets g_a")
+                .len(),
+            2
+        );
+        devices.revoke(&dev_a).expect("revoke a");
+        let after_revoke = push.apns_targets_for_group("g_a").expect("after revoke");
+        assert_eq!(after_revoke.len(), 1);
+        assert_eq!(after_revoke[0].device_token, "token-all-groups");
     }
 }

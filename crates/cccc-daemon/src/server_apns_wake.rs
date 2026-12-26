@@ -70,6 +70,11 @@ impl ApnsWakeTracker {
             return Vec::new();
         }
 
+        // 定期淘汰过期防抖记录，避免长期运行下已删除群组堆积。
+        let stale_cutoff = self.debounce_window.saturating_mul(4);
+        self.last_dispatched
+            .retain(|_, ts| now.saturating_duration_since(*ts) < stale_cutoff);
+
         let mut to_dispatch = Vec::new();
         let mut emitted_in_tick = HashSet::new();
         for (group_id, kind) in newly_urgent {
@@ -127,6 +132,7 @@ pub(crate) struct ApnsWakeScheduler {
     tracker: Arc<Mutex<ApnsWakeTracker>>,
     sender: Arc<Mutex<Option<Arc<Http2ApnsSender>>>>,
     cancelled: Arc<AtomicBool>,
+    pending_rescan: Arc<AtomicBool>,
 }
 
 impl ApnsWakeScheduler {
@@ -136,68 +142,81 @@ impl ApnsWakeScheduler {
             tracker: Arc::new(Mutex::new(ApnsWakeTracker::new(DEBOUNCE_WINDOW))),
             sender: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
+            pending_rescan: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub(crate) fn trigger(&mut self, home: HomeLayout) {
         if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            // 当前批次仍在扫描或等待 APNs 网络响应时，记录补扫标记，避免丢唤醒。
+            self.pending_rescan.store(true, Ordering::Release);
             return;
         }
         self.task.take();
+        self.pending_rescan.store(false, Ordering::Release);
         let tracker = Arc::clone(&self.tracker);
         let sender_slot = Arc::clone(&self.sender);
         let cancelled = Arc::clone(&self.cancelled);
+        let pending_rescan = Arc::clone(&self.pending_rescan);
 
         self.task = Some(tokio::spawn(async move {
-            if cancelled.load(Ordering::Acquire) {
-                return;
-            }
-            // Fast zero-overhead check: skip scanning if APNs is unconfigured or has no targets.
-            let check_home = home.clone();
-            let ready =
-                tokio::task::spawn_blocking(move || has_apns_config_and_targets(&check_home))
-                    .await
-                    .unwrap_or(false);
-            if !ready || cancelled.load(Ordering::Acquire) {
-                return;
-            }
-
-            let scan_home = home.clone();
-            let Some(summary) = tokio::task::spawn_blocking(move || {
-                crate::ops::needs_you::snapshot_summary(&scan_home)
-            })
-            .await
-            .ok()
-            .flatten() else {
-                return;
-            };
-            if cancelled.load(Ordering::Acquire) {
-                return;
-            }
-
-            let triggers = match tracker.lock() {
-                Ok(mut guard) => guard.observe(&summary, Instant::now()),
-                Err(_) => return,
-            };
-            if triggers.is_empty() || cancelled.load(Ordering::Acquire) {
-                return;
-            }
-
-            let Some(sender) = get_or_init_sender(&sender_slot) else {
-                return;
-            };
-            let dispatch_home = home.clone();
-            let host_id = summary.host_id.clone();
-            let dispatch_cancelled = Arc::clone(&cancelled);
-            let _ = tokio::task::spawn_blocking(move || {
-                for (_group_id, kind) in triggers {
-                    if dispatch_cancelled.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let _ = sender.dispatch_wake_all(&dispatch_home, &host_id, kind);
+            loop {
+                pending_rescan.store(false, Ordering::Release);
+                if cancelled.load(Ordering::Acquire) {
+                    return;
                 }
-            })
-            .await;
+                // Fast zero-overhead check: skip scanning if APNs is unconfigured or has no targets.
+                let check_home = home.clone();
+                let ready =
+                    tokio::task::spawn_blocking(move || has_apns_config_and_targets(&check_home))
+                        .await
+                        .unwrap_or(false);
+                if ready && !cancelled.load(Ordering::Acquire) {
+                    let scan_home = home.clone();
+                    let summary = tokio::task::spawn_blocking(move || {
+                        crate::ops::needs_you::snapshot_summary(&scan_home)
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+
+                    if let Some(summary) = summary
+                        && !cancelled.load(Ordering::Acquire)
+                    {
+                        let triggers = match tracker.lock() {
+                            Ok(mut guard) => guard.observe(&summary, Instant::now()),
+                            Err(_) => Vec::new(),
+                        };
+                        if !triggers.is_empty()
+                            && !cancelled.load(Ordering::Acquire)
+                            && let Some(sender) = get_or_init_sender(&sender_slot)
+                        {
+                            let dispatch_home = home.clone();
+                            let host_id = summary.host_id.clone();
+                            let dispatch_cancelled = Arc::clone(&cancelled);
+                            let _ = tokio::task::spawn_blocking(move || {
+                                for (group_id, kind) in triggers {
+                                    if dispatch_cancelled.load(Ordering::Acquire) {
+                                        break;
+                                    }
+                                    let _ = sender.dispatch_wake_for_group(
+                                        &dispatch_home,
+                                        &group_id,
+                                        &host_id,
+                                        kind,
+                                    );
+                                }
+                            })
+                            .await;
+                        }
+                    }
+                }
+                if cancelled.load(Ordering::Acquire)
+                    || !pending_rescan.swap(false, Ordering::AcqRel)
+                {
+                    break;
+                }
+            }
         }));
     }
 
@@ -316,5 +335,21 @@ mod tests {
             tracker.observe(&after_window, t0 + Duration::from_secs(25)),
             vec![("g_1".to_owned(), NeedsYouKind::WaitingApproval)]
         );
+    }
+
+    #[tokio::test]
+    async fn scheduler_records_pending_rescan_when_triggered_while_busy() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let mut scheduler = ApnsWakeScheduler::new();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        // 模拟正在执行中的唤醒批次：期间再次 trigger 必须置位 pending_rescan 而非静默丢弃。
+        scheduler.task = Some(tokio::spawn(async move {
+            let _ = rx.await;
+        }));
+        scheduler.trigger(home);
+        assert!(scheduler.pending_rescan.load(Ordering::Acquire));
+        let _ = tx.send(());
+        scheduler.finish().await;
     }
 }

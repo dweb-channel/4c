@@ -213,7 +213,7 @@ pub async fn authorize(
         );
     }
     if let Some(device) = &companion_device
-        && !companion_scope_allows(device, request.method(), request.uri().path())
+        && !companion_scope_allows(device, &request)
     {
         return failure_text(
             StatusCode::FORBIDDEN,
@@ -515,7 +515,23 @@ fn authenticate_companion_device(
 }
 
 /// Enforces least-privilege `DeviceScope` rules for paired companion devices.
-fn companion_scope_allows(device: &AuthenticatedDevice, method: &Method, path: &str) -> bool {
+fn companion_scope_allows(device: &AuthenticatedDevice, request: &Request) -> bool {
+    let method = request.method();
+    let path = request.uri().path();
+    // Companion devices never access IM channel administration/pending endpoints,
+    // interactive terminals, or interactive browser surfaces.
+    if path == "/api/im"
+        || path.starts_with("/api/im/")
+        || path.ends_with("/term")
+        || path.ends_with("/browser_surface/ws")
+        || path.contains("/browser_surface/")
+    {
+        return false;
+    }
+    if is_websocket_upgrade(request) {
+        // Only the read-only global event stream WS is permitted for companion clients.
+        return path == "/api/v1/events/ws" && device.has_scope(DeviceScope::Read);
+    }
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return device.has_scope(DeviceScope::Read);
     }
@@ -532,7 +548,8 @@ fn companion_scope_allows(device: &AuthenticatedDevice, method: &Method, path: &
             || path.ends_with("/send_upload")
             || path.ends_with("/reply-request/answer")
             || path.ends_with("/reply-request/answer_upload")
-            || path.ends_with("/read"))
+            || path.ends_with("/inbox/user/read")
+            || path.ends_with("/inbox/%40user/read"))
     {
         return device.has_scope(DeviceScope::Reply);
     }

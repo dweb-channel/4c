@@ -221,16 +221,21 @@ async fn user_reply_requests(
 /// another Group's id or count. Administrators also receive a read-only
 /// `unattended` breakdown folded against live in-memory Chet status, while
 /// internal `chet_breakdown` (including Chet UUIDs) is always stripped.
+fn reply_requests_summary_args(principal: &Principal) -> serde_json::Map<String, Value> {
+    let mut args = object(json!({"by": "user"}));
+    if principal.is_admin {
+        args.insert("include_chet_breakdown".into(), Value::Bool(true));
+    } else if !principal.allowed_groups.iter().any(|g| g == "*") {
+        args.insert("group_ids".into(), json!(principal.allowed_groups));
+    }
+    args
+}
+
 async fn user_reply_requests_summary(
     State(state): State<AppState>,
     Extension(principal): Extension<Principal>,
 ) -> ApiResult {
-    let mut args = object(json!({"by": "user"}));
-    if principal.is_admin {
-        args.insert("include_chet_breakdown".into(), Value::Bool(true));
-    } else {
-        args.insert("group_ids".into(), json!(principal.allowed_groups));
-    }
+    let args = reply_requests_summary_args(&principal);
     let Json(mut payload) = call(&state, "user_reply_requests_summary", args).await?;
     let needs_live_status = payload
         .get("result")
@@ -418,6 +423,7 @@ struct InboxQuery {
 }
 async fn inbox_read(
     State(state): State<AppState>,
+    device: Option<Extension<cccc_core::companion_devices::AuthenticatedDevice>>,
     Path((group_id, actor_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> ApiResult {
@@ -428,6 +434,11 @@ async fn inbox_read(
         // Dedicated user-only cursor advance; keeps MCP's `inbox_read("user")`
         // rejection intact while letting authenticated companion clients clear `done_unread`.
         return call(&state, "user_mark_read", args).await;
+    }
+    if device.is_some() {
+        return Err(ApiError::forbidden(
+            "companion devices may only advance the user read cursor",
+        ));
     }
     args.insert("actor_id".into(), Value::String(actor_id));
     call(&state, "inbox_read", args).await
@@ -905,5 +916,30 @@ mod tests {
             busy_and_corrupt[1]["unattended"],
             json!({"state": "unknown", "needs_user": null, "with_chet": null, "unknown": null})
         );
+    }
+
+    #[test]
+    fn reply_requests_summary_args_expands_wildcard_companion_and_scopes_restricted_devices() {
+        let wildcard_companion = Principal {
+            user_id: "device:dev_all".into(),
+            allowed_groups: vec!["*".into()],
+            is_admin: false,
+            raw_token: String::new(),
+        };
+        let args = reply_requests_summary_args(&wildcard_companion);
+        assert!(
+            !args.contains_key("group_ids"),
+            "wildcard companion must not pass literal '*' to daemon"
+        );
+        assert!(!args.contains_key("include_chet_breakdown"));
+
+        let scoped_companion = Principal {
+            user_id: "device:dev_a".into(),
+            allowed_groups: vec!["g_a".into()],
+            is_admin: false,
+            raw_token: String::new(),
+        };
+        let scoped_args = reply_requests_summary_args(&scoped_companion);
+        assert_eq!(scoped_args.get("group_ids"), Some(&json!(["g_a"])));
     }
 }

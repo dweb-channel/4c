@@ -39,14 +39,31 @@ struct CachedJwt {
     key_id: String,
     team_id: String,
     private_key_path: PathBuf,
+    key_modified: Option<SystemTime>,
+    key_len: u64,
 }
 
 impl CachedJwt {
-    fn matches(&self, config: &ApnsConfig, now_unix: u64) -> bool {
+    fn matches(
+        &self,
+        config: &ApnsConfig,
+        now_unix: u64,
+        key_modified: Option<SystemTime>,
+        key_len: u64,
+    ) -> bool {
         self.key_id == config.key_id
             && self.team_id == config.team_id
             && self.private_key_path == config.private_key_path
+            && self.key_modified == key_modified
+            && self.key_len == key_len
             && now_unix.saturating_sub(self.issued_at) < JWT_CACHE_TTL_SECONDS
+    }
+}
+
+fn file_fingerprint(path: &std::path::Path) -> (Option<SystemTime>, u64) {
+    match std::fs::metadata(path) {
+        Ok(meta) => (meta.modified().ok(), meta.len()),
+        Err(_) => (None, 0),
     }
 }
 
@@ -107,12 +124,21 @@ impl Http2ApnsSender {
         })
     }
 
+    /// Clears any cached ES256 JWT so the next request re-reads `.p8` and re-signs.
+    pub fn invalidate_jwt_cache(&self) {
+        if let Ok(mut guard) = self.jwt_cache.lock() {
+            *guard = None;
+        }
+    }
+
     /// Returns a cached APNs ES256 JWT or mints a fresh one from `config`.
+    /// Automatically invalidates when the `.p8` file's mtime or size changes.
     pub fn bearer_jwt(&self, config: &ApnsConfig) -> io::Result<String> {
         let now = unix_now_seconds();
+        let (key_modified, key_len) = file_fingerprint(&config.private_key_path);
         if let Ok(guard) = self.jwt_cache.lock()
             && let Some(cached) = guard.as_ref()
-            && cached.matches(config, now)
+            && cached.matches(config, now, key_modified, key_len)
         {
             return Ok(cached.token.clone());
         }
@@ -125,6 +151,8 @@ impl Http2ApnsSender {
                 key_id: config.key_id.clone(),
                 team_id: config.team_id.clone(),
                 private_key_path: config.private_key_path.clone(),
+                key_modified,
+                key_len,
             });
         }
         Ok(token)
@@ -176,6 +204,12 @@ impl Http2ApnsSender {
             .and_then(|val| val.get("reason").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or_else(|| format!("http_{status}"));
 
+        if status == 403 {
+            // Apple rejected the provider JWT (e.g. InvalidProviderToken / ExpiredProviderToken);
+            // drop the cached token immediately instead of waiting 45 minutes.
+            self.invalidate_jwt_cache();
+        }
+
         if is_permanent_invalid_token(status, &reason) {
             Ok(ApnsSendOutcome::InvalidToken { status, reason })
         } else {
@@ -184,6 +218,23 @@ impl Http2ApnsSender {
                 reason,
             })
         }
+    }
+
+    /// Dispatches a wake-only APNs payload to registered APNs devices authorized
+    /// for `group_id`, purging permanently invalid tokens automatically.
+    pub fn dispatch_wake_for_group(
+        &self,
+        home: &HomeLayout,
+        group_id: &str,
+        host_id: &str,
+        kind: NeedsYouKind,
+    ) -> io::Result<ApnsBatchReport> {
+        let Some(config) = ApnsConfig::load(home)? else {
+            return Ok(ApnsBatchReport::default());
+        };
+        let store = PushDeviceStore::new(home.clone())?;
+        let targets = store.apns_targets_for_group(group_id)?;
+        self.dispatch_wake_targets(&config, &store, &targets, host_id, kind)
     }
 
     /// Dispatches a wake-only APNs payload to all registered APNs targets,
@@ -200,14 +251,25 @@ impl Http2ApnsSender {
         };
         let store = PushDeviceStore::new(home.clone())?;
         let targets = store.apns_targets()?;
+        self.dispatch_wake_targets(&config, &store, &targets, host_id, kind)
+    }
+
+    fn dispatch_wake_targets(
+        &self,
+        config: &ApnsConfig,
+        store: &PushDeviceStore,
+        targets: &[ApnsDeliveryTarget],
+        host_id: &str,
+        kind: NeedsYouKind,
+    ) -> io::Result<ApnsBatchReport> {
         if targets.is_empty() {
             return Ok(ApnsBatchReport::default());
         }
         let envelope = build_apns_wake_envelope(host_id, kind);
         let mut report = ApnsBatchReport::default();
 
-        for target in &targets {
-            match self.send_target(&config, target, &envelope)? {
+        for target in targets {
+            match self.send_target(config, target, &envelope)? {
                 ApnsSendOutcome::Delivered => {
                     report.delivered += 1;
                 }
@@ -491,5 +553,81 @@ mod tests {
         assert_eq!(body_json["aps"]["mutable-content"], 1);
         assert_eq!(body_json["host_id"], "12D3KooWHost");
         assert_eq!(body_json["event_kind"], "waiting_approval");
+    }
+
+    #[test]
+    fn jwt_cache_invalidates_on_p8_hot_reload_and_apns_403() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let make_p8 = || {
+            let pkcs8 = EcdsaKeyPair::generate_pkcs8(
+                &ECDSA_P256_SHA256_FIXED_SIGNING,
+                &SystemRandom::new(),
+            )
+            .expect("generate p256");
+            format!(
+                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+                STANDARD.encode(pkcs8.as_ref())
+            )
+        };
+        let p8_path = temp.path().join("AuthKey_HOT.p8");
+        std::fs::write(&p8_path, make_p8()).expect("write p8 v1");
+
+        let cfg = ApnsConfig {
+            key_id: "KEYHOT1234".into(),
+            team_id: "TEAMHOT123".into(),
+            bundle_id: "ai.cccc.ios".into(),
+            private_key_path: p8_path.clone(),
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            let mut buf = vec![0u8; 4096];
+            let _ = sock.read(&mut buf);
+            let body = r#"{"reason":"InvalidProviderToken"}"#;
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).expect("write");
+        });
+
+        let sender =
+            Http2ApnsSender::with_base_url_for_test(format!("http://{addr}")).expect("sender");
+        let jwt_v1 = sender.bearer_jwt(&cfg).expect("jwt v1");
+
+        // 1. 收到 APNs 403 后必须立刻清掉缓存，下次调用重新签发。
+        let target = ApnsDeliveryTarget {
+            push_device_id: "push_1".into(),
+            device_id: None,
+            device_token: "tok_403".into(),
+            sandbox: true,
+        };
+        let envelope = build_apns_wake_envelope("host-1", NeedsYouKind::WaitingApproval);
+        let outcome = sender
+            .send_target(&cfg, &target, &envelope)
+            .expect("send 403");
+        server.join().expect("server");
+        assert_eq!(
+            outcome,
+            ApnsSendOutcome::TransientFailure {
+                status: Some(403),
+                reason: "InvalidProviderToken".into(),
+            }
+        );
+        assert!(
+            sender.jwt_cache.lock().expect("lock").is_none(),
+            "403 must invalidate cached JWT immediately"
+        );
+
+        // 2. 热替换同名 .p8（改变内容长度/mtime）时必须立刻失效重签，而不是继续用旧缓存。
+        let jwt_before_reload = sender.bearer_jwt(&cfg).expect("jwt before reload");
+        assert!(sender.jwt_cache.lock().expect("lock").is_some());
+        std::fs::write(&p8_path, format!("{}\n", make_p8())).expect("write p8 v2");
+        let jwt_after_reload = sender.bearer_jwt(&cfg).expect("jwt after reload");
+        assert_ne!(jwt_before_reload, jwt_after_reload);
+        assert_ne!(jwt_v1, jwt_after_reload);
     }
 }
