@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Smartphone } from "lucide-react";
 import { AccountIcon, SettingsIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -11,6 +12,7 @@ export function AppSettingsMenu({
   canOpenSettings,
   onOpenAccount,
   onOpenSettings,
+  onOpenConnectPhone,
   ...appearance
 }: AppearancePreferencesProps & {
   canAccessAccount: boolean;
@@ -18,6 +20,7 @@ export function AppSettingsMenu({
   canOpenSettings: boolean;
   onOpenAccount: () => void;
   onOpenSettings: () => void;
+  onOpenConnectPhone?: () => void;
 }) {
   const { t } = useTranslation("layout");
   const [open, setOpen] = useState(false);
@@ -124,6 +127,22 @@ export function AppSettingsMenu({
           </span>
           <span className="flex-1">{t("allSettings")}</span>
         </button>
+        {canAccessAccount && onOpenConnectPhone ? (
+          <button
+            type="button"
+            className={row}
+            onClick={() => openDialog(onOpenConnectPhone)}
+            data-app-settings-connect-phone
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-8 shrink-0 items-center justify-center text-[var(--color-text-secondary)]"
+            >
+              <Smartphone className="h-[17px] w-[17px]" strokeWidth={1.65} />
+            </span>
+            <span className="flex-1">{t("connectPhone")}</span>
+          </button>
+        ) : null}
         {divider}
         <AppearancePreferences {...appearance} />
       </PopoverContent>

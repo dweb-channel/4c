@@ -32,6 +32,7 @@ export interface AppHeaderProps {
   /** Non-running header pill can resume/launch when present; full controls live in sidebar/mobile menu. */
   onControlGroup?: (groupId: string, control: GroupControl) => void;
   onOpenSettings: () => void;
+  onOpenConnectPhone?: () => void;
   canAccessAccount: boolean;
   accountLabel?: string | null;
   onOpenAccount: () => void;
@@ -62,6 +63,7 @@ export function AppHeader({
   searchOpen = false,
   onControlGroup,
   onOpenSettings,
+  onOpenConnectPhone,
   canAccessAccount,
   accountLabel,
   onOpenAccount,
@@ -292,6 +294,7 @@ export function AppHeader({
                 canOpenSettings={Boolean(selectedGroupId) || canAccessAccount}
                 onOpenAccount={onOpenAccount}
                 onOpenSettings={onOpenSettings}
+                onOpenConnectPhone={onOpenConnectPhone}
                 statusBarChoices={hostStatusAllowed}
               />
             </div>

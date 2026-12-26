@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import QRCode from "qrcode";
 import { BodyPortal } from "../../ui/BodyPortal";
 import { buttonVariants } from "../../ui/button-variants";
 import { cn } from "../../../lib/utils";
@@ -13,6 +12,8 @@ import {
   type PairingSessionResponse,
 } from "../../../services/api/companion";
 import { copyTextToClipboard } from "../../../utils/copy";
+import { QrMatrixSvg } from "./QrMatrixSvg";
+import { formatPairingCountdown, secondsUntilIso } from "./qrMatrixUtils";
 import { SettingsNotice } from "./SettingsKit";
 import {
   inputClass,
@@ -25,72 +26,6 @@ import {
 } from "./types";
 
 const DEFAULT_PAIRING_TTL_SECONDS = 300;
-const QR_QUIET_ZONE = 3;
-
-function buildQrSvgData(value: string): { size: number; path: string } | null {
-  const content = value.trim();
-  if (!content) return null;
-  try {
-    const qr = QRCode.create(content, { errorCorrectionLevel: "M" });
-    const count = qr.modules.size;
-    const parts: string[] = [];
-    for (let row = 0; row < count; row += 1) {
-      for (let col = 0; col < count; col += 1) {
-        if (qr.modules.get(row, col)) {
-          parts.push(`M${col + QR_QUIET_ZONE},${row + QR_QUIET_ZONE}h1v1h-1z`);
-        }
-      }
-    }
-    return { size: count + QR_QUIET_ZONE * 2, path: parts.join("") };
-  } catch {
-    return null;
-  }
-}
-
-function formatCountdown(seconds: number): string {
-  const clamped = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-function secondsUntil(iso: string, nowMs: number): number {
-  const target = Date.parse(iso);
-  if (!Number.isFinite(target)) return 0;
-  return Math.max(0, Math.ceil((target - nowMs) / 1000));
-}
-
-function QrMatrixSvg({
-  value,
-  label,
-  expired,
-}: {
-  value: string;
-  label: string;
-  expired: boolean;
-}) {
-  const svg = useMemo(() => buildQrSvgData(value), [value]);
-  if (!svg) return null;
-  return (
-    <div
-      className={`inline-flex items-center justify-center rounded-xl border border-black/10 bg-white p-3 shadow-sm transition-opacity ${
-        expired ? "opacity-35" : ""
-      }`}
-    >
-      <svg
-        role="img"
-        aria-label={label}
-        viewBox={`0 0 ${svg.size} ${svg.size}`}
-        shapeRendering="crispEdges"
-        className="h-48 w-48 sm:h-52 sm:w-52"
-        data-companion-qr-svg
-      >
-        <rect width={svg.size} height={svg.size} fill="#ffffff" />
-        <path d={svg.path} fill="#111827" />
-      </svg>
-    </div>
-  );
-}
 
 export function CompanionPairingDialog({
   open,
@@ -216,7 +151,7 @@ export function CompanionPairingDialog({
   const lanReachable = session ? session.lan_reachable !== false : true;
   const relayReachable = Boolean(session?.relay_reachable);
   const canShowQr = lanReachable || relayReachable;
-  const remainingSeconds = session ? secondsUntil(session.expires_at, nowMs) : 0;
+  const remainingSeconds = session ? secondsUntilIso(session.expires_at, nowMs) : 0;
   const expired = Boolean(session) && canShowQr && remainingSeconds <= 0;
 
   return (
@@ -448,7 +383,7 @@ export function CompanionPairingDialog({
                       data-companion-qr-countdown
                     >
                       {t("webAccess.companion.expiresIn", {
-                        time: formatCountdown(remainingSeconds),
+                        time: formatPairingCountdown(remainingSeconds),
                       })}
                     </span>
                   )}

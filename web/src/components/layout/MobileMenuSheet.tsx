@@ -18,7 +18,7 @@ import {
   CloseIcon,
 } from "../Icons";
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
-import { AppWindow, ListTodo } from "lucide-react";
+import { AppWindow, ListTodo, Smartphone } from "lucide-react";
 import { BookmarkIcon, LcdIcon } from "../Icons";
 import { RouteLabel } from "./RouteLabel";
 
@@ -49,6 +49,7 @@ export interface MobileMenuSheetProps {
    */
   presentation?: { attention: boolean; onOpen: () => void };
   onOpenSettings: () => void;
+  onOpenConnectPhone?: () => void;
   canAccessAccount: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
   hostStatusAllowed?: boolean;
@@ -76,6 +77,7 @@ export function MobileMenuSheet({
   resources,
   presentation,
   onOpenSettings,
+  onOpenConnectPhone,
   canAccessAccount,
   hostStatusAllowed = false,
   accountLabel,
@@ -340,6 +342,21 @@ export function MobileMenuSheet({
                 <span>{t("settingsButton")}</span>
               </div>
             </button>
+            {canAccessAccount && onOpenConnectPhone ? (
+              <button
+                className={rowButtonClass}
+                onClick={() => {
+                  onClose();
+                  onOpenConnectPhone();
+                }}
+                data-mobile-menu-connect-phone
+              >
+                <div className="flex items-center gap-3">
+                  <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.65} />
+                  <span>{t("connectPhone")}</span>
+                </div>
+              </button>
+            ) : null}
             {onOpenGroupEdit ? (
               <button
                 className={rowButtonClass}

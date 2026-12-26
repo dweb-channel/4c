@@ -780,6 +780,9 @@ export default function App({
           }}
           onStartGroup={handleStartGroup}
           onOpenSettings={() => openModal("settings")}
+          onOpenConnectPhone={
+            canManageGroups && !webReadOnly ? () => openModal("connectPhone") : undefined
+          }
           canAccessAccount={canManageGroups}
           hostStatusAllowed={hostStatusAllowed}
           accountLabel={connectEmbedded ? embeddedAccountLabel : connect.accountLabel}

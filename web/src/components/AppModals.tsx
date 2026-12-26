@@ -80,6 +80,9 @@ const WorkspaceTrustDialog = lazy(() =>
     default: module.WorkspaceTrustDialog,
   })),
 );
+const ConnectPhoneModal = lazy(() =>
+  import("./modals/ConnectPhoneModal").then((module) => ({ default: module.ConnectPhoneModal })),
+);
 
 const NO_ACTORS: Actor[] = [];
 
@@ -1552,6 +1555,9 @@ export function AppModals({
           openModal("context");
         }}
         onOpenSettings={() => openModal("settings")}
+        onOpenConnectPhone={
+          canManageGroups && !readOnly ? () => openModal("connectPhone") : undefined
+        }
         canAccessAccount={canManageGroups}
         hostStatusAllowed={hostStatusAllowed}
         accountLabel={accountLabel}
@@ -1985,6 +1991,22 @@ export function AppModals({
         onSaveAsProfile={handleSaveNewActorAsProfile}
         onCancel={handleCloseAddActor}
       />
+
+      {modals.connectPhone && canManageGroups && !readOnly ? (
+        <ErrorBoundary overlay>
+          <Suspense fallback={<LazyModalFallback />}>
+            <ConnectPhoneModal
+              open={true}
+              isDark={isDark}
+              onClose={() => closeModal("connectPhone")}
+              onOpenFullSettings={() => {
+                closeModal("connectPhone");
+                openSettingsTarget({ scope: "global", tab: "web_access" });
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
 
       {!readOnly &&
       selectedGroupId &&

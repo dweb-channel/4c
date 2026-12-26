@@ -45,6 +45,7 @@ interface ModalState {
     groupEdit: boolean;
     inbox: boolean;
     mobileMenu: boolean;
+    connectPhone: boolean;
   };
   recipientsEventId: string | null;
   relayEventId: string | null;
@@ -139,6 +140,7 @@ export const useModalStore = create<ModalState>((set) => ({
     groupEdit: false,
     inbox: false,
     mobileMenu: false,
+    connectPhone: false,
   },
   recipientsEventId: null,
   relayEventId: null,

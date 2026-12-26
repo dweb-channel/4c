@@ -107,6 +107,21 @@ describe("header settings menu", () => {
     await act(async () => buttonByText(panel, "allSettings").click());
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
+
+  it("shows the Connect phone entry below All settings for admins and hides it without permission", async () => {
+    const onOpenConnectPhone = vi.fn();
+    await mount({ canAccessAccount: true, onOpenConnectPhone });
+    const panel = await openMenu();
+    const connectBtn = panel.querySelector<HTMLButtonElement>("[data-app-settings-connect-phone]")!;
+    expect(connectBtn).not.toBeNull();
+    await act(async () => connectBtn.click());
+    expect(onOpenConnectPhone).toHaveBeenCalledOnce();
+
+    await act(async () => root.unmount());
+    await mount({ canAccessAccount: false, onOpenConnectPhone });
+    const panelNoAdmin = await openMenu();
+    expect(panelNoAdmin.querySelector("[data-app-settings-connect-phone]")).toBeNull();
+  });
 });
 
 it("omits redundant group title/edit/status in group view and shows selectGroup when none is selected", async () => {

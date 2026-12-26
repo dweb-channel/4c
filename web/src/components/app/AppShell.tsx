@@ -107,6 +107,7 @@ type AppShellProps = {
   onOpenContext: () => void;
   onStartGroup: () => void;
   onOpenSettings: () => void;
+  onOpenConnectPhone?: () => void;
   canAccessAccount: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
   hostStatusAllowed: boolean;
@@ -198,6 +199,7 @@ export function AppShell({
   onOpenContext,
   onStartGroup,
   onOpenSettings,
+  onOpenConnectPhone,
   canAccessAccount,
   hostStatusAllowed,
   accountLabel,
@@ -466,6 +468,7 @@ export function AppShell({
                   onOpenContext={onOpenContext}
                   onControlGroup={webReadOnly ? undefined : onControlGroup}
                   onOpenSettings={onOpenSettings}
+                  onOpenConnectPhone={onOpenConnectPhone}
                   canAccessAccount={canAccessAccount}
                   accountLabel={accountLabel}
                   onOpenAccount={onOpenAccount}
