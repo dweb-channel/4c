@@ -169,18 +169,28 @@ impl DaemonBridgeClient {
         qr_payload: String,
         device_name: String,
         label: String,
+        relay_auth_token: Option<String>,
     ) -> Result<HostViewDto, String> {
         let name = if device_name.trim().is_empty() {
             "4C Mac".to_owned()
         } else {
             device_name
         };
-        self.core
-            .clone()
-            .pair(base_url, qr_payload, name, label)
-            .await
-            .map(Into::into)
-            .map_err(format_core_error)
+        let token = relay_auth_token
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let res = if token.is_some() {
+            self.core
+                .clone()
+                .pair_with_relay_token(base_url, qr_payload, name, label, token)
+                .await
+        } else {
+            self.core
+                .clone()
+                .pair(base_url, qr_payload, name, label)
+                .await
+        };
+        res.map(Into::into).map_err(format_core_error)
     }
 
     pub fn list_hosts(&self) -> Result<Vec<HostViewDto>, String> {
@@ -194,6 +204,19 @@ impl DaemonBridgeClient {
         self.core
             .clone()
             .set_host_address(host_id, base_url)
+            .await
+            .map_err(format_core_error)
+    }
+
+    pub async fn set_host_relay(
+        &self,
+        host_id: String,
+        relay_url: Option<String>,
+        relay_auth_token: Option<String>,
+    ) -> Result<(), String> {
+        self.core
+            .clone()
+            .set_host_relay(host_id, relay_url, relay_auth_token)
             .await
             .map_err(format_core_error)
     }

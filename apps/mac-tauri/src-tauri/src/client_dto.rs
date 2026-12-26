@@ -4,7 +4,7 @@
 
 use cccc_client_core::{
     ActionRequest, ActionState, ActionView, Approval, CoreEvent, GroupSummary as CoreGroupSummary,
-    HostStatus, HostView, Inbox, InboxEntry, Message,
+    HostStatus, HostView, Inbox, InboxEntry, Message, TransportMode,
 };
 use cccc_contracts::companion::DeviceScope;
 use cccc_contracts::needs_you::NeedsYouKind;
@@ -28,6 +28,24 @@ impl From<HostStatus> for HostStatusDto {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportModeDto {
+    Direct,
+    Relay,
+    Offline,
+}
+
+impl From<TransportMode> for TransportModeDto {
+    fn from(mode: TransportMode) -> Self {
+        match mode {
+            TransportMode::Direct => Self::Direct,
+            TransportMode::Relay => Self::Relay,
+            TransportMode::Offline => Self::Offline,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HostViewDto {
     pub host_id: String,
@@ -37,6 +55,9 @@ pub struct HostViewDto {
     pub scopes: Vec<DeviceScope>,
     pub status: HostStatusDto,
     pub synced_at: Option<String>,
+    pub relay_url: Option<String>,
+    pub e2ee_fingerprint: Option<String>,
+    pub transport_mode: TransportModeDto,
 }
 
 impl From<HostView> for HostViewDto {
@@ -49,6 +70,9 @@ impl From<HostView> for HostViewDto {
             scopes: view.scopes,
             status: view.status.into(),
             synced_at: view.synced_at,
+            relay_url: view.relay_url,
+            e2ee_fingerprint: view.e2ee_fingerprint,
+            transport_mode: view.transport_mode.into(),
         }
     }
 }

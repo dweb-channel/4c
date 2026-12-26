@@ -192,6 +192,7 @@ async fn pair_remote_host(
     qr_payload: String,
     device_name: Option<String>,
     label: Option<String>,
+    relay_auth_token: Option<String>,
 ) -> Result<HostViewDto, String> {
     let host = state
         .bridge
@@ -200,6 +201,7 @@ async fn pair_remote_host(
             qr_payload,
             device_name.unwrap_or_default(),
             label.unwrap_or_default(),
+            relay_auth_token,
         )
         .await?;
     let _ = refresh_needs_you_once(&app, &state).await;
@@ -218,6 +220,22 @@ async fn set_remote_host_address(
     base_url: String,
 ) -> Result<(), String> {
     state.bridge.set_host_address(host_id, base_url).await
+}
+
+#[tauri::command]
+async fn set_remote_host_relay(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host_id: String,
+    relay_url: Option<String>,
+    relay_auth_token: Option<String>,
+) -> Result<(), String> {
+    state
+        .bridge
+        .set_host_relay(host_id, relay_url, relay_auth_token)
+        .await?;
+    let _ = refresh_needs_you_once(&app, &state).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -328,6 +346,7 @@ pub fn run() {
             pair_remote_host,
             list_remote_hosts,
             set_remote_host_address,
+            set_remote_host_relay,
             remove_remote_host,
             refresh_remote_hosts,
             get_remote_inbox,
