@@ -237,6 +237,7 @@ private fun CompanionAppRoot(
                     hosts = uiState.snapshot.hosts,
                     onRefreshHost = viewModel::refreshHost,
                     onToggleOffline = viewModel::toggleHostOffline,
+                    onUpdateHostRelay = viewModel::updateHostRelay,
                     onRevokeHost = viewModel::revokeHost,
                     onRemoveHost = viewModel::removeHost,
                     onOpenPair = { navController.navigate(Routes.PAIR) },

@@ -19,6 +19,7 @@ import io.cccc.companion.core.model.GroupSummary
 import io.cccc.companion.core.model.GroupTranscriptMessage
 import io.cccc.companion.core.model.HostConnectionState
 import io.cccc.companion.core.model.HostRecord
+import io.cccc.companion.core.model.HostTransportMode
 import io.cccc.companion.core.model.IdempotentActionReceipt
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
@@ -50,6 +51,7 @@ import ai.cccc.clientcore.DeviceScope as RustDeviceScope
 import ai.cccc.clientcore.GroupSummary as RustGroupSummary
 import ai.cccc.clientcore.NeedsYouKind as RustNeedsYouKind
 import ai.cccc.clientcore.PushPlatform as RustPushPlatform
+import ai.cccc.clientcore.TransportMode as RustTransportMode
 
 /**
  * 基于 `#23 crates/cccc-client-core` UniFFI Kotlin 绑定的 [ClientCoreAdapter] 实现。
@@ -243,12 +245,24 @@ class RustClientCoreAdapter(
             val qrPayloadJson = buildPairingQrJson(payload)
             // 若二维码本身已含相同的 base_url 且未被手动改写，传 null 交给 Rust 核心自动解析
             val overrideBaseUrl = resolveBaseUrlOverride(payload)
-            val hostView = core.pair(
-                baseUrl = overrideBaseUrl,
-                qrPayload = qrPayloadJson,
-                deviceName = deviceName,
-                label = payload.label.ifBlank { payload.hostId }
-            )
+            val label = payload.label.ifBlank { payload.hostId }
+            val relayToken = payload.relayAuthToken?.trim()?.takeIf { it.isNotEmpty() }
+            val hostView = if (relayToken != null) {
+                core.pairWithRelayToken(
+                    baseUrl = overrideBaseUrl,
+                    qrPayload = qrPayloadJson,
+                    deviceName = deviceName,
+                    label = label,
+                    relayAuthToken = relayToken
+                )
+            } else {
+                core.pair(
+                    baseUrl = overrideBaseUrl,
+                    qrPayload = qrPayloadJson,
+                    deviceName = deviceName,
+                    label = label
+                )
+            }
             reprojectFromCache()
             mapHostView(hostView)
         }.recoverCatching { err ->
@@ -259,6 +273,20 @@ class RustClientCoreAdapter(
     override suspend fun revokeHost(hostId: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             core.removeHost(hostId)
+            reprojectFromCache()
+        }.recoverCatching { err ->
+            throw mapClientException(err)
+        }
+    }
+
+    override suspend fun setHostRelay(
+        hostId: String,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val normalizedUrl = relayUrl?.trim()?.takeIf { it.isNotEmpty() }
+            core.setHostRelay(hostId, normalizedUrl, relayAuthToken)
             reprojectFromCache()
         }.recoverCatching { err ->
             throw mapClientException(err)
@@ -385,6 +413,12 @@ class RustClientCoreAdapter(
             if (payload.baseUrl.isNotBlank()) {
                 put("base_url", payload.baseUrl)
             }
+            if (payload.relayUrl.isNotBlank()) {
+                put("relay_url", payload.relayUrl)
+            }
+            if (payload.hostE2eePublicKey.isNotBlank()) {
+                put("host_e2ee_public_key", payload.hostE2eePublicKey)
+            }
         }
         return json.encodeToString(JsonObject.serializer(), obj)
     }
@@ -477,6 +511,13 @@ class RustClientCoreAdapter(
         label = view.label.ifBlank { view.hostId },
         baseUrl = view.baseUrl,
         deviceId = view.deviceId,
+        relayUrl = view.relayUrl,
+        e2eeFingerprint = view.e2eeFingerprint,
+        transportMode = when (view.transportMode) {
+            RustTransportMode.DIRECT -> HostTransportMode.DIRECT
+            RustTransportMode.RELAY -> HostTransportMode.RELAY
+            RustTransportMode.OFFLINE -> HostTransportMode.OFFLINE
+        },
         scopes = view.scopes.map(::mapScope),
         state = when (view.status) {
             HostStatus.ONLINE -> HostConnectionState.ONLINE

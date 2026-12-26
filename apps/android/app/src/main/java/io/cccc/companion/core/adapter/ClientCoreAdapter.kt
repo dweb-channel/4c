@@ -70,6 +70,13 @@ interface ClientCoreAdapter {
     /** 注册 FCM wake-only 推送设备令牌。 */
     suspend fun registerWakePushToken(hostId: String, fcmToken: String): Result<Unit>
 
+    /** 更新单个 Host 的远程中转地址与可选访问口令（传 null 关闭中转）。 */
+    suspend fun setHostRelay(
+        hostId: String,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("当前模式暂不支持修改远程中转"))
+
     /** 应用回到前台时启动后台实时事件跟进（默认空实现，供 Rust ClientCore 覆盖）。 */
     fun onAppForeground() {}
 

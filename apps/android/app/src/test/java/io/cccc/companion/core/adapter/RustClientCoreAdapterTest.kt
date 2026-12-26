@@ -15,6 +15,7 @@ import ai.cccc.clientcore.InboxEntry
 import ai.cccc.clientcore.Message
 import ai.cccc.clientcore.NeedsYouKind as RustNeedsYouKind
 import ai.cccc.clientcore.PushPlatform as RustPushPlatform
+import ai.cccc.clientcore.TransportMode as RustTransportMode
 import ai.cccc.clientcore.SecureStoreException
 import io.cccc.companion.core.model.DevicePairingPayload
 import io.cccc.companion.core.model.NeedsYouKind
@@ -154,6 +155,22 @@ class RustClientCoreAdapterTest {
             assertTrue(adapter.pairHost(payload.copy(baseUrl = "https://studio.ts.net"), "Pixel").isSuccess)
             assertEquals("https://studio.ts.net", fakeCore.lastPairBaseUrl)
 
+            // 携带中转访问口令时走 pairWithRelayToken，并支持 setHostRelay 更新中转
+            assertTrue(
+                adapter.pairHost(
+                    payload.copy(
+                        baseUrl = "",
+                        relayUrl = "https://relay.example.com",
+                        hostE2eePublicKey = "pk_b64",
+                        relayAuthToken = "relay_tok_1"
+                    ),
+                    "Pixel"
+                ).isSuccess
+            )
+            assertEquals("relay_tok_1", fakeCore.lastRelayAuthToken)
+            assertTrue(adapter.setHostRelay("h1", "https://relay2.example.com", "tok_2").isSuccess)
+            assertEquals(Triple("h1", "https://relay2.example.com", "tok_2"), fakeCore.lastSetRelay)
+
             // 5. 验证 FCM 推送注册
             assertTrue(adapter.registerWakePushToken("h1", "fcm_tok_123").isSuccess)
             assertEquals(Pair("h1", RustPushPlatform.FCM), fakeCore.lastPushRegister)
@@ -186,6 +203,8 @@ class RustClientCoreAdapterTest {
         var lastMarkRead: Triple<String, String, String>? = null
         var lastPairBaseUrl: String? = "UNSET"
         var lastPairQr: String? = null
+        var lastRelayAuthToken: String? = null
+        var lastSetRelay: Triple<String, String?, String?>? = null
         var lastPushRegister: Pair<String, RustPushPlatform>? = null
         var nextSubmitState: ActionState = ActionState.DONE
 
@@ -196,7 +215,10 @@ class RustClientCoreAdapterTest {
             deviceId = "dev_1",
             scopes = listOf(RustDeviceScope.READ, RustDeviceScope.REPLY, RustDeviceScope.APPROVE),
             status = HostStatus.ONLINE,
-            syncedAt = "2026-12-26T00:00:00Z"
+            syncedAt = "2026-12-26T00:00:00Z",
+            relayUrl = "https://relay.example.com",
+            e2eeFingerprint = "AA11-BB22-CC33-DD44",
+            transportMode = RustTransportMode.DIRECT
         )
 
         override fun actions(hostId: String): List<ActionView> = emptyList()
@@ -252,7 +274,34 @@ class RustClientCoreAdapterTest {
         ): HostView {
             lastPairBaseUrl = baseUrl
             lastPairQr = qrPayload
+            lastRelayAuthToken = null
             return host.copy(hostId = "h2", label = label, baseUrl = baseUrl ?: "http://192.168.1.9:8848")
+        }
+
+        override suspend fun pairWithRelayToken(
+            baseUrl: String?,
+            qrPayload: String,
+            deviceName: String,
+            label: String,
+            relayAuthToken: String?
+        ): HostView {
+            lastPairBaseUrl = baseUrl
+            lastPairQr = qrPayload
+            lastRelayAuthToken = relayAuthToken
+            return host.copy(
+                hostId = "h2",
+                label = label,
+                baseUrl = baseUrl.orEmpty(),
+                transportMode = RustTransportMode.RELAY
+            )
+        }
+
+        override suspend fun setHostRelay(
+            hostId: String,
+            relayUrl: String?,
+            relayAuthToken: String?
+        ) {
+            lastSetRelay = Triple(hostId, relayUrl, relayAuthToken)
         }
 
         override suspend fun refresh(): Inbox = inbox()

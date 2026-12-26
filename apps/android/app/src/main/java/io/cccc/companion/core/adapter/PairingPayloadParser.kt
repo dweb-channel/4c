@@ -53,6 +53,8 @@ object PairingPayloadParser {
         val pairingCode = params["pairing_code"].orEmpty().trim()
         val hostId = params["host_id"].orEmpty().trim()
         val baseUrl = params["base_url"].orEmpty().trim()
+        val relayUrl = params["relay_url"].orEmpty().trim()
+        val hostE2eePublicKey = params["host_e2ee_public_key"].orEmpty().trim()
         val expiresAt = params["expires_at"].orEmpty().trim()
         val label = params["label"].orEmpty().trim().ifEmpty { hostId }
         val hostPublicKey = params["host_public_key"].orEmpty().trim()
@@ -76,6 +78,8 @@ object PairingPayloadParser {
             hostId = hostId,
             hostPublicKey = hostPublicKey,
             baseUrl = baseUrl,
+            relayUrl = relayUrl,
+            hostE2eePublicKey = hostE2eePublicKey,
             label = label,
             scopes = scopes,
             allowedGroups = allowedGroups,

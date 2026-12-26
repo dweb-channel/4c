@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import io.cccc.companion.core.model.DevicePairingPayload
@@ -229,6 +230,8 @@ fun PairHostScreen(
     val payload = pendingPayload
     if (payload != null) {
         var hostBaseUrl by remember(payload.pairingId) { mutableStateOf(payload.baseUrl) }
+        var relayAuthToken by remember(payload.pairingId) { mutableStateOf(payload.relayAuthToken.orEmpty()) }
+        val hasRelay = payload.relayUrl.isNotBlank() && payload.hostE2eePublicKey.isNotBlank()
         ModalBottomSheet(
             onDismissRequest = {
                 if (!isSubmitting) pendingPayload = null
@@ -275,16 +278,36 @@ fun PairHostScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (hasRelay) {
+                            Text(
+                                text = "端到端加密中转 · ${payload.relayUrl}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
 
-                if (payload.baseUrl.isBlank()) {
+                if (payload.baseUrl.isBlank() && !hasRelay) {
                     OutlinedTextField(
                         value = hostBaseUrl,
                         onValueChange = { hostBaseUrl = it },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("主机地址") },
                         placeholder = { Text("http://192.168.1.10:8848") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+
+                if (hasRelay) {
+                    OutlinedTextField(
+                        value = relayAuthToken,
+                        onValueChange = { relayAuthToken = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("中转访问口令（可选）") },
+                        placeholder = { Text("仅在自建中转启用口令时填写") },
+                        visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
                     )
@@ -315,7 +338,8 @@ fun PairHostScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                val validUrl = hostBaseUrl.startsWith("http://") || hostBaseUrl.startsWith("https://")
+                val validUrl =
+                    hostBaseUrl.startsWith("http://") || hostBaseUrl.startsWith("https://") || hasRelay
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -332,7 +356,10 @@ fun PairHostScreen(
                     Button(
                         onClick = {
                             isSubmitting = true
-                            val finalPayload = payload.copy(baseUrl = hostBaseUrl.trim())
+                            val finalPayload = payload.copy(
+                                baseUrl = hostBaseUrl.trim(),
+                                relayAuthToken = relayAuthToken.trim().takeIf { it.isNotEmpty() }
+                            )
                             onConfirmPairing(finalPayload, deviceName.ifBlank { "Android 伴侣" }) { ok ->
                                 isSubmitting = false
                                 if (ok) {

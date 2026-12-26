@@ -31,6 +31,21 @@ enum class HostConnectionState(val label: String) {
 }
 
 /**
+ * 当前与主机的传输通道（对齐 `cccc_client_core::TransportMode`）。
+ */
+@Serializable
+enum class HostTransportMode(val label: String) {
+    @SerialName("direct")
+    DIRECT("局域网直连"),
+
+    @SerialName("relay")
+    RELAY("加密中转"),
+
+    @SerialName("offline")
+    OFFLINE("离线")
+}
+
+/**
  * 已配对的远端 Host 记录。
  * 注意：敏感凭据 `device_token` 绝不存放在此模型中，而由 `SecureTokenStore` 隔离加密保管。
  */
@@ -41,6 +56,9 @@ data class HostRecord(
     @SerialName("base_url") val baseUrl: String,
     @SerialName("device_id") val deviceId: String,
     @SerialName("host_public_key") val hostPublicKey: String = "",
+    @SerialName("relay_url") val relayUrl: String? = null,
+    @SerialName("e2ee_fingerprint") val e2eeFingerprint: String? = null,
+    @SerialName("transport_mode") val transportMode: HostTransportMode = HostTransportMode.DIRECT,
     val scopes: List<DeviceScope> = listOf(DeviceScope.READ, DeviceScope.REPLY, DeviceScope.APPROVE),
     @SerialName("allowed_groups") val allowedGroups: List<String> = emptyList(),
     val state: HostConnectionState = HostConnectionState.ONLINE,
@@ -66,11 +84,14 @@ data class DevicePairingPayload(
     @SerialName("host_id") val hostId: String,
     @SerialName("host_public_key") val hostPublicKey: String = "",
     @SerialName("base_url") val baseUrl: String = "",
+    @SerialName("relay_url") val relayUrl: String = "",
+    @SerialName("host_e2ee_public_key") val hostE2eePublicKey: String = "",
     val label: String = "",
     val scopes: List<DeviceScope> = listOf(DeviceScope.READ, DeviceScope.REPLY, DeviceScope.APPROVE),
     @SerialName("allowed_groups") val allowedGroups: List<String> = emptyList(),
     @SerialName("expires_at") val expiresAt: String,
-    @Transient val rawQrPayload: String? = null
+    @Transient val rawQrPayload: String? = null,
+    @Transient val relayAuthToken: String? = null
 )
 
 /**

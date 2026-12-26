@@ -28,11 +28,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import io.cccc.companion.core.model.HostConnectionState
 import io.cccc.companion.core.model.HostRecord
+import io.cccc.companion.core.model.HostTransportMode
 import io.cccc.companion.ui.theme.LocalCompanionColors
 import io.cccc.companion.ui.theme.RelativeTimeFormatter
 
@@ -53,6 +57,7 @@ fun HostsScreen(
     hosts: List<HostRecord>,
     onRefreshHost: (String) -> Unit,
     onToggleOffline: (String) -> Unit,
+    onUpdateHostRelay: (String, String?, String?) -> Unit,
     onRevokeHost: (String) -> Unit,
     onRemoveHost: (String) -> Unit,
     onOpenPair: () -> Unit,
@@ -60,6 +65,7 @@ fun HostsScreen(
 ) {
     val semantic = LocalCompanionColors.current
     var revokingTarget by remember { mutableStateOf<HostRecord?>(null) }
+    var editingRelayTarget by remember { mutableStateOf<HostRecord?>(null) }
 
     Scaffold(
         topBar = {
@@ -114,18 +120,35 @@ fun HostsScreen(
                                 text = host.label,
                                 style = MaterialTheme.typography.titleMedium
                             )
+                            val endpointSummary = when {
+                                host.baseUrl.isNotBlank() -> host.baseUrl
+                                !host.relayUrl.isNullOrBlank() -> host.relayUrl
+                                else -> host.hostId
+                            }
                             Text(
-                                text = host.baseUrl,
+                                text = endpointSummary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (!host.e2eeFingerprint.isNullOrBlank()) {
+                                Text(
+                                    text = "E2EE · ${host.e2eeFingerprint}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
+                            val badgeText = if (host.state == HostConnectionState.ONLINE) {
+                                host.transportMode.label
+                            } else {
+                                host.state.label
+                            }
                             Text(
-                                text = host.state.label,
+                                text = badgeText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = dotColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -182,6 +205,14 @@ fun HostsScreen(
                             ) {
                                 Text("刷新")
                             }
+                            if (!host.isDemo) {
+                                OutlinedButton(
+                                    onClick = { editingRelayTarget = host },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(if (host.relayUrl.isNullOrBlank()) "配置中转" else "中转设置")
+                                }
+                            }
                             if (host.isDemo) {
                                 OutlinedButton(
                                     onClick = { onToggleOffline(host.hostId) },
@@ -214,6 +245,58 @@ fun HostsScreen(
                 )
             }
         }
+    }
+
+    val relayHost = editingRelayTarget
+    if (relayHost != null) {
+        var relayUrlInput by remember(relayHost.hostId) { mutableStateOf(relayHost.relayUrl.orEmpty()) }
+        var relayTokenInput by remember(relayHost.hostId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { editingRelayTarget = null },
+            title = { Text("远程中转（E2EE）· ${relayHost.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "同局域网优先直连；离开局域网自动走端到端加密中转。留空地址可关闭中转。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = relayUrlInput,
+                        onValueChange = { relayUrlInput = it },
+                        label = { Text("中转服务器地址") },
+                        placeholder = { Text("https://relay.example.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = relayTokenInput,
+                        onValueChange = { relayTokenInput = it },
+                        label = { Text("访问口令（可选，留空保持不变）") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmedUrl = relayUrlInput.trim().takeIf { it.isNotEmpty() }
+                        val token = relayTokenInput.trim().takeIf { it.isNotEmpty() }
+                        onUpdateHostRelay(relayHost.hostId, trimmedUrl, token)
+                        editingRelayTarget = null
+                    }
+                ) {
+                    Text("保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingRelayTarget = null }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     val target = revokingTarget

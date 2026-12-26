@@ -310,6 +310,21 @@ class CompanionViewModel(
         }
     }
 
+    fun updateHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?) {
+        viewModelScope.launch {
+            val result = adapter.setHostRelay(hostId, relayUrl, relayAuthToken)
+            result.fold(
+                onSuccess = {
+                    val label = if (relayUrl.isNullOrBlank()) "已关闭远程中转" else "已更新加密中转配置"
+                    emitFeedback(label)
+                },
+                onFailure = { err ->
+                    emitFeedback(err.message ?: "更新远程中转失败")
+                }
+            )
+        }
+    }
+
     fun toggleHostOffline(hostId: String) {
         viewModelScope.launch {
             adapter.toggleHostOfflineSimulation(hostId)
