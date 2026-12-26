@@ -210,14 +210,20 @@ impl ActorRuntime {
     }
 
     /// Default execution mode when adding a new member of this runtime.
-    /// Only Qoder, Mistral Vibe, and declarative ACP plugins default to `acp`;
-    /// all other built-in CLIs (including Antigravity, Kimi, Claude, Codex)
-    /// keep `default`.
+    /// Runtimes with a structured protocol (Claude, Codex) default to
+    /// `structured`; active ACP-capable runtimes (Antigravity, Kimi, Copilot,
+    /// Hermes, Qoder, Mistral Vibe, ACP plugins, etc.) default to `acp`;
+    /// others keep `default`.
     #[must_use]
     pub const fn default_mode(self) -> RuntimeMode {
-        match self {
-            Self::Qoder | Self::Vibe | Self::AcpPlugin => RuntimeMode::Acp,
-            _ => RuntimeMode::Default,
+        if self.is_retired() {
+            RuntimeMode::Default
+        } else if self.supports_structured_mode() {
+            RuntimeMode::Structured
+        } else if self.supports_acp_mode() {
+            RuntimeMode::Acp
+        } else {
+            RuntimeMode::Default
         }
     }
 

@@ -5,28 +5,26 @@ import { runtimeDetectionKey } from "./runtimeDetection";
 import { commandChangesWithMode, initialRuntimeMode } from "./runtimeModes";
 
 describe("runtimeModes", () => {
-  it.each(["qoder", "vibe", "acp_plugin"])(
-    "defaults mode-specific or plugin ACP runtime %s to acp mode",
+  it.each(["claude", "codex"])(
+    "defaults structured-capable runtime %s to structured mode",
+    (runtime) => {
+      expect(initialRuntimeMode(runtime)).toBe("structured");
+    },
+  );
+
+  it.each(["antigravity", "kimi", "copilot", "hermes", "qoder", "vibe", "acp_plugin"])(
+    "defaults active ACP-capable runtime %s to acp mode",
     (runtime) => {
       expect(initialRuntimeMode(runtime)).toBe("acp");
     },
   );
 
-  it.each([
-    "antigravity",
-    "kimi",
-    "claude",
-    "codex",
-    "opencode",
-    "custom",
-    "cursor",
-    "copilot",
-    "hermes",
-    "pi",
-    "web_model",
-  ])("keeps %s in default TUI mode for new members", (runtime) => {
-    expect(initialRuntimeMode(runtime)).toBe("default");
-  });
+  it.each(["opencode", "custom", "cursor", "pi", "web_model"])(
+    "keeps %s in default mode for new members",
+    (runtime) => {
+      expect(initialRuntimeMode(runtime)).toBe("default");
+    },
+  );
 
   it("only marks qoder and vibe as changing command line with mode", () => {
     expect(commandChangesWithMode("qoder")).toBe(true);

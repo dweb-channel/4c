@@ -89,7 +89,7 @@ export function runtimeNormalizedMode(
   return modes[0] ?? "default";
 }
 
-/** 新建成员时的默认模式：优先读后端 `default_mode`，无元数据时回退静态规则。 */
+/** 新建成员时的默认模式：优先读后端 `default_mode`，无元数据时回退静态规则（默认走结构化/ACP）。 */
 export function runtimeDefaultMode(
   runtime: string | null | undefined,
   source?: RuntimeCatalogSource,
@@ -99,7 +99,10 @@ export function runtimeDefaultMode(
   const name = String(runtime || "")
     .trim()
     .toLowerCase();
-  return name === "qoder" || name === "vibe" || name === "acp_plugin" ? "acp" : "default";
+  if (isRetiredRuntime(name)) return "default";
+  if (supportsStructuredMode(name)) return "structured";
+  if (supportsAcpMode(name)) return "acp";
+  return "default";
 }
 
 /**

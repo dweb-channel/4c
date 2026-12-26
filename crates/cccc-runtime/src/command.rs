@@ -574,7 +574,7 @@ mod tests {
             codex.supported_modes,
             [RuntimeMode::Default, RuntimeMode::Structured]
         );
-        assert_eq!(codex.default_mode, RuntimeMode::Default);
+        assert_eq!(codex.default_mode, RuntimeMode::Structured);
         assert_eq!(codex.voice_mode, Some(RuntimeMode::Structured));
         assert_eq!(codex.category, RuntimeCategory::Cli);
         assert!(codex.supports_auto_fallback);
@@ -584,7 +584,7 @@ mod tests {
             claude.supported_modes,
             [RuntimeMode::Default, RuntimeMode::Structured]
         );
-        assert_eq!(claude.default_mode, RuntimeMode::Default);
+        assert_eq!(claude.default_mode, RuntimeMode::Structured);
         assert_eq!(claude.voice_mode, Some(RuntimeMode::Structured));
         assert!(claude.supports_auto_fallback);
 
@@ -594,7 +594,7 @@ mod tests {
                 item.supported_modes,
                 [RuntimeMode::Default, RuntimeMode::Acp]
             );
-            assert_eq!(item.default_mode, RuntimeMode::Default);
+            assert_eq!(item.default_mode, RuntimeMode::Acp);
             assert_eq!(item.voice_mode, Some(RuntimeMode::Acp));
             assert_eq!(item.category, RuntimeCategory::Cli);
             assert!(!item.supports_auto_fallback);

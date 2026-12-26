@@ -532,7 +532,7 @@ mod tests {
             assert_eq!(info["mode_availability"]["acp"], info["available"]);
             assert_eq!(info["mode_availability"]["default"], info["available"]);
             assert_eq!(info["supported_modes"], json!(["default", "acp"]));
-            assert_eq!(info["default_mode"], "default");
+            assert_eq!(info["default_mode"], "acp");
             assert_eq!(info["voice_mode"], "acp");
             assert_eq!(info["category"], "cli");
             assert_eq!(info["supports_auto_fallback"], false);
@@ -542,7 +542,7 @@ mod tests {
                 .find(|item| item["name"] == "codex")
                 .expect("Codex");
             assert_eq!(codex["supported_modes"], json!(["default", "structured"]));
-            assert_eq!(codex["default_mode"], "default");
+            assert_eq!(codex["default_mode"], "structured");
             assert_eq!(codex["voice_mode"], "structured");
             assert_eq!(codex["category"], "cli");
             assert_eq!(codex["supports_auto_fallback"], true);
