@@ -21,6 +21,9 @@ public struct RustHostSnapshot: Sendable, Equatable {
     public let deviceId: String
     public let scopes: [DeviceScope]
     public let status: Status
+    public let transportMode: HostTransportMode
+    public let relayUrl: String?
+    public let e2eeFingerprint: String?
     public let syncedAt: String?
 
     public init(
@@ -30,6 +33,9 @@ public struct RustHostSnapshot: Sendable, Equatable {
         deviceId: String,
         scopes: [DeviceScope],
         status: Status,
+        transportMode: HostTransportMode = .direct,
+        relayUrl: String? = nil,
+        e2eeFingerprint: String? = nil,
         syncedAt: String?
     ) {
         self.hostId = hostId
@@ -38,6 +44,9 @@ public struct RustHostSnapshot: Sendable, Equatable {
         self.deviceId = deviceId
         self.scopes = scopes
         self.status = status
+        self.transportMode = transportMode
+        self.relayUrl = relayUrl
+        self.e2eeFingerprint = e2eeFingerprint
         self.syncedAt = syncedAt
     }
 }
@@ -159,6 +168,8 @@ public protocol RustCoreBackend: Sendable {
     func refresh() async throws -> RustInboxSnapshot
     func refreshHost(hostId: String) async throws
     func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: String) async throws -> RustHostSnapshot
+    func pairWithRelayToken(baseUrl: String?, qrPayload: String, deviceName: String, label: String, relayAuthToken: String?) async throws -> RustHostSnapshot
+    func setHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?) async throws
     func submit(hostId: String, command: RustActionCommand, idempotencyKey: String?) async throws -> RustActionSubmission
     func syncMessages(hostId: String, groupId: String, limit: UInt32) async throws -> [ThreadMessage]
     func markRead(hostId: String, groupId: String, eventId: String) async throws
@@ -172,6 +183,23 @@ public protocol RustCoreBackend: Sendable {
 }
 
 public extension RustCoreBackend {
+    func pairWithRelayToken(
+        baseUrl: String?,
+        qrPayload: String,
+        deviceName: String,
+        label: String,
+        relayAuthToken: String?
+    ) async throws -> RustHostSnapshot {
+        _ = relayAuthToken
+        return try await pair(baseUrl: baseUrl, qrPayload: qrPayload, deviceName: deviceName, label: label)
+    }
+
+    func setHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?) async throws {
+        _ = hostId
+        _ = relayUrl
+        _ = relayAuthToken
+    }
+
     func pendingActions(hostId: String) throws -> [OfflineAction] { [] }
     func discardAction(hostId: String, actionId: String) throws -> Bool { false }
     func startListening(onEvent: @escaping @Sendable () -> Void) -> Task<Void, Never>? { nil }
@@ -341,18 +369,65 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
         deviceName: String,
         identityStore: DeviceIdentityStore
     ) async throws -> HostRecord {
+        try await pairWithQR(
+            payload: payload,
+            endpoint: endpoint,
+            hostDisplayName: hostDisplayName,
+            deviceName: deviceName,
+            relayAuthToken: nil,
+            identityStore: identityStore
+        )
+    }
+
+    public func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        relayAuthToken: String?,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord {
         _ = identityStore
         let cleanLabel = hostDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLabel = cleanLabel.isEmpty
-            ? (payload.hostLabel ?? endpoint?.host ?? payload.baseURL?.host ?? payload.hostId)
+            ? (payload.hostLabel ?? endpoint?.host ?? payload.baseURL?.host ?? payload.relayURL?.host ?? payload.hostId)
             : cleanLabel
-        let hostView = try await backend.pair(
-            baseUrl: endpoint?.absoluteString,
-            qrPayload: payload.canonicalQRPayloadJSON(),
-            deviceName: deviceName,
-            label: resolvedLabel
-        )
+        let normalizedToken = relayAuthToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveToken = (normalizedToken?.isEmpty == false) ? normalizedToken : nil
+        let hostView: RustHostSnapshot
+        if effectiveToken != nil || payload.relayURL != nil {
+            hostView = try await backend.pairWithRelayToken(
+                baseUrl: endpoint?.absoluteString,
+                qrPayload: payload.canonicalQRPayloadJSON(),
+                deviceName: deviceName,
+                label: resolvedLabel,
+                relayAuthToken: effectiveToken
+            )
+        } else {
+            hostView = try await backend.pair(
+                baseUrl: endpoint?.absoluteString,
+                qrPayload: payload.canonicalQRPayloadJSON(),
+                deviceName: deviceName,
+                label: resolvedLabel
+            )
+        }
         return Self.makeHostRecord(from: hostView, fallbackPublicKey: payload.hostPublicKey, deviceName: deviceName)
+    }
+
+    public func setHostRelay(
+        host: HostRecord,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ) async throws {
+        let trimmedUrl = relayUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUrl = (trimmedUrl?.isEmpty == false) ? trimmedUrl : nil
+        let trimmedToken = relayAuthToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveToken = (trimmedToken?.isEmpty == false) ? trimmedToken : nil
+        try await backend.setHostRelay(
+            hostId: host.hostId,
+            relayUrl: effectiveUrl,
+            relayAuthToken: effectiveToken
+        )
     }
 
     public func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
@@ -534,11 +609,18 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
         fallbackPublicKey: String,
         deviceName: String
     ) -> HostRecord {
-        let url = URL(string: view.baseUrl) ?? URL(string: "http://127.0.0.1:8848")!
+        let trimmedBase = view.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRelay = view.relayUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedURL = URL(string: trimmedBase)
+            ?? trimmedRelay.flatMap(URL.init(string:))
+            ?? URL(string: "https://relay.invalid")!
+        let fallbackName = URL(string: trimmedBase)?.host
+            ?? trimmedRelay.flatMap(URL.init(string:))?.host
+            ?? view.hostId
         return HostRecord(
             hostId: view.hostId,
-            displayName: view.label.isEmpty ? (url.host ?? view.hostId) : view.label,
-            baseURL: url,
+            displayName: view.label.isEmpty ? fallbackName : view.label,
+            baseURL: resolvedURL,
             hostPublicKey: fallbackPublicKey,
             deviceId: view.deviceId,
             deviceName: deviceName,
@@ -547,7 +629,10 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
             pairedAt: ISO8601DateParser.format(),
             lastSyncedAt: view.syncedAt.flatMap(ISO8601DateParser.parse),
             isDemo: false,
-            isRevoked: view.status == .revoked
+            isRevoked: view.status == .revoked,
+            relayUrl: (trimmedRelay?.isEmpty == false) ? trimmedRelay : nil,
+            e2eeFingerprint: view.e2eeFingerprint,
+            transportMode: view.transportMode
         )
     }
 
@@ -626,20 +711,33 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
             let summary = makeNeedsYouSummary(hostId: host.hostId, from: inbox)
             switch view.status {
             case .online:
-                return HostRefreshOutcome(hostId: host.hostId, summary: summary, connectionState: .online)
+                return HostRefreshOutcome(
+                    hostId: host.hostId,
+                    summary: summary,
+                    connectionState: .online,
+                    transportMode: view.transportMode,
+                    relayUrl: view.relayUrl,
+                    e2eeFingerprint: view.e2eeFingerprint
+                )
             case .offline:
                 return HostRefreshOutcome(
                     hostId: host.hostId,
                     summary: summary,
                     connectionState: .offline(reason: "Offline · showing cached snapshot"),
-                    error: nil
+                    error: nil,
+                    transportMode: .offline,
+                    relayUrl: view.relayUrl,
+                    e2eeFingerprint: view.e2eeFingerprint
                 )
             case .revoked:
                 return HostRefreshOutcome(
                     hostId: host.hostId,
                     summary: nil,
                     connectionState: .revoked,
-                    error: .unauthorizedRevoked
+                    error: .unauthorizedRevoked,
+                    transportMode: .offline,
+                    relayUrl: view.relayUrl,
+                    e2eeFingerprint: view.e2eeFingerprint
                 )
             }
         }
@@ -746,6 +844,43 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
                 label: label
             )
             return Self.mapHostView(view)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    public func pairWithRelayToken(
+        baseUrl: String?,
+        qrPayload: String,
+        deviceName: String,
+        label: String,
+        relayAuthToken: String?
+    ) async throws -> RustHostSnapshot {
+        do {
+            let view = try await core.pairWithRelayToken(
+                baseUrl: baseUrl,
+                qrPayload: qrPayload,
+                deviceName: deviceName,
+                label: label,
+                relayAuthToken: relayAuthToken
+            )
+            return Self.mapHostView(view)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    public func setHostRelay(
+        hostId: String,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ) async throws {
+        do {
+            try await core.setHostRelay(
+                hostId: hostId,
+                relayUrl: relayUrl,
+                relayAuthToken: relayAuthToken
+            )
         } catch {
             throw Self.mapError(error)
         }
@@ -970,6 +1105,12 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
             case .approve: return .approve
             }
         }
+        let transportMode: HostTransportMode
+        switch view.transportMode {
+        case .direct: transportMode = .direct
+        case .relay: transportMode = .relay
+        case .offline: transportMode = .offline
+        }
         return RustHostSnapshot(
             hostId: view.hostId,
             baseUrl: view.baseUrl,
@@ -977,6 +1118,9 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
             deviceId: view.deviceId,
             scopes: scopes,
             status: status,
+            transportMode: transportMode,
+            relayUrl: view.relayUrl,
+            e2eeFingerprint: view.e2eeFingerprint,
             syncedAt: view.syncedAt
         )
     }

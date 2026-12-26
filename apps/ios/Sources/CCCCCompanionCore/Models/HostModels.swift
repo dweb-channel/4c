@@ -1,5 +1,20 @@
 import Foundation
 
+/// 单个 Host 当前实际生效的传输通道（与 Rust `cccc-client-core` `TransportMode` 1:1 对齐）。
+public enum HostTransportMode: String, Codable, Sendable, Hashable {
+    case direct
+    case relay
+    case offline
+
+    public var displayLabel: String {
+        switch self {
+        case .direct: return "LAN Direct"
+        case .relay: return "Encrypted Relay"
+        case .offline: return "Offline"
+        }
+    }
+}
+
 /// 单个 Host 的连接健康状态（单 Host 故障隔离，不阻塞其他 Host）。
 public enum HostConnectionState: Codable, Sendable, Equatable {
     case online
@@ -38,6 +53,9 @@ public struct HostRecord: Codable, Sendable, Hashable, Identifiable {
     public var lastSyncedAt: Date?
     public var isDemo: Bool
     public var isRevoked: Bool
+    public var relayUrl: String?
+    public var e2eeFingerprint: String?
+    public var transportMode: HostTransportMode
 
     public init(
         hostId: String,
@@ -51,7 +69,10 @@ public struct HostRecord: Codable, Sendable, Hashable, Identifiable {
         pairedAt: String = ISO8601DateParser.format(),
         lastSyncedAt: Date? = nil,
         isDemo: Bool = false,
-        isRevoked: Bool = false
+        isRevoked: Bool = false,
+        relayUrl: String? = nil,
+        e2eeFingerprint: String? = nil,
+        transportMode: HostTransportMode = .direct
     ) {
         self.hostId = hostId
         self.displayName = displayName
@@ -65,6 +86,29 @@ public struct HostRecord: Codable, Sendable, Hashable, Identifiable {
         self.lastSyncedAt = lastSyncedAt
         self.isDemo = isDemo
         self.isRevoked = isRevoked
+        self.relayUrl = relayUrl
+        self.e2eeFingerprint = e2eeFingerprint
+        self.transportMode = transportMode
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.hostId = try container.decode(String.self, forKey: .hostId)
+        self.displayName = try container.decode(String.self, forKey: .displayName)
+        self.baseURL = try container.decode(URL.self, forKey: .baseURL)
+        self.hostPublicKey = try container.decode(String.self, forKey: .hostPublicKey)
+        self.deviceId = try container.decode(String.self, forKey: .deviceId)
+        self.deviceName = try container.decode(String.self, forKey: .deviceName)
+        self.scopes = try container.decode([DeviceScope].self, forKey: .scopes)
+        self.allowedGroups = try container.decodeIfPresent([String].self, forKey: .allowedGroups) ?? []
+        self.pairedAt = try container.decodeIfPresent(String.self, forKey: .pairedAt)
+            ?? ISO8601DateParser.format()
+        self.lastSyncedAt = try container.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        self.isDemo = try container.decodeIfPresent(Bool.self, forKey: .isDemo) ?? false
+        self.isRevoked = try container.decodeIfPresent(Bool.self, forKey: .isRevoked) ?? false
+        self.relayUrl = try container.decodeIfPresent(String.self, forKey: .relayUrl)
+        self.e2eeFingerprint = try container.decodeIfPresent(String.self, forKey: .e2eeFingerprint)
+        self.transportMode = try container.decodeIfPresent(HostTransportMode.self, forKey: .transportMode) ?? .direct
     }
 
     public var id: String { hostId }

@@ -353,6 +353,43 @@ struct CoreEngineTests {
         #expect(paired.hostId == "host_c")
         #expect(paired.baseURL.absoluteString == "http://192.168.1.30:8848")
         #expect(await backend.lastPairBaseUrl == nil)
+
+        // 验证纯中转 QR 解析、pairWithRelayToken、setHostRelay 及 E2EE/TransportMode 映射
+        let relayQR = """
+        {
+          "v": 1,
+          "host_id": "host_relay",
+          "host_public_key": "pk_r",
+          "pairing_id": "pair_r",
+          "pairing_code": "code_r",
+          "expires_at": "2099-01-01T00:00:00Z",
+          "relay_url": "https://relay.example.com",
+          "host_e2ee_public_key": "e2ee_pub_key_b64"
+        }
+        """
+        let parsedRelayQR = try QRPairingParser.parse(relayQR)
+        #expect(parsedRelayQR.relayURL?.absoluteString == "https://relay.example.com")
+        #expect(parsedRelayQR.hostE2eePublicKey == "e2ee_pub_key_b64")
+
+        let relayPaired = try await adapter.pairWithQR(
+            payload: parsedRelayQR,
+            endpoint: nil,
+            hostDisplayName: "Remote Mac",
+            deviceName: "iPhone",
+            relayAuthToken: "secret-pass",
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore())
+        )
+        #expect(relayPaired.transportMode == .relay)
+        #expect(relayPaired.relayUrl == "https://relay.example.com")
+        #expect(relayPaired.e2eeFingerprint == "ABCD-1234-EF56")
+        #expect(await backend.lastRelayToken == "secret-pass")
+
+        try await adapter.setHostRelay(
+            host: relayPaired,
+            relayUrl: "https://relay2.example.com",
+            relayAuthToken: "new-pass"
+        )
+        #expect(await backend.lastSetRelay == "host_relay|https://relay2.example.com|new-pass")
     }
 
     @Test("LANHTTPClientAdapter uses inbox/user/read, supports tokenless pairing, and SecretStore distinguishes lock errors")
@@ -401,6 +438,8 @@ private actor StubRustCoreBackend: RustCoreBackend {
     var lastCommand: RustActionCommand?
     var lastMarkRead: String?
     var lastPairBaseUrl: String?
+    var lastRelayToken: String?
+    var lastSetRelay: String?
     var nextSubmitState: RustActionDeliveryState = .done
 
     func setNextSubmitState(_ state: RustActionDeliveryState) {
@@ -472,6 +511,33 @@ private actor StubRustCoreBackend: RustCoreBackend {
             status: .online,
             syncedAt: ISO8601DateParser.format()
         )
+    }
+
+    func pairWithRelayToken(
+        baseUrl: String?,
+        qrPayload: String,
+        deviceName: String,
+        label: String,
+        relayAuthToken: String?
+    ) async throws -> RustHostSnapshot {
+        lastPairBaseUrl = baseUrl
+        lastRelayToken = relayAuthToken
+        return RustHostSnapshot(
+            hostId: "host_relay",
+            baseUrl: baseUrl ?? "",
+            label: label,
+            deviceId: "dev_relay",
+            scopes: [.read, .reply, .approve],
+            status: .online,
+            transportMode: .relay,
+            relayUrl: "https://relay.example.com",
+            e2eeFingerprint: "ABCD-1234-EF56",
+            syncedAt: ISO8601DateParser.format()
+        )
+    }
+
+    func setHostRelay(hostId: String, relayUrl: String?, relayAuthToken: String?) async throws {
+        lastSetRelay = "\(hostId)|\(relayUrl ?? "")|\(relayAuthToken ?? "")"
     }
 
     func submit(hostId: String, command: RustActionCommand, idempotencyKey: String?) async throws -> RustActionSubmission {

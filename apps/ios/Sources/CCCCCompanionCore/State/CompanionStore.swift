@@ -210,6 +210,19 @@ public final class CompanionStore {
 
         for outcome in outcomes {
             hostStates[outcome.hostId] = outcome.connectionState
+            if let idx = hosts.firstIndex(where: { $0.hostId == outcome.hostId }) {
+                if let mode = outcome.transportMode {
+                    hosts[idx].transportMode = mode
+                } else if !outcome.connectionState.isHealthy {
+                    hosts[idx].transportMode = .offline
+                }
+                if let relay = outcome.relayUrl {
+                    hosts[idx].relayUrl = relay.isEmpty ? nil : relay
+                }
+                if let fp = outcome.e2eeFingerprint {
+                    hosts[idx].e2eeFingerprint = fp.isEmpty ? nil : fp
+                }
+            }
             if let summary = outcome.summary {
                 summaries[outcome.hostId] = summary
                 if let idx = hosts.firstIndex(where: { $0.hostId == outcome.hostId }) {
@@ -692,13 +705,15 @@ public final class CompanionStore {
         payload: DevicePairingPayload,
         endpoint: URL?,
         hostDisplayName: String,
-        deviceName: String
+        deviceName: String,
+        relayAuthToken: String? = nil
     ) async throws -> HostRecord {
         let record = try await adapter.pairWithQR(
             payload: payload,
             endpoint: endpoint,
             hostDisplayName: hostDisplayName,
             deviceName: deviceName,
+            relayAuthToken: relayAuthToken,
             identityStore: identityStore
         )
 
@@ -721,6 +736,34 @@ public final class CompanionStore {
         onHostPaired?(record)
         await refreshAll()
         return record
+    }
+
+    /// 配置或清空指定 Host 的远端加密中转地址与可选口令。
+    public func updateHostRelay(
+        host: HostRecord,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ) async throws {
+        let cleanedUrl = relayUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUrl = (cleanedUrl?.isEmpty == false) ? cleanedUrl : nil
+        let cleanedToken = relayAuthToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveToken = (cleanedToken?.isEmpty == false) ? cleanedToken : nil
+
+        try await adapter.setHostRelay(
+            host: host,
+            relayUrl: effectiveUrl,
+            relayAuthToken: effectiveToken
+        )
+
+        if let idx = hosts.firstIndex(where: { $0.hostId == host.hostId }) {
+            hosts[idx].relayUrl = effectiveUrl
+            try? await hostStore.saveHosts(hosts)
+        }
+        showBanner(
+            effectiveUrl == nil ? "Remote relay cleared" : "Remote relay saved",
+            tone: .success
+        )
+        await refreshAll()
     }
 
     /// 撤销单个 Host 并清理本机凭据与待发队列；其余 Host 完全不受影响。

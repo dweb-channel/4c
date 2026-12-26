@@ -19,6 +19,7 @@ public struct PairingView: View {
     @State private var endpointString: String = ""
     @State private var hostDisplayName: String = ""
     @State private var deviceName: String = Self.defaultDeviceName()
+    @State private var relayAuthToken: String = ""
     @State private var errorMessage: String?
     @State private var isSubmitting: Bool = false
     @State private var isScannerActive: Bool = true
@@ -212,12 +213,22 @@ public struct PairingView: View {
         VStack(alignment: .leading, spacing: CompanionTheme.Spacing.md) {
             VStack(alignment: .leading, spacing: 10) {
                 metaRow(label: "Host ID", value: payload.hostId, monospaced: true)
-                Divider().overlay(CompanionTheme.hairline)
-                metaRow(
-                    label: "Host Key",
-                    value: truncatedFingerprint(payload.hostPublicKey),
-                    monospaced: true
-                )
+                if !payload.hostPublicKey.isEmpty {
+                    Divider().overlay(CompanionTheme.hairline)
+                    metaRow(
+                        label: "Host Key",
+                        value: truncatedFingerprint(payload.hostPublicKey),
+                        monospaced: true
+                    )
+                }
+                if let relayURL = payload.relayURL {
+                    Divider().overlay(CompanionTheme.hairline)
+                    metaRow(
+                        label: "Encrypted Relay",
+                        value: relayURL.absoluteString,
+                        monospaced: true
+                    )
+                }
                 Divider().overlay(CompanionTheme.hairline)
                 metaRow(
                     label: "Device Key",
@@ -257,10 +268,15 @@ public struct PairingView: View {
             )
 
             VStack(alignment: .leading, spacing: CompanionTheme.Spacing.xs) {
-                Text("Host address")
+                Text(payload.relayURL == nil ? "Host address" : "LAN address (optional)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
-                TextField("http://192.168.1.24:8848", text: $endpointString)
+                TextField(
+                    payload.relayURL == nil
+                        ? "http://192.168.1.24:8848"
+                        : "Leave blank to pair over Encrypted Relay",
+                    text: $endpointString
+                )
                     .font(.subheadline.monospaced())
                     #if os(iOS)
                     .keyboardType(.URL)
@@ -276,6 +292,28 @@ public struct PairingView: View {
                         RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
                             .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
                     )
+
+                if payload.relayURL != nil || store.usesPerHostDeviceKeys {
+                    Text("Relay access token (optional)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CompanionTheme.inkSecondary)
+                        .padding(.top, 4)
+                    SecureField("Optional relay passphrase", text: $relayAuthToken)
+                        .font(.subheadline.monospaced())
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                        .padding(11)
+                        .background(
+                            RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                                .fill(CompanionTheme.secondarySurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                                .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
+                        )
+                }
 
                 Text("Host name")
                     .font(.caption.weight(.semibold))
@@ -358,7 +396,7 @@ public struct PairingView: View {
                     endpointString = url.absoluteString
                 }
                 if hostDisplayName.isEmpty {
-                    hostDisplayName = payload.hostLabel ?? payload.baseURL?.host ?? ""
+                    hostDisplayName = payload.hostLabel ?? payload.baseURL?.host ?? payload.relayURL?.host ?? ""
                 }
             }
             CompanionHaptics.success()
@@ -372,7 +410,7 @@ public struct PairingView: View {
         let trimmedEndpoint = endpointString.trimmingCharacters(in: .whitespacesAndNewlines)
         let overrideURL: URL?
         if trimmedEndpoint.isEmpty {
-            guard payload.baseURL != nil else {
+            guard payload.baseURL != nil || payload.relayURL != nil else {
                 errorMessage = "Enter a valid http:// or https:// host address."
                 return
             }
@@ -388,6 +426,9 @@ public struct PairingView: View {
             overrideURL = url
         }
 
+        let trimmedRelayToken = relayAuthToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveRelayToken = trimmedRelayToken.isEmpty ? nil : trimmedRelayToken
+
         isSubmitting = true
         errorMessage = nil
         Task {
@@ -397,7 +438,8 @@ public struct PairingView: View {
                     payload: payload,
                     endpoint: overrideURL,
                     hostDisplayName: hostDisplayName,
-                    deviceName: deviceName.isEmpty ? Self.defaultDeviceName() : deviceName
+                    deviceName: deviceName.isEmpty ? Self.defaultDeviceName() : deviceName,
+                    relayAuthToken: effectiveRelayToken
                 )
                 CompanionHaptics.success()
                 dismiss()

@@ -43,6 +43,21 @@ public struct UnavailableRustCoreAdapter: ClientCoreAdapter, Sendable {
         throw failure
     }
 
+    public func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        relayAuthToken: String?,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord {
+        throw failure
+    }
+
+    public func setHostRelay(host: HostRecord, relayUrl: String?, relayAuthToken: String?) async throws {
+        throw failure
+    }
+
     public func revokeDevice(host: HostRecord, deviceId: String) async throws {
         throw failure
     }
@@ -149,6 +164,36 @@ public final class CompositeClientAdapter: ClientCoreAdapter, Sendable {
             hostDisplayName: hostDisplayName,
             deviceName: deviceName,
             identityStore: identityStore
+        )
+    }
+
+    public func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        relayAuthToken: String?,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord {
+        try await liveAdapter.pairWithQR(
+            payload: payload,
+            endpoint: endpoint,
+            hostDisplayName: hostDisplayName,
+            deviceName: deviceName,
+            relayAuthToken: relayAuthToken,
+            identityStore: identityStore
+        )
+    }
+
+    public func setHostRelay(
+        host: HostRecord,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ) async throws {
+        try await adapter(for: host).setHostRelay(
+            host: host,
+            relayUrl: relayUrl,
+            relayAuthToken: relayAuthToken
         )
     }
 

@@ -17,7 +17,7 @@ public enum DeviceScope: String, Codable, Sendable, Hashable, CaseIterable, Iden
     }
 }
 
-/// 从配对二维码解析出的载荷（对齐 #22 `qr_payload` JSON 并兼容 `cccc://pair` URL）。
+/// 从配对二维码解析出的载荷（对齐 #22 / Phase 2A 标准 JSON `qr_payload` 并兼容 `cccc://pair` URL）。
 public struct DevicePairingPayload: Codable, Sendable, Equatable {
     public let version: Int
     public let hostId: String
@@ -26,6 +26,8 @@ public struct DevicePairingPayload: Codable, Sendable, Equatable {
     public let pairingCode: String
     public let expiresAt: String
     public let baseURL: URL?
+    public let relayURL: URL?
+    public let hostE2eePublicKey: String?
     public let hostLabel: String?
     public let scopes: [DeviceScope]?
 
@@ -37,6 +39,8 @@ public struct DevicePairingPayload: Codable, Sendable, Equatable {
         case pairingCode = "pairing_code"
         case expiresAt = "expires_at"
         case baseURL = "base_url"
+        case relayURL = "relay_url"
+        case hostE2eePublicKey = "host_e2ee_public_key"
         case hostLabel = "label"
         case scopes
     }
@@ -49,6 +53,8 @@ public struct DevicePairingPayload: Codable, Sendable, Equatable {
         pairingCode: String,
         expiresAt: String,
         baseURL: URL? = nil,
+        relayURL: URL? = nil,
+        hostE2eePublicKey: String? = nil,
         hostLabel: String? = nil,
         scopes: [DeviceScope]? = nil
     ) {
@@ -59,8 +65,25 @@ public struct DevicePairingPayload: Codable, Sendable, Equatable {
         self.pairingCode = pairingCode
         self.expiresAt = expiresAt
         self.baseURL = baseURL
+        self.relayURL = relayURL
+        self.hostE2eePublicKey = hostE2eePublicKey
         self.hostLabel = hostLabel
         self.scopes = scopes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try container.decode(Int.self, forKey: .version)
+        self.hostId = try container.decode(String.self, forKey: .hostId)
+        self.hostPublicKey = try container.decodeIfPresent(String.self, forKey: .hostPublicKey) ?? ""
+        self.pairingId = try container.decode(String.self, forKey: .pairingId)
+        self.pairingCode = try container.decode(String.self, forKey: .pairingCode)
+        self.expiresAt = try container.decode(String.self, forKey: .expiresAt)
+        self.baseURL = try container.decodeIfPresent(URL.self, forKey: .baseURL)
+        self.relayURL = try container.decodeIfPresent(URL.self, forKey: .relayURL)
+        self.hostE2eePublicKey = try container.decodeIfPresent(String.self, forKey: .hostE2eePublicKey)
+        self.hostLabel = try container.decodeIfPresent(String.self, forKey: .hostLabel)
+        self.scopes = try container.decodeIfPresent([DeviceScope].self, forKey: .scopes)
     }
 
     public var isExpired: Bool {

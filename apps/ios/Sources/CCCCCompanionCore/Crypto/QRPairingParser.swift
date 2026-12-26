@@ -69,6 +69,8 @@ public enum QRPairingParser {
         let version = Int(query["v"] ?? "1") ?? 1
         let baseURL = query["base_url"].flatMap(URL.init(string:))
             ?? query["endpoint"].flatMap(URL.init(string:))
+        let relayURL = query["relay_url"].flatMap(URL.init(string:))
+        let hostE2eePublicKey = query["host_e2ee_public_key"]
         let scopes: [DeviceScope]? = query["scopes"]?
             .split(separator: ",")
             .compactMap { DeviceScope(rawValue: String($0).trimmingCharacters(in: .whitespaces)) }
@@ -81,6 +83,8 @@ public enum QRPairingParser {
             pairingCode: pairingCode,
             expiresAt: expiresAt,
             baseURL: baseURL,
+            relayURL: relayURL,
+            hostE2eePublicKey: hostE2eePublicKey,
             hostLabel: query["label"],
             scopes: scopes
         )
@@ -95,7 +99,8 @@ public enum QRPairingParser {
         guard !payload.hostId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !payload.pairingId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !payload.pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !payload.hostPublicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              (!payload.hostPublicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  || !(payload.hostE2eePublicKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
         else {
             throw ClientCoreError.invalidPairingPayload("Pairing fields cannot be blank.")
         }

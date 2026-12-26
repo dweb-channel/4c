@@ -103,6 +103,23 @@ public protocol ClientCoreAdapter: Sendable {
         identityStore: DeviceIdentityStore
     ) async throws -> HostRecord
 
+    /// 使用扫码配对载荷、可选覆盖地址与可选中转口令完成配对（支持纯中转配对）。
+    func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        relayAuthToken: String?,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord
+
+    /// 更新或清空指定 Host 的加密中转地址及可选访问口令。
+    func setHostRelay(
+        host: HostRecord,
+        relayUrl: String?,
+        relayAuthToken: String?
+    ) async throws
+
     /// 将指定群组标记已读至 `eventId`（幂等安全，不入离线重放队列）。
     func markRead(
         host: HostRecord,
@@ -177,6 +194,30 @@ public extension ClientCoreAdapter {
         )
     }
 
+    func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        relayAuthToken: String?,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord {
+        _ = relayAuthToken
+        return try await pairWithQR(
+            payload: payload,
+            endpoint: endpoint,
+            hostDisplayName: hostDisplayName,
+            deviceName: deviceName,
+            identityStore: identityStore
+        )
+    }
+
+    func setHostRelay(host: HostRecord, relayUrl: String?, relayAuthToken: String?) async throws {
+        _ = host
+        _ = relayUrl
+        _ = relayAuthToken
+    }
+
     func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
         let action = OfflineAction(
             hostId: host.hostId,
@@ -205,16 +246,25 @@ public struct HostRefreshOutcome: Sendable {
     public let summary: NeedsYouSummary?
     public let connectionState: HostConnectionState
     public let error: ClientCoreError?
+    public let transportMode: HostTransportMode?
+    public let relayUrl: String?
+    public let e2eeFingerprint: String?
 
     public init(
         hostId: String,
         summary: NeedsYouSummary?,
         connectionState: HostConnectionState,
-        error: ClientCoreError? = nil
+        error: ClientCoreError? = nil,
+        transportMode: HostTransportMode? = nil,
+        relayUrl: String? = nil,
+        e2eeFingerprint: String? = nil
     ) {
         self.hostId = hostId
         self.summary = summary
         self.connectionState = connectionState
         self.error = error
+        self.transportMode = transportMode
+        self.relayUrl = relayUrl
+        self.e2eeFingerprint = e2eeFingerprint
     }
 }
