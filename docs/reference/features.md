@@ -451,7 +451,7 @@ Notes:
   pattern is chosen.
 - A recurring rule runs in its saved `timezone`, or UTC without one. Web shows that zone when it
   differs from the browser's, and editing the rule keeps it.
-- Operational actions are intentionally constrained to one-time trigger.
+- `group_state` and `actor_control` are intentionally constrained to one-time trigger.
 
 ### Rule Actions
 
@@ -459,6 +459,7 @@ Notes:
 |--------|----------------|-----------------|-------------|
 | `notify` | Web + MCP | interval / recurring / one-time | Send system notification to selected recipients |
 | `group_state` | Web (foreman/admin) | one-time only | Set group state (`active` / `idle` / `paused` / `stopped`) |
+| `task_upkeep` | Web + MCP (foreman) | interval / recurring / one-time | Return tasks idle for 7 days to planned and archive tasks done 14 days ago; off by default |
 | `actor_control` | Web (foreman/admin) | one-time only | Start/stop/restart selected actor runtimes |
 
 ### One-Time Completion Semantics

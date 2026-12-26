@@ -452,12 +452,19 @@ fn payload(home: &HomeLayout, group: &GroupDoc, by: &str) -> Result<Value, OpErr
 }
 
 fn baseline_rules() -> Vec<Value> {
-    vec![json!({
-        "id":"standup","enabled":false,"scope":"group","owner_actor_id":null,
-        "to":["@foreman"],"trigger":{"kind":"interval","every_seconds":7200},
-        "action":{"kind":"notify","priority":"normal",
-            "title":"Team stand-up","snippet_ref":"standup","message":""}
-    })]
+    vec![
+        json!({
+            "id":"standup","enabled":false,"scope":"group","owner_actor_id":null,
+            "to":["@foreman"],"trigger":{"kind":"interval","every_seconds":7200},
+            "action":{"kind":"notify","priority":"normal",
+                "title":"Team stand-up","snippet_ref":"standup","message":""}
+        }),
+        json!({
+            "id":"task_upkeep","enabled":false,"scope":"group","owner_actor_id":null,
+            "to":["@foreman"],"trigger":{"kind":"interval","every_seconds":86400},
+            "action":{"kind":"task_upkeep"}
+        }),
+    ]
 }
 
 /// The ruleset in force: the saved rules, or the built-in baseline while the

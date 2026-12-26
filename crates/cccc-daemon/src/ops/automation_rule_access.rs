@@ -90,7 +90,7 @@ pub(super) fn validate(
 }
 
 /// An Actor's request may add, change, remove or reorder only the rules its
-/// role manages: a foreman every notify rule, a peer its own personal reminder
+/// role manages: a foreman every notify and task_upkeep rule, a peer its own personal reminder
 /// to itself. User and system requests are not checked. Scheduled group_state and actor_control rules, and the shared
 /// snippets a peer would change, belong to others. Both the saved and the
 /// submitted form of every touched rule are checked, so a rule cannot be
@@ -105,7 +105,7 @@ pub(super) fn authorize_change(
     role: ActorRole,
 ) -> Result<(), OpError> {
     let manages = |rule: &Value| match role {
-        ActorRole::Foreman => notifies(rule),
+        ActorRole::Foreman => notifies(rule) || upkeeps(rule),
         ActorRole::Peer => own_reminder(rule, by),
     };
     let saved = versions(before);
@@ -143,7 +143,7 @@ pub(super) fn authorize_change(
             .to_owned(),
         ActorRole::Foreman => format!(
             "permission denied: only the user can change scheduled group_state or \
-             actor_control rules ({}); a foreman manages notify rules",
+             actor_control rules ({}); a foreman manages notify and task_upkeep rules",
             touched.join(", ")
         ),
         ActorRole::Peer => {
@@ -205,6 +205,14 @@ fn notifies(rule: &Value) -> bool {
         .and_then(|value| value.get("kind"))
         .and_then(Value::as_str)
         == Some("notify")
+}
+
+/// A foreman may move and archive every task anyway.
+fn upkeeps(rule: &Value) -> bool {
+    rule.get("action")
+        .and_then(|value| value.get("kind"))
+        .and_then(Value::as_str)
+        == Some("task_upkeep")
 }
 
 fn own_reminder(rule: &Value, by: &str) -> bool {
@@ -407,6 +415,7 @@ fn validate_action(value: &mut Value) -> Result<String, OpError> {
                 return Err(invalid("actor_control targets must be an array of strings"));
             }
         }
+        "task_upkeep" => reject_unknown(action, &["kind"], "task_upkeep action")?,
         _ => return Err(invalid(format!("unsupported action kind: {kind}"))),
     }
     Ok(kind)

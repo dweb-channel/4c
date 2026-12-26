@@ -1100,7 +1100,10 @@ fn the_baseline_survives_a_first_change_and_a_saved_empty_list_stays_empty() {
         json!([{"type":"create_rule","rule":reminder("mine", "peer1")}]),
     );
     assert!(created.ok, "{:?}", created.error);
-    assert_eq!(stored_ids(&home, group_id), ["standup", "mine"]);
+    assert_eq!(
+        stored_ids(&home, group_id),
+        ["standup", "task_upkeep", "mine"]
+    );
 
     ok(
         &home,

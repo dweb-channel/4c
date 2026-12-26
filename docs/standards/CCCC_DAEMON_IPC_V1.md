@@ -4707,6 +4707,7 @@ Args:
           }
         | { kind: "group_state"; state?: "active" | "idle" | "paused" | "stopped" }
         | { kind: "actor_control"; operation?: "start" | "stop" | "restart"; targets?: string[] }
+        | { kind: "task_upkeep" }
     }>
     snippets: Record<string, string>
   }
@@ -4775,10 +4776,13 @@ Notes:
   unchanged expression may be preserved even if invalid, so it does not block
   edits to other rules; an invalid expression does not fire.
 - `group_state` and `actor_control` actions require an `at` trigger.
+- `task_upkeep` returns idle tasks to `planned` and archives old finished ones, as
+  specified for `task.move` in the Context Ops contract. It ignores `to`; an available
+  foreman hears which tasks went back. A failed run is not repeated before the next firing.
 - Writes (`group_automation_update`, `group_automation_manage` and
   `group_automation_reset_baseline`) are authorized by their effect. `user` and
   `system` may change any rule. An Actor caller acts in its effective role in
-  the Group. A foreman may change every `notify` rule. A peer may change only
+  the Group. A foreman may change every `notify` and `task_upkeep` rule. A peer may change only
   its own reminders: `notify` rules with `scope: "personal"` and
   `owner_actor_id` and `to` set to itself. Every rule that a request would add,
   change or remove must be one the caller may change, in both its saved and its
@@ -4792,7 +4796,7 @@ Notes:
   rule without `owner_actor_id` or `to` is the peer's own. Values it sends are
   kept and authorized as sent.
 - A Group that has never saved a rules list uses the built-in baseline, a
-  disabled `standup` rule. Writes start from the rules in force, so the
+  disabled `standup` rule and a disabled daily `task_upkeep` rule. Writes start from the rules in force, so the
   baseline stays listed after the first change. A saved empty list stays
   empty.
 - `group_automation_update` and `replace_all_rules` save `snippets` the same
@@ -4812,8 +4816,8 @@ Notes:
 - The first tick of a newly enabled interval rule establishes its clock and
   does not fire immediately. A paused or stopped group runs no automation. An
   idle group runs user rules but suppresses the built-in `standup` rule.
-- An interval or cron rule with `max_runs` completes after that many notification
-  firings. Only firings while the limit is set count toward it; changing the
+- An interval or cron rule with `max_runs` completes after that many `notify` or
+  `task_upkeep` firings. Only firings while the limit is set count toward it; changing the
   limit, editing other fields or disabling the rule retains the count. Removing
   the limit clears the count as part of the save, so adding one later starts at
   zero. Deleting the rule also removes its count. The status `fired_count` is

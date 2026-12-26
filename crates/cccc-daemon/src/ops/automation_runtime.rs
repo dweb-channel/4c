@@ -314,29 +314,30 @@ fn apply_with_observations(
             complete_rule(home, &event.group_id, rule_id, fired_at, true);
         }
     }
-    for event in result.notifications {
+    let deliver = |event: &Event| match store.load(&event.group_id) {
+        Ok(group) => {
+            if let Some(observed) = observed {
+                actor_delivery::dispatch_observed_notice(home, &group, event, observed);
+            } else {
+                actor_delivery::dispatch(home, &group, event);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                group_id = %event.group_id,
+                event_id = %event.id,
+                "failed to reload group for committed notification delivery"
+            );
+            actor_delivery::record_group_catchup(&event.group_id);
+        }
+    };
+    for event in &result.notifications {
         if cancelled.load(Ordering::Acquire) {
             return;
         }
-        match store.load(&event.group_id) {
-            Ok(group) => {
-                if let Some(observed) = observed {
-                    actor_delivery::dispatch_observed_notice(home, &group, &event, observed);
-                } else {
-                    actor_delivery::dispatch(home, &group, &event);
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    group_id = %event.group_id,
-                    event_id = %event.id,
-                    "failed to reload group for committed notification delivery"
-                );
-                actor_delivery::record_group_catchup(&event.group_id);
-            }
-        }
+        deliver(event);
     }
     for action in result.actions {
         if cancelled.load(Ordering::Acquire) {
@@ -414,6 +415,22 @@ fn apply_with_observations(
                 };
                 if handled {
                     complete_rule(home, &group_id, &rule_id, fired_at, one_time);
+                }
+            }
+            ScheduledAction::TaskUpkeep {
+                group_id,
+                rule_id,
+                fired_at,
+                one_time,
+            } => {
+                let tidy = || super::task_upkeep::tidy(home, &group_id, chrono::Utc::now());
+                match observed.map_or_else(tidy, |observed| observed.with_scope(tidy)) {
+                    Ok(Some(notice)) => deliver(&notice),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, %group_id, "task upkeep failed"),
+                }
+                if one_time {
+                    complete_rule(home, &group_id, &rule_id, fired_at, true);
                 }
             }
         }

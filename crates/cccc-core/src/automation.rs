@@ -88,6 +88,13 @@ pub enum ScheduledAction {
         fired_at: i64,
         one_time: bool,
     },
+    /// Its clock already moved on: a failed run waits for the next one.
+    TaskUpkeep {
+        group_id: String,
+        rule_id: String,
+        fired_at: i64,
+        one_time: bool,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -555,6 +562,15 @@ fn tick_rules_with(
                         one_time,
                     });
                 }
+            }
+            "task_upkeep" => {
+                completed = true;
+                result.actions.push(ScheduledAction::TaskUpkeep {
+                    group_id: group.group_id.clone(),
+                    rule_id: id.into(),
+                    fired_at: now.timestamp(),
+                    one_time,
+                });
             }
             _ => {}
         }

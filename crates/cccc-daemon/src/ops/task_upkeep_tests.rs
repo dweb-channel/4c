@@ -1,5 +1,6 @@
 use super::*;
 use cccc_contracts::{Actor, ActorRuntime};
+use std::sync::atomic::AtomicBool;
 
 fn sync(contexts: &ContextStore, group_id: &str, operations: &[Value]) {
     let operations = operations
@@ -104,4 +105,72 @@ fn progress_below_a_task_keeps_it_under_way() {
     };
     let tasks = [task("T1", "", 30), task("T2", "T1", 1), task("T3", "T1", 9)];
     assert_eq!(plan(&tasks, true, now).planned, ["T3"]);
+}
+
+/// The rule fires on its schedule, once per firing, and only where it is on.
+#[test]
+fn a_task_upkeep_rule_tidies_its_group_on_schedule() {
+    use super::super::automation_runtime::tick_group;
+    let temp = tempfile::tempdir().expect("home");
+    let home = HomeLayout::from_path(temp.path()).expect("layout");
+    let store = GroupStore::new(home.clone()).expect("store");
+    let group = store.create("Release", "").expect("group");
+    let group_id = group.group_id;
+    let contexts = ContextStore::new(home.clone()).expect("contexts");
+    let task = json!({"op":"task.create", "title":"finished", "status":"done"});
+    sync(&contexts, &group_id, &[task.clone(), task]);
+    // Finished long ago, as the board on disk says.
+    let tasks = store
+        .group_dir(&group_id)
+        .expect("dir")
+        .join("context/tasks");
+    let age = |id: &str| {
+        let path = tasks.join(format!("{id}.yaml"));
+        let text = std::fs::read_to_string(&path).expect("task");
+        let aged = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("updated_at:") {
+                    "updated_at: \"2020-01-01T00:00:00Z\""
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>();
+        std::fs::write(&path, aged.join("\n") + "\n").expect("age");
+    };
+    let set_rule = |enabled: bool| {
+        store
+            .mutate(&group_id, |group| {
+                group.automation = json!({"version":1, "rules":[{
+                    "id":"tidy", "enabled":enabled, "to":["@foreman"],
+                    "trigger":{"kind":"interval", "every_seconds":3600},
+                    "action":{"kind":"task_upkeep"},
+                }]})
+                .as_object()
+                .cloned()
+                .expect("automation");
+                Ok(())
+            })
+            .expect("rule");
+        // The hour is up.
+        cccc_core::automation::mark_rule_fired(&home, &group_id, "tidy", 0).expect("clock");
+    };
+    let status = |index: usize| {
+        let board = contexts.load(&group_id).expect("board");
+        text(&board.tasks[index], "status").to_owned()
+    };
+    let tick = || tick_group(&home, &group_id, false, &AtomicBool::new(false));
+
+    age("T001");
+    set_rule(false);
+    tick();
+    assert_eq!(status(0), "done");
+    set_rule(true);
+    tick();
+    assert_eq!(status(0), "archived");
+    // The clock moved on, so the next tick leaves the rest alone.
+    age("T002");
+    tick();
+    assert_eq!(status(1), "done");
 }

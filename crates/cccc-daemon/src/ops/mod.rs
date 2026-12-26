@@ -110,7 +110,7 @@ mod context_tests;
 mod runtime_state;
 mod settings;
 mod task_list;
-pub(crate) mod task_upkeep;
+mod task_upkeep;
 pub(crate) mod team_rules;
 mod terminal;
 mod terminal_history_source;
