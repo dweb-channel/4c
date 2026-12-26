@@ -14,6 +14,10 @@ vi.mock("../../features/hostStatus/HostStatusLine", () => ({
   HostStatusLine: ({ enabled, variant }: { enabled: boolean; variant?: string }) =>
     enabled ? <div data-host-status-mock data-variant={variant} /> : null,
 }));
+vi.mock("../../features/usageBar/GlobalUsageBar", () => ({
+  GlobalUsageBar: ({ enabled, variant }: { enabled: boolean; variant?: string }) =>
+    enabled ? <div data-global-usage-mock data-variant={variant} /> : null,
+}));
 
 describe("AppStatusBar", () => {
   let host: HTMLDivElement;
@@ -45,6 +49,7 @@ describe("AppStatusBar", () => {
     );
     const bar = host.querySelector("[data-app-status-bar]")!;
     expect(bar).not.toBeNull();
+    expect(bar.querySelector('[data-global-usage-mock][data-variant="statusbar"]')).not.toBeNull();
     expect(bar.querySelector('[data-host-status-mock][data-variant="statusbar"]')).not.toBeNull();
     expect(bar.textContent).toContain("cccc");
     expect(bar.textContent).toContain("3/4");

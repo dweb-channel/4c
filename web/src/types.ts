@@ -433,6 +433,8 @@ export type ActorUsageWindow = {
   /** "five_hour", "seven_day", "thirty_day" or "window_<minutes>m". */
   id: string;
   label_key: string;
+  /** Optional provider-supplied human label, such as "Gemini · 5h". */
+  display_label?: string | null;
   window_minutes?: number | null;
   used_percent: number;
   /** RFC 3339; null when the runtime did not say. */

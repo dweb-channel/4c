@@ -816,5 +816,11 @@
       "restoredCount_one": "Reverted {{count}} file.",
       "restoredCount_other": "Reverted {{count}} files."
     }
+  },
+  "usageBar": {
+    "used": "Used",
+    "refresh": "Refresh usage",
+    "error": "Unavailable",
+    "itemAria": "{{name}} usage {{value}}"
   }
 }

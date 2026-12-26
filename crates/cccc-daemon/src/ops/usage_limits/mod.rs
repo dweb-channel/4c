@@ -23,7 +23,10 @@ pub(crate) fn actor_account_scope(
     actor: &Actor,
     runtime: ActorRuntime,
 ) -> Option<String> {
-    if !matches!(runtime, ActorRuntime::Claude | ActorRuntime::Codex) {
+    if !matches!(
+        runtime,
+        ActorRuntime::Claude | ActorRuntime::Codex | ActorRuntime::Antigravity
+    ) {
         return None;
     }
     if !actor.external_session_id.is_empty() {

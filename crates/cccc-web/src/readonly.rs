@@ -85,6 +85,7 @@ fn is_read_only_safe(method: &Method, path: &str) -> bool {
                 )
                 && group_route_tail(path) != Some("copy/export")
                 && path != "/api/v1/host-status"
+                && path != "/api/v1/usage-limits"
         }
         // The daemon registers ledger_statuses as Read. The Web handler always
         // selects the restricted delivery view for this listener.
@@ -178,6 +179,7 @@ mod tests {
     fn exhibits_refuse_host_status_reads() {
         for method in [Method::GET, Method::HEAD] {
             assert!(!is_read_only_safe(&method, "/api/v1/host-status"));
+            assert!(!is_read_only_safe(&method, "/api/v1/usage-limits"));
         }
     }
 

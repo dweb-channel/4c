@@ -13,7 +13,10 @@ export function readActorUsageLimits(value: unknown): ActorUsageLimits | null {
       Number.isFinite(window.used_percent),
   );
   return {
-    windows,
+    windows: windows.map((window) => ({
+      ...window,
+      display_label: typeof window.display_label === "string" ? window.display_label : null,
+    })),
     plan: typeof record.plan === "string" ? record.plan : null,
     source: typeof record.source === "string" ? record.source : "",
     updated_at: record.updated_at,
@@ -40,6 +43,7 @@ export function sameActorUsageLimits(
     return (
       left.id === right.id &&
       left.label_key === right.label_key &&
+      (left.display_label ?? null) === (right.display_label ?? null) &&
       (left.window_minutes ?? null) === (right.window_minutes ?? null) &&
       left.used_percent === right.used_percent &&
       (left.resets_at ?? null) === (right.resets_at ?? null) &&
@@ -82,6 +86,26 @@ export function minutesSince(iso: string | null | undefined, now: number): numbe
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return null;
   return Math.max(0, Math.floor((now - at) / 60_000));
+}
+
+/**
+ * 汇总某个 Runtime 的主显示百分比：取所有未过期窗口中最高使用率（与底栏紧凑视图语义一致）。
+ * 当全部窗口均已过期或无数据时返回 null。
+ */
+export function primaryUsageReading(
+  usage: ActorUsageLimits | null | undefined,
+  now: number,
+): { percent: number; reached: boolean; tone: "ok" | "high" | "reached" } | null {
+  if (!usage || usage.windows.length === 0) return null;
+  const active = usage.windows.filter((window) => !isUsageWindowStale(window, now));
+  if (active.length === 0) return null;
+  const top = active.reduce((best, current) =>
+    current.used_percent > best.used_percent ? current : best,
+  );
+  const percent = Math.round(top.used_percent);
+  const reached = active.some((window) => window.reached) || percent >= 100;
+  const tone = reached ? "reached" : percent >= 80 ? "high" : "ok";
+  return { percent, reached, tone };
 }
 
 /** The label key and values for a window: a known one by its id, any other by its length. */

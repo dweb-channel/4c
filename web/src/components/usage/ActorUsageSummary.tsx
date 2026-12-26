@@ -102,7 +102,8 @@ function UsageWindowRow({
 }) {
   const { t } = useTranslation("actors");
   const label = usageWindowLabel(window);
-  const name = t(label.key, { ...label.values, defaultValue: window.id });
+  const name =
+    window.display_label?.trim() || t(label.key, { ...label.values, defaultValue: window.id });
   const stale = isUsageWindowStale(window, now);
 
   if (stale) {

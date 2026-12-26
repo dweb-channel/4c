@@ -1,6 +1,6 @@
 use super::{
-    REFRESH_INTERVAL_SECONDS, UsageRecord, UsageReport, UsageWindow, claude_statusline, parse_time,
-    source_matches_runtime,
+    REFRESH_INTERVAL_SECONDS, UsageRecord, UsageReport, UsageWindow, antigravity_cli,
+    claude_statusline, parse_time, source_matches_runtime,
 };
 use crate::HomeLayout;
 use cccc_contracts::ActorRuntime;
@@ -68,6 +68,67 @@ pub fn read_account(home: &HomeLayout, scope_key: &str) -> Option<UsageRecord> {
     let record = crate::fs::read_json::<UsageRecord>(&path).ok()?;
     (record.v == SCHEMA_VERSION && record.scope_key.as_deref() == Some(scope_key.trim()))
         .then_some(record)
+}
+
+/// List all valid account-level usage records persisted on this host.
+#[must_use]
+pub fn list_accounts(home: &HomeLayout) -> Vec<UsageRecord> {
+    let dir = home
+        .root()
+        .join("state")
+        .join("usage_limits")
+        .join("accounts");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().and_then(|ext| ext.to_str()) == Some("json")).then_some(path)
+        })
+        .filter_map(|path| crate::fs::read_json::<UsageRecord>(&path).ok())
+        .filter(|record| record.v == SCHEMA_VERSION)
+        .collect()
+}
+
+/// Persist an account-scoped usage snapshot (used by host-level CLI probes such as
+/// `agy usage --json` that do not belong to a single Group or Actor).
+pub fn record_account_now(
+    home: &HomeLayout,
+    scope_key: &str,
+    report: UsageReport,
+) -> io::Result<bool> {
+    let trimmed = scope_key.trim();
+    let path = account_record_path(home, trimmed)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid usage scope"))?;
+    let now = Utc::now();
+    // CLI 主动探测返回完整权威快照，直接以本次结果为准并更新时间戳。
+    if report.source == antigravity_cli::SOURCE {
+        let record = UsageRecord {
+            v: SCHEMA_VERSION,
+            group_id: String::new(),
+            actor_id: String::new(),
+            scope_key: Some(trimmed.to_owned()),
+            source: report.source.to_owned(),
+            windows: report.windows,
+            plan: report.plan,
+            updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        };
+        crate::fs::write_json(&path, &record)?;
+        return Ok(true);
+    }
+    let previous = read_account(home, trimmed);
+    write_record(
+        &path,
+        previous,
+        String::new(),
+        String::new(),
+        Some(trimmed.to_owned()),
+        report,
+        true,
+        now,
+    )
 }
 
 /// Drop a member's own report after it switches runtime or is removed.

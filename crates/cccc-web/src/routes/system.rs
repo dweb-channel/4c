@@ -16,6 +16,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/health", get(health))
         .route("/api/v1/ready", get(ready))
         .route("/api/v1/host-status", get(host_status))
+        .route("/api/v1/usage-limits", get(usage_limits))
         .route("/api/v1/runtimes", get(runtimes))
         .route("/api/v1/acp-plugins", get(acp_plugins))
         .route("/api/v1/runtimes/{runtime}/models", get(runtime_models))
@@ -109,6 +110,160 @@ async fn ready(
 async fn host_status(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let result = call(&state, "host_status", Default::default()).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], result))
+}
+
+#[derive(serde::Deserialize)]
+struct UsageLimitsQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+const ANTIGRAVITY_PROBE_TIMEOUT_SECS: u64 = 8;
+const ANTIGRAVITY_AUTO_REFRESH_INTERVAL_SECS: i64 = 300;
+
+static ANTIGRAVITY_PROBE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn refresh_antigravity_account_usage(home: &cccc_core::HomeLayout) -> Result<bool, String> {
+    use std::sync::atomic::Ordering;
+    if ANTIGRAVITY_PROBE_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Ok(false);
+    }
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            ANTIGRAVITY_PROBE_RUNNING.store(false, Ordering::Release);
+        }
+    }
+    let _guard = ResetGuard;
+
+    let Some(scope_key) = cccc_core::usage_limits::account_scope_key(
+        ActorRuntime::Antigravity,
+        &std::collections::BTreeMap::new(),
+    ) else {
+        return Ok(false);
+    };
+    let report = cccc_core::usage_limits::antigravity_cli::probe_local(
+        std::time::Duration::from_secs(ANTIGRAVITY_PROBE_TIMEOUT_SECS),
+    )?;
+    if let Some(report) = report {
+        cccc_core::usage_limits::record_account_now(home, &scope_key, report)
+            .map_err(|error| error.to_string())?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn find_latest_account_for_runtime(
+    home: &cccc_core::HomeLayout,
+    accounts: &[cccc_core::usage_limits::UsageRecord],
+    runtime: ActorRuntime,
+) -> Option<cccc_core::usage_limits::UsageRecord> {
+    let default_scope =
+        cccc_core::usage_limits::account_scope_key(runtime, &std::collections::BTreeMap::new());
+    if let Some(scope) = default_scope.as_deref()
+        && let Some(record) = cccc_core::usage_limits::read_account(home, scope)
+            .filter(|rec| cccc_core::usage_limits::source_matches_runtime(&rec.source, runtime))
+    {
+        return Some(record);
+    }
+    accounts
+        .iter()
+        .filter(|rec| cccc_core::usage_limits::source_matches_runtime(&rec.source, runtime))
+        .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
+        .cloned()
+}
+
+fn record_needs_auto_refresh(
+    record: Option<&cccc_core::usage_limits::UsageRecord>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    let Some(record) = record else {
+        return true;
+    };
+    let Ok(updated) = chrono::DateTime::parse_from_rfc3339(&record.updated_at) else {
+        return true;
+    };
+    (now - updated.with_timezone(&chrono::Utc)).num_seconds()
+        >= ANTIGRAVITY_AUTO_REFRESH_INTERVAL_SECS
+}
+
+async fn usage_limits(
+    State(state): State<AppState>,
+    Query(query): Query<UsageLimitsQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let home = state.home.clone();
+    let force_refresh = query.refresh;
+    let payload = tokio::task::spawn_blocking(move || {
+        let mut agy_error: Option<String> = None;
+        if force_refresh && let Err(error) = refresh_antigravity_account_usage(&home) {
+            agy_error = Some(error);
+        }
+
+        let now = chrono::Utc::now();
+        let accounts = cccc_core::usage_limits::list_accounts(&home);
+        let agy_record =
+            find_latest_account_for_runtime(&home, &accounts, ActorRuntime::Antigravity);
+        let mut refreshing = false;
+
+        // 非强制刷新时，如本机存在 agy 且尚无缓存或超过 5 分钟，后台静默探测一次，绝不阻塞首屏。
+        if !force_refresh
+            && record_needs_auto_refresh(agy_record.as_ref(), now)
+            && !ANTIGRAVITY_PROBE_RUNNING.load(std::sync::atomic::Ordering::Acquire)
+        {
+            let bg_home = home.clone();
+            if cccc_core::usage_limits::antigravity_cli::is_available() {
+                refreshing = true;
+                std::thread::spawn(move || {
+                    if let Err(error) = refresh_antigravity_account_usage(&bg_home) {
+                        tracing::debug!(%error, "background antigravity usage probe failed");
+                    }
+                });
+            }
+        }
+
+        let ordered = [
+            (ActorRuntime::Claude, "Claude Code"),
+            (ActorRuntime::Antigravity, "Antigravity"),
+            (ActorRuntime::Codex, "Codex"),
+        ];
+        let mut providers = Vec::new();
+        for (runtime, display_name) in ordered {
+            let record = if runtime == ActorRuntime::Antigravity {
+                agy_record.clone()
+            } else {
+                find_latest_account_for_runtime(&home, &accounts, runtime)
+            };
+            let error = if runtime == ActorRuntime::Antigravity {
+                agy_error.clone()
+            } else {
+                None
+            };
+            if record.is_none() && error.is_none() {
+                continue;
+            }
+            providers.push(json!({
+                "runtime": runtime.wire_name(),
+                "display_name": display_name,
+                "usage": record
+                    .as_ref()
+                    .map_or(Value::Null, |rec| cccc_core::usage_limits::projection(rec, now)),
+                "error": error,
+            }));
+        }
+
+        json!({
+            "providers": providers,
+            "refreshing": refreshing,
+        })
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("usage_limits_failed", "Could not read usage limits"))?;
+
+    Ok(([(header::CACHE_CONTROL, "no-store")], success(payload)))
 }
 
 async fn runtimes(State(state): State<AppState>) -> ApiResult {

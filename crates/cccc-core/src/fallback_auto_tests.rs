@@ -33,6 +33,7 @@ fn picks_latest_resets_at_and_handles_missing_resets_at_without_short_circuiting
             UsageWindow {
                 id: "five_hour".into(),
                 label_key: "five_hour".into(),
+                display_label: None,
                 window_minutes: Some(300),
                 used_percent: 100.0,
                 resets_at: None,
@@ -42,6 +43,7 @@ fn picks_latest_resets_at_and_handles_missing_resets_at_without_short_circuiting
             UsageWindow {
                 id: "seven_day".into(),
                 label_key: "seven_day".into(),
+                display_label: None,
                 window_minutes: Some(10_080),
                 used_percent: 100.0,
                 resets_at: Some("2026-12-27T01:00:00Z".into()),
@@ -62,6 +64,7 @@ fn picks_latest_resets_at_and_handles_missing_resets_at_without_short_circuiting
         vec![UsageWindow {
             id: "five_hour".into(),
             label_key: "five_hour".into(),
+            display_label: None,
             window_minutes: Some(300),
             used_percent: 100.0,
             resets_at: None,
@@ -203,6 +206,7 @@ fn recovery_requires_real_evidence_when_resets_at_is_missing_and_blocks_billing_
         vec![UsageWindow {
             id: "five_hour".into(),
             label_key: "five_hour".into(),
+            display_label: None,
             window_minutes: Some(300),
             used_percent: 10.0,
             resets_at: Some("2026-12-24T20:00:00Z".into()),
@@ -248,6 +252,7 @@ fn recovery_requires_real_evidence_when_resets_at_is_missing_and_blocks_billing_
         vec![UsageWindow {
             id: "five_hour".into(),
             label_key: "five_hour".into(),
+            display_label: None,
             window_minutes: Some(300),
             used_percent: 95.0,
             resets_at: Some("2026-12-24T15:40:00Z".into()),
@@ -280,6 +285,7 @@ fn recovery_requires_real_evidence_when_resets_at_is_missing_and_blocks_billing_
         vec![UsageWindow {
             id: "seven_day".into(),
             label_key: "seven_day".into(),
+            display_label: None,
             window_minutes: Some(10_080),
             used_percent: 100.0,
             resets_at: Some("2026-12-27T01:00:00Z".into()),

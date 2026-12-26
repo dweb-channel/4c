@@ -9,6 +9,7 @@ import { GroupConnectionsControl } from "../../features/connect/GroupConnections
 import { useModalStore } from "../../stores/useModalStore";
 import { GroupSidebar } from "../layout/GroupSidebar";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
+import { GlobalUsageBar } from "../../features/usageBar/GlobalUsageBar";
 import type { GroupControl } from "../../utils/groupControls";
 import { ChetWorkspaceHost } from "../../features/chet/ChetWorkspaceHost";
 import { CodexVoiceOverlays } from "../../features/codexVoice/CodexVoiceShellSurfaces";
@@ -373,7 +374,10 @@ export function AppShell({
   const hostStatusEnabled = hostStatusAllowed && (!isSmallScreen || sidebarOpen);
   const runningActorCount = runtimeActors.filter((actor) => actor.running).length;
   const sidebarHostFooter = isSmallScreen ? (
-    <HostStatusLine enabled={hostStatusEnabled} />
+    <>
+      <GlobalUsageBar enabled={hostStatusEnabled} variant="sidebar" />
+      <HostStatusLine enabled={hostStatusEnabled} />
+    </>
   ) : undefined;
 
   return (

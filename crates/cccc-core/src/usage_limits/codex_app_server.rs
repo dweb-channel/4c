@@ -81,6 +81,7 @@ fn window(slot: &str, default_minutes: u64, value: &Value) -> Option<UsageWindow
     let id = window_id(minutes);
     Some(UsageWindow {
         label_key: id.clone(),
+        display_label: None,
         id,
         window_minutes: Some(minutes),
         used_percent,

@@ -683,7 +683,8 @@
   },
   "usageSource": {
     "claude_statusline": "Claude Code ステータスライン",
-    "codex_app_server": "Codex app-server"
+    "codex_app_server": "Codex app-server",
+    "antigravity_cli": "Antigravity CLI"
   },
   "fallback": {
     "fieldLabel": "クォータ上限時の切替先",

@@ -379,6 +379,7 @@ fn requires_admin(method: &Method, path: &str) -> bool {
         || is_codex_voice_path(path)
         || path == "/api/v1/mcp"
         || path == "/api/v1/host-status"
+        || path == "/api/v1/usage-limits"
         || path.starts_with("/api/v1/observability")
         || path.starts_with("/api/v1/branding")
         || (path.starts_with("/api/v1/web_mods") && *method != Method::GET)

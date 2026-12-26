@@ -153,6 +153,7 @@ fn projection_marks_windows_whose_period_ended_as_stale_not_reached() {
             UsageWindow {
                 id: "five_hour".into(),
                 label_key: "five_hour".into(),
+                display_label: None,
                 window_minutes: Some(300),
                 used_percent: 100.0,
                 resets_at: Some("2026-11-30T10:00:00Z".into()),
@@ -162,6 +163,7 @@ fn projection_marks_windows_whose_period_ended_as_stale_not_reached() {
             UsageWindow {
                 id: "seven_day".into(),
                 label_key: "seven_day".into(),
+                display_label: None,
                 window_minutes: Some(10_080),
                 used_percent: 100.0,
                 resets_at: Some("2026-12-03T10:00:00Z".into()),

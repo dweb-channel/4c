@@ -683,7 +683,8 @@
   },
   "usageSource": {
     "claude_statusline": "Claude Code 状态栏",
-    "codex_app_server": "Codex app-server"
+    "codex_app_server": "Codex app-server",
+    "antigravity_cli": "Antigravity CLI"
   },
   "fallback": {
     "fieldLabel": "额度用完时改用",

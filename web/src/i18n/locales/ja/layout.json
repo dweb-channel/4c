@@ -816,5 +816,11 @@
       "restoredCount_one": "{{count}} 件のファイルを戻しました。",
       "restoredCount_other": "{{count}} 件のファイルを戻しました。"
     }
+  },
+  "usageBar": {
+    "used": "使用",
+    "refresh": "使用量を更新",
+    "error": "取得失敗",
+    "itemAria": "{{name}} の使用量 {{value}}"
   }
 }

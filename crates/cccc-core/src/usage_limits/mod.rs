@@ -8,6 +8,7 @@
 //! Actor projections. Nothing here is estimated: a runtime without a provider,
 //! or one that has not reported yet, simply has no record.
 
+pub mod antigravity_cli;
 pub mod claude_statusline;
 pub mod codex_app_server;
 mod store;
@@ -22,8 +23,8 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 pub use store::{
-    account_record_path, read, read_account, read_effective, record, record_for_scope, record_now,
-    record_now_for_scope, record_path, remove,
+    account_record_path, list_accounts, read, read_account, read_effective, record,
+    record_account_now, record_for_scope, record_now, record_now_for_scope, record_path, remove,
 };
 
 /// A report must stay unchanged this long before an identical one is written
@@ -37,6 +38,9 @@ pub struct UsageWindow {
     pub id: String,
     /// The label a client looks up; equal to `id` for the known windows.
     pub label_key: String,
+    /// Optional provider-supplied human label (e.g. `Gemini · 5h` for multi-group quotas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_minutes: Option<u64>,
     pub used_percent: f64,
@@ -80,6 +84,7 @@ pub fn source_matches_runtime(source: &str, runtime: ActorRuntime) -> bool {
     match source {
         claude_statusline::SOURCE => runtime == ActorRuntime::Claude,
         codex_app_server::SOURCE => runtime == ActorRuntime::Codex,
+        antigravity_cli::SOURCE => runtime == ActorRuntime::Antigravity,
         _ => false,
     }
 }
@@ -108,6 +113,12 @@ pub fn account_scope_key(
             ".codex",
             "OPENAI_BASE_URL",
             &["OPENAI_API_KEY", "CODEX_API_KEY"],
+        ),
+        ActorRuntime::Antigravity => (
+            "ANTIGRAVITY_HOME",
+            ".gemini/antigravity-cli",
+            "ANTIGRAVITY_BASE_URL",
+            &["ANTIGRAVITY_API_KEY", "GEMINI_API_KEY"],
         ),
         _ => return None,
     };
@@ -142,6 +153,7 @@ pub fn account_scope_key_from_dir(
     let prefix = match runtime {
         ActorRuntime::Claude => "claude",
         ActorRuntime::Codex => "codex",
+        ActorRuntime::Antigravity => "antigravity",
         _ => return None,
     };
     if !config_dir.is_absolute() {
@@ -252,7 +264,7 @@ pub fn projection(record: &UsageRecord, now: DateTime<Utc>) -> Value {
                 .as_deref()
                 .and_then(parse_time)
                 .is_some_and(|reset| reset <= now);
-            json!({
+            let mut item = json!({
                 "id": window.id,
                 "label_key": window.label_key,
                 "window_minutes": window.window_minutes,
@@ -260,7 +272,11 @@ pub fn projection(record: &UsageRecord, now: DateTime<Utc>) -> Value {
                 "resets_at": window.resets_at,
                 "reached": window.reached && !stale,
                 "stale": stale,
-            })
+            });
+            if let Some(display_label) = window.display_label.as_deref() {
+                item["display_label"] = json!(display_label);
+            }
+            item
         })
         .collect::<Vec<_>>();
     json!({

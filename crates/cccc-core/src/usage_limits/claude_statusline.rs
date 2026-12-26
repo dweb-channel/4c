@@ -99,6 +99,7 @@ fn window(id: &str, value: &Value) -> Option<UsageWindow> {
     Some(UsageWindow {
         id: id.to_owned(),
         label_key: id.to_owned(),
+        display_label: None,
         window_minutes: window_minutes(id),
         used_percent,
         resets_at: value.get("resets_at").and_then(reset_time),

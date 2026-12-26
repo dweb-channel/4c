@@ -3,8 +3,10 @@ use super::*;
 #[test]
 fn host_status_is_private_admin_data() {
     for method in [Method::GET, Method::HEAD] {
-        assert!(!is_public(&method, "/api/v1/host-status"));
-        assert!(requires_admin(&method, "/api/v1/host-status"));
+        for path in ["/api/v1/host-status", "/api/v1/usage-limits"] {
+            assert!(!is_public(&method, path), "{path}");
+            assert!(requires_admin(&method, path), "{path}");
+        }
     }
 }
 

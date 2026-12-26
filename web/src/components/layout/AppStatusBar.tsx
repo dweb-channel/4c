@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { HostStatusLine } from "../../features/hostStatus/HostStatusLine";
+import { GlobalUsageBar } from "../../features/usageBar/GlobalUsageBar";
 import { RouteLabel } from "./RouteLabel";
 
 /**
@@ -32,7 +33,8 @@ export function AppStatusBar({
       data-app-status-bar
       className="hidden h-6 shrink-0 select-none items-center justify-between gap-4 border-t border-[var(--glass-border-subtle)] bg-[var(--color-sidebar-bg)] px-2.5 text-[11px] leading-none text-[var(--color-text-tertiary)] tabular-nums md:flex"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <GlobalUsageBar enabled={hostStatusEnabled} variant="statusbar" />
         <HostStatusLine enabled={hostStatusEnabled} variant="statusbar" />
       </div>
       <div className="flex shrink-0 items-center gap-3">

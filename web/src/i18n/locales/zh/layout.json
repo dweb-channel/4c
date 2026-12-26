@@ -816,5 +816,11 @@
       "restoredCount_one": "已退回 {{count}} 个文件。",
       "restoredCount_other": "已退回 {{count}} 个文件。"
     }
+  },
+  "usageBar": {
+    "used": "已用",
+    "refresh": "刷新额度",
+    "error": "获取失败",
+    "itemAria": "{{name}} 额度 {{value}}"
   }
 }
