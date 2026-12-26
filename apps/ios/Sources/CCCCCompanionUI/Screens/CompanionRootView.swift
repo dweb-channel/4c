@@ -50,8 +50,10 @@ public struct CompanionRootView: View {
         }
         .animation(CompanionMotion.smooth, value: store.banner?.id)
         .animation(CompanionMotion.smooth, value: biometric.isUnlocked)
+        .environment(\.locale, store.resolvedLocale)
         .sheet(item: $selectedRow) { row in
             ActionDetailSheet(row: row, store: store)
+                .environment(\.locale, store.resolvedLocale)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -64,10 +66,12 @@ public struct CompanionRootView: View {
                     isShowingPairing = true
                 }
             )
+            .environment(\.locale, store.resolvedLocale)
             .presentationDetents([.large])
         }
         .sheet(isPresented: $isShowingPairing) {
             PairingView(store: store)
+                .environment(\.locale, store.resolvedLocale)
                 .presentationDetents([.large])
         }
         .task {
@@ -75,6 +79,9 @@ public struct CompanionRootView: View {
             let companionStore = store
             let coordinator = liveActivity
             manager.configure(store: companionStore)
+            companionStore.onLanguageChanged = { [weak manager] _ in
+                manager?.refreshInteractiveCategories()
+            }
             companionStore.onSnapshotUpdated = { [weak manager] snapshot in
                 manager?.syncBadge(count: snapshot.totalNeedsYouCount)
                 coordinator.sync(with: snapshot)

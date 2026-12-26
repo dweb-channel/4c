@@ -10,9 +10,9 @@ public enum DeviceScope: String, Codable, Sendable, Hashable, CaseIterable, Iden
 
     public var displayName: String {
         switch self {
-        case .read: return "Read"
-        case .reply: return "Reply"
-        case .approve: return "Approve"
+        case .read: return L10n.t("scope.read")
+        case .reply: return L10n.t("scope.reply")
+        case .approve: return L10n.t("scope.approve")
         }
     }
 }

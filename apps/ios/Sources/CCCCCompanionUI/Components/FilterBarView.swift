@@ -5,6 +5,7 @@ import SwiftUI
 /// - 单 Host 且活跃待办 Group ≤ 1 时完全隐藏，不占任何首屏高度；
 /// - 多 Host 时仅占单行轻盈切换；多 Group 时同行右侧收进紧凑筛选菜单（单 Host 多 Group 则直接单行轻切换）。
 public struct FilterBarView: View {
+    @Environment(\.locale) private var locale
     let hosts: [HostRecord]
     let hostStates: [String: HostConnectionState]
     let groups: [GroupSummary]
@@ -46,19 +47,20 @@ public struct FilterBarView: View {
         guard let selectedGroupKey,
               let match = groups.first(where: { $0.id == selectedGroupKey })
         else {
-            return "All groups"
+            return L10n.t("common.all_groups")
         }
         return match.title
     }
 
     public var body: some View {
+        let _ = locale
         if isVisible {
             HStack(spacing: CompanionTheme.Spacing.xs) {
                 if showHostSwitcher {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             compactChip(
-                                title: "All",
+                                title: L10n.t("common.all"),
                                 isSelected: selectedHostId == nil,
                                 dotState: nil
                             ) {
@@ -111,7 +113,7 @@ public struct FilterBarView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             compactChip(
-                                title: "All",
+                                title: L10n.t("common.all"),
                                 isSelected: selectedGroupKey == nil,
                                 dotState: nil
                             ) {
@@ -151,9 +153,9 @@ public struct FilterBarView: View {
                 CompanionHaptics.selection()
             } label: {
                 if selectedGroupKey == nil {
-                    Label("All groups", systemImage: "checkmark")
+                    Label(L10n.t("common.all_groups"), systemImage: "checkmark")
                 } else {
-                    Text("All groups")
+                    Text(L10n.t("common.all_groups"))
                 }
             }
 
@@ -198,7 +200,7 @@ public struct FilterBarView: View {
                     )
             )
         }
-        .accessibilityLabel("Filter by group")
+        .accessibilityLabel(L10n.t("inbox.filter_group_a11y"))
     }
 
     private func compactChip(

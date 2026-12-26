@@ -7,6 +7,7 @@ import SwiftUI
 /// 2. 单行克制元信息（单 Host 自动省略 Host 名，无 toolName 噪音）；
 /// 3. 按需出现的最直接操作（审批 / 快选）；普通待回复整行可点，右侧极轻箭头引导。
 public struct NeedsYouRowCard: View {
+    @Environment(\.locale) private var locale
     let row: InboxRowModel
     let isSettled: Bool
     let showHostName: Bool
@@ -60,6 +61,7 @@ public struct NeedsYouRowCard: View {
     }
 
     public var body: some View {
+        let _ = locale
         HStack(alignment: .top, spacing: 12) {
             Circle()
                 .fill(statusDotColor)
@@ -88,7 +90,7 @@ public struct NeedsYouRowCard: View {
                                 Image(systemName: "clock.arrow.circlepath")
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(CompanionTheme.approvalAmber)
-                                    .accessibilityLabel("Queued offline")
+                                    .accessibilityLabel(L10n.t("inbox.queued_offline_a11y"))
                             }
                         }
                     }

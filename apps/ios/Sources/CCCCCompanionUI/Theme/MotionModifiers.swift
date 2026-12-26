@@ -56,14 +56,18 @@ public struct TactileButtonStyle: ButtonStyle {
     }
 }
 
-/// 简短紧凑的相对时间文本（如 "3m", "2h", "Just now"），不占用额外视觉宽度。
+/// 简短紧凑的相对时间文本（支持三语，不占用额外视觉宽度）。
 public enum CompactRelativeTime {
-    public static func string(from isoString: String, now: Date = Date()) -> String {
+    public static func string(
+        from isoString: String,
+        now: Date = Date(),
+        language: CompanionLanguage? = nil
+    ) -> String {
         guard let date = ISO8601DateParser.parse(isoString) else { return "" }
         let seconds = max(0, Int(now.timeIntervalSince(date)))
-        if seconds < 45 { return "Now" }
-        if seconds < 3_600 { return "\(seconds / 60)m" }
-        if seconds < 86_400 { return "\(seconds / 3_600)h" }
-        return "\(seconds / 86_400)d"
+        if seconds < 45 { return L10n.t("common.now", language: language) }
+        if seconds < 3_600 { return L10n.f("time.minutes_short", seconds / 60, language: language) }
+        if seconds < 86_400 { return L10n.f("time.hours_short", seconds / 3_600, language: language) }
+        return L10n.f("time.days_short", seconds / 86_400, language: language)
     }
 }

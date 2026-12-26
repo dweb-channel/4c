@@ -39,8 +39,8 @@ struct NeedsYouStatusWidget: Widget {
                     CompanionTheme.elevatedSurface
                 }
         }
-        .configurationDisplayName("Needs you")
-        .description("Cross-host waiting count and top pending actions.")
+        .configurationDisplayName(L10n.t("inbox.title", language: CompanionLanguagePreference.reloadFromStorage()))
+        .description(L10n.t("widget.description", language: CompanionLanguagePreference.reloadFromStorage()))
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
@@ -50,12 +50,13 @@ private struct NeedsYouWidgetEntryContainer: View {
     let entry: NeedsYouTimelineEntry
 
     var body: some View {
+        let lang = CompanionLanguagePreference.reloadFromStorage()
         switch family {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
-                Text("CCCC · \(entry.snapshot.totalNeedsYouCount) waiting")
+                Text(L10n.f("widget.waiting_compact", entry.snapshot.totalNeedsYouCount, language: lang))
                     .font(.caption.weight(.semibold))
-                Text(entry.snapshot.topItems.first?.summary ?? "All clear")
+                Text(entry.snapshot.topItems.first?.summary ?? L10n.t("inbox.empty_all_clear", language: lang))
                     .font(.caption2)
                     .lineLimit(2)
             }
@@ -80,7 +81,7 @@ struct NeedsYouLiveActivityWidget: Widget {
                         .font(.caption.weight(.semibold))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text("\(context.state.totalNeedsYouCount) waiting")
+                    Text(L10n.f("widget.waiting_count", context.state.totalNeedsYouCount, language: CompanionLanguagePreference.reloadFromStorage()))
                         .font(.caption.weight(.bold).monospacedDigit())
                 }
                 DynamicIslandExpandedRegion(.bottom) {

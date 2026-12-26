@@ -723,7 +723,7 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
                 return HostRefreshOutcome(
                     hostId: host.hostId,
                     summary: summary,
-                    connectionState: .offline(reason: "Offline · showing cached snapshot"),
+                    connectionState: .offline(reason: L10n.t("error.offline_cached")),
                     error: nil,
                     transportMode: .offline,
                     relayUrl: view.relayUrl,

@@ -61,6 +61,17 @@ public final class CompanionStore {
     public private(set) var isRefreshing: Bool = false
     public private(set) var lastUpdatedAt: Date?
     public private(set) var banner: FeedbackBanner?
+    public var language: CompanionLanguage = CompanionLanguagePreference.current() {
+        didSet {
+            CompanionLanguagePreference.set(language)
+            onLanguageChanged?(language)
+            publishWidgetSnapshot()
+        }
+    }
+
+    public var resolvedLocale: Locale {
+        language.locale
+    }
 
     // 筛选与搜索
     public var selectedHostId: String? = nil
@@ -78,6 +89,7 @@ public final class CompanionStore {
     @ObservationIgnored public var onSnapshotUpdated: ((CompanionWidgetSnapshot) -> Void)?
     @ObservationIgnored public var onNeedsYouItemsAppeared: (([InboxRowModel]) -> Void)?
     @ObservationIgnored public var onHostPaired: ((HostRecord) -> Void)?
+    @ObservationIgnored public var onLanguageChanged: ((CompanionLanguage) -> Void)?
 
     /// 指示底层是否启用每 Host 独立 Ed25519 密钥（Rust `cccc-client-core` 模式）。
     public var usesPerHostDeviceKeys: Bool {
@@ -432,7 +444,7 @@ public final class CompanionStore {
                 note: note
             )
         )
-        return await submitAction(action, successMessage: "Approved")
+        return await submitAction(action, successMessage: L10n.t("banner.approved"))
     }
 
     @discardableResult
@@ -450,7 +462,7 @@ public final class CompanionStore {
                 reason: reason
             )
         )
-        return await submitAction(action, successMessage: "Denied")
+        return await submitAction(action, successMessage: L10n.t("banner.denied"))
     }
 
     @discardableResult
@@ -465,7 +477,7 @@ public final class CompanionStore {
                 note: note
             )
         )
-        return await submitAction(action, successMessage: "Sent \(option.label)")
+        return await submitAction(action, successMessage: L10n.f("banner.sent_option", option.label))
     }
 
     @discardableResult
@@ -482,7 +494,7 @@ public final class CompanionStore {
                 text: trimmed
             )
         )
-        return await submitAction(action, successMessage: "Reply sent")
+        return await submitAction(action, successMessage: L10n.t("banner.reply_sent"))
     }
 
     /// 标记指定条目已读（安全幂等，直接透传至后端 `inbox/user/read`）。
@@ -559,7 +571,7 @@ public final class CompanionStore {
             targetItemId: itemId,
             payload: payload
         )
-        _ = await submitAction(action, successMessage: "Action synced")
+        _ = await submitAction(action, successMessage: L10n.t("banner.action_synced"))
     }
 
     @discardableResult
@@ -576,7 +588,7 @@ public final class CompanionStore {
                 let receipt = try await adapter.executeAction(action, host: host)
                 await reloadPendingOfflineActions()
                 if receipt.isQueued {
-                    showBanner("Queued offline · will sync when reconnected", tone: .warning)
+                    showBanner(L10n.t("banner.queued_offline"), tone: .warning)
                 } else {
                     showBanner(successMessage, tone: .success)
                     if let refreshed = try? await adapter.fetchNeedsYou(host: host) {
@@ -613,12 +625,12 @@ public final class CompanionStore {
             optimisticallyResolvedIds.remove(action.targetItemId)
             let reason = pendingOfflineActions
                 .first(where: { $0.idempotencyKey == action.idempotencyKey })?
-                .lastError ?? "Action rejected by host"
+                .lastError ?? L10n.t("banner.action_rejected")
             showBanner(reason, tone: .error)
             publishWidgetSnapshot()
             return false
         } else {
-            showBanner("Queued offline · will sync when reconnected", tone: .warning)
+            showBanner(L10n.t("banner.queued_offline"), tone: .warning)
             return true
         }
     }
@@ -637,9 +649,9 @@ public final class CompanionStore {
             let deliveredCount = max(0, beforeCount - afterPending)
             if !silent {
                 if deliveredCount > 0 {
-                    showBanner("Synced \(deliveredCount) queued action(s)", tone: .success)
+                    showBanner(L10n.f("banner.synced_queued", deliveredCount), tone: .success)
                 } else if !failedKeys.isEmpty {
-                    showBanner("Some queued actions need attention", tone: .error)
+                    showBanner(L10n.t("banner.queued_attention"), tone: .error)
                 }
             }
             return QueueFlushReport(
@@ -657,9 +669,9 @@ public final class CompanionStore {
         pendingOfflineActions = await offlineQueue.pendingActions()
         if !silent {
             if !report.deliveredKeys.isEmpty {
-                showBanner("Synced \(report.deliveredKeys.count) queued action(s)", tone: .success)
+                showBanner(L10n.f("banner.synced_queued", report.deliveredKeys.count), tone: .success)
             } else if !report.failedKeys.isEmpty {
-                showBanner("Some queued actions need attention", tone: .error)
+                showBanner(L10n.t("banner.queued_attention"), tone: .error)
             }
         }
         return report
@@ -732,7 +744,7 @@ public final class CompanionStore {
 
         hosts = try await hostStore.upsert(record)
         hostStates[record.hostId] = .online
-        showBanner("Paired with \(record.displayName)", tone: .success)
+        showBanner(L10n.f("banner.paired_with", record.displayName), tone: .success)
         onHostPaired?(record)
         await refreshAll()
         return record
@@ -760,7 +772,7 @@ public final class CompanionStore {
             try? await hostStore.saveHosts(hosts)
         }
         showBanner(
-            effectiveUrl == nil ? "Remote relay cleared" : "Remote relay saved",
+            effectiveUrl == nil ? L10n.t("banner.relay_cleared") : L10n.t("banner.relay_saved"),
             tone: .success
         )
         await refreshAll()
@@ -789,7 +801,7 @@ public final class CompanionStore {
         }
         await reloadPendingOfflineActions()
         publishWidgetSnapshot()
-        showBanner("Disconnected \(host.displayName)", tone: .neutral)
+        showBanner(L10n.f("banner.disconnected", host.displayName), tone: .neutral)
     }
 
     public func registerAPNsTokenAcrossHosts(_ hexToken: String, sandbox: Bool) async {
@@ -811,7 +823,7 @@ public final class CompanionStore {
 
     public func loadDevicePublicKeyFingerprint() -> String {
         guard let identity = try? identityStore.loadOrCreateIdentity() else {
-            return "Unavailable"
+            return L10n.t("common.unavailable")
         }
         let key = identity.publicKeyBase64
         guard key.count > 16 else { return key }

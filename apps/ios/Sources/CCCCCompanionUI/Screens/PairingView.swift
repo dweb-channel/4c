@@ -38,6 +38,7 @@ public struct PairingView: View {
     }
 
     public var body: some View {
+        let _ = store.language
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: CompanionTheme.Spacing.lg) {
@@ -69,23 +70,23 @@ public struct PairingView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(CompanionTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Pair host")
+            .navigationTitle(L10n.t("pairing.title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L10n.t("common.cancel")) { dismiss() }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") {
+                    Button(L10n.t("common.done")) {
                         isPayloadFocused = false
                     }
                 }
                 if parsedPayload != nil {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Rescan") {
+                        Button(L10n.t("pairing.rescan")) {
                             withAnimation(CompanionMotion.snappy) {
                                 parsedPayload = nil
                                 errorMessage = nil
@@ -133,7 +134,7 @@ public struct PairingView: View {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.system(size: 34, weight: .light))
                         .foregroundStyle(CompanionTheme.inkTertiary)
-                    Text("Camera unavailable")
+                    Text(L10n.t("pairing.camera_unavailable"))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(CompanionTheme.inkSecondary)
                 }
@@ -143,7 +144,7 @@ public struct PairingView: View {
     private var manualPasteSection: some View {
         VStack(alignment: .leading, spacing: CompanionTheme.Spacing.sm) {
             HStack {
-                Text("Or paste pairing payload")
+                Text(L10n.t("pairing.paste_heading"))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
@@ -155,7 +156,7 @@ public struct PairingView: View {
                         rawQRInput = pasted
                         handleRawPayload(pasted)
                     } else {
-                        errorMessage = "Clipboard is empty."
+                        errorMessage = L10n.t("pairing.clipboard_empty")
                         CompanionHaptics.warning()
                     }
                 }
@@ -166,7 +167,7 @@ public struct PairingView: View {
                 #endif
             }
 
-            TextField("Paste QR JSON or cccc://pair link", text: $rawQRInput, axis: .vertical)
+            TextField(L10n.t("pairing.paste_placeholder"), text: $rawQRInput, axis: .vertical)
                 .lineLimit(2...5)
                 .font(.footnote.monospaced())
                 #if os(iOS)
@@ -188,7 +189,7 @@ public struct PairingView: View {
                 isPayloadFocused = false
                 handleRawPayload(rawQRInput)
             } label: {
-                Text("Continue")
+                Text(L10n.t("common.continue"))
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
@@ -212,11 +213,11 @@ public struct PairingView: View {
     private func confirmationCard(for payload: DevicePairingPayload) -> some View {
         VStack(alignment: .leading, spacing: CompanionTheme.Spacing.md) {
             VStack(alignment: .leading, spacing: 10) {
-                metaRow(label: "Host ID", value: payload.hostId, monospaced: true)
+                metaRow(label: L10n.t("pairing.host_id"), value: payload.hostId, monospaced: true)
                 if !payload.hostPublicKey.isEmpty {
                     Divider().overlay(CompanionTheme.hairline)
                     metaRow(
-                        label: "Host Key",
+                        label: L10n.t("pairing.host_key"),
                         value: truncatedFingerprint(payload.hostPublicKey),
                         monospaced: true
                     )
@@ -224,23 +225,23 @@ public struct PairingView: View {
                 if let relayURL = payload.relayURL {
                     Divider().overlay(CompanionTheme.hairline)
                     metaRow(
-                        label: "Encrypted Relay",
+                        label: L10n.t("transport.relay"),
                         value: relayURL.absoluteString,
                         monospaced: true
                     )
                 }
                 Divider().overlay(CompanionTheme.hairline)
                 metaRow(
-                    label: "Device Key",
+                    label: L10n.t("pairing.device_key"),
                     value: store.usesPerHostDeviceKeys
-                        ? "Generated per host (Ed25519)"
+                        ? L10n.t("pairing.per_host_generated")
                         : store.loadDevicePublicKeyFingerprint(),
                     monospaced: !store.usesPerHostDeviceKeys
                 )
                 if let scopes = payload.scopes, !scopes.isEmpty {
                     Divider().overlay(CompanionTheme.hairline)
                     HStack {
-                        Text("Scopes")
+                        Text(L10n.t("pairing.scopes"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(CompanionTheme.inkSecondary)
                         Spacer()
@@ -268,13 +269,17 @@ public struct PairingView: View {
             )
 
             VStack(alignment: .leading, spacing: CompanionTheme.Spacing.xs) {
-                Text(payload.relayURL == nil ? "Host address" : "LAN address (optional)")
+                Text(
+                    payload.relayURL == nil
+                        ? L10n.t("pairing.host_address")
+                        : L10n.t("pairing.lan_address_optional")
+                )
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 TextField(
                     payload.relayURL == nil
-                        ? "http://192.168.1.24:8848"
-                        : "Leave blank to pair over Encrypted Relay",
+                        ? L10n.t("pairing.lan_address_placeholder")
+                        : L10n.t("pairing.relay_only_placeholder"),
                     text: $endpointString
                 )
                     .font(.subheadline.monospaced())
@@ -294,11 +299,11 @@ public struct PairingView: View {
                     )
 
                 if payload.relayURL != nil || store.usesPerHostDeviceKeys {
-                    Text("Relay access token (optional)")
+                    Text(L10n.t("pairing.relay_token_label"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(CompanionTheme.inkSecondary)
                         .padding(.top, 4)
-                    SecureField("Optional relay passphrase", text: $relayAuthToken)
+                    SecureField(L10n.t("pairing.relay_token_placeholder"), text: $relayAuthToken)
                         .font(.subheadline.monospaced())
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -315,11 +320,11 @@ public struct PairingView: View {
                         )
                 }
 
-                Text("Host name")
+                Text(L10n.t("pairing.host_name"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
                     .padding(.top, 4)
-                TextField("Mac Studio", text: $hostDisplayName)
+                TextField(L10n.t("pairing.host_name_placeholder"), text: $hostDisplayName)
                     .font(.subheadline)
                     .padding(11)
                     .background(
@@ -331,11 +336,11 @@ public struct PairingView: View {
                             .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
                     )
 
-                Text("This device")
+                Text(L10n.t("pairing.this_device"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
                     .padding(.top, 4)
-                TextField("iPhone", text: $deviceName)
+                TextField(L10n.t("pairing.this_device_placeholder"), text: $deviceName)
                     .font(.subheadline)
                     .padding(11)
                     .background(
@@ -355,7 +360,7 @@ public struct PairingView: View {
                     if isSubmitting {
                         ProgressView().tint(CompanionTheme.inkInverse)
                     }
-                    Text(isSubmitting ? "Pairing…" : "Pair with Ed25519 key")
+                    Text(isSubmitting ? L10n.t("pairing.submitting") : L10n.t("pairing.submit"))
                         .font(.body.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -411,7 +416,7 @@ public struct PairingView: View {
         let overrideURL: URL?
         if trimmedEndpoint.isEmpty {
             guard payload.baseURL != nil || payload.relayURL != nil else {
-                errorMessage = "Enter a valid http:// or https:// host address."
+                errorMessage = L10n.t("pairing.invalid_address")
                 return
             }
             overrideURL = nil
@@ -420,7 +425,7 @@ public struct PairingView: View {
                   let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https"
             else {
-                errorMessage = "Enter a valid http:// or https:// host address."
+                errorMessage = L10n.t("pairing.invalid_address")
                 return
             }
             overrideURL = url

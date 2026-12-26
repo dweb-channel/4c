@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "CCCC ホストに表示されたペアリング用 QR コードをスキャンします。";
+"NSFaceIDUsageDescription" = "ホストからの依頼を確認・承認する前に CCCC のロックを解除します。";
+"NSLocalNetworkUsageDescription" = "ローカルネットワーク上のペアリング済み CCCC ホストへ直接接続します。";
+"NSMicrophoneUsageDescription" = "エージェントへの返信を音声で入力します。";
+"NSSpeechRecognitionUsageDescription" = "デバイス上で音声をテキスト返信に変換します。";

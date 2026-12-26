@@ -19,10 +19,10 @@ public enum NeedsYouKind: String, Codable, Sendable, Hashable, CaseIterable {
 
     public var shortLabel: String {
         switch self {
-        case .waitingApproval: return "Approval"
-        case .waitingReply: return "Reply"
-        case .memberError: return "Error"
-        case .doneUnread: return "Done"
+        case .waitingApproval: return L10n.t("kind.approval")
+        case .waitingReply: return L10n.t("kind.reply")
+        case .memberError: return L10n.t("kind.error")
+        case .doneUnread: return L10n.t("kind.done")
         }
     }
 
@@ -56,9 +56,9 @@ public enum InboxSectionBucket: String, Codable, Sendable, CaseIterable, Identif
 
     public var title: String {
         switch self {
-        case .needsYou: return "Needs you"
-        case .working: return "Working"
-        case .settled: return "Settled"
+        case .needsYou: return L10n.t("bucket.needs_you")
+        case .working: return L10n.t("bucket.working")
+        case .settled: return L10n.t("bucket.settled")
         }
     }
 }

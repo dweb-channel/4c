@@ -8,9 +8,9 @@ public enum HostTransportMode: String, Codable, Sendable, Hashable {
 
     public var displayLabel: String {
         switch self {
-        case .direct: return "LAN Direct"
-        case .relay: return "Encrypted Relay"
-        case .offline: return "Offline"
+        case .direct: return L10n.t("transport.direct")
+        case .relay: return L10n.t("transport.relay")
+        case .offline: return L10n.t("transport.offline")
         }
     }
 }
@@ -31,10 +31,10 @@ public enum HostConnectionState: Codable, Sendable, Equatable {
 
     public var label: String {
         switch self {
-        case .online: return "Connected"
-        case .syncing: return "Syncing"
-        case .offline: return "Offline"
-        case .revoked: return "Revoked"
+        case .online: return L10n.t("connection.connected")
+        case .syncing: return L10n.t("connection.syncing")
+        case .offline: return L10n.t("connection.offline")
+        case .revoked: return L10n.t("connection.revoked")
         }
     }
 }

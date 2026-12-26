@@ -24,6 +24,7 @@ public struct ActionDetailSheet: View {
     }
 
     public var body: some View {
+        let _ = store.language
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
@@ -47,7 +48,7 @@ public struct ActionDetailSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
+                    Button(L10n.t("common.close")) {
                         dictation.stop()
                         dismiss()
                     }
@@ -122,7 +123,7 @@ public struct ActionDetailSheet: View {
                         dismiss()
                     }
                 } label: {
-                    Label("Approve", systemImage: "checkmark")
+                    Label(L10n.t("action.approve"), systemImage: "checkmark")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -141,7 +142,7 @@ public struct ActionDetailSheet: View {
                         dismiss()
                     }
                 } label: {
-                    Text("Deny")
+                    Text(L10n.t("action.deny"))
                         .font(.body.weight(.semibold))
                         .frame(minWidth: 96)
                         .padding(.vertical, 12)
@@ -192,7 +193,7 @@ public struct ActionDetailSheet: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(CompanionTheme.inkPrimary)
                                     if option.isRecommended {
-                                        Text("Recommended")
+                                        Text(L10n.t("action.recommended"))
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(CompanionTheme.settledEmerald)
                                     }
@@ -232,7 +233,7 @@ public struct ActionDetailSheet: View {
                     dismiss()
                 }
             } label: {
-                Label("Mark as read", systemImage: "checkmark")
+                Label(L10n.t("action.mark_read"), systemImage: "checkmark")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
@@ -263,7 +264,7 @@ public struct ActionDetailSheet: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text("Recent group context")
+                    Text(L10n.t("detail.recent_context"))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(CompanionTheme.inkSecondary)
                     Spacer()
@@ -285,7 +286,7 @@ public struct ActionDetailSheet: View {
             if showGroupContext {
                 let messages = store.threadMessagesByKey[threadKey] ?? []
                 if messages.isEmpty && !store.loadingThreadKeys.contains(threadKey) {
-                    Text("No recent messages loaded.")
+                    Text(L10n.t("detail.no_recent_messages"))
                         .font(.caption)
                         .foregroundStyle(CompanionTheme.inkTertiary)
                 } else {
@@ -364,10 +365,16 @@ public struct ActionDetailSheet: View {
                         )
                 }
                 .buttonStyle(TactileButtonStyle())
-                .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate reply")
+                .accessibilityLabel(
+                    dictation.isRecording
+                        ? L10n.t("detail.dictate_stop_a11y")
+                        : L10n.t("detail.dictate_start_a11y")
+                )
 
                 TextField(
-                    row.item.kind == .waitingApproval ? "Optional note…" : "Reply to \(row.item.actorId)…",
+                    row.item.kind == .waitingApproval
+                        ? L10n.t("detail.optional_note")
+                        : L10n.f("detail.reply_placeholder", row.item.actorId),
                     text: $replyText,
                     axis: .vertical
                 )
@@ -411,7 +418,7 @@ public struct ActionDetailSheet: View {
                 }
                 .disabled(normalizedReplyOrNil == nil)
                 .buttonStyle(TactileButtonStyle())
-                .accessibilityLabel("Send reply")
+                .accessibilityLabel(L10n.t("detail.reply_a11y_send"))
             }
             .padding(.horizontal, CompanionTheme.Spacing.md)
             .padding(.vertical, 10)

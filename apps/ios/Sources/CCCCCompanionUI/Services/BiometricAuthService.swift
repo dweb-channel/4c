@@ -1,3 +1,4 @@
+import CCCCCompanionCore
 import Foundation
 import LocalAuthentication
 import Observation
@@ -34,7 +35,7 @@ public final class BiometricAuthService {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
         case .opticID: return "Optic ID"
-        default: return "Passcode"
+        default: return L10n.t("biometric.passcode")
         }
     }
 
@@ -62,8 +63,8 @@ public final class BiometricAuthService {
         }
         lastError = nil
         let context = LAContext()
-        context.localizedCancelTitle = "Cancel"
-        let reason = "Unlock CCCC Companion to review and approve host requests."
+        context.localizedCancelTitle = L10n.t("common.cancel")
+        let reason = L10n.t("biometric.reason")
 
         var policyError: NSError?
         let policy: LAPolicy = context.canEvaluatePolicy(

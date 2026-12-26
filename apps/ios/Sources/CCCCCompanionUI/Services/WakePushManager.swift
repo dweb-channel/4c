@@ -35,16 +35,21 @@ public final class WakePushManager: NSObject {
         }
     }
 
+    /// 语言切换后刷新系统交互式通知按钮文案。
+    public func refreshInteractiveCategories() {
+        registerInteractiveCategories(on: UNUserNotificationCenter.current())
+    }
+
     /// 注册交互式通知类别（锁屏/下拉通知直接一键 Approve/Deny 或输入文字回复）。
     public func registerInteractiveCategories(on center: UNUserNotificationCenter) {
         let approveAction = UNNotificationAction(
             identifier: CompanionNotificationIdentifiers.approveAction,
-            title: "Approve",
+            title: L10n.t("action.approve"),
             options: []
         )
         let denyAction = UNNotificationAction(
             identifier: CompanionNotificationIdentifiers.denyAction,
-            title: "Deny",
+            title: L10n.t("action.deny"),
             options: [.destructive]
         )
         let approvalCategory = UNNotificationCategory(
@@ -56,10 +61,10 @@ public final class WakePushManager: NSObject {
 
         let quickReplyAction = UNTextInputNotificationAction(
             identifier: CompanionNotificationIdentifiers.quickReplyAction,
-            title: "Reply",
+            title: L10n.t("action.reply"),
             options: [],
-            textInputButtonTitle: "Send",
-            textInputPlaceholder: "Reply to agent…"
+            textInputButtonTitle: L10n.t("action.send"),
+            textInputPlaceholder: L10n.t("notify.reply_placeholder")
         )
         let replyCategory = UNNotificationCategory(
             identifier: CompanionNotificationIdentifiers.replyCategory,

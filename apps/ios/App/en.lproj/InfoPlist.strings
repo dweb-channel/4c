@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Scan pairing QR codes shown on your CCCC host.";
+"NSFaceIDUsageDescription" = "Unlock CCCC Companion before reviewing or approving host requests.";
+"NSLocalNetworkUsageDescription" = "Connect directly to paired CCCC hosts on your local network.";
+"NSMicrophoneUsageDescription" = "Dictate quick replies to agents.";
+"NSSpeechRecognitionUsageDescription" = "Convert your voice into quick replies on device.";

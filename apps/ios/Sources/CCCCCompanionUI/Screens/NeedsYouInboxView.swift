@@ -35,6 +35,7 @@ public struct NeedsYouInboxView: View {
     }
 
     public var body: some View {
+        let _ = store.language
         ScrollView {
             LazyVStack(alignment: .leading, spacing: CompanionTheme.Spacing.md, pinnedViews: []) {
                 // 顶部一行极简连接状态（全健康时克制交代，有异常/离线待发时一键直达处理）
@@ -70,31 +71,31 @@ public struct NeedsYouInboxView: View {
         .searchable(
             text: $store.searchQuery,
             placement: .navigationBarDrawer(displayMode: .automatic),
-            prompt: "Search"
+            prompt: L10n.t("common.search")
         )
         #else
         .searchable(
             text: $store.searchQuery,
             placement: .automatic,
-            prompt: "Search"
+            prompt: L10n.t("common.search")
         )
         #endif
-        .navigationTitle("Needs you")
+        .navigationTitle(L10n.t("inbox.title"))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: onOpenHosts) {
-                    Text("Hosts")
+                    Text(L10n.t("inbox.hosts_button"))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(CompanionTheme.inkPrimary)
                 }
-                .accessibilityLabel("Manage paired hosts")
+                .accessibilityLabel(L10n.t("inbox.manage_hosts_a11y"))
 
                 Button(action: onOpenPairing) {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.body.weight(.medium))
                         .foregroundStyle(CompanionTheme.inkPrimary)
                 }
-                .accessibilityLabel("Scan pairing QR code")
+                .accessibilityLabel(L10n.t("inbox.scan_qr_a11y"))
             }
         }
     }
@@ -116,10 +117,10 @@ public struct NeedsYouInboxView: View {
                 }
                 .buttonStyle(.plain)
             } else if !store.pendingOfflineActions.isEmpty {
-                Text("\(store.pendingOfflineActions.count) queued offline")
+                Text(L10n.f("inbox.queued_offline_count", store.pendingOfflineActions.count))
                     .font(.footnote)
                     .foregroundStyle(CompanionTheme.inkSecondary)
-                Button("Retry") {
+                Button(L10n.t("common.retry")) {
                     Task { await store.flushOfflineQueue() }
                 }
                 .font(.footnote.weight(.medium))
@@ -143,17 +144,17 @@ public struct NeedsYouInboxView: View {
 
     private var healthySummaryText: String {
         if store.hosts.count == 1, let only = store.hosts.first {
-            return "Connected to \(only.displayName)"
+            return L10n.f("inbox.connected_to_host", only.displayName)
         }
-        return "\(store.hosts.count) hosts connected"
+        return L10n.f("inbox.hosts_connected_count", store.hosts.count)
     }
 
     private var unhealthySummaryText: String {
         let count = store.unhealthyHosts.count
         if count == 1, let first = store.unhealthyHosts.first {
-            return "\(first.displayName) unreachable"
+            return L10n.f("inbox.host_unreachable_single", first.displayName)
         }
-        return "\(count) hosts unreachable"
+        return L10n.f("inbox.hosts_unreachable_count", count)
     }
 
     // MARK: - Primary Needs You Stream
@@ -163,15 +164,17 @@ public struct NeedsYouInboxView: View {
         if store.hosts.isEmpty {
             CompanionEmptyStateView(
                 icon: "qrcode.viewfinder",
-                title: "No hosts paired",
-                actionTitle: "Pair a host",
+                title: L10n.t("inbox.empty_no_hosts"),
+                actionTitle: L10n.t("inbox.empty_pair_action"),
                 action: onOpenPairing
             )
             .padding(.top, CompanionTheme.Spacing.xl)
         } else if store.needsYouRows.isEmpty {
             CompanionEmptyStateView(
                 icon: "checkmark.circle",
-                title: store.searchQuery.isEmpty ? "All clear" : "No matching items"
+                title: store.searchQuery.isEmpty
+                    ? L10n.t("inbox.empty_all_clear")
+                    : L10n.t("inbox.empty_no_matches")
             )
             .padding(.top, CompanionTheme.Spacing.xl)
         } else {
@@ -267,7 +270,7 @@ public struct NeedsYouInboxView: View {
 
                                 Spacer()
 
-                                Text("\(group.runningCount) active")
+                                Text(L10n.f("inbox.working_active_count", group.runningCount))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(CompanionTheme.inkTertiary)
                             }

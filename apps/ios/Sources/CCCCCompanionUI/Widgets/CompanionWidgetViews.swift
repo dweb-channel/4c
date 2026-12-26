@@ -20,9 +20,10 @@ public struct NeedsYouWidgetContentView: View {
     }
 
     public var body: some View {
+        let lang = CompanionLanguagePreference.reloadFromStorage()
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Needs you")
+                Text(L10n.t("inbox.title", language: lang))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
@@ -41,19 +42,19 @@ public struct NeedsYouWidgetContentView: View {
                     HStack(spacing: 8) {
                         if snapshot.waitingApprovalCount > 0 {
                             miniCount(
-                                "\(snapshot.waitingApprovalCount) approval",
+                                L10n.f("widget.approval_count", snapshot.waitingApprovalCount, language: lang),
                                 color: CompanionTheme.approvalAmber
                             )
                         }
                         if snapshot.waitingReplyCount > 0 {
                             miniCount(
-                                "\(snapshot.waitingReplyCount) reply",
+                                L10n.f("widget.reply_count", snapshot.waitingReplyCount, language: lang),
                                 color: CompanionTheme.inkPrimary
                             )
                         }
                         if snapshot.memberErrorCount > 0 {
                             miniCount(
-                                "\(snapshot.memberErrorCount) error",
+                                L10n.f("widget.error_count", snapshot.memberErrorCount, language: lang),
                                 color: CompanionTheme.errorCrimson
                             )
                         }
@@ -82,7 +83,7 @@ public struct NeedsYouWidgetContentView: View {
                     }
                 }
             } else if snapshot.totalNeedsYouCount == 0 {
-                Text("All clear across hosts")
+                Text(L10n.t("widget.all_clear_hosts", language: lang))
                     .font(.caption)
                     .foregroundStyle(CompanionTheme.inkTertiary)
             } else if isCompact, let first = snapshot.topItems.first {
@@ -117,6 +118,7 @@ public struct NeedsYouLiveActivityLockScreenView: View {
     }
 
     public var body: some View {
+        let lang = CompanionLanguagePreference.reloadFromStorage()
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -139,7 +141,7 @@ public struct NeedsYouLiveActivityLockScreenView: View {
                 Text("\(state.totalNeedsYouCount)")
                     .font(.title2.weight(.bold).monospacedDigit())
                     .foregroundStyle(CompanionTheme.inkPrimary)
-                Text("waiting")
+                Text(L10n.t("widget.waiting_label", language: lang))
                     .font(.caption2)
                     .foregroundStyle(CompanionTheme.inkTertiary)
             }

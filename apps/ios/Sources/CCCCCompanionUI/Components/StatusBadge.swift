@@ -3,6 +3,7 @@ import SwiftUI
 
 /// 极简语义状态胶囊，只传递类型与紧急程度，绝不堆叠装饰。
 public struct KindPill: View {
+    @Environment(\.locale) private var locale
     private let kind: NeedsYouKind
 
     public init(kind: NeedsYouKind) {
@@ -10,6 +11,7 @@ public struct KindPill: View {
     }
 
     public var body: some View {
+        let _ = locale
         let tint = CompanionTheme.tint(for: kind)
         HStack(spacing: 4) {
             Circle()
@@ -30,6 +32,7 @@ public struct KindPill: View {
 
 /// Host 在线/离线/撤销指示圆点。
 public struct HostStatusDot: View {
+    @Environment(\.locale) private var locale
     private let state: HostConnectionState
 
     public init(state: HostConnectionState) {
@@ -37,6 +40,7 @@ public struct HostStatusDot: View {
     }
 
     public var body: some View {
+        let _ = locale
         Circle()
             .fill(color)
             .frame(width: 7, height: 7)

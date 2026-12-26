@@ -432,6 +432,24 @@ struct CoreEngineTests {
         #expect(CompanionAppGroup.sanitizeIdentifier("$(CCCC_APP_GROUP_ID)") == nil)
         #expect(CompanionAppGroup.sanitizeIdentifier("group.com.acme.cccc") == "group.com.acme.cccc")
     }
+
+    @Test("Localization covers English, Simplified Chinese, and Japanese with zero missing keys")
+    func trilingualLocalizationCompleteness() {
+        #expect(L10n.missingKeys(for: .en).isEmpty)
+        #expect(L10n.missingKeys(for: .zhHans).isEmpty)
+        #expect(L10n.missingKeys(for: .ja).isEmpty)
+
+        #expect(CompanionLanguage.resolveSystemPreferred(["zh-Hans-CN", "en-US"]) == .zhHans)
+        #expect(CompanionLanguage.resolveSystemPreferred(["ja-JP", "en-US"]) == .ja)
+        #expect(CompanionLanguage.resolveSystemPreferred(["en-GB"]) == .en)
+        #expect(CompanionLanguage.resolveSystemPreferred(["fr-FR"]) == .en)
+
+        #expect(L10n.t("inbox.title", language: .en) == "Needs you")
+        #expect(L10n.t("inbox.title", language: .zhHans) == "待你处理")
+        #expect(L10n.t("inbox.title", language: .ja) == "要対応")
+        #expect(L10n.f("inbox.connected_to_host", "Mac Studio", language: .zhHans) == "已连接 Mac Studio")
+        #expect(L10n.f("inbox.connected_to_host", "Mac Studio", language: .ja) == "Mac Studio に接続中")
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {

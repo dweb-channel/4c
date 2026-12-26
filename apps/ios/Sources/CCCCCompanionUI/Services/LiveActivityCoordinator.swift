@@ -63,8 +63,8 @@ public final class LiveActivityCoordinator {
             waitingApprovalCount: snapshot.waitingApprovalCount,
             waitingReplyCount: snapshot.waitingReplyCount,
             memberErrorCount: snapshot.memberErrorCount,
-            leadHostName: lead?.hostName ?? "All clear",
-            leadSummary: lead?.summary ?? "No pending items across hosts"
+            leadHostName: lead?.hostName ?? L10n.t("inbox.empty_all_clear"),
+            leadSummary: lead?.summary ?? L10n.t("widget.no_pending_hosts")
         )
 
         Task {

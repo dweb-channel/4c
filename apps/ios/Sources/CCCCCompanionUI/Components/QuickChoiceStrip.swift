@@ -6,6 +6,7 @@ import SwiftUI
 /// - `waitingReply` 且含快捷选项：最多 3 个轻盈紧凑快选条，去重边框；
 /// - 普通待回复 / 异常：不堆叠冗余按钮，轻点整行直达 `ActionDetailSheet`。
 public struct QuickChoiceStrip: View {
+    @Environment(\.locale) private var locale
     let item: NeedsYouItem
     let onApprove: () -> Void
     let onDeny: () -> Void
@@ -39,11 +40,12 @@ public struct QuickChoiceStrip: View {
     }
 
     public var body: some View {
+        let _ = locale
         switch item.kind {
         case .waitingApproval:
             HStack(spacing: 8) {
                 Button(action: onApprove) {
-                    Text("Approve")
+                    Text(L10n.t("action.approve"))
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
@@ -56,7 +58,7 @@ public struct QuickChoiceStrip: View {
                 .buttonStyle(TactileButtonStyle())
 
                 Button(action: onDeny) {
-                    Text("Deny")
+                    Text(L10n.t("action.deny"))
                         .font(.footnote.weight(.medium))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)

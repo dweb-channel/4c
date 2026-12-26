@@ -17,27 +17,27 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .hostUnreachable(let detail):
-            return "Host unreachable: \(detail)"
+            return L10n.f("error.host_unreachable", detail)
         case .unauthorizedRevoked:
-            return "Device access was revoked on this host."
+            return L10n.t("error.unauthorized_revoked")
         case .insufficientScope(let scope):
-            return "This device does not have '\(scope.rawValue)' permission on this host."
+            return L10n.f("error.insufficient_scope", scope.displayName)
         case .invalidPairingPayload(let reason):
-            return "Invalid pairing code: \(reason)"
+            return L10n.f("error.invalid_pairing", reason)
         case .pairingExpired:
-            return "This pairing code has expired. Generate a new QR code on your host."
+            return L10n.t("error.pairing_expired")
         case .invalidResponse(let detail):
-            return "Unexpected host response: \(detail)"
+            return L10n.f("error.invalid_response", detail)
         case .serverRejected(_, let message):
             return message
         case .missingHostCredential:
-            return "Missing device credential in Keychain. Pair this host again."
+            return L10n.t("error.missing_credential")
         case .conflict(let detail):
-            return "Action conflict: \(detail)"
+            return L10n.f("error.conflict", detail)
         case .hostMismatch:
-            return "A different host answered at this address."
+            return L10n.t("error.host_mismatch")
         case .secureStorage(let detail):
-            return "Secure storage unavailable: \(detail)"
+            return L10n.f("error.secure_storage", detail)
         }
     }
 

@@ -29,6 +29,7 @@ public struct HostsManagementView: View {
     }
 
     public var body: some View {
+        let _ = store.language
         NavigationStack {
             List {
                 // 顶部一行极简连接状态交代
@@ -47,14 +48,14 @@ public struct HostsManagementView: View {
                 // 已配对 Hosts
                 Section {
                     if store.hosts.isEmpty {
-                        Button("Pair your first host", action: onOpenPairing)
+                        Button(L10n.t("hosts.pair_first"), action: onOpenPairing)
                     } else {
                         ForEach(store.hosts) { host in
                             hostRow(host)
                         }
                     }
                 } header: {
-                    Text("Paired hosts")
+                    Text(L10n.t("hosts.section_paired"))
                 }
 
                 // 离线待同步操作队列
@@ -63,9 +64,9 @@ public struct HostsManagementView: View {
                         ForEach(store.pendingOfflineActions) { action in
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(action.payload.actionName.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    Text(localizedActionName(action.payload.actionName))
                                         .font(.subheadline.weight(.medium))
-                                    Text(action.lastError ?? "Waiting for host connection")
+                                    Text(action.lastError ?? L10n.t("hosts.waiting_connection"))
                                         .font(.caption)
                                         .foregroundStyle(
                                             action.status == .failed
@@ -74,7 +75,7 @@ public struct HostsManagementView: View {
                                         )
                                 }
                                 Spacer()
-                                Button("Drop") {
+                                Button(L10n.t("common.drop")) {
                                     Task {
                                         await store.discardOfflineAction(idempotencyKey: action.idempotencyKey)
                                     }
@@ -84,37 +85,45 @@ public struct HostsManagementView: View {
                             }
                         }
 
-                        Button("Retry queued actions") {
+                        Button(L10n.t("hosts.retry_queued")) {
                             Task { await store.flushOfflineQueue() }
                         }
                     } header: {
-                        Text("Offline queue")
+                        Text(L10n.t("hosts.section_offline_queue"))
                     }
                 }
 
                 // 设备安全与原生能力
                 Section {
+                    Picker(selection: $store.language) {
+                        ForEach(CompanionLanguage.allCases) { option in
+                            Text(option.nativeDisplayName).tag(option)
+                        }
+                    } label: {
+                        Label(L10n.t("language.title"), systemImage: "globe")
+                    }
+
                     Toggle(isOn: $biometric.isLockEnabled) {
                         Label(
-                            "\(biometric.biometryDisplayName) lock",
+                            L10n.f("hosts.biometric_lock", biometric.biometryDisplayName),
                             systemImage: biometric.biometrySystemImage
                         )
                     }
 
                     HStack {
-                        Label("Wake-only notifications", systemImage: "bell.badge")
+                        Label(L10n.t("hosts.wake_notifications"), systemImage: "bell.badge")
                         Spacer()
                         switch pushManager.authorizationStatus {
                         case .authorized, .provisional, .ephemeral:
-                            Text(pushManager.apnsHexToken == nil ? "Enabled" : "APNs ready")
+                            Text(pushManager.apnsHexToken == nil ? L10n.t("common.enabled") : L10n.t("hosts.apns_ready"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(CompanionTheme.settledEmerald)
                         case .denied:
-                            Text("Denied in Settings")
+                            Text(L10n.t("hosts.denied_in_settings"))
                                 .font(.caption)
                                 .foregroundStyle(CompanionTheme.errorCrimson)
                         default:
-                            Button("Enable") {
+                            Button(L10n.t("common.enable")) {
                                 Task { await pushManager.requestPermissionAndRegister() }
                             }
                             .font(.caption.weight(.semibold))
@@ -123,29 +132,29 @@ public struct HostsManagementView: View {
 
                     HStack {
                         Label(
-                            store.usesPerHostDeviceKeys ? "Device keys" : "Device key",
+                            store.usesPerHostDeviceKeys ? L10n.t("hosts.device_keys") : L10n.t("hosts.device_key"),
                             systemImage: "key"
                         )
                         Spacer()
                         Text(
                             store.usesPerHostDeviceKeys
-                                ? "Per-host Ed25519"
+                                ? L10n.t("hosts.per_host_ed25519")
                                 : store.loadDevicePublicKeyFingerprint()
                         )
                         .font(store.usesPerHostDeviceKeys ? .caption : .caption.monospaced())
                         .foregroundStyle(CompanionTheme.inkSecondary)
                     }
                 } header: {
-                    Text("Device & security")
+                    Text(L10n.t("hosts.section_security"))
                 }
             }
-            .navigationTitle("Hosts")
+            .navigationTitle(L10n.t("hosts.title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button(L10n.t("common.done")) { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -154,33 +163,34 @@ public struct HostsManagementView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Pair another host")
+                    .accessibilityLabel(L10n.t("hosts.pair_another_a11y"))
                 }
             }
             .sheet(item: $hostEditingRelay) { host in
                 RemoteRelayConfigSheet(host: host, store: store)
+                    .environment(\.locale, store.resolvedLocale)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
             .confirmationDialog(
-                "Disconnect \(hostPendingRevoke?.displayName ?? "host")?",
+                L10n.f("hosts.disconnect_confirm_title", hostPendingRevoke?.displayName ?? L10n.t("relay.host_label")),
                 isPresented: Binding(
                     get: { hostPendingRevoke != nil },
                     set: { if !$0 { hostPendingRevoke = nil } }
                 ),
                 titleVisibility: .visible
             ) {
-                Button("Revoke & disconnect", role: .destructive) {
+                Button(L10n.t("hosts.disconnect_confirm_action"), role: .destructive) {
                     if let target = hostPendingRevoke {
                         Task { await store.revokeAndRemoveHost(target) }
                     }
                     hostPendingRevoke = nil
                 }
-                Button("Cancel", role: .cancel) {
+                Button(L10n.t("common.cancel"), role: .cancel) {
                     hostPendingRevoke = nil
                 }
             } message: {
-                Text("Revokes this device token on that host and clears its local queue. Other hosts remain unaffected.")
+                Text(L10n.t("hosts.disconnect_confirm_message"))
             }
         }
     }
@@ -192,15 +202,17 @@ public struct HostsManagementView: View {
     }
 
     private var overallStatusText: String {
-        if store.hosts.isEmpty { return "No hosts paired" }
+        if store.hosts.isEmpty { return L10n.t("hosts.status_none") }
         let unhealthy = store.unhealthyHosts.count
         if unhealthy == 0 {
             if store.hosts.count == 1, let only = store.hosts.first {
-                return only.transportMode == .relay ? "Connected via Encrypted Relay" : "Connected"
+                return only.transportMode == .relay
+                    ? L10n.t("hosts.status_connected_relay")
+                    : L10n.t("connection.connected")
             }
-            return "All \(store.hosts.count) hosts connected"
+            return L10n.f("hosts.status_all_connected", store.hosts.count)
         }
-        return "\(unhealthy) of \(store.hosts.count) hosts unreachable"
+        return L10n.f("hosts.status_some_unreachable", unhealthy, store.hosts.count)
     }
 
     private func hostRow(_ host: HostRecord) -> some View {
@@ -218,7 +230,7 @@ public struct HostsManagementView: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(CompanionTheme.inkPrimary)
                 if host.isDemo {
-                    Text("Preview")
+                    Text(L10n.t("common.preview"))
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(CompanionTheme.inkTertiary)
                 }
@@ -248,7 +260,7 @@ public struct HostsManagementView: View {
             }
 
             if !host.isDemo && !host.deviceId.isEmpty {
-                Text("Device · \(abbreviatedDeviceId(host.deviceId))")
+                Text(L10n.f("hosts.device_prefix", abbreviatedDeviceId(host.deviceId)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(CompanionTheme.inkTertiary)
                     .lineLimit(1)
@@ -260,14 +272,14 @@ public struct HostsManagementView: View {
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
                 if !host.isDemo {
-                    Button("Remote Relay") {
+                    Button(L10n.t("hosts.remote_relay")) {
                         hostEditingRelay = host
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(CompanionTheme.inkPrimary)
                     .buttonStyle(.borderless)
                 }
-                Button("Disconnect") {
+                Button(L10n.t("hosts.disconnect")) {
                     hostPendingRevoke = host
                 }
                 .font(.caption.weight(.medium))
@@ -291,11 +303,11 @@ public struct HostsManagementView: View {
     ) -> (label: String, dotColor: Color, textColor: Color) {
         switch state {
         case .revoked:
-            return ("Revoked", CompanionTheme.errorCrimson, CompanionTheme.errorCrimson)
+            return (L10n.t("connection.revoked"), CompanionTheme.errorCrimson, CompanionTheme.errorCrimson)
         case .offline:
             return (HostTransportMode.offline.displayLabel, CompanionTheme.inkTertiary, CompanionTheme.inkSecondary)
         case .syncing:
-            return ("Syncing", CompanionTheme.approvalAmber, CompanionTheme.inkSecondary)
+            return (L10n.t("connection.syncing"), CompanionTheme.approvalAmber, CompanionTheme.inkSecondary)
         case .online:
             switch host.transportMode {
             case .direct:
@@ -315,9 +327,19 @@ public struct HostsManagementView: View {
             if isPlaceholderBase || relay == baseStr {
                 return relay
             }
-            return "\(baseStr) · Relay configured"
+            return L10n.f("hosts.relay_configured_suffix", baseStr)
         }
         return isPlaceholderBase ? "" : baseStr
+    }
+
+    private func localizedActionName(_ raw: String) -> String {
+        switch raw {
+        case "approve": return L10n.t("action.approve")
+        case "deny": return L10n.t("action.deny")
+        case "reply", "select_option": return L10n.t("action.reply")
+        case "mark_read": return L10n.t("action.mark_read")
+        default: return raw.replacingOccurrences(of: "_", with: " ").capitalized
+        }
     }
 
     private func abbreviatedDeviceId(_ id: String) -> String {
@@ -344,18 +366,19 @@ private struct RemoteRelayConfigSheet: View {
     }
 
     var body: some View {
+        let _ = store.language
         NavigationStack {
             Form {
                 Section {
                     HStack {
-                        Text("Host")
+                        Text(L10n.t("relay.host_label"))
                             .foregroundStyle(CompanionTheme.inkSecondary)
                         Spacer()
                         Text(host.displayName)
                             .foregroundStyle(CompanionTheme.inkPrimary)
                     }
                     HStack {
-                        Text("Status")
+                        Text(L10n.t("relay.status_label"))
                             .foregroundStyle(CompanionTheme.inkSecondary)
                         Spacer()
                         Text(host.transportMode.displayLabel)
@@ -367,7 +390,7 @@ private struct RemoteRelayConfigSheet: View {
                     }
                     if let fingerprint = host.e2eeFingerprint, !fingerprint.isEmpty {
                         HStack {
-                            Text("E2EE Fingerprint")
+                            Text(L10n.t("relay.e2ee_fingerprint"))
                                 .foregroundStyle(CompanionTheme.inkSecondary)
                             Spacer()
                             Text(fingerprint)
@@ -378,7 +401,7 @@ private struct RemoteRelayConfigSheet: View {
                 }
 
                 Section {
-                    TextField("https://relay.example.com", text: $relayURLText)
+                    TextField(L10n.t("relay.url_placeholder"), text: $relayURLText)
                         .font(.subheadline.monospaced())
                         #if os(iOS)
                         .keyboardType(.URL)
@@ -386,16 +409,16 @@ private struct RemoteRelayConfigSheet: View {
                         #endif
                         .autocorrectionDisabled()
 
-                    SecureField("Relay access token (optional)", text: $relayTokenText)
+                    SecureField(L10n.t("relay.token_placeholder"), text: $relayTokenText)
                         .font(.subheadline.monospaced())
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
                 } header: {
-                    Text("Remote Relay")
+                    Text(L10n.t("relay.title"))
                 } footer: {
-                    Text("Traffic through the relay is end-to-end encrypted. Leave the address empty to use LAN direct only.")
+                    Text(L10n.t("relay.footer"))
                 }
 
                 if let errorMessage {
@@ -408,23 +431,23 @@ private struct RemoteRelayConfigSheet: View {
 
                 if host.relayUrl != nil {
                     Section {
-                        Button("Clear Remote Relay", role: .destructive) {
+                        Button(L10n.t("relay.clear_action"), role: .destructive) {
                             saveRelay(url: nil, token: nil)
                         }
                         .disabled(isSaving)
                     }
                 }
             }
-            .navigationTitle("Remote Relay")
+            .navigationTitle(L10n.t("relay.title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(L10n.t("common.cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving…" : "Save") {
+                    Button(isSaving ? L10n.t("common.saving") : L10n.t("common.save")) {
                         let trimmedURL = relayURLText.trimmingCharacters(in: .whitespacesAndNewlines)
                         let trimmedToken = relayTokenText.trimmingCharacters(in: .whitespacesAndNewlines)
                         saveRelay(
@@ -444,10 +467,10 @@ private struct RemoteRelayConfigSheet: View {
            let scheme = parsed.scheme?.lowercased(),
            !(scheme == "https" || scheme == "http" || scheme == "wss" || scheme == "ws")
         {
-            errorMessage = "Enter a valid https:// or wss:// relay address."
+            errorMessage = L10n.t("relay.invalid_scheme")
             return
         } else if let url, URL(string: url) == nil {
-            errorMessage = "Enter a valid relay address."
+            errorMessage = L10n.t("relay.invalid_url")
             return
         }
 

@@ -1,7 +1,9 @@
+import CCCCCompanionCore
 import SwiftUI
 
 /// Face ID / Touch ID 全屏隐私遮罩层（切换后台或启用锁定时平滑覆盖，防止敏感内容在多任务卡片暴露）。
 public struct BiometricLockOverlay: View {
+    @Environment(\.locale) private var locale
     @Bindable var biometric: BiometricAuthService
 
     public init(biometric: BiometricAuthService) {
@@ -9,6 +11,7 @@ public struct BiometricLockOverlay: View {
     }
 
     public var body: some View {
+        let _ = locale
         ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
@@ -19,7 +22,7 @@ public struct BiometricLockOverlay: View {
                     .font(.system(size: 38, weight: .light))
                     .foregroundStyle(CompanionTheme.inkPrimary)
 
-                Text("CCCC Locked")
+                Text(L10n.t("biometric.locked_title"))
                     .font(.headline)
                     .foregroundStyle(CompanionTheme.inkPrimary)
 
@@ -34,7 +37,7 @@ public struct BiometricLockOverlay: View {
                 Button {
                     Task { await biometric.unlock() }
                 } label: {
-                    Text("Unlock with \(biometric.biometryDisplayName)")
+                    Text(L10n.f("biometric.unlock_with", biometric.biometryDisplayName))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(CompanionTheme.inkInverse)
                         .padding(.horizontal, 20)

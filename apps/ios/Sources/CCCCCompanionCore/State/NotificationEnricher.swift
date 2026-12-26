@@ -73,6 +73,7 @@ public struct WakeNotificationEnricher: Sendable {
     }
 
     public func enrich(wakePayload: PushWakePayload) async -> EnrichedNotificationPayload {
+        _ = CompanionLanguagePreference.reloadFromStorage()
         let hosts = await hostStore.loadHosts()
         guard let host = hosts.first(where: { $0.hostId == wakePayload.hostId && !$0.isRevoked }) else {
             return fallbackPayload(for: wakePayload, hostName: nil)
@@ -177,13 +178,13 @@ public struct WakeNotificationEnricher: Sendable {
         let body: String
         switch wake.eventKind {
         case .waitingApproval:
-            body = "An agent is waiting for your approval."
+            body = L10n.t("notify.fallback_approval")
         case .waitingReply:
-            body = "An agent is waiting for your reply."
+            body = L10n.t("notify.fallback_reply")
         case .memberError:
-            body = "A member reported an error."
+            body = L10n.t("notify.fallback_error")
         case .doneUnread:
-            body = "New completed work is ready to review."
+            body = L10n.t("notify.fallback_done")
         }
         return EnrichedNotificationPayload(
             title: title,

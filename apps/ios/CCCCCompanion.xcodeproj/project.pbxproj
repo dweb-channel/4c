@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AA0000010000000000000001 /* CCCCCompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* CCCCCompanionApp.swift */; };
 		AA0000020000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* Assets.xcassets */; };
+		AA0000120000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* InfoPlist.strings */; };
 		AA0000030000000000000001 /* CCCCCompanionCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000010000000000000001 /* CCCCCompanionCore */; };
 		AA0000040000000000000001 /* CCCCCompanionUI in Frameworks */ = {isa = PBXBuildFile; productRef = DD0000020000000000000001 /* CCCCCompanionUI */; };
 		AA0000050000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NotificationService.swift */; };
@@ -64,6 +65,9 @@
 		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000100000000000000001 /* WidgetExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WidgetExtension.entitlements; sourceTree = "<group>"; };
 		BB0000110000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		BB0000130000000000000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		BB0000140000000000000001 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		BB0000150000000000000001 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CC0000010000000000000001 /* CCCCCompanion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CCCCCompanion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CC0000020000000000000001 /* CCCCCompanionNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CCCCCompanionNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CC0000030000000000000001 /* CCCCCompanionWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CCCCCompanionWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -117,6 +121,7 @@
 				BB0000020000000000000001 /* Assets.xcassets */,
 				BB0000030000000000000001 /* Info.plist */,
 				BB0000040000000000000001 /* CCCCCompanion.entitlements */,
+				BB0000120000000000000001 /* InfoPlist.strings */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -241,6 +246,8 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				"zh-Hans",
+				ja,
 				Base,
 			);
 			mainGroup = 440000010000000000000001;
@@ -264,10 +271,24 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000020000000000000001 /* Assets.xcassets in Resources */,
+				AA0000120000000000000001 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		BB0000120000000000000001 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				BB0000130000000000000001 /* en */,
+				BB0000140000000000000001 /* zh-Hans */,
+				BB0000150000000000000001 /* ja */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXSourcesBuildPhase section */
 		660000010000000000000001 /* Sources */ = {
