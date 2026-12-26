@@ -25,7 +25,6 @@ const headerProps: AppHeaderProps = {
   selectedGroupRuntimeStatus: null,
   sseStatus: "connected",
   onOpenSidebar: noop,
-  onOpenGroupEdit: noop,
   onOpenSearch: noop,
   onOpenContext: noop,
   onOpenSettings: noop,

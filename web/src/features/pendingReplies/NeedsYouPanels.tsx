@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRightIcon } from "../../components/Icons";
 import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
@@ -42,17 +42,20 @@ export function NeedsYouApprovalRow({
 }) {
   const { t, i18n } = useTranslation(["layout", "common"]);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const busyRef = useRef(false);
   const [rowError, setRowError] = useState("");
   const key = approvalItemKey(item);
   const timeText = formatTime(item.since, i18n.language);
 
   const handleApproval = useCallback(
     async (allow: boolean) => {
+      if (busyRef.current) return;
       const requestId = payloadString(item.action_payload, "request_id");
       if (!requestId) {
         onOpenMember(item.group_id, item.actor_id);
         return;
       }
+      busyRef.current = true;
       setBusy(allow ? "allow" : "deny");
       setRowError("");
       try {
@@ -91,6 +94,7 @@ export function NeedsYouApprovalRow({
       } catch {
         setRowError(t("needsYou.approvalFailed"));
       } finally {
+        busyRef.current = false;
         setBusy(null);
       }
     },

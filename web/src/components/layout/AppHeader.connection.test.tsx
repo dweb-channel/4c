@@ -75,3 +75,57 @@ it("shows which call failed and the retry countdown when disconnected", async ()
   await act(async () => root.render(<AppHeader {...props} sseStatus="connected" />));
   expect(host.querySelector("[data-connection-state]")).toBeNull();
 });
+
+it("shows a minimal non-running pill only when paused or stopped and keeps running clean", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const onControlGroup = vi.fn();
+
+  // 正常 running 态零噪音。
+  await act(async () =>
+    root.render(
+      <AppHeader
+        {...props}
+        groupDoc={{ group_id: "g", title: "Demo", state: "active" }}
+        selectedGroupRunning={true}
+        onControlGroup={onControlGroup}
+      />,
+    ),
+  );
+  expect(host.querySelector("[data-group-state-pill]")).toBeNull();
+
+  // paused 态展示克制微胶囊，点击触发 resume。
+  await act(async () =>
+    root.render(
+      <AppHeader
+        {...props}
+        groupDoc={{ group_id: "g", title: "Demo", state: "paused" }}
+        selectedGroupRunning={true}
+        onControlGroup={onControlGroup}
+      />,
+    ),
+  );
+  const pausedPill = host.querySelector<HTMLButtonElement>('[data-group-state-pill="paused"]')!;
+  expect(pausedPill).not.toBeNull();
+  expect(pausedPill.textContent).toContain("statusPaused");
+  await act(async () => pausedPill.click());
+  expect(onControlGroup).toHaveBeenCalledWith("g", "activate");
+
+  // stopped 态点击触发 launch。
+  await act(async () =>
+    root.render(
+      <AppHeader
+        {...props}
+        groupDoc={{ group_id: "g", title: "Demo", state: "stopped" }}
+        selectedGroupRunning={false}
+        onControlGroup={onControlGroup}
+      />,
+    ),
+  );
+  const stopPill = host.querySelector<HTMLButtonElement>('[data-group-state-pill="stop"]')!;
+  expect(stopPill).not.toBeNull();
+  await act(async () => stopPill.click());
+  expect(onControlGroup).toHaveBeenLastCalledWith("g", "launch");
+});

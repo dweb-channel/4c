@@ -132,7 +132,7 @@ export function computeEditActorDirtyState({
         (runtime === "acp_plugin" &&
           acpPluginId.trim() !== String(savedActor?.acp_plugin_id || "").trim()) ||
         normalizeRuntimeModeForRuntime(runtime, runtimeMode) !==
-          (savedActor?.runtime_mode || "default") ||
+          normalizeRuntimeModeForRuntime(savedRuntime, savedActor?.runtime_mode) ||
         (!isWebModelRuntime(runtime) && command.trim() !== baseline.command.trim()))) ||
     (editMode === "profile" &&
       (!linked ||

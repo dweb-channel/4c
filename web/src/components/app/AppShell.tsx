@@ -257,9 +257,10 @@ export function AppShell({
       connect?.selectLocal();
       codexVoice.closeDetails?.({ history: "push", groupId: selectedGroupId });
       useUIStore.getState().setPendingInboxOpen(true);
+      visiblePending?.refresh();
       onCloseSidebar();
     });
-  }, [codexVoice, connect, onCloseSidebar, selectedGroupId]);
+  }, [codexVoice, connect, onCloseSidebar, selectedGroupId, visiblePending]);
   const openChetWorkspace = useCallback(
     (chetId: string | null) => {
       const normalized = chetId ? String(chetId).trim() || null : null;
@@ -446,7 +447,6 @@ export function AppShell({
                   selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
                   sseStatus={sseStatus}
                   onOpenSidebar={onOpenSidebar}
-                  onOpenGroupEdit={onOpenGroupEdit ? () => onOpenGroupEdit() : undefined}
                   onOpenSearch={onOpenSearch}
                   searchOpen={searchOpen}
                   onOpenContext={onOpenContext}

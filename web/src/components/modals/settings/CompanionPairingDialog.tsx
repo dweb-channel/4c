@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import QRCode from "qrcode";
 import { BodyPortal } from "../../ui/BodyPortal";
@@ -115,8 +115,13 @@ export function CompanionPairingDialog({
   const [showPayload, setShowPayload] = useState(false);
   const [editingBaseUrl, setEditingBaseUrl] = useState(false);
   const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const openRef = useRef(open);
+  openRef.current = open;
+  // 防止关闭弹窗或重新发起后，旧请求的敏感配对凭据回写到状态中。
+  const requestSeqRef = useRef(0);
 
   const clearSensitiveState = useCallback(() => {
+    requestSeqRef.current += 1;
     setSession(null);
     setError("");
     setCopied(false);
@@ -160,6 +165,7 @@ export function CompanionPairingDialog({
   const handleCreate = useCallback(
     async (baseUrlOverride?: string) => {
       if (scopes.length === 0 || creating) return;
+      const seq = ++requestSeqRef.current;
       const trimmedBaseUrl = baseUrlOverride?.trim();
       setCreating(true);
       setError("");
@@ -172,6 +178,7 @@ export function CompanionPairingDialog({
           ttl_seconds: DEFAULT_PAIRING_TTL_SECONDS,
           ...(trimmedBaseUrl ? { base_url: trimmedBaseUrl } : {}),
         });
+        if (!openRef.current || seq !== requestSeqRef.current) return;
         if (!resp.ok) {
           setError(resp.error.message || t("webAccess.companion.pairingFailed"));
           return;
@@ -181,9 +188,12 @@ export function CompanionPairingDialog({
         setCustomBaseUrl(resp.result.lan_reachable === false ? "" : resp.result.base_url || "");
         setNowMs(Date.now());
       } catch {
+        if (!openRef.current || seq !== requestSeqRef.current) return;
         setError(t("webAccess.companion.pairingFailed"));
       } finally {
-        setCreating(false);
+        if (openRef.current && seq === requestSeqRef.current) {
+          setCreating(false);
+        }
       }
     },
     [creating, label, scopes, t],

@@ -102,6 +102,24 @@ it("counts approvals and errors in badges without counting done_unread, and fall
     expect(pendingIndicator(latest!.summaries.g2)).toBeNull();
     expect(aggregatePendingIndicator(latest!.summaries, ["g1", "g2"])?.count).toBe(2);
 
+    // /api/v1/needs-you 单次网络抖动失败时保留 stale 列表，不把 urgentExtra 清零。
+    mocks.replySummary.mockResolvedValueOnce({
+      ok: true,
+      result: {
+        groups: [
+          { group_id: "g1", state: "fresh", pending: 1, revision: "r2" },
+          { group_id: "g2", state: "fresh", pending: 0, revision: "r2" },
+        ],
+      },
+    });
+    mocks.needsYou.mockResolvedValueOnce({
+      ok: false,
+      error: { code: "internal_error", message: "boom", httpStatus: 500 },
+    });
+    await act(async () => latest!.refresh());
+    expect(latest!.needsYou.status).toBe("stale");
+    expect(pendingIndicator(latest!.summaries.g1)?.count).toBe(2);
+
     // 旧 daemon 返回 404 时优雅回退并停止后续重复请求 /api/v1/needs-you。
     mocks.replySummary.mockResolvedValue({
       ok: true,
@@ -121,7 +139,7 @@ it("counts approvals and errors in badges without counting done_unread, and fall
     expect(pendingIndicator(latest!.summaries.g1)?.count).toBe(1);
 
     await act(async () => latest!.refresh());
-    expect(mocks.needsYou).toHaveBeenCalledTimes(2);
+    expect(mocks.needsYou).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -194,7 +212,8 @@ it("approves inline with idempotency_key, navigates on member error, and keeps d
       ),
     );
 
-    // 一键允许审批并携带幂等键。
+    // 一键允许审批并携带幂等键，同时页头总数立刻同步扣除（2 -> 1）。
+    expect(host.querySelector("h1")?.parentElement?.textContent).toContain("2");
     const allowBtn = [...host.querySelectorAll("button")].find(
       (btn) => btn.textContent === "needsYou.allow",
     )!;
@@ -206,6 +225,7 @@ it("approves inline with idempotency_key, navigates on member error, and keeps d
       { action: "permission", request_id: "perm-42", allow: true },
       { idempotencyKey: "needs-you:g1:claude-1:perm-42:allow" },
     );
+    expect(host.querySelector("h1")?.parentElement?.textContent).toContain("1");
     expect(refresh).toHaveBeenCalledTimes(1);
 
     // 点击成员异常行直接跳转到对应成员。

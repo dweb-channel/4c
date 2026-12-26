@@ -206,3 +206,65 @@ it("renders QR SVG on pairing, clears credential when closed, and revokes paired
     host.remove();
   }
 });
+
+it("drops a late pairing response after closing the dialog so it never leaks on reopen", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  mocks.list.mockResolvedValue({ ok: true, result: { devices: [] } });
+  let resolvePairing!: (value: unknown) => void;
+  mocks.createPairing.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolvePairing = resolve;
+      }),
+  );
+
+  try {
+    await act(async () =>
+      root.render(<CompanionDevicesSection isDark={true} active={true} adminAllowed={true} />),
+    );
+    const pairBtn = [...host.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "webAccess.companion.pairNew",
+    )!;
+    await act(async () => pairBtn.click());
+    const generateBtn = [...document.body.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "webAccess.companion.generateQr",
+    )!;
+    await act(async () => generateBtn.click());
+
+    // 生成请求仍在途时关闭弹窗。
+    const cancelBtn = [...document.body.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "common:cancel",
+    )!;
+    await act(async () => cancelBtn.click());
+    expect(document.body.querySelector("[data-companion-pairing-dialog]")).toBeNull();
+
+    // 迟到的配对响应返回后必须被丢弃，重开弹窗仍回到初始表单而非泄露旧二维码。
+    await act(async () => {
+      resolvePairing({
+        ok: true,
+        result: {
+          pairing_id: "pair_late",
+          pairing_code: "LATE99",
+          host_id: "host_1",
+          host_public_key: "pk_host",
+          label: "",
+          scopes: ["read", "reply", "approve"],
+          allowed_groups: [],
+          expires_at: "2099-01-01T00:05:00Z",
+          base_url: "https://cccc.example.com",
+          lan_reachable: true,
+          qr_payload: "cccc://pair?code=LATE99",
+        },
+      });
+    });
+
+    await act(async () => pairBtn.click());
+    expect(document.body.querySelector("[data-companion-qr-svg]")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

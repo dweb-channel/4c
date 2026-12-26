@@ -268,9 +268,30 @@ export function PendingInbox({
     () => needsYouItems.filter((item) => item.kind === "done_unread"),
     [needsYouItems],
   );
+  const effectiveSummaries = useMemo(() => {
+    // 扣除已在页面内乐观处理完毕但后端尚未回包的审批数，避免页头计数与列表行数短暂错位。
+    const resolvedByGroup = new Map<string, number>();
+    for (const item of needsYouItems) {
+      if (item.kind !== "waiting_approval") continue;
+      if (!resolvedApprovalKeys[approvalItemKey(item)]) continue;
+      resolvedByGroup.set(item.group_id, (resolvedByGroup.get(item.group_id) ?? 0) + 1);
+    }
+    if (resolvedByGroup.size === 0) return summaries;
+    const adjusted: Record<string, Summary> = { ...summaries };
+    for (const [gid, count] of resolvedByGroup) {
+      const current = adjusted[gid];
+      if (!current?.urgentExtra) continue;
+      const nextExtra = Math.max(0, current.urgentExtra - count);
+      adjusted[gid] =
+        nextExtra > 0
+          ? { ...current, urgentExtra: nextExtra }
+          : { ...current, urgentExtra: undefined };
+    }
+    return adjusted;
+  }, [needsYouItems, resolvedApprovalKeys, summaries]);
   const total = summary
     ? aggregatePendingIndicator(
-        summaries,
+        effectiveSummaries,
         groups.map((group) => group.group_id),
       )
     : null;

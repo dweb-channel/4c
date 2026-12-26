@@ -7,6 +7,7 @@ import { ClipboardIcon, SearchIcon, MoreIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
 import { useSseErrorDetailText } from "../../hooks/useSseErrorDetailText";
 import type { GroupControl } from "../../utils/groupControls";
+import { getSelectedGroupStatus } from "../../utils/groupStatus";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { aggregatePendingIndicator } from "../../features/pendingReplies/indicator";
@@ -24,12 +25,11 @@ export interface AppHeaderProps {
   selectedGroupRuntimeStatus: GroupRuntimeStatus | null;
   sseStatus: "connected" | "connecting" | "disconnected";
   onOpenSidebar: () => void;
-  onOpenGroupEdit?: () => void;
   onOpenSearch: () => void;
   /** Search is open over the messages on a desktop; the button then reads as pressed. */
   searchOpen?: boolean;
   onOpenContext: () => void;
-  /** Kept in props for caller compatibility; group run controls live in the sidebar/menu. */
+  /** Non-running header pill can resume/launch when present; full controls live in sidebar/mobile menu. */
   onControlGroup?: (groupId: string, control: GroupControl) => void;
   onOpenSettings: () => void;
   canAccessAccount: boolean;
@@ -54,10 +54,14 @@ export function AppHeader({
   onTextScaleChange,
   webReadOnly,
   selectedGroupId,
+  groupDoc,
+  selectedGroupRunning,
+  selectedGroupRuntimeStatus,
   onOpenSidebar,
   onOpenSearch,
   searchOpen = false,
   onOpenContext,
+  onControlGroup,
   onOpenSettings,
   canAccessAccount,
   accountLabel,
@@ -83,7 +87,28 @@ export function AppHeader({
     ? aggregatePendingIndicator(pending.summaries, Object.keys(pending.summaries))
     : null;
   const isSmallScreen = useUIStore((state) => state.isSmallScreen);
+  const controlsBusy = useUIStore((state) => state.busy.startsWith("group-"));
   const sseErrorDetail = useSseErrorDetailText();
+  const groupStatus = selectedGroupId
+    ? getSelectedGroupStatus(selectedGroupRunning, selectedGroupRuntimeStatus, groupDoc?.state)
+    : null;
+  // 正常 running 态保持零噪音；仅在 paused / stop 非运行态展示克制微胶囊，防止盲发消息。
+  const nonRunningPill =
+    groupStatus?.key === "paused"
+      ? {
+          key: "paused" as const,
+          text: t("statusPaused"),
+          action: "activate" as const,
+          actionLabel: t("resumeDelivery"),
+        }
+      : groupStatus?.key === "stop"
+        ? {
+            key: "stop" as const,
+            text: t("statusStopped"),
+            action: "launch" as const,
+            actionLabel: t("launchAllAgents"),
+          }
+        : null;
   const connectionWarning =
     sseStatus !== "connected"
       ? {
@@ -174,6 +199,55 @@ export function AppHeader({
           className="flex h-full min-w-0 flex-1 items-center overflow-hidden empty:hidden"
           data-group-work-controls-host
         />
+
+        {nonRunningPill ? (
+          !webReadOnly && onControlGroup ? (
+            <button
+              type="button"
+              data-group-state-pill={nonRunningPill.key}
+              disabled={controlsBusy}
+              title={nonRunningPill.actionLabel}
+              aria-label={`${nonRunningPill.text} · ${nonRunningPill.actionLabel}`}
+              onClick={() => onControlGroup(selectedGroupId, nonRunningPill.action)}
+              className={
+                nonRunningPill.key === "paused"
+                  ? "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+                  : "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]/70 px-2 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={
+                  nonRunningPill.key === "paused"
+                    ? "h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400"
+                    : "h-1.5 w-1.5 rounded-full bg-[var(--color-text-tertiary)]"
+                }
+              />
+              <span>{nonRunningPill.text}</span>
+            </button>
+          ) : (
+            <span
+              role="status"
+              data-group-state-pill={nonRunningPill.key}
+              title={nonRunningPill.text}
+              className={
+                nonRunningPill.key === "paused"
+                  ? "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300"
+                  : "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]/70 px-2 text-[11px] font-medium text-[var(--color-text-secondary)]"
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={
+                  nonRunningPill.key === "paused"
+                    ? "h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400"
+                    : "h-1.5 w-1.5 rounded-full bg-[var(--color-text-tertiary)]"
+                }
+              />
+              <span>{nonRunningPill.text}</span>
+            </span>
+          )
+        ) : null}
 
         {connectionWarning ? (
           <span

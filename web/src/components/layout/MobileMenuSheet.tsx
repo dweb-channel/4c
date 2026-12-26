@@ -1,7 +1,9 @@
 import "./MobileMenuSheet.css";
 import { useTranslation } from "react-i18next";
 import { GroupDoc, TextScale, Theme } from "../../types";
+import type { GroupControl } from "../../utils/groupControls";
 import { getGroupStatusFromSource } from "../../utils/groupStatus";
+import { groupRunMenuActions } from "./groupRunMenuActions";
 import { classNames } from "../../utils/classNames";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { useScrimEntry } from "../ui/useScrimEntry";
@@ -53,6 +55,8 @@ export interface MobileMenuSheetProps {
   accountLabel?: string | null;
   onOpenAccount: () => void;
   onOpenGroupEdit?: () => void;
+  onControlGroup?: (groupId: string, control: GroupControl) => void;
+  controlsBusy?: boolean;
 }
 
 export function MobileMenuSheet({
@@ -77,6 +81,8 @@ export function MobileMenuSheet({
   accountLabel,
   onOpenAccount,
   onOpenGroupEdit,
+  onControlGroup,
+  controlsBusy = false,
 }: MobileMenuSheetProps) {
   const { modalRef } = useModalA11y(isOpen, onClose);
   const scrimRef = useScrimEntry<HTMLDivElement>(isOpen);
@@ -88,6 +94,18 @@ export function MobileMenuSheet({
         runtime_status: groupDoc?.runtime_status,
       })
     : null;
+  const runActions =
+    selectedGroupId && selectedStatus && onControlGroup
+      ? groupRunMenuActions(
+          selectedStatus.key,
+          t,
+          (control) => {
+            onClose();
+            onControlGroup(selectedGroupId, control);
+          },
+          controlsBusy,
+        )
+      : [];
   const sectionCardClass = "border-t border-[var(--glass-border-subtle)] px-1 py-2";
   const sectionTitleClass =
     "px-2.5 pb-1 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--color-text-muted)]";
@@ -136,6 +154,30 @@ export function MobileMenuSheet({
                 </span>
               </div>
             )}
+            {runActions.length > 0 ? (
+              <div
+                className="mt-2.5 flex flex-wrap items-center gap-2"
+                data-mobile-menu-run-actions
+              >
+                {runActions.map((action) => (
+                  <button
+                    key={action.label}
+                    type="button"
+                    disabled={action.disabled}
+                    onClick={action.onClick}
+                    className={classNames(
+                      "inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45",
+                      action.tone === "danger"
+                        ? "border-rose-500/25 bg-rose-500/8 text-rose-600 hover:bg-rose-500/15 dark:border-rose-400/25 dark:text-rose-300"
+                        : "border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]/60 text-[var(--color-text-primary)] hover:bg-[var(--glass-tab-bg-hover)]",
+                    )}
+                  >
+                    {action.icon}
+                    <span>{action.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           <button
             type="button"

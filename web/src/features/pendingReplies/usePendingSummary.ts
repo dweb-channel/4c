@@ -195,7 +195,9 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
           : Promise.resolve(null),
       ]);
       if (!closed) {
-        let extraByGroup: Map<string, number> | null = null;
+        // null 表示本次 needs-you 抖动失败且保留 stale 列表，不覆写已有 urgentExtra；
+        // Map 表示成功或确认 404 不支持，按新值覆盖。
+        let extraByGroup: Map<string, number> | null = needsYouSupported ? null : new Map();
         if (needsYouSupported) {
           if (needsResp?.ok && needsResp.result && Array.isArray(needsResp.result.items)) {
             const items = normalizeNeedsYouItems(needsResp.result.items, allowed);
@@ -211,8 +213,9 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
           } else if (isCompanionRouteUnsupported(needsResp)) {
             // 旧 daemon 无 /api/v1/needs-you 路由时优雅回退，后续轮询不再重复打 404。
             needsYouSupported = false;
+            extraByGroup = new Map();
             setNeedsYou({ status: "unsupported", items: [] });
-          } else if (needsResp !== null) {
+          } else {
             setNeedsYou((current) =>
               current.items.length > 0
                 ? { ...current, status: "stale" }
@@ -230,11 +233,14 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
             if (found.has(group.group_id)) duplicates.add(group.group_id);
             else found.set(group.group_id, validSummary(group));
           }
-          setEntries(
+          setEntries((current) =>
             Object.fromEntries(
               ids.map((id) => {
                 const base = duplicates.has(id) ? UNKNOWN : (found.get(id) ?? UNKNOWN);
-                const extra = extraByGroup ? (extraByGroup.get(id) ?? 0) : 0;
+                const extra =
+                  extraByGroup !== null
+                    ? (extraByGroup.get(id) ?? 0)
+                    : (current[id]?.urgentExtra ?? 0);
                 return [id, withUrgentExtra(base, extra)];
               }),
             ),
@@ -254,7 +260,10 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
             Object.fromEntries(
               ids.map((id) => {
                 const previous = current[id];
-                const extra = extraByGroup ? (extraByGroup.get(id) ?? 0) : 0;
+                const extra =
+                  extraByGroup !== null
+                    ? (extraByGroup.get(id) ?? 0)
+                    : (previous?.urgentExtra ?? 0);
                 const next = denied
                   ? { ...UNKNOWN, accessDenied: true }
                   : daemonUnsupported

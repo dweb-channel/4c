@@ -93,6 +93,10 @@ interface AppModalsProps {
   onThemeChange: (theme: Theme) => void;
   onTextScaleChange: (scale: TextScale) => void;
   onDeleteGroup: (groupId: string, afterConfirm?: () => void) => Promise<void>;
+  onControlGroup?: (
+    groupId: string,
+    control: import("../utils/groupControls").GroupControl,
+  ) => void;
   fetchContext: ContextModalFetch;
   canManageGroups: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
@@ -153,6 +157,7 @@ export function AppModals({
   onThemeChange,
   onTextScaleChange,
   onDeleteGroup,
+  onControlGroup,
   onNativeActorCreated,
   fetchContext,
   canManageGroups,
@@ -1557,6 +1562,8 @@ export function AppModals({
               }
             : undefined
         }
+        onControlGroup={!readOnly ? onControlGroup : undefined}
+        controlsBusy={busy.startsWith("group-")}
       />
 
       {modals.relay && relayEventId ? (

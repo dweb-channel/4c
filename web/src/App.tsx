@@ -837,6 +837,7 @@ export default function App({
               onThemeChange={setTheme}
               onTextScaleChange={setTextScale}
               onDeleteGroup={handleDeleteGroup}
+              onControlGroup={handleGroupControl}
               fetchContext={fetchContext}
               canManageGroups={canManageGroups}
               hostStatusAllowed={hostStatusAllowed}
