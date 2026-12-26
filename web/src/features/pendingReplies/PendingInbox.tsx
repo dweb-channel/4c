@@ -307,15 +307,26 @@ export function PendingInbox({
 
   // 按工作组既有顺序汇总全部待回复行。
   const replyRows = useMemo(() => {
-    const rows: { groupId: string; groupTitle: string; event: LedgerEvent; readOnly: boolean }[] =
-      [];
+    const rows: {
+      groupId: string;
+      groupTitle: string;
+      event: LedgerEvent;
+      readOnly: boolean;
+      refresh: () => void;
+    }[] = [];
     for (const group of readable) {
       const groupId = String(group.group_id || "").trim();
       const snapshot = groupSnapshots[groupId];
       if (!snapshot) continue;
       const groupTitle = groupTitleFor(groupId, groupById, groupLabelById);
       for (const event of snapshot.events) {
-        rows.push({ groupId, groupTitle, event, readOnly: snapshot.unverified });
+        rows.push({
+          groupId,
+          groupTitle,
+          event,
+          readOnly: snapshot.unverified,
+          refresh: snapshot.refresh,
+        });
       }
     }
     return rows;
@@ -415,7 +426,7 @@ export function PendingInbox({
                       onOpenMember={openMember}
                     />
                   ))}
-                  {replyRows.map(({ groupId, groupTitle, event, readOnly }) => (
+                  {replyRows.map(({ groupId, groupTitle, event, readOnly, refresh }) => (
                     <PendingReplyInboxRow
                       key={`${groupId}:${event.id}`}
                       groupId={groupId}
@@ -425,6 +436,7 @@ export function PendingInbox({
                       readOnly={readOnly}
                       onOpenGroup={openGroup}
                       onOpenMessage={onOpenMessage}
+                      onDismissed={refresh}
                     />
                   ))}
                 </ul>

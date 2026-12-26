@@ -571,12 +571,6 @@ export function CreateActorConfigModal({
                           runtimeCommandHint(next, nextMode, nextInfo?.recommended_command),
                         );
                       }}
-                      onChangeRuntimeMode={(mode) => {
-                        setRuntimeMode(mode);
-                        if (useDefaultCommand && commandChangesWithMode(runtime)) {
-                          onChangeCommand(runtimeCommandHint(runtime, mode));
-                        }
-                      }}
                       onChangeModelCommand={(next) => {
                         onChangeUseDefaultCommand(false);
                         onChangeCommand(next);
@@ -662,6 +656,7 @@ export function CreateActorConfigModal({
               <CreateActorAdvancedSection
                 isDark={isDark}
                 runtime={runtime}
+                runtimeMode={runtimeMode}
                 previewRuntime={previewRuntime}
                 useProfile={useProfile}
                 command={command}
@@ -681,6 +676,12 @@ export function CreateActorConfigModal({
                 deepSeekError={deepSeekError}
                 onOpenChange={setAdvancedOpenChoice}
                 onSelectTab={selectAdvancedTab}
+                onChangeRuntimeMode={(mode) => {
+                  setRuntimeMode(mode);
+                  if (useDefaultCommand && commandChangesWithMode(runtime)) {
+                    onChangeCommand(runtimeCommandHint(runtime, mode));
+                  }
+                }}
                 onChangeCommand={onChangeCommand}
                 onChangeUseDefaultCommand={onChangeUseDefaultCommand}
                 onChangeSecretsSetText={onChangeSecretsSetText}

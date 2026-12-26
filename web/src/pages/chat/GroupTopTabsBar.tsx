@@ -95,6 +95,7 @@ function GroupTopMemberTabView({
   liveSyncState = null,
   embedded = false,
   actorActions,
+  skipScrollIntoViewRef,
   onSelect,
 }: {
   groupId: string;
@@ -108,10 +109,13 @@ function GroupTopMemberTabView({
   liveSyncState?: "active" | "settled" | null;
   embedded?: boolean;
   actorActions?: ActorTabActions;
+  /** 用户直接点击 Tab 本身时跳过 scrollIntoView，避免鼠标底下的整排 Tab 突然跳动。 */
+  skipScrollIntoViewRef: { current: string | null };
   onSelect: (actorId: string) => void;
 }) {
   const { t } = useTranslation(["chat", "actors", "common"]);
   const statusId = useId();
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const { isRunning, workingState } = useActorDisplayState({
     groupId,
@@ -273,11 +277,16 @@ function GroupTopMemberTabView({
     .filter(Boolean)
     .join(" · ");
 
-  // 外部触发跳转（例如点击消息头像）时，自动把激活的成员 Tab 滚入可见区域。
+  // 仅在外部触发跳转（例如点击消息头像）且该 Tab 确实不在可见区域时滚入视口；
+  // 用户直接点击顶栏 Tab 时不自动改 scrollLeft，避免鼠标底下的 Tab 栏横向跳动。
   useEffect(() => {
     if (activeMode !== "primary") return;
-    buttonRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [activeMode]);
+    if (skipScrollIntoViewRef.current === item.actorId) {
+      skipScrollIntoViewRef.current = null;
+      return;
+    }
+    rowRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [activeMode, item.actorId, skipScrollIntoViewRef]);
 
   const statusShortLine = statusLabel.split("\n")[0] || "";
   const menuHeader = (
@@ -332,18 +341,20 @@ function GroupTopMemberTabView({
   });
 
   const selected = activeMode !== "none";
-  const showPrimaryMenuKey = activeMode === "primary" && menu.available;
+  const showMenuSlot = menu.available;
+  const menuKeyVisible = activeMode === "primary" || menu.open;
 
   return (
     <>
       <div
+        ref={rowRef}
         className={classNames(
-          "relative inline-flex shrink-0 items-center rounded-t-md transition-colors",
+          "group/member-tab relative inline-flex shrink-0 items-center rounded-t-md font-medium transition-colors",
           embedded ? "h-full" : "h-9 pointer-coarse:h-11",
           activeMode === "primary"
-            ? "font-medium text-[var(--color-text-primary)]"
+            ? "text-[var(--color-text-primary)]"
             : activeMode === "visible"
-              ? "bg-[var(--glass-tab-bg)]/55 font-medium text-[var(--color-text-primary)]"
+              ? "bg-[var(--glass-tab-bg)]/55 text-[var(--color-text-primary)]"
               : isStopped
                 ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]"
                 : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
@@ -365,10 +376,13 @@ function GroupTopMemberTabView({
               data-tone={ringTone}
               className={classNames(
                 "inline-flex h-full shrink-0 items-center gap-1.5 rounded-t-md text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
-                showPrimaryMenuKey ? "pl-2 pr-1" : "px-2",
+                showMenuSlot ? "pl-2 pr-0.5" : "px-2",
               )}
               {...getReferenceProps({
-                onClick: () => onSelect(item.actorId),
+                onClick: () => {
+                  skipScrollIntoViewRef.current = item.actorId;
+                  onSelect(item.actorId);
+                },
                 onContextMenu: menu.available ? menu.onContextMenu : undefined,
                 onKeyDown: menu.available
                   ? (event) => {
@@ -450,23 +464,28 @@ function GroupTopMemberTabView({
             </button>
           )}
         </MemberUsagePopover>
-        {showPrimaryMenuKey ? (
+        {/* 固定预留紧凑 ⋮ 槽位，避免切换选中成员 Tab 时因按钮插入/卸载引发整行左右抖动。 */}
+        {showMenuSlot ? (
           <button
             type="button"
+            tabIndex={menuKeyVisible ? 0 : -1}
             aria-haspopup="menu"
             aria-expanded={menu.open}
             aria-label={menuLabel}
             title={t("common:edit")}
             data-group-tab-member-menu={item.actorId}
+            data-menu-visible={menuKeyVisible ? "true" : "false"}
             onClick={(event) => {
               event.stopPropagation();
               menu.toggle(event.currentTarget);
             }}
             className={classNames(
-              "mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-all focus-visible:outline-2 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-7 pointer-coarse:w-7",
+              "mr-0.5 inline-flex h-5 w-4 shrink-0 items-center justify-center rounded-md transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-7 pointer-coarse:w-6",
               menu.open
-                ? "bg-[var(--glass-tab-bg-hover)] text-[var(--color-text-primary)] opacity-100"
-                : "text-[var(--color-text-tertiary)] opacity-45 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:opacity-100",
+                ? "pointer-events-auto bg-[var(--glass-tab-bg-hover)] text-[var(--color-text-primary)] opacity-100"
+                : activeMode === "primary"
+                  ? "pointer-events-auto text-[var(--color-text-tertiary)] opacity-50 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:opacity-100"
+                  : "pointer-events-none text-[var(--color-text-tertiary)] opacity-0 group-hover/member-tab:pointer-events-auto group-hover/member-tab:opacity-50 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:!opacity-100",
             )}
           >
             <MoreIcon size={13} aria-hidden="true" />
@@ -508,6 +527,7 @@ const GroupTopMemberTab = memo(
     prev.liveSyncState === next.liveSyncState &&
     prev.embedded === next.embedded &&
     prev.actorActions === next.actorActions &&
+    prev.skipScrollIntoViewRef === next.skipScrollIntoViewRef &&
     prev.onSelect === next.onSelect,
 );
 
@@ -571,6 +591,7 @@ export function GroupTopTabsBar({
 }: GroupTopTabsBarProps) {
   const { t } = useTranslation("chat");
   const tablistRef = useRef<HTMLDivElement | null>(null);
+  const skipScrollIntoViewRef = useRef<string | null>(null);
 
   const items = useMemo(
     () => buildRuntimeDockItems({ actors, liveWorkCards }),
@@ -642,10 +663,10 @@ export function GroupTopTabsBar({
         data-group-tab="messages"
         onClick={onSelectMessages}
         className={classNames(
-          "relative inline-flex shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+          "relative inline-flex shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
           embedded ? "h-full" : "h-9 pointer-coarse:h-11",
           isMessagesTabActive
-            ? "font-medium text-[var(--color-text-primary)]"
+            ? "text-[var(--color-text-primary)]"
             : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
         )}
       >
@@ -704,6 +725,7 @@ export function GroupTopTabsBar({
               liveSyncState={resolveLiveSyncState(item.actorId, liveTurnSync)}
               embedded={embedded}
               actorActions={actorActions}
+              skipScrollIntoViewRef={skipScrollIntoViewRef}
               onSelect={onSelectActor}
             />
           );
@@ -711,6 +733,20 @@ export function GroupTopTabsBar({
       </ScrollFade>
 
       <div className={classNames("flex shrink-0 items-center gap-0.5", embedded && "h-full")}>
+        {!readOnly && onAddAgent ? (
+          <button
+            type="button"
+            onClick={onAddAgent}
+            data-group-tab-add
+            aria-label={t("addAgent", { defaultValue: "Add an agent" })}
+            title={t("addAgent", { defaultValue: "Add an agent" })}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-9 pointer-coarse:w-9"
+          >
+            <PlusIcon size={15} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {/* 当存在成员或群终端时固定预留同宽槽位，避免在「消息 ↔ 成员」切换时右侧按钮显隐挤压整个 Tab 栏。 */}
         {showTuiToggle ? (
           <button
             type="button"
@@ -728,22 +764,20 @@ export function GroupTopTabsBar({
             title={terminalLabel}
             onClick={onToggleTuiMode}
             className={classNames(
-              "relative inline-flex shrink-0 items-center gap-1 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+              "relative inline-flex w-7 shrink-0 items-center justify-center rounded-t-md text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:w-9",
               embedded ? "h-full" : "h-9 pointer-coarse:h-11",
               terminalActiveMode === "primary"
-                ? "bg-[var(--glass-tab-bg)]/60 font-medium text-[var(--color-text-primary)]"
+                ? "bg-[var(--glass-tab-bg)]/60 text-[var(--color-text-primary)]"
                 : terminalActiveMode === "visible"
                   ? "bg-[var(--glass-tab-bg)]/55 text-[var(--color-text-primary)]"
-                  : !isMemberTuiToggle && terminal?.running
-                    ? "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]"
-                    : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
+                  : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
             )}
           >
             <TerminalIcon size={14} strokeWidth={1.6} aria-hidden="true" />
             {!isMemberTuiToggle && terminal?.running ? (
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                className="pointer-events-none absolute right-1 bottom-2 h-1.5 w-1.5 rounded-full bg-emerald-500 ring-1 ring-[var(--color-bg-primary)] dark:bg-emerald-400"
               />
             ) : null}
             {terminalActiveMode !== "none" ? (
@@ -758,19 +792,8 @@ export function GroupTopTabsBar({
               />
             ) : null}
           </button>
-        ) : null}
-
-        {!readOnly && onAddAgent ? (
-          <button
-            type="button"
-            onClick={onAddAgent}
-            data-group-tab-add
-            aria-label={t("addAgent", { defaultValue: "Add an agent" })}
-            title={t("addAgent", { defaultValue: "Add an agent" })}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-9 pointer-coarse:w-9"
-          >
-            <PlusIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-          </button>
+        ) : items.length > 0 ? (
+          <span aria-hidden="true" className="inline-block w-7 shrink-0 pointer-coarse:w-9" />
         ) : null}
       </div>
 

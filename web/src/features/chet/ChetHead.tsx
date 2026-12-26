@@ -18,17 +18,31 @@ const EYES: Record<
   }
 > = { 16: { x: 4, y: 6, size: 2, glance: 1 }, 32: { x: 8, y: 11, size: 4, glance: 2 } };
 
-/** One frame as rows of "#" (ink) and "." (screen). A closed eye is one row at the eye's middle. */
-function face(grid: Grid, look = 0, shut = false): Frame {
+/** One frame as rows of "#" (ink) and "." (screen). Closed eyes flatten to a crisp horizontal bar. */
+function face(
+  grid: Grid,
+  {
+    lookX = 0,
+    lookY = 0,
+    leftShut = false,
+    rightShut = false,
+  }: { lookX?: number; lookY?: number; leftShut?: boolean; rightShut?: boolean } = {},
+): Frame {
   const { x: eyeX, y: eyeY, size, glance } = EYES[grid];
   const radius = grid / 2;
-  const shift = look * glance;
-  const eyeTop = shut ? eyeY + size / 2 : eyeY;
-  const eyeBottom = shut ? eyeTop + 1 : eyeY + size;
+  const shiftX = lookX * glance;
+  const shiftY = lookY * glance;
+  const shutHeight = size >= 4 ? 2 : 1;
+  const leftEyeX = eyeX + shiftX;
+  const rightEyeX = grid - eyeX - size + shiftX;
+
+  const inSingleEye = (x: number, y: number, left: number, shut: boolean) => {
+    const top = shut ? eyeY + Math.floor(size / 2) : eyeY + shiftY;
+    const bottom = shut ? top + shutHeight : eyeY + shiftY + size;
+    return y >= top && y < bottom && x >= left && x < left + size;
+  };
   const inEye = (x: number, y: number) =>
-    y >= eyeTop &&
-    y < eyeBottom &&
-    [eyeX + shift, grid - eyeX - size + shift].some((left) => x >= left && x < left + size);
+    inSingleEye(x, y, leftEyeX, leftShut) || inSingleEye(x, y, rightEyeX, rightShut);
   // A cell is in the disc when its centre is.
   const inDisc = (x: number, y: number) =>
     (x + 0.5 - radius) ** 2 + (y + 0.5 - radius) ** 2 <= radius ** 2;
@@ -57,19 +71,20 @@ function cells(frame: Frame): string {
 function frames(grid: Grid) {
   return [
     { name: "rest", d: cells(face(grid)) },
-    { name: "blink", d: cells(face(grid, 0, true)) },
-    { name: "work", d: cells(face(grid, -1)) },
-    { name: "glance", d: cells(face(grid, 1)) },
+    { name: "blink", d: cells(face(grid, { leftShut: true, rightShut: true })) },
+    { name: "work", d: cells(face(grid, { lookX: -1 })) },
+    { name: "glance", d: cells(face(grid, { lookX: 1 })) },
+    { name: "think", d: cells(face(grid, { lookY: -1 })) },
+    { name: "wink", d: cells(face(grid, { rightShut: true })) },
   ];
 }
 
 const FRAMES: Record<Grid, ReturnType<typeof frames>> = { 16: frames(16), 32: frames(32) };
 
 /**
- * Chet's face adds character; the status text, the alert mark and the call controls
- * remain the record of state. Idle, it blinks now and then; while Chet works, its eyes
- * glance left and right. The frames swap in whole steps (lcdMotion.css) and hold still
- * when motion is off. Their paths inherit the screen's ink from the root's CSS fill.
+ * Chet's pixel face conveys live activity directly: idle holds a calm gaze, while working
+ * animates through natural blinks, glances, upward thinking, a subtle wink, and a gentle bob
+ * (previewShell.css). Respects reduced motion by holding the still frame.
  */
 export function ChetHead({
   size,

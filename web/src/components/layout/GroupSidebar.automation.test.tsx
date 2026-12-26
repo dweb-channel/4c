@@ -316,3 +316,33 @@ it("shows create and join group chat actions in the empty sidebar and respects r
     host.remove();
   }
 });
+
+it("places the create-group button on the Working Groups section header instead of the brand header", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onCreateGroup = vi.fn();
+  try {
+    await act(async () => root.render(<GroupSidebar {...sidebar} onCreateGroup={onCreateGroup} />));
+    const groupsHeader = host.querySelector<HTMLElement>("[data-sidebar-groups-header]");
+    const newGroupBtn = host.querySelector<HTMLButtonElement>("[data-sidebar-new-group]");
+    expect(groupsHeader).not.toBeNull();
+    expect(newGroupBtn).not.toBeNull();
+    expect(groupsHeader!.contains(newGroupBtn)).toBe(true);
+    expect(groupsHeader!.textContent).toContain("workingGroups");
+    expect(newGroupBtn!.getAttribute("aria-label")).toBe("createNewGroup");
+    await act(async () => newGroupBtn!.click());
+    expect(onCreateGroup).toHaveBeenCalledOnce();
+
+    // 只读模式不显示工作组新建按钮。
+    await act(async () =>
+      root.render(<GroupSidebar {...sidebar} readOnly onCreateGroup={onCreateGroup} />),
+    );
+    expect(host.querySelector("[data-sidebar-new-group]")).toBeNull();
+    expect(host.querySelector("[data-sidebar-groups-header]")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

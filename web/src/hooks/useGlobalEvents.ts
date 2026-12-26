@@ -6,6 +6,7 @@ import { openEventStream, type EventStreamSource } from "../services/realtime/ev
 import { useEffect, useRef } from "react";
 import * as api from "../services/api";
 import { publishCapabilityChanged } from "../utils/capabilityEvents";
+import { publishPendingSummaryChanged } from "../features/pendingReplies/pendingSummaryEvents";
 import {
   handlePageSoundAuthRequired,
   handlePageSoundEvent,
@@ -25,6 +26,7 @@ import {
   shouldRefreshGroupsAfterGlobalEvent,
   shouldRefreshGroupsAfterGlobalEventsOpen,
   shouldRefreshGroupsAfterPossibleResume,
+  shouldRefreshPendingSummaryAfterGlobalEvent,
 } from "./globalEventRefreshPolicy";
 
 export * from "./globalEventRefreshPolicy";
@@ -131,6 +133,7 @@ export function useGlobalEvents({
       if (shouldRefreshCapabilities) {
         refreshSelectedCapabilities();
       }
+      publishPendingSummaryChanged();
     }
 
     function scheduleFallbackPoll() {
@@ -178,6 +181,9 @@ export function useGlobalEvents({
           }
           if (shouldRefreshCapabilitiesAfterGlobalEvent(ev, selectedGroupIdRef.current || "")) {
             refreshSelectedCapabilities();
+          }
+          if (shouldRefreshPendingSummaryAfterGlobalEvent(ev)) {
+            publishPendingSummaryChanged();
           }
         } catch {
           /* ignore parse errors */

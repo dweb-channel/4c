@@ -226,6 +226,7 @@ export function ChetConversationPane({
           briefings={chet.personal.data?.briefings}
           liveTurns={savedTurnsNotYetLoaded(chet.items, controller.conversation)}
           liveCallId={controller.call?.generation ?? null}
+          liveTurn={chet.status?.live ?? null}
           loaded={chet.loaded}
           hasOlder={chet.hasOlder}
           loadingOlder={chet.loadingOlder}

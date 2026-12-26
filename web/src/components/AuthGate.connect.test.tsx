@@ -27,6 +27,7 @@ vi.mock("./auth/AuthTokenLoginForm", () => ({
 vi.mock("../services/api", () => ({
   shouldForceTokenLogin: () => false,
   clearAuthToken: state.clear,
+  clearTransientAuthToken: vi.fn(),
   setAuthToken: vi.fn(),
   clearForceTokenLogin: vi.fn(),
   isAuthRequiredErrorCode: (code: string) => code === "unauthorized",

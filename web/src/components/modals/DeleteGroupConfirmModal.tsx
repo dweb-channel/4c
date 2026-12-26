@@ -4,6 +4,7 @@ import { useModalA11y } from "../../hooks/useModalA11y";
 import type { GroupDeletePreview } from "../../services/api/groups";
 import { Button } from "../ui/button";
 import { ModalFrame } from "./ModalFrame";
+import { freedSpace } from "./groupDataSize";
 
 const MAX_VISIBLE_ITEMS = 6;
 
@@ -36,7 +37,7 @@ export function DeleteGroupConfirmModal({
   onConfirmKeepFolder,
   onCancel,
 }: DeleteGroupConfirmModalProps) {
-  const { t } = useTranslation("modals");
+  const { t, i18n } = useTranslation("modals");
   const { modalRef } = useModalA11y(isOpen, onCancel);
   if (!isOpen) return null;
 
@@ -46,6 +47,8 @@ export function DeleteGroupConfirmModal({
   const items = preview?.unsynced_items ?? [];
   const visible = items.slice(0, MAX_VISIBLE_ITEMS);
   const remaining = Math.max(0, (preview?.unsynced_total || items.length) - visible.length);
+
+  const size = freedSpace(preview, i18n.language);
 
   let footerActions: React.ReactNode;
   if (phase === "checking") {
@@ -189,6 +192,15 @@ export function DeleteGroupConfirmModal({
         ) : (
           <p className="leading-relaxed text-[var(--color-text-primary)]">
             {t("groupDelete.plainBody", { name: groupTitle })}
+          </p>
+        )}
+        {phase !== "checking" && (
+          <p className="leading-relaxed">
+            {t("groupDelete.dataBody")}
+            <span className="block">
+              {size && t("groupDelete.freedSpace", { size })}
+              {phase === "ready" && !hasManaged && t("groupDelete.projectKept")}
+            </span>
           </p>
         )}
       </div>

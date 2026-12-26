@@ -1,16 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ModalFrame } from "../../components/modals/ModalFrame";
+import { SidePanelHeader } from "../../components/layout/SidePanelHeader";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
-import { BodyPortal } from "../../components/ui/BodyPortal";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { SelectMenu } from "../../components/ui/select-menu";
 import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
 import { Textarea } from "../../components/ui/textarea";
 import { UnderlineTabs } from "../../components/ui/underline-tabs";
-import { useModalA11y } from "../../hooks/useModalA11y";
 import {
   fetchChetChangeText,
   type ChetFile,
@@ -20,14 +17,13 @@ import {
 import { useUIStore } from "../../stores";
 import { classNames } from "../../utils/classNames";
 import { formatFullTime, formatMessageTimestamp } from "../../utils/time";
-import type { ChetPersonalTab } from "./ChetFocusBar";
 import { addGoal, parseGoals, setGoalDone, type ChetGoal } from "./chetGoals";
 import { useChetName, useChetScope } from "./chetScope";
 import type { ChetPersonalState, ChetSaveError } from "./useChetPersonal";
 
+export type ChetPersonalTab = ChetFileId | "changes";
+
 const TABS: readonly ChetPersonalTab[] = ["goals", "soul", "memory", "changes"];
-const INTERVALS = [15, 30, 60, 120, 240];
-const REMINDERS = [0, 1, 2, 3, 5];
 const KNOWN_ERRORS = new Set([
   "chet_file_secret",
   "chet_file_too_long",
@@ -37,7 +33,11 @@ const KNOWN_ERRORS = new Set([
 
 /** An unsaved text and the revision it started from. */
 type Draft = { text: string; base: string };
-type Drafts = Partial<Record<ChetFileId, Draft>>;
+export type ChetDrafts = Partial<Record<ChetFileId, Draft>>;
+
+/** The text a new Chet starts with, which only asks to be replaced. */
+const UNTOUCHED_SOUL =
+  /^# .+\n\nDescribe .+ here: what it is for, how it talks, and what it must never do\.\s*$/;
 
 function useErrorText() {
   const { t } = useTranslation("modals");
@@ -51,90 +51,89 @@ function useErrorText() {
           : t("chet.personal.saveFailed");
 }
 
-/** Chet's goals, style and memory, and how they changed. */
-export function ChetPersonalDialog({
+/**
+ * Chet 右侧边栏面板：展示并编辑 GOALS.md / SOUL.md / MEMORY.md 与变更记录，
+ * 与自动化侧边栏（ChetTimersPanel）共享同一套右侧面板框架。
+ */
+export function ChetPersonalSidePanel({
+  id,
   personal,
   tab,
-  isDark,
   onTab,
+  drafts,
+  onDrafts,
   onClose,
 }: {
-  personal: ChetPersonalState;
-  /** Null while closed. */
-  tab: ChetPersonalTab | null;
-  isDark: boolean;
-  onTab(tab: ChetPersonalTab): void;
-  onClose(): void;
-}) {
-  if (!tab || !personal.data) return null;
-  return (
-    <ChetPersonalPanel
-      personal={personal}
-      tab={tab}
-      isDark={isDark}
-      onTab={onTab}
-      onClose={onClose}
-    />
-  );
-}
-
-function ChetPersonalPanel({
-  personal,
-  tab,
-  isDark,
-  onTab,
-  onClose,
-}: {
+  id: string;
   personal: ChetPersonalState;
   tab: ChetPersonalTab;
-  isDark: boolean;
   onTab(tab: ChetPersonalTab): void;
-  onClose(): void;
+  /** Kept by the page, so leaving this panel does not lose typed text. */
+  drafts: ChetDrafts;
+  onDrafts(update: (current: ChetDrafts) => ChetDrafts): void;
+  /** Absent where a mobile tab closes it. */
+  onClose?: () => void;
 }) {
   const { t } = useTranslation(["modals", "common"]);
   const name = useChetName();
-  const [drafts, setDrafts] = useState<Drafts>({});
   const [editingGoals, setEditingGoals] = useState(false);
   const files = personal.data?.files ?? [];
-  const dirty = files.some(({ file, text }) => {
-    const draft = drafts[file];
-    return draft !== undefined && draft.text !== text;
-  });
-  const close = () => {
-    if (dirty && !window.confirm(t("chet.personal.discard"))) return;
-    onClose();
-  };
-  const { modalRef } = useModalA11y(true, close);
+  const unsaved = (id: ChetPersonalTab) =>
+    files.some(({ file, text }) => file === id && (drafts[file]?.text ?? text) !== text);
   const file = files.find((item) => item.file === tab);
-  const setDraft = (id: ChetFileId, draft: Draft | undefined) =>
-    setDrafts((current) => ({ ...current, [id]: draft }));
+  const setDraft = (fileId: ChetFileId, draft: Draft | undefined) =>
+    onDrafts((current) => ({ ...current, [fileId]: draft }));
+  const panelTitle = t("chet.personal.title", { name });
 
   return (
-    <BodyPortal>
-      <ModalFrame
-        isDark={isDark}
-        onClose={close}
-        titleId="chet-personal-title"
-        title={
-          <h2
-            id="chet-personal-title"
-            className="truncate text-base font-semibold text-[var(--color-text-primary)]"
-          >
-            {t("chet.personal.title", { name })}
-          </h2>
-        }
-        closeAriaLabel={t("common:close")}
-        panelClassName="h-full w-full max-w-2xl sm:h-[min(38rem,calc(100dvh-4rem))]"
-        modalRef={modalRef}
-      >
-        <UnderlineTabs
-          className="flex-none px-2 sm:px-3"
-          ariaLabel={t("chet.personal.title", { name })}
-          idBase="chet-personal"
-          tabs={TABS.map((id) => ({ id, label: t(`chet.personal.tabs.${id}`) }))}
-          activeId={tab}
-          onChange={(next) => onTab(next as ChetPersonalTab)}
-        />
+    <section
+      id={id}
+      aria-label={panelTitle}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--color-bg-secondary)]"
+      data-chet-personal-panel
+    >
+      {onClose ? (
+        <SidePanelHeader title={panelTitle} onClose={onClose} closeLabel={t("common:close")} />
+      ) : null}
+      <UnderlineTabs
+        className="flex-none px-2"
+        ariaLabel={panelTitle}
+        idBase="chet-personal"
+        tabs={TABS.map((tabId) => ({
+          id: tabId,
+          label: unsaved(tabId) ? (
+            <span className="inline-flex items-center gap-1.5" data-chet-unsaved={tabId}>
+              {t(`chet.personal.tabs.${tabId}`)}
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              <span className="sr-only">{t("chet.personal.unsaved")}</span>
+            </span>
+          ) : (
+            t(`chet.personal.tabs.${tabId}`)
+          ),
+        }))}
+        activeId={tab}
+        onChange={(next) => onTab(next as ChetPersonalTab)}
+      />
+      {!personal.data ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-[var(--color-text-muted)]">
+          {personal.failed ? (
+            <>
+              <span>{t("chet.personal.loadFailed")}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-lcd-key
+                onClick={() => void personal.refresh()}
+              >
+                {t("common:retry")}
+              </Button>
+            </>
+          ) : (
+            <span>{t("common:loading")}</span>
+          )}
+        </div>
+      ) : (
         <div
           key={tab}
           role="tabpanel"
@@ -164,14 +163,14 @@ function ChetPersonalPanel({
             />
           )}
         </div>
-      </ModalFrame>
-    </BodyPortal>
+      )}
+    </section>
   );
 }
 
-const BODY = "min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6";
+const BODY = "min-h-0 flex-1 overflow-y-auto px-3.5 py-3";
 const FOOTER =
-  "flex min-h-14 flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:px-6";
+  "flex min-h-12 flex-none flex-wrap items-center gap-2 border-t border-[var(--glass-border-subtle)] px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))]";
 
 function Problem({ text, action }: { text: string; action?: ReactNode }) {
   if (!text) return null;
@@ -194,6 +193,7 @@ function Goals({
   const { t } = useTranslation("modals");
   const errorText = useErrorText();
   const readOnly = useUIStore((state) => state.webReadOnly);
+  const name = useChetName();
   const [next, setNext] = useState("");
   const [error, setError] = useState<ChetSaveError>("");
   /** The goal being checked off, shown as the user left it until that is saved. */
@@ -218,6 +218,11 @@ function Goals({
     <>
       <div className={BODY}>
         <Problem text={file.has_secret ? t("chet.personal.hasSecret") : errorText(error)} />
+        {goals.length ? null : (
+          <p className="mb-3 text-xs leading-5 text-[var(--color-text-tertiary)]">
+            {t("chet.personal.goalsHint", { name })}
+          </p>
+        )}
         <ul className="space-y-1">
           {goals.map((goal) => {
             const done =
@@ -296,9 +301,8 @@ function Goals({
           </form>
         )}
       </div>
-      <div className={`${FOOTER} justify-between`}>
-        <FollowUpSettings personal={personal} />
-        {readOnly ? null : (
+      {readOnly ? null : (
+        <div className={FOOTER}>
           <Button
             type="button"
             variant="ghost"
@@ -309,64 +313,9 @@ function Goals({
           >
             {t("chet.personal.editText")}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </>
-  );
-}
-
-/** How often Chet checks and how many reminders it sends, while it follows up. */
-function FollowUpSettings({ personal }: { personal: ChetPersonalState }) {
-  const { t } = useTranslation("modals");
-  const readOnly = useUIStore((state) => state.webReadOnly);
-  const [failed, setFailed] = useState(false);
-  const settings = personal.data?.proactive;
-  if (!settings || !personal.following) return null;
-  const save = (change: { interval_minutes?: number; max_nudges?: number }) =>
-    void personal.setProactive(change).then((error) => setFailed(Boolean(error)));
-  const withCurrent = (choices: number[], current: number) =>
-    choices.includes(current) ? choices : [...choices, current].sort((a, b) => a - b);
-  const interval = (minutes: number) =>
-    minutes % 60
-      ? t("chet.personal.everyMinutes", { count: minutes })
-      : t("chet.personal.everyHours", { count: minutes / 60 });
-  const label = "flex items-center gap-2 text-xs text-[var(--color-text-secondary)]";
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2" data-chet-follow-up>
-      <span className={label}>
-        {t("chet.personal.interval")}
-        <SelectMenu
-          value={settings.interval_minutes}
-          options={withCurrent(INTERVALS, settings.interval_minutes).map((value) => ({
-            value,
-            label: interval(value),
-          }))}
-          disabled={readOnly || personal.busy}
-          ariaLabel={t("chet.personal.interval")}
-          onChange={(value) => save({ interval_minutes: value })}
-        />
-      </span>
-      <span className={label}>
-        {t("chet.personal.reminders")}
-        <SelectMenu
-          value={settings.max_nudges}
-          options={withCurrent(REMINDERS, settings.max_nudges).map((value) => ({
-            value,
-            label: value
-              ? t("chet.personal.times", { count: value })
-              : t("chet.personal.noReminders"),
-          }))}
-          disabled={readOnly || personal.busy}
-          ariaLabel={t("chet.personal.reminders")}
-          onChange={(value) => save({ max_nudges: value })}
-        />
-      </span>
-      {failed ? (
-        <span role="alert" className="text-xs text-rose-500">
-          {t("chet.personal.saveFailed")}
-        </span>
-      ) : null}
-    </div>
   );
 }
 
@@ -388,7 +337,9 @@ function FileEditor({
   const readOnly = useUIStore((state) => state.webReadOnly);
   const [error, setError] = useState<ChetSaveError>("");
   const [saving, setSaving] = useState(false);
-  const text = draft?.text ?? file.text;
+  const name = useChetName();
+  const untouched = file.file === "soul" && UNTOUCHED_SOUL.test(file.text);
+  const text = draft?.text ?? (untouched ? "" : file.text);
   const changed = draft !== undefined && draft.text !== file.text;
   // Chet can write here while the user types; the typed text stays until they choose.
   const outdated = changed && draft.base !== file.revision;
@@ -403,7 +354,7 @@ function FileEditor({
   };
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4 sm:px-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-3.5 py-3">
         {outdated ? (
           <Problem
             text={t("chet.personal.conflict")}
@@ -422,6 +373,7 @@ function FileEditor({
           value={text}
           readOnly={readOnly}
           spellCheck={false}
+          placeholder={file.file === "soul" ? t("chet.personal.soulHint", { name }) : undefined}
           aria-label={t(`chet.personal.tabs.${file.file}`)}
           onChange={(event) => {
             setError("");

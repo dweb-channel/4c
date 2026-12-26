@@ -385,7 +385,6 @@ it("leaves stop details inside Activity and keeps the normal readiness summary",
             notReady
             attentionCount={attentionCount}
             expanded={expanded}
-            hasNewResult={false}
             lifecycle={lifecycle}
           />
           <ChetActivityToggle
@@ -394,7 +393,6 @@ it("leaves stop details inside Activity and keeps the normal readiness summary",
             notReady
             attentionCount={attentionCount}
             expanded={expanded}
-            hasNewResult={false}
             onToggle={vi.fn()}
             lifecycle={lifecycle}
           />

@@ -18,7 +18,7 @@ import {
   type RuntimeMode,
   type SupportedRuntime,
 } from "../../../types";
-import { commandChangesWithMode, initialRuntimeMode } from "../../../utils/runtimeModes";
+import { initialRuntimeMode } from "../../../utils/runtimeModes";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Surface } from "../../ui/surface";
@@ -317,12 +317,6 @@ export function EditActorRuntimeSection({
                   onChangeCommand(
                     runtimeCommandHint(next, nextMode, nextInfo?.recommended_command),
                   );
-                }}
-                onChangeRuntimeMode={(mode) => {
-                  onChangeRuntimeMode(mode);
-                  if (commandChangesWithMode(runtime) && command.trim() === defaultCommand) {
-                    onChangeCommand(runtimeCommandHint(runtime, mode));
-                  }
                 }}
                 onChangeModelCommand={onChangeCommand}
                 onChangeAcpPluginId={onChangeAcpPluginId}

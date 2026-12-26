@@ -249,6 +249,65 @@ it("retries only failed receipt hydration after accepting an older page", async 
   expect(fetchLedgerStatuses).toHaveBeenCalledTimes(2);
 });
 
+it("loads member-scoped history with kind=messages, catches up on live member events, and falls back on legacy daemons", async () => {
+  const memberEvent = (id: string, by: string, to: string[]): LedgerEvent => ({
+    ...message(id, by),
+    data: { text: `msg ${id}`, to },
+  });
+  let state!: ReturnType<typeof useChatSenderHistory>;
+  function MemberProbe({ member }: { member: { id: string; role?: string } | null }) {
+    state = useChatSenderHistory("a", [], member);
+    return null;
+  }
+
+  vi.mocked(searchChatMessages)
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        events: [memberEvent("m1", "user", ["ios"]), memberEvent("m2", "ios", ["user"])],
+        has_more: true,
+        count: 2,
+        member: "ios",
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      result: {
+        events: [memberEvent("m3", "dev", ["ios"])],
+        has_more: false,
+        count: 1,
+        member: "ios",
+      },
+    });
+
+  await act(async () => root.render(<MemberProbe member={{ id: "ios", role: "peer" }} />));
+  expect(searchChatMessages).toHaveBeenNthCalledWith(
+    1,
+    "a",
+    "",
+    { kind: "messages", member: "ios", before: undefined, limit: 50 },
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(state.unsupported).toBe(false);
+  expect(state.events.map((event) => event.id)).toEqual(["m1", "m2"]);
+
+  // Live SSE collaboration event targeting ios invalidates forward read.
+  await act(async () => {
+    useGroupStore.getState().appendEvent(memberEvent("m3", "dev", ["ios"]), "a");
+  });
+  expect(searchChatMessages).toHaveBeenCalledTimes(2);
+  expect(state.events.map((event) => event.id)).toEqual(["m1", "m2", "m3"]);
+
+  // Legacy daemon that omits `member` echo marks unsupported so caller falls back cleanly.
+  vi.mocked(searchChatMessages).mockResolvedValueOnce({
+    ok: true,
+    result: { events: [memberEvent("x1", "dev", ["lead"])], has_more: true, count: 1 },
+  });
+  await act(async () => root.render(<MemberProbe member={{ id: "design", role: "peer" }} />));
+  expect(state.unsupported).toBe(true);
+  expect(state.events).toEqual([]);
+});
+
 it("does not mix a stale snapshot waiting_reason onto a newer live receipt", async () => {
   const row = (id: string): LedgerEvent => ({
     ...message(id),

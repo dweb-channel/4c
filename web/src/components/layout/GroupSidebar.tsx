@@ -152,6 +152,12 @@ export function GroupSidebar({
     () => orderedGroups.filter((g) => archivedSet.has(String(g.group_id || "").trim())),
     [archivedSet, orderedGroups],
   );
+  const canCreateGroup = !readOnly && Boolean(onCreateGroup);
+  const showWorkingGroupsHeader =
+    !isCollapsed &&
+    (orderedGroups.length > 0
+      ? canCreateGroup || (!readOnly && Boolean(codexVoice))
+      : !readOnly && Boolean(codexVoice));
   const archivedPending = pending
     ? aggregatePendingIndicator(
         pending.summaries,
@@ -439,24 +445,6 @@ export function GroupSidebar({
               )}
             </div>
 
-            {!isCollapsed && !readOnly && onCreateGroup && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-[44px] min-h-[44px] shrink-0 gap-1 px-2 py-0 text-[0.8125rem] md:h-8 md:min-h-8"
-                onClick={onCreateGroup}
-                title={t("createNewGroup")}
-                aria-label={t("createNewGroup")}
-                data-sidebar-new-group
-              >
-                <PlusIcon size={14} aria-hidden="true" />
-                {/* Fold the text label on narrow headers so the full brand name stays readable;
-                    title and aria-label keep the button named, matching the collapsed rail. */}
-                <span className="@max-[15.5rem]/brand:hidden">{t("newGroup")}</span>
-              </Button>
-            )}
-
             {!isCollapsed && (
               <div className="flex shrink-0 items-center gap-2">
                 {/* Collapse button - desktop only */}
@@ -582,9 +570,7 @@ export function GroupSidebar({
         ) : null}
 
         {/* Scrollable rail: Chet sits above Working Groups so it stays visible with many groups. */}
-        {!isCollapsed && (readOnly || !codexVoice || !orderedGroups.length) && (
-          <GroupSidebarSectionHeader />
-        )}
+        {!isCollapsed && !showWorkingGroupsHeader && <GroupSidebarSectionHeader />}
         <div className={groupSidebarScrollClass(isCollapsed)}>
           {!readOnly && codexVoice ? (
             <ChetSidebarSection
@@ -599,11 +585,27 @@ export function GroupSidebar({
             />
           ) : null}
 
-          {!isCollapsed && !readOnly && codexVoice && orderedGroups.length > 0 ? (
-            <div className="mb-1 flex items-center px-2">
+          {showWorkingGroupsHeader ? (
+            <div
+              data-sidebar-groups-header=""
+              className="mb-1 flex items-center justify-between gap-2 px-2"
+            >
               <span className="text-xs font-medium text-[var(--color-text-tertiary)]">
                 {t("workingGroups")}
               </span>
+              {canCreateGroup ? (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 w-6 min-h-6 min-w-6 rounded-md text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] pointer-coarse:h-9 pointer-coarse:w-9"
+                  onClick={onCreateGroup}
+                  label={t("createNewGroup")}
+                  data-sidebar-new-group
+                >
+                  <PlusIcon size={14} aria-hidden="true" />
+                </IconButton>
+              ) : null}
             </div>
           ) : null}
 

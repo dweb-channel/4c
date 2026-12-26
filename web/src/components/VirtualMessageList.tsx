@@ -80,7 +80,10 @@ import {
 
 export type { VirtualMessageListProps } from "./virtualMessageList/types";
 
-type VirtualMessageListInnerProps = VirtualMessageListProps & { resetKey: string };
+type VirtualMessageListInnerProps = VirtualMessageListProps & {
+  resetKey: string;
+  skipOpeningVeil?: boolean;
+};
 
 const HISTORY_TOP_TRIGGER_PX = 80;
 const HISTORY_TOP_REARM_PX = 240;
@@ -145,6 +148,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   liveTurnFooter,
   onLoadMore,
   resetKey,
+  skipOpeningVeil = false,
 }: VirtualMessageListInnerProps) {
   const { t } = useTranslation("chat");
   const parentRef = useRef<HTMLDivElement | null>(null);
@@ -222,7 +226,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     prevResetKeyRef,
     latestSnapshotRef,
     getEstimatedSize,
-  } = useVirtualScrollState(displayMessages, resetKey);
+  } = useVirtualScrollState(displayMessages, resetKey, groupId);
 
   // The opening place waits a frame on its own, independent of pending bottom scrolls.
   const initialScrollRafRef = useRef<number | null>(null);
@@ -256,7 +260,11 @@ const VirtualMessageListInner = function VirtualMessageListInner({
         // Switching to Terminals hides these rows. A zero-size notification is
         // not a new message height and must not collapse the virtual history.
         if (height === 0) return getEstimatedSize(index);
-        cacheMessageRowHeight(resetKey, getStableMessageKey(displayMessages[index], index), height);
+        const stableKey = getStableMessageKey(displayMessages[index], index);
+        cacheMessageRowHeight(resetKey, stableKey, height);
+        if (groupId && groupId !== resetKey) {
+          cacheMessageRowHeight(groupId, stableKey, height);
+        }
       }
       return height;
     },
@@ -1566,7 +1574,50 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     truncatedContext ||
     (!contextWindow && !hasMoreHistory && !shortForHistory);
   const nonVirtualTopMargin = getNonVirtualMessageListTopMargin({ topInset });
-  const opening = useOpeningVeil(parentRef, displayMessages.length === 0 && isLoadingHistory);
+  // 首次挂载默认应落在底部时，在浏览器第一次 paint 前同步贴底，消除前几帧停在顶部再跳滚的闪烁。
+  const didSyncInitialBottomRef = useRef(false);
+  useLayoutEffect(() => {
+    if (didSyncInitialBottomRef.current) return;
+    if (displayMessages.length <= 0) return;
+    if (
+      initialScrollOffsetPx != null ||
+      initialScrollTargetId ||
+      initialScrollAnchorId ||
+      contextWindow ||
+      hasActiveFilters ||
+      chatUnreadCount > 0 ||
+      showScrollButton ||
+      engagedRef.current
+    ) {
+      didSyncInitialBottomRef.current = true;
+      return;
+    }
+    const el = parentRef.current;
+    if (!el) return;
+    didSyncInitialBottomRef.current = true;
+    const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - targetTop) > 1) {
+      el.scrollTop = targetTop;
+      lastScrollTopRef.current = el.scrollTop;
+    }
+  }, [
+    chatUnreadCount,
+    contextWindow,
+    displayMessages.length,
+    engagedRef,
+    hasActiveFilters,
+    initialScrollAnchorId,
+    initialScrollOffsetPx,
+    initialScrollTargetId,
+    lastScrollTopRef,
+    showScrollButton,
+  ]);
+
+  const opening = useOpeningVeil(
+    parentRef,
+    displayMessages.length === 0 && isLoadingHistory,
+    skipOpeningVeil,
+  );
   const scrollLatestLabel = t("scrollToBottom");
   const unreadDisplayCount = chatUnreadCount > 99 ? "99+" : String(chatUnreadCount);
   const unreadLabel =
@@ -1853,12 +1904,28 @@ const VirtualMessageListInner = function VirtualMessageListInner({
 export const VirtualMessageList = memo(function VirtualMessageList(props: VirtualMessageListProps) {
   const resetKey = props.viewKey ?? props.groupId;
   const deliveries = useGroupDeliveryBatches(props.groupId, props.actors, props.readOnly);
+  // 同工作组内切换成员 Tab / 消息 Tab 时数据已在内存中，跳过 opacity:0 遮罩，避免快速切 Tab 闪烁白屏。
+  const [settledGroupId, setSettledGroupId] = useState<string | null>(null);
+  useEffect(() => {
+    setSettledGroupId(props.groupId);
+  }, [props.groupId]);
+  const sameGroupInstantSwitch =
+    settledGroupId === props.groupId &&
+    !props.isLoadingHistory &&
+    !props.initialScrollTargetId &&
+    !props.initialScrollAnchorId &&
+    !props.contextWindow;
   // Group/window switches must remount the virtualizer instance. Reusing a
   // single instance across transcripts lets measurement/order caches bleed
   // into the next view, which is worse than a brief re-measure on mount.
   return (
     <GroupDeliveryContext.Provider value={deliveries}>
-      <VirtualMessageListInner key={resetKey} {...props} resetKey={resetKey} />
+      <VirtualMessageListInner
+        key={resetKey}
+        {...props}
+        resetKey={resetKey}
+        skipOpeningVeil={sameGroupInstantSwitch}
+      />
     </GroupDeliveryContext.Provider>
   );
 });

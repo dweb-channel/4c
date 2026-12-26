@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { DirItem, DirSuggestion } from "../../types";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { useChatObscuringViewOnPhone } from "../../hooks/useChatObscuringView";
@@ -16,7 +16,6 @@ import { ModalFrame } from "./ModalFrame";
 import { ActorConfigTabs } from "./ActorConfigTabs";
 import { LocalSessionsPicker } from "../../features/localSessions/LocalSessionsPicker";
 import { JoinSharedGroupForm } from "../../features/sharedGroups/JoinSharedGroupForm";
-import { ChetCreateForm } from "../../features/chet/ChetCreateForm";
 import { useGroupStore, useUIStore } from "../../stores";
 import { revealMessageConversation } from "../../stores/chatMessageNavigation";
 
@@ -46,9 +45,6 @@ export interface CreateGroupModalProps {
   onCreateDirectory: (parent: string, name: string) => Promise<boolean>;
   onCreateGroup: () => void;
   onSelectGroup?: (id: string) => void;
-  /** Offers a Chet too, and opens the one created. */
-  onChetCreated?: (id: string) => void;
-  defaultChetRuntime?: string;
   onClose: () => void;
   onCancelAndReset: () => void;
 }
@@ -76,16 +72,15 @@ export function CreateGroupModal({
   onCreateDirectory,
   onCreateGroup,
   onSelectGroup,
-  onChetCreated,
-  defaultChetRuntime,
   onClose,
   onCancelAndReset,
 }: CreateGroupModalProps) {
   const { t } = useTranslation("modals");
+  const pathInputId = useId();
+  const groupNameInputId = useId();
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [joinVisited, setJoinVisited] = useState(initialTab === "join");
   const [existingBusy, setExistingBusy] = useState(false);
-  const [chetSaving, setChetSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
   const isAdmin = useUIStore((state) => state.isWebAdmin === true && !state.webReadOnly);
   const canSelectGroup = isAdmin && Boolean(onSelectGroup);
@@ -99,13 +94,16 @@ export function CreateGroupModal({
   const activeTab = canSelectGroup && !creating ? entryTab : "blank";
   const existingActive = activeTab === "existing";
   const joinActive = activeTab === "join";
-  const chetOffered = isAdmin && Boolean(onChetCreated);
-  const chetActive = activeTab === "chet";
-  const modalTitle = t(
-    joinActive ? "joinShared.tab" : chetOffered ? "createGroup.titleWithChet" : "createGroup.title",
+  const modalTitle = t(joinActive ? "joinShared.tab" : "createGroup.title");
+  const modalSubtitle = t(
+    joinActive
+      ? "joinShared.intro"
+      : existingActive
+        ? "createGroup.subtitleExisting"
+        : "createGroup.subtitle",
   );
   const switchingDisabledReason =
-    (existingActive && existingBusy) || chetSaving ? t("createGroup.creating") : undefined;
+    existingActive && existingBusy ? t("createGroup.creating") : undefined;
   useEffect(() => {
     if (!isOpen) {
       setSelectedTab(null);
@@ -116,21 +114,18 @@ export function CreateGroupModal({
       setJoinVisited(true);
     }
   }, [isOpen, joinActive]);
-  const cancel = () => {
-    if (!chetSaving) onCancelAndReset();
-  };
   useChatObscuringViewOnPhone(isOpen);
   const pathInputRef = useRef<HTMLInputElement>(null);
   // 直达 join 标签时 pathInputRef 位于隐藏面板，不传入以免 focus() 失效导致焦点留在下层，
   // 同时让 useModalA11y 聚焦弹窗内首个按钮，避免在触屏设备上强弹软键盘。
   const initialFocusRef = initialTab === "blank" ? pathInputRef : undefined;
-  const { modalRef } = useModalA11y(isOpen, cancel, { initialFocusRef });
+  const { modalRef } = useModalA11y(isOpen, onCancelAndReset, { initialFocusRef });
   if (!isOpen) return null;
 
   // By the kind the server sends, not the name: the name of home and the current folder is
   // translated for display.
   const renderDirSuggestionIcon = (suggestion: DirSuggestion) => {
-    const iconClassName = "h-[1.05rem] w-[1.05rem]";
+    const iconClassName = "h-3.5 w-3.5";
     switch (suggestion.icon) {
       case "home":
         return <HomeIcon className={iconClassName} />;
@@ -148,26 +143,34 @@ export function CreateGroupModal({
     const key = suggestionLabelKey(suggestion);
     return key ? t(key) : suggestion.name;
   };
+  // 允许在「空白开始」的两个输入框内直接按 Enter 提交，避开输入法合成态。
+  const handleBlankKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.key !== "Enter" ||
+      event.nativeEvent.isComposing ||
+      !createGroupPath.trim() ||
+      creating
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onCreateGroup();
+  };
 
   return (
     <ModalFrame
       isOpen={isOpen}
       isDark={isDark}
-      onClose={cancel}
-      closeDisabled={chetSaving}
+      onClose={onCancelAndReset}
       titleId="create-group-title"
       title={
         <div>
-          <div className="text-lg font-semibold text-[var(--color-text-primary)]">{modalTitle}</div>
-          {!joinActive && !chetActive && (
-            <div className="text-sm mt-1 text-[var(--color-text-muted)]">
-              {t(existingActive ? "createGroup.subtitleExisting" : "createGroup.subtitle")}
-            </div>
-          )}
+          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">{modalTitle}</h2>
+          <div className="text-sm mt-1 text-[var(--color-text-muted)]">{modalSubtitle}</div>
         </div>
       }
       closeAriaLabel={t("common:close")}
-      panelClassName={`w-full h-full sm:mt-16 sm:max-h-[calc(100vh-8rem)] ${existingActive ? "sm:h-[calc(100vh-8rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-xl"}`}
+      panelClassName={`w-full h-full sm:max-h-[calc(100vh-4rem)] ${existingActive ? "sm:h-[calc(100vh-4rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-xl"}`}
       modalRef={modalRef}
       footerActions={
         activeTab === "blank" ? (
@@ -207,42 +210,41 @@ export function CreateGroupModal({
               <div className="p-6 space-y-5 overflow-y-auto min-h-0 flex-1 bg-[var(--color-bg-primary)]">
                 {dirSuggestions.length > 0 && !createGroupPath && (
                   <div>
-                    <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
+                    <div className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
                       {t("createGroup.quickSelect")}
-                    </label>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    </div>
+                    <div className="flex flex-wrap gap-2">
                       {dirSuggestions.slice(0, 6).map((s) => (
                         <button
                           key={s.path}
-                          className="flex items-center gap-3 px-3 py-2 rounded-xl transition-colors text-left min-h-[56px] glass-card"
+                          type="button"
+                          title={s.path}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] glass-card"
                           onClick={() => {
                             setCreateGroupPath(s.path);
                             setCreateGroupName(directoryNameFromPath(s.path));
                             onFetchDirContents(s.path);
                           }}
                         >
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--glass-border-subtle)] bg-[var(--glass-panel-bg)] text-[var(--color-text-secondary)]">
+                          <span className="shrink-0 text-[var(--color-text-tertiary)]">
                             {renderDirSuggestionIcon(s)}
                           </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium truncate text-[var(--color-text-secondary)]">
-                              {suggestionLabel(s)}
-                            </div>
-                            <div className="text-xs truncate text-[var(--color-text-muted)]">
-                              {s.path}
-                            </div>
-                          </div>
+                          <span className="truncate font-medium">{suggestionLabel(s)}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
+                  <label
+                    htmlFor={pathInputId}
+                    className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]"
+                  >
                     {t("createGroup.projectDirectory")}
                   </label>
                   <div className="flex gap-2">
                     <Input
+                      id={pathInputId}
                       className="flex-1 font-mono"
                       value={createGroupPath}
                       onChange={(e) => {
@@ -257,10 +259,12 @@ export function CreateGroupModal({
                           setCreateGroupName(dirName);
                         }
                       }}
+                      onKeyDown={handleBlankKeyDown}
                       placeholder={t("createGroup.pathPlaceholder")}
                       ref={pathInputRef}
                     />
                     <Button
+                      type="button"
                       variant="secondary"
                       onClick={() => onFetchDirContents(createGroupPath || "~")}
                     >
@@ -291,12 +295,17 @@ export function CreateGroupModal({
                   />
                 )}
                 <div>
-                  <label className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
+                  <label
+                    htmlFor={groupNameInputId}
+                    className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]"
+                  >
                     {t("createGroup.groupName")}
                   </label>
                   <Input
+                    id={groupNameInputId}
                     value={createGroupName}
                     onChange={(e) => setCreateGroupName(e.target.value)}
+                    onKeyDown={handleBlankKeyDown}
                     placeholder={t("createGroup.groupNamePlaceholder")}
                   />
                 </div>
@@ -306,8 +315,7 @@ export function CreateGroupModal({
           {
             id: "existing",
             label: t("createGroup.fromExistingSessions"),
-            disabledReason:
-              entryDisabledReason ?? (chetSaving ? switchingDisabledReason : undefined),
+            disabledReason: entryDisabledReason,
             panel:
               canSelectGroup && onSelectGroup ? (
                 <LocalSessionsPicker
@@ -330,6 +338,8 @@ export function CreateGroupModal({
                 <div className="min-h-0 flex-1 overflow-y-auto p-6">
                   <JoinSharedGroupForm
                     active={joinActive}
+                    showIntro={false}
+                    onCancel={onCancelAndReset}
                     onJoined={(groupId) => {
                       onSelectGroup(groupId);
                       revealMessageConversation(groupId, false);
@@ -340,32 +350,6 @@ export function CreateGroupModal({
                 </div>
               ) : null,
           },
-          ...(chetOffered && onChetCreated
-            ? [
-                {
-                  id: "chet",
-                  label: "Chet",
-                  disabledReason: creating
-                    ? t("createGroup.creating")
-                    : existingBusy
-                      ? switchingDisabledReason
-                      : undefined,
-                  // Kept while another tab is open, so what was typed stays.
-                  panel: (
-                    <ChetCreateForm
-                      defaultRuntime={defaultChetRuntime}
-                      saving={chetSaving}
-                      onSavingChange={setChetSaving}
-                      onCancel={cancel}
-                      onCreated={(id) => {
-                        onCancelAndReset();
-                        onChetCreated(id);
-                      }}
-                    />
-                  ),
-                },
-              ]
-            : []),
         ]}
       />
     </ModalFrame>

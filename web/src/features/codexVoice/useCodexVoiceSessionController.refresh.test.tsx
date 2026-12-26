@@ -409,11 +409,6 @@ it("does not let a slow status read replace the ACP queue accepted by a later co
 it("recovers the controller's failed read while ordinary ACP snapshots keep arriving", async () => {
   fixture.active.mockResolvedValue(snapshot("initial", true, "ready"));
   await mount();
-  await act(async () =>
-    [...host.querySelectorAll("button")]
-      .find((button) => button.getAttribute("aria-label") === "codexVoiceShowAnalyst")!
-      .click(),
-  );
   fixture.active.mockResolvedValue(failure);
   await act(async () => current.refresh(false));
   expect(current.refreshError).toBe("codexVoiceStatusStale");

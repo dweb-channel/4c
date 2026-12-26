@@ -15,6 +15,7 @@ import { isWebModelRuntime, type RuntimeMode } from "../../../types";
 import { actorGenerationIdentity } from "../../../utils/actorIdentity";
 import { actorProfileIdentityKey } from "../../../utils/actorProfiles";
 import { formatCapabilityIdInput, parseCapabilityIdInput } from "../../../utils/capabilityAutoload";
+import { commandChangesWithMode } from "../../../utils/runtimeModes";
 import { ActorConfigForm } from "../ActorConfigSections";
 import { buildActorSecretSaveChanges, emptyActorSecretChanges } from "../actorSecretManagerModel";
 import { deepSeekSettingsError } from "../deepseekSettingsModel";
@@ -883,6 +884,7 @@ export function EditActorConfigModal({
                 <EditActorAdvancedSection
                   isDark={isDark}
                   runtime={runtime}
+                  runtimeMode={runtimeMode}
                   editMode={editMode}
                   command={command}
                   defaultCommand={defaultCommand}
@@ -905,6 +907,12 @@ export function EditActorConfigModal({
                   busy={busy}
                   onOpenChange={setAdvancedOpenChoice}
                   onSelectTab={selectAdvancedTab}
+                  onChangeRuntimeMode={(mode) => {
+                    setRuntimeMode(mode);
+                    if (commandChangesWithMode(runtime) && command.trim() === defaultCommand) {
+                      onChangeCommand(runtimeCommandHint(runtime, mode));
+                    }
+                  }}
                   onChangeCommand={onChangeCommand}
                   onRefreshSecrets={() => void refreshSecretKeys()}
                   onChangeSecrets={setSecretChanges}

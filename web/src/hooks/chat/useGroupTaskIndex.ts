@@ -8,6 +8,8 @@ export interface GroupTaskIndexEntry {
   id: string;
   title: string;
   status: string;
+  assignee?: string;
+  waitingOn?: string;
 }
 
 export interface GroupTaskIndexResult {
@@ -52,7 +54,13 @@ interface InFlightRequest {
 const inFlightByGroup = new Map<string, InFlightRequest>();
 
 function normalizeIndexEntries(
-  tasks: readonly { id?: unknown; title?: unknown; status?: unknown }[],
+  tasks: readonly {
+    id?: unknown;
+    title?: unknown;
+    status?: unknown;
+    assignee?: unknown;
+    waiting_on?: unknown;
+  }[],
 ): { entries: GroupTaskIndexEntry[]; byId: Map<string, GroupTaskIndexEntry> } {
   const entries: GroupTaskIndexEntry[] = [];
   const byId = new Map<string, GroupTaskIndexEntry>();
@@ -67,6 +75,8 @@ function normalizeIndexEntries(
       status: String(task.status || "")
         .trim()
         .toLowerCase(),
+      assignee: String(task.assignee || "").trim(),
+      waitingOn: String(task.waiting_on || "").trim(),
     };
     entries.push(entry);
     byId.set(id, entry);

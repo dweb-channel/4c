@@ -35,13 +35,14 @@ beforeEach(async () => {
     ok: true,
     result: {
       ruleset: {
-        rules: [rule("off", false), rule("later"), rule("done"), rule("soon")],
+        rules: [rule("off", false), rule("later"), rule("done"), rule("unheard"), rule("soon")],
         snippets: {},
       },
       status: {
         later: { next_fire_at: at(50) },
         soon: { next_fire_at: at(10) },
         done: { completed: true },
+        unheard: { next_fire_at: "", suppressed_reason: "no_recipient" },
       },
       version: 1,
       server_now: new Date(host).toISOString(),
@@ -64,10 +65,13 @@ const toggle = (name: string) =>
   container.querySelector<HTMLInputElement>(`[data-timer="${name}"] input`)!;
 
 it("lists the next timer first, by the Host's clock, folds those off and leaves finished ones out", async () => {
-  expect(names()).toEqual(["soon", "later"]);
+  expect(names()).toEqual(["soon", "later", "unheard"]);
+  expect(container.querySelector('[data-timer="unheard"]')?.textContent).toContain(
+    "chat:timers.noRecipient",
+  );
   expect(container.querySelector('[data-timer="soon"]')?.textContent).toContain("in 10 minutes");
   await act(async () => container.querySelector<HTMLButtonElement>("[data-timers-off]")!.click());
-  expect(names()).toEqual(["soon", "later", "off"]);
+  expect(names()).toEqual(["soon", "later", "unheard", "off"]);
 });
 
 it("puts the switch back and says so when the change was not saved", async () => {

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchNeedsYouSummary,
   isCompanionRouteUnsupported,
+  type NeedsYouChetApproval,
   type NeedsYouItem,
   type NeedsYouKind,
+  type NeedsYouWaitingTask,
 } from "../../services/api/companion";
 import {
   fetchPendingReplySummary,
   type PendingReplySummary,
 } from "../../services/api/pendingReplies";
+import { subscribePendingSummaryChanged } from "./pendingSummaryEvents";
 
 export type UnattendedBreakdown =
   | { state: "fresh"; needsUser: number; withChet: number; unknown: number }
@@ -33,6 +36,8 @@ export type Summary = {
 export type NeedsYouState = {
   status: "fresh" | "stale" | "unsupported" | "unknown";
   items: NeedsYouItem[];
+  waitingTasks?: NeedsYouWaitingTask[];
+  chetApprovals?: NeedsYouChetApproval[];
   generatedAt?: string;
 };
 
@@ -52,7 +57,8 @@ const VALID_KINDS = new Set<NeedsYouKind>([
   "member_error",
   "done_unread",
 ]);
-const INTERVAL_MS = 5000;
+const FALLBACK_INTERVAL_MS = 30_000;
+const EVENT_DEBOUNCE_MS = 200;
 
 function nonNegativeInt(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
@@ -201,10 +207,20 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
         if (needsYouSupported) {
           if (needsResp?.ok && needsResp.result && Array.isArray(needsResp.result.items)) {
             const items = normalizeNeedsYouItems(needsResp.result.items, allowed);
+            const waitingTasks = Array.isArray(needsResp.result.waiting_tasks)
+              ? needsResp.result.waiting_tasks.filter(
+                  (task) => task && typeof task.group_id === "string" && allowed.has(task.group_id),
+                )
+              : undefined;
+            const chetApprovals = Array.isArray(needsResp.result.chet_approvals)
+              ? needsResp.result.chet_approvals
+              : undefined;
             extraByGroup = countUrgentExtraByGroup(items);
             setNeedsYou({
               status: "fresh",
               items,
+              ...(waitingTasks && waitingTasks.length > 0 ? { waitingTasks } : {}),
+              ...(chetApprovals && chetApprovals.length > 0 ? { chetApprovals } : {}),
               generatedAt:
                 typeof needsResp.result.generated_at === "string"
                   ? needsResp.result.generated_at
@@ -285,16 +301,29 @@ export function usePendingSummary(enabled: boolean, groupIds: readonly string[])
         void read();
       }
     };
+    let eventDebounceTimer: number | null = null;
     const visibleRead = () => {
       if (document.visibilityState !== "hidden") void read();
     };
+    const scheduleEventRead = () => {
+      if (closed || document.visibilityState === "hidden") return;
+      if (eventDebounceTimer !== null) return;
+      eventDebounceTimer = window.setTimeout(() => {
+        eventDebounceTimer = null;
+        visibleRead();
+      }, EVENT_DEBOUNCE_MS);
+    };
     trigger.current = () => void read();
     visibleRead();
-    const timer = window.setInterval(visibleRead, INTERVAL_MS);
+    // Primary updates come from global SSE events; keep a low-frequency fallback for disconnects.
+    const unsubscribeEvents = subscribePendingSummaryChanged(scheduleEventRead);
+    const timer = window.setInterval(visibleRead, FALLBACK_INTERVAL_MS);
     document.addEventListener("visibilitychange", visibleRead);
     return () => {
       closed = true;
       controller.abort();
+      unsubscribeEvents();
+      if (eventDebounceTimer !== null) window.clearTimeout(eventDebounceTimer);
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", visibleRead);
       trigger.current = () => {};

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -12,13 +12,14 @@ import {
 import { LazyMarkdownRenderer } from "../../components/LazyMarkdownRenderer";
 import { StreamingMarkdownBody } from "../../components/messageBubble/StreamingMarkdownBody";
 import { Button } from "../../components/ui/button";
-import type { ChetTextRequest } from "../../services/api/chet";
+import type { ChetLiveTurn, ChetTextRequest } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import { classNames } from "../../utils/classNames";
 import { copyTextToClipboard } from "../../utils/copy";
 import { formatFullTime, formatMessageTimestamp } from "../../utils/time";
 import { ChetGroupMessageText } from "./ChetGroupMessageText";
 import { ChetHead } from "./ChetHead";
+import { ChetLiveTurnBlock } from "./ChetLiveTurnBlock";
 import { useChetName } from "./chetScope";
 import { chetRefusalText, formatAttachmentSize, formatImPlatformLabel } from "./chetText";
 import type { ChetRequestItem, ChetRequestState, ChetTranscriptItem } from "./chetTimeline";
@@ -43,8 +44,6 @@ export type ChetRequestActions = {
 export type OpenGroupMessage = (groupId: string, eventId: string) => void;
 
 type DotState = "active" | "neutral" | "attention" | "failed" | "inactive";
-
-const RHYTHM_BAR_HEIGHTS = [5, 9, 12, 8, 10, 5];
 
 const STATE_DOT: Record<ChetRequestState, DotState> = {
   sending: "active",
@@ -81,16 +80,6 @@ function isLiveRhythmState(state: ChetRequestState): boolean {
     state === "working" ||
     state === "waiting"
   );
-}
-
-function formatLiveElapsed(createdAt: string, nowMs: number): string {
-  const startMs = Date.parse(String(createdAt || ""));
-  if (!Number.isFinite(startMs)) return "";
-  const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-  if (elapsedSec < 60) return `${elapsedSec}s`;
-  const mins = Math.floor(elapsedSec / 60);
-  const secs = elapsedSec % 60;
-  return `${mins}m ${secs}s`;
 }
 
 export function Time({ value }: { value: string }) {
@@ -574,23 +563,18 @@ function StateLine({
   item,
   actions,
   resultIds,
+  liveTurn,
+  isDark,
 }: {
   item: ChetRequestItem;
   actions: ChetRequestActions;
   resultIds?: string;
+  liveTurn?: ChetLiveTurn | null;
+  isDark?: boolean;
 }) {
   const { t } = useTranslation("modals");
-  const chetName = useChetName();
   const state = item.state;
   const liveRhythm = isLiveRhythmState(state);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!liveRhythm) return undefined;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [liveRhythm]);
 
   const dot: DotState =
     state === "not_started" && item.notStartedReason === "cancelled"
@@ -622,75 +606,16 @@ function StateLine({
             : t(`chet.state.${state}`);
 
   if (liveRhythm) {
-    const isWorkingMotion = state === "working" || state === "preparing";
-    const isWaitingAttention = state === "waiting";
-    const elapsed = formatLiveElapsed(item.createdAt, nowMs);
     return (
-      <div
-        className="message-row lcd-row group"
-        role="status"
-        data-lcd-row
-        data-inline-live-actor="chet"
-        data-chet-side="from-chet"
-        data-chet-queued-indicator={state === "queued" ? "true" : undefined}
-        data-chet-viewable={resultIds ? "true" : undefined}
-        data-chet-result-ids={resultIds}
-      >
-        <div className="lcd-row-head">
-          <span className="lcd-row-who">
-            <ChetAvatarTile
-              working={isWorkingMotion || state === "queued" || state === "sending"}
-            />
-            <span className="lcd-row-name">{chetName}</span>
-          </span>
-        </div>
-        <div className="lcd-row-body">
-          <div className="lcd-row-content">
-            <div className="inline-flex min-h-6 max-w-full items-center gap-2 py-0.5 text-[12px] leading-4">
-              <span
-                aria-hidden="true"
-                data-status-dot={dot}
-                data-status-motion={isWorkingMotion ? "working" : undefined}
-                className={classNames(
-                  "inline-flex h-3 shrink-0 items-center gap-[2px]",
-                  isWaitingAttention
-                    ? "workbench-rhythm-live text-amber-600/85 dark:text-amber-400/85"
-                    : "workbench-rhythm-bars workbench-rhythm-live",
-                )}
-              >
-                {RHYTHM_BAR_HEIGHTS.map((h, index) => (
-                  <i
-                    key={index}
-                    className="block w-[2px] rounded-full bg-current"
-                    style={{ height: `${h}px` }}
-                  />
-                ))}
-              </span>
-              <span
-                className={classNames(
-                  "min-w-0 truncate",
-                  isWaitingAttention
-                    ? "font-medium text-amber-700 dark:text-amber-300"
-                    : "workbench-live-shimmer font-medium",
-                )}
-              >
-                {label}
-              </span>
-              {elapsed ? (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--color-text-tertiary)]"
-                  data-inline-live-elapsed
-                >
-                  <span aria-hidden="true" className="opacity-50">
-                    ·
-                  </span>
-                  <span>{elapsed}</span>
-                </span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </div>
+      <ChetLiveTurnBlock
+        live={liveTurn}
+        state={state}
+        dot={dot}
+        fallbackLabel={label}
+        createdAt={item.createdAt}
+        isDark={Boolean(isDark)}
+        resultIds={resultIds}
+      />
     );
   }
 
@@ -778,6 +703,7 @@ export function RequestEntry({
   item,
   isDark,
   actions,
+  liveTurn,
   onOpenGroup,
   onOpenGroupMessage,
   onBringToTerminal,
@@ -785,6 +711,7 @@ export function RequestEntry({
   item: ChetRequestItem;
   isDark: boolean;
   actions: ChetRequestActions;
+  liveTurn?: ChetLiveTurn | null;
   onOpenGroup?: (groupId: string) => void;
   onOpenGroupMessage?: OpenGroupMessage;
   onBringToTerminal?: (command: string) => void;
@@ -901,7 +828,15 @@ export function RequestEntry({
         </ChetBlock>
       ) : null}
 
-      {showState ? <StateLine item={item} actions={actions} resultIds={stateResultIds} /> : null}
+      {showState ? (
+        <StateLine
+          item={item}
+          actions={actions}
+          resultIds={stateResultIds}
+          liveTurn={liveTurn}
+          isDark={isDark}
+        />
+      ) : null}
       {item.source === "group" ? <GroupReplyLine item={item} onOpen={onOpenGroupMessage} /> : null}
       {item.source === "im" ? <ImReplyLine item={item} /> : null}
     </article>

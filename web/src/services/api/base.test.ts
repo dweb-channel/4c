@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   apiJson,
   apiForm,
+  clearAuthToken,
   filenameFromContentDisposition,
+  getAuthHeaders,
   isAuthRequiredErrorCode,
   normalizePresentationBrowserSurfaceState,
   onAuthRequired,
@@ -145,6 +147,24 @@ describe("authenticated URLs", () => {
     expect(refreshAuthTokenInUrl("http://localhost:5555/preview?token=expired")).toBe(
       "http://localhost:5555/preview",
     );
+  });
+
+  it("keeps bearer tokens in memory only and scrubs legacy sessionStorage entries", () => {
+    const setItem = vi.fn();
+    const removeItem = vi.fn();
+    const getItem = vi.fn().mockReturnValue("legacy-secret-token");
+    vi.stubGlobal("window", {
+      location: { origin: "http://localhost:5555", href: "http://localhost:5555/ui/", search: "" },
+    });
+    vi.stubGlobal("sessionStorage", { getItem, setItem, removeItem });
+
+    setAuthToken("temporary-exchange-token");
+    expect(setItem).not.toHaveBeenCalled();
+    expect(removeItem).toHaveBeenCalledWith("cccc_dev_token");
+    expect(getAuthHeaders()).toEqual({ Authorization: "Bearer temporary-exchange-token" });
+
+    clearAuthToken();
+    expect(getAuthHeaders()).toEqual({});
   });
 
   it("removes the consumed token from browser history without dropping other URL state", () => {

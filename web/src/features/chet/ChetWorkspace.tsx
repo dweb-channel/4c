@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AttachmentLightbox } from "../../components/messageBubble/AttachmentLightbox";
-import { EditIcon } from "../../components/Icons";
+import { ClockIcon, EditIcon } from "../../components/Icons";
 import { MobileSidebarKey } from "../../components/layout/MobileSidebarKey";
 import { ProcessRecoveryDialog } from "../../components/modals/ProcessRecoveryDialog";
 import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
@@ -20,6 +21,8 @@ import type { useCodexVoiceAnalystSettings } from "../codexVoice/useCodexVoiceAn
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { useGroupTerminalAvailable } from "../groupTerminal/groupTerminalAccess";
 import { GroupTerminalTargetDialog } from "../groupTerminal/GroupTerminalTargetDialog";
+import { ChetTimersPanel } from "../timers/ChetTimersPanel";
+import { openTimerSettings } from "../timers/openTimerSettings";
 import { structuredVoiceRuntimeLabel } from "../voice/voiceRuntimeOptions";
 import type { TerminalInterrupt } from "../voice/NativeSessionTerminal";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
@@ -34,8 +37,7 @@ import {
 } from "./chetDraftAttachments";
 import { ChetConversationPane } from "./ChetConversationPane";
 import { ChetEditDialog } from "./ChetEditDialog";
-import { ChetFocusBar, type ChetPersonalTab } from "./ChetFocusBar";
-import { ChetPersonalDialog } from "./ChetPersonalDialog";
+import { ChetPersonalSidePanel, type ChetDrafts, type ChetPersonalTab } from "./ChetPersonalDialog";
 import { ChetHead } from "./ChetHead";
 import { ChetHeadActions, ChetUnattendedSwitch } from "./ChetHeadActions";
 import { ChetImChannelsBadge } from "./ChetImChannelsBadge";
@@ -47,16 +49,10 @@ import { useChetDomId, useChetName, useChetScope } from "./chetScope";
 import type { ChetConversation } from "./useChetConversation";
 import { useChetRestart } from "./useChetRestart";
 
-type MobilePane = "conversation" | "analyst";
+type MobilePane = "conversation" | "analyst" | "timers" | "personal";
 const VOICE_CONSOLE_SPLIT_MEDIA_QUERY = "(min-width: 1024px)";
 const NOTICE_ROW_CLASS =
   "flex flex-none flex-wrap items-center justify-between gap-3 border-b border-[var(--glass-border-subtle)] px-4 py-2.5 sm:px-6";
-
-function analystResultSignature(analyst: CodexVoiceSessionController["analyst"]): string {
-  if (!analyst) return "";
-  const completed = (analyst.manual_tasks || []).filter((task) => task.result).length;
-  return `${analyst.generation}\n${completed}\n${analyst.last_result}`;
-}
 
 export type ChetWorkspaceProps = {
   /** True when this Chet owns the main area; inactive instances still keep sidebar controls and edit dialog mounted. */
@@ -100,12 +96,16 @@ export function ChetWorkspace({
 }: ChetWorkspaceProps) {
   const { t } = useTranslation(["modals", "chat", "actors", "common"]);
   const [analystExpanded, setAnalystExpanded] = useState(false);
+  /** The timers or personal panel takes the place of the activity pane, never a third column. */
+  const [timersOpen, setTimersOpen] = useState(false);
+  const [personalOpen, setPersonalOpen] = useState(false);
   const [interrupt, setInterrupt] = useState<TerminalInterrupt | null>(null);
   const [recoveryOwners, setRecoveryOwners] = useState<ProcessRecoveryOwner[] | null>(null);
   const [bringing, setBringing] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("conversation");
   const [editing, setEditing] = useState(false);
-  const [personalTab, setPersonalTab] = useState<ChetPersonalTab | null>(null);
+  const [personalTab, setPersonalTab] = useState<ChetPersonalTab>("goals");
+  const [personalDrafts, setPersonalDrafts] = useState<ChetDrafts>({});
   const [linkedPickerOrigin, setLinkedPickerOrigin] = useState<"header" | "strip" | null>(null);
 
   const further = useChetScope();
@@ -221,8 +221,11 @@ export function ChetWorkspace({
   const confirmation = chetConfirmationGeneration(chet.status);
   useEffect(() => {
     if (!isActive || !confirmation) return;
-    if (splitLayout) setAnalystExpanded(true);
-    else setMobilePane("analyst");
+    if (splitLayout) {
+      setTimersOpen(false);
+      setPersonalOpen(false);
+      setAnalystExpanded(true);
+    } else setMobilePane("analyst");
   }, [confirmation, isActive, splitLayout]);
 
   const openTerminal =
@@ -253,7 +256,37 @@ export function ChetWorkspace({
   const runningRuntimeLabel = runningRuntime
     ? structuredVoiceRuntimeLabel(runningRuntime, "chet")
     : "";
-  const analystVisible = isActive && (splitLayout ? analystExpanded : mobilePane === "analyst");
+  const attentionCount = analyst?.permissions?.length || 0;
+  // Chet 已全面走后台结构化/ACP，平时不再展示右上角终端/工作过程切换入口；
+  // 仅当需要 Claude 目录信任一次性确认或权限审批时才按需露出并自动收口。
+  const showActivityPanelControl = Boolean(confirmation) || attentionCount > 0;
+  const effectiveAnalystExpanded = showActivityPanelControl && analystExpanded;
+  const effectiveMobilePane: MobilePane =
+    !showActivityPanelControl && mobilePane === "analyst" ? "conversation" : mobilePane;
+  const analystVisible =
+    isActive && (splitLayout ? effectiveAnalystExpanded : effectiveMobilePane === "analyst");
+  const timersShown = isActive && (splitLayout ? timersOpen : effectiveMobilePane === "timers");
+  const personalShown =
+    isActive && (splitLayout ? personalOpen : effectiveMobilePane === "personal");
+  const personalSecretFile = chet.personal.data?.files.find((file) => file.has_secret);
+  const personalRefused = chet.personal.data?.changes[0]?.origin === "refused";
+  const personalAttention = Boolean(personalSecretFile) || personalRefused;
+  const openPersonalSidePanel = useCallback(
+    (tab?: ChetPersonalTab) => {
+      const targetTab: ChetPersonalTab =
+        tab ??
+        (personalSecretFile ? personalSecretFile.file : personalRefused ? "changes" : personalTab);
+      setPersonalTab(targetTab);
+      if (splitLayout) {
+        setTimersOpen(false);
+        setAnalystExpanded(false);
+        setPersonalOpen(true);
+      } else {
+        setMobilePane("personal");
+      }
+    },
+    [personalRefused, personalSecretFile, personalTab, splitLayout],
+  );
   const terminalVisible = analystVisible && Boolean(analyst?.structured || analyst?.tui_ready);
   const analystProblem = codexVoiceAnalystReadinessProblem(t, controller.readiness);
   const showReadiness = Boolean(analystProblem) && analystProblem !== controller.analystError;
@@ -262,26 +295,15 @@ export function ChetWorkspace({
     onLeave();
     openSettingsTarget({ scope: "group", tab: "im", imSection: "authorized" });
   };
-  const attentionCount = analyst?.permissions?.length || 0;
   const analystErrorText =
     analyst?.phase === "needs_attention" && !autoRecoveringDisconnect
       ? analyst.last_error || controller.analystWarning
       : "";
-  const resultSignature = analystResultSignature(analyst);
-  const [seenResultSignature, setSeenResultSignature] = useState(resultSignature);
-  if (analystVisible && seenResultSignature !== resultSignature) {
-    setSeenResultSignature(resultSignature);
-  }
-  const hasNewResult =
-    !analystVisible &&
-    Boolean(analyst?.last_result || analyst?.manual_tasks?.length) &&
-    resultSignature !== seenResultSignature;
   const analystNeedsLook =
     Boolean(confirmation) ||
     Boolean(analystProblem) ||
     attentionCount > 0 ||
-    Boolean(analystErrorText) ||
-    hasNewResult;
+    Boolean(analystErrorText);
 
   const activeInterrupt =
     !confirmation &&
@@ -372,8 +394,7 @@ export function ChetWorkspace({
                   analystPhase={analystPhase}
                   notReady={Boolean(analystProblem)}
                   attentionCount={attentionCount}
-                  hasNewResult={hasNewResult}
-                  expanded={analystExpanded}
+                  expanded={effectiveAnalystExpanded}
                   lifecycle={chet.lifecycle}
                 />
               ) : null}
@@ -398,24 +419,78 @@ export function ChetWorkspace({
                     aria-hidden="true"
                     className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
                   />
-                  <ChetActivityToggle
-                    controller={controller}
-                    analystPhase={analystPhase}
-                    notReady={Boolean(analystProblem)}
-                    attentionCount={attentionCount}
-                    hasNewResult={hasNewResult}
-                    expanded={analystExpanded}
-                    onToggle={() => setAnalystExpanded((expanded) => !expanded)}
-                    lifecycle={chet.lifecycle}
-                  />
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-chet-timers-toggle
+                    aria-expanded={timersOpen}
+                    aria-controls={domId("chet-timers")}
+                    className={
+                      timersOpen
+                        ? "bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+                        : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                    }
+                    label={t(timersOpen ? "chat:timers.close" : "chat:timers.open")}
+                    onClick={() => {
+                      setAnalystExpanded(false);
+                      setPersonalOpen(false);
+                      setTimersOpen((open) => !open);
+                    }}
+                  >
+                    <ClockIcon size={17} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-chet-personal-toggle
+                    aria-expanded={personalOpen}
+                    aria-controls={domId("chet-personal")}
+                    className={
+                      personalOpen
+                        ? "relative bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)]"
+                        : "relative text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                    }
+                    label={t("modals:chet.personal.title", { name })}
+                    onClick={() => {
+                      if (personalOpen) {
+                        setPersonalOpen(false);
+                      } else {
+                        openPersonalSidePanel();
+                      }
+                    }}
+                  >
+                    <FileText size={16} aria-hidden="true" />
+                    {personalAttention && !personalOpen ? (
+                      <span
+                        aria-hidden="true"
+                        data-status-dot="attention"
+                        className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-amber-500"
+                      />
+                    ) : null}
+                  </IconButton>
+                  {showActivityPanelControl ? (
+                    <ChetActivityToggle
+                      controller={controller}
+                      analystPhase={analystPhase}
+                      notReady={Boolean(analystProblem)}
+                      attentionCount={attentionCount}
+                      expanded={effectiveAnalystExpanded}
+                      onToggle={() => {
+                        setTimersOpen(false);
+                        setPersonalOpen(false);
+                        setAnalystExpanded((expanded) => !expanded);
+                      }}
+                      lifecycle={chet.lifecycle}
+                    />
+                  ) : null}
                 </>
               ) : null}
             </div>
           </header>
 
           {voiceStatusBar}
-
-          <ChetFocusBar personal={chet.personal} onOpen={setPersonalTab} />
 
           <ChetLinkedGroupsStrip
             linkedGroups={linkedGroups}
@@ -559,18 +634,34 @@ export function ChetWorkspace({
                   className="flex-none"
                   ariaLabel={name}
                   fill
-                  tabs={(["conversation", "analyst"] as const).map((pane) => {
+                  tabs={(showActivityPanelControl
+                    ? (["conversation", "analyst", "timers", "personal"] as const)
+                    : (["conversation", "timers", "personal"] as const)
+                  ).map((pane) => {
                     const marked =
-                      pane === "analyst" && analystNeedsLook && mobilePane !== "analyst";
+                      (pane === "analyst" &&
+                        analystNeedsLook &&
+                        effectiveMobilePane !== "analyst") ||
+                      (pane === "personal" &&
+                        personalAttention &&
+                        effectiveMobilePane !== "personal");
                     return {
                       id: pane,
                       panelId:
                         pane === "conversation"
                           ? domId("codex-voice-conversation-pane")
-                          : domId("codex-voice-analyst-pane"),
+                          : pane === "analyst"
+                            ? domId("codex-voice-analyst-pane")
+                            : pane === "timers"
+                              ? domId("chet-timers")
+                              : domId("chet-personal"),
                       label: (
                         <span className="inline-flex items-center justify-center gap-1.5">
-                          {t(pane === "conversation" ? "chet.conversation" : "chet.activity")}
+                          {pane === "timers"
+                            ? t("chat:timers.title")
+                            : pane === "personal"
+                              ? `${t("modals:chet.personal.tabs.goals")}·${t("modals:chet.personal.tabs.memory")}`
+                              : t(pane === "conversation" ? "chet.conversation" : "chet.activity")}
                           {marked ? (
                             <>
                               <span
@@ -586,53 +677,100 @@ export function ChetWorkspace({
                       ),
                     };
                   })}
-                  activeId={mobilePane}
+                  activeId={effectiveMobilePane}
                   onChange={(pane) => setMobilePane(pane as typeof mobilePane)}
                 />
               ) : null}
 
-              <CodexVoiceSplitLayout
-                enabled={splitLayout && analystExpanded}
-                active={isActive}
-                conversation={
-                  <ChetConversationPane
-                    controller={controller}
-                    chet={chet}
-                    isDark={isDark}
-                    visible={splitLayout || mobilePane === "conversation"}
-                    desktopActivity={
-                      splitLayout ? (analystExpanded ? "open" : "closed") : undefined
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <div
+                  className={
+                    (timersShown || personalShown) && !splitLayout
+                      ? "hidden"
+                      : "flex min-h-0 min-w-0 flex-1"
+                  }
+                >
+                  <CodexVoiceSplitLayout
+                    enabled={splitLayout && effectiveAnalystExpanded}
+                    active={isActive}
+                    conversation={
+                      <ChetConversationPane
+                        controller={controller}
+                        chet={chet}
+                        isDark={isDark}
+                        visible={splitLayout || effectiveMobilePane === "conversation"}
+                        desktopActivity={
+                          splitLayout ? (effectiveAnalystExpanded ? "open" : "closed") : undefined
+                        }
+                        activityError={
+                          !analystVisible && analystErrorText !== controller.analystError
+                            ? analystErrorText
+                            : undefined
+                        }
+                        suppressNetworkReadErrors={hasNetworkReadError}
+                        linkedGroupIds={linkedGroups.map((group) => group.group_id)}
+                        onReviewRecovery={setRecoveryOwners}
+                        onOpenGroup={onOpenGroup}
+                        onOpenGroupMessage={openSource}
+                        onBringToTerminal={bringToTerminal}
+                      />
                     }
-                    activityError={
-                      splitLayout &&
-                      !analystExpanded &&
-                      analystErrorText !== controller.analystError
-                        ? analystErrorText
-                        : undefined
+                    analyst={
+                      <CodexVoiceAnalystPane
+                        controller={controller}
+                        analystPhase={analystPhase}
+                        visible={analystVisible}
+                        terminalVisible={terminalVisible}
+                        onInterruptChange={setInterrupt}
+                        interrupt={activeInterrupt}
+                        isDark={isDark}
+                        notReady={Boolean(analystProblem)}
+                        chet={chet}
+                        onEdit={openEditor}
+                      />
                     }
-                    suppressNetworkReadErrors={hasNetworkReadError}
-                    linkedGroupIds={linkedGroups.map((group) => group.group_id)}
-                    onReviewRecovery={setRecoveryOwners}
-                    onOpenGroup={onOpenGroup}
-                    onOpenGroupMessage={openSource}
-                    onBringToTerminal={bringToTerminal}
                   />
-                }
-                analyst={
-                  <CodexVoiceAnalystPane
-                    controller={controller}
-                    analystPhase={analystPhase}
-                    visible={analystVisible}
-                    terminalVisible={terminalVisible}
-                    onInterruptChange={setInterrupt}
-                    interrupt={activeInterrupt}
-                    isDark={isDark}
-                    notReady={Boolean(analystProblem)}
-                    chet={chet}
-                    onEdit={openEditor}
-                  />
-                }
-              />
+                </div>
+                {timersShown ? (
+                  <div
+                    className={
+                      splitLayout
+                        ? "flex min-h-0 w-[360px] shrink-0 flex-col border-l border-[var(--glass-border-subtle)]"
+                        : "flex min-h-0 min-w-0 flex-1 flex-col"
+                    }
+                  >
+                    <ChetTimersPanel
+                      id={domId("chet-timers")}
+                      groups={linkedGroups.length ? linkedGroups : orderedGroups}
+                      personal={chet.personal}
+                      onOpenGroupTimers={(groupId) => {
+                        onLeave();
+                        openTimerSettings(groupId);
+                      }}
+                      onClose={splitLayout ? () => setTimersOpen(false) : undefined}
+                    />
+                  </div>
+                ) : null}
+                {personalShown ? (
+                  <div
+                    className={
+                      splitLayout
+                        ? "flex min-h-0 w-[360px] shrink-0 flex-col border-l border-[var(--glass-border-subtle)]"
+                        : "flex min-h-0 min-w-0 flex-1 flex-col"
+                    }
+                  >
+                    <ChetPersonalSidePanel
+                      id={domId("chet-personal")}
+                      personal={chet.personal}
+                      tab={personalTab}
+                      onTab={setPersonalTab}
+                      drafts={personalDrafts}
+                      onDrafts={setPersonalDrafts}
+                      onClose={splitLayout ? () => setPersonalOpen(false) : undefined}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
 
@@ -656,13 +794,6 @@ export function ChetWorkspace({
           setEditing(false);
           if (isActive) onLeave();
         }}
-      />
-      <ChetPersonalDialog
-        personal={chet.personal}
-        tab={isActive ? personalTab : null}
-        isDark={isDark}
-        onTab={setPersonalTab}
-        onClose={() => setPersonalTab(null)}
       />
       <ProcessRecoveryDialog
         isOpen={recoveryOwners !== null}

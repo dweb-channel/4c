@@ -37,6 +37,21 @@
   color: #c9d1d9;
 }
 
+/* Strip Tailwind Typography's decorative backticks around inline code and give it a subtle pill */
+.prose.markdown-body code::before,
+.prose.markdown-body code::after,
+.markdown-body.prose code::before,
+.markdown-body.prose code::after {
+  content: none;
+}
+
+.markdown-body :not(pre) > code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3125rem;
+  font-weight: 500;
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+
 /* Link styling - inherit color for better contrast on colored backgrounds */
 /* Use high specificity to override Tailwind prose styles */
 .prose.markdown-body a,

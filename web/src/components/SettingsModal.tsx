@@ -113,6 +113,7 @@ interface SettingsModalProps {
   notificationsAllowed?: boolean;
   /** Shows a local Group in the workspace, as a click in the Group list does. */
   onSelectGroup?: (groupId: string) => void;
+  onClearGroupData?: () => void;
   onOpenMember?: (groupId: string, actorId: string) => void;
 }
 
@@ -138,6 +139,7 @@ export function SettingsModal({
   groupDoc,
   notificationsAllowed = false,
   onSelectGroup,
+  onClearGroupData,
   onOpenMember,
 }: SettingsModalProps) {
   const { t } = useTranslation("settings");
@@ -901,6 +903,7 @@ export function SettingsModal({
                     groupId={groupId}
                     groupTitle={groupDoc?.title || ""}
                     onSelectGroup={onSelectGroup}
+                    onClearData={onClearGroupData}
                   />
                 )}
 

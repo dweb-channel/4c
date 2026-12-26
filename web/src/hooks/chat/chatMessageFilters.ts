@@ -41,12 +41,28 @@ function isDirectChatHumanId(raw: string): boolean {
   return lower === "user" || lower === "@user" || lower.startsWith("user:");
 }
 
+function isUserVisibleRecipient(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  return isDirectChatHumanId(lower) || lower === "@all" || lower === "all";
+}
+
+function isCrossGroupInboundEvent(by: string, data?: ChatMessageData): boolean {
+  return (
+    by.startsWith("connect:") ||
+    by.startsWith("group_bridge:") ||
+    by.includes("::") ||
+    Boolean(String(data?.src_group_id || "").trim())
+  );
+}
+
 /**
- * 成员 Tab「1 对 1 对话模式」过滤规则（只看「你 ↔ 该成员」双向对话）：
- * - 该成员发给你（user / @user / user:<handle>）、全员（@all）或共享群公屏（group_chat）的消息；
- * - 你（user / user:<handle>）发给该成员、@all、共享群公屏或按角色覆盖到该成员（@foreman / 空收件人命中领班，@peers 命中普通成员）的消息；
+ * 成员 Tab「1 对 1 对话模式」过滤规则：
+ * - 你 ↔ 该成员的双向对话（展开展示）：含发给你、@all、共享群公屏（group_chat），
+ *   以及你发给该成员或按角色覆盖到该成员（@foreman / 空收件人命中领班，@peers 命中普通成员）的消息；
+ * - 涉及该成员的同群协作与跨群/跨设备通信（在成员 Tab 中默认以折叠横条展示）：
+ *   该成员发给其他成员/跨群的消息，以及其他成员或跨群入站发给该成员的协作消息；
  * - 针对该成员的系统通知（target_actor_id === memberId）。
- * 过滤掉该成员与其他成员之间的内部协作，以及你单独发给其他成员的消息。
+ * 仍屏蔽与该成员无关的其他成员对话、你单聊其他成员、以及其他成员发往外群的消息。
  */
 export function matchesDirectMemberChat(
   event: LedgerEvent,
@@ -60,21 +76,24 @@ export function matchesDirectMemberChat(
     return String(data?.target_actor_id || "").trim() === targetId;
   }
   const data = event.data as ChatMessageData | undefined;
-  if (String(data?.dst_group_id || "").trim()) return false;
+  const hasDestination = Boolean(
+    String(data?.dst_group_id || "").trim() || String(data?.dst_instance_id || "").trim(),
+  );
   const to = Array.isArray(data?.to)
     ? data.to.map((item) => String(item || "").trim()).filter(Boolean)
     : [];
   const by = String(event.by || "").trim();
+  const matchesMemberRole = (recipient: string) => {
+    const lower = recipient.toLowerCase();
+    return memberRole === "foreman" ? lower === "@foreman" : lower === "@peers";
+  };
 
   if (by === targetId) {
-    if (data?.group_chat === true || to.length === 0) return true;
-    return to.some((recipient) => {
-      const lower = recipient.toLowerCase();
-      return isDirectChatHumanId(recipient) || lower === "@all" || lower === "all";
-    });
+    return true;
   }
 
   if (isDirectChatHumanId(by)) {
+    if (hasDestination) return false;
     if (to.includes(targetId)) return true;
     if (
       data?.group_chat === true ||
@@ -89,7 +108,14 @@ export function matchesDirectMemberChat(
     return to.some((recipient) => recipient.toLowerCase() === "@peers");
   }
 
-  return false;
+  // 其他成员发往外群的消息，其收件人属于目标群，与本群当前成员无关。
+  if (hasDestination || data?.group_chat === true) return false;
+
+  // 其他成员或跨群入站发给当前成员的协作消息（排除其他成员面向全员/真人的公开发言）。
+  const isCrossInbound = isCrossGroupInboundEvent(by, data);
+  if (!isCrossInbound && to.some(isUserVisibleRecipient)) return false;
+
+  return to.includes(targetId) || to.some(matchesMemberRole);
 }
 
 /**

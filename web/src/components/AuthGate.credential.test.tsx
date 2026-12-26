@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   tokenId: "aaaa",
   groups: vi.fn(),
   session: vi.fn(),
+  setToken: vi.fn(),
+  clearToken: vi.fn(),
   authRequired: null as (() => void) | null,
   translate: (key: string) => key,
 }));
@@ -20,8 +22,9 @@ vi.mock("./auth/AuthTokenLoginForm", () => ({
 }));
 vi.mock("../services/api", () => ({
   shouldForceTokenLogin: () => false,
-  clearAuthToken: vi.fn(),
-  setAuthToken: vi.fn(),
+  clearAuthToken: state.clearToken,
+  clearTransientAuthToken: vi.fn(),
+  setAuthToken: state.setToken,
   clearForceTokenLogin: vi.fn(),
   isAuthRequiredErrorCode: (code: string) => code === "unauthorized",
   onAuthRequired: (handler: () => void) => {
@@ -63,6 +66,8 @@ beforeEach(async () => {
   useComposerStore.setState(useComposerStore.getInitialState(), true);
   useComposerStore.getState().switchGroup(null, "g-a");
   state.tokenId = "aaaa";
+  state.setToken.mockReset();
+  state.clearToken.mockReset();
   state.groups
     .mockReset()
     .mockResolvedValue({ ok: true, result: { groups: [{ group_id: "g-a" }] } });
@@ -135,4 +140,23 @@ it("keeps the same token's unsent words when it signs in again", async () => {
   await signInAgainAs("aaaa");
   expect(frames[0]).toBe("A's unsent words");
   expect(host.querySelector("[data-composer]")?.textContent).toBe("A's unsent words");
+});
+
+it("does not re-store the plaintext token when post-login cookie verification fails", async () => {
+  expect(state.authRequired).not.toBeNull();
+  await act(async () => state.authRequired?.());
+  state.setToken.mockClear();
+  state.clearToken.mockClear();
+  state.groups.mockResolvedValueOnce({
+    ok: false,
+    error: { code: "unauthorized", message: "cookie missing" },
+  });
+
+  await act(async () => (host.querySelector("[data-login]") as HTMLButtonElement).click());
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(state.setToken).toHaveBeenCalledTimes(1);
+  expect(state.clearToken).toHaveBeenCalledTimes(1);
 });

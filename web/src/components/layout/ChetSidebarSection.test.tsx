@@ -275,4 +275,29 @@ describe("ChetSidebarSection", () => {
     expect(row.textContent).toContain("layout:codexVoiceAttention");
     expect(row.querySelector("[data-chet-head]")).toBeNull();
   });
+
+  it("shows working state via animated ChetHead without rendering a second status text line", async () => {
+    useChetsStore.setState({
+      summaries: { ops: { working: true, attention: false, unread: false, dim: null } },
+    });
+    await act(async () =>
+      root.render(
+        <ChetSidebarSection
+          voice={makeVoice()}
+          isCollapsed={false}
+          isDark
+          onSelectChet={vi.fn()}
+        />,
+      ),
+    );
+    const opsRow = host.querySelector('[data-sidebar-chet-id="ops"]')!;
+    const head = opsRow.querySelector("[data-chet-head]");
+    expect(head?.getAttribute("data-chet-head")).toBe("working");
+    expect(head?.querySelector('[data-frame="blink"]')).not.toBeNull();
+    expect(head?.querySelector('[data-frame="wink"]')).not.toBeNull();
+    expect(opsRow.querySelector("[data-chet-status-line]")).toBeNull();
+    expect(opsRow.querySelector("button")?.getAttribute("title")).toContain(
+      "modals:chet.state.working",
+    );
+  });
 });

@@ -2,13 +2,14 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "../../components/ui/button";
+import type { ChetLiveTurn } from "../../services/api/chet";
 import type { ChetBriefing } from "../../services/api/chetPersonal";
 import { classNames } from "../../utils/classNames";
 import type { VoiceConversationTurn } from "../codexVoice/codexVoiceProtocol";
 import { ChetBriefingLines } from "./ChetBriefingLines";
 import { useChetName } from "./chetScope";
 import type { ChetRequestItem, ChetTimelineItem, ChetTranscriptItem } from "./chetTimeline";
-import { answerGroupId } from "./chetTimeline";
+import { answerGroupId, liveTurnOwnerInputId } from "./chetTimeline";
 import {
   ChetBlock,
   RequestEntry,
@@ -80,6 +81,7 @@ export function ChetTimeline({
   briefings = NO_BRIEFINGS,
   liveTurns,
   liveCallId = null,
+  liveTurn = null,
   loaded,
   hasOlder,
   loadingOlder,
@@ -95,6 +97,7 @@ export function ChetTimeline({
   briefings?: readonly ChetBriefing[];
   liveTurns: readonly VoiceConversationTurn[];
   liveCallId?: string | null;
+  liveTurn?: ChetLiveTurn | null;
   loaded: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
@@ -118,11 +121,12 @@ export function ChetTimeline({
     knownIds: Set<string>;
   } | null>(null);
   const firstId = items[0]?.id;
+  const liveOwnerId = liveTurnOwnerInputId(items, liveTurn);
   const contentKey = `${items.length}:${items[items.length - 1]?.id || ""}:${
     items[items.length - 1]?.kind === "request"
       ? (items[items.length - 1] as ChetRequestItem).state
       : ""
-  }:${liveTurns.map((turn) => turn.text.length).join(",")}:${briefings[briefings.length - 1]?.id || ""}`;
+  }:${liveTurn ? `${liveTurn.turn_id}:${liveTurn.revision}` : ""}:${liveTurns.map((turn) => turn.text.length).join(",")}:${briefings[briefings.length - 1]?.id || ""}`;
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -284,6 +288,7 @@ export function ChetTimeline({
               item={item}
               isDark={isDark}
               actions={actions}
+              liveTurn={item.id === liveOwnerId ? liveTurn : null}
               onOpenGroup={onOpenGroup}
               onOpenGroupMessage={onOpenGroupMessage}
               onBringToTerminal={

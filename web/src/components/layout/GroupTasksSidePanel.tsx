@@ -9,7 +9,9 @@ import { GroupTimers } from "../../features/timers/GroupTimers";
 import { openTimerSettings } from "../../features/timers/openTimerSettings";
 import { useGroupTimers } from "../../features/timers/useGroupTimers";
 import { useGroupTaskIndex } from "../../hooks/chat/useGroupTaskIndex";
+import { useGroupStore } from "../../stores";
 import { classNames } from "../../utils/classNames";
+import { memberDisplayNames } from "../../utils/memberDisplayNames";
 import { ClipboardIcon, SearchIcon, SettingsIcon } from "../Icons";
 import { SidePanelButton, SidePanelHeader } from "./SidePanelHeader";
 
@@ -78,9 +80,16 @@ export function GroupTasksSidePanel({
   const taskIndex = useGroupTaskIndex(groupId, Boolean(groupId));
   const activeView = useTaskView(groupId);
   const [query, setQuery] = useState("");
+  const actors = useGroupStore((state) => state.actors);
+  const names = useMemo(() => memberDisplayNames(actors), [actors]);
 
   const activeTasks = useMemo(
-    () => taskIndex.entries.filter((entry) => entry.status === "active"),
+    // Those waiting for the user come first; the rest keep their order.
+    () => {
+      const active = taskIndex.entries.filter((entry) => entry.status === "active");
+      const waiting = active.filter((entry) => entry.waitingOn === "user");
+      return [...waiting, ...active.filter((entry) => entry.waitingOn !== "user")];
+    },
     [taskIndex.entries],
   );
   const normalizedQuery = query.trim().toLowerCase();
@@ -159,6 +168,11 @@ export function GroupTasksSidePanel({
             <div className="space-y-0.5" role="list" aria-label={t("tasksPanel.title")}>
               {filteredTasks.map((task) => {
                 const selected = activeView?.taskId === task.id;
+                const assignee =
+                  task.assignee === "user"
+                    ? t("messageAuthorYou")
+                    : task.assignee && (names.get(task.assignee) || task.assignee);
+                const waiting = task.waitingOn === "user";
                 return (
                   <button
                     key={task.id}
@@ -183,7 +197,7 @@ export function GroupTasksSidePanel({
                   >
                     <span
                       className={classNames(
-                        "mt-0.5 shrink-0 font-mono text-[11px] tabular-nums",
+                        "mt-0.5 min-w-[5ch] shrink-0 font-mono text-[11px] tabular-nums",
                         selected
                           ? "text-[var(--color-text-primary)]"
                           : "text-[var(--color-text-tertiary)] group-hover/task:text-[var(--color-text-secondary)]",
@@ -191,8 +205,18 @@ export function GroupTasksSidePanel({
                     >
                       {task.id}
                     </span>
-                    <span className="min-w-0 flex-1 line-clamp-2 leading-4">
-                      {task.title || task.id}
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 leading-4">{task.title || task.id}</span>
+                      {assignee || waiting ? (
+                        <span className="mt-0.5 flex min-w-0 gap-2 font-normal leading-4 text-[var(--color-text-tertiary)]">
+                          {assignee ? <span className="truncate">{assignee}</span> : null}
+                          {waiting ? (
+                            <span className="shrink-0 text-amber-700 dark:text-amber-300">
+                              {t("tasksPanel.waitingForYou")}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
                     </span>
                   </button>
                 );

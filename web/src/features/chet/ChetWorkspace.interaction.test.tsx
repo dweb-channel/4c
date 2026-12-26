@@ -223,7 +223,7 @@ describe("ChetWorkspace settings navigation", () => {
     },
   );
 
-  it("disconnects a collapsed desktop terminal even after the Analyst phone tab was selected", async () => {
+  it("hides the PTY activity tab and desktop toggle when Chet has no pending confirmation or approval", async () => {
     let desktop = false;
     let changed = () => {};
     vi.stubGlobal("matchMedia", () => ({
@@ -253,46 +253,24 @@ describe("ChetWorkspace settings navigation", () => {
       ),
     );
     const terminal = host.querySelector("[data-visible]");
-    const clickText = async (text: string) => {
-      const button = [...host.querySelectorAll("button")].find(
-        (button) => button.textContent === text,
-      );
-      if (!button) throw new Error(`Missing button: ${text}`);
-      await act(async () => button.click());
-    };
     expect(terminal?.getAttribute("data-visible")).toBe("false");
-    expect(host.querySelector("[data-chet-actions]")).toBeNull();
-    expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
-    await clickText("chet.activity");
-    expect(terminal?.getAttribute("data-visible")).toBe("true");
+    expect(
+      [...host.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent === "chet.activity"),
+    ).toBe(false);
     await act(async () => {
       desktop = true;
       changed();
     });
-    expect(terminal?.getAttribute("data-visible")).toBe("false");
-    expect(host.querySelector("[data-visible]")).toBe(terminal);
-    const toggle = host.querySelector('header button[aria-controls="codex-voice-analyst-pane"]');
-    const statusTrigger = host.querySelector("header button[data-group-run-controls]");
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(statusTrigger).not.toBeNull();
-    expect(host.querySelector("[data-chet-actions]")).toBeNull();
-    expect(host.querySelector("[data-chet-analyst-footer] [data-chet-edit-key]")).not.toBeNull();
-    await act(async () => buttonByLabel(host, "codexVoiceShowAnalyst").click());
-    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector("#codex-voice-analyst-pane")?.classList.contains("flex")).toBe(true);
-    expect(host.querySelector('[role="tablist"]')).toBeNull();
-    expect(host.querySelector("[data-chet-actions]")).toBeNull();
-    expect(host.querySelector("header button[data-group-run-controls]")).toBe(statusTrigger);
-    expect(terminal?.getAttribute("data-visible")).toBe("true");
-    await act(async () => buttonByLabel(host, "codexVoiceHideAnalyst").click());
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector("[data-chet-actions]")).toBeNull();
+    expect(
+      host.querySelector('header button[aria-controls="codex-voice-analyst-pane"]'),
+    ).toBeNull();
+    expect(host.querySelector("header button[data-group-run-controls]")).not.toBeNull();
     expect(terminal?.getAttribute("data-visible")).toBe("false");
     await act(async () => root.unmount());
   });
 
   it.each([false, true])(
-    "only shows and sends Ctrl+C inside the Activity pane when the current terminal is visible (structured %s)",
+    "only shows and sends Ctrl+C inside the Activity pane when an approval opens it (structured %s)",
     async (structured) => {
       vi.stubGlobal("matchMedia", () => ({
         matches: true,
@@ -304,7 +282,11 @@ describe("ChetWorkspace settings navigation", () => {
       document.body.append(host);
       const root = createRoot(host);
       const voice = controller();
-      voice.analyst = { ...voice.analyst!, structured };
+      voice.analyst = {
+        ...voice.analyst!,
+        structured,
+        permissions: [{ request_id: "perm-1", title: "Approve action", kind: "tool", details: {} }],
+      };
       const render = async (generation: string, restart = false, analystWorking = false) => {
         voice.analystWorking = analystWorking;
         const chet = chetConversationStub({
@@ -549,5 +531,101 @@ it("shows a saved unattended copy again after turning the mode off and reopening
     await act(async () => root.unmount());
     host.remove();
     vi.useRealTimers();
+  }
+});
+
+it("opens GOALS/SOUL/MEMORY in the right side panel and keeps it mutually exclusive with timers", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const chet = chetConversationStub({
+    lifecycle: "running",
+    personal: {
+      data: {
+        files: [
+          { file: "goals", text: "- [ ] Ship side panel\n", revision: "r1", has_secret: false },
+          { file: "soul", text: "Direct and concise.\n", revision: "r2", has_secret: false },
+          { file: "memory", text: "Prefers right panel.\n", revision: "r3", has_secret: false },
+        ],
+        goals: [{ text: "Ship side panel", done: false, line: 0, notes: [] }],
+        changes: [],
+        proactive: { enabled: false, interval_minutes: 60, max_nudges: 1 },
+        checked_at: null,
+      },
+      failed: false,
+      busy: false,
+      following: false,
+      refresh: vi.fn(async () => {}),
+      saveFile: vi.fn(async () => ""),
+      editFile: vi.fn(async () => ""),
+      setProactive: vi.fn(async () => ""),
+      restore: vi.fn(async () => ""),
+    } as unknown as ReturnType<typeof chetConversationStub>["personal"],
+  });
+
+  try {
+    await act(async () =>
+      root.render(
+        <ChetWorkspace
+          {...chetPanelSettingsProps()}
+          isActive
+          isDark={false}
+          isSmallScreen={false}
+          controller={controller()}
+          chet={chet}
+          onOpenSidebar={vi.fn()}
+          onLeave={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-chet-focus-bar]")).toBeNull();
+    expect(host.querySelector("[data-chet-personal-panel]")).toBeNull();
+
+    const personalBtn = host.querySelector<HTMLButtonElement>("[data-chet-personal-toggle]")!;
+    const timersBtn = host.querySelector<HTMLButtonElement>("[data-chet-timers-toggle]")!;
+    expect(personalBtn).not.toBeNull();
+
+    await act(async () => personalBtn.click());
+    expect(host.querySelector("[data-chet-personal-panel]")).not.toBeNull();
+    expect(host.querySelector('[data-chet-personal="goals"]')).not.toBeNull();
+    expect(host.querySelector("[data-chet-timers]")).toBeNull();
+
+    const openMemory = () =>
+      act(async () => host.querySelectorAll<HTMLElement>('[role="tab"]')[2].click());
+    const memory = () => host.querySelector<HTMLTextAreaElement>('[data-chet-file="memory"]')!;
+    await openMemory();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        memory(),
+        "Typed, not saved",
+      );
+      memory().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => timersBtn.click());
+    expect(host.querySelector("[data-chet-personal-panel]")).toBeNull();
+    expect(host.querySelector("[data-chet-timers]")).not.toBeNull();
+
+    // Follow-up settings open in place, also while following up is off.
+    const settings = () =>
+      host.querySelector("[data-chet-follow-up]")?.closest("[data-smooth-disclosure]");
+    expect(settings()?.getAttribute("data-smooth-disclosure")).toBe("closed");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("[data-chet-timers] [data-timer] button")!.click(),
+    );
+    expect(settings()?.getAttribute("data-smooth-disclosure")).toBe("open");
+
+    // Text typed before leaving the panel is still there.
+    await act(async () => personalBtn.click());
+    await openMemory();
+    expect(memory().value).toBe("Typed, not saved");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

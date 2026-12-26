@@ -88,9 +88,10 @@ export function onAuthChange(listener: () => void): () => void {
 
 export function setAuthToken(token: string): void {
   clearAllReadRequestCaches();
+  // 仅在进程内存临时持有 Bearer（用于换取 HttpOnly Cookie），不落盘到 sessionStorage 防 XSS 窃取。
   cachedToken = token;
   try {
-    sessionStorage.setItem("cccc_dev_token", token);
+    sessionStorage.removeItem("cccc_dev_token");
   } catch {
     void 0;
   }
@@ -106,6 +107,16 @@ export function clearAuthToken(): void {
     void 0;
   }
   authChangeListeners.forEach((listener) => listener());
+}
+
+/** HttpOnly Cookie 生效后静默丢弃临时内存 Bearer 与旧 sessionStorage 残留（不视为身份切换）。 */
+export function clearTransientAuthToken(): void {
+  cachedToken = "";
+  try {
+    sessionStorage.removeItem("cccc_dev_token");
+  } catch {
+    void 0;
+  }
 }
 
 export function setForceTokenLogin(): void {
@@ -160,6 +171,8 @@ function getAuthToken(): string | null {
   try {
     const stored = sessionStorage.getItem("cccc_dev_token");
     if (stored) {
+      // 兼容旧版浏览器残留：迁移到内存后立即移除 sessionStorage 明文。
+      sessionStorage.removeItem("cccc_dev_token");
       cachedToken = stored;
       return stored;
     }

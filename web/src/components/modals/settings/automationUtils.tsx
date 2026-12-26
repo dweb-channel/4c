@@ -180,6 +180,7 @@ export function formatAutomationNext(
   if (status.suppressed_reason === "group_paused") return t("layout:statusPaused");
   if (status.suppressed_reason === "group_stopped") return t("layout:statusStopped");
   if (status.suppressed_reason === "idle_standup") return t("ruleList.idleStandup");
+  if (status.suppressed_reason === "no_recipient") return t("ruleList.noRecipient");
   if (!status.next_fire_at) return "—";
   const time = formatAutomationTime(status.next_fire_at);
   const next = Date.parse(status.next_fire_at);
@@ -375,5 +376,15 @@ export function formatAutomationSchedule(
   }
   if (trigger?.kind !== "interval") return t("ruleList.scheduleNotSet");
   const seconds = clampInt(Number(trigger.every_seconds), 1, 365 * 24 * 3600);
-  return t("ruleList.scheduleEveryMinutes", { count: Math.max(1, Math.round(seconds / 60)) });
+  return formatInterval(seconds, t);
+}
+
+/** "Every day" rather than "every 1440 minutes", in the largest unit that fits exactly. */
+export function formatInterval(seconds: number, t: TFunction): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes === 1440) return t("ruleList.scheduleEveryDay");
+  if (minutes % 1440 === 0) return t("ruleList.scheduleEveryDays", { count: minutes / 1440 });
+  if (minutes === 60) return t("ruleList.scheduleEveryHour");
+  if (minutes % 60 === 0) return t("ruleList.scheduleEveryHours", { count: minutes / 60 });
+  return t("ruleList.scheduleEveryMinutes", { count: minutes });
 }

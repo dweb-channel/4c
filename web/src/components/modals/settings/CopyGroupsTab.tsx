@@ -8,7 +8,7 @@ import { CheckIcon, DownloadIcon, FileIcon } from "../../Icons";
 import { CreateGroupDirectoryBrowser } from "../CreateGroupDirectoryBrowser";
 import { driveSuggestions } from "../createGroupDirectoryModel";
 import { useWorkspaceDirectoryPicker } from "./useWorkspaceDirectoryPicker";
-import { inputClass, primaryButtonClass, secondaryButtonClass } from "./types";
+import { dangerButtonClass, inputClass, primaryButtonClass, secondaryButtonClass } from "./types";
 import { SettingsCard, SettingsNotice, SettingsPage, SettingsRow } from "./SettingsKit";
 
 interface CopyGroupsTabProps {
@@ -17,6 +17,8 @@ interface CopyGroupsTabProps {
   groupTitle?: string;
   /** Shows the imported Group, as a click in the Group list does. */
   onSelectGroup?: (groupId: string) => void;
+  /** Opens the confirmation; nothing is removed before it. */
+  onClearData?: () => void;
 }
 
 type CopyPreviewResult = {
@@ -37,7 +39,12 @@ function downloadBlobFile(filename: string, blob: Blob) {
   URL.revokeObjectURL(url);
 }
 
-export function CopyGroupsTab({ groupId, groupTitle, onSelectGroup }: CopyGroupsTabProps) {
+export function CopyGroupsTab({
+  groupId,
+  groupTitle,
+  onSelectGroup,
+  onClearData,
+}: CopyGroupsTabProps) {
   const { t } = useTranslation("settings");
   const refreshGroups = useGroupStore((state) => state.refreshGroups);
   const setSelectedGroupId = useGroupStore((state) => state.setSelectedGroupId);
@@ -474,6 +481,23 @@ export function CopyGroupsTab({ groupId, groupTitle, onSelectGroup }: CopyGroups
           </button>
         </div>
       </SettingsCard>
+
+      {groupId && onClearData ? (
+        <SettingsCard
+          title={t("copyGroups.clearHeading")}
+          description={t("copyGroups.clearDescription")}
+          actions={
+            <button
+              type="button"
+              className={dangerButtonClass()}
+              disabled={busy}
+              onClick={onClearData}
+            >
+              {t("copyGroups.clearButton")}
+            </button>
+          }
+        />
+      ) : null}
     </SettingsPage>
   );
 }

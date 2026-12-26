@@ -222,9 +222,13 @@ describe("GroupTopTabsBar", () => {
       actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
     });
 
-    // 仅当前选中的成员 Tab 露 ⋯ 入口，未选中成员零额外占位。
-    expect(host.querySelector('[data-group-tab-member-menu="dev"]')).not.toBeNull();
-    expect(host.querySelector('[data-group-tab-member-menu="mac"]')).toBeNull();
+    // 每个成员 Tab 固定预留 ⋮ 槽位避免切换抖动：仅当前选中项默认可见，未选中项默认透明隐藏。
+    const devMenuEl = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="dev"]')!;
+    const macMenuEl = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="mac"]')!;
+    expect(devMenuEl).not.toBeNull();
+    expect(devMenuEl.dataset.menuVisible).toBe("true");
+    expect(macMenuEl).not.toBeNull();
+    expect(macMenuEl.dataset.menuVisible).toBe("false");
 
     // 右键未选中的已停止成员 Tab，一步弹出菜单并可直接编辑。
     const macTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="mac"]')!;

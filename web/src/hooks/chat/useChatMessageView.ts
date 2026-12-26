@@ -92,11 +92,21 @@ export function useChatMessageView(input: {
   // Pinned, Attachments and task conversations are server projections; they filter by sender
   // themselves.
   const projection = pinned.active || task.active || attachmentsActive;
+  const sparseRequested = !projection && (senders.length > 0 || Boolean(directMemberId));
   const senderHistory = useChatSenderHistory(
     input.selectedGroupId,
     projection ? EMPTY_SENDERS : senders,
+    projection ? null : directMember,
   );
-  const conversationEvents = senders.length === 0 ? input.events : senderHistory.events;
+  const useSparseHistory = sparseRequested && !senderHistory.unsupported;
+  // 成员 Tab 首次切入等待服务端专属页回包前，先用当前内存消息兜底首帧，避免切换闪烁。
+  const memberInitialFallback =
+    useSparseHistory &&
+    senders.length === 0 &&
+    !senderHistory.loaded &&
+    senderHistory.events.length === 0;
+  const conversationEvents =
+    !useSparseHistory || memberInitialFallback ? input.events : senderHistory.events;
   // A jump lands in All, or in User-related when that view shows the message.
   const liveJump =
     !inChatWindow &&
@@ -161,9 +171,10 @@ export function useChatMessageView(input: {
       canonical,
       [],
       pending,
-      senders.length ? { map: new Map(), next: 0 } : orderState,
+      useSparseHistory && !memberInitialFallback ? { map: new Map(), next: 0 } : orderState,
     );
-    const ordered = senders.length ? merged : sortChatMessages(merged, new Map());
+    const ordered =
+      useSparseHistory && !memberInitialFallback ? merged : sortChatMessages(merged, new Map());
     return ordered.filter(
       (event) =>
         matchesChatFilters(event, input.chatFilter, senders) &&
@@ -175,8 +186,10 @@ export function useChatMessageView(input: {
     directMemberRole,
     input.chatFilter,
     input.outboxEntries,
+    memberInitialFallback,
     orderState,
     senders,
+    useSparseHistory,
   ]);
 
   const chatMessages = useMemo(() => {
@@ -270,9 +283,9 @@ export function useChatMessageView(input: {
     filteredMessageCount: displayedMessages.length,
     hasAnyChatMessages,
     inChatWindow,
-    hasLoadedTail: senders.length === 0 ? input.hasLoadedTail : senderHistory.loaded,
-    hasMoreHistory: senders.length === 0 ? input.hasMoreHistory : senderHistory.hasMore,
-    isLoadingHistory: senders.length === 0 ? input.isLoadingHistory : senderHistory.loading,
+    hasLoadedTail: !useSparseHistory ? input.hasLoadedTail : senderHistory.loaded,
+    hasMoreHistory: !useSparseHistory ? input.hasMoreHistory : senderHistory.hasMore,
+    isLoadingHistory: !useSparseHistory ? input.isLoadingHistory : senderHistory.loading,
   });
   const effectiveIsLoadingHistory = task.active
     ? task.loading
@@ -346,8 +359,9 @@ export function useChatMessageView(input: {
     effectiveIsLoadingHistory,
     effectiveHasMoreHistory,
     chatEmptyState: emptyState,
-    senderHistoryError: senders.length === 0 ? "" : senderHistory.error,
+    senderHistoryError: !useSparseHistory ? "" : senderHistory.error,
     loadSenderHistory: senderHistory.loadMore,
+    usesSparseHistory: useSparseHistory,
     pinnedActive: pinned.active,
     attachmentsActive,
     pinnedError: pinned.active && pinned.error,

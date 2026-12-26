@@ -29,7 +29,6 @@ type ChetActivityMetaProps = {
   analystPhase: string;
   notReady: boolean;
   attentionCount: number;
-  hasNewResult: boolean;
   expanded: boolean;
   lifecycle: ChetLifecycle;
 };
@@ -39,7 +38,6 @@ function useChetActivityMeta({
   analystPhase,
   notReady,
   attentionCount,
-  hasNewResult,
   expanded,
   lifecycle,
 }: ChetActivityMetaProps) {
@@ -56,9 +54,7 @@ function useChetActivityMeta({
   const label = t(expanded ? "codexVoiceHideAnalyst" : "codexVoiceShowAnalyst");
   const attention = attentionCount
     ? t("codexVoiceAnalystNeedsInput", { count: attentionCount })
-    : hasNewResult
-      ? t("codexVoiceAnalystNewResult")
-      : "";
+    : "";
   return { showSummary, summary, label, attention };
 }
 

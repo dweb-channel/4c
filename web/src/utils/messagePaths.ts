@@ -9,10 +9,38 @@ const isWindowsRoot = (root: string) => /^[A-Za-z]:[\\/]|^\\\\/.test(root);
 // Files also shows a page as static HTML, which a message attachment does not.
 const opensInFiles = (name: string) => !!fileKindForName(name) || /\.html?$/iu.test(name);
 
+/** Extract a filesystem path from a `file://` URL, or null for other schemes / malformed URLs. */
+export function decodeFileUrlPath(href: string): string | null {
+  if (!/^file:\/\//iu.test(href)) return null;
+  const withoutQuery = href.split(/[?#]/u)[0];
+  let rest = withoutQuery.slice("file://".length);
+  if (/^localhost(?=[\\/]|$)/iu.test(rest)) {
+    rest = rest.slice("localhost".length);
+  }
+  if (!rest) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rest);
+  } catch {
+    return null;
+  }
+  // Windows file URLs look like `file:///C:/Repo/a.ts` -> `C:/Repo/a.ts`.
+  if (/^\/[A-Za-z]:[\\/]/u.test(decoded)) {
+    decoded = decoded.slice(1);
+  }
+  return decoded.replace(/(?::\d+){1,2}$/u, "");
+}
+
 /** The workspace file a Markdown link points to, or null for any other address. */
 export function messageHrefPath(href: string, root: string): string | null {
+  if (!root || !href) return null;
+  const fromFileUrl = decodeFileUrlPath(href);
+  if (fromFileUrl !== null) {
+    const path = fromFileUrl.startsWith("~") ? null : workspaceRelativePath(fromFileUrl, root);
+    return path && opensInFiles(path) ? path : null;
+  }
   // Two letters or more before a colon make a scheme; one is a Windows drive.
-  if (!root || !href || /^(?:#|\/\/|[A-Za-z][A-Za-z\d+.-]+:)/u.test(href)) return null;
+  if (/^(?:#|\/\/|[A-Za-z][A-Za-z\d+.-]+:)/u.test(href)) return null;
   const address = href.split(/[?#]/u)[0].replace(/(?::\d+){1,2}$/u, "");
   let decoded: string;
   try {

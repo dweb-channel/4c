@@ -92,7 +92,9 @@ export function RuntimeSwitchControls({
   const [runtime, setRuntime] = useState<SupportedRuntime>(
     targetKind === "web" ? "web_model" : "codex",
   );
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("default");
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(() =>
+    initialRuntimeMode(targetKind === "web" ? "web_model" : "codex"),
+  );
   const [command, setCommand] = useState("");
   const [defaultScopeKey, setDefaultScopeKey] = useState(actor.default_scope_key || "");
   const [directoryBusy, setDirectoryBusy] = useState(false);
@@ -408,17 +410,24 @@ export function RuntimeSwitchControls({
                 ariaLabel={t("runtimeSwitch.targetRuntime")}
               />
               {targetKind === "managed" && supportsRuntimeModeSelection(runtime) ? (
-                <AcpRuntimeMode
-                  runtime={runtime}
-                  value={runtimeMode}
-                  onChange={(mode) => {
-                    setRuntimeMode(mode);
-                    if (commandChangesWithMode(runtime) && command.trim() === commandHint) {
-                      setCommand(runtimeCommandHint(runtime, mode));
-                    }
-                  }}
-                  disabled={disabled || busy}
-                />
+                <details className="rounded-lg border border-[var(--glass-border-subtle)] px-3 py-2">
+                  <summary className="cursor-pointer select-none text-xs font-medium text-[var(--color-text-secondary)]">
+                    {t("sectionAdvanced", "Advanced")}
+                  </summary>
+                  <div className="pt-2.5">
+                    <AcpRuntimeMode
+                      runtime={runtime}
+                      value={runtimeMode}
+                      onChange={(mode) => {
+                        setRuntimeMode(mode);
+                        if (commandChangesWithMode(runtime) && command.trim() === commandHint) {
+                          setCommand(runtimeCommandHint(runtime, mode));
+                        }
+                      }}
+                      disabled={disabled || busy}
+                    />
+                  </div>
+                </details>
               ) : null}
               {targetKind === "managed" ? (
                 <label className="block space-y-2 text-xs font-medium text-[var(--color-text-muted)]">

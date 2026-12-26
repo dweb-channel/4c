@@ -2,22 +2,17 @@ import { useTranslation } from "react-i18next";
 import type { AcpPluginSummary } from "../../../services/api/acpPlugins";
 import { useGroupStore } from "../../../stores";
 import { SUPPORTED_RUNTIMES, type RuntimeMode, type SupportedRuntime } from "../../../types";
-import {
-  runtimeCatalogCategory,
-  runtimeIsWebModel,
-  runtimeSupportsModeSelection,
-} from "../../../utils/runtimeCapabilities";
+import { runtimeCatalogCategory, runtimeIsWebModel } from "../../../utils/runtimeCapabilities";
 import { AcpPluginPicker } from "../AcpPluginPicker";
-import { AcpRuntimeMode } from "../AcpRuntimeMode";
 import { RuntimeModelPicker } from "../RuntimeModelPicker";
 import { OpenCodeManagedModelHint } from "../RuntimeProfileControls";
 import { RuntimeSelector } from "../RuntimeSelector";
 import { isModelRuntime } from "../runtimeModelCommand";
 
 /**
- * 新建与编辑弹窗共用的自定义运行时选择与模式配置收口组件：
+ * 新建与编辑弹窗共用的自定义运行时选择与模型配置收口组件：
  * 优先消费 `/api/v1/runtimes` 下发的单源能力元数据（`supported_modes` / `category`），
- * 冷启动或测试夹具未下发时自动回退到静态默认规则。
+ * 运行模式切换已收进「高级 → 启动」中，默认使用结构化模式。
  */
 export function ActorRuntimeFields({
   runtime,
@@ -29,7 +24,6 @@ export function ActorRuntimeFields({
   acpPluginsLoading,
   acpPluginId,
   onSelectRuntime,
-  onChangeRuntimeMode,
   onChangeModelCommand,
   onChangeAcpPluginId,
 }: {
@@ -42,7 +36,6 @@ export function ActorRuntimeFields({
   acpPluginsLoading: boolean;
   acpPluginId: string;
   onSelectRuntime: (next: SupportedRuntime) => void;
-  onChangeRuntimeMode: (mode: RuntimeMode) => void;
   onChangeModelCommand: (command: string) => void;
   onChangeAcpPluginId: (id: string) => void;
 }) {
@@ -82,16 +75,7 @@ export function ActorRuntimeFields({
           disabled={disabled}
           onChange={onChangeAcpPluginId}
         />
-      ) : (
-        runtimeSupportsModeSelection(runtime, runtimes) && (
-          <AcpRuntimeMode
-            runtime={runtime}
-            value={runtimeMode}
-            onChange={onChangeRuntimeMode}
-            disabled={disabled}
-          />
-        )
-      )}
+      ) : null}
     </div>
   );
 }

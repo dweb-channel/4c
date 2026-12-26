@@ -191,3 +191,41 @@ it("shows compact auto-delete confirmation when everything is synced", () => {
   act(() => deleteBtn!.click());
   expect(onAuto).toHaveBeenCalledOnce();
 });
+
+it("says what a plain delete removes and frees, with or without a reported size", () => {
+  const render = (reclaimable_bytes?: number) =>
+    act(() =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <DeleteGroupConfirmModal
+            isOpen
+            isDark={false}
+            busy={false}
+            phase="ready"
+            groupTitle="ts-im"
+            preview={{
+              group_id: "g_plain",
+              shared_member: false,
+              is_owner: false,
+              has_managed_workspace: false,
+              safe_to_delete_workspace: false,
+              owner_reachable: false,
+              unsynced_total: 0,
+              reclaimable_bytes,
+            }}
+            onConfirmPlain={vi.fn()}
+            onConfirmAuto={vi.fn()}
+            onConfirmDeleteFolder={vi.fn()}
+            onConfirmKeepFolder={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </I18nextProvider>,
+      ),
+    );
+  render(1.5 * 1024 ** 3);
+  expect(host.textContent).toContain("释放约 1.5\u00a0GiB");
+  expect(host.textContent).toContain(modals.groupDelete.projectKept);
+  render();
+  expect(host.textContent).toContain(modals.groupDelete.dataBody);
+  expect(host.textContent).not.toContain("释放约");
+});

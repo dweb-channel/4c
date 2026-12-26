@@ -1538,6 +1538,8 @@ export interface GroupDeletePreview {
   unsynced_total: number;
   unsynced_items?: DeleteGroupWorkspaceItem[];
   workspace_fingerprint?: string;
+  /** Absent when the daemon is older than this page. */
+  reclaimable_bytes?: number;
 }
 
 export interface DeleteGroupWorkspaceOptions {

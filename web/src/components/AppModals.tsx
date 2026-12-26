@@ -11,6 +11,7 @@ import { useCreateGroupDirectoryBrowser } from "./modals/useCreateGroupDirectory
 import { ActorConfigModal } from "./modals/ActorConfigModal";
 import { useAppModalActorActions } from "./modals/useAppModalActorActions";
 import { useScrimEntry } from "./ui/useScrimEntry";
+import { ClearGroupDataDialog } from "./modals/ClearGroupDataDialog";
 import { GroupEditModal } from "./modals/GroupEditModal";
 import { InboxModal } from "./modals/InboxModal";
 import { PresentationPinModal } from "./presentation/PresentationPinModal";
@@ -325,6 +326,7 @@ export function AppModals({
   const setQuotedPresentationRef = useComposerStore((state) => state.setQuotedPresentationRef);
   const setComposerDestGroupId = useComposerStore((state) => state.setDestGroupId);
   const [messageActionBusy, setMessageActionBusy] = useState("");
+  const [clearDialog, setClearDialog] = useState<{ groupId: string; title: string } | null>(null);
 
   const {
     editGroupTitle,
@@ -1147,11 +1149,14 @@ export function AppModals({
   // The editor closes only once the deletion is confirmed; cancelling keeps its unsaved edits.
   const handleDeleteGroup = () => onDeleteGroup(selectedGroupId, () => closeModal("groupEdit"));
 
-  const handleResetGroup = async () => {
-    if (!selectedGroupId) return;
-    if (!window.confirm(t("resetGroupConfirm", { name: groupDoc?.title || selectedGroupId })))
-      return;
-    const oldGroupId = selectedGroupId;
+  const openClearDialog = () => {
+    if (selectedGroupId)
+      setClearDialog({ groupId: selectedGroupId, title: groupDoc?.title || selectedGroupId });
+  };
+
+  const handleClearGroupData = async () => {
+    if (!clearDialog) return;
+    const oldGroupId = clearDialog.groupId;
     setBusy("group-reset");
     try {
       const resp = await api.resetGroup(oldGroupId);
@@ -1165,7 +1170,9 @@ export function AppModals({
         showError("group_reset_failed: missing new_group_id");
         return;
       }
+      setClearDialog(null);
       closeModal("groupEdit");
+      closeModal("settings");
       useGroupStore.getState().setEvents([]);
       useGroupStore.getState().setActors([]);
       setGroupContext(null);
@@ -1732,6 +1739,7 @@ export function AppModals({
               groupDoc={groupDoc}
               notificationsAllowed={notificationsAllowed === true}
               onSelectGroup={onSelectGroup}
+              onClearGroupData={openClearDialog}
               onOpenMember={onOpenMember}
             />
           </Suspense>
@@ -1807,9 +1815,21 @@ export function AppModals({
         onChangeTopic={setEditGroupTopic}
         onSave={handleSaveGroupEdit}
         onCancel={() => closeModal("groupEdit")}
-        onReset={handleResetGroup}
+        onReset={openClearDialog}
         onDelete={handleDeleteGroup}
       />
+
+      {clearDialog ? (
+        <ClearGroupDataDialog
+          key={clearDialog.groupId}
+          groupId={clearDialog.groupId}
+          groupTitle={clearDialog.title}
+          isDark={isDark}
+          busy={busy === "group-reset"}
+          onConfirm={() => void handleClearGroupData()}
+          onCancel={() => setClearDialog(null)}
+        />
+      ) : null}
 
       <ActorConfigModal
         mode="edit"
@@ -1927,10 +1947,6 @@ export function AppModals({
         onCreateDirectory={directoryBrowser.createDirectory}
         onCreateGroup={handleCreateGroup}
         onSelectGroup={onSelectGroup ?? setSelectedGroupId}
-        onChetCreated={codexVoice.canManageChets ? codexVoice.openChet : undefined}
-        defaultChetRuntime={
-          codexVoice.canManageChets ? codexVoice.controller.readiness?.analyst_runtime : undefined
-        }
         onClose={() => closeModal("createGroup")}
         onCancelAndReset={() => {
           closeModal("createGroup");

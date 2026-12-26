@@ -14,9 +14,13 @@ import {
 /** Admission and the first checkout run together on the host, even if this tab closes. */
 export function JoinSharedGroupForm({
   active = true,
+  showIntro = true,
+  onCancel,
   onJoined,
 }: {
   active?: boolean;
+  showIntro?: boolean;
+  onCancel?: () => void;
   onJoined?: (groupId: string) => void;
 }) {
   const { t } = useTranslation("modals");
@@ -109,7 +113,9 @@ export function JoinSharedGroupForm({
         void submitJoin();
       }}
     >
-      <p className="text-sm text-[var(--color-text-secondary)]">{t("joinShared.intro")}</p>
+      {showIntro && (
+        <p className="text-sm text-[var(--color-text-secondary)]">{t("joinShared.intro")}</p>
+      )}
       <label className="block text-xs font-medium text-[var(--color-text-secondary)]">
         {t("joinShared.key")}
         <Textarea
@@ -146,15 +152,22 @@ export function JoinSharedGroupForm({
           {t("joinShared.keyInName")}
         </p>
       )}
-      <Button type="submit" disabled={!valid || busy || isInvitation(name)}>
-        {t("joinShared.join")}
-      </Button>
       {busy && (
         <p role="status" className="text-sm text-[var(--color-text-secondary)]">
           {t("joinShared.downloading")}
         </p>
       )}
       {failure}
+      <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+        {onCancel ? (
+          <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
+            {t("common:cancel")}
+          </Button>
+        ) : null}
+        <Button type="submit" disabled={!valid || busy || isInvitation(name)}>
+          {t("joinShared.join")}
+        </Button>
+      </div>
     </form>
   );
 }

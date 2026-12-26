@@ -338,18 +338,53 @@ it("keeps an unfinished join key and name when switching tabs and returning", as
   ).toBe("Alice");
 });
 
-it("offers a Chet beside the ways to make a Group, without a project directory", async () => {
+it("only offers group creation and join tabs without a Chet tab", async () => {
   useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
-  await mount({ onSelectGroup: vi.fn() });
-  const tabs = () => [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-  expect(tabs()).not.toContain("Chet");
-  await mount({ onSelectGroup: vi.fn(), onChetCreated: vi.fn() });
-  const heading = () => document.getElementById("create-group-title")?.textContent;
-  expect(heading()).toContain(enModals.createGroup.titleWithChet);
-  await act(async () => button("Chet").click());
-  expect(heading()).toBe(enModals.createGroup.titleWithChet);
-  const panel = document.querySelector('[role="tabpanel"][id$="-panel-chet"]')!;
-  expect(panel.hasAttribute("hidden")).toBe(false);
-  expect(panel.textContent).toContain(enModals.chet.create.hint);
-  expect(panel.textContent).not.toContain(enModals.createGroup.projectDirectory);
+  const onCancelAndReset = vi.fn();
+  await mount({ onSelectGroup: vi.fn(), onCancelAndReset });
+  const tabs = [
+    ...document.querySelectorAll(
+      `[role="tablist"][aria-label="${enModals.createGroup.title}"] [role="tab"]`,
+    ),
+  ].map((tab) => tab.textContent);
+  expect(tabs).toEqual([
+    enModals.createGroup.blankStart,
+    enModals.createGroup.fromExistingSessions,
+    enModals.joinShared.tab,
+  ]);
+  expect(document.getElementById("create-group-title")?.textContent).toContain(
+    enModals.createGroup.title,
+  );
+  // 切到加入群聊时副标题保留在头部且表单不重复渲染，同时提供取消按钮。
+  await act(async () => button(enModals.joinShared.tab).click());
+  expect(document.getElementById("create-group-title")?.textContent).toContain(
+    enModals.joinShared.intro,
+  );
+  expect(document.querySelector("form")?.textContent).not.toContain(enModals.joinShared.intro);
+  await act(async () => button(enCommon.cancel).click());
+  expect(onCancelAndReset).toHaveBeenCalledTimes(1);
+});
+
+it("links blank-tab labels to inputs and submits on Enter when path is non-empty", async () => {
+  const onCreateGroup = vi.fn();
+  await mount({ onCreateGroup });
+  const { path, name } = inputs();
+  const labels = [...document.querySelectorAll("label")];
+  expect(
+    labels.find((el) => el.textContent === enModals.createGroup.projectDirectory)?.htmlFor,
+  ).toBe(path.id);
+  expect(labels.find((el) => el.textContent === enModals.createGroup.groupName)?.htmlFor).toBe(
+    name.id,
+  );
+  // 路径为空时按 Enter 不提交。
+  await act(async () => {
+    path.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(onCreateGroup).not.toHaveBeenCalled();
+
+  await replaceValue(path, "/tmp/project");
+  await act(async () => {
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(onCreateGroup).toHaveBeenCalledTimes(1);
 });

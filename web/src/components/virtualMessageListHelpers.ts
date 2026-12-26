@@ -11,7 +11,8 @@ export const VIRTUAL_OVERSCAN_ROWS = 10;
 // Allow the last rendered item to be within overscan buffer range plus a small margin of the true end
 export const VIRTUAL_BOTTOM_INDEX_THRESHOLD = VIRTUAL_OVERSCAN_ROWS + 5;
 
-const VIRTUALIZATION_THRESHOLD = 80;
+// 超过 24 条即启用虚拟化，避免成员 1 对 1 Tab（常见 25–79 条消息）一次性同步渲染全部 Markdown 气泡卡顿。
+export const VIRTUALIZATION_THRESHOLD = 24;
 
 function hasOnlyQueuedActivities(value: unknown): boolean {
   const activities = Array.isArray(value) ? value : [];

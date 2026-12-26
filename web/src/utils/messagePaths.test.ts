@@ -68,3 +68,13 @@ it("leaves every other link target alone", () => {
     expect(messageHrefPath(href, "/repo")).toBeNull();
   expect(messageHrefPath("docs/a.md", "")).toBeNull();
 });
+
+it("resolves workspace file:// links (with line anchors) and rejects paths outside the workspace", () => {
+  expect(messageHrefPath("file:///repo/src/chet.ts#L204-L270", "/repo")).toBe("src/chet.ts");
+  expect(messageHrefPath("file://localhost/repo/docs/%E8%AF%B4%E6%98%8E.md", "/repo")).toBe(
+    "docs/说明.md",
+  );
+  expect(messageHrefPath("file:///C:/Repo/src/main.rs#L12", "C:\\Repo")).toBe("src/main.rs");
+  expect(messageHrefPath("file:///other/secret.ts", "/repo")).toBeNull();
+  expect(messageHrefPath("file:///repo/../outside.ts", "/repo")).toBeNull();
+});

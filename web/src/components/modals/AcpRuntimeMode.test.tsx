@@ -34,7 +34,7 @@ describe("AcpRuntimeMode unified mode selector", () => {
     host.remove();
   });
 
-  it("renders structured mode (never ACP copy) for Claude Code and Codex", async () => {
+  it("renders structured mode without verbose hint copy for Claude Code and Codex", async () => {
     const onChange = vi.fn();
     await act(async () => {
       root.render(<AcpRuntimeMode runtime="claude" value="structured" onChange={onChange} />);
@@ -44,12 +44,12 @@ describe("AcpRuntimeMode unified mode selector", () => {
     expect(wrapper.dataset.runtimeModeSelector).toBe("structured");
     expect(host.textContent).toContain("structuredMode.label");
     expect(host.textContent).toContain("structuredMode.option");
-    expect(host.textContent).toContain("structuredMode.hint");
+    expect(host.textContent).not.toContain("structuredMode.hint");
     expect(host.textContent).not.toContain("antigravityMode.acp");
     expect(host.textContent).not.toContain("acpMode.hint");
   });
 
-  it("keeps ACP mode options for ACP-family runtimes such as Antigravity", async () => {
+  it("keeps ACP mode options without verbose hint copy for ACP-family runtimes such as Antigravity", async () => {
     const onChange = vi.fn();
     await act(async () => {
       root.render(<AcpRuntimeMode runtime="antigravity" value="acp" onChange={onChange} />);
@@ -59,8 +59,9 @@ describe("AcpRuntimeMode unified mode selector", () => {
     expect(wrapper.dataset.runtimeModeSelector).toBe("acp");
     expect(host.textContent).toContain("acpMode.label");
     expect(host.textContent).toContain("antigravityMode.acp");
-    expect(host.textContent).toContain("antigravityMode.hint");
+    expect(host.textContent).not.toContain("antigravityMode.hint");
     expect(host.textContent).not.toContain("structuredMode.hint");
+    expect(host.querySelector("code")).toBeNull();
   });
 
   it("normalizes incompatible modes when switching runtimes", () => {

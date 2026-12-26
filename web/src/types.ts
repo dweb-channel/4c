@@ -1638,7 +1638,7 @@ export type AutomationRuleStatus = {
   last_run_at?: string | null;
   last_run_kind?: "scheduled" | "manual" | null;
   /** Why the rule will not fire now, from the daemon's own Group state. */
-  suppressed_reason?: "group_paused" | "group_stopped" | "idle_standup" | null;
+  suppressed_reason?: "group_paused" | "group_stopped" | "idle_standup" | "no_recipient" | null;
 };
 
 export type AutomationRunResult = { rule_id: string; run_at: string; notified: string[] };

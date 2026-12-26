@@ -36,9 +36,10 @@ export function openingAtRest(samples: readonly OpeningSample[], waiting: boolea
 export function useOpeningVeil(
   scrollerRef: RefObject<HTMLElement | null>,
   waiting: boolean,
+  skip = false,
 ): boolean {
-  // A view mounted by a view transition is shown by that transition (chatViewTransition.ts).
-  const [opening, setOpening] = useState(() => !isChatViewTransitionUpdating());
+  // A view mounted by a view transition or an instant same-group tab switch skips the veil.
+  const [opening, setOpening] = useState(() => !skip && !isChatViewTransitionUpdating());
   useLayoutEffect(() => {
     if (!opening) return;
     const samples: OpeningSample[] = [];

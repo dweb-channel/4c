@@ -21,12 +21,31 @@ export type GroupNeedsYouCounts = {
   needs_you_count: number;
 };
 
+export type NeedsYouWaitingTask = {
+  group_id: string;
+  task_id: string;
+  title: string;
+  assignee?: string;
+  updated_at: string;
+};
+
+export type NeedsYouChetApproval = {
+  chet_id?: string;
+  generation: string;
+  request_id: string;
+  title: string;
+  kind?: string;
+  since: string;
+};
+
 export type NeedsYouSummary = {
   host_id: string;
   generated_at: string;
   total_count: number;
   items: NeedsYouItem[];
   groups: GroupNeedsYouCounts[];
+  waiting_tasks?: NeedsYouWaitingTask[];
+  chet_approvals?: NeedsYouChetApproval[];
 };
 
 export type DeviceScope = "read" | "reply" | "approve";
@@ -118,6 +137,10 @@ export async function createCompanionPairing(request: PairingSessionCreateReques
     method: "POST",
     body: JSON.stringify(request),
   });
+}
+
+export async function revokeCompanionPairings() {
+  return apiJson<{ revoked_count: number }>("/api/v1/devices/pairing", { method: "DELETE" });
 }
 
 export async function revokeCompanionDevice(deviceId: string) {

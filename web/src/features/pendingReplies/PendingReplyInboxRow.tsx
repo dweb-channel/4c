@@ -7,9 +7,14 @@ import { MessageAttachments } from "../../components/messageBubble/MessageAttach
 import type { PlacedAttachment } from "../../components/messageBubble/attachmentPreviewItems";
 import { PendingReplySlot } from "../../components/messageBubble/PendingReplySlot";
 import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
+import { cancelReplyRequest } from "../../services/api/context";
+import { useGroupStore } from "../../stores";
 import type { ChatMessageData, LedgerEvent, MessageAttachment } from "../../types";
 import { classNames } from "../../utils/classNames";
+import { formatDaemonError } from "../../utils/daemonErrorText";
+import { extractCancelledReason } from "../../utils/ledgerEventHandlers";
 import { formatTime } from "../../utils/time";
+import { PendingSummaryContext } from "./context";
 import { pendingReplyView } from "./model";
 import {
   createPendingReplyStore,
@@ -55,9 +60,9 @@ function hasActiveReplyState(entry: ReplyEntry): boolean {
   );
 }
 
-function useEntryHasDraft(store: PendingReplyStoreApi | null, key: string): boolean {
+function useEntryState(store: PendingReplyStoreApi | null, key: string): ReplyEntry {
   return useStore(store ?? EMPTY_STORE, (state) =>
-    store ? hasActiveReplyState(state.entries[key] ?? EMPTY_REPLY_ENTRY) : false,
+    store ? (state.entries[key] ?? EMPTY_REPLY_ENTRY) : EMPTY_REPLY_ENTRY,
   );
 }
 
@@ -81,6 +86,7 @@ export function PendingReplyInboxRow({
   readOnly,
   onOpenGroup,
   onOpenMessage,
+  onDismissed,
 }: {
   groupId: string;
   groupTitle: string;
@@ -89,15 +95,31 @@ export function PendingReplyInboxRow({
   readOnly: boolean;
   onOpenGroup: (groupId: string) => void;
   onOpenMessage: (groupId: string, eventId: string) => void;
+  onDismissed?: () => void;
 }) {
   const { t, i18n } = useTranslation(["layout", "chat"]);
   const store = useContext(PendingReplyStoreContext);
+  const summary = useContext(PendingSummaryContext);
   const eventId = String(event.id || "").trim();
   const key = replyKey(groupId, eventId);
-  const hasDraft = useEntryHasDraft(store, key);
+  const entry = useEntryState(store, key);
+  const hasDraft = hasActiveReplyState(entry);
 
   const [manualExpanded, setManualExpanded] = useState(false);
-  const expanded = manualExpanded || hasDraft;
+  const [dismissing, setDismissing] = useState(false);
+  const [localWithdrawn, setLocalWithdrawn] = useState(false);
+  const [dismissError, setDismissError] = useState("");
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isWithdrawn = localWithdrawn || entry.closed === "withdrawn";
+  const isClosed = isWithdrawn || entry.closed === "answered";
+  const expanded = !isWithdrawn && (manualExpanded || hasDraft);
   const disclosureRef = useRef<HTMLDivElement>(null);
 
   const data = event.data as ChatMessageData | undefined;
@@ -123,11 +145,18 @@ export function PendingReplyInboxRow({
   const attachments = useMemo(() => extractAttachments(data), [data]);
   const senderName = String(data?.sender_title || event.by || "").trim();
   const timeText = formatTime(event.ts, i18n.language);
-  const canReplyInline = !readOnly && Boolean(store) && Boolean(view);
+  const canReplyInline = !readOnly && !isClosed && Boolean(store) && Boolean(view);
+  const canDismissInline =
+    !readOnly &&
+    Boolean(eventId) &&
+    !isClosed &&
+    !entry.attempt &&
+    !entry.closingToken &&
+    (!view || (view.state !== "answered" && view.state !== "withdrawn"));
 
   // 点击展开时温和聚焦行内输入框或首个选项，方便直接键入。
   useEffect(() => {
-    if (!manualExpanded) return;
+    if (!manualExpanded || isWithdrawn) return;
     const frame = requestAnimationFrame(() => {
       const container = disclosureRef.current;
       if (!container) return;
@@ -137,14 +166,48 @@ export function PendingReplyInboxRow({
       focusable?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [manualExpanded]);
+  }, [isWithdrawn, manualExpanded]);
 
   const toggleExpand = () => {
+    if (dismissing || isWithdrawn) return;
     if (!canReplyInline) {
       if (eventId) onOpenMessage(groupId, eventId);
       return;
     }
     setManualExpanded((prev) => !prev);
+  };
+
+  const handleDismiss = async () => {
+    if (!canDismissInline || dismissing) return;
+    setDismissing(true);
+    setDismissError("");
+    const response = await cancelReplyRequest(groupId, eventId).catch(() => null);
+    if (!mountedRef.current) return;
+    setDismissing(false);
+    if (response?.ok) {
+      const cancelReason = extractCancelledReason(
+        (response.result as { event?: unknown } | undefined)?.event,
+      );
+      useGroupStore
+        .getState()
+        .updateObligationStatus(
+          eventId,
+          cancelReason ? { cancelled: true, cancelReason } : { cancelled: true },
+          groupId,
+        );
+      store?.getState().withdraw(key);
+      setLocalWithdrawn(true);
+      setManualExpanded(false);
+      summary?.refresh();
+      onDismissed?.();
+      return;
+    }
+    setDismissError(
+      formatDaemonError(
+        response && !response.ok ? response.error : undefined,
+        t("chat:pendingReply.dismissFailed"),
+      ),
+    );
   };
 
   return (
@@ -197,36 +260,72 @@ export function PendingReplyInboxRow({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center self-start pt-0.5">
-            {canReplyInline ? (
-              <button
-                type="button"
-                aria-expanded={expanded}
-                data-needs-you-reply-toggle={eventId}
-                onClick={() => setManualExpanded((prev) => !prev)}
-                className={classNames(
-                  "h-7 rounded-md px-2.5 text-xs font-medium transition-colors",
-                  expanded
-                    ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
-                    : "border border-[var(--glass-border-subtle)] bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]",
-                )}
+          <div className="flex shrink-0 items-center gap-1.5 self-start pt-0.5">
+            {isWithdrawn ? (
+              <span
+                role="status"
+                data-needs-you-withdrawn={eventId}
+                className="text-xs text-[var(--color-text-tertiary)]"
               >
-                {expanded ? t("needsYou.collapse") : t("needsYou.reply")}
-              </button>
+                {t("chat:pendingReply.withdrawn")}
+              </span>
             ) : (
-              <button
-                type="button"
-                aria-label={t("needsYou.viewInChat")}
-                onClick={() => {
-                  if (eventId) onOpenMessage(groupId, eventId);
-                }}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
-              >
-                <ChevronRightIcon size={14} />
-              </button>
+              <>
+                {canDismissInline && !expanded ? (
+                  <button
+                    type="button"
+                    disabled={dismissing}
+                    title={t("chat:pendingReply.dismissHint")}
+                    data-needs-you-dismiss={eventId}
+                    onClick={() => void handleDismiss()}
+                    className="h-7 rounded-md px-2 text-xs text-[var(--color-text-tertiary)] transition-colors hover:bg-rose-500/[0.08] hover:text-rose-600 disabled:opacity-50 dark:hover:text-rose-400"
+                  >
+                    {t(dismissing ? "chat:pendingReply.dismissing" : "chat:pendingReply.dismiss")}
+                  </button>
+                ) : null}
+                {canReplyInline ? (
+                  <button
+                    type="button"
+                    disabled={dismissing}
+                    aria-expanded={expanded}
+                    data-needs-you-reply-toggle={eventId}
+                    onClick={() => setManualExpanded((prev) => !prev)}
+                    className={classNames(
+                      "h-7 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50",
+                      expanded
+                        ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+                        : "border border-[var(--glass-border-subtle)] bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]",
+                    )}
+                  >
+                    {expanded ? t("needsYou.collapse") : t("needsYou.reply")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={dismissing}
+                    aria-label={t("needsYou.viewInChat")}
+                    onClick={() => {
+                      if (eventId) onOpenMessage(groupId, eventId);
+                    }}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                  >
+                    <ChevronRightIcon size={14} />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
+
+        {dismissError ? (
+          <p
+            role="alert"
+            data-needs-you-dismiss-error={eventId}
+            className="mt-1.5 pl-[18px] text-xs text-[var(--destructive)]"
+          >
+            {dismissError}
+          </p>
+        ) : null}
 
         <SmoothDisclosure open={expanded}>
           <div ref={disclosureRef} className="mt-3 pl-[18px]">

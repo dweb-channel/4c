@@ -82,8 +82,7 @@
     "copyFailed": "Copy failed",
     "details": "Original error"
   },
-  "createNewGroup": "Create group or join group chat",
-  "newGroup": "New / Join",
+  "createNewGroup": "Create Working Group",
   "workingGroups": "Working Groups",
   "archivedGroups": "Archived",
   "groupActions": "Group actions",
@@ -820,6 +819,7 @@
   "usageBar": {
     "used": "Used",
     "refresh": "Refresh usage",
+    "passive": "Passive",
     "error": "Unavailable",
     "itemAria": "{{name}} usage {{value}}"
   }

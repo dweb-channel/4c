@@ -76,12 +76,15 @@ export async function searchChatMessages(
   groupId: string,
   q: string,
   opts?: {
+    kind?: "chat" | "messages";
     limit?: number;
     before?: string;
     after?: string;
     includeStatuses?: boolean;
     by?: string;
     byAny?: string[];
+    /** Member ID for member-scoped 1-on-1 + collaboration history pagination. */
+    member?: string;
     taskId?: string;
     /**
      * With taskId: also the direct and indirect replies to the task's messages. A daemon that
@@ -94,13 +97,14 @@ export async function searchChatMessages(
   init?: RequestInit,
 ) {
   const params = buildLedgerStatusParams(opts?.includeStatuses !== false);
-  params.set("kind", "chat");
+  params.set("kind", opts?.kind ?? "chat");
   params.set("q", q || "");
   params.set("limit", String(opts?.limit ?? 50));
   if (opts?.before) params.set("before", opts.before);
   if (opts?.after) params.set("after", opts.after);
   if (opts?.by) params.set("by", opts.by);
   if (opts?.byAny?.length) params.set("by_any", JSON.stringify(opts.byAny));
+  if (opts?.member) params.set("member", opts.member);
   if (opts?.taskId !== undefined) params.set("task_id", opts.taskId);
   if (opts?.includeTaskReplies) params.set("include_task_replies", "true");
   if (opts?.hasAttachments) params.set("has_attachments", "true");
@@ -109,6 +113,7 @@ export async function searchChatMessages(
     has_more: boolean;
     count: number;
     include_task_replies?: boolean;
+    member?: string;
   }>(`/api/v1/groups/${encodeURIComponent(groupId)}/ledger/search?${params.toString()}`, init);
 }
 

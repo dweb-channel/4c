@@ -1,8 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { isWebModelRuntime } from "../../../types";
+import { useGroupStore } from "../../../stores";
+import { isWebModelRuntime, type RuntimeMode } from "../../../types";
 import { formatCapabilityIdInput } from "../../../utils/capabilityAutoload";
+import { runtimeSupportsModeSelection } from "../../../utils/runtimeCapabilities";
 import { CapabilityPicker } from "../../CapabilityPicker";
 import { Input } from "../../ui/input";
+import { AcpRuntimeMode } from "../AcpRuntimeMode";
 import { ActorConfigAdvanced } from "../ActorConfigSections";
 import { ActorConfigTabs } from "../ActorConfigTabs";
 import { ActorSecretManager } from "../ActorSecretManager";
@@ -18,6 +21,7 @@ import type { AdvancedTabId, ConfigMode } from "./types";
 export function EditActorAdvancedSection({
   isDark,
   runtime,
+  runtimeMode,
   editMode,
   command,
   defaultCommand,
@@ -40,6 +44,7 @@ export function EditActorAdvancedSection({
   busy,
   onOpenChange,
   onSelectTab,
+  onChangeRuntimeMode,
   onChangeCommand,
   onRefreshSecrets,
   onChangeSecrets,
@@ -49,6 +54,7 @@ export function EditActorAdvancedSection({
 }: {
   isDark: boolean;
   runtime: string;
+  runtimeMode: RuntimeMode;
   editMode: ConfigMode;
   command: string;
   defaultCommand: string;
@@ -71,6 +77,7 @@ export function EditActorAdvancedSection({
   busy: string;
   onOpenChange: (open: boolean) => void;
   onSelectTab: (id: string) => void;
+  onChangeRuntimeMode: (mode: RuntimeMode) => void;
   onChangeCommand: (command: string) => void;
   onRefreshSecrets: () => void;
   onChangeSecrets: (changes: ActorSecretChanges) => void;
@@ -79,6 +86,7 @@ export function EditActorAdvancedSection({
   onSaveAsProfile: () => void;
 }) {
   const { t } = useTranslation("actors");
+  const runtimes = useGroupStore((s) => s.runtimes);
   return (
     <ActorConfigAdvanced
       title={t("sectionAdvanced", "Advanced")}
@@ -98,6 +106,14 @@ export function EditActorAdvancedSection({
                   label: t("launchSection"),
                   panel: (
                     <div className="space-y-5">
+                      {editMode === "custom" && runtimeSupportsModeSelection(runtime, runtimes) ? (
+                        <AcpRuntimeMode
+                          runtime={runtime}
+                          value={runtimeMode}
+                          onChange={onChangeRuntimeMode}
+                          disabled={busy === "actor-update"}
+                        />
+                      ) : null}
                       {runtime !== "custom" && !isWebModelRuntime(runtime) ? (
                         <AdvancedSubsection title={t("commandSection")}>
                           <DeepSeekCommandDetails runtime={runtime}>

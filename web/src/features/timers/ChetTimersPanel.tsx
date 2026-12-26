@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SidePanelHeader } from "../../components/layout/SidePanelHeader";
+import { formatInterval } from "../../components/modals/settings/automationUtils";
+import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
 import { useUIStore } from "../../stores";
 import { useChetName } from "../chet/chetScope";
 import type { ChetPersonalState } from "../chet/useChetPersonal";
+import { ChetFollowUpSettings } from "./ChetFollowUpSettings";
 import { GroupTimers } from "./GroupTimers";
 import { TimerRow } from "./TimerRow";
 import { useGroupTimers } from "./useGroupTimers";
@@ -13,14 +16,12 @@ export function ChetTimersPanel({
   id,
   groups,
   personal,
-  onOpenChecks,
   onOpenGroupTimers,
   onClose,
 }: {
   id: string;
   groups: readonly { group_id: string; title?: string }[];
   personal: ChetPersonalState;
-  onOpenChecks(): void;
   onOpenGroupTimers(groupId: string): void;
   /** Absent where a tab closes it. */
   onClose?(): void;
@@ -33,7 +34,11 @@ export function ChetTimersPanel({
     [groups],
   );
   const timers = useGroupTimers(shown.map((group) => group.id));
+  const settingsId = useId();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
+  const settingsText = ((key: string, options?: Record<string, unknown>) =>
+    t(`settings:${key}`, options)) as ReturnType<typeof useTranslation>["t"];
   const proactive = personal.data?.proactive;
   const checkedAt = Date.parse(personal.data?.checked_at ?? "");
 
@@ -57,12 +62,9 @@ export function ChetTimersPanel({
             <TimerRow
               timer={{
                 name: t("modals:chet.personal.proactive"),
-                detail: [
-                  name,
-                  t("settings:ruleList.scheduleEveryMinutes", {
-                    count: proactive.interval_minutes,
-                  }),
-                ].join(" · "),
+                detail: [name, formatInterval(proactive.interval_minutes * 60, settingsText)].join(
+                  " · ",
+                ),
                 enabled: personal.following,
                 nextAt: Number.isNaN(checkedAt)
                   ? Date.now()
@@ -76,8 +78,15 @@ export function ChetTimersPanel({
                   .setProactive({ enabled })
                   .then((error) => setSwitchFailed(Boolean(error)));
               }}
-              onOpen={onOpenChecks}
+              onOpen={() => setSettingsOpen((open) => !open)}
+              expanded={settingsOpen}
+              controls={settingsId}
             />
+            <li id={settingsId}>
+              <SmoothDisclosure open={settingsOpen}>
+                <ChetFollowUpSettings personal={personal} />
+              </SmoothDisclosure>
+            </li>
           </ul>
         ) : null}
         <h3 className="px-2.5 pb-1 text-xs font-medium text-[var(--color-text-tertiary)]">

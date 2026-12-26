@@ -82,8 +82,7 @@
     "copyFailed": "コピーに失敗しました",
     "details": "元のエラー"
   },
-  "createNewGroup": "グループの作成または参加",
-  "newGroup": "新規・参加",
+  "createNewGroup": "作業グループを作成",
   "workingGroups": "作業グループ",
   "archivedGroups": "アーカイブ",
   "groupActions": "グループ操作",
@@ -820,6 +819,7 @@
   "usageBar": {
     "used": "使用",
     "refresh": "使用量を更新",
+    "passive": "受動取得",
     "error": "取得失敗",
     "itemAria": "{{name}} の使用量 {{value}}"
   }

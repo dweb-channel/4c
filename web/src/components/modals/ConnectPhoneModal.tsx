@@ -21,6 +21,7 @@ import {
   fetchRelaySettings,
   isCompanionRouteUnsupported,
   revokeCompanionDevice,
+  revokeCompanionPairings,
   updateRelaySettings,
   type DeviceScope,
   type PairedDeviceView,
@@ -139,6 +140,8 @@ export function ConnectPhoneModal({
   const [preset, setPreset] = useState<ScopePresetId>("full");
   const [session, setSession] = useState<PairingSessionResponse | null>(null);
   const [creatingQr, setCreatingQr] = useState(false);
+  const [revokingQr, setRevokingQr] = useState(false);
+  const [qrRevoked, setQrRevoked] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
@@ -177,6 +180,8 @@ export function ConnectPhoneModal({
     setMethod("lan");
     setSession(null);
     setCreatingQr(false);
+    setRevokingQr(false);
+    setQrRevoked(false);
     setError("");
     setCopiedLink(false);
     setCopiedCmd(null);
@@ -213,6 +218,7 @@ export function ConnectPhoneModal({
     ) => {
       const seq = ++requestSeqRef.current;
       setCreatingQr(true);
+      setQrRevoked(false);
       setError("");
       setCopiedLink(false);
       try {
@@ -507,6 +513,26 @@ export function ConnectPhoneModal({
     }
   };
 
+  const handleRevokePairing = async () => {
+    if (revokingQr || creatingQr || !session) return;
+    setRevokingQr(true);
+    setError("");
+    try {
+      const resp = await revokeCompanionPairings();
+      if (!openRef.current) return;
+      if (!resp.ok) {
+        setError(resp.error.message || t("connectPhone.revokeQrFailed"));
+        return;
+      }
+      setQrRevoked(true);
+      setCopiedLink(false);
+    } catch {
+      if (openRef.current) setError(t("connectPhone.revokeQrFailed"));
+    } finally {
+      if (openRef.current) setRevokingQr(false);
+    }
+  };
+
   const handleRevokeDevice = async (deviceId: string) => {
     if (revokingId) return;
     setRevokingId(deviceId);
@@ -529,7 +555,7 @@ export function ConnectPhoneModal({
   if (!open) return null;
 
   const remainingSeconds = session ? secondsUntilIso(session.expires_at, nowMs) : 0;
-  const expired = Boolean(session) && remainingSeconds <= 0;
+  const expired = Boolean(session) && (qrRevoked || remainingSeconds <= 0);
   const lanReachable = session ? session.lan_reachable !== false : false;
   const relayReachable = Boolean(session?.relay_reachable);
 
@@ -1053,7 +1079,7 @@ export function ConnectPhoneModal({
                       </span>
                     ) : null}
 
-                    <div className="mt-1 flex items-center gap-2 text-xs">
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs">
                       <span
                         className={classNames(
                           "tabular-nums",
@@ -1062,15 +1088,18 @@ export function ConnectPhoneModal({
                             : "text-[var(--color-text-tertiary)]",
                         )}
                       >
-                        {expired
-                          ? t("connectPhone.qrExpired")
-                          : t("connectPhone.expiresIn", {
-                              time: formatPairingCountdown(remainingSeconds),
-                            })}
+                        {qrRevoked
+                          ? t("connectPhone.qrRevoked")
+                          : expired
+                            ? t("connectPhone.qrExpired")
+                            : t("connectPhone.expiresIn", {
+                                time: formatPairingCountdown(remainingSeconds),
+                              })}
                       </span>
                       <button
                         type="button"
-                        disabled={creatingQr}
+                        disabled={creatingQr || revokingQr}
+                        data-connect-refresh-qr
                         onClick={() =>
                           void generatePairing(activeScopes, {
                             baseUrlOverride: manualBaseUrl.trim() || autoBaseUrl || undefined,
@@ -1086,7 +1115,7 @@ export function ConnectPhoneModal({
                       </button>
                       <button
                         type="button"
-                        disabled={expired || !session.qr_payload}
+                        disabled={expired || !session.qr_payload || revokingQr}
                         onClick={() => void handleCopyText(buildPairingDeepLink(session), "link")}
                         data-connect-copy-link
                         className="inline-flex items-center gap-1 rounded-md border border-[var(--glass-border-subtle)] px-2 py-0.5 text-xs text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg)] hover:text-[var(--color-text-primary)] disabled:opacity-45"
@@ -1100,6 +1129,17 @@ export function ConnectPhoneModal({
                           {copiedLink ? t("connectPhone.copied") : t("connectPhone.copyLink")}
                         </span>
                       </button>
+                      {!expired ? (
+                        <button
+                          type="button"
+                          disabled={revokingQr || creatingQr}
+                          onClick={() => void handleRevokePairing()}
+                          data-connect-revoke-qr
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-[var(--color-text-tertiary)] transition-colors hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-45 dark:hover:text-rose-400"
+                        >
+                          {revokingQr ? t("connectPhone.revokingQr") : t("connectPhone.revokeQr")}
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}

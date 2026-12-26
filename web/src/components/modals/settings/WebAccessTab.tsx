@@ -920,7 +920,15 @@ export function WebAccessTab({
         setCreateDialogOpen(true);
       }
       if (shouldAdoptCreatedToken && created.token) {
+        // 首个管理员口令已由响应下发 HttpOnly Cookie；先用内存口令走 session 确认并清掉内存明文。
         api.setAuthToken(created.token);
+        const sessionCheck = await api.fetchWebAccessSession();
+        api.clearTransientAuthToken?.();
+        const cookieCheck = await api.fetchWebAccessSession();
+        if (!cookieCheck.ok || !cookieCheck.result?.web_access_session?.current_browser_signed_in) {
+          // 仅在浏览器拦截第三方/非安全 Cookie 时保留纯内存回退（绝不写 sessionStorage）。
+          if (sessionCheck.ok) api.setAuthToken(created.token);
+        }
         setSession({
           login_active: true,
           current_browser_signed_in: true,

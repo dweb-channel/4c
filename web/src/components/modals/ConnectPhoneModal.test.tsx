@@ -21,6 +21,7 @@ vi.mock("../../services/api/companion", async () => {
     updateRelaySettings: vi.fn(),
     fetchCompanionDevices: vi.fn(),
     createCompanionPairing: vi.fn(),
+    revokeCompanionPairings: vi.fn(),
     revokeCompanionDevice: vi.fn(),
   };
 });
@@ -384,5 +385,70 @@ describe("ConnectPhoneModal", () => {
     expect(dialog.querySelector("[data-connect-enable-lan]")).toBeNull();
     expect(dialog.querySelector("[data-connect-reach-active]")).not.toBeNull();
     expect(dialog.querySelector("[data-connect-retry-detect]")).not.toBeNull();
+  });
+
+  it("invalidates active pairing sessions on demand and allows refreshing a new QR", async () => {
+    vi.mocked(webAccessApi.fetchRemoteAccessState).mockResolvedValue({
+      ok: true,
+      result: {
+        remote_access: {
+          provider: "manual",
+          mode: "lan",
+          require_access_token: true,
+          enabled: true,
+          status: "running",
+          endpoint: "http://192.168.1.20:8848",
+          diagnostics: { exposure_class: "private", web_host: "0.0.0.0", web_port: 8848 },
+        },
+      },
+    });
+    vi.mocked(companionApi.fetchRelaySettings).mockResolvedValue({
+      ok: true,
+      result: {
+        enabled: false,
+        relay_url: "",
+        e2ee_enabled: true,
+        host_e2ee_public_key: "e2ee-pk",
+        e2ee_fingerprint: "ABCD-1234",
+        auth_token_configured: false,
+        connected: false,
+      },
+    });
+    vi.mocked(companionApi.createCompanionPairing)
+      .mockResolvedValueOnce({ ok: true, result: makePairingSession({ pairing_id: "pair-1" }) })
+      .mockResolvedValueOnce({ ok: true, result: makePairingSession({ pairing_id: "pair-2" }) });
+    vi.mocked(companionApi.revokeCompanionPairings).mockResolvedValue({
+      ok: true,
+      result: { revoked_count: 1 },
+    });
+
+    await act(async () => {
+      root.render(<ConnectPhoneModal open isDark onClose={vi.fn()} />);
+    });
+    await flushMicrotasks();
+
+    const dialog = document.querySelector<HTMLElement>("[data-connect-phone-modal]")!;
+    const revokeBtn = dialog.querySelector<HTMLButtonElement>("[data-connect-revoke-qr]");
+    expect(revokeBtn).not.toBeNull();
+
+    await act(async () => {
+      revokeBtn!.click();
+    });
+    await flushMicrotasks();
+
+    expect(companionApi.revokeCompanionPairings).toHaveBeenCalledTimes(1);
+    expect(dialog.textContent).toContain("connectPhone.qrRevoked");
+    expect(dialog.querySelector<HTMLButtonElement>("[data-connect-copy-link]")?.disabled).toBe(
+      true,
+    );
+    expect(dialog.querySelector("[data-connect-revoke-qr]")).toBeNull();
+
+    await act(async () => {
+      dialog.querySelector<HTMLButtonElement>("[data-connect-refresh-qr]")!.click();
+    });
+    await flushMicrotasks();
+
+    expect(companionApi.createCompanionPairing).toHaveBeenCalledTimes(2);
+    expect(dialog.querySelector("[data-connect-revoke-qr]")).not.toBeNull();
   });
 });

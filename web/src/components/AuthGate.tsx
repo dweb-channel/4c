@@ -75,6 +75,10 @@ export function AuthGate({
       const resp = session.ok ? await api.fetchGroups() : session;
       if (cancelled) return;
       if (resp.ok) {
+        // HttpOnly Cookie 已生效时静默清掉迁移自旧 sessionStorage 的临时内存口令（不触发身份切换）。
+        if (session.ok && session.result?.web_access_session?.current_browser_signed_in) {
+          api.clearTransientAuthToken?.();
+        }
         admittedRef.current = true;
         admitCredential(session.ok ? session.result?.web_access_session : null);
         setStatus("authenticated");
@@ -169,7 +173,6 @@ export function AuthGate({
         admitCredential(session.result.web_access_session);
         setStatus("authenticated");
       } else {
-        api.setAuthToken(trimmed);
         setError(
           needsTokenLogin(resp)
             ? t("connectionFailed")

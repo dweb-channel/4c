@@ -36,6 +36,7 @@ const HELD = {
   group_paused: "layout:statusPaused",
   group_stopped: "layout:statusStopped",
   idle_standup: "chat:timers.idle",
+  no_recipient: "chat:timers.noRecipient",
 } as const;
 
 /** Timers that will run first, those held back or off after them, finished ones not at all. */

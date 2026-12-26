@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { LedgerEvent } from "../types";
 import { VirtualMessageList } from "./VirtualMessageList";
+import { VIRTUALIZATION_THRESHOLD } from "./virtualMessageListHelpers";
 import type { VirtualMessageListProps } from "./virtualMessageList/types";
 
 // Keep the real virtualizer and record which messages it mounts before the
@@ -125,7 +126,7 @@ it.each([
 });
 
 it("does not jump to the end when an open list becomes virtual", async () => {
-  await openList({ messages: messages.slice(0, 79) });
+  await openList({ messages: messages.slice(0, VIRTUALIZATION_THRESHOLD - 1) });
   await openList();
   expect(mounted).toContain("m0");
   expect(mounted).not.toContain("m119");

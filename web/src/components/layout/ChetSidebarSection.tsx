@@ -244,19 +244,25 @@ function ChetSidebarItem({
   const menuAriaLabel = `${t("layout:chetActions")} · ${name}`;
   const menu = useGroupMenu(menuAriaLabel, isCollapsed ? [] : actions);
 
-  const primaryStatus = summary.attention
+  const workingLabel = summary.working ? t("modals:chet.state.working") : "";
+  // 处理中状态由左侧 ChetHead 眨眼与张望动效直接传达，不再在名字下方撑出一行文字；
+  // 告警、停止/暂停与托管态保留简洁副行文字。
+  const sublinePrimary = summary.attention
     ? t("layout:codexVoiceAttention")
-    : summary.working
-      ? t("modals:chet.state.working")
-      : summary.dim === "stopped" || summary.dim === "paused"
-        ? t(chetDimTipKey(summary.dim))
-        : "";
+    : summary.dim === "stopped" || summary.dim === "paused"
+      ? t(chetDimTipKey(summary.dim))
+      : "";
   const unattendedLabel = unattended ? t("modals:chet.unattendedOn") : "";
   const dimTip = summary.dim ? t(chetDimTipKey(summary.dim)) : "";
-  const sublineParts = [primaryStatus, unattendedLabel].filter(Boolean);
+  const sublineParts = [sublinePrimary, unattendedLabel].filter(Boolean);
   const subline = sublineParts.join(" · ");
   const unreadLabel = summary.unread ? t("modals:chet.unread") : "";
-  const rowTitle = [name, primaryStatus || dimTip, unattendedLabel, unreadLabel]
+  const rowTitle = [
+    name,
+    summary.attention ? t("layout:codexVoiceAttention") : workingLabel || dimTip,
+    unattendedLabel,
+    unreadLabel,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -383,13 +389,14 @@ function ChetSidebarItem({
                   "block max-w-full truncate text-[11px] leading-[1.25]",
                   summary.attention
                     ? "text-amber-700 dark:text-amber-300"
-                    : summary.working
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : "text-[var(--color-text-tertiary)]",
+                    : "text-[var(--color-text-tertiary)]",
                 )}
               >
                 {subline}
               </span>
+            ) : null}
+            {!summary.attention && workingLabel ? (
+              <span className="sr-only">{workingLabel}</span>
             ) : null}
           </span>
           {summary.unread ? (

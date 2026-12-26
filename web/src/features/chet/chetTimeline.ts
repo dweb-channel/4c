@@ -4,6 +4,7 @@ import type {
   ChetGroupInput,
   ChetGroupSource,
   ChetImInput,
+  ChetLiveTurn,
   ChetOutcome,
   ChetRecord,
   ChetSources,
@@ -507,4 +508,28 @@ export function hasLiveWork(items: readonly ChetTimelineItem[]): boolean {
     (item) =>
       item.kind === "request" && ["sending", "preparing", "queued", "working"].includes(item.state),
   );
+}
+
+/**
+ * 确定当前活跃 turn 的实时过程快照（`status.live`）应挂在时间线的哪一条请求下。
+ * 一个 turn 可能同时回答多条输入：只挂在未结算且命中的最后一条请求下，避免同一过程重复渲染；
+ * 一旦该请求落盘了最终 `outcome`，不再命中，无缝切换为正式回复。
+ */
+export function liveTurnOwnerInputId(
+  items: readonly ChetTimelineItem[],
+  live: ChetLiveTurn | null | undefined,
+): string | null {
+  if (!live || live.input_ids.length === 0) return null;
+  const targets = new Set(live.input_ids);
+  let ownerId: string | null = null;
+  for (const item of items) {
+    if (item.kind !== "request" || item.outcome) continue;
+    if (
+      targets.has(item.id) &&
+      ["sending", "preparing", "queued", "working", "checking"].includes(item.state)
+    ) {
+      ownerId = item.id;
+    }
+  }
+  return ownerId;
 }

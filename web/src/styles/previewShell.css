@@ -124,13 +124,166 @@
   display: none;
 }
 
-:root[data-ui-style="preview"] .chet-head > g:not([data-frame="rest"]),
+/* Chet 像素头像：空闲保持安静正视；处理中通过眨眼、双连眨、左右张望、抬头思考、
+   单眼 wink 与轻盈微歪头起伏传达灵动活态，减弱动画模式下回退静止帧。 */
+:root[data-ui-style="preview"] .chet-head {
+  transform-origin: center;
+}
+
+:root[data-ui-style="preview"] .chet-head > g {
+  opacity: 0;
+}
+
+:root[data-ui-style="preview"] .chet-head > [data-frame="rest"] {
+  opacity: 1;
+}
+
+:root[data-ui-style="preview"] .chet-head[data-chet-head="working"] {
+  animation: chet-head-bob 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
 :root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="rest"] {
-  display: none;
+  animation: chet-frame-rest 3.6s steps(1, end) infinite;
+}
+
+:root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="blink"] {
+  animation: chet-frame-blink 3.6s steps(1, end) infinite;
+}
+
+:root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="glance"] {
+  animation: chet-frame-glance 3.6s steps(1, end) infinite;
 }
 
 :root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="work"] {
-  display: inline;
+  animation: chet-frame-work 3.6s steps(1, end) infinite;
+}
+
+:root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="think"] {
+  animation: chet-frame-think 3.6s steps(1, end) infinite;
+}
+
+:root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="wink"] {
+  animation: chet-frame-wink 3.6s steps(1, end) infinite;
+}
+
+@keyframes chet-head-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  16% {
+    transform: translateY(0.5px) rotate(0deg) scale(1.03, 0.94);
+  }
+  27% {
+    transform: translateY(-1px) rotate(4deg) scale(1);
+  }
+  38% {
+    transform: translateY(0.4px) rotate(0deg) scale(1.02, 0.96);
+  }
+  49% {
+    transform: translateY(-1px) rotate(-4deg) scale(1);
+  }
+  69% {
+    transform: translateY(0.5px) rotate(0deg) scale(1.03, 0.94);
+  }
+  80% {
+    transform: translateY(-1.5px) rotate(-2deg) scale(1);
+  }
+  92% {
+    transform: translateY(-0.5px) rotate(3deg) scale(1);
+  }
+}
+
+/* 六帧在 3.6s 周期内严格互斥，保证任意时刻仅有一帧亮起、零重叠零空白。 */
+@keyframes chet-frame-rest {
+  0%,
+  62.5%,
+  94.5%,
+  100% {
+    opacity: 1;
+  }
+  14%,
+  67.5% {
+    opacity: 0;
+  }
+}
+
+@keyframes chet-frame-blink {
+  0%,
+  18.5%,
+  40.5%,
+  62.5%,
+  72%,
+  100% {
+    opacity: 0;
+  }
+  14%,
+  36%,
+  58%,
+  67.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes chet-frame-glance {
+  0%,
+  36%,
+  100% {
+    opacity: 0;
+  }
+  18.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes chet-frame-work {
+  0%,
+  58%,
+  100% {
+    opacity: 0;
+  }
+  40.5% {
+    opacity: 1;
+  }
+}
+
+@keyframes chet-frame-think {
+  0%,
+  89%,
+  100% {
+    opacity: 0;
+  }
+  72% {
+    opacity: 1;
+  }
+}
+
+@keyframes chet-frame-wink {
+  0%,
+  94.5%,
+  100% {
+    opacity: 0;
+  }
+  89% {
+    opacity: 1;
+  }
+}
+
+:root[data-ui-style="preview"][data-lcd-motion="off"] .chet-head[data-chet-head="working"] {
+  animation: none;
+  transform: none;
+}
+
+:root[data-ui-style="preview"][data-lcd-motion="off"] .chet-head[data-chet-head="working"] > g {
+  animation: none;
+  opacity: 0;
+}
+
+:root[data-ui-style="preview"][data-lcd-motion="off"]
+  .chet-head[data-chet-head="working"]
+  > [data-frame="work"] {
+  opacity: 1;
 }
 
 @keyframes preview-spin {
@@ -142,6 +295,20 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-ui-style="preview"] .lcd-spinner {
     animation: none;
+  }
+
+  :root[data-ui-style="preview"] .chet-head[data-chet-head="working"] {
+    animation: none;
+    transform: none;
+  }
+
+  :root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > g {
+    animation: none;
+    opacity: 0;
+  }
+
+  :root[data-ui-style="preview"] .chet-head[data-chet-head="working"] > [data-frame="work"] {
+    opacity: 1;
   }
 }
 

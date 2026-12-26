@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
     i18n: { language: "en" },
   }),
 }));
-const mocks = vi.hoisted(() => ({ page: vi.fn(), statuses: vi.fn() }));
+const mocks = vi.hoisted(() => ({ page: vi.fn(), statuses: vi.fn(), cancel: vi.fn() }));
 vi.mock("../../services/api/pendingReplies", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../services/api/pendingReplies")>()),
   fetchPendingReplies: mocks.page,
@@ -26,6 +26,10 @@ vi.mock("../../services/api/pendingReplies", async (importOriginal) => ({
 vi.mock("../../services/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../services/api")>()),
   fetchLedgerStatuses: mocks.statuses,
+}));
+vi.mock("../../services/api/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/api/context")>()),
+  cancelReplyRequest: mocks.cancel,
 }));
 
 type RowState = "open" | "answered" | "withdrawn" | "unknown";
@@ -70,12 +74,18 @@ const openedGroups: string[] = [];
 async function render(
   orderedGroups: GroupMeta[],
   summaries: Record<string, Summary>,
-  options: { archived?: string[]; store?: ReturnType<typeof createPendingReplyStore> } = {},
+  options: {
+    archived?: string[];
+    store?: ReturnType<typeof createPendingReplyStore>;
+    refresh?: () => void;
+  } = {},
 ) {
   await act(async () =>
     root.render(
       <PendingReplyStoreContext.Provider value={options.store ?? null}>
-        <PendingSummaryContext.Provider value={{ summaries, refresh: () => {} }}>
+        <PendingSummaryContext.Provider
+          value={{ summaries, refresh: options.refresh ?? (() => {}) }}
+        >
           <PendingInbox
             orderedGroups={orderedGroups}
             archivedGroupIds={options.archived ?? []}
@@ -106,6 +116,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   mocks.page.mockReset();
   mocks.statuses.mockReset();
+  mocks.cancel.mockReset();
   pages = {};
   mocks.page.mockImplementation(async (groupId: string) => pages[groupId]);
   opened.length = 0;
@@ -390,4 +401,51 @@ it("opens a pasted picture from any Group's row in the list's own viewer", async
     useAttachmentPreviewStore.setState({ sets: {}, viewing: null });
     useGroupStore.setState({ selectedGroupId: selected });
   }
+});
+
+it("supports one-click dismiss from a collapsed inbox row with loading lock, error recovery, and refresh", async () => {
+  const store = createPendingReplyStore();
+  const refresh = vi.fn();
+  pages = { g_alpha: page([["a1", "open"]], "g_alpha") };
+  await render(
+    groups(["g_alpha", "Alpha"]),
+    { g_alpha: { state: "fresh", pending: 1, revision: "r1" } },
+    { store, refresh },
+  );
+
+  // 1. 失败回退：恢复可点击并显示错误提示
+  mocks.cancel.mockResolvedValueOnce({
+    ok: false,
+    error: { code: "daemon_error", message: "try again later" },
+  });
+  const dismissBtn = () => host.querySelector<HTMLButtonElement>('[data-needs-you-dismiss="a1"]');
+  expect(dismissBtn()).not.toBeNull();
+  await act(async () => dismissBtn()!.click());
+  expect(mocks.cancel).toHaveBeenCalledWith("g_alpha", "a1");
+  expect(host.querySelector('[data-needs-you-dismiss-error="a1"]')?.textContent).toContain(
+    "try again later",
+  );
+  expect(dismissBtn()?.disabled).toBe(false);
+  expect(refresh).not.toHaveBeenCalled();
+
+  // 2. 重试成功：进行中防连点，完成后标为 withdrawn 并触发刷新
+  let resolveCancel!: (value: unknown) => void;
+  mocks.cancel.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCancel = resolve;
+      }),
+  );
+  await act(async () => dismissBtn()!.click());
+  expect(dismissBtn()?.disabled).toBe(true);
+  await act(async () => dismissBtn()!.click());
+  expect(mocks.cancel).toHaveBeenCalledTimes(2);
+
+  pages = { g_alpha: page([["a1", "withdrawn"]], "g_alpha") };
+  await act(async () => {
+    resolveCancel({ ok: true, result: {} });
+  });
+  expect(store.getState().entries[replyKey("g_alpha", "a1")]?.closed).toBe("withdrawn");
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(cards()).toEqual([]);
 });

@@ -86,6 +86,7 @@ it("creates a Chet from a name and a Runtime, and keeps the form when the name i
       />,
     ),
   );
+  expect(document.querySelectorAll("#chet-create-title")).toHaveLength(1);
   const input = document.querySelector<HTMLInputElement>("form input")!;
   const submit = () =>
     act(async () => document.querySelector<HTMLButtonElement>('[type="submit"]')!.click());

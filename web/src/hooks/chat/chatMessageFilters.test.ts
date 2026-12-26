@@ -57,7 +57,7 @@ it("keeps only chat messages that carry attachments under Attachments, combined 
   expect(matchesChatFilters({ ...message, kind: "system.notify" }, "attachments", [])).toBe(false);
 });
 
-it("matchesDirectMemberChat only keeps direct 1-on-1 messages between user and the selected member", () => {
+it("matchesDirectMemberChat keeps 1-on-1 messages plus member collaboration and cross-group traffic", () => {
   const mk = (by: string, to: string[], kind: LedgerEvent["kind"] = "chat.message") =>
     ({ kind, by, data: { text: "hi", to } }) as LedgerEvent;
 
@@ -75,11 +75,71 @@ it("matchesDirectMemberChat only keeps direct 1-on-1 messages between user and t
   expect(matchesDirectMemberChat(mk("user", []), "claude-1", "foreman")).toBe(true);
   expect(matchesDirectMemberChat(mk("user", []), "design", "peer")).toBe(false);
 
-  // 屏蔽该成员与其他成员的内部协作，以及你单独发给其他成员的消息
-  expect(matchesDirectMemberChat(mk("design", ["dev"]), "design", "peer")).toBe(false);
-  expect(matchesDirectMemberChat(mk("dev", ["design"]), "design", "peer")).toBe(false);
+  // 涉及该成员的同群协作消息保留（在成员 Tab 中默认折叠展示），无关成员消息仍屏蔽
+  expect(matchesDirectMemberChat(mk("design", ["dev"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("dev", ["design"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("dev", ["@peers"]), "design", "peer")).toBe(true);
+  expect(matchesDirectMemberChat(mk("dev", ["@foreman"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("dev", ["claude-1"]), "design", "peer")).toBe(false);
   expect(matchesDirectMemberChat(mk("user", ["dev"]), "design", "peer")).toBe(false);
   expect(matchesDirectMemberChat(mk("dev", ["user"]), "design", "peer")).toBe(false);
+  expect(matchesDirectMemberChat(mk("dev", ["@all"]), "design", "peer")).toBe(false);
+
+  // 涉及该成员的跨群外发与入站保留，其他成员/用户发往外群（即使目标群有同名成员）仍屏蔽
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "design",
+        data: { text: "sync", to: ["tibo"], dst_group_id: "g_dispatch", dst_to: ["tibo"] },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "connect:12D3KooW",
+        data: {
+          text: "reply",
+          to: ["design"],
+          src_group_id: "g_dispatch",
+          connect_message: { sender: { id: "tibo" } },
+        },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(true);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "dev",
+        data: {
+          text: "other outbound",
+          to: ["design"],
+          dst_group_id: "g_other",
+          dst_to: ["design"],
+        },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(false);
+  expect(
+    matchesDirectMemberChat(
+      {
+        kind: "chat.message",
+        by: "user",
+        data: { text: "user cross", to: ["design"], dst_group_id: "g_other", dst_to: ["design"] },
+      } as LedgerEvent,
+      "design",
+      "peer",
+    ),
+  ).toBe(false);
 
   // 共享群组：人类发言与收件人使用 user:<handle>，且公屏消息带有 group_chat: true
   expect(

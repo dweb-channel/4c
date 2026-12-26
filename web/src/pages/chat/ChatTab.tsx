@@ -2094,8 +2094,7 @@ export function ChatTab({
                               topInsetPx={overlayMobileChrome ? mobileReadingChromeHeightPx : 0}
                               bottomInsetPx={0}
                               collapseInternalChatter={
-                                collapseInternalChatter &&
-                                !directMember &&
+                                (directMember ? true : collapseInternalChatter) &&
                                 !hasChatFilter &&
                                 !chatWindowProps &&
                                 !pinnedActive &&

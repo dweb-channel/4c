@@ -32,10 +32,7 @@ export function ChetCreateDialog({
         closeDisabled={saving}
         titleId="chet-create-title"
         title={
-          <h2
-            id="chet-create-title"
-            className="text-base font-semibold text-[var(--color-text-primary)]"
-          >
+          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
             {t("modals:chet.create.title")}
           </h2>
         }

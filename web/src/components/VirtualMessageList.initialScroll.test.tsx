@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { LedgerEvent } from "../types";
 import type { VirtualMessageListProps } from "./virtualMessageList/types";
 import { VirtualMessageList } from "./VirtualMessageList";
+import { VIRTUALIZATION_THRESHOLD } from "./virtualMessageListHelpers";
 
 // The opening place, bottom follow and anchor restoration run for real here; only rendering
 // and unrelated follow hooks are stubbed.
@@ -454,7 +455,8 @@ it("cancels a pending live handoff on upward input and delivers a fresh handoff 
 });
 
 it("keeps a detached reader's place when the live list becomes virtualized", async () => {
-  const messages = Array.from({ length: 79 }, (_, index) => ({
+  const belowThreshold = VIRTUALIZATION_THRESHOLD - 1;
+  const messages = Array.from({ length: belowThreshold }, (_, index) => ({
     id: `m${index}`,
     kind: "chat.message",
     by: "agent",
@@ -488,7 +490,7 @@ it("keeps a detached reader's place when the live list becomes virtualized", asy
         {...values}
         messages={[
           ...messages,
-          { id: "m79", kind: "chat.message", by: "agent", data: { text: "new" } },
+          { id: `m${belowThreshold}`, kind: "chat.message", by: "agent", data: { text: "new" } },
         ]}
       />,
     ),

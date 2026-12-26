@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { usePendingSummary } from "./usePendingSummary";
+import { publishPendingSummaryChanged } from "./pendingSummaryEvents";
 
 const fetchSummary = vi.hoisted(() => vi.fn());
 vi.mock("../../services/api/pendingReplies", () => ({ fetchPendingReplySummary: fetchSummary }));
@@ -230,6 +231,42 @@ it("validates unattended breakdowns strictly and preserves them across stale ref
       pending: 3,
       unattended: { state: "unknown", needsUser: null, withChet: null, unknown: null },
     });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("refreshes promptly on realtime pending-summary events instead of waiting for fallback polling", async () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let latest: Value | undefined;
+  const update = (value: Value) => (latest = value);
+  fetchSummary
+    .mockResolvedValueOnce({
+      ok: true,
+      result: { groups: [{ group_id: "a", state: "fresh", pending: 0, revision: "r1" }] },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      result: { groups: [{ group_id: "a", state: "fresh", pending: 1, revision: "r2" }] },
+    });
+  try {
+    await act(async () => root.render(<Harness enabled groups={["a"]} update={update} />));
+    expect(fetchSummary).toHaveBeenCalledTimes(1);
+    expect(latest!.summaries.a).toMatchObject({ state: "fresh", pending: 0 });
+
+    // 5 秒内未发 SSE 事件时，不再触发旧的 5s 高频轮询。
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(fetchSummary).toHaveBeenCalledTimes(1);
+
+    // 收到全局 SSE 发布的变更事件后，在 200ms 防抖窗口内立刻刷新。
+    publishPendingSummaryChanged();
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(fetchSummary).toHaveBeenCalledTimes(2);
+    expect(latest!.summaries.a).toMatchObject({ state: "fresh", pending: 1 });
   } finally {
     await act(async () => root.unmount());
     host.remove();

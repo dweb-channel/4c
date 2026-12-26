@@ -206,6 +206,39 @@ function startProblem(value: unknown): ChetStartProblem | null | undefined {
   }
 }
 
+/** One plan item inside Chet's live turn snapshot. */
+export type ChetLivePlanEntry = { content: string; status: string; priority?: string };
+
+/** One tool/plan activity entry in Chet's live turn snapshot (mirrors Group headless.activity.*). */
+export type ChetLiveActivity = {
+  activity_id: string;
+  kind: string;
+  status: string;
+  summary: string;
+  tool_name?: string;
+  raw_item_type?: string;
+  command?: string;
+  detail?: string;
+  ts?: string;
+  file_paths?: string[];
+  query?: string;
+  output_preview?: string;
+  diff_added?: number;
+  diff_removed?: number;
+  plan_entries?: ChetLivePlanEntry[];
+};
+
+/** Bounded in-memory snapshot of Chet's currently active turn (not persisted to history). */
+export type ChetLiveTurn = {
+  turn_id: string;
+  input_ids: string[];
+  revision: number;
+  thinking: string;
+  thinking_truncated: boolean;
+  activities: ChetLiveActivity[];
+  text: string;
+};
+
 /** Live work the Web host can confirm right now; history holds everything else. */
 export type ChetStatus = {
   generation: string | null;
@@ -240,6 +273,8 @@ export type ChetStatus = {
    * Chet runs: passing it to `startChet` starts a new session instead of retrying the old one.
    */
   fresh_start_token?: string;
+  /** In-memory progress snapshot for the active turn; null/absent when idle or unsupported. */
+  live?: ChetLiveTurn | null;
 };
 
 export type ChetSources = ReadonlyMap<string, ChetGroupSource>;
@@ -538,6 +573,90 @@ export async function fetchChetInput(
   };
 }
 
+function parseLivePlanEntries(value: unknown): ChetLivePlanEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: ChetLivePlanEntry[] = [];
+  for (const item of value) {
+    if (!isObject(item) || !isString(item.content)) continue;
+    const content = item.content.trim();
+    if (!content) continue;
+    entries.push({
+      content,
+      status: isString(item.status) && item.status.trim() ? item.status.trim() : "pending",
+      ...(isString(item.priority) && item.priority.trim()
+        ? { priority: item.priority.trim() }
+        : {}),
+    });
+  }
+  return entries.length > 0 ? entries : undefined;
+}
+
+function parseLiveActivities(value: unknown): ChetLiveActivity[] {
+  if (!Array.isArray(value)) return [];
+  const list: ChetLiveActivity[] = [];
+  for (const item of value) {
+    if (!isObject(item)) continue;
+    const activityId = isString(item.activity_id)
+      ? item.activity_id.trim()
+      : isString(item.id)
+        ? item.id.trim()
+        : "";
+    if (!activityId) continue;
+    const kind = isString(item.kind) && item.kind.trim() ? item.kind.trim() : "tool";
+    const status = isString(item.status) && item.status.trim() ? item.status.trim() : "started";
+    const summary = isString(item.summary) ? item.summary : "";
+    const planEntries = parseLivePlanEntries(item.plan_entries);
+    list.push({
+      activity_id: activityId,
+      kind,
+      status,
+      summary,
+      ...(isString(item.tool_name) && item.tool_name ? { tool_name: item.tool_name } : {}),
+      ...(isString(item.raw_item_type) && item.raw_item_type
+        ? { raw_item_type: item.raw_item_type }
+        : {}),
+      ...(isString(item.command) && item.command ? { command: item.command } : {}),
+      ...(isString(item.detail) && item.detail ? { detail: item.detail } : {}),
+      ...(isString(item.ts) && item.ts ? { ts: item.ts } : {}),
+      ...(isStringArray(item.file_paths) && item.file_paths.length > 0
+        ? { file_paths: item.file_paths }
+        : {}),
+      ...(isString(item.query) && item.query ? { query: item.query } : {}),
+      ...(isString(item.output_preview) && item.output_preview
+        ? { output_preview: item.output_preview }
+        : {}),
+      ...(typeof item.diff_added === "number" && Number.isFinite(item.diff_added)
+        ? { diff_added: item.diff_added }
+        : {}),
+      ...(typeof item.diff_removed === "number" && Number.isFinite(item.diff_removed)
+        ? { diff_removed: item.diff_removed }
+        : {}),
+      ...(planEntries ? { plan_entries: planEntries } : {}),
+    });
+  }
+  return list;
+}
+
+/** 宽容解析活跃 turn 的实时过程快照；缺失或结构不兼容时返回 null，避免影响主状态轮询。 */
+function parseLiveTurn(value: unknown): ChetLiveTurn | null {
+  if (!isObject(value)) return null;
+  if (!isString(value.turn_id) || !value.turn_id.trim()) return null;
+  if (!isStringArray(value.input_ids)) return null;
+  const revision =
+    typeof value.revision === "number" && Number.isFinite(value.revision) && value.revision >= 0
+      ? Math.floor(value.revision)
+      : 0;
+  return {
+    turn_id: value.turn_id,
+    input_ids: value.input_ids,
+    revision,
+    thinking: isString(value.thinking) ? value.thinking : "",
+    thinking_truncated: value.thinking_truncated === true,
+    activities: parseLiveActivities(value.activities),
+    text: isString(value.text) ? value.text : "",
+  };
+}
+
 function chetStatus(response: ApiResponse<unknown>): ApiResponse<ChetStatus> {
   if (!response.ok) return response;
   const value = response.result;
@@ -553,6 +672,7 @@ function chetStatus(response: ApiResponse<unknown>): ApiResponse<ChetStatus> {
   ) {
     return invalid("Chet status response is malformed");
   }
+  const live = parseLiveTurn(value.live);
   return {
     ok: true,
     result: {
@@ -575,6 +695,7 @@ function chetStatus(response: ApiResponse<unknown>): ApiResponse<ChetStatus> {
       ...(isString(value.fresh_start_token) && value.fresh_start_token
         ? { fresh_start_token: value.fresh_start_token }
         : {}),
+      ...(live ? { live } : {}),
     },
   };
 }

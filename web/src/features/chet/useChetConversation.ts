@@ -272,18 +272,36 @@ export function useChetConversation({
     return () => window.removeEventListener("storage", onStorage);
   }, [commitPending, keys, syncFromStorageEvent]);
 
-  const applyStatus = useCallback((seq: number, next: ChetStatus | null) => {
+  const applyStatus = useCallback((seq: number, next: ChetStatus | null, holdLive = false) => {
     // A busy owner that names no session cannot say which Runtime runs or whether it needs a
-    // restart; keep the last answer so the restart notice and the blocked composer do not flicker.
-    setStatus((previous) =>
-      next?.owner_busy && !next.generation && previous
-        ? {
-            ...next,
-            ...(previous.runtime ? { runtime: previous.runtime } : {}),
-            restart_required: previous.restart_required,
-          }
-        : next,
-    );
+    // restart; keep the last answer so the restart notice, live preview and blocked composer do not flicker.
+    setStatus((previous) => {
+      if (next?.owner_busy && !next.generation && previous) {
+        return {
+          ...next,
+          ...(previous.runtime ? { runtime: previous.runtime } : {}),
+          restart_required: previous.restart_required,
+          ...(previous.live ? { live: previous.live } : {}),
+        };
+      }
+      if (
+        next?.live &&
+        previous?.live &&
+        next.live.turn_id === previous.live.turn_id &&
+        next.live.revision === previous.live.revision
+      ) {
+        return { ...next, live: previous.live };
+      }
+      if (
+        next &&
+        !next.live &&
+        previous?.live &&
+        (holdLive || next.working.some((id) => previous.live!.input_ids.includes(id)))
+      ) {
+        return { ...next, live: previous.live };
+      }
+      return next;
+    });
     setAppliedStatusSeq(seq);
     if (!next) return;
     if (!next.owner_busy) setSettledLive(new Set(liveIds(next)));
@@ -327,7 +345,7 @@ export function useChetConversation({
         ? fetchChetHistory({ limit: PAGE_SIZE }, chet)
         : fetchChetHistoryAfter(after, chet));
       if (!mountedRef.current) return;
-      applyStatus(seq, statusResponse.ok ? statusResponse.result : null);
+      applyStatus(seq, statusResponse.ok ? statusResponse.result : null, !historyResponse.ok);
       setStatusError(
         statusResponse.ok
           ? null

@@ -32,6 +32,15 @@ const ACTOR_REFRESH_EVENT_KINDS = new Set([
 
 const CAPABILITY_REFRESH_EVENT_KINDS = new Set(["capability.changed"]);
 
+const PENDING_SUMMARY_REFRESH_EVENT_KINDS = new Set([
+  "chat.message",
+  "chat.reply_request.cancelled",
+  "group.deleted",
+  "actor.stop",
+  "actor.remove",
+  "actor.restart",
+]);
+
 // A message, or the explicit delivery of one, resumes its recipients' Group in the daemon
 // without a group event. The global frame carries no sender or delivery state to tell.
 const POSSIBLE_RESUME_EVENT_KINDS = new Set(["chat.message", "runtime.delivery"]);
@@ -112,6 +121,15 @@ export function shouldRefreshCapabilitiesAfterGlobalEvent(
   selectedGroupId: string,
 ): boolean {
   return matchesSelectedGroup(ev, selectedGroupId, CAPABILITY_REFRESH_EVENT_KINDS);
+}
+
+/** True when a global SSE event may have changed pending replies, approvals, or member error state. */
+export function shouldRefreshPendingSummaryAfterGlobalEvent(ev: unknown): boolean {
+  if (!ev || typeof ev !== "object") return false;
+  const record = ev as { needs_you?: unknown; user?: unknown };
+  if (record.needs_you === true) return true;
+  if (record.user === "request" || record.user === "message") return true;
+  return PENDING_SUMMARY_REFRESH_EVENT_KINDS.has(eventKind(ev));
 }
 
 function eventKind(ev: unknown): string {

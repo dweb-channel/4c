@@ -74,7 +74,7 @@ type EditorState = {
 function buildEditor(profile?: ActorProfile | null): EditorState {
   const runtime = String(profile?.runtime || "codex");
   const command = formatRuntimeCommand(profile?.command);
-  const runtimeMode = profile?.runtime_mode || "default";
+  const runtimeMode = profile?.runtime_mode || (profile ? "default" : initialRuntimeMode(runtime));
   const defaultCommand = defaultCommandForRuntime(runtime, runtimeMode);
   const useDefaultCommand =
     supportsRuntimeDefaultCommand(runtime) &&
@@ -315,12 +315,19 @@ export function ActorProfilesTab({
           {!structuredOnly &&
             supportsRuntimeModeSelection(editor.runtime) &&
             !isRetiredRuntime(editor.runtime) && (
-              <AcpRuntimeMode
-                runtime={editor.runtime}
-                value={editor.runtimeMode}
-                onChange={(runtimeMode) => setEditor((prev) => ({ ...prev, runtimeMode }))}
-                disabled={editorBusy}
-              />
+              <details className="rounded-lg border border-[var(--glass-border-subtle)] px-3 py-2">
+                <summary className="cursor-pointer select-none text-xs font-medium text-[var(--color-text-secondary)]">
+                  {t("actors:sectionAdvanced", "Advanced")}
+                </summary>
+                <div className="pt-2.5">
+                  <AcpRuntimeMode
+                    runtime={editor.runtime}
+                    value={editor.runtimeMode}
+                    onChange={(runtimeMode) => setEditor((prev) => ({ ...prev, runtimeMode }))}
+                    disabled={editorBusy}
+                  />
+                </div>
+              </details>
             )}
           {!isWebModelRuntime(editor.runtime) && (
             <>

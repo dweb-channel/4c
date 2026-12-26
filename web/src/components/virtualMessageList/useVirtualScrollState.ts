@@ -7,7 +7,11 @@ import { getStableMessageKey } from "../virtualMessageListHelpers";
 import { getMessageRowGrouping } from "./grouping";
 import { getCachedMessageRowHeight } from "./rowHeightCache";
 
-export function useVirtualScrollState(messages: LedgerEvent[], viewKey: string) {
+export function useVirtualScrollState(
+  messages: LedgerEvent[],
+  viewKey: string,
+  fallbackViewKey?: string,
+) {
   const tailKey =
     messages.length > 0
       ? getStableMessageKey(messages[messages.length - 1], messages.length - 1)
@@ -35,14 +39,18 @@ export function useVirtualScrollState(messages: LedgerEvent[], viewKey: string) 
     (index: number) => {
       const message = messages[index];
       const messageKey = getStableMessageKey(message, index);
-      const measuredHeight = getCachedMessageRowHeight(viewKey, messageKey);
+      const measuredHeight =
+        getCachedMessageRowHeight(viewKey, messageKey) ??
+        (fallbackViewKey && fallbackViewKey !== viewKey
+          ? getCachedMessageRowHeight(fallbackViewKey, messageKey)
+          : undefined);
       if (measuredHeight !== undefined) return measuredHeight;
       const previous = index > 0 ? messages[index - 1] : undefined;
       return estimateMessageRowHeight(message, {
         collapseHeader: getMessageRowGrouping(previous, message).collapseHeader,
       });
     },
-    [messages, viewKey],
+    [fallbackViewKey, messages, viewKey],
   );
 
   return {

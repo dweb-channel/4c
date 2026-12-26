@@ -172,23 +172,14 @@ describe("Voice ACP console in ChetWorkspace", () => {
     expect(tab.querySelector("[data-codex-voice-analyst-dot]")).toBeNull();
   });
 
-  it("shows the native terminal of a managed Analyst that has one and keeps its snapshot current", async () => {
+  it("hides the desktop terminal/activity toggle for regular ACP sessions without pending approvals", async () => {
     controller.call = null;
     controller.owned = false;
-    controller.analyst = { ...controller.analyst!, tui_ready: true };
-    await render();
-    expect(host.textContent).toContain("native-terminal");
-    expect(fetchActiveCodexVoiceCall).toHaveBeenCalledTimes(1);
-    expect(controller.updateAnalystSnapshot).toHaveBeenLastCalledWith(backend.analyst);
-    // The Runtime asks for approval in its own terminal, not in a managed console.
-    expect(host.textContent).not.toContain("Run search_web?");
-    await act(async () => vi.advanceTimersByTimeAsync(1200));
-    expect(fetchActiveCodexVoiceCall).toHaveBeenCalledTimes(2);
-    expect(host.textContent).not.toContain("Run search_web?");
-
-    await act(async () => button("codexVoiceHideAnalyst").click());
-    vi.mocked(fetchActiveCodexVoiceCall).mockClear();
-    await act(async () => vi.advanceTimersByTimeAsync(2400));
+    controller.analyst = { ...controller.analyst!, tui_ready: true, permissions: [] };
+    await render(true, false);
+    expect(
+      host.querySelector('header button[aria-controls="codex-voice-analyst-pane"]'),
+    ).toBeNull();
     expect(fetchActiveCodexVoiceCall).not.toHaveBeenCalled();
   });
 
@@ -350,10 +341,11 @@ describe("Voice ACP console in ChetWorkspace", () => {
     });
   });
 
-  it("shows a failed investigation once with its partial result and original task", async () => {
+  it("shows a failed investigation once with its partial result and original task when attention is open", async () => {
+    const pendingPermission = backend.analyst!.permissions![0];
     backend.analyst = {
       ...backend.analyst!,
-      permissions: [],
+      permissions: [pendingPermission],
       manual_task_id: "failed-one",
       last_error: "Synthetic task failure",
       last_result: "Partial result",
@@ -368,6 +360,7 @@ describe("Voice ACP console in ChetWorkspace", () => {
         },
       ],
     };
+    controller.analyst = backend.analyst;
     await render();
     expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(host.textContent).toContain("original investigation");

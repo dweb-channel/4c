@@ -4,8 +4,6 @@ import { SelectCombobox } from "../SelectCombobox";
 import { useGroupStore } from "../../stores";
 import { runtimeAlternateMode, runtimeNormalizedMode } from "../../utils/runtimeCapabilities";
 import { runtimeDetectionKey } from "../../utils/runtimeDetection";
-import { ANTIGRAVITY_ACP_LOGIN } from "../../utils/commandError";
-import { CommandWords } from "../CommandWords";
 
 export function AcpRuntimeMode({
   runtime,
@@ -32,7 +30,7 @@ export function AcpRuntimeMode({
     : t("acpMode.label", { runtime: runtimeLabel });
 
   return (
-    <div className="mt-3 space-y-2" data-runtime-mode-selector={altMode}>
+    <div className="space-y-1.5" data-runtime-mode-selector={altMode}>
       <label className="block text-xs font-medium text-[var(--color-text-muted)]">
         {labelText}
       </label>
@@ -58,24 +56,6 @@ export function AcpRuntimeMode({
           },
         ]}
       />
-      {normalizedValue === "acp" && (
-        <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-          {t(runtime === "antigravity" ? "antigravityMode.hint" : "acpMode.hint")}
-          {runtime === "antigravity" && (
-            <>
-              <br />
-              <code>
-                <CommandWords command={ANTIGRAVITY_ACP_LOGIN} />
-              </code>
-            </>
-          )}
-        </p>
-      )}
-      {normalizedValue === "structured" && (
-        <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-          {t("structuredMode.hint")}
-        </p>
-      )}
     </div>
   );
 }

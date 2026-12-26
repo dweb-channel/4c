@@ -82,8 +82,7 @@
     "copyFailed": "复制失败",
     "details": "原始错误"
   },
-  "createNewGroup": "新建工作组或加入群聊",
-  "newGroup": "新建/加入",
+  "createNewGroup": "新建工作组",
   "workingGroups": "工作组",
   "archivedGroups": "已归档",
   "groupActions": "工作组操作",
@@ -820,6 +819,7 @@
   "usageBar": {
     "used": "已用",
     "refresh": "刷新额度",
+    "passive": "被动读取",
     "error": "获取失败",
     "itemAria": "{{name}} 额度 {{value}}"
   }

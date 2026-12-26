@@ -332,3 +332,65 @@ it("reads the new-session token only as a string and posts it only when asked", 
   await startChet();
   expect(fetch.mock.calls.at(-1)![1]?.body).toBeUndefined();
 });
+
+it("parses optional live turn progress in status and ignores malformed live payloads", async () => {
+  const base = {
+    generation: "g1",
+    preparing: [],
+    queued: [],
+    working: ["u1"],
+    history_write_failed: false,
+    manually_stopped: false,
+  };
+  respond({
+    ok: true,
+    result: {
+      ...base,
+      live: {
+        turn_id: "t1",
+        input_ids: ["u1"],
+        revision: 4,
+        thinking: "Checking group status",
+        thinking_truncated: true,
+        activities: [
+          {
+            activity_id: "t1:a1",
+            kind: "command",
+            status: "started",
+            summary: "Run git status",
+            tool_name: "bash",
+            command: "git status",
+          },
+          {
+            activity_id: "t1:plan",
+            kind: "plan",
+            status: "updated",
+            summary: "Plan",
+            plan_entries: [{ content: "Inspect logs", status: "in_progress" }],
+          },
+        ],
+        text: "Draft answer",
+      },
+    },
+  });
+  const parsed = await fetchChetStatus();
+  expect(parsed).toMatchObject({
+    ok: true,
+    result: {
+      live: {
+        turn_id: "t1",
+        input_ids: ["u1"],
+        revision: 4,
+        thinking: "Checking group status",
+        thinking_truncated: true,
+        text: "Draft answer",
+      },
+    },
+  });
+  expect(parsed.ok && parsed.result.live?.activities).toHaveLength(2);
+
+  // Malformed or legacy null live payload must never reject the status response.
+  respond({ ok: true, result: { ...base, live: { turn_id: 123 } } });
+  const fallback = await fetchChetStatus();
+  expect(fallback.ok && fallback.result.live).toBeUndefined();
+});

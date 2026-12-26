@@ -673,6 +673,7 @@ export function useChatTab({
     chatEmptyState,
     senderHistoryError,
     loadSenderHistory,
+    usesSparseHistory,
     pinnedActive,
     attachmentsActive,
     pinnedError,
@@ -1796,7 +1797,7 @@ export function useChatTab({
     loadMoreHistory:
       taskViewActive || inChatWindow || pinnedActive || attachmentsActive
         ? undefined
-        : senders.length > 0
+        : usesSparseHistory
           ? loadSenderHistory
           : loadCurrentGroupHistory,
     chatEmptyState,

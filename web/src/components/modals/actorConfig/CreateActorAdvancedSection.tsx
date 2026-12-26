@@ -1,8 +1,11 @@
 import { useTranslation } from "react-i18next";
-import type { SupportedRuntime } from "../../../types";
+import { useGroupStore } from "../../../stores";
+import type { RuntimeMode, SupportedRuntime } from "../../../types";
 import { formatCapabilityIdInput, parseCapabilityIdInput } from "../../../utils/capabilityAutoload";
+import { runtimeSupportsModeSelection } from "../../../utils/runtimeCapabilities";
 import { CapabilityPicker } from "../../CapabilityPicker";
 import { Textarea } from "../../ui/textarea";
+import { AcpRuntimeMode } from "../AcpRuntimeMode";
 import { ActorConfigAdvanced } from "../ActorConfigSections";
 import { ActorConfigTabs } from "../ActorConfigTabs";
 import { RuntimeCommandControl } from "../RuntimeProfileControls";
@@ -16,6 +19,7 @@ import type { AdvancedTabId } from "./types";
 export function CreateActorAdvancedSection({
   isDark,
   runtime,
+  runtimeMode,
   previewRuntime,
   useProfile,
   command,
@@ -35,6 +39,7 @@ export function CreateActorAdvancedSection({
   deepSeekError,
   onOpenChange,
   onSelectTab,
+  onChangeRuntimeMode,
   onChangeCommand,
   onChangeUseDefaultCommand,
   onChangeSecretsSetText,
@@ -43,6 +48,7 @@ export function CreateActorAdvancedSection({
 }: {
   isDark: boolean;
   runtime: SupportedRuntime;
+  runtimeMode: RuntimeMode;
   previewRuntime: SupportedRuntime | null;
   useProfile: boolean;
   command: string;
@@ -62,6 +68,7 @@ export function CreateActorAdvancedSection({
   deepSeekError: string;
   onOpenChange: (open: boolean) => void;
   onSelectTab: (id: string) => void;
+  onChangeRuntimeMode: (mode: RuntimeMode) => void;
   onChangeCommand: (command: string) => void;
   onChangeUseDefaultCommand: (value: boolean) => void;
   onChangeSecretsSetText: (value: string) => void;
@@ -69,6 +76,7 @@ export function CreateActorAdvancedSection({
   onSaveAsProfile: () => void;
 }) {
   const { t } = useTranslation("actors");
+  const runtimes = useGroupStore((s) => s.runtimes);
   return (
     <ActorConfigAdvanced
       title={t("sectionAdvanced")}
@@ -88,6 +96,14 @@ export function CreateActorAdvancedSection({
                   label: t("launchSection"),
                   panel: (
                     <div className="space-y-5">
+                      {!useProfile && runtimeSupportsModeSelection(runtime, runtimes) ? (
+                        <AcpRuntimeMode
+                          runtime={runtime}
+                          value={runtimeMode}
+                          onChange={onChangeRuntimeMode}
+                          disabled={busy === "actor-add"}
+                        />
+                      ) : null}
                       {runtime !== "custom" ? (
                         <AdvancedSubsection title={t("commandSection")}>
                           <RuntimeCommandControl

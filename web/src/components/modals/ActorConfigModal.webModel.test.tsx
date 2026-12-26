@@ -195,10 +195,22 @@ describe("Web Model effective Actor configuration", () => {
       capability_autoload: ["skill:fixture"],
     };
     await act(async () => root.render(<ActorConfigModal {...p} />));
-    expect(host.textContent).toContain("antigravityMode.hint");
-    expect([...host.querySelectorAll("code")].map((entry) => entry.textContent)).toContain(
+    // 模式切换收进高级区（默认折叠）且不再展示冗长说明与登录命令。
+    expect(host.textContent).not.toContain("antigravityMode.hint");
+    expect([...host.querySelectorAll("code")].map((entry) => entry.textContent)).not.toContain(
       "cccc setup --runtime antigravity --runtime-mode acp --login",
     );
+    expect(
+      host.querySelector('[data-actor-config-row="runtime"] [data-runtime-mode-selector]'),
+    ).toBeNull();
+    expect(
+      host.querySelector('[data-actor-config-row="advanced"] [data-runtime-mode-selector]'),
+    ).not.toBeNull();
+    expect(
+      host
+        .querySelector('[data-actor-config-row="advanced"] button[aria-expanded]')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
     expect(button("common:done")).toBeDefined();
     await act(async () => button("stage-env-draft").click());
     await act(async () => button("common:save").click());
@@ -206,7 +218,6 @@ describe("Web Model effective Actor configuration", () => {
     // A partial-save snapshot must refresh the baseline without erasing the draft.
     p.savedActor = { ...p.savedActor, runtime_mode: "default" };
     await act(async () => root.render(<ActorConfigModal {...p} />));
-    expect(host.textContent).toContain("antigravityMode.hint");
     expect(button("common:save")).toBeDefined();
   });
   it.each(["copilot", "droid"] as const)(
@@ -225,7 +236,7 @@ describe("Web Model effective Actor configuration", () => {
         capability_autoload: ["skill:fixture"],
       };
       await act(async () => root.render(<ActorConfigModal {...p} />));
-      expect(host.textContent).toContain("acpMode.hint");
+      expect(host.textContent).not.toContain("acpMode.hint");
       expect(button("common:done")).toBeDefined();
       await act(async () => button("stage-env-draft").click());
       await act(async () => button("common:save").click());
