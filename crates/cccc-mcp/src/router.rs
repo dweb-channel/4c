@@ -388,7 +388,10 @@ fn authorize_tool(
         // The daemon authorizes each automation change by the caller's role, so a peer
         // manages only reminders to itself, and each avatar change by the caller's identity,
         // so a member changes only its own; a Web Model peer may reach both like any peer.
-        let open_to_peers = matches!(name, "cccc_automation" | "cccc_actor_avatar");
+        // 共享群协作成员排第一的助手同样可管理自己名下的助手（但仍不可调 cccc_group）。
+        let open_to_peers = matches!(name, "cccc_automation" | "cccc_actor_avatar")
+            || (cccc_core::permissions::manages_local_actors(group, actor_id)
+                && matches!(name, "cccc_actor" | "cccc_runtime_list"));
         if cccc_core::web_model_tool_names().any(|tool| tool == name)
             || (via_capability_use
                 && (role == cccc_contracts::ActorRole::Foreman || open_to_peers)

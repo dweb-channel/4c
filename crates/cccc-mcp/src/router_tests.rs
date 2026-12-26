@@ -1420,3 +1420,33 @@ fn incomplete_receipts_and_errors_do_not_prompt_continuation() {
         assert_eq!(text, payload);
     }
 }
+
+#[test]
+fn shared_member_first_web_model_agent_can_use_actor_tools_only() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = cccc_core::HomeLayout::from_path(temp.path().join("home")).expect("home");
+    let store = cccc_core::GroupStore::new(home.clone()).expect("store");
+    let mut group = store.create("shared-web-model", "").expect("group");
+    group.extra.insert(
+        cccc_core::shared_group::store::SHARED_GROUP_KEY.into(),
+        json!({"owner": false}),
+    );
+    let mut lead = cccc_contracts::Actor::new("lead");
+    lead.runtime = cccc_contracts::ActorRuntime::WebModel;
+    let mut worker = cccc_contracts::Actor::new("worker");
+    worker.runtime = cccc_contracts::ActorRuntime::WebModel;
+    group.actors.push(lead);
+    group.actors.push(worker);
+    store.save(&group).expect("save group");
+
+    let args = |by: &str| {
+        json!({"group_id": group.group_id, "by": by})
+            .as_object()
+            .cloned()
+            .expect("args")
+    };
+    assert!(super::authorize_tool(&home, "cccc_actor", &args("lead"), true).is_ok());
+    assert!(super::authorize_tool(&home, "cccc_runtime_list", &args("lead"), true).is_ok());
+    assert!(super::authorize_tool(&home, "cccc_group", &args("lead"), true).is_err());
+    assert!(super::authorize_tool(&home, "cccc_actor", &args("worker"), true).is_err());
+}

@@ -29,6 +29,9 @@ mod uninstall;
 mod update;
 
 const FOREMAN_STARTUP_CAPABILITIES: &[&str] = &["pack:group-runtime", "pack:diagnostics"];
+// 共享群协作成员名下排第一的助手需要默认可见 cccc_actor / cccc_runtime_list，
+// 但不自动授予 diagnostics 等非必需能力；cccc_group 仍由 daemon 端按 effective_role 拦截。
+const SHARED_MEMBER_LEAD_STARTUP_CAPABILITIES: &[&str] = &["pack:group-runtime"];
 
 #[derive(Debug)]
 pub(super) struct ActorContext {
@@ -190,6 +193,16 @@ fn apply_foreman_startup_baseline(home: &HomeLayout, group: &GroupDoc, actor: &A
             "actor",
             3600,
             "foreman role default",
+        );
+    } else if cccc_core::permissions::manages_local_actors(group, &actor.id) {
+        enable_startup_capabilities(
+            home,
+            &group.group_id,
+            &actor.id,
+            SHARED_MEMBER_LEAD_STARTUP_CAPABILITIES.iter().copied(),
+            "actor",
+            3600,
+            "shared member lead default",
         );
     }
 }
@@ -919,4 +932,55 @@ fn visible_tools(
         }
     }
     names.into_iter().collect()
+}
+
+#[cfg(test)]
+mod startup_baseline_tests {
+    use super::*;
+
+    #[test]
+    fn shared_member_first_agent_gets_group_runtime_pack_on_startup() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = cccc_core::GroupStore::new(home.clone()).expect("store");
+        let mut group = store.create("shared", "").expect("group");
+        group.extra.insert(
+            cccc_core::shared_group::store::SHARED_GROUP_KEY.into(),
+            json!({"owner": false}),
+        );
+        let lead = Actor::new("lead");
+        let worker = Actor::new("worker");
+        group.actors.push(lead.clone());
+        group.actors.push(worker.clone());
+        store.save(&group).expect("save");
+
+        apply_foreman_startup_baseline(&home, &group, &lead);
+        apply_foreman_startup_baseline(&home, &group, &worker);
+
+        let cap_store = CapabilityStore::new(home.clone());
+        let native = cap_store.load().expect("load native caps");
+        let lead_caps = effective_state::load(&home, &group.group_id, "lead", &native)
+            .expect("lead caps")
+            .enabled;
+        let worker_caps = effective_state::load(&home, &group.group_id, "worker", &native)
+            .expect("worker caps")
+            .enabled;
+        assert!(lead_caps.contains("pack:group-runtime"));
+        assert!(!lead_caps.contains("pack:diagnostics"));
+        assert!(!worker_caps.contains("pack:group-runtime"));
+
+        let mut ro_group = store.create("shared-ro", "").expect("ro group");
+        ro_group.extra.insert(
+            cccc_core::shared_group::store::SHARED_GROUP_KEY.into(),
+            json!({"owner": false, "read_only": true}),
+        );
+        ro_group.actors.push(lead.clone());
+        store.save(&ro_group).expect("save ro");
+        apply_foreman_startup_baseline(&home, &ro_group, &lead);
+        let native_ro = cap_store.load().expect("load ro native caps");
+        let ro_caps = effective_state::load(&home, &ro_group.group_id, "lead", &native_ro)
+            .expect("ro caps")
+            .enabled;
+        assert!(!ro_caps.contains("pack:group-runtime"));
+    }
 }

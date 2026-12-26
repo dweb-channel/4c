@@ -37,6 +37,12 @@ fn lifecycle_role(group: &GroupDoc, actor_id: &str) -> Option<ActorRole> {
     })
 }
 
+/// 判断该成员是否拥有本实例上自身名下助手的生命周期管理权限
+/// （普通群/群主副本的 Foreman，以及非只读/非退出状态的共享群协作成员首位助手）。
+pub fn manages_local_actors(group: &GroupDoc, actor_id: &str) -> bool {
+    lifecycle_role(group, actor_id) == Some(ActorRole::Foreman)
+}
+
 pub fn require_actor(
     group: &GroupDoc,
     by: &str,
@@ -261,6 +267,8 @@ mod tests {
 
         // It stays a peer in the conversation and for Group-wide settings.
         assert_eq!(effective_role(&member, "lead"), Some(ActorRole::Peer));
+        assert!(manages_local_actors(&member, "lead"));
+        assert!(!manages_local_actors(&member, "worker"));
         assert!(require_group(&member, "lead").is_err());
 
         assert!(require_actor(&member, "lead", ActorAction::Add, "").is_ok());
@@ -283,6 +291,7 @@ mod tests {
 
         for closed in ["read_only", "leaving"] {
             let group = shared(serde_json::json!({"owner": false, closed: true}));
+            assert!(!manages_local_actors(&group, "lead"));
             assert!(require_actor(&group, "lead", ActorAction::Add, "").is_err());
         }
     }
