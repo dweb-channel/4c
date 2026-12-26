@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::BrowserSurfaces;
+use super::contract::{
+    BOUND_CONVERSATION_ERROR_MARKER, PromptSubmissionOutcome, conversation_route_id,
+    conversation_target_matches, has_chatgpt_conversation_route, is_chatgpt_url,
+    normalized_chatgpt_conversation_url, provisional_conversation_id,
+};
 use super::navigation::goto_dom_content_loaded;
 
 const COMPOSER_SELECTOR: &str = "[data-cccc-web-model-composer=\"cccc-web-model-composer\"]";
@@ -16,13 +21,6 @@ const SEND_CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const SUBMISSION_EVIDENCE_TIMEOUT: Duration = Duration::from_secs(8);
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 const SEND_STABILITY_INTERVAL: Duration = Duration::from_millis(300);
-pub(crate) const BOUND_CONVERSATION_ERROR_MARKER: &str = "chatgpt_bound_conversation_unavailable:";
-
-pub(crate) enum PromptSubmissionOutcome {
-    Verified(Value),
-    Deferred(Value),
-    Ambiguous(Value),
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -990,89 +988,6 @@ fn conversation_url_for_target(target: &str, current: &str) -> Option<String> {
     current.set_query(None);
     current.set_fragment(None);
     Some(current.to_string())
-}
-
-pub(crate) fn is_chatgpt_url(value: &str) -> bool {
-    reqwest::Url::parse(value).is_ok_and(|url| {
-        url.host_str().is_some_and(|host| {
-            let host = host.trim_end_matches('.').to_ascii_lowercase();
-            host == "chatgpt.com" || host.ends_with(".chatgpt.com")
-        })
-    })
-}
-
-pub(crate) fn has_chatgpt_conversation_route(value: &str) -> bool {
-    if !is_chatgpt_url(value) {
-        return false;
-    }
-    reqwest::Url::parse(value)
-        .ok()
-        .and_then(|url| chatgpt_conversation_id(&url))
-        .is_some()
-}
-
-pub(crate) fn normalized_chatgpt_conversation_url(value: &str) -> Option<String> {
-    if !is_chatgpt_url(value) {
-        return None;
-    }
-    let mut url = reqwest::Url::parse(value).ok()?;
-    if url.scheme() != "https" {
-        return None;
-    }
-    let conversation_id = chatgpt_conversation_id(&url)?;
-    if provisional_conversation_id(&conversation_id) {
-        return None;
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    Some(url.to_string())
-}
-
-fn chatgpt_conversation_identity(value: &str) -> Option<(String, Option<u16>, String)> {
-    let normalized = normalized_chatgpt_conversation_url(value)?;
-    let url = reqwest::Url::parse(&normalized).ok()?;
-    if !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
-    Some((
-        url.host_str()?.to_owned(),
-        url.port(),
-        chatgpt_conversation_id(&url)?,
-    ))
-}
-
-pub(crate) fn conversation_target_matches(expected: &str, observed: &str) -> bool {
-    if let (Some(expected), Some(observed)) = (
-        chatgpt_conversation_identity(expected),
-        chatgpt_conversation_identity(observed),
-    ) {
-        return expected == observed;
-    }
-    normalized_chatgpt_conversation_url(expected)
-        .zip(normalized_chatgpt_conversation_url(observed))
-        .is_some_and(|(expected, observed)| expected == observed)
-}
-
-fn conversation_route_id(url: &reqwest::Url) -> Option<String> {
-    let segments = url.path_segments()?.collect::<Vec<_>>();
-    segments.windows(2).find_map(|pair| {
-        (matches!(pair[0], "c" | "chat" | "app") && !pair[1].is_empty()).then(|| pair[1].to_owned())
-    })
-}
-
-fn chatgpt_conversation_id(url: &reqwest::Url) -> Option<String> {
-    let segments = url.path_segments()?.collect::<Vec<_>>();
-    segments
-        .windows(2)
-        .find_map(|pair| (pair[0] == "c" && !pair[1].is_empty()).then(|| pair[1].to_owned()))
-}
-
-pub(super) fn provisional_conversation_id(value: &str) -> bool {
-    let value = value.trim().to_ascii_uppercase();
-    value.starts_with("WEB:")
-        || value.starts_with("WEB%3A")
-        || value.starts_with("LOCAL-CHATGPT:")
-        || value.starts_with("LOCAL-CHATGPT%3A")
 }
 
 fn submission_needles(prompt: &str) -> Vec<String> {

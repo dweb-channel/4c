@@ -314,5 +314,5 @@ fn pairing_error(code: &str) -> ApiError {
     ApiError::bad_code(code, code, json!({}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "browser-automation"))]
 mod tests;

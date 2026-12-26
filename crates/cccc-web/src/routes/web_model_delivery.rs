@@ -1464,7 +1464,7 @@ fn required<'a>(value: &'a Value, key: &str) -> Result<&'a str, ApiError> {
         .ok_or_else(|| ApiError::bad(format!("runtime turn missing {key}")))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "browser-automation"))]
 mod login_tests {
     use super::*;
     use axum::{Router, response::Html, routing::get};
@@ -1730,6 +1730,6 @@ mod login_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "browser-automation"))]
 #[path = "web_model_delivery_recovery_tests.rs"]
 mod recovery_tests;

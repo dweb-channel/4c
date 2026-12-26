@@ -1,4 +1,4 @@
-use super::processing_reactions::TelegramReactions;
+use super::reactions::TelegramReactions;
 use super::telegram_inbound::{has_attachments, materialize_attachments};
 use super::telegram_outbound::{SendOutcome, TelegramOutbound};
 use super::worker::Stopper;

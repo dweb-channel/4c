@@ -144,7 +144,7 @@ async fn upgrade(
     }))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", feature = "browser-automation"))]
 mod tests {
     use super::*;
 

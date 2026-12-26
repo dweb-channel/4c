@@ -7,7 +7,7 @@ use weixin_agent::{LoginStatus, QrLoginSession, StandaloneQrLogin, WeixinConfig}
 pub(super) const CANONICAL_WEIXIN_QR_BASE_URL: &str = "https://ilinkai.weixin.qq.com/";
 
 #[derive(Default)]
-pub(super) struct LoginRegistry {
+pub(in crate::im_runtime) struct LoginRegistry {
     attempts: Mutex<HashMap<String, Arc<tokio::sync::Mutex<LoginAttempt>>>>,
 }
 
@@ -18,7 +18,11 @@ struct LoginAttempt {
 }
 
 impl LoginRegistry {
-    pub(super) async fn start(&self, home: &HomeLayout, group_id: &str) -> Result<Value, String> {
+    pub(in crate::im_runtime) async fn start(
+        &self,
+        home: &HomeLayout,
+        group_id: &str,
+    ) -> Result<Value, String> {
         let config = WeixinConfig::builder()
             .token("")
             .build()
@@ -47,7 +51,11 @@ impl LoginRegistry {
         }))
     }
 
-    pub(super) async fn status(&self, home: &HomeLayout, group_id: &str) -> Result<Value, String> {
+    pub(in crate::im_runtime) async fn status(
+        &self,
+        home: &HomeLayout,
+        group_id: &str,
+    ) -> Result<Value, String> {
         let attempt = self
             .attempts
             .lock()
@@ -143,7 +151,7 @@ impl LoginRegistry {
         }
     }
 
-    pub(super) async fn verify(
+    pub(in crate::im_runtime) async fn verify(
         &self,
         home: &HomeLayout,
         group_id: &str,
@@ -164,7 +172,7 @@ impl LoginRegistry {
         self.status(home, group_id).await
     }
 
-    pub(super) fn clear(&self, group_id: &str) -> bool {
+    pub(in crate::im_runtime) fn clear(&self, group_id: &str) -> bool {
         self.attempts
             .lock()
             .expect("Weixin login registry poisoned")
@@ -172,14 +180,14 @@ impl LoginRegistry {
             .is_some()
     }
 
-    pub(super) fn clear_all(&self) {
+    pub(in crate::im_runtime) fn clear_all(&self) {
         self.attempts
             .lock()
             .expect("Weixin login registry poisoned")
             .clear();
     }
 
-    pub(super) fn group_ids(&self) -> Vec<String> {
+    pub(in crate::im_runtime) fn group_ids(&self) -> Vec<String> {
         self.attempts
             .lock()
             .expect("Weixin login registry poisoned")
@@ -189,7 +197,7 @@ impl LoginRegistry {
     }
 
     #[cfg(test)]
-    pub(super) fn insert_test_attempt(&self, group_id: &str) {
+    pub(in crate::im_runtime) fn insert_test_attempt(&self, group_id: &str) {
         let config = WeixinConfig::builder().token("").build().expect("config");
         self.attempts
             .lock()
@@ -208,7 +216,7 @@ impl LoginRegistry {
     }
 
     #[cfg(test)]
-    pub(super) fn contains(&self, group_id: &str) -> bool {
+    pub(in crate::im_runtime) fn contains(&self, group_id: &str) -> bool {
         self.attempts
             .lock()
             .expect("Weixin login registry poisoned")

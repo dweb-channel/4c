@@ -100,6 +100,20 @@ CCCC_WEB_DIST_DIR="$PWD/web/dist" cccc web
 - Set `CCCC_WEB_EMBED_ONLY=1` to force embedded `rust-embed` assets (for
   example, when verifying embedded bundle output in a debug build).
 
+### Web Crate Without IM SDKs and Browser Automation
+
+`cccc-pair-web` puts its heaviest dependencies behind two default features:
+`im-channels` (Telegram, Discord, Feishu, DingTalk, Weixin) and
+`browser-automation`. When you work on anything else, you can leave them out:
+
+```bash
+cargo test -p cccc-pair-web --no-default-features --lib auth
+```
+
+This helps a first or clean build, which skips 64 dependencies. Rebuilding after
+an edit takes about as long either way. Requests that need a missing feature fail
+with `feature_disabled`. Releases, CI and the quality gate keep both features on.
+
 ### Multi-Worktree Build Cache & Cleanup
 
 Each linked Git worktree defaults to its own `target/` directory, which can
