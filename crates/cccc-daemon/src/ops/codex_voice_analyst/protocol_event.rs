@@ -3,6 +3,8 @@
 //!
 //! They share their shape with the Codex app-server, whose own frames pass
 //! through unchanged, so a reader must expect fields these do not have.
+use super::ToolFacts;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
@@ -34,10 +36,11 @@ pub(crate) enum ProtocolEvent<'a> {
 pub(crate) struct ToolActivity<'a> {
     pub(crate) title: &'a str,
     pub(crate) item: Option<&'a str>,
-    /// `started`, `completed` or `failed`.
+    /// `started`, `updated`, `completed` or `failed`.
     pub(crate) phase: Option<&'a str>,
     pub(crate) item_type: Option<&'a str>,
     pub(crate) detail: Option<&'a str>,
+    pub(crate) facts: ToolFacts,
 }
 
 const TURN_STARTED: &str = "turn/started";
@@ -116,6 +119,9 @@ impl<'a> ProtocolEvent<'a> {
                 put(&mut params, "phase", call.phase);
                 put(&mut params, "itemType", call.item_type);
                 put(&mut params, "detail", call.detail);
+                if call.facts != ToolFacts::default() {
+                    params["facts"] = json!(call.facts);
+                }
                 TOOL_ACTIVITY
             }
         };
@@ -152,6 +158,7 @@ impl<'a> ProtocolEvent<'a> {
                 phase: text("phase"),
                 item_type: text("itemType"),
                 detail: text("detail"),
+                facts: ToolFacts::deserialize(&params["facts"]).unwrap_or_default(),
             }),
             _ => return None,
         })

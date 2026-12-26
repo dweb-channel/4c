@@ -1,6 +1,7 @@
 //! One Claude turn, told in the events every managed adapter publishes.
 use super::super::pi_rpc::call_detail;
-use super::super::{ProtocolEvent, ToolActivity};
+use super::super::tool_facts::{Change, result_text};
+use super::super::{ProtocolEvent, ToolActivity, ToolFacts};
 use super::{AnalystEvent, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::broadcast;
@@ -35,6 +36,9 @@ impl Feed {
 struct ToolCall {
     title: String,
     detail: String,
+    facts: ToolFacts,
+    /// Kept for edits only, whose result does not always say what changed.
+    input: Value,
 }
 
 /// A turn Claude is running. Subagents work inside it, but what they write
@@ -98,7 +102,7 @@ impl Turn {
         match record["type"].as_str().unwrap_or_default() {
             "stream_event" => self.stream(feed, &record["event"]),
             "assistant" => self.assistant(feed, record),
-            "user" => self.tool_results(feed, &record["message"]),
+            "user" => self.tool_results(feed, record),
             _ => {}
         }
     }
@@ -179,22 +183,32 @@ impl Turn {
         let call = ToolCall {
             title: title.chars().take(400).collect(),
             detail: detail(title, input),
+            input: if item_type(title) == "fileChange" || title == "MultiEdit" {
+                input.clone()
+            } else {
+                Value::Null
+            },
+            facts: ToolFacts::of_call(title, input),
         };
         self.tool_activity(feed, id, &call, "started");
         self.tools.insert(id.to_owned(), call);
     }
 
-    fn tool_results(&mut self, feed: &Feed, message: &Value) {
-        for block in message["content"].as_array().into_iter().flatten() {
+    fn tool_results(&mut self, feed: &Feed, record: &Value) {
+        let blocks = record["message"]["content"].as_array();
+        for block in blocks.into_iter().flatten() {
             let Some(id) = block["tool_use_id"].as_str() else {
                 continue;
             };
-            if let Some(call) = self.tools.remove(id) {
-                let phase = if block["is_error"] == true {
-                    "failed"
-                } else {
-                    "completed"
-                };
+            if let Some(mut call) = self.tools.remove(id) {
+                let failed = block["is_error"] == true;
+                if !failed && call.facts.kind.as_deref() == Some("patch") {
+                    for change in changes(&call.input, &record["tool_use_result"]) {
+                        call.facts.add_change(change);
+                    }
+                }
+                call.facts.finish(&result_text(&block["content"]), failed);
+                let phase = if failed { "failed" } else { "completed" };
                 self.tool_activity(feed, id, &call, phase);
             }
         }
@@ -209,6 +223,7 @@ impl Turn {
                 phase: Some(phase),
                 item_type: Some(item_type(&call.title)),
                 detail: Some(&call.detail),
+                facts: call.facts.clone(),
             }),
         );
     }
@@ -274,6 +289,33 @@ fn item_type(tool: &str) -> &'static str {
     }
 }
 
+/// What an accepted edit changed: Claude's own patch where it gives one, the
+/// arguments otherwise.
+fn changes(input: &Value, result: &Value) -> Vec<Change> {
+    let hunks = result["structuredPatch"].as_array();
+    if let Some(hunks) = hunks.filter(|hunks| !hunks.is_empty()) {
+        let lines = hunks
+            .iter()
+            .filter_map(|hunk| hunk["lines"].as_array())
+            .flatten()
+            .filter_map(Value::as_str);
+        return vec![Change::from_unified(std::iter::once("@@").chain(lines))];
+    }
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    if let Some(edits) = input["edits"].as_array() {
+        return edits
+            .iter()
+            .map(|edit| Change::between(&text(&edit["old_string"]), &text(&edit["new_string"])))
+            .collect();
+    }
+    let new = ["new_string", "content", "new_source"]
+        .iter()
+        .find_map(|field| input[*field].as_str());
+    new.map(|new| Change::between(&text(&input["old_string"]), new))
+        .into_iter()
+        .collect()
+}
+
 /// A program or file name, under the rule Pi's calls follow.
 fn detail(tool: &str, input: &Value) -> String {
     match tool {
@@ -281,5 +323,66 @@ fn detail(tool: &str, input: &Value) -> String {
         "Read" | "Edit" | "Write" => call_detail("read", &json!({"path":input["file_path"]})),
         "NotebookEdit" => call_detail("read", &json!({"path":input["notebook_path"]})),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_call_tells_what_it_changed() {
+        let (events, mut receiver) = tokio::sync::broadcast::channel(16);
+        let feed = Feed {
+            events,
+            generation: "g".into(),
+            thread: "t".into(),
+        };
+        let mut turn = Turn::start(&feed, "turn-1".into(), None);
+        let mut facts = |name: &str, input: Value, content: Value, result: Value| {
+            turn.observe(
+                &feed,
+                &json!({"type":"assistant","message":{"id":"m","content":[
+                {"type":"tool_use","id":"c","name":name,"input":input}]}}),
+            );
+            turn.observe(
+                &feed,
+                &json!({"type":"user","tool_use_result":result,"message":{"content":[
+                {"type":"tool_result","tool_use_id":"c","content":content}]}}),
+            );
+            let mut last = Value::Null;
+            while let Ok(event) = receiver.try_recv() {
+                last = event.message["params"]["facts"].clone();
+            }
+            last
+        };
+        assert_eq!(
+            facts(
+                "Edit",
+                json!({"file_path":"/w/a.rs","old_string":"a\nb","new_string":"a\nc"}),
+                json!("updated"),
+                Value::Null
+            ),
+            json!({"kind":"patch","file_paths":["/w/a.rs"],"diff":[1,1],"output":"-b\n+c"})
+        );
+        // Overwriting a file: only Claude knows what was there before.
+        assert_eq!(
+            facts(
+                "Write",
+                json!({"file_path":"/w/a.rs","content":"a\nd"}),
+                json!("updated"),
+                json!({"structuredPatch":[{"lines":[" a","-c","+d"]}]})
+            )["diff"],
+            json!([1, 1])
+        );
+        assert_eq!(
+            facts(
+                "Bash",
+                json!({"command":"ls -a"}),
+                json!([{"type":"text","text":"a.rs"}]),
+                Value::Null
+            ),
+            json!({"kind":"command","command":"ls -a","output":"a.rs"})
+        );
     }
 }

@@ -5,7 +5,8 @@
 //! actor or a voice role. Default TUI Codex keeps raw `app-server` frames
 //! untouched.
 
-use crate::ops::codex_voice_analyst::{ProtocolEvent, ToolActivity};
+use super::tool_facts::{Change, result_text};
+use crate::ops::codex_voice_analyst::{ProtocolEvent, ToolActivity, ToolFacts};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -366,8 +367,58 @@ fn tool_activity_event(params: &Value, item: &Value, phase: &str) -> Option<Valu
             phase: Some(phase),
             item_type: Some(item_type),
             detail: (!detail.is_empty()).then_some(detail.as_str()),
+            facts: tool_facts(item_type, item, phase),
         }),
     ))
+}
+
+fn tool_facts(item_type: &str, item: &Value, phase: &str) -> ToolFacts {
+    let mut facts = ToolFacts::default();
+    facts.set_kind(match item_type {
+        "commandExecution" => "command",
+        "fileChange" => "patch",
+        "webSearch" => "web",
+        "imageView" => "read",
+        _ => "tool",
+    });
+    let present = |text: String| (!text.is_empty()).then_some(text);
+    match item_type {
+        "commandExecution" => facts.command = present(extract_command(item.get("command"))),
+        "webSearch" => facts.query = item["query"].as_str().map(str::trim).map(str::to_owned),
+        "imageView" => facts.add_path(item["path"].as_str().unwrap_or_default()),
+        "fileChange" => {
+            for path in extract_change_paths(item.get("changes")) {
+                facts.add_path(&path);
+            }
+        }
+        _ => {}
+    }
+    if phase == "started" {
+        return facts;
+    }
+    let failed = phase == "failed";
+    if item_type == "fileChange" && !failed {
+        for change in item["changes"].as_array().into_iter().flatten() {
+            let Some(diff) = change["diff"].as_str() else {
+                continue;
+            };
+            // Codex gives the whole file for one it added or deleted.
+            facts.add_change(match change["kind"]["type"].as_str() {
+                Some("add") => Change::between("", diff),
+                Some("delete") => Change::between(diff, ""),
+                _ => Change::from_unified(diff.lines()),
+            });
+        }
+    }
+    let error = item.get("error").and_then(extract_error_message);
+    let output = match item_type {
+        "commandExecution" => item["aggregatedOutput"].as_str().map(str::to_owned),
+        "mcpToolCall" => error.or_else(|| Some(result_text(&item["result"]["content"]))),
+        "dynamicToolCall" => Some(result_text(&item["contentItems"])),
+        _ => error,
+    };
+    facts.finish(&output.unwrap_or_default(), failed);
+    facts
 }
 
 /// CCCC's own event, in the thread and turn a Codex notification names.

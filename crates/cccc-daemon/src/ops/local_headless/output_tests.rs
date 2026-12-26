@@ -432,6 +432,55 @@ async fn the_journal_redacts_values_by_origin_and_keeps_ordinary_text() {
     assert_eq!(finished["data"]["summary"], format!("Failed: {shown}"));
 }
 
+#[tokio::test]
+async fn the_facts_of_a_call_are_redacted_before_they_are_shortened() {
+    let f = Fixture::new(true, "private-token");
+    f.start("turn-1");
+    let show = |facts: Value| {
+        handle_message(
+            &f.session,
+            json!({"method":"cccc/toolActivity", "params":{
+                "threadId":"abcdef01", "turnId":"turn-1", "title":"Run",
+                "itemId":"call-1", "phase":"failed", "facts":facts
+            }}),
+        );
+        f.events().last().expect("activity")["data"].clone()
+    };
+    // Each cut falls inside the private value.
+    let data = show(json!({
+        "kind":"command",
+        "command":format!("{}private-token", "c".repeat(395)),
+        "query":format!("{}private-token", "q".repeat(195)),
+        "file_paths":["/w/private-token/a.rs"],
+        "output":format!("{}private-token OPENAI_API_KEY=opaque", "o".repeat(1195)),
+        "diff":[3, 1],
+    }));
+    assert_eq!(data["kind"], "command");
+    assert_eq!(data["status"], "failed");
+    assert_eq!(data["summary"], "Failed: Run");
+    assert_eq!(
+        (&data["diff_added"], &data["diff_removed"]),
+        (&json!(3), &json!(1))
+    );
+    assert_eq!(data["file_paths"], json!(["/w/[redacted]/a.rs"]));
+    for (field, limit) in [("command", 400), ("query", 200), ("output_preview", 1200)] {
+        let text = data[field].as_str().expect(field);
+        assert_eq!(text.chars().count(), limit, "{field}");
+        assert!(!text.contains("priv"), "{field}: {text}");
+    }
+    assert_eq!(
+        show(json!({"output":"OPENAI_API_KEY=opaque\nok"}))["output_preview"],
+        "OPENAI_API_KEY=[redacted]\nok"
+    );
+    // What a credentials file holds has no shape to recognize it by.
+    for facts in [
+        json!({"command":"cat ./.env","output":"opaque"}),
+        json!({"file_paths":["/w/.env.local"],"output":"+opaque"}),
+    ] {
+        assert!(show(facts).get("output_preview").is_none());
+    }
+}
+
 /// A `turn/started` as the provider's reader receives it.
 fn started(f: &Fixture, turn_id: &str, input: Option<&str>) {
     let mut event = crate::ops::codex_voice_analyst::AnalystEvent {

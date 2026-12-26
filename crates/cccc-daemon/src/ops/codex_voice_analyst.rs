@@ -8,7 +8,9 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 mod acp;
-pub(crate) use acp::{sanitize_diagnostic, sanitize_multiline as sanitize_multiline_diagnostic};
+pub(crate) use acp::{
+    redact_tool_text, sanitize_diagnostic, sanitize_multiline as sanitize_multiline_diagnostic,
+};
 mod antigravity;
 mod claude;
 mod claude_stream;
@@ -63,6 +65,8 @@ mod process;
 mod protocol;
 mod protocol_event;
 pub(super) use protocol_event::{ProtocolEvent, ToolActivity, turn_id as event_turn_id};
+mod tool_facts;
+pub(super) use tool_facts::{RAW_OUTPUT_CHARS, ToolFacts};
 #[cfg(test)]
 mod tests;
 mod turns;

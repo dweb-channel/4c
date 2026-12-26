@@ -27,10 +27,14 @@ fn normalizes_tool_items_reasoning_and_plan_updates() {
         "params": {
             "threadId": "th-1",
             "turnId": "t-1",
-            "item": {"id": "cmd-1", "type": "commandExecution", "command": "cargo test -p cccc-pair-daemon", "status": "completed", "exitCode": 101}
+            "item": {"id": "cmd-1", "type": "commandExecution", "command": "cargo test -p cccc-pair-daemon", "status": "completed", "exitCode": 101, "aggregatedOutput": "1 failed\n"}
         }
     }));
     assert_eq!(failed[0]["params"]["phase"], "failed");
+    assert_eq!(
+        failed[0]["params"]["facts"],
+        json!({"kind": "command", "command": "cargo test -p cccc-pair-daemon", "output": "1 failed"})
+    );
 
     // File change
     let edit = normalizer.normalize(json!({
@@ -42,12 +46,20 @@ fn normalizes_tool_items_reasoning_and_plan_updates() {
                 "id": "fc-1",
                 "type": "fileChange",
                 "status": "completed",
-                "changes": [{"path": "src/a.rs"}, {"path": "src/b.rs"}]
+                "changes": [
+                    {"path": "src/a.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-old\n+new\n"},
+                    {"path": "src/b.rs", "kind": {"type": "add"}, "diff": "one\ntwo\n"}
+                ]
             }
         }
     }));
     assert_eq!(edit[0]["params"]["title"], "Edit 2 files");
     assert_eq!(edit[0]["params"]["detail"], "src/a.rs, src/b.rs");
+    assert_eq!(
+        edit[0]["params"]["facts"],
+        json!({"kind": "patch", "file_paths": ["src/a.rs", "src/b.rs"], "diff": [3, 1],
+            "output": "@@ -1 +1 @@\n-old\n+new\n+one\n+two"})
+    );
 
     // CCCC MCP tool preserves cccc_* name for direct_reply trailing-tool protection
     let mcp = normalizer.normalize(json!({

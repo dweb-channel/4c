@@ -481,7 +481,7 @@ impl Worker {
                     item: Some(tool_id),
                     phase: Some(phase),
                     item_type: Some("toolCall"),
-                    detail: None,
+                    ..ToolActivity::default()
                 }),
                 None,
             ),

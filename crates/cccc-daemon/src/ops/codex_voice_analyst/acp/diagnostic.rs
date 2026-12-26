@@ -33,10 +33,64 @@ pub(crate) fn sanitize_multiline(text: &str, private_values: &[String]) -> Strin
     redact(text, private_values).chars().take(LIMIT).collect()
 }
 
+/// `NAME=value`, `"name": "value"` or `--name value`. The name decides.
+static NAMED_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"([A-Za-z_][A-Za-z0-9_.-]*)(?:\\?["']?\s*[:=]\s*|[ \t]+)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)"#,
+    )
+    .expect("valid named value pattern")
+});
+
+static TOOL_CREDENTIALS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+    [
+        r#"(?i)\bauthorization\b\\?["']?\s*[:=]\s*["']?[^"'\r\n]+"#,
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+        r"://[^/\s:@]*:[^/\s@]+@",
+        r"(?:^|\s)(?:-u|--user)[ =]\S+:\S+",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("valid tool credential pattern"))
+});
+
+/// A tool's arguments and output carry credentials that CCCC never held, in
+/// more shapes than a provider's error does. This errs on the side of hiding.
+pub(crate) fn redact_tool_text(text: &str, private_values: &[String]) -> String {
+    let mut spans = Vec::new();
+    for pattern in TOOL_CREDENTIALS.iter() {
+        spans.extend(pattern.find_iter(text).map(|found| found.range()));
+    }
+    let mut from = 0;
+    while let Some(found) = NAMED_VALUE.captures_at(text, from) {
+        let (name, value) = (found.get(1).expect("name"), found.get(2).expect("value"));
+        let separator = &text[name.end()..value.start()];
+        let flag = text[..name.start()].ends_with('-');
+        if crate::ops::actor_secrets::sensitive_key(name.as_str())
+            && (flag || separator.contains([':', '=']))
+        {
+            spans.push(value.range());
+            from = value.end();
+        } else {
+            // What looks like this name's value may itself be `NAME=value`.
+            from = value.start();
+        }
+    }
+    redact_with(text, private_values, spans)
+}
+
 pub(super) fn redact(text: &str, private_values: &[String]) -> String {
+    redact_with(text, private_values, Vec::new())
+}
+
+fn redact_with(
+    text: &str,
+    private_values: &[String],
+    found: Vec<std::ops::Range<usize>>,
+) -> String {
     // Match against the original text: truncation or one replacement must not split
     // another secret (including multiline private values and short values inside JWTs).
-    let mut spans = Vec::new();
+    let mut spans = found
+        .into_iter()
+        .map(|span| (span.start, span.end))
+        .collect::<Vec<_>>();
     for pattern in CREDENTIALS.iter() {
         spans.extend(
             pattern
@@ -74,7 +128,7 @@ pub(super) fn redact(text: &str, private_values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize, sanitize_multiline};
+    use super::{redact_tool_text, sanitize, sanitize_multiline};
 
     #[test]
     fn diagnostic_redacts_credential_shapes_and_drops_traceback_lines() {
@@ -103,6 +157,36 @@ mod tests {
             &[private.into()],
         );
         assert_eq!(safe, "Refresh denied: [redacted]");
+    }
+
+    #[test]
+    fn tool_text_hides_values_by_the_name_they_are_given() {
+        for (text, safe) in [
+            (
+                "env: OPENAI_API_KEY=opaque-1 LANG=C",
+                "env: OPENAI_API_KEY=[redacted] LANG=C",
+            ),
+            (
+                r#"{"authToken": "opaque 2", "n": 1}"#,
+                r#"{"authToken": [redacted], "n": 1}"#,
+            ),
+            (
+                "deploy --db-password opaque-3 --dry-run",
+                "deploy --db-password [redacted] --dry-run",
+            ),
+            (
+                "psql postgres://me:opaque-4@db/app",
+                "psql postgres[redacted]db/app",
+            ),
+            (
+                "curl -H 'Authorization: Basic b3BhcXVl' x",
+                "curl -H '[redacted]' x",
+            ),
+            ("-----BEGIN RSA PRIVATE KEY-----\nopaque", "[redacted]"),
+            ("the token was refreshed", "the token was refreshed"),
+        ] {
+            assert_eq!(redact_tool_text(text, &[]), safe);
+        }
     }
 
     #[test]

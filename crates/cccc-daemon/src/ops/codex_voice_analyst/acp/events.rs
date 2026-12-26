@@ -1,5 +1,5 @@
-use super::tool_results::{publish_mcp_result, remember_tool_call};
-use crate::ops::codex_voice_analyst::{AnalystEvent, ProtocolEvent, ToolActivity};
+use super::tool_results::{publish_mcp_result, remember_tool_call, tool_facts};
+use crate::ops::codex_voice_analyst::{AnalystEvent, ProtocolEvent, ToolActivity, ToolFacts};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
@@ -19,6 +19,12 @@ pub(super) struct ActiveTurn {
 pub(super) struct ToolCall {
     pub(super) title: String,
     pub(super) raw_input: Value,
+    pub(super) kind: String,
+    pub(super) locations: Value,
+    pub(super) content: Value,
+    /// What the journal was last told of a call it shows as running.
+    told: Option<(String, ToolFacts)>,
+    updates: u8,
 }
 
 /// Return the ID of a finished call only after accepting this notification
@@ -180,10 +186,12 @@ pub(super) fn handle_notification<'a>(
 }
 
 const MAX_TOOL_TITLE_CHARS: usize = 400;
+/// Arguments can arrive piece by piece; the finish repeats all of them anyway.
+const MAX_TOOL_UPDATES: u8 = 8;
 
 fn publish_tool_activity(
     update: &Value,
-    tool_calls: &HashMap<String, ToolCall>,
+    tool_calls: &mut HashMap<String, ToolCall>,
     events: &broadcast::Sender<AnalystEvent>,
     generation: &str,
     session_id: &str,
@@ -195,14 +203,30 @@ fn publish_tool_activity(
     let Some(id) = update["toolCallId"].as_str() else {
         return;
     };
-    let title = tool_calls
-        .get(id)
-        .map(|call| call.title.as_str())
-        .unwrap_or_default();
-    if title.is_empty() {
+    let Some(call) = tool_calls.get_mut(id).filter(|call| !call.title.is_empty()) else {
         return;
+    };
+    let mut phase = tool_phase(update);
+    let facts = tool_facts(call, update, phase);
+    match phase {
+        Some("started") => call.told = Some((call.title.clone(), facts.clone())),
+        Some(_) => call.told = None,
+        // Progress is journaled only when it says something new about a call
+        // already shown as running.
+        None => {
+            if let Some(told) = &mut call.told
+                && call.updates < MAX_TOOL_UPDATES
+                && (told.0 != call.title || learned(&told.1, &facts))
+            {
+                *told = (call.title.clone(), facts.clone());
+                call.updates += 1;
+                phase = Some("updated");
+            }
+        }
     }
-    // Observation only. Do not expose arguments, results, or permission authority.
+    let title = call.title.as_str();
+    // Observation only, never permission authority. The journal's writer
+    // redacts the arguments and results in `facts` before it shortens them.
     // Titles are a few words. One past the bound is replaced whole rather than
     // cut, because a cut could split a private value that consumers redact.
     let title = if title.chars().nth(MAX_TOOL_TITLE_CHARS).is_some() {
@@ -210,11 +234,11 @@ fn publish_tool_activity(
     } else {
         title
     };
-    let phase = tool_phase(update);
     let activity = ProtocolEvent::Tool(ToolActivity {
         title,
         item: phase.map(|_| id),
         phase,
+        facts,
         ..ToolActivity::default()
     });
     publish(
@@ -222,6 +246,13 @@ fn publish_tool_activity(
         generation,
         activity.frame(session_id, &turn.turn_id),
     );
+}
+
+fn learned(before: &ToolFacts, now: &ToolFacts) -> bool {
+    now.kind != before.kind
+        || now.file_paths.len() > before.file_paths.len()
+        || (before.command.is_none() && now.command.is_some())
+        || (before.query.is_none() && now.query.is_some())
 }
 
 /// Where a frame takes its call in the journal. An announcement that is

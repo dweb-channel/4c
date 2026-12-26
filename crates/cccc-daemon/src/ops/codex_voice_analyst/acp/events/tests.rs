@@ -293,7 +293,7 @@ fn tool_activity_names_each_call_from_its_announcement_to_its_finish() {
     // then a finish that repeats neither the title nor the input.
     assert_eq!(
         frame(
-            json!({"sessionUpdate":"tool_call","toolCallId":"call-read","title":"read","kind":"other","status":"in_progress","rawInput":{"path":"private-argument"}})
+            json!({"sessionUpdate":"tool_call","toolCallId":"call-read","title":"read","kind":"other","status":"in_progress","rawInput":{"path":"notes.md","mode":"private-argument"}})
         ),
         named("read", "call-read", "started")
     );
@@ -339,7 +339,7 @@ fn tool_activity_names_each_call_from_its_announcement_to_its_finish() {
     // title and identity stands alone, and its other states start nothing.
     assert_eq!(
         frame(
-            json!({"sessionUpdate":"tool_call_update","toolCallId":"call-edit","title":"edit","status":"completed","rawInput":{"filePath":"private-argument"},"rawOutput":{"output":"private-result","metadata":{}}})
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call-edit","title":"edit","status":"completed","rawInput":{"filePath":"notes.md","mode":"private-argument"},"rawOutput":{"output":"private-result","metadata":{}}})
         ),
         named("edit", "call-edit", "completed")
     );
@@ -376,4 +376,80 @@ fn tool_activity_names_each_call_from_its_announcement_to_its_finish() {
     assert!(receiver.try_recv().is_err(), "one observation per frame");
     let all = serde_json::to_string(&observed).expect("observations");
     assert!(!all.contains("private"), "{all}");
+}
+
+/// What a call works on and what came of it, from the frames ACP agents send.
+#[test]
+fn tool_activity_carries_the_facts_of_a_call_as_they_become_known() {
+    let (events, mut receiver) = broadcast::channel(32);
+    let mut active = Some(ActiveTurn {
+        turn_id: "turn-1".into(),
+        external: false,
+        admitted: true,
+        provider_prompt_id: None,
+        provider_start_sequence: None,
+    });
+    let mut tools = HashMap::new();
+    let mut frame = |update: Value| {
+        handle_notification(
+            "session/update",
+            &json!({"params":{"sessionId":"session-1","update":update}}),
+            &events,
+            "generation-1",
+            "session-1",
+            &mut active,
+            &mut tools,
+            &[],
+        );
+        let params = receiver.try_recv().expect("tool activity").message["params"].clone();
+        (params["phase"].clone(), params["facts"].clone())
+    };
+
+    // The arguments follow the announcement; the same ones again say nothing.
+    let (phase, facts) = frame(
+        json!({"sessionUpdate":"tool_call","toolCallId":"run","title":"Terminal","kind":"execute","status":"pending"}),
+    );
+    assert_eq!(
+        (phase, facts),
+        (json!("started"), json!({"kind":"command"}))
+    );
+    let arguments = json!({"sessionUpdate":"tool_call_update","toolCallId":"run","rawInput":{"command":["cargo","test"]}});
+    let (phase, facts) = frame(arguments.clone());
+    assert_eq!(phase, "updated");
+    assert_eq!(facts, json!({"kind":"command","command":"cargo test"}));
+    assert_eq!(frame(arguments).0, Value::Null);
+    let (phase, facts) = frame(
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"run","status":"failed","content":[{"type":"content","content":{"type":"text","text":"error: 1 failed"}}]}),
+    );
+    assert_eq!(phase, "failed");
+    assert_eq!(
+        facts,
+        json!({"kind":"command","command":"cargo test","output":"error: 1 failed"})
+    );
+
+    // A diff makes any call an edit. The finish need not repeat it.
+    frame(
+        json!({"sessionUpdate":"tool_call","toolCallId":"edit","title":"Fix","kind":"other","locations":[{"path":"/w/a.rs","line":3}],
+            "content":[{"type":"diff","path":"/w/a.rs","oldText":"a\nb\n","newText":"a\nc\nd\n"},{"type":"diff","path":"/w/new.rs","newText":"x\n"}]}),
+    );
+    let (_, facts) = frame(
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"edit","status":"completed","rawOutput":{"output":"File updated"}}),
+    );
+    assert_eq!(
+        facts,
+        json!({"kind":"patch","file_paths":["/w/a.rs","/w/new.rs"],"diff":[3,1],"output":"-b\n+c\n+d\n+x"})
+    );
+
+    // A file's own content stays out.
+    let (_, facts) = frame(
+        json!({"sessionUpdate":"tool_call","toolCallId":"read","title":"Read","kind":"read","status":"completed","locations":[{"path":"/w/a.rs"}],"rawOutput":"whole file"}),
+    );
+    assert_eq!(facts, json!({"kind":"read","file_paths":["/w/a.rs"]}));
+    let (_, facts) = frame(
+        json!({"sessionUpdate":"tool_call","toolCallId":"grep","title":"Grep","kind":"search","status":"completed","rawInput":{"pattern":"fn main"},"rawOutput":"a.rs:1"}),
+    );
+    assert_eq!(
+        facts,
+        json!({"kind":"search","query":"fn main","output":"a.rs:1"})
+    );
 }

@@ -17,7 +17,9 @@ pub(super) use permissions::redact_details;
 mod protocol_loop;
 mod tool_results;
 
-pub(crate) use diagnostic::{sanitize as sanitize_diagnostic, sanitize_multiline};
+pub(crate) use diagnostic::{
+    redact_tool_text, sanitize as sanitize_diagnostic, sanitize_multiline,
+};
 
 const EVENT_CAPACITY: usize = 2048;
 const COMMAND_CAPACITY: usize = 32;

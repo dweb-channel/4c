@@ -1,6 +1,7 @@
 use super::{ActiveTurn, Session, events};
 use crate::ops::codex_voice_analyst::{
-    ProtocolEvent, ToolActivity, event_turn_id, sanitize_multiline_diagnostic,
+    ProtocolEvent, RAW_OUTPUT_CHARS, ToolActivity, event_turn_id, redact_tool_text,
+    sanitize_multiline_diagnostic,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -143,14 +144,15 @@ fn tool_activity(
         // The outcome leads, so a narrow trace that cuts the summary still shows it.
         "failed" => (
             "headless.activity.completed",
-            "completed",
+            "failed",
             format!("Failed: {tool}"),
         ),
+        "updated" => ("headless.activity.updated", "updated", tool.clone()),
         _ => return None,
     };
     let mut activity = Map::from_iter([
         ("activity_id".into(), json!(format!("{turn_id}:{item_id}"))),
-        ("kind".into(), json!("tool")),
+        ("kind".into(), json!(kind_of(call))),
         ("status".into(), json!(status)),
         ("summary".into(), json!(summary)),
         ("tool_name".into(), json!(tool)),
@@ -164,7 +166,106 @@ fn tool_activity(
         };
         activity.insert(field.into(), json!(detail));
     }
+    insert_facts(session, call, &mut activity);
     Some((kind, activity))
+}
+
+fn kind_of<'a>(call: &'a ToolActivity<'_>) -> &'a str {
+    call.facts
+        .kind
+        .as_deref()
+        .unwrap_or(match call.item_type.unwrap_or_default() {
+            "commandExecution" => "command",
+            "fileChange" => "patch",
+            "webSearch" => "web",
+            _ => "tool",
+        })
+}
+
+const MAX_COMMAND_CHARS: usize = 400;
+const MAX_QUERY_CHARS: usize = 200;
+const MAX_PATH_CHARS: usize = 400;
+const MAX_OUTPUT_CHARS: usize = 1200;
+
+/// What the call works on and what came of it. Every text is redacted whole
+/// and only then shortened.
+fn insert_facts(session: &Session, call: &ToolActivity<'_>, activity: &mut Map<String, Value>) {
+    let facts = &call.facts;
+    let redact = |text: &str| redact_tool_text(text, &session.journal_private);
+    let line = |text: &str, limit: usize| {
+        let words = redact(text);
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        words.chars().take(limit).collect::<String>()
+    };
+    if let Some(command) = &facts.command {
+        activity.insert("command".into(), json!(line(command, MAX_COMMAND_CHARS)));
+    }
+    if let Some(query) = &facts.query {
+        activity.insert("query".into(), json!(line(query, MAX_QUERY_CHARS)));
+    }
+    if !facts.file_paths.is_empty() {
+        let paths = facts
+            .file_paths
+            .iter()
+            .map(|path| line(path, MAX_PATH_CHARS))
+            .collect::<Vec<_>>();
+        activity.insert("file_paths".into(), json!(paths));
+    }
+    if let Some((added, removed)) = facts.diff {
+        activity.insert("diff_added".into(), json!(added));
+        activity.insert("diff_removed".into(), json!(removed));
+    }
+    let Some(output) = facts.output.as_deref() else {
+        return;
+    };
+    // CCCC's own tools answer with receipts and with messages shown elsewhere.
+    // A file that keeps credentials has them in shapes nothing recognizes.
+    if call.title.contains("cccc_")
+        || facts.file_paths.iter().any(|path| keeps_credentials(path))
+        || facts.command.as_deref().is_some_and(|command| {
+            command
+                .split(|c: char| c.is_whitespace() || "'\"=<>|;&()".contains(c))
+                .any(keeps_credentials)
+        })
+    {
+        return;
+    }
+    let safe = redact(output);
+    // An output cut on its way here may end inside a private value. That end is
+    // out of sight unless redaction took most of the text before it.
+    if output.chars().count() >= RAW_OUTPUT_CHARS && safe.chars().count() < RAW_OUTPUT_CHARS / 2 {
+        return;
+    }
+    let shown = safe.chars().take(MAX_OUTPUT_CHARS).collect::<String>();
+    if !shown.trim().is_empty() {
+        activity.insert("output_preview".into(), json!(shown));
+    }
+}
+
+fn keeps_credentials(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let name = name.to_ascii_lowercase();
+    let example = [".example", ".sample", ".template"]
+        .iter()
+        .any(|end| name.ends_with(end));
+    (!example && (name == ".env" || name.starts_with(".env.") || name.ends_with(".env")))
+        || [".pem", ".key", ".p12", ".pfx", ".keystore"]
+            .iter()
+            .any(|end| name.ends_with(end))
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || matches!(
+            name.as_str(),
+            ".netrc"
+                | ".npmrc"
+                | ".pypirc"
+                | ".git-credentials"
+                | "credentials"
+                | "auth.json"
+                | "credentials.json"
+                | "printenv"
+                | "env"
+        )
 }
 
 fn plan_activity(
