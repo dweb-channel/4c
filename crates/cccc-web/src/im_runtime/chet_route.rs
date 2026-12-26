@@ -151,10 +151,10 @@ pub(crate) fn stored_route(item: &Value) -> ChatRoute {
 /// DingTalk chat's type and, for a private chat, its one person come from
 /// the last message the bridge saw in it.
 pub(crate) fn enrich_authorized(home: &cccc_core::HomeLayout, group_id: &str, items: &mut [Value]) {
-    let meta = super::dingtalk::chat_meta(home, group_id);
+    let meta = super::dingtalk_sessions::chat_meta(home, group_id);
     for item in items.iter_mut() {
         let chat_id = item["chat_id"].as_str().unwrap_or_default().to_owned();
-        let session = (item["platform"].as_str() == Some(super::dingtalk::PLATFORM))
+        let session = (item["platform"].as_str() == Some(super::dingtalk_sessions::PLATFORM))
             .then(|| meta.get(&chat_id))
             .flatten();
         let mut chat_type = stored_chat_type(item);

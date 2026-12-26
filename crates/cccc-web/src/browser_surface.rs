@@ -1,4 +1,5 @@
 mod chatgpt_dom;
+mod contract;
 mod frame;
 pub(crate) mod held;
 mod input_events;
@@ -18,11 +19,13 @@ mod chrome_test_guard;
 #[cfg(test)]
 pub(crate) use chrome_test_guard::chrome_test_guard;
 
-pub use interaction::{serve_socket, serve_vnc_socket};
-pub(crate) use prompt_submission::{
-    BOUND_CONVERSATION_ERROR_MARKER, PromptSubmissionOutcome, conversation_target_matches,
-    is_chatgpt_url, normalized_chatgpt_conversation_url,
+use contract::idle;
+pub(crate) use contract::{
+    BOUND_CONVERSATION_ERROR_MARKER, BrowserSurfaceContentChanged, PromptSubmissionOutcome,
+    actor_identity, conversation_target_matches, is_chatgpt_url,
+    normalized_chatgpt_conversation_url, pairing_prompt,
 };
+pub use interaction::{serve_socket, serve_vnc_socket};
 
 use anyhow::{Context, Result, bail};
 use cccc_contracts::utc_now;
@@ -37,7 +40,7 @@ use navigation::goto_dom_content_loaded;
 use owner::BrowserOwner;
 mod pairing;
 use page_recovery::{candidate_page_url, close_internal_pages, is_internal_page};
-pub(crate) use pairing::{PairingPage, pairing_prompt};
+pub(crate) use pairing::PairingPage;
 use resources::{HeldResource, OwnerResources};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -58,16 +61,6 @@ pub(crate) fn system_browser_path() -> Option<PathBuf> {
     system_browser::find_system_browser().map(|(path, _)| path)
 }
 
-// Browser ownership includes the provider: changing runtime must retire the old
-// window and its manual-close marker without changing the Actor's task identity.
-pub(crate) fn actor_identity(actor: &cccc_contracts::Actor) -> String {
-    format!(
-        "{:?}:{}",
-        actor.runtime,
-        cccc_core::actors::generation_identity(actor)
-    )
-}
-
 #[derive(Default)]
 pub struct BrowserSurfaces {
     pub(super) sessions: Mutex<HashMap<String, Session>>,
@@ -81,17 +74,6 @@ pub struct BrowserSurfaces {
     resources: std::sync::OnceLock<OwnerResources>,
     window_placements: Option<WindowPlacements>,
 }
-
-#[derive(Debug)]
-pub(crate) struct BrowserSurfaceContentChanged;
-
-impl std::fmt::Display for BrowserSurfaceContentChanged {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("the shared browser session has a different initial URL")
-    }
-}
-
-impl std::error::Error for BrowserSurfaceContentChanged {}
 
 /// A browser the session owner keeps refused a connection or a new window.
 /// Chrome ends by itself once its last window closes, and while it is ending
@@ -1535,14 +1517,6 @@ fn state(session: &Session) -> Value {
         value["initial_url"] = json!(initial_url);
     }
     value
-}
-
-fn idle() -> Value {
-    json!({
-        "active":false,"state":"idle","message":"No browser surface session is active for this slot.",
-        "width":0,"height":0,"last_frame_seq":0,"controller_attached":false,
-        "viewer":{"kind":"screencast","vnc":{"available":false,"error":"browser_surface_not_active"}}
-    })
 }
 
 fn closed() -> Value {

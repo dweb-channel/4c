@@ -1,6 +1,15 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+// Shared code has fewer callers in a build with a feature turned off.
+#![cfg_attr(
+    not(all(feature = "browser-automation", feature = "im-channels")),
+    allow(dead_code)
+)]
 mod api;
 mod auth;
+#[cfg(feature = "browser-automation")]
+mod browser_surface;
+#[cfg(not(feature = "browser-automation"))]
+#[path = "browser_surface_disabled.rs"]
 mod browser_surface;
 mod chet_group_input;
 mod chet_im_input;

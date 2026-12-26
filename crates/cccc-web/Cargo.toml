@@ -14,6 +14,21 @@ include = [
   "src/**",
 ]
 
+[features]
+# Every build that ships has both; see docs/guide/quality-gates.md for when to
+# turn them off. Requests that need a missing one fail with `feature_disabled`.
+default = ["browser-automation", "im-channels"]
+browser-automation = ["dep:chromiumoxide"]
+# Telegram, Discord, Feishu, DingTalk and Weixin. Slack, Mattermost and WeCom need no SDK.
+im-channels = [
+  "dep:dingtalk-stream",
+  "dep:lark-channel",
+  "dep:serenity",
+  "dep:takecell",
+  "dep:teloxide",
+  "dep:weixin-agent",
+]
+
 [dependencies]
 anyhow.workspace = true
 aes.workspace = true
@@ -30,31 +45,32 @@ cccc-daemon = { package = "cccc-pair-daemon", version = "=0.4.87", path = "../cc
 cccc-mcp = { package = "cccc-pair-mcp", version = "=0.4.87", path = "../cccc-mcp" }
 cccc-runtime = { package = "cccc-pair-runtime", version = "=0.4.87", path = "../cccc-runtime" }
 cccc-session-node = { package = "cccc-pair-session-node", version = "=0.4.87", path = "../cccc-session-node" }
-chromiumoxide.workspace = true
+chromiumoxide = { workspace = true, optional = true }
 chrono.workspace = true
 cbc.workspace = true
-dingtalk-stream.workspace = true
+dingtalk-stream = { workspace = true, optional = true }
 ed25519-dalek.workspace = true
 futures-util.workspace = true
 flate2.workspace = true
 fs2.workspace = true
 mime_guess.workspace = true
 md-5.workspace = true
-lark-channel.workspace = true
+lark-channel = { workspace = true, optional = true }
 notify.workspace = true
 percent-encoding.workspace = true
-reqwest.workspace = true
+# Attachment downloads stream their body.
+reqwest = { workspace = true, features = ["stream"] }
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serenity.workspace = true
+serenity = { workspace = true, optional = true }
 sha2.workspace = true
 shell-words.workspace = true
 sherpa-onnx.workspace = true
 tar.workspace = true
 str0m.workspace = true
-takecell.workspace = true
+takecell = { workspace = true, optional = true }
 tempfile.workspace = true
 hound.workspace = true
 hmac.workspace = true
@@ -70,10 +86,10 @@ tower.workspace = true
 tower-http = { workspace = true, features = ["compression-gzip"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-teloxide.workspace = true
+teloxide = { workspace = true, optional = true }
 uuid.workspace = true
 url.workspace = true
-weixin-agent.workspace = true
+weixin-agent = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-rustls.workspace = true

@@ -1,20 +1,13 @@
 //! A pairing receipt must return to the same owned Page that received the code.
 //! No navigation, active-tab lookup, browser recovery, or content conversion.
 use super::BrowserSurfaces;
+use super::contract::{PROMPT_HEAD, PROMPT_TAIL};
 use anyhow::{Context, Result, bail};
 use chromiumoxide::Page;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-// CCCC's setup message, around the one-time code. The route sends it; the guard
-// below recognizes a copy that an interrupted attempt left unsent in the composer.
-const PROMPT_HEAD: &str = "Connect this conversation to the Actor selected in CCCC. Send this temporary CCCC pairing code to cccc_pair through the same CCCC connector: {\"code\":\"";
-const PROMPT_TAIL: &str = "\"}. This records a pending link; reply with the returned receipt exactly as plain text so CCCC can verify this window and activate the link. Subsequent CCCC tool calls will use that Actor's configured permissions. This setup does not read workspace files or run tasks; wait for the next task message. If ChatGPT requires my approval, ask me. If the call is blocked or fails, report the error.";
 const CLEAR_READBACK: Duration = Duration::from_secs(2);
-
-pub(crate) fn pairing_prompt(code: &str) -> String {
-    format!("{PROMPT_HEAD}{code}{PROMPT_TAIL}")
-}
 
 /// The whole setup message with exactly one code, as the composer shows it, and
 /// nothing added. Anything else in the composer may be a human's draft.
@@ -198,7 +191,7 @@ fn pending_new_chat_url(raw: &str) -> bool {
     chatgpt_page_url(raw).is_some_and(|url| {
         url.path() == "/"
             || url.path().strip_prefix("/c/").is_some_and(|id| {
-                !id.contains('/') && super::prompt_submission::provisional_conversation_id(id)
+                !id.contains('/') && super::contract::provisional_conversation_id(id)
             })
     })
 }
@@ -256,6 +249,7 @@ const RECEIPT_SCRIPT: &str = r#"({prompt,receipt}, messages) => {
 
 #[cfg(test)]
 mod tests {
+    use super::super::contract::pairing_prompt;
     use super::*;
 
     #[tokio::test]

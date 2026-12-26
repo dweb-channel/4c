@@ -861,6 +861,6 @@ mod startup_url_tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", feature = "browser-automation"))]
 #[path = "web_model_browser/draft_tests.rs"]
 mod draft_tests;

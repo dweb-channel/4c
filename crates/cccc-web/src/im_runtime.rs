@@ -11,22 +11,7 @@ mod bridge_log;
 mod chet_card;
 mod chet_route;
 mod commands;
-mod dingtalk;
-mod dingtalk_inbound;
-mod dingtalk_outbound;
-mod dingtalk_outbound_attachment;
-mod dingtalk_outbound_media;
-mod dingtalk_outbound_report;
-mod dingtalk_streaming;
-mod discord;
-mod discord_dedup;
-mod discord_gateway_proxy;
-mod discord_inbound;
-mod discord_outbound;
-mod discord_reactions;
-mod feishu;
-mod feishu_inbound;
-mod feishu_outbound;
+mod dingtalk_sessions;
 mod inbound_attachments;
 mod mattermost;
 mod mattermost_inbound;
@@ -36,35 +21,33 @@ mod outbound_chunks;
 mod outbound_message;
 mod outbound_stream_state;
 mod processing_reactions;
+/// Telegram, Discord, Feishu, DingTalk and Weixin, whose SDKs are slow to compile.
+#[cfg(feature = "im-channels")]
+mod sdk;
+#[cfg(not(feature = "im-channels"))]
+#[path = "im_runtime/sdk_disabled.rs"]
+mod sdk;
 mod slack;
 mod slack_inbound;
 mod slack_outbound;
 mod state;
-mod telegram;
-mod telegram_inbound;
-mod telegram_outbound;
 mod wecom;
 mod wecom_client;
 mod wecom_media;
 mod wecom_message;
 mod wecom_outbound;
-mod weixin;
-mod weixin_authorization;
-mod weixin_context_tokens;
-mod weixin_inbound;
-mod weixin_login;
-mod weixin_outbound;
 mod worker;
 
 pub(crate) use chet_route::{ChatRoute, RouteChangeError, enrich_authorized, set_route};
 use commands::*;
-#[cfg(test)]
-pub(crate) use dingtalk::spawn_chet_replies_for_test;
 use outbound_message::outbound_text;
+#[cfg(all(test, feature = "im-channels"))]
+pub(crate) use sdk::dingtalk::spawn_chet_replies_for_test;
 pub(crate) use state::set_chat_verbose;
 use state::*;
 use worker::{Stopper, WorkerHandles, no_op_stopper};
 
+const SDK_PLATFORMS: &[&str] = &["telegram", "discord", "feishu", "weixin", "dingtalk"];
 const SELF_COMMIT_PLATFORMS: &[&str] = &["mattermost"];
 
 pub(crate) type ImRequestVersion = (Option<u64>, Option<u64>);
@@ -82,8 +65,7 @@ pub(crate) struct ImWorkerRegistry {
     generations: Arc<Mutex<HashMap<String, u64>>>,
     config_revisions: Mutex<HashMap<String, u64>>,
     next_generation: std::sync::atomic::AtomicU64,
-    discord_deduper: Arc<discord_dedup::DiscordMessageDeduper>,
-    weixin_logins: weixin_login::LoginRegistry,
+    sdk: sdk::SdkState,
     ledger_events: crate::ledger_event_hub::LedgerEventHub,
     /// Chet, for `/stop` from a private chat routed to it.
     chet: std::sync::OnceLock<crate::codex_voice::CodexVoiceSessions>,
@@ -99,8 +81,7 @@ impl ImWorkerRegistry {
             generations: Arc::new(Mutex::new(HashMap::new())),
             config_revisions: Mutex::new(HashMap::new()),
             next_generation: std::sync::atomic::AtomicU64::new(0),
-            discord_deduper: Arc::new(discord_dedup::DiscordMessageDeduper::default()),
-            weixin_logins: weixin_login::LoginRegistry::default(),
+            sdk: sdk::SdkState::default(),
             ledger_events,
             chet: std::sync::OnceLock::new(),
         }
@@ -162,7 +143,7 @@ impl ImWorkerRegistry {
         home: &HomeLayout,
         group_id: &str,
     ) -> Result<Value, String> {
-        self.weixin_logins.start(home, group_id).await
+        self.sdk.weixin_logins.start(home, group_id).await
     }
 
     pub(crate) async fn weixin_login_status(
@@ -170,7 +151,7 @@ impl ImWorkerRegistry {
         home: &HomeLayout,
         group_id: &str,
     ) -> Result<Value, String> {
-        self.weixin_logins.status(home, group_id).await
+        self.sdk.weixin_logins.status(home, group_id).await
     }
 
     pub(crate) async fn verify_weixin_login(
@@ -179,7 +160,10 @@ impl ImWorkerRegistry {
         group_id: &str,
         verify_code: &str,
     ) -> Result<Value, String> {
-        self.weixin_logins.verify(home, group_id, verify_code).await
+        self.sdk
+            .weixin_logins
+            .verify(home, group_id, verify_code)
+            .await
     }
 
     pub(crate) async fn logout_weixin(
@@ -203,16 +187,7 @@ impl ImWorkerRegistry {
             Ok(())
         })
         .map_err(|error| error.to_string())?;
-        if let Some(user_id) = weixin_login::stored_user_id(home, group_id)
-            && let Err(error) =
-                weixin_authorization::revoke_login_authorization(home, group_id, &user_id)
-        {
-            return Err(format!(
-                "failed to revoke Weixin login authorization: {error}"
-            ));
-        }
-        weixin_login::remove_credentials(home, group_id)
-            .map_err(|error| format!("failed to remove Weixin credentials: {error}"))?;
+        sdk::forget_weixin_login(home, group_id)?;
         Ok(json!({
             "status":"logged_out","logged_in":false,"running":false,
             "pid":null,"updated_at":cccc_contracts::utc_now()
@@ -250,27 +225,6 @@ impl ImWorkerRegistry {
             return Err("IM worker start was superseded by a newer request".into());
         }
         let platform = string(config, "platform");
-        if platform == "telegram" {
-            let (tasks, stopper) =
-                telegram::start(home, client, group_id, config, self.ledger_events.clone()).await?;
-            return self
-                .install(group_id, generation, worker(tasks, stopper))
-                .await;
-        }
-        if platform == "discord" {
-            let (tasks, stopper) = discord::start(
-                home,
-                client,
-                group_id,
-                config,
-                self.ledger_events.clone(),
-                Arc::clone(&self.discord_deduper),
-            )
-            .await?;
-            return self
-                .install(group_id, generation, worker(tasks, stopper))
-                .await;
-        }
         if platform == "slack" {
             let tasks =
                 slack::start(home, client, group_id, config, self.ledger_events.clone()).await?;
@@ -280,13 +234,6 @@ impl ImWorkerRegistry {
         }
         if platform == "mattermost" {
             return mattermost::start_registered(self, home, client, group_id, config, generation)
-                .await;
-        }
-        if platform == "feishu" {
-            let tasks =
-                feishu::start(home, client, group_id, config, self.ledger_events.clone()).await?;
-            return self
-                .install(group_id, generation, worker(tasks, no_op_stopper()))
                 .await;
         }
         if platform == "wecom" {
@@ -316,26 +263,11 @@ impl ImWorkerRegistry {
                 .install(group_id, generation, worker(tasks, stopper))
                 .await;
         }
-        if platform == "weixin" {
-            let (tasks, sdk) =
-                weixin::start(home, client, group_id, self.ledger_events.clone()).await?;
-            let stopper: Stopper = Arc::new(move || sdk.shutdown());
+        if SDK_PLATFORMS.contains(&platform.as_str()) {
+            let (tasks, stopper) =
+                sdk::start(self, &platform, home, client, group_id, config).await?;
             return self
                 .install(group_id, generation, worker(tasks, stopper))
-                .await;
-        }
-        if platform == "dingtalk" {
-            let tasks = dingtalk::start(
-                home,
-                client,
-                group_id,
-                config,
-                self.ledger_events.clone(),
-                self.chet.get().cloned(),
-            )
-            .await?;
-            return self
-                .install(group_id, generation, worker(tasks, no_op_stopper()))
                 .await;
         }
         Err(format!("Unsupported IM platform {platform}"))
@@ -417,7 +349,7 @@ impl ImWorkerRegistry {
         if let Some(worker) = worker {
             worker.shutdown().await;
         }
-        let had_weixin_login = self.weixin_logins.clear(group_id);
+        let had_weixin_login = self.sdk.weixin_logins.clear(group_id);
         was_starting || was_running || had_weixin_login
     }
 
@@ -434,7 +366,7 @@ impl ImWorkerRegistry {
             {
                 return;
             }
-            self.weixin_logins.clear(group_id);
+            self.sdk.weixin_logins.clear(group_id);
             self.workers
                 .lock()
                 .expect("IM worker registry poisoned")
@@ -585,7 +517,7 @@ impl ImWorkerRegistry {
             .lock()
             .expect("IM generation registry poisoned")
             .clear();
-        self.weixin_logins.clear_all();
+        self.sdk.weixin_logins.clear_all();
         self.config_revisions
             .lock()
             .expect("IM configuration revision registry poisoned")
@@ -607,7 +539,8 @@ impl ImWorkerRegistry {
             .cloned()
             .collect::<HashSet<_>>();
         stale.extend(
-            self.weixin_logins
+            self.sdk
+                .weixin_logins
                 .group_ids()
                 .into_iter()
                 .filter(|group_id| !active_groups.contains(group_id)),
@@ -1068,15 +1001,16 @@ mod tests {
     }
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[cfg(feature = "im-channels")]
     #[tokio::test]
     async fn reaper_retires_login_attempt_without_network_worker() {
         let temp = tempfile::tempdir().expect("tempdir");
         let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
         let registry = ImWorkerRegistry::new(crate::ledger_event_hub::LedgerEventHub::new(home));
-        registry.weixin_logins.insert_test_attempt("g_missing");
+        registry.sdk.weixin_logins.insert_test_attempt("g_missing");
 
         assert_eq!(registry.stop_missing(&HashSet::new()).await, 1);
-        assert!(!registry.weixin_logins.contains("g_missing"));
+        assert!(!registry.sdk.weixin_logins.contains("g_missing"));
     }
 
     #[tokio::test]

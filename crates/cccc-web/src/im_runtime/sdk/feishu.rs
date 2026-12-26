@@ -1,6 +1,6 @@
 use super::feishu_inbound::materialize_resources;
 use super::feishu_outbound::FeishuOutbound;
-use super::processing_reactions::FeishuReactions;
+use super::reactions::FeishuReactions;
 use super::{
     InboundDecision, InboundMetadata, completes_processing, dispatch_inbound_with,
     inbound_decision_for_thread, is_outbound_or_stream, processing_reply_to,

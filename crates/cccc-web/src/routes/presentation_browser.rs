@@ -209,7 +209,7 @@ fn key(group_id: &str, slot: &str) -> String {
     format!("{group_id}::{slot}")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "browser-automation"))]
 mod tests {
     use super::*;
     use cccc_core::HomeLayout;
