@@ -7,6 +7,21 @@ import UserNotifications
 import UIKit
 #endif
 
+/// 点击系统通知横幅进入 App 时的目标定位信息。
+public struct NotificationRouteTarget: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let hostId: String
+    public let groupId: String
+    public let itemId: String?
+
+    public init(hostId: String, groupId: String, itemId: String?) {
+        self.id = "\(hostId)::\(groupId)::\(itemId ?? UUID().uuidString)"
+        self.hostId = hostId
+        self.groupId = groupId
+        self.itemId = itemId
+    }
+}
+
 /// APNs wake-only 与原生交互式通知管理器：
 /// - 注册交互式通知类别：`NEEDS_YOU_APPROVAL`（Approve/Deny）与 `NEEDS_YOU_REPLY`（通知栏文本快捷回复）；
 /// - 接收 APNs `deviceToken` 并通过 `CompanionStore` 上报至各已配对 Host（绝不上传消息正文）；
@@ -18,8 +33,15 @@ public final class WakePushManager: NSObject {
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public private(set) var apnsHexToken: String?
     public private(set) var lastWakeReceivedAt: Date?
+    public private(set) var pendingRouteTarget: NotificationRouteTarget?
 
     @ObservationIgnored public weak var store: CompanionStore?
+
+    public func consumePendingRouteTarget() -> NotificationRouteTarget? {
+        let target = pendingRouteTarget
+        pendingRouteTarget = nil
+        return target
+    }
 
     public override init() {
         super.init()
@@ -211,6 +233,17 @@ extension WakePushManager: UNUserNotificationCenterDelegate {
         payload: [String: String],
         replyText: String?
     ) async {
+        if actionId == UNNotificationDefaultActionIdentifier,
+           let hostId = payload[CompanionNotificationIdentifiers.userInfoHostId],
+           let groupId = payload[CompanionNotificationIdentifiers.userInfoGroupId]
+        {
+            pendingRouteTarget = NotificationRouteTarget(
+                hostId: hostId,
+                groupId: groupId,
+                itemId: payload[CompanionNotificationIdentifiers.userInfoItemId]
+            )
+            return
+        }
         guard let store else { return }
         await store.ensureBootstrapped()
         await store.handleNotificationAction(

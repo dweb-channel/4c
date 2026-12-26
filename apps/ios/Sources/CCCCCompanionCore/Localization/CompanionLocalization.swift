@@ -288,6 +288,9 @@ public enum L10n {
         "pairing.title": "Pair host",
         "pairing.rescan": "Rescan",
         "pairing.camera_unavailable": "Camera unavailable",
+        "pairing.camera_denied": "Camera access is off",
+        "pairing.enable_camera": "Allow Camera",
+        "pairing.open_settings": "Open Settings",
         "pairing.paste_heading": "Or paste pairing payload",
         "pairing.paste_placeholder": "Paste QR JSON or cccc://pair link",
         "pairing.clipboard_empty": "Clipboard is empty.",
@@ -348,6 +351,7 @@ public enum L10n {
         "error.host_mismatch": "A different host answered at this address.",
         "error.secure_storage": "Secure storage unavailable: %@",
         "error.offline_cached": "Offline · showing cached snapshot",
+        "error.host_not_in_core": "Host is not paired on this device.",
     ]
 
     // MARK: - 简体中文
@@ -495,6 +499,9 @@ public enum L10n {
         "pairing.title": "配对主机",
         "pairing.rescan": "重扫",
         "pairing.camera_unavailable": "相机不可用",
+        "pairing.camera_denied": "相机权限未开启",
+        "pairing.enable_camera": "开启相机扫码",
+        "pairing.open_settings": "前往设置",
         "pairing.paste_heading": "或粘贴配对内容",
         "pairing.paste_placeholder": "粘贴二维码 JSON 或 cccc://pair 链接",
         "pairing.clipboard_empty": "剪贴板为空。",
@@ -555,6 +562,7 @@ public enum L10n {
         "error.host_mismatch": "该地址响应的主机身份与记录不符。",
         "error.secure_storage": "安全存储不可用：%@",
         "error.offline_cached": "离线 · 正在显示缓存数据",
+        "error.host_not_in_core": "此主机尚未在本机配对。",
     ]
 
     // MARK: - 日本語
@@ -702,6 +710,9 @@ public enum L10n {
         "pairing.title": "ホストを追加",
         "pairing.rescan": "再スキャン",
         "pairing.camera_unavailable": "カメラを利用できません",
+        "pairing.camera_denied": "カメラへのアクセスがオフです",
+        "pairing.enable_camera": "カメラを許可",
+        "pairing.open_settings": "設定を開く",
         "pairing.paste_heading": "またはペアリング情報を貼り付け",
         "pairing.paste_placeholder": "QR の JSON または cccc://pair リンクを貼り付け",
         "pairing.clipboard_empty": "クリップボードが空です。",
@@ -762,5 +773,6 @@ public enum L10n {
         "error.host_mismatch": "このアドレスで別のホストが応答しました。",
         "error.secure_storage": "セキュアストレージを利用できません：%@",
         "error.offline_cached": "オフライン · キャッシュを表示中",
+        "error.host_not_in_core": "このホストは未ペアリングです。",
     ]
 }

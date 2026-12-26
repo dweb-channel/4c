@@ -310,7 +310,7 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
         if result.state == .failed {
             throw ClientCoreError.serverRejected(
                 statusCode: 400,
-                message: result.errorDetail ?? "Action rejected by host."
+                message: result.errorDetail ?? L10n.t("banner.action_rejected")
             )
         }
 
@@ -704,8 +704,8 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
                 return HostRefreshOutcome(
                     hostId: host.hostId,
                     summary: nil,
-                    connectionState: .offline(reason: "Host not present in client-core store."),
-                    error: .hostUnreachable("Not paired in client-core")
+                    connectionState: .offline(reason: L10n.t("error.host_not_in_core")),
+                    error: .hostUnreachable(L10n.t("error.host_not_in_core"))
                 )
             }
             let summary = makeNeedsYouSummary(hostId: host.hostId, from: inbox)

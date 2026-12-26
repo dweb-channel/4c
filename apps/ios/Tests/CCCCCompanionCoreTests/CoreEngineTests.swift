@@ -450,6 +450,72 @@ struct CoreEngineTests {
         #expect(L10n.f("inbox.connected_to_host", "Mac Studio", language: .zhHans) == "已连接 Mac Studio")
         #expect(L10n.f("inbox.connected_to_host", "Mac Studio", language: .ja) == "Mac Studio に接続中")
     }
+
+    @Test("Offline action semantic matcher bridges Rust action IDs and host removal clears group filter")
+    @MainActor
+    func offlineActionSemanticMatchingAndHostRemovalFilterReset() async {
+        let item = NeedsYouItem(
+            hostId: "host_1",
+            groupId: "g_alpha",
+            actorId: "release-bot",
+            kind: .waitingApproval,
+            since: ISO8601DateParser.format(),
+            summary: "Approve build",
+            actionPayload: .object([
+                "generation": .string("gen_1"),
+                "request_id": .string("req_77"),
+            ])
+        )
+        let rustStyleAction = OfflineAction(
+            idempotencyKey: "rust_act_99",
+            hostId: "host_1",
+            groupId: "g_alpha",
+            targetItemId: "host_1::g_alpha::rust_act_99",
+            payload: .approve(
+                actorId: "release-bot",
+                approvalId: "req_77",
+                generation: "gen_1",
+                interactionKind: "permission",
+                sourceEventId: nil,
+                note: nil
+            )
+        )
+        let otherHostAction = OfflineAction(
+            idempotencyKey: "rust_act_100",
+            hostId: "host_2",
+            groupId: "g_alpha",
+            targetItemId: "host_2::g_alpha::rust_act_100",
+            payload: .approve(
+                actorId: "release-bot",
+                approvalId: "req_77",
+                generation: "gen_1",
+                interactionKind: "permission",
+                sourceEventId: nil,
+                note: nil
+            )
+        )
+        #expect(CompanionStore.offlineActionMatches(rustStyleAction, item: item))
+        #expect(!CompanionStore.offlineActionMatches(otherHostAction, item: item))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cccc-ios-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store.bootstrap()
+        let firstHost = store.hosts.first!
+        store.selectedHostId = nil
+        store.selectedGroupKey = "\(firstHost.hostId)::g_any"
+        await store.revokeAndRemoveHost(firstHost)
+        #expect(store.selectedGroupKey == nil)
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {

@@ -10,6 +10,7 @@ public struct ActionDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var replyText: String = ""
+    @State private var dictationPrefix: String = ""
     @State private var showGroupContext: Bool = false
     @State private var dictation = SpeechDictationService()
     @FocusState private var isComposerFocused: Bool
@@ -258,7 +259,8 @@ public struct ActionDetailSheet: View {
                     Task {
                         await store.loadGroupContextIfNeeded(
                             hostId: row.item.hostId,
-                            groupId: row.item.groupId
+                            groupId: row.item.groupId,
+                            force: true
                         )
                     }
                 }
@@ -341,9 +343,13 @@ public struct ActionDetailSheet: View {
             HStack(alignment: .bottom, spacing: CompanionTheme.Spacing.xs) {
                 Button {
                     CompanionHaptics.lightImpact()
+                    if !dictation.isRecording {
+                        dictationPrefix = replyText
+                    }
                     Task {
+                        let base = dictationPrefix
                         await dictation.toggleRecording { text in
-                            replyText = text
+                            replyText = Self.mergeDictation(prefix: base, spoken: text)
                         }
                     }
                 } label: {
@@ -429,5 +435,14 @@ public struct ActionDetailSheet: View {
     private var normalizedReplyOrNil: String? {
         let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func mergeDictation(prefix: String, spoken: String) -> String {
+        let trimmedSpoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSpoken.isEmpty else { return prefix }
+        let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPrefix.isEmpty else { return trimmedSpoken }
+        let needsSpace = trimmedPrefix.last?.isASCII == true && trimmedSpoken.first?.isASCII == true
+        return needsSpace ? "\(trimmedPrefix) \(trimmedSpoken)" : "\(trimmedPrefix)\(trimmedSpoken)"
     }
 }

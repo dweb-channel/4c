@@ -12,6 +12,7 @@ import UIKit
 /// - 扫码解析后展示 Host 身份、公钥指纹和授予权限，确认后再签发 Ed25519 兑换。
 public struct PairingView: View {
     @Bindable var store: CompanionStore
+    let initialRawPayload: String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var rawQRInput: String = ""
@@ -25,6 +26,12 @@ public struct PairingView: View {
     @State private var isScannerActive: Bool = true
     @FocusState private var isPayloadFocused: Bool
 
+    #if os(iOS)
+    @State private var cameraAuthStatus: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
+
     private var hasHardwareCamera: Bool {
         #if os(iOS)
         AVCaptureDevice.default(for: .video) != nil
@@ -33,8 +40,9 @@ public struct PairingView: View {
         #endif
     }
 
-    public init(store: CompanionStore) {
+    public init(store: CompanionStore, initialRawPayload: String? = nil) {
         self.store = store
+        self.initialRawPayload = initialRawPayload
     }
 
     public var body: some View {
@@ -96,6 +104,25 @@ public struct PairingView: View {
                     }
                 }
             }
+            .task {
+                if let initial = initialRawPayload?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !initial.isEmpty,
+                   parsedPayload == nil
+                {
+                    rawQRInput = initial
+                    handleRawPayload(initial)
+                }
+                #if os(iOS)
+                await requestCameraAccessIfNeeded()
+                #endif
+            }
+            #if os(iOS)
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    cameraAuthStatus = AVCaptureDevice.authorizationStatus(for: .video)
+                }
+            }
+            #endif
         }
     }
 
@@ -104,15 +131,24 @@ public struct PairingView: View {
     private var scannerSection: some View {
         ZStack {
             #if os(iOS)
-            if hasHardwareCamera {
-                QRCodeScannerRepresentable(isRunning: $isScannerActive) { scanned in
-                    handleRawPayload(scanned)
-                }
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
-                    .frame(width: 196, height: 196)
-            } else {
+            if !hasHardwareCamera {
                 cameraUnavailablePlaceholder
+            } else {
+                switch cameraAuthStatus {
+                case .authorized:
+                    QRCodeScannerRepresentable(isRunning: $isScannerActive) { scanned in
+                        handleRawPayload(scanned)
+                    }
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.85), lineWidth: 2)
+                        .frame(width: 196, height: 196)
+                case .notDetermined:
+                    cameraPermissionPlaceholder(isDenied: false)
+                case .denied, .restricted:
+                    cameraPermissionPlaceholder(isDenied: true)
+                @unknown default:
+                    cameraUnavailablePlaceholder
+                }
             }
             #else
             cameraUnavailablePlaceholder
@@ -125,6 +161,50 @@ public struct PairingView: View {
                 .strokeBorder(CompanionTheme.hairline, lineWidth: 0.75)
         )
     }
+
+    #if os(iOS)
+    private func requestCameraAccessIfNeeded() async {
+        guard hasHardwareCamera else { return }
+        let current = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraAuthStatus = current
+        if current == .notDetermined {
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            cameraAuthStatus = granted ? .authorized : AVCaptureDevice.authorizationStatus(for: .video)
+        }
+    }
+
+    private func cameraPermissionPlaceholder(isDenied: Bool) -> some View {
+        Rectangle()
+            .fill(CompanionTheme.secondarySurface)
+            .overlay {
+                VStack(spacing: 10) {
+                    Image(systemName: isDenied ? "camera.fill" : "qrcode.viewfinder")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(CompanionTheme.inkTertiary)
+                    Text(L10n.t("pairing.camera_denied"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(CompanionTheme.inkSecondary)
+                    Button {
+                        if isDenied {
+                            if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(settingsURL)
+                            }
+                        } else {
+                            Task { await requestCameraAccessIfNeeded() }
+                        }
+                    } label: {
+                        Text(isDenied ? L10n.t("pairing.open_settings") : L10n.t("pairing.enable_camera"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CompanionTheme.inkInverse)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(CompanionTheme.accentCharcoal))
+                    }
+                    .buttonStyle(TactileButtonStyle())
+                }
+            }
+    }
+    #endif
 
     private var cameraUnavailablePlaceholder: some View {
         Rectangle()
@@ -473,7 +553,7 @@ public struct PairingView: View {
 /// 基于 AVFoundation 的轻量原生二维码扫描视图。
 private struct QRCodeScannerRepresentable: UIViewRepresentable {
     @Binding var isRunning: Bool
-    let onCodeScanned: (String) -> Void
+    let onCodeScanned: @MainActor (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onCodeScanned: onCodeScanned)
@@ -489,6 +569,11 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
         context.coordinator.setRunning(isRunning)
     }
 
+    static func dismantleUIView(_ uiView: CameraPreviewView, coordinator: Coordinator) {
+        coordinator.stopAndTeardown()
+        uiView.previewLayer.session = nil
+    }
+
     final class CameraPreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer {
@@ -497,13 +582,13 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
-        private let onCodeScanned: (String) -> Void
+        private let onCodeScanned: @MainActor (String) -> Void
         private let session = AVCaptureSession()
         private let sessionQueue = DispatchQueue(label: "io.cccc.companion.qr.scanner")
         private var isConfigured = false
         private var hasDeliveredCode = false
 
-        init(onCodeScanned: @escaping (String) -> Void) {
+        init(onCodeScanned: @escaping @MainActor (String) -> Void) {
             self.onCodeScanned = onCodeScanned
         }
 
@@ -515,7 +600,8 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
 
             sessionQueue.async { [weak self] in
                 guard let self, !self.isConfigured else { return }
-                guard let device = AVCaptureDevice.default(for: .video),
+                guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+                      let device = AVCaptureDevice.default(for: .video),
                       let input = try? AVCaptureDeviceInput(device: device),
                       self.session.canAddInput(input)
                 else {
@@ -526,7 +612,7 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
                 let output = AVCaptureMetadataOutput()
                 if self.session.canAddOutput(output) {
                     self.session.addOutput(output)
-                    output.setMetadataObjectsDelegate(self, queue: .main)
+                    output.setMetadataObjectsDelegate(self, queue: self.sessionQueue)
                     output.metadataObjectTypes = [.qr]
                 }
                 self.session.commitConfiguration()
@@ -549,6 +635,24 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
             }
         }
 
+        func stopAndTeardown() {
+            sessionQueue.async { [weak self] in
+                guard let self else { return }
+                if self.session.isRunning {
+                    self.session.stopRunning()
+                }
+                self.session.beginConfiguration()
+                for input in self.session.inputs {
+                    self.session.removeInput(input)
+                }
+                for output in self.session.outputs {
+                    self.session.removeOutput(output)
+                }
+                self.session.commitConfiguration()
+                self.isConfigured = false
+            }
+        }
+
         func metadataOutput(
             _ output: AVCaptureMetadataOutput,
             didOutput metadataObjects: [AVMetadataObject],
@@ -559,7 +663,12 @@ private struct QRCodeScannerRepresentable: UIViewRepresentable {
                   let value = readable.stringValue
             else { return }
             hasDeliveredCode = true
-            onCodeScanned(value)
+            if session.isRunning {
+                session.stopRunning()
+            }
+            Task { @MainActor [onCodeScanned] in
+                onCodeScanned(value)
+            }
         }
     }
 }

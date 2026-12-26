@@ -8,9 +8,14 @@ public struct CompanionRootView: View {
     @State private var biometric = BiometricAuthService()
     @State private var liveActivity = LiveActivityCoordinator()
 
+    private struct PairingSheetSession: Identifiable {
+        let id = UUID()
+        let initialPayload: String?
+    }
+
     @State private var selectedRow: InboxRowModel?
     @State private var isShowingHosts = false
-    @State private var isShowingPairing = false
+    @State private var pairingSession: PairingSheetSession?
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -31,7 +36,7 @@ public struct CompanionRootView: View {
                         isShowingHosts = true
                     },
                     onOpenPairing: {
-                        isShowingPairing = true
+                        pairingSession = PairingSheetSession(initialPayload: nil)
                     }
                 )
             }
@@ -63,16 +68,28 @@ public struct CompanionRootView: View {
                 biometric: biometric,
                 pushManager: pushManager,
                 onOpenPairing: {
-                    isShowingPairing = true
+                    pairingSession = PairingSheetSession(initialPayload: nil)
                 }
             )
             .environment(\.locale, store.resolvedLocale)
             .presentationDetents([.large])
         }
-        .sheet(isPresented: $isShowingPairing) {
-            PairingView(store: store)
+        .sheet(item: $pairingSession) { session in
+            PairingView(store: store, initialRawPayload: session.initialPayload)
                 .environment(\.locale, store.resolvedLocale)
                 .presentationDetents([.large])
+        }
+        .onOpenURL { url in
+            guard url.scheme?.lowercased() == "cccc",
+                  url.host?.lowercased() == "pair"
+            else { return }
+            isShowingHosts = false
+            selectedRow = nil
+            pairingSession = PairingSheetSession(initialPayload: url.absoluteString)
+        }
+        .onChange(of: pushManager.pendingRouteTarget?.id) { _, _ in
+            guard let target = pushManager.consumePendingRouteTarget() else { return }
+            Task { await openNotificationTarget(target) }
         }
         .task {
             let manager = pushManager
@@ -97,6 +114,9 @@ public struct CompanionRootView: View {
                 manager?.registerTokenForHost(host)
             }
             await companionStore.bootstrap()
+            if let target = manager.consumePendingRouteTarget() {
+                await openNotificationTarget(target)
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -109,6 +129,17 @@ public struct CompanionRootView: View {
             default:
                 break
             }
+        }
+    }
+
+    private func openNotificationTarget(_ target: NotificationRouteTarget) async {
+        if let row = store.resolveRow(hostId: target.hostId, groupId: target.groupId, itemId: target.itemId) {
+            selectedRow = row
+            return
+        }
+        await store.refreshAll()
+        if let row = store.resolveRow(hostId: target.hostId, groupId: target.groupId, itemId: target.itemId) {
+            selectedRow = row
         }
     }
 

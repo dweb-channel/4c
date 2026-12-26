@@ -84,6 +84,8 @@ public final class CompanionStore {
 
     // 本地乐观完成的条目（减少操作后等待网络往返的迟滞感）
     private var optimisticallyResolvedIds: Set<String> = []
+    // 记录本地已提交的动作 idempotencyKey/actionId → 对应 NeedsYouItem.id，保证 Rust 队列与列表行 1:1 对应
+    @ObservationIgnored private var submittedActionTargets: [String: String] = [:]
 
     // 外部集成回调（用于主 App 同步系统角标、Widget 刷新、Live Activity 与新配对 Host 补报 APNs）
     @ObservationIgnored public var onSnapshotUpdated: ((CompanionWidgetSnapshot) -> Void)?
@@ -225,14 +227,21 @@ public final class CompanionStore {
             if let idx = hosts.firstIndex(where: { $0.hostId == outcome.hostId }) {
                 if let mode = outcome.transportMode {
                     hosts[idx].transportMode = mode
-                } else if !outcome.connectionState.isHealthy {
-                    hosts[idx].transportMode = .offline
-                }
-                if let relay = outcome.relayUrl {
-                    hosts[idx].relayUrl = relay.isEmpty ? nil : relay
-                }
-                if let fp = outcome.e2eeFingerprint {
-                    hosts[idx].e2eeFingerprint = fp.isEmpty ? nil : fp
+                    // Rust 核心返回完整 HostView 时同步覆写 relay/指纹，避免清空远端中转后残留旧值
+                    let normalizedRelay = outcome.relayUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    hosts[idx].relayUrl = (normalizedRelay?.isEmpty == false) ? normalizedRelay : nil
+                    let normalizedFP = outcome.e2eeFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    hosts[idx].e2eeFingerprint = (normalizedFP?.isEmpty == false) ? normalizedFP : nil
+                } else {
+                    if !outcome.connectionState.isHealthy {
+                        hosts[idx].transportMode = .offline
+                    }
+                    if let relay = outcome.relayUrl {
+                        hosts[idx].relayUrl = relay.isEmpty ? nil : relay
+                    }
+                    if let fp = outcome.e2eeFingerprint {
+                        hosts[idx].e2eeFingerprint = fp.isEmpty ? nil : fp
+                    }
                 }
             }
             if let summary = outcome.summary {
@@ -369,7 +378,6 @@ public final class CompanionStore {
 
     private func allRows(for bucket: InboxSectionBucket) -> [InboxRowModel] {
         let hostNames = Dictionary(uniqueKeysWithValues: hosts.map { ($0.hostId, $0.displayName) })
-        let pendingTargetIds = Set(pendingOfflineActions.map(\.targetItemId))
         var rows: [InboxRowModel] = []
 
         for host in hosts {
@@ -387,12 +395,19 @@ public final class CompanionStore {
                 guard effectiveBucket == bucket else { continue }
 
                 let groupTitle = groupTitleMap[item.groupId] ?? item.groupTitleHint ?? item.groupId
+                let hasPending = pendingOfflineActions.contains { action in
+                    Self.offlineActionMatches(
+                        action,
+                        item: item,
+                        mappedTargetId: submittedActionTargets[action.idempotencyKey]
+                    )
+                }
                 rows.append(
                     InboxRowModel(
                         item: item,
                         hostName: hostName,
                         groupTitle: groupTitle,
-                        hasPendingOfflineAction: pendingTargetIds.contains(item.id)
+                        hasPendingOfflineAction: hasPending
                     )
                 )
             }
@@ -405,6 +420,55 @@ public final class CompanionStore {
             let lhsDate = lhs.item.sinceDate ?? .distantPast
             let rhsDate = rhs.item.sinceDate ?? .distantPast
             return lhsDate > rhsDate
+        }
+    }
+
+    /// 供点击系统通知横幅直达对应条目：优先按 `itemId` 精确匹配，其次按 `hostId + groupId` 匹配最紧急待办。
+    public func resolveRow(hostId: String, groupId: String, itemId: String?) -> InboxRowModel? {
+        let candidates = allRows(for: .needsYou) + allRows(for: .settled)
+        if let itemId, !itemId.isEmpty,
+           let exact = candidates.first(where: { $0.id == itemId })
+        {
+            return exact
+        }
+        return candidates.first(where: { $0.item.hostId == hostId && $0.item.groupId == groupId })
+    }
+
+    /// 判断一条离线排队动作是否对应某个 `NeedsYouItem`（兼容 Swift 本地队列与 Rust SQLite 队列的 ID 形态）。
+    public static func offlineActionMatches(
+        _ action: OfflineAction,
+        item: NeedsYouItem,
+        mappedTargetId: String? = nil
+    ) -> Bool {
+        if action.targetItemId == item.id || mappedTargetId == item.id {
+            return true
+        }
+        guard action.hostId == item.hostId && action.groupId == item.groupId else {
+            return false
+        }
+        switch action.payload {
+        case .approve(_, let approvalId, _, _, let sourceEventId, _),
+             .deny(_, let approvalId, _, _, let sourceEventId, _):
+            if let approvalId, !approvalId.isEmpty, approvalId == item.approvalId {
+                return true
+            }
+            if let sourceEventId, !sourceEventId.isEmpty, sourceEventId == item.sourceEventId {
+                return true
+            }
+            return false
+        case .selectOption(let sourceEventId, _, _),
+             .reply(let sourceEventId, _, _):
+            if let sourceEventId, !sourceEventId.isEmpty, sourceEventId == item.sourceEventId {
+                return true
+            }
+            return false
+        case .markRead(_, let eventId):
+            if let eventId, !eventId.isEmpty,
+               eventId == item.sourceEventId || eventId == item.resolutionEventId
+            {
+                return true
+            }
+            return false
         }
     }
 
@@ -583,13 +647,18 @@ public final class CompanionStore {
            !host.isDemo
         {
             optimisticallyResolvedIds.insert(action.targetItemId)
+            submittedActionTargets[action.idempotencyKey] = action.targetItemId
             publishWidgetSnapshot()
             do {
                 let receipt = try await adapter.executeAction(action, host: host)
+                if let rustActionId = receipt.receipt.objectValue?["action_id"]?.stringValue, !rustActionId.isEmpty {
+                    submittedActionTargets[rustActionId] = action.targetItemId
+                }
                 await reloadPendingOfflineActions()
                 if receipt.isQueued {
                     showBanner(L10n.t("banner.queued_offline"), tone: .warning)
                 } else {
+                    submittedActionTargets.removeValue(forKey: action.idempotencyKey)
                     showBanner(successMessage, tone: .success)
                     if let refreshed = try? await adapter.fetchNeedsYou(host: host) {
                         summaries[host.hostId] = refreshed
@@ -599,6 +668,7 @@ public final class CompanionStore {
                 return true
             } catch {
                 optimisticallyResolvedIds.remove(action.targetItemId)
+                submittedActionTargets.removeValue(forKey: action.idempotencyKey)
                 await reloadPendingOfflineActions()
                 showBanner(error.localizedDescription, tone: .error)
                 publishWidgetSnapshot()
@@ -679,7 +749,17 @@ public final class CompanionStore {
 
     public func discardOfflineAction(idempotencyKey: String) async {
         if let action = pendingOfflineActions.first(where: { $0.idempotencyKey == idempotencyKey }) {
+            let mappedTarget = submittedActionTargets.removeValue(forKey: idempotencyKey)
             optimisticallyResolvedIds.remove(action.targetItemId)
+            if let mappedTarget {
+                optimisticallyResolvedIds.remove(mappedTarget)
+            }
+            // 兼容冷启动后内存映射已清空的场景：按语义字段反查并恢复对应条目的乐观完成状态
+            if let summary = summaries[action.hostId] {
+                for item in summary.items where Self.offlineActionMatches(action, item: item, mappedTargetId: mappedTarget) {
+                    optimisticallyResolvedIds.remove(item.id)
+                }
+            }
             if adapter.managesOfflineQueue {
                 _ = await adapter.discardManagedAction(hostId: action.hostId, actionId: idempotencyKey)
                 await reloadPendingOfflineActions()
@@ -789,6 +869,8 @@ public final class CompanionStore {
         hostStates.removeValue(forKey: host.hostId)
         if selectedHostId == host.hostId {
             selectedHostId = nil
+            selectedGroupKey = nil
+        } else if selectedGroupKey?.hasPrefix("\(host.hostId)::") == true {
             selectedGroupKey = nil
         }
         if let updated = try? await hostStore.remove(hostId: host.hostId) {
