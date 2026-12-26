@@ -11,6 +11,9 @@ use crate::router::daemon;
 const RECOVERY_TOKEN_BUDGET: usize = 1_100;
 const MAX_RECOVERY_CONSTRAINTS: usize = 6;
 const STALE_AFTER_SECONDS: i64 = 20 * 60;
+const MAX_LISTED_ANCHORS: usize = 6;
+const MAX_SHARED_MEMBERS: usize = 24;
+const MAX_CONNECTED_GROUPS: usize = 8;
 const MAX_LISTED_SKILLS: usize = 8;
 const MAX_RECOMMENDED_ENTRIES: usize = 24;
 const MAX_RECOMMENDED_BYTES: usize = 3072;
@@ -100,6 +103,20 @@ pub(crate) async fn build(
         build_inbox_preview(&inbox, inbox_limit),
         context_hygiene,
     );
+    if let Some(shared) = shared_members(&group) {
+        payload["session"]["shared_members"] = shared;
+    }
+    // Bootstrap must survive a failed read; an older daemon names no members here.
+    let connect = daemon(
+        client,
+        "connect_catalog",
+        request_args(&group_id, &actor_id, binding, native_binding),
+    )
+    .await
+    .unwrap_or_default();
+    if let Some(connected) = connected_groups(&connect) {
+        payload["session"]["connected_groups"] = connected;
+    }
     if native_binding.is_some() {
         name_group_in_examples(&mut payload, &group_id);
     }
@@ -401,6 +418,75 @@ fn build_session(
     })
 }
 
+/// The agents other people run in this shared Group. They are addressed like local members.
+fn shared_members(group: &GroupDoc) -> Option<Value> {
+    let shared = group.extra.get("shared_group")?;
+    let agents = shared.get("agents")?.as_array()?;
+    let people = shared["people"].as_array().map(Vec::as_slice);
+    let enabled = agents
+        .iter()
+        .filter(|agent| agent["enabled"] == true)
+        .collect::<Vec<_>>();
+    if enabled.is_empty() {
+        return None;
+    }
+    let members = enabled
+        .iter()
+        .take(MAX_SHARED_MEMBERS)
+        .map(|agent| {
+            let person = people
+                .unwrap_or_default()
+                .iter()
+                .find(|person| person["handle"] == agent["handle"])
+                .and_then(|person| person["name"].as_str())
+                .filter(|name| !name.is_empty());
+            json!({
+                "actor_id": agent["id"],
+                "title": agent["title"],
+                "role": if agent["foreman"] == true { "foreman" } else { "peer" },
+                "runtime": agent["runtime"],
+                "person": person.map_or_else(|| agent["handle"].clone(), |name| json!(name)),
+            })
+        })
+        .collect::<Vec<_>>();
+    Some(json!({
+        "members": members,
+        "total": enabled.len(),
+        "note": "Agents on other people's computers. Message them by actor_id like local members; use mode=mail to align on an interface without interrupting. Their tasks are on their computer: cccc_task(from_actor=<actor_id>, task_id=...).",
+    }))
+}
+
+/// Groups connected to this one and whom to address there.
+fn connected_groups(connect: &Map<String, Value>) -> Option<Value> {
+    let rows = connect.get("external_groups")?.as_array()?;
+    if rows.is_empty() {
+        return None;
+    }
+    let groups = rows
+        .iter()
+        .take(MAX_CONNECTED_GROUPS)
+        .map(|row| {
+            let mut group = json!({
+                "title": row["title"],
+                "computer": row["instance"]["display_name"],
+                "dst_instance_id": row["instance"]["instance_id"],
+                "dst_group_id": row["group_id"],
+            });
+            for key in ["members", "fresh"] {
+                if let Some(value) = row.get(key) {
+                    group[key] = value.clone();
+                }
+            }
+            group
+        })
+        .collect::<Vec<_>>();
+    Some(json!({
+        "groups": groups,
+        "total": rows.len(),
+        "note": "Message a member there with cccc_message_send(dst_instance_id=..., dst_group_id=..., to=[actor_id]). fresh is the age of this list, not whether anyone is online.",
+    }))
+}
+
 fn build_recovery_pack(context: &Map<String, Value>, actor_id: &str, now: DateTime<Utc>) -> Value {
     let actor_state = context
         .get("agent_states")
@@ -469,7 +555,33 @@ fn build_recovery_pack(context: &Map<String, Value>, actor_id: &str, now: DateTi
         },
         "context_hygiene": hygiene,
     });
-    fit_constraints(pack, brief.and_then(|value| value.get("constraints")))
+    let mut pack = fit_constraints(pack, brief.and_then(|value| value.get("constraints")));
+    // Outside the recovery budget with a bound of their own, so they never push out a rule.
+    for key in ["canonical_repos", "canonical_docs"] {
+        let anchors = brief
+            .and_then(|value| value.get(key))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if anchors.is_empty() {
+            continue;
+        }
+        pack["coordination_brief"][key] = anchors
+            .iter()
+            .filter_map(Value::as_object)
+            .take(MAX_LISTED_ANCHORS)
+            .map(|anchor| {
+                let fields = anchor
+                    .iter()
+                    .map(|(field, value)| (field.clone(), trimmed_value(Some(value), 200)));
+                Value::Object(fields.collect())
+            })
+            .collect();
+        if anchors.len() > MAX_LISTED_ANCHORS {
+            pack["coordination_brief"][format!("{key}_total")] = json!(anchors.len());
+        }
+    }
+    pack
 }
 
 /// Standing rules outrank the rest of the pack, which is trimmed to keep them.
@@ -1089,6 +1201,63 @@ mod tests {
         group.active_scope_key = "scope_demo".into();
         let session = build_session(&group, &[], "lead", json!({}));
         assert_eq!(session["active_scope"]["path"], r"C:\work\demo");
+    }
+
+    #[test]
+    fn session_names_whom_to_address_on_other_computers() {
+        let mut group: GroupDoc = serde_json::from_value(json!({
+            "v":1, "group_id":"g", "title":"Team",
+            "created_at":"2026-11-02T00:00:00Z", "updated_at":"2026-11-02T00:00:00Z"
+        }))
+        .expect("group");
+        assert_eq!(shared_members(&group), None);
+        group.extra.insert(
+            "shared_group".into(),
+            json!({
+                "agents":[
+                    {"id":"main","handle":"alice","enabled":true,"foreman":true,"runtime":"codex","title":"Lead"},
+                    {"id":"off","handle":"alice","enabled":false}
+                ],
+                "people":[{"handle":"alice","name":"Alice"}]
+            }),
+        );
+        let shared = shared_members(&group).expect("shared members");
+        assert_eq!(
+            shared["members"],
+            json!([{"actor_id":"main","title":"Lead","role":"foreman","runtime":"codex","person":"Alice"}])
+        );
+
+        assert_eq!(connected_groups(&Map::new()), None);
+        // An older daemon sends the row without members.
+        let row = json!({"instance":{"instance_id":"i","display_name":"Mac"},"group_id":"r","title":"Remote"});
+        let answer = json!({"external_groups":[row]});
+        let connected = connected_groups(answer.as_object().expect("answer")).expect("connected");
+        assert_eq!(
+            connected["groups"],
+            json!([{"title":"Remote","computer":"Mac","dst_instance_id":"i","dst_group_id":"r"}])
+        );
+    }
+
+    #[test]
+    fn anchors_never_push_out_a_rule() {
+        let rules = json!(["Rule one".repeat(20), "Rule two".repeat(20)]);
+        let repos = (0..16)
+            .map(|index| json!({"name":format!("r{index}"),"path_or_url":"p".repeat(500)}))
+            .collect::<Vec<_>>();
+        let mut context = fixture_context();
+        let brief = &mut context.get_mut("coordination").expect("coordination")["brief"];
+        brief["constraints"] = rules.clone();
+        let plain = build_recovery_pack(&context, "lead", Utc::now());
+        assert!(plain["coordination_brief"].get("canonical_repos").is_none());
+        context.get_mut("coordination").expect("coordination")["brief"]["canonical_repos"] =
+            json!(repos);
+        let pack = build_recovery_pack(&context, "lead", Utc::now());
+        assert_eq!(pack["coordination_brief"]["constraints"], rules);
+        let listed = pack["coordination_brief"]["canonical_repos"]
+            .as_array()
+            .expect("repos");
+        assert_eq!(listed.len(), MAX_LISTED_ANCHORS);
+        assert_eq!(pack["coordination_brief"]["canonical_repos_total"], 16);
     }
 
     fn fixture_context() -> Map<String, Value> {

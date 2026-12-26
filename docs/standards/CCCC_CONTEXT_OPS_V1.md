@@ -93,6 +93,8 @@ Rules:
   constraints?: string[]
   project_brief?: string
   project_brief_stale?: boolean
+  canonical_repos?: Array<{ name: string; path_or_url: string; branch?: string; note?: string }>
+  canonical_docs?: Array<{ label: string; path_or_url: string; note?: string }>
 }
 ```
 
@@ -108,6 +110,11 @@ Notes:
 - `project_brief_stale` is a manual marker that only the foreman or user sets.
   It refers to `project_brief` and defaults to false; false does not show that
   the brief is current.
+- `canonical_repos` and `canonical_docs` name the repositories and documents that are
+  authoritative. Each replaces its whole list, holds at most 16 entries with texts of at
+  most 500 characters, and is absent from the brief while empty. Unknown fields and URLs
+  that contain a password or token are rejected. MCP `cccc_bootstrap` lists the first six
+  of each in `coordination_brief`, and `<list>_total` when there are more.
 - MCP `cccc_bootstrap` recovery returns the brief's own `updated_at` as
   `coordination_brief.updated_at` when it exists, and omits it otherwise. It is
   the time of the last brief update, whichever fields that update provided,

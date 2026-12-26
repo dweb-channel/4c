@@ -224,6 +224,49 @@ fn scoped_discovery_error_lists_only_the_calling_groups_authorized_targets() {
             .iter()
             .all(|id| listed.iter().any(|g| g["group_id"] == *id))
     );
+    assert!(listed.iter().all(|row| row.get("members").is_none()));
+    let relation = listed[0].clone();
+    let text = |value: &Value| value.as_str().expect("text").to_owned();
+    let id = text(&relation["connection_id"]);
+    let binding = cccc_core::connect_peer::scoped_binding(&a, &peer, Some(&id)).expect("binding");
+    let actor = |id: &str, enabled| cccc_contracts::connect::ConnectActor {
+        id: id.into(),
+        title: "Lead".into(),
+        generation: "g".into(),
+        enabled,
+        role: Some(cccc_contracts::ActorRole::Foreman),
+    };
+    cccc_core::connect_catalog::save(
+        &a,
+        &cccc_core::connect_catalog::PeerCatalog {
+            connection_id: Some(id.clone()),
+            account_origin: binding.account_origin,
+            account_id: binding.account_id,
+            local_device_id: binding.local.device_id,
+            remote_instance_id: peer.clone(),
+            remote_device_id: binding.remote.device_id,
+            remote_origin: binding.remote.public_origin.unwrap_or_default(),
+            checked_at: cccc_contracts::utc_now(),
+            groups: vec![cccc_contracts::connect::ConnectGroup {
+                group_id: text(&relation["group_id"]),
+                title: "Remote".into(),
+                actors: vec![actor("lead", true), actor("off", false)],
+            }],
+        },
+    )
+    .expect("catalog");
+    let directory = invoke(&source.group_id, json!({})).result;
+    let row = directory["external_groups"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["connection_id"] == id.as_str())
+        .expect("row");
+    assert_eq!(
+        row["members"],
+        json!([{"actor_id":"lead","title":"Lead","role":"foreman"}])
+    );
+    assert_eq!(row["fresh"], true);
     let denied = invoke(&private.group_id, json!({"instance_id":peer}))
         .error
         .expect("no grant");

@@ -132,9 +132,86 @@ fn update_brief(doc: &mut ContextDoc, op: &Map<String, Value>, by: &str) -> io::
             target.insert(key.into(), value.clone());
         }
     }
+    for (key, fields) in ANCHORS {
+        let Some(value) = op.get(key) else { continue };
+        let anchors = anchors(key, fields, value)?;
+        if anchors.is_empty() {
+            target.remove(key);
+        } else {
+            target.insert(key.into(), Value::Array(anchors));
+        }
+    }
     target.insert("updated_by".into(), Value::String(by.into()));
     target.insert("updated_at".into(), Value::String(utc_now()));
     Ok(())
+}
+
+/// Each list and its entries' fields; the first two are required.
+const ANCHORS: [(&str, &[&str]); 2] = [
+    (
+        "canonical_repos",
+        &["name", "path_or_url", "branch", "note"],
+    ),
+    ("canonical_docs", &["label", "path_or_url", "note"]),
+];
+const MAX_ANCHORS: usize = 16;
+const MAX_ANCHOR_CHARS: usize = 500;
+
+/// The repositories or documents the team treats as authoritative. Every member reads them.
+fn anchors(key: &str, fields: &[&str], value: &Value) -> io::Result<Vec<Value>> {
+    let invalid = |reason: String| io::Error::new(io::ErrorKind::InvalidInput, reason);
+    let items = value
+        .as_array()
+        .filter(|items| items.len() <= MAX_ANCHORS)
+        .ok_or_else(|| invalid(format!("{key} must be a list of at most {MAX_ANCHORS}")))?;
+    items
+        .iter()
+        .map(|item| {
+            let item = item
+                .as_object()
+                .ok_or_else(|| invalid(format!("{key} entries must be objects")))?;
+            let mut anchor = Map::new();
+            for (field, value) in item {
+                if !fields.contains(&field.as_str()) {
+                    return Err(invalid(format!("{key} does not have the field {field}")));
+                }
+                let text = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|text| text.chars().count() <= MAX_ANCHOR_CHARS)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{key}.{field} must be text of at most {MAX_ANCHOR_CHARS} characters"
+                        ))
+                    })?;
+                if !text.is_empty() {
+                    anchor.insert(field.clone(), Value::String(text.into()));
+                }
+            }
+            for field in &fields[..2] {
+                if !anchor.contains_key(*field) {
+                    return Err(invalid(format!("{key} entries need {field}")));
+                }
+            }
+            if has_password(anchor["path_or_url"].as_str().unwrap_or_default()) {
+                return Err(invalid(format!(
+                    "{key}.path_or_url must not contain a password or token"
+                )));
+            }
+            Ok(Value::Object(anchor))
+        })
+        .collect()
+}
+
+/// `https://user:token@host` or `https://token@host`; `ssh://git@host` names no secret.
+fn has_password(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.rsplit_once('@').is_some_and(|(user, _)| {
+        user.contains(':') || scheme.to_ascii_lowercase().starts_with("http")
+    })
 }
 
 fn merge_meta(doc: &mut ContextDoc, op: &Map<String, Value>) -> io::Result<()> {

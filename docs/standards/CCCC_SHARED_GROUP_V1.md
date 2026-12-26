@@ -9,7 +9,7 @@ Group settings, including Group-wide pause and title (§4, §9); terminal viewin
 (§13). Until task and context
 replication lands, each replica's tasks and context are its own. A task created
 in a shared Group, for example by a tracked send, exists only on the instance
-that created it.
+that created it. Other members can read it there (see Reading tasks, §10).
 
 A shared Group is one Group that several people take part in, each from their
 own CCCC instance on their own computer. The owner creates it and hands out join
@@ -533,6 +533,20 @@ each replica imports the held events that have come due, through the ordinary
 checks, so they are released even while their sender is offline. One fast clock
 therefore cannot win every conflict.
 
+### Reading tasks
+
+Until task replication exists, a member answers `tasks { group_id, task_id? }` from any
+active member with its own tasks: the one with that ID, or its open tasks, newest first, at
+most 100 and with their `total`. The answer holds ID, title, status, assignee, dependencies,
+checklist and a shortened outcome. It never holds notes, which may name local paths, only
+whether there are any. The request changes nothing, and the asker does not store the answer.
+An instance up to version 0.4.87 refuses it, and an offline one does not answer; both are
+reported as unavailable, never as a missing task.
+
+An agent names the sender of the message that mentions the task, because the same task ID on
+another computer is another task. Delivery adds the exact call to messages from other members
+that carry a `task_ref`.
+
 ## 11. Delivery to agents
 
 Each instance delivers only to its own agents, through the existing delivery
@@ -917,6 +931,12 @@ The attachment read `shared_group_attachment_fetch { group_id, sha256, by }`
 materializes a verified attachment for a local user or enabled Group agent.
 It returns `{ available: true }` after success. Web callers need read access
 to the Group. The operation never accepts a file path or a remote target.
+
+`shared_group_task_read { group_id, by, from_actor, task_id? }` reads another member's tasks
+for a local user or enabled Group agent (§10). `from_actor` is an agent of that member or
+`user:<handle>`. It returns `{ member, from_actor, read_only: true, task }`, or `tasks` and
+`total` without `task_id`. Errors are `task_not_found`, `shared_task_unavailable` and
+`invalid_args` for a sender that is not another active member. MCP: `cccc_task` with `from_actor`.
 
 The following administration operations are user-only. The Web endpoints are administrator-only and
 are denied to restricted, anonymous and exhibit sessions.

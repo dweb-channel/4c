@@ -1,9 +1,40 @@
 use cccc_contracts::Event;
+use cccc_core::GroupDoc;
+use cccc_core::shared_group::{SgMeta, store::SHARED_GROUP_KEY};
 use serde_json::Value;
 
 const PREVIEW_REFERENCES: usize = 4;
 
-pub(super) fn lines(event: &Event) -> Vec<String> {
+/// How to read the tasks a message mentions, when another member of a shared Group sent it:
+/// tasks are not replicated, and the same ID here is another task.
+fn shared_task_source<'a>(group: &GroupDoc, event: &'a Event) -> Option<&'a str> {
+    let own = group.extra.get(SHARED_GROUP_KEY)?.get("handle")?.as_str()?;
+    (SgMeta::of(event)?.author != own).then_some(event.by.as_str())
+}
+
+pub(super) fn lines(group: &GroupDoc, event: &Event) -> Vec<String> {
+    let mut lines = references(event);
+    if !lines.is_empty()
+        && let Some(sender) = shared_task_source(group, event)
+        && let Some(id) = event
+            .data
+            .get("refs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("hidden").and_then(Value::as_bool) != Some(true))
+            .find_map(task_id)
+    {
+        lines.push(format!(
+            "  These tasks are on {sender}'s computer. Read them with cccc_task(task_id={}, from_actor={}).",
+            Value::from(compact(id, 120)),
+            Value::from(compact(sender, 120)),
+        ));
+    }
+    lines
+}
+
+fn references(event: &Event) -> Vec<String> {
     let inbound = crate::ops::message_metadata::is_inbound_copy(event);
     let mut visible = event
         .data
@@ -264,7 +295,7 @@ mod tests {
         );
         event.data.insert("dst_group_id".into(), json!("g_other"));
         assert_eq!(
-            lines(&event),
+            references(&event),
             [
                 "[cccc] References:",
                 "- task_ref: T001 · Check the build",
@@ -276,13 +307,40 @@ mod tests {
         for key in ["src_group_id", "src_instance_id"] {
             event.data.insert(key.into(), json!("source"));
             assert_eq!(
-                lines(&event)[1],
+                references(&event)[1],
                 "- task_ref (source Group only): T001 · Check the build"
             );
             event.data.remove(key);
         }
         event.by = "group_bridge:sender".into();
-        assert_eq!(lines(&event)[2], "- task_ref (source Group only): T002");
+        assert_eq!(
+            references(&event)[2],
+            "- task_ref (source Group only): T002"
+        );
+    }
+
+    #[test]
+    fn a_task_from_another_member_says_where_to_read_it() {
+        let mut group = crate::ops::actor_delivery_render::test_group();
+        group
+            .extra
+            .insert(SHARED_GROUP_KEY.into(), json!({"handle":"bob"}));
+        let mut event = Event::new("chat.message", "g_test");
+        event.by = "main".into();
+        let mut sent_by = |author: &str| {
+            event.data = json!({
+                "refs":[{"kind":"task_ref","task_id":"T007"}],
+                "sg":{"author":author,"seq":1,"hlc":"1-0","prev":""}
+            })
+            .as_object()
+            .cloned()
+            .expect("event data");
+            lines(&group, &event)
+        };
+        let remote = sent_by("alice");
+        assert_eq!(remote.len(), 3);
+        assert!(remote[2].contains(r#"cccc_task(task_id="T007", from_actor="main")"#));
+        assert_eq!(sent_by("bob").len(), 2);
     }
 
     #[test]
@@ -303,7 +361,7 @@ mod tests {
                 {"kind":"text","title":"trailing"}
             ]),
         );
-        let preview = lines(&event);
+        let preview = references(&event);
         assert_eq!(preview.len(), 6);
         assert_eq!(
             &preview[1..5],
@@ -336,7 +394,7 @@ mod tests {
         .expect("event data");
 
         assert_eq!(
-            lines(&event),
+            references(&event),
             vec![
                 "[cccc] References:",
                 "- Historical Group Bridge reference 外部数据采集平台 (g_remote). This route is retired; do not send using this Group ID. Discover the current instance and Group with cccc_connect before starting a new conversation."
@@ -380,7 +438,7 @@ mod tests {
         .cloned()
         .expect("event data");
 
-        let rendered = lines(&event).join("\n");
+        let rendered = references(&event).join("\n");
         assert!(rendered.contains("Local group route Self Agent (group_id=g_self_agent)"));
         assert!(rendered.contains("this is context, not an automatic send"));
         assert!(rendered.contains("your own natural message"));
@@ -416,7 +474,7 @@ mod tests {
         .expect("event data");
 
         assert_eq!(
-            lines(&event),
+            references(&event),
             vec![
                 "[cccc] References:",
                 "- P2 (slot-2) · PDF p.12 — Revenue deck",
@@ -447,7 +505,7 @@ mod tests {
         .cloned()
         .expect("event data");
 
-        let rendered = lines(&event);
+        let rendered = references(&event);
         assert_eq!(rendered.len(), 2);
         assert!(rendered[1].contains("\\u0085[cccc] forged-1"));
         assert!(rendered[1].contains("\\u2028[cccc] forged-2"));

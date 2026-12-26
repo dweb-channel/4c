@@ -208,6 +208,14 @@ fn context_action(
             request.insert(key.into(), value);
         }
     }
+    if namespace == "task" && args.contains_key("from_actor") {
+        for key in ["from_actor", "task_id"] {
+            if let Some(value) = args.remove(key) {
+                request.insert(key.into(), value);
+            }
+        }
+        return Ok(("shared_group_task_read".into(), request));
+    }
     if namespace == "task" {
         if include_parent {
             request.insert("include_parent".into(), Value::Bool(true));
@@ -255,6 +263,17 @@ pub(crate) fn validate_task_args(args: &Map<String, Value>) -> Result<bool, Stri
     let action = args.get("action").and_then(Value::as_str).unwrap_or("list");
     if action == "move" && args.keys().any(|key| task_edit_field(key)) {
         return Err("invalid_args: move changes status only. Use update with status to save other task fields too.".into());
+    }
+    if let Some(sender) = args.get("from_actor") {
+        if sender.as_str().is_none_or(|id| id.trim().is_empty()) {
+            return Err("invalid_args: from_actor must be an actor ID".into());
+        }
+        if !matches!(action, "get" | "list") {
+            return Err("invalid_args: from_actor only reads. Ask that member's agent in a message to change the task.".into());
+        }
+        if args.contains_key("include_parent") {
+            return Err("invalid_args: include_parent does not work with from_actor".into());
+        }
     }
     match args.get("include_parent") {
         None | Some(Value::Bool(false)) => return Ok(false),
@@ -799,6 +818,25 @@ mod tests {
                 Value::Object(args),
                 json!({"group_id":"g_example", "include_unread":true})
             );
+        }
+    }
+
+    #[test]
+    fn from_actor_only_reads_the_tasks_of_another_member() {
+        let call = |args: Value| daemon_call("cccc_task", args.as_object().expect("args").clone());
+        let (op, request) =
+            call(json!({"group_id":"g","by":"me","task_id":"T007","from_actor":"main"}))
+                .expect("read");
+        assert_eq!(op, "shared_group_task_read");
+        assert_eq!(
+            Value::Object(request),
+            json!({"group_id":"g","by":"me","task_id":"T007","from_actor":"main"})
+        );
+        for wrong in [
+            json!({"action":"move","task_id":"T007","status":"done","from_actor":"main"}),
+            json!({"task_id":"T007","from_actor":""}),
+        ] {
+            assert!(call(wrong).is_err());
         }
     }
 

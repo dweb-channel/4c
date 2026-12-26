@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 mod tests;
 
 const CATALOG_PAGE_GROUPS: usize = 64;
+/// Members named on a connected Group's row; a read of that Group lists all.
+const MAX_LISTED_MEMBERS: usize = 12;
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
@@ -81,6 +83,26 @@ fn external_groups(
             if cccc_core::direct::binding(home, &remote.instance_id, &relation.id).is_ok() {
                 external.push(json!({"connection_id":relation.id,"instance":cccc_core::direct::instance(remote,&relation.created_at),"group_id":remote.group_id,"title":remote.title,"transport":"direct"}));
             }
+        }
+    }
+    for row in &mut external {
+        let known = cccc_core::connect_catalog::load_scoped(
+            home,
+            row["instance"]["instance_id"].as_str().unwrap_or_default(),
+            row["connection_id"].as_str(),
+        );
+        // Unknown before the first refresh or with an unreadable cache: the row just has none.
+        if let Ok(Some(catalog)) = known
+            && let Some(group) = catalog.groups.first()
+        {
+            row["members"] = group
+                .actors
+                .iter()
+                .filter(|actor| actor.enabled)
+                .take(MAX_LISTED_MEMBERS)
+                .map(|actor| json!({"actor_id":actor.id,"title":actor.title,"role":actor.role}))
+                .collect();
+            row["fresh"] = json!(cccc_core::connect_catalog::is_fresh(&catalog));
         }
     }
     Ok(external)

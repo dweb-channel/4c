@@ -15,6 +15,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "shared_group_workspace" => Operation::new(Policy::ResourceOwned, workspace),
         "shared_group_folder" => Operation::new(Policy::ResourceOwned, folder),
         "shared_group_attachment_fetch" => Operation::new(Policy::ResourceOwned, attachment),
+        "shared_group_task_read" => Operation::new(Policy::ResourceOwned, task_read),
         "shared_group_status" | "shared_group_key_list" | "shared_group_key_copy" => {
             Operation::new(Policy::Read, read)
         }
@@ -56,6 +57,58 @@ fn attachment(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     })
     .map_err(|_| unavailable())?;
     object(json!({"available": true}))
+}
+
+/// A task that another member's agent mentioned, read from that member's computer.
+fn task_read(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
+    let by = required_arg(request, "by")?;
+    let group = super::messaging::load(home, request)?;
+    if by != "user" && !cccc_core::actors::visible(&group).any(|a| a.id == by && a.enabled) {
+        return Err(OpError::new(
+            "permission_denied",
+            "Active Group member required",
+        ));
+    }
+    let sender = required_arg(request, "from_actor")?;
+    let task_id = crate::dispatch::string_arg(request, "task_id")
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty());
+    let unavailable = || {
+        OpError::new(
+            "shared_task_unavailable",
+            format!(
+                "{sender}'s computer did not answer. It may be offline or run an older CCCC version. Ask {sender} in a message instead."
+            ),
+        )
+    };
+    let runtime = tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
+    let answer = tokio::task::block_in_place(|| {
+        runtime.block_on(shared_group_net::read_tasks(
+            home,
+            &group.group_id,
+            &sender,
+            task_id.as_deref(),
+        ))
+    });
+    use shared_group_net::TaskReadError;
+    let mut answer = answer.map_err(|error| match error {
+        TaskReadError::Unavailable => unavailable(),
+        TaskReadError::NotFound => OpError::new(
+            "task_not_found",
+            format!(
+                "task not found on {sender}'s computer: {}",
+                task_id.as_deref().unwrap_or_default()
+            ),
+        ),
+        TaskReadError::Sender(known) if known.is_empty() => OpError::invalid(
+            "from_actor reads tasks of other members in a shared Group; there are none here",
+        ),
+        TaskReadError::Sender(known) => OpError::invalid(format!(
+            "from_actor must be another member's agent: {known}. Leave it out for tasks on this computer."
+        )),
+    })?;
+    answer["from_actor"] = json!(sender);
+    object(answer)
 }
 
 /// The folder every member holds in full and changes directly.

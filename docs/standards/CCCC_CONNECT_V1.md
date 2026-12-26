@@ -377,6 +377,9 @@ target_group_id?, after?, limit? }` checks local Group membership. Without
 `instance_id`, it returns the current remote instances, local instance ID and
 qualification state/expiry. Without membership, the instance-wide directory is
 empty; approved Direct Group pairs remain available in `external_groups`.
+Each `external_groups` row also carries `members`, the first 12 enabled Actors with
+`actor_id`, `title` and `role`, and `fresh`, both from the cached catalog; they are
+absent before the first refresh. Tasks are never readable over Connect.
 An unreadable optional account cache reports `account_error` while preserving
 independently authorized Direct discovery. It never supplies an account grant.
 With `instance_id`, it returns `{ instance, catalog, fresh, next }`, filtering

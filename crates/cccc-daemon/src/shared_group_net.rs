@@ -28,11 +28,13 @@ mod attachments;
 mod conflicts;
 mod departures;
 pub(crate) mod presence;
+mod tasks;
 mod workspace;
 pub(crate) mod workspace_cleanup;
 
 pub use attachments::fetch_attachment;
 pub(crate) use departures::prepare_delete;
+pub use tasks::{TaskReadError, read_tasks};
 pub use workspace::{
     add_folder, close_agent_folder, compare_conflict, continue_draft, decide_deletions,
     folder_change, folder_history, folder_restore, folder_status, has_agent_folder, has_folder,
@@ -242,6 +244,13 @@ pub(crate) enum Request {
     Presence {
         group_id: String,
     },
+    /// One of the member's own tasks, or all its open ones (§10). Read only.
+    /// Unknown up to version 0.4.87.
+    Tasks {
+        group_id: String,
+        #[serde(default)]
+        task_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -275,6 +284,9 @@ pub(crate) enum Response {
     },
     Presence {
         presence: presence::Presence,
+    },
+    Tasks {
+        tasks: tasks::Tasks,
     },
     Refused {
         reason: String,
@@ -431,6 +443,12 @@ pub(crate) fn answer(home: &HomeLayout, peer_key: [u8; 32], request: Request) ->
             |_| refused("unavailable"),
             |presence| Response::Presence { presence },
         ),
+        Request::Tasks { group_id, task_id } => {
+            tasks::serve(home, &peer, &group_id, task_id.as_deref()).map_or_else(
+                |_| refused("unavailable"),
+                |tasks| Response::Tasks { tasks },
+            )
+        }
         Request::Folder { group_id } => {
             let endpoint = (|| {
                 // Members exchange the folder directly now. The earlier service is gone.

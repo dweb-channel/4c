@@ -37,7 +37,7 @@ fn render_message(group: &GroupDoc, event: &Event, reply_closed: bool) -> Option
             .to_owned()
     });
     let mut protocol = protocol_lines(group, event);
-    protocol.extend(references::lines(event));
+    protocol.extend(references::lines(group, event));
     protocol.extend(attachment_lines(event));
     if !protocol.is_empty() {
         if !body.is_empty() {

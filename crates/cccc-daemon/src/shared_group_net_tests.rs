@@ -2210,3 +2210,68 @@ async fn old_member_recovers_join_time_before_first_inbox_read() {
     shutdown(&alice).await;
     shutdown(&bob).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_reads_the_tasks_of_the_computer_they_are_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (alice, bob, id) = alice_and_bob(&tmp, "tasks").await;
+    GroupStore::new(alice.clone())
+        .unwrap()
+        .mutate(&id, |doc| {
+            cccc_core::actors::add(doc, cccc_contracts::Actor::new("main"))
+        })
+        .unwrap();
+    cccc_core::shared_group::agents::publish(&alice, &id).unwrap();
+    let context = |home: &HomeLayout| cccc_core::context::ContextStore::new(home.clone()).unwrap();
+    let create = |home: &HomeLayout, title: &str| {
+        let task = serde_json::json!({"op":"task.create","title":title,"status":"active","outcome":"Merged",
+            "notes":"/Users/alice/private","checklist":[{"text":"build","status":"done"},{"text":"test"}]});
+        context(home)
+            .sync(
+                &id,
+                &[task.as_object().unwrap().clone()],
+                None,
+                "user",
+                false,
+            )
+            .unwrap();
+    };
+    create(&alice, "Alice's");
+    create(&bob, "Bob's");
+    let task = context(&alice).load(&id).unwrap().tasks[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    round(&bob).await;
+
+    let read = read_tasks(&bob, &id, "main", Some(&task)).await.unwrap();
+    assert_eq!(
+        read["task"]["title"], "Alice's",
+        "not the task with this ID here"
+    );
+    assert_eq!(read["task"]["checklist_done"], "1/2");
+    assert_eq!(read["task"]["outcome"], "Merged");
+    assert_eq!(read["task"]["has_notes"], true);
+    assert!(!read.to_string().contains("private"));
+    let open = read_tasks(&bob, &id, "main", None).await.unwrap();
+    assert_eq!(open["total"], 1);
+    assert!(open["tasks"][0].get("checklist").is_none());
+    assert_eq!(
+        read_tasks(&bob, &id, "main", Some("T999")).await,
+        Err(TaskReadError::NotFound)
+    );
+    assert_eq!(
+        read_tasks(&bob, &id, "nobody", None).await,
+        Err(TaskReadError::Sender("main".into()))
+    );
+
+    let outsider = instance(&tmp, "outsider-tasks");
+    let outsider = InstanceIdentity::load(&outsider).unwrap().public_key_b64;
+    assert!(tasks::serve(&alice, &outsider, &id, Some(&task)).is_err());
+    shutdown(&alice).await;
+    assert_eq!(
+        read_tasks(&bob, &id, "main", Some(&task)).await,
+        Err(TaskReadError::Unavailable)
+    );
+    shutdown(&bob).await;
+}

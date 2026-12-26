@@ -12,7 +12,7 @@ const MAX_PAGE_SIZE: usize = 100;
 
 pub(super) fn run(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
-    super::context::load_group(home, &group_id)?;
+    let group = super::context::load_group(home, &group_id)?;
     let contexts = ContextStore::new(home.clone()).map_err(OpError::io)?;
     let mut document = contexts.load(&group_id).map_err(OpError::io)?;
     cccc_core::context::project_task_dependencies(&mut document.tasks);
@@ -20,7 +20,13 @@ pub(super) fn run(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 
     let include_parent = bool_arg(request, "include_parent")?;
     if let Some(task_id) = string_arg(request, "task_id").filter(|value| !value.trim().is_empty()) {
-        return one(&document.tasks, &task_id, version, include_parent);
+        return one(&document.tasks, &task_id, version, include_parent).map_err(|mut error| {
+            let shared = cccc_core::shared_group::store::SHARED_GROUP_KEY;
+            if error.code == "task_not_found" && group.extra.contains_key(shared) {
+                error.message.push_str(". A task that another member's agent mentioned is on that member's computer: pass from_actor with the sender's ID.");
+            }
+            error
+        });
     }
     if include_parent {
         return Err(OpError::invalid("include_parent requires task_id"));

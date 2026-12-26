@@ -120,6 +120,45 @@ fn rule_notice_distinguishes_an_empty_field_from_clearing_rules() {
 }
 
 #[test]
+fn a_brief_names_the_canonical_repositories_and_documents() {
+    let (_temp, home, group_id) = seeded();
+    let write = |fields: Value| {
+        let mut operation = json!({"op":"coordination.brief.update"});
+        operation
+            .as_object_mut()
+            .expect("operation")
+            .extend(fields.as_object().expect("fields").clone());
+        sync(&home, &sync_request(&group_id, json!([operation]), "user"))
+    };
+    let brief = || {
+        ContextStore::new(home.clone())
+            .expect("context store")
+            .load(&group_id)
+            .expect("context")
+            .coordination["brief"]
+            .clone()
+    };
+    let repo = json!({"name":"api","path_or_url":"ssh://git@example.invalid/api","branch":"main"});
+    let doc = json!({"label":"Contract","path_or_url":"docs/api.md","note":"v2"});
+    write(json!({"canonical_repos":[repo],"canonical_docs":[doc]})).expect("anchors");
+    write(json!({"objective":"Ship"})).expect("other fields");
+    assert_eq!(brief()["canonical_repos"], json!([repo]));
+    assert_eq!(brief()["canonical_docs"], json!([doc]));
+    for wrong in [
+        json!("docs"),
+        json!([{"label":"No path"}]),
+        json!([{"label":"x","path_or_url":"y","branch":"main"}]),
+        json!([{"label":"x","path_or_url":"https://token@example.invalid/x"}]),
+        json!([{"label":"x","path_or_url":"ssh://me:secret@example.invalid/x"}]),
+    ] {
+        assert!(write(json!({"canonical_docs":wrong})).is_err(), "{wrong}");
+    }
+    assert_eq!(brief()["canonical_docs"], json!([doc]));
+    write(json!({"canonical_docs":[]})).expect("clear");
+    assert!(brief().get("canonical_docs").is_none());
+}
+
+#[test]
 fn rule_notice_tracks_committed_constraints() {
     let (_temp, home, group_id) = seeded();
     let update = |rule: &str| json!({"op":"coordination.brief.update","constraints":[rule]});

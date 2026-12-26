@@ -323,7 +323,8 @@ async fn call_scoped(
             if name == "cccc_backlog" {
                 crate::backlog_projection::apply(&mut result, &arguments)?;
             }
-            if name == "cccc_task" {
+            // Another member's tasks arrive as the short read-only view already.
+            if name == "cccc_task" && op != "shared_group_task_read" {
                 postprocess_task_result(&mut result, &arguments)?;
                 if is_task_mail_boundary(&arguments) {
                     let group_id = arguments
