@@ -362,7 +362,10 @@ fn payload(home: &HomeLayout, group: &GroupDoc, by: &str) -> Result<Value, OpErr
                     GroupState::Paused => Some("group_paused"),
                     GroupState::Stopped => Some("group_stopped"),
                     GroupState::Idle if id == "standup" => Some("idle_standup"),
-                    _ => None,
+                    _ => rule
+                        .as_object()
+                        .is_some_and(|rule| cccc_core::automation::lacks_recipient(group, rule))
+                        .then_some("no_recipient"),
                 }
             } else {
                 None

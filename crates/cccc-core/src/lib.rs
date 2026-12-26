@@ -50,6 +50,7 @@ pub mod group;
 pub mod group_bridge_retirement;
 pub mod group_copy;
 mod group_delete;
+pub mod group_disk;
 pub mod group_prompts;
 pub mod group_scope;
 pub mod home;

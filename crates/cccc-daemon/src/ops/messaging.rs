@@ -1485,6 +1485,34 @@ pub(super) fn append_local_reply_request_cancel(
     append(home, group_id, "chat.reply_request.cancelled", by, data)
 }
 
+/// Idempotently closes an open local reply request as `system` with a machine-readable reason.
+/// Returns `Ok(None)` when the source event already has a cancellation record.
+pub(super) fn append_system_reply_request_cancel(
+    home: &HomeLayout,
+    group_id: &str,
+    source_event_id: &str,
+    reason: &str,
+) -> Result<Option<Event>, OpError> {
+    let path = store(home)?.ledger_path(group_id).map_err(OpError::io)?;
+    if super::message_idempotency::find_cancellation(&path, source_event_id)
+        .map_err(OpError::io)?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let mut data = Map::new();
+    data.insert("source_event_id".into(), json!(source_event_id));
+    data.insert("reason".into(), json!(reason));
+    append(
+        home,
+        group_id,
+        "chat.reply_request.cancelled",
+        "system",
+        data,
+    )
+    .map(Some)
+}
+
 fn message_deliver(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let mut group = load(home, request)?;
     let source_event_id = required_arg(request, "source_event_id")?;
@@ -1817,7 +1845,11 @@ fn append_in_scope(
             OpError::io(error)
         }
     })?;
-    Ok(stored.unwrap_or(event))
+    let stored = stored.unwrap_or(event);
+    if cccc_core::user_requests::is_request(&stored) {
+        crate::server_apns_wake::notify_urgent_change();
+    }
+    Ok(stored)
 }
 
 /// Fails a message write whose request carries a top-level key its operation

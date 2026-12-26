@@ -36,6 +36,7 @@ fn test_state(home: HomeLayout) -> AppState {
         push: Default::default(),
         relay: Default::default(),
         lan_routes: Default::default(),
+        auth_rate_limit: Default::default(),
         home,
     }
 }

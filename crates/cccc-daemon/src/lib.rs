@@ -106,7 +106,7 @@ pub mod experimental_codex_voice {
     };
     pub use crate::ops::codex_voice_lifecycle::{
         AnalystCompletionSource, AnalystLifecycleEvent, AnalystTurnOrigin, GroupWaitDeadline,
-        InputCancelReport, VoiceDelegationAdmission,
+        InputCancelReport, LiveTurn, VoiceDelegationAdmission,
     };
     pub use crate::ops::hermes_runtime::{
         HermesLaunchFailure, check_hermes_profile,

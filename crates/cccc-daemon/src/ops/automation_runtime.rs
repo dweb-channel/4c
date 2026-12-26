@@ -107,6 +107,7 @@ pub(crate) fn apply_maintenance(
     home: &HomeLayout,
     prepared: PreparedMaintenance,
     observed: &OwnerObservations,
+    expire_requests: bool,
     cancelled: &AtomicBool,
 ) {
     let group_id = &prepared.group.group_id;
@@ -119,6 +120,9 @@ pub(crate) fn apply_maintenance(
     let current = group == prepared.group && observed.is_current();
     if current {
         observed.with_scope(|| super::group_terminal::refresh_invitation(home, &group));
+    }
+    if expire_requests && !cancelled.load(Ordering::Acquire) {
+        let _ = super::reply_requests::expire_stale_user_requests(home, group_id);
     }
     actor_delivery::apply_drain(home, &group, observed, prepared.drain, current);
     run_tick(

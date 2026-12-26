@@ -159,7 +159,9 @@ impl CompanionDeviceStore {
         };
 
         self.mutate_sessions(|doc| {
-            prune_expired_sessions(doc, now);
+            // Generating a new pairing code immediately invalidates any prior
+            // unconsumed pairing session so refreshed QR codes cannot coexist.
+            doc.sessions.clear();
             doc.sessions.insert(pairing_id.clone(), entry);
             Ok(())
         })?;
@@ -225,6 +227,18 @@ impl CompanionDeviceStore {
             host_e2ee_public_key,
             relay_reachable,
             qr_payload,
+        })
+    }
+
+    /// Immediately invalidates every outstanding pairing session under the
+    /// exclusive session lock and returns how many unexpired sessions were revoked.
+    pub fn revoke_all_pairing_sessions(&self) -> io::Result<usize> {
+        let now = Utc::now();
+        self.mutate_sessions(|doc| {
+            prune_expired_sessions(doc, now);
+            let revoked = doc.sessions.len();
+            doc.sessions.clear();
+            Ok(revoked)
         })
     }
 
@@ -799,6 +813,67 @@ mod tests {
                 issue_device_token: Some(false),
             })
             .expect_err("exhausted session must be removed");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn creating_new_pairing_invalidates_previous_and_manual_revoke_clears_all() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let store = CompanionDeviceStore::new(home).expect("store");
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("keypair");
+        let pk = base64::engine::general_purpose::STANDARD.encode(keypair.public_key().as_ref());
+
+        let first = store
+            .create_pairing_session(PairingSessionCreateRequest::default())
+            .expect("first pairing");
+        let second = store
+            .create_pairing_session(PairingSessionCreateRequest::default())
+            .expect("second pairing");
+        assert_ne!(first.pairing_id, second.pairing_id);
+
+        // First pairing session must already be invalidated by creating the second.
+        let first_mat =
+            pairing_signing_material(&first.pairing_id, &first.pairing_code, &first.host_id);
+        let first_sig = base64::engine::general_purpose::STANDARD.encode(keypair.sign(&first_mat));
+        let err = store
+            .exchange_pairing(PairingExchangeRequest {
+                pairing_id: first.pairing_id,
+                pairing_code: first.pairing_code,
+                device_name: "Old Phone".into(),
+                public_key: pk.clone(),
+                signature: first_sig,
+                issue_device_token: Some(false),
+            })
+            .expect_err("refreshed pairing must invalidate previous session");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+
+        // Manual revoke clears the remaining active pairing session and reports count.
+        assert_eq!(
+            store.revoke_all_pairing_sessions().expect("revoke first"),
+            1
+        );
+        assert_eq!(
+            store.revoke_all_pairing_sessions().expect("revoke empty"),
+            0
+        );
+
+        let second_mat =
+            pairing_signing_material(&second.pairing_id, &second.pairing_code, &second.host_id);
+        let second_sig =
+            base64::engine::general_purpose::STANDARD.encode(keypair.sign(&second_mat));
+        let err = store
+            .exchange_pairing(PairingExchangeRequest {
+                pairing_id: second.pairing_id,
+                pairing_code: second.pairing_code,
+                device_name: "Revoked Phone".into(),
+                public_key: pk,
+                signature: second_sig,
+                issue_device_token: Some(false),
+            })
+            .expect_err("manually revoked pairing must fail");
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }

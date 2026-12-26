@@ -153,6 +153,10 @@ impl AccessTokenStore {
         })
     }
 
+    /// Minimum length enforced for caller-supplied custom access tokens.
+    /// Existing stored tokens shorter than this remain valid on `lookup`.
+    pub const MIN_CUSTOM_TOKEN_LEN: usize = 16;
+
     pub fn create(
         &self,
         user_id: &str,
@@ -164,10 +168,19 @@ impl AccessTokenStore {
         if user_id.is_empty() {
             return Err(io::Error::other("user_id is required"));
         }
+        let explicit_custom = custom_token
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(custom) = explicit_custom
+            && custom.chars().count() < Self::MIN_CUSTOM_TOKEN_LEN
+        {
+            return Err(io::Error::other(format!(
+                "access token must be at least {} characters",
+                Self::MIN_CUSTOM_TOKEN_LEN
+            )));
+        }
         self.mutate(|document| {
-            let token = custom_token
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
+            let token = explicit_custom
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("acc_{}", Uuid::new_v4().simple()));
             if !valid_bearer_token(&token) {
@@ -410,5 +423,41 @@ mod tests {
             .delete(&admin.token_id())
             .expect_err("last admin must remain");
         assert!(is_last_admin_required(&error));
+    }
+
+    #[test]
+    fn custom_token_requires_at_least_16_chars_without_breaking_short_stored_tokens() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let store = AccessTokenStore::new(home).expect("store");
+
+        let err = store
+            .create("admin", Vec::new(), true, Some("short_15_chars!"))
+            .expect_err("15-char custom token must be rejected");
+        assert!(
+            err.to_string()
+                .contains("access token must be at least 16 characters"),
+            "{err}"
+        );
+
+        let created = store
+            .create("admin", Vec::new(), true, Some("valid_16_chars__"))
+            .expect("16-char custom token must succeed");
+        assert_eq!(created.token, "valid_16_chars__");
+
+        // Pre-existing short token stored on disk remains readable via lookup.
+        std::fs::write(
+            temp.path().join("access_tokens.yaml"),
+            concat!(
+                "oldshort:\n",
+                "  user_id: legacy\n",
+                "  allowed_groups: []\n",
+                "  is_admin: true\n",
+                "  created_at: '2026-01-01T00:00:00Z'\n",
+                "  updated_at: '2026-01-01T00:00:00Z'\n",
+            ),
+        )
+        .expect("write legacy");
+        assert!(store.lookup("oldshort").expect("lookup").is_some());
     }
 }

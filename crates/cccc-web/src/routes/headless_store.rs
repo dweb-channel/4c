@@ -4,9 +4,10 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-pub const REPLAY_LINE_LIMIT: usize = 400;
+/// Kept per actor, so busy members never push another one's turn out.
+pub const REPLAY_ACTOR_LIMIT: usize = 400;
 const REVERSE_READ_CHUNK_BYTES: usize = 64 * 1024;
-const MAX_REPLAY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_REPLAY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INCREMENTAL_READ_BYTES: usize = 1024 * 1024;
 const MAX_EVENT_LINE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -52,7 +53,7 @@ impl HeadlessEventTail {
         let (pending, dropping_oversized_line) = unfinished_tail(&mut file, offset)?;
         let replay_end = offset.saturating_sub(pending.len() as u64);
         let events = if replay {
-            replay_events_from_file(&mut file, replay_end, REPLAY_LINE_LIMIT)?
+            replay_events_from_file(&mut file, replay_end)?
         } else {
             Vec::new()
         };
@@ -144,41 +145,24 @@ fn unfinished_tail(file: &mut File, end: u64) -> io::Result<(Vec<u8>, bool)> {
     Ok((chunks.concat(), false))
 }
 
-fn replay_events_from_file(file: &mut File, end: u64, limit: usize) -> io::Result<Vec<Value>> {
-    if end == 0 || limit == 0 {
+fn replay_events_from_file(file: &mut File, end: u64) -> io::Result<Vec<Value>> {
+    if end == 0 {
         return Ok(Vec::new());
     }
-    let mut position = end;
-    let mut newline_count = 0usize;
-    let mut chunks = Vec::new();
-    let mut bytes_read = 0usize;
-    while position > 0 && newline_count <= limit && bytes_read < MAX_REPLAY_BYTES {
-        let chunk_len = position.min(REVERSE_READ_CHUNK_BYTES as u64) as usize;
-        let chunk_len = chunk_len.min(MAX_REPLAY_BYTES - bytes_read);
-        position -= chunk_len as u64;
-        file.seek(SeekFrom::Start(position))?;
-        let mut chunk = vec![0; chunk_len];
-        file.read_exact(&mut chunk)?;
-        newline_count += chunk.iter().filter(|byte| **byte == b'\n').count();
-        bytes_read += chunk_len;
-        chunks.push(chunk);
-    }
-    chunks.reverse();
-    let bytes = chunks.concat();
-    let mut lines = bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-        .collect::<Vec<_>>();
-    if position > 0 && !bytes.starts_with(b"\n") && !lines.is_empty() {
-        lines.remove(0);
-    }
-    let start = lines.len().saturating_sub(limit);
-    Ok(project_replay_events(
-        lines[start..]
+    let position = end.saturating_sub(MAX_REPLAY_BYTES);
+    file.seek(SeekFrom::Start(position))?;
+    let mut bytes = vec![0; (end - position) as usize];
+    file.read_exact(&mut bytes)?;
+    // The first line of a cut read may have lost its beginning.
+    let whole = if position == 0 {
+        0
+    } else {
+        bytes
             .iter()
-            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-            .collect(),
-    ))
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |index| index + 1)
+    };
+    Ok(project_replay_events(parse_json_lines(&bytes[whole..])))
 }
 
 fn parse_json_lines(bytes: &[u8]) -> Vec<Value> {
@@ -190,6 +174,7 @@ fn parse_json_lines(bytes: &[u8]) -> Vec<Value> {
         .collect()
 }
 
+/// Each actor's latest turn: its start and its newest events.
 fn project_replay_events(events: Vec<Value>) -> Vec<Value> {
     let mut active_start = BTreeMap::<String, usize>::new();
     let mut latest_completed_start = BTreeMap::<String, usize>::new();
@@ -230,17 +215,27 @@ fn project_replay_events(events: Vec<Value>) -> Vec<Value> {
     if replay_start.is_empty() {
         return Vec::new();
     }
+    let mut kept = BTreeMap::<&str, usize>::new();
+    let mut keep = vec![false; events.len()];
+    for (index, event) in events.iter().enumerate().rev() {
+        let Some((actor_id, start)) = event
+            .get("actor_id")
+            .and_then(Value::as_str)
+            .and_then(|actor_id| Some((actor_id, *replay_start.get(actor_id)?)))
+        else {
+            continue;
+        };
+        let count = kept.entry(actor_id).or_default();
+        // The start always stays: without it the turn is not shown at all.
+        if index == start || (index > start && *count + 1 < REPLAY_ACTOR_LIMIT) {
+            *count += 1;
+            keep[index] = true;
+        }
+    }
     events
         .into_iter()
-        .enumerate()
-        .filter(|(index, event)| {
-            event
-                .get("actor_id")
-                .and_then(Value::as_str)
-                .and_then(|actor_id| replay_start.get(actor_id))
-                .is_some_and(|start| index >= start)
-        })
-        .map(|(_, event)| event)
+        .zip(keep)
+        .filter_map(|(event, keep)| keep.then_some(event))
         .collect()
 }
 
@@ -306,7 +301,31 @@ mod tests {
     }
 
     #[test]
-    fn replay_keeps_cancelled_turn_when_its_start_is_outside_the_tail_window() {
+    fn replay_keeps_a_quiet_turn_while_another_member_is_busy() {
+        let dir = tempfile::tempdir().expect("temporary group");
+        let path = dir.path().join("events.jsonl");
+        for kind in ["headless.turn.started", "headless.activity.started"] {
+            append(&path, &json!({"actor_id":"quiet","type":kind,"data":{}}));
+        }
+        append(
+            &path,
+            &json!({"actor_id":"busy","type":"headless.turn.started","data":{}}),
+        );
+        for index in 0..900 {
+            append(
+                &path,
+                &json!({"actor_id":"busy","type":"headless.message.delta","data":{"index":index}}),
+            );
+        }
+
+        let events = read_replay_events(&path).expect("read replay events");
+        let of = |actor: &str| events.iter().filter(|e| e["actor_id"] == actor).count();
+        assert_eq!(of("quiet"), 2);
+        assert_eq!(of("busy"), super::REPLAY_ACTOR_LIMIT);
+    }
+
+    #[test]
+    fn replay_keeps_the_start_and_newest_events_of_a_long_cancelled_turn() {
         let dir = tempfile::tempdir().expect("temporary group");
         let path = dir.path().join("events.jsonl");
         append(
@@ -326,9 +345,10 @@ mod tests {
 
         let (mut tail, snapshot) =
             HeadlessEventTail::open(path, true).expect("open cancelled turn replay");
-        assert_eq!(snapshot.len(), super::REPLAY_LINE_LIMIT);
+        assert_eq!(snapshot.len(), super::REPLAY_ACTOR_LIMIT);
         assert!(snapshot.iter().all(|event| event["actor_id"] == "a"));
-        assert_eq!(snapshot[0]["data"]["index"], 6);
+        assert_eq!(snapshot[0]["type"], "headless.turn.started");
+        assert_eq!(snapshot[1]["data"]["index"], 7);
         assert_eq!(
             snapshot.last().expect("cancelled turn")["type"],
             "headless.turn.cancelled"

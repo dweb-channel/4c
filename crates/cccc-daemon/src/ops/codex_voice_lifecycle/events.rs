@@ -182,6 +182,7 @@ impl AnalystLifecycle {
             message: String::new(),
             completed_text: String::new(),
             result_overflowed: false,
+            work: Default::default(),
         });
         let receipt = TurnReceipt {
             delegation_id: state
@@ -231,6 +232,7 @@ impl AnalystLifecycle {
         else {
             return;
         };
+        active.work.observe(&self.private, &event, turn_id);
         if let ProtocolEvent::MessageDelta { item, delta } = event {
             // Structured Codex sends no final message: its last one is the
             // answer, as it is for the terminal.

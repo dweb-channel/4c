@@ -297,6 +297,11 @@ replay authority.
 
 ## Observations, exit and recovery
 
+An owner whose instance lock file is missing or replaced at its path for about
+30 seconds (three checks, 10 seconds apart) treats its `CCCC_HOME` as deleted. No
+daemon could find it again, so it stops its members and exits, forcing the stop
+if it takes over 10 seconds. A permission or I/O error is not a deletion.
+
 Finite synchronous list projections and the read phase of a lifecycle request
 may share one snapshot per owner instance. Outside that scope, observations
 read the owner directly. Writes invalidate the current request's projection.

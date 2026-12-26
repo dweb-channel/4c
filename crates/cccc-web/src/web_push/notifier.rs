@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use cccc_client::DaemonClient;
+use cccc_contracts::needs_you::{NeedsYouItem, NeedsYouKind, NeedsYouSummary};
 use cccc_contracts::{DaemonRequest, Event, reply_question};
 use cccc_core::access_tokens::AccessTokenStore;
 use cccc_core::ledger::{self, LedgerFollower};
@@ -502,6 +503,10 @@ struct Notifier {
     retry: Option<Instant>,
     /// Cleared when no subscription is left, which stops the following.
     active: bool,
+    /// Baseline and seen fingerprints for live urgent Needs You items
+    /// (`waiting_approval` / `member_error`) pulled from `needs_you_summary`.
+    urgent_seeded: bool,
+    urgent_seen: HashSet<String>,
 }
 
 /// Whether a subscription may be sent a notification about a Group now.
@@ -532,6 +537,8 @@ impl Notifier {
             failures: HashMap::new(),
             retry: None,
             active: false,
+            urgent_seeded: false,
+            urgent_seen: HashSet::new(),
         };
         // Bindings that cannot be read now are not taken for none: they
         // would be sent what was written before this process started.
@@ -617,6 +624,9 @@ impl Notifier {
             Err(error) => tracing::warn!(%error, "could not list the Groups to follow"),
         }
         self.send(&key, &subscriptions, owed).await;
+        // Seed urgent Needs You baseline (approvals & member errors) so
+        // pre-existing items do not flood subscribers on startup.
+        self.sync_urgent_needs().await;
     }
 
     fn sleep(&mut self) {
@@ -629,6 +639,8 @@ impl Notifier {
         self.failures.clear();
         self.listed = false;
         self.retry = None;
+        self.urgent_seeded = false;
+        self.urgent_seen.clear();
     }
 
     /// A ledger the feed reported as changed.
@@ -645,6 +657,11 @@ impl Notifier {
             self.pending.retain(|_, requests| !requests.is_empty());
             self.reschedule();
             return;
+        }
+        if event.kind == "actor.activity"
+            && event.data.get("needs_you_changed") == Some(&Value::Bool(true))
+        {
+            self.sync_urgent_needs().await;
         }
         if self.groups.contains_key(&group_id) {
             self.follow(&group_id).await;
@@ -663,6 +680,10 @@ impl Notifier {
     async fn sweep(&mut self) {
         if let Ok(false) = self.subscribed() {
             self.active = false;
+            return;
+        }
+        self.sync_urgent_needs().await;
+        if !self.active {
             return;
         }
         let followed = self.groups.keys().cloned().collect::<Vec<_>>();
@@ -1390,6 +1411,100 @@ impl Notifier {
         }
     }
 
+    /// Pulls live `waiting_approval` and `member_error` items from daemon's
+    /// unified `needs_you_summary` and notifies eligible Web Push subscribers
+    /// for newly arrived items.
+    async fn sync_urgent_needs(&mut self) {
+        let Some(raw) = call(&self.client, "needs_you_summary", Map::new()).await else {
+            return;
+        };
+        let Ok(summary) = serde_json::from_value::<NeedsYouSummary>(Value::Object(raw)) else {
+            return;
+        };
+        let mut current = HashSet::new();
+        let mut newly_arrived = Vec::new();
+        for item in summary.items {
+            if !matches!(
+                item.kind,
+                NeedsYouKind::WaitingApproval | NeedsYouKind::MemberError
+            ) {
+                continue;
+            }
+            let fp = urgent_item_fingerprint(&item);
+            if self.urgent_seeded && !self.urgent_seen.contains(&fp) {
+                newly_arrived.push((fp.clone(), item));
+            }
+            current.insert(fp);
+        }
+        self.urgent_seen = current;
+        if !self.urgent_seeded {
+            self.urgent_seeded = true;
+            return;
+        }
+        if newly_arrived.is_empty() {
+            return;
+        }
+        let Some((key, subscriptions)) = self.bindings() else {
+            return;
+        };
+        let mut names = HashMap::new();
+        for (_, item) in &newly_arrived {
+            if !names.contains_key(&item.group_id) {
+                names.insert(item.group_id.clone(), self.group_names(&item.group_id));
+            }
+        }
+        let reports =
+            join_all(subscriptions.iter().map(|subscription| {
+                self.send_urgent_to(&key, subscription, &newly_arrived, &names)
+            }))
+            .await;
+        self.apply(reports);
+    }
+
+    async fn send_urgent_to(
+        &self,
+        key: &VapidKey,
+        subscription: &Subscription,
+        items: &[(String, NeedsYouItem)],
+        names: &HashMap<String, GroupNames>,
+    ) -> Report {
+        let mut report = Report {
+            binding: subscription.binding.clone(),
+            ..Report::default()
+        };
+        if self.broken.contains(&subscription.binding) {
+            return report;
+        }
+        for (fp, item) in items {
+            match self.permit(subscription, &item.group_id, true) {
+                Permit::Send => {}
+                Permit::Skip | Permit::Unknown => continue,
+                Permit::Gone => {
+                    report.gone = true;
+                    break;
+                }
+            }
+            let group_names = names.get(&item.group_id);
+            let Some(payload) = urgent_payload(item, fp, group_names, &subscription.origin) else {
+                continue;
+            };
+            match self.sender.send(key, subscription, &payload).await {
+                Outcome::Accepted | Outcome::Refused => {
+                    report.answered = true;
+                }
+                Outcome::Gone => {
+                    report.gone = true;
+                    break;
+                }
+                Outcome::Retry => {
+                    report.failed = true;
+                    break;
+                }
+            }
+        }
+        report
+    }
+
     fn group_names(&self, group_id: &str) -> GroupNames {
         let group = GroupStore::new(self.home.clone()).and_then(|store| store.load(group_id));
         match group {
@@ -1515,6 +1630,73 @@ fn payload(event: &Event, request: bool, title: &str, body: &str, origin: &str) 
                 "kind": if request { "request" } else { "message" },
                 "group_id": event.group_id,
                 "event_id": event.id,
+            },
+        },
+    });
+    Some(envelope.to_string().into_bytes())
+}
+
+fn urgent_item_fingerprint(item: &NeedsYouItem) -> String {
+    match item.kind {
+        NeedsYouKind::WaitingApproval => {
+            let req = item.action_payload["request_id"]
+                .as_str()
+                .unwrap_or(&item.since);
+            format!("approval:{}:{}:{req}", item.group_id, item.actor_id)
+        }
+        NeedsYouKind::MemberError => {
+            format!("error:{}:{}:{}", item.group_id, item.actor_id, item.since)
+        }
+        _ => format!("{:?}:{}:{}", item.kind, item.group_id, item.since),
+    }
+}
+
+fn urgent_payload(
+    item: &NeedsYouItem,
+    fingerprint: &str,
+    names: Option<&GroupNames>,
+    origin: &str,
+) -> Option<Vec<u8>> {
+    if !is_page_origin(origin) {
+        return None;
+    }
+    let mut navigate = url::Url::parse(origin).ok()?.join("/ui/").ok()?;
+    navigate
+        .query_pairs_mut()
+        .append_pair("group", &item.group_id);
+    let group_title = names.map_or(item.group_id.as_str(), |n| n.title.as_str());
+    let actor_label = names
+        .and_then(|n| n.actors.get(&item.actor_id))
+        .map_or(item.actor_id.as_str(), String::as_str);
+    let (prefix, kind_str) = match item.kind {
+        NeedsYouKind::WaitingApproval => ("Approval needed", "approval"),
+        NeedsYouKind::MemberError => ("Member error", "member_error"),
+        _ => ("Needs attention", "request"),
+    };
+    let title = shorten(
+        &format!("{prefix} · {group_title} · {actor_label}"),
+        TITLE_CHARS,
+    );
+    let body = shorten(
+        if item.summary.trim().is_empty() {
+            prefix
+        } else {
+            &item.summary
+        },
+        BODY_CHARS,
+    );
+    let envelope = json!({
+        "web_push": 8030,
+        "notification": {
+            "title": title,
+            "body": body,
+            "navigate": navigate.as_str(),
+            "tag": fingerprint,
+            "data": {
+                "v": 1,
+                "kind": kind_str,
+                "group_id": item.group_id,
+                "actor_id": item.actor_id,
             },
         },
     });

@@ -883,6 +883,14 @@ cannot confirm retirement, `chet_stop_failed` preserves the pause and the
 same owner for retry. An interrupted HTTP caller does not cancel an admitted
 start or stop. Read-only Web and exhibit cannot perform these actions.
 
+Status also includes `live`, the running turn as it stands: `turn_id`,
+`input_ids`, a `revision` that grows with each change, `thinking` (the last
+8 KB, with `thinking_truncated`), `activities` (the newest 40, with the fields
+of `headless.activity.*` and the `ts` each began) and the answer `text` so far.
+It is `null` or absent when no turn runs, when the turn handles a member's
+private result, or when the holder is from an earlier version. It is kept in
+memory only; `history` has the result. Private values are redacted.
+
 After a failed launch while resuming a materialized ACP or Pi session,
 status MAY offer an opaque `fresh_start_token` when there is no owner or
 active call. The offer MUST NOT disclose a provider session ID, authorize
@@ -2995,7 +3003,28 @@ Result:
 { group_id: string; group: Record<string, unknown>; event: CCCSEventV1 }
 ```
 
+#### `group_delete_preview`
+
+Read-only. Tells the user what `group_delete` would affect.
+
+Args:
+```ts
+{ group_id: string; by?: string }
+```
+
+Result, besides the shared-folder fields:
+```ts
+{
+  group_id: string
+  reclaimable_bytes: number  // disk space of the Group directory and its browser data;
+                             // excludes a managed shared folder and project files
+}
+```
+
 #### `group_delete`
+
+Also removes the Group's own browser data under `CCCC_HOME`. Sign-ins shared between
+Groups stay. Leftover browser files do not fail the deletion.
 
 Args:
 ```ts
@@ -4749,7 +4778,7 @@ Result:
     last_fired_at: string // scheduling baseline, not proof of a previous run
     last_run_at: string | null // RFC3339; notification committed to ledger
     last_run_kind: "scheduled" | "manual" | null
-    suppressed_reason: "group_paused" | "group_stopped" | "idle_standup" | null
+    suppressed_reason: "group_paused" | "group_stopped" | "idle_standup" | "no_recipient" | null
     last_error_at: string
     last_error: string
     next_fire_at: string
@@ -4838,8 +4867,10 @@ Notes:
   `completed` may include a missed one-time rule; `completed_at` is empty when
   no actual completion time can be established.
 - An enabled, incomplete rule reports `suppressed_reason` and no `next_fire_at`
-  while the Group is paused or stopped, or while the built-in `standup` is
-  suppressed by an idle Group. This uses the daemon Group state, not the Web
+  while the Group is paused or stopped, while the built-in `standup` is
+  suppressed by an idle Group, or while a notification rule has no enabled
+  recipient (`no_recipient`). A due rule without a recipient stays due and is
+  sent once one is enabled. This uses the daemon Group state, not the Web
   activity projection. Disabled or completed rules have no suppression reason.
 - For a rule that is already due, `next_fire_at` is the time its firing was
   owed, at or before `server_now`. This happens, for example, when an interval
@@ -6061,7 +6092,7 @@ Notes:
 
 - Managed protocol output received before a protocol-originated request is admitted MUST be buffered within fixed byte and event-count bounds. This rule applies to Voice Analyst and internal control requests; Actor message delivery uses the native-TUI rule above. Once the provider authoritatively accepts a protocol request, CCCC MUST publish buffered lifecycle updates in order. A bounded post-response drain MAY be enabled only as an explicit provider-specific normalization policy.
 - Voice result projection MUST reconcile the authoritative final with the exact already-projected prefix. A different final MUST NOT be discarded merely because progress was streamed. Result accumulation is bounded to 32 KiB; overflow without a bounded authoritative final MUST settle as `result_too_large`, not as successful truncated output. The Voice port MUST report that limitation without terminating the warm Analyst or the audio call. Context sends, provider context receipts, and completed speech turns MUST remain distinct observations; receipt absence MUST NOT trigger blind replay, and receipt presence MUST NOT be treated as proof that every fact was spoken.
-- Managed-runtime preview restoration and live activity MUST remain distinct for every supported Runtime. The Web `/api/v1/groups/{group_id}/headless/stream` (and `codex/stream` alias), with default `replay=true`, first emits one `headless.snapshot` SSE frame containing `{events:[...]}` from the bounded retained journal. Subsequent `headless` frames carry only increments after that same captured file boundary; `replay=false` omits the initial snapshot. The standalone snapshot GET remains a read-only inspection API. An unfinished journal line at attachment MUST be retained until complete, not skipped between snapshot and tail. Consumers MUST apply each stable journal event ID at most once before delta accumulation or lifecycle effects. If received IDs survive a disconnect or Group switch, consumers MUST preserve their pending projections as well; the Web consumer flushes buffered text and activities to their original Group before cleanup. Restored history MUST NOT trigger fresh progress bubbles, change message-read state, or start Runtime work. Dock bubbles show bounded recent live progress per Actor; full transcripts remain available in the inspector/TUI. Reconnecting, projecting the same completion, or evicting a UI cache MUST NOT revive stale progress as a new notification.
+- Managed-runtime preview restoration and live activity MUST remain distinct for every supported Runtime. The Web `/api/v1/groups/{group_id}/headless/stream` (and `codex/stream` alias), with default `replay=true`, first emits one `headless.snapshot` SSE frame containing `{events:[...]}` from the bounded retained journal: each Actor's latest turn, with its start and newest events, bounded per Actor so busy members cannot displace another one's running turn. Subsequent `headless` frames carry only increments after that same captured file boundary; `replay=false` omits the initial snapshot. The standalone snapshot GET remains a read-only inspection API. An unfinished journal line at attachment MUST be retained until complete, not skipped between snapshot and tail. Consumers MUST apply each stable journal event ID at most once before delta accumulation or lifecycle effects. If received IDs survive a disconnect or Group switch, consumers MUST preserve their pending projections as well; the Web consumer flushes buffered text and activities to their original Group before cleanup. Restored history MUST NOT trigger fresh progress bubbles, change message-read state, or start Runtime work. Dock bubbles show bounded recent live progress per Actor; full transcripts remain available in the inspector/TUI. Reconnecting, projecting the same completion, or evicting a UI cache MUST NOT revive stale progress as a new notification.
 - Context delivery is separate from Runtime input admission and Provider speech scheduling. The browser MUST deliver checked context in order without waiting for user or assistant speech to finish; the Provider owns speaking and yielding to interruptions. Adjacent unsent fragments with the same context/delegation envelope MAY be joined without truncation, subject to the final append-size limit below. Missing speech transitions or context receipts MUST NOT block later context, trigger blind replay, or discard positively unsent results. A completed speech turn does not prove that all source facts were spoken. This delivery policy MUST NOT delay Analyst inputs or intercept provider delegations.
 - The browser Voice control socket MAY report `provider_error` with an `error` object containing bounded provider `code`, `type`, `event_id`, and `param` identifiers. This is transport diagnostics only: it MUST NOT start, cancel, or replay Analyst work. The Web port MUST validate these identifiers and correlate its diagnostic with the active call generation; it MUST NOT log arbitrary browser payloads, provider error messages, or credentials. The browser MUST distinguish a provider error from an Analyst failure and retain the provider code in its visible error when available. Error reporting alone MUST NOT change provider recovery policy.
 - Actor start, restart, new-session, and daemon restoration MUST NOT submit a model turn solely to initialize an Actor or materialize a provider session. They create or resume the daemon-owned control session and attach its native terminal while the model remains idle. Only real input—a pending CCCC delivery or human terminal input—may start model work. The CCCC startup prompt MUST be deferred to and combined with the first successfully accepted CCCC delivery, MUST NOT be sent as a standalone turn, and MUST remain pending if that delivery is not accepted. Recovery of an actual pending Send is a valid work trigger; lifecycle operations alone are not.
@@ -9517,6 +9548,7 @@ Result:
     title: string
     status: string
     assignee?: string | null
+    waiting_on?: string | null
     parent_id?: string | null
   }>
 }

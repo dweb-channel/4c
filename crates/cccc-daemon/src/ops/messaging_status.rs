@@ -80,6 +80,29 @@ pub(super) fn user_request(
     })?
 }
 
+/// Batch-evaluates `Requester` for open user reply requests in a single ledger pass.
+pub(super) fn user_request_requesters(
+    home: &HomeLayout,
+    group_id: &str,
+    event_ids: &[String],
+) -> Result<HashMap<String, Requester>, OpError> {
+    if event_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    StatusSnapshot::with(home, group_id, event_ids, |snapshot| {
+        let mut out = HashMap::with_capacity(event_ids.len());
+        for event_id in event_ids {
+            let requester = snapshot
+                .positions
+                .get(event_id)
+                .and_then(|&position| snapshot.events.get(position))
+                .map_or(Requester::Unknown, |target| snapshot.requester(target));
+            out.insert(event_id.clone(), requester);
+        }
+        out
+    })
+}
+
 /// Whether the sender of `event` is still the one that sent it, as this
 /// Group's ledger shows now, for Chet's reply to that sender. An event the
 /// ledger does not hold unchanged is `Unknown`, and so is one an import

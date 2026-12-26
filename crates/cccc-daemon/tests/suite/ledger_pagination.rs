@@ -820,3 +820,145 @@ fn ledger_search_keywords_match_only_what_a_reader_sees() {
     assert_eq!(search("   "), search(""));
     assert!(search("").len() > 6);
 }
+
+#[test]
+fn ledger_search_member_filter_paginates_member_timeline_past_busy_group_traffic() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+    let created = call(&home, "group_create", json!({"title":"member history"}));
+    let group_id = created.result["group"]["group_id"].as_str().expect("group");
+    call(
+        &home,
+        "actor_add",
+        json!({"group_id":group_id,"actor_id":"lead","runtime":"claude","role":"foreman","command":["claude"]}),
+    );
+    call(
+        &home,
+        "actor_add",
+        json!({"group_id":group_id,"actor_id":"ios","runtime":"claude","role":"peer","command":["claude"]}),
+    );
+    call(
+        &home,
+        "actor_add",
+        json!({"group_id":group_id,"actor_id":"dev","runtime":"claude","role":"peer","command":["claude"]}),
+    );
+
+    let push = |id: &str, kind: &str, by: &str, data: Value| {
+        let mut event = Event::new(kind, group_id);
+        event.id = id.into();
+        event.by = by.into();
+        event.data = data.as_object().expect("data").clone();
+        append_event(&home, &event);
+    };
+
+    // Older iOS conversation and collaboration buried far before busy traffic.
+    push(
+        "ios-1",
+        "chat.message",
+        "user",
+        json!({"text":"check build","to":["ios"]}),
+    );
+    push(
+        "ios-2",
+        "chat.message",
+        "ios",
+        json!({"text":"on it","to":["user"]}),
+    );
+    push(
+        "ios-collab",
+        "chat.message",
+        "dev",
+        json!({"text":"fixed api","to":["ios"]}),
+    );
+    push(
+        "ios-cross-out",
+        "chat.message",
+        "ios",
+        json!({"text":"sync","to":["tibo"],"dst_group_id":"g2"}),
+    );
+    push(
+        "ios-cross-in",
+        "chat.message",
+        "connect:peer1",
+        json!({"text":"ack","to":["ios"],"src_group_id":"g2"}),
+    );
+    push(
+        "ios-notify",
+        "system.notify",
+        "system",
+        json!({"kind":"info","title":"t","message":"m","target_actor_id":"ios"}),
+    );
+    // Unrelated or excluded messages must not leak into iOS timeline.
+    push(
+        "lead-only",
+        "chat.message",
+        "user",
+        json!({"text":"hi lead","to":[]}),
+    );
+    push(
+        "dev-user",
+        "chat.message",
+        "dev",
+        json!({"text":"done","to":["user"]}),
+    );
+    push(
+        "dev-cross",
+        "chat.message",
+        "dev",
+        json!({"text":"other","to":["ios"],"dst_group_id":"g2"}),
+    );
+    push(
+        "lead-notify",
+        "system.notify",
+        "system",
+        json!({"kind":"info","title":"t","message":"m","target_actor_id":"lead"}),
+    );
+    // 60 noisy messages between other members push iOS out of any default 50-row tail.
+    for index in 0..60 {
+        push(
+            &format!("noise-{index:02}"),
+            "chat.message",
+            "dev",
+            json!({"text":format!("noise {index}"),"to":["lead"]}),
+        );
+    }
+
+    let first_page = call(
+        &home,
+        "ledger_search",
+        json!({"group_id":group_id,"kind":"messages","member":"ios","limit":4}),
+    );
+    assert_eq!(first_page.result["member"], "ios");
+    assert_eq!(
+        ids(&first_page),
+        vec!["ios-collab", "ios-cross-out", "ios-cross-in", "ios-notify"]
+    );
+    assert_eq!(first_page.result["has_more"], true);
+
+    let older_page = call(
+        &home,
+        "ledger_search",
+        json!({"group_id":group_id,"kind":"messages","member":"ios","before":"ios-collab","limit":4}),
+    );
+    assert_eq!(ids(&older_page), vec!["ios-1", "ios-2"]);
+    assert_eq!(older_page.result["has_more"], false);
+
+    // Foreman receives implicit empty-recipient user messages; peer does not.
+    let lead_page = call(
+        &home,
+        "ledger_search",
+        json!({"group_id":group_id,"kind":"messages","member":"lead","limit":200}),
+    );
+    let lead_ids = ids(&lead_page);
+    assert!(lead_ids.contains(&"lead-only"));
+    assert!(lead_ids.contains(&"lead-notify"));
+    assert!(!lead_ids.contains(&"ios-1"));
+
+    // Invalid member value is rejected.
+    let bad = call_raw(
+        &home,
+        "ledger_search",
+        json!({"group_id":group_id,"kind":"messages","member":"  "}),
+    );
+    assert_eq!(bad.error.expect("invalid").code, "invalid_args");
+}

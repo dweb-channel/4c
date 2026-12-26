@@ -14,20 +14,29 @@ use crate::session_owner::OwnerObservations;
 const GROUP_CONCURRENCY: usize = 4;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 
+#[derive(Clone, Copy)]
+struct TickFlags {
+    include_unread: bool,
+    expire_requests: bool,
+}
+
 pub struct AutomationScheduler {
     task: Option<JoinHandle<()>>,
     cancelled: Arc<AtomicBool>,
     last_unread_tick: Instant,
+    last_request_expiry_tick: Option<Instant>,
 }
 
 impl AutomationScheduler {
     const UNREAD_INTERVAL: Duration = Duration::from_secs(60);
+    const REQUEST_EXPIRY_INTERVAL: Duration = Duration::from_secs(60);
 
     pub fn new() -> Self {
         Self {
             task: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             last_unread_tick: Instant::now(),
+            last_request_expiry_tick: None,
         }
     }
 
@@ -36,11 +45,14 @@ impl AutomationScheduler {
             return;
         }
         self.task.take();
-        let include_unread = self.take_unread_due();
+        let flags = TickFlags {
+            include_unread: self.take_unread_due(),
+            expire_requests: self.take_request_expiry_due(),
+        };
         self.task = Some(tokio::spawn(run(
             home,
             locks,
-            include_unread,
+            flags,
             Arc::clone(&self.cancelled),
         )));
     }
@@ -65,14 +77,20 @@ impl AutomationScheduler {
         self.last_unread_tick = Instant::now();
         true
     }
+
+    fn take_request_expiry_due(&mut self) -> bool {
+        if self
+            .last_request_expiry_tick
+            .is_some_and(|last| last.elapsed() < Self::REQUEST_EXPIRY_INTERVAL)
+        {
+            return false;
+        }
+        self.last_request_expiry_tick = Some(Instant::now());
+        true
+    }
 }
 
-async fn run(
-    home: HomeLayout,
-    locks: DispatchLocks,
-    include_unread: bool,
-    cancelled: Arc<AtomicBool>,
-) {
+async fn run(home: HomeLayout, locks: DispatchLocks, flags: TickFlags, cancelled: Arc<AtomicBool>) {
     if cancelled.load(Ordering::Acquire) {
         return;
     }
@@ -112,7 +130,7 @@ async fn run(
     run_groups(
         home,
         locks,
-        include_unread,
+        flags,
         group_ids,
         local,
         Arc::new(observed),
@@ -155,7 +173,7 @@ async fn drain_local_completions(
 async fn run_groups(
     home: HomeLayout,
     locks: DispatchLocks,
-    include_unread: bool,
+    flags: TickFlags,
     group_ids: BTreeSet<String>,
     mut exited: BTreeMap<String, Vec<cccc_runtime::SessionStatus>>,
     observed: Arc<OwnerObservations>,
@@ -183,7 +201,7 @@ async fn run_groups(
                 automation_runtime::prepare_maintenance(
                     &prepare_home,
                     &prepare_group,
-                    include_unread,
+                    flags.include_unread,
                     &prepare_observed,
                 )
             })
@@ -220,6 +238,7 @@ async fn run_groups(
                                 &home,
                                 prepared,
                                 &observed,
+                                flags.expire_requests,
                                 &task_cancelled,
                             );
                         }
@@ -261,6 +280,7 @@ mod tests {
             })),
             cancelled,
             last_unread_tick: Instant::now(),
+            last_request_expiry_tick: None,
         };
 
         tokio::time::timeout(Duration::from_secs(1), scheduler.finish())

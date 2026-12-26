@@ -570,7 +570,12 @@ fn delete_preview(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     authorize(&group, request)?;
     let preview = crate::shared_group_net::workspace_cleanup::preview(home, &group.group_id)
         .map_err(OpError::io)?;
-    object(serde_json::to_value(preview).map_err(|e| OpError::io(std::io::Error::other(e)))?)
+    let mut result =
+        serde_json::to_value(preview).map_err(|e| OpError::io(std::io::Error::other(e)))?;
+    result["reclaimable_bytes"] = cccc_core::group_disk::reclaimable_bytes(home, &group.group_id)
+        .map_err(OpError::io)?
+        .into();
+    object(result)
 }
 
 fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -620,6 +625,7 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .map_err(OpError::io)?;
         drop(browser_work);
         cccc_core::web_model_connectors::remove_browser_work_locks(home, &group.group_id);
+        remove_browser_data(home, &group.group_id);
     }
     if active::get(home).map_err(OpError::io)?.as_deref() == Some(&group.group_id) {
         active::clear(home).map_err(OpError::io)?;
@@ -630,6 +636,13 @@ fn delete(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         "reaped_processes": reaped,
         "workspace": workspace_outcome,
     }))
+}
+
+/// The Group is already gone, so leftover browser files must not fail its deletion.
+pub(super) fn remove_browser_data(home: &HomeLayout, group_id: &str) {
+    if let Err(error) = cccc_core::group_disk::remove_browser_data(home, group_id) {
+        tracing::warn!(%error, group_id, "failed to remove a deleted Group's browser data");
+    }
 }
 
 fn set_state(home: &HomeLayout, request: &DaemonRequest) -> OpResult {

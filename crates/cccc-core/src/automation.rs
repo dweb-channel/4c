@@ -8,6 +8,7 @@ use std::io;
 use std::path::Path;
 
 use crate::actors;
+pub use crate::automation_render::lacks_recipient;
 use crate::automation_render::notify_events;
 use crate::automation_schedule::is_due;
 use crate::{GroupDoc, GroupStore, HomeLayout, inbox, ledger};

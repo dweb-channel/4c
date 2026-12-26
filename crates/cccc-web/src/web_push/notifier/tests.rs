@@ -681,3 +681,39 @@ async fn the_sender_state_says_whether_this_process_sends() {
     assert!(take_claim(&blocked, &runtime, &mut stopped).await.is_none());
     assert_eq!(runtime.state(), SenderState::Unavailable);
 }
+
+#[test]
+fn urgent_needs_you_items_build_declarative_push_envelopes_for_approvals_and_errors() {
+    let approval = NeedsYouItem {
+        host_id: "host-1".into(),
+        group_id: "g_ops".into(),
+        actor_id: "claude-1".into(),
+        kind: NeedsYouKind::WaitingApproval,
+        since: "2026-12-26T14:00:00Z".into(),
+        summary: "Run git push".into(),
+        action_payload: json!({"request_id": "perm-9"}),
+        resolution_event_id: None,
+    };
+    let fp = urgent_item_fingerprint(&approval);
+    assert_eq!(fp, "approval:g_ops:claude-1:perm-9");
+    let names = GroupNames {
+        title: "Ops".into(),
+        actors: HashMap::from([("claude-1".into(), "Foreman".into())]),
+    };
+    let raw = urgent_payload(&approval, &fp, Some(&names), "https://cccc.example")
+        .expect("declarative payload");
+    let parsed: Value = serde_json::from_slice(&raw).expect("json");
+    assert_eq!(parsed["web_push"], 8030);
+    assert_eq!(parsed["notification"]["data"]["kind"], "approval");
+    assert_eq!(parsed["notification"]["tag"], fp);
+    assert!(
+        parsed["notification"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("Ops · Foreman")
+    );
+    assert_eq!(
+        parsed["notification"]["navigate"],
+        "https://cccc.example/ui/?group=g_ops"
+    );
+}

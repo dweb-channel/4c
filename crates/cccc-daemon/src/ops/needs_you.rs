@@ -7,9 +7,12 @@ use super::operation::{
     Operation,
     Policy::{Read, Write},
 };
-use cccc_contracts::needs_you::{GroupNeedsYouCounts, NeedsYouItem, NeedsYouKind, NeedsYouSummary};
+use cccc_contracts::needs_you::{
+    GroupNeedsYouCounts, NeedsYouItem, NeedsYouKind, NeedsYouSummary, NeedsYouWaitingTask,
+};
 use cccc_contracts::reply_question::{self, Stored};
 use cccc_contracts::{DaemonRequest, Event, utc_now};
+use cccc_core::context::ContextStore;
 use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::{GroupDoc, GroupStore, HomeLayout, inbox, ledger, user_requests};
 use serde_json::{Value, json};
@@ -22,6 +25,65 @@ use crate::ops::{actor_runtime_status, local_headless, working_state};
 const MAX_SUMMARY_CHARS: usize = 160;
 const MAX_OPEN_REQUESTS_PER_GROUP: usize = 50;
 const MAX_UNREAD_SCAN_PER_GROUP: usize = 50;
+const MAX_WAITING_TASKS_PER_GROUP: usize = 50;
+
+/// Single-source extraction of live permission approvals for a headless actor.
+pub(crate) struct ActorPendingPermission {
+    pub generation: String,
+    pub request_id: String,
+    pub interaction_kind: Value,
+    pub title: String,
+    pub since: String,
+}
+
+pub(crate) fn actor_pending_permissions(
+    group_id: &str,
+    actor_id: &str,
+) -> Vec<ActorPendingPermission> {
+    let Some(structured) = local_headless::structured_state(group_id, actor_id) else {
+        return Vec::new();
+    };
+    let generation = structured["generation"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let Some(permissions) = structured["permissions"].as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for perm in permissions {
+        let request_id = perm["request_id"]
+            .as_str()
+            .or_else(|| perm["id"].as_str())
+            .unwrap_or_default();
+        if request_id.is_empty() {
+            continue;
+        }
+        let title = ["title", "summary", "reason", "command", "tool", "tool_name"]
+            .iter()
+            .find_map(|key| {
+                perm.get(*key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or("Approval required");
+        let since = perm["created_at"]
+            .as_str()
+            .or_else(|| structured["updated_at"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(utc_now);
+        out.push(ActorPendingPermission {
+            generation: generation.clone(),
+            request_id: request_id.to_owned(),
+            interaction_kind: perm["kind"].clone(),
+            title: compact_summary(title),
+            since,
+        });
+    }
+    out
+}
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
     Some(match request.op.as_str() {
@@ -105,6 +167,8 @@ fn build_summary(
 
     let mut all_items = Vec::new();
     let mut group_counts = Vec::new();
+    let mut waiting_tasks = Vec::new();
+    let contexts = ContextStore::new(home.clone()).ok();
 
     for meta in metas {
         if let Some(allowed) = allowed_groups
@@ -118,6 +182,9 @@ fn build_summary(
         let (counts, mut items) = collect_group_needs(home, &host_id, &group);
         group_counts.push(counts);
         all_items.append(&mut items);
+        if let Some(ctx_store) = contexts.as_ref() {
+            waiting_tasks.extend(collect_group_waiting_tasks(ctx_store, &group.group_id));
+        }
     }
 
     all_items.sort_by(|left, right| {
@@ -126,6 +193,7 @@ fn build_summary(
             .cmp(&right.kind.priority_rank())
             .then_with(|| right.since.cmp(&left.since))
     });
+    waiting_tasks.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
 
     Ok(NeedsYouSummary {
         host_id,
@@ -133,7 +201,66 @@ fn build_summary(
         total_count: all_items.len(),
         items: all_items,
         groups: group_counts,
+        waiting_tasks,
+        chet_approvals: Vec::new(),
     })
+}
+
+fn collect_group_waiting_tasks(
+    contexts: &ContextStore,
+    group_id: &str,
+) -> Vec<NeedsYouWaitingTask> {
+    let Ok(doc) = contexts.load(group_id) else {
+        return Vec::new();
+    };
+    let mut tasks = doc
+        .tasks
+        .into_iter()
+        .filter(|task| {
+            let status = task
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("planned");
+            let waiting_on = task
+                .get("waiting_on")
+                .and_then(Value::as_str)
+                .unwrap_or("none");
+            !matches!(status, "done" | "archived") && waiting_on == "user"
+        })
+        .filter_map(|task| {
+            let task_id = task.get("id").and_then(Value::as_str)?.trim().to_owned();
+            if task_id.is_empty() {
+                return None;
+            }
+            let title = task
+                .get("title")
+                .and_then(Value::as_str)
+                .map(compact_summary)
+                .unwrap_or_default();
+            let assignee = task
+                .get("assignee")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let updated_at = task
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .or_else(|| task.get("created_at").and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_owned();
+            Some(NeedsYouWaitingTask {
+                group_id: group_id.to_owned(),
+                task_id,
+                title,
+                assignee,
+                updated_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    tasks.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    tasks.truncate(MAX_WAITING_TASKS_PER_GROUP);
+    tasks
 }
 
 fn collect_group_needs(
@@ -146,10 +273,25 @@ fn collect_group_needs(
     let mut waiting_reply_ids = HashSet::new();
 
     // 1. Open reply requests addressed to user (from incremental ledger projection).
+    //    Skip Unavailable/Unknown requesters at read time so clients never surface
+    //    zombie cards between background auto-expiry sweeps.
     if let Ok(page) = user_requests::page(home, &group.group_id, None, MAX_OPEN_REQUESTS_PER_GROUP)
     {
+        let ids: Vec<String> = page.events.iter().map(|event| event.id.clone()).collect();
+        let requesters =
+            super::messaging_status::user_request_requesters(home, &group.group_id, &ids)
+                .unwrap_or_default();
         for event in page.events {
             waiting_reply_ids.insert(event.id.clone());
+            if matches!(
+                requesters.get(&event.id),
+                Some(
+                    super::messaging_status::Requester::Unavailable
+                        | super::messaging_status::Requester::Unknown
+                )
+            ) {
+                continue;
+            }
             items.push(reply_request_item(host_id, &group.group_id, &event));
         }
     }
@@ -162,52 +304,22 @@ fn collect_group_needs(
             running_count += 1;
         }
 
-        if let Some(structured) = local_headless::structured_state(&group.group_id, &actor.id) {
-            let generation = structured["generation"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            if let Some(permissions) = structured["permissions"].as_array() {
-                for perm in permissions {
-                    let request_id = perm["request_id"]
-                        .as_str()
-                        .or_else(|| perm["id"].as_str())
-                        .unwrap_or_default();
-                    if request_id.is_empty() {
-                        continue;
-                    }
-                    let title = ["title", "summary", "reason", "command", "tool", "tool_name"]
-                        .iter()
-                        .find_map(|key| {
-                            perm.get(*key)
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|value| !value.is_empty())
-                        })
-                        .unwrap_or("Approval required");
-                    let since = perm["created_at"]
-                        .as_str()
-                        .or_else(|| structured["updated_at"].as_str())
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(utc_now);
-                    items.push(NeedsYouItem {
-                        host_id: host_id.to_owned(),
-                        group_id: group.group_id.clone(),
-                        actor_id: actor.id.clone(),
-                        kind: NeedsYouKind::WaitingApproval,
-                        since,
-                        summary: compact_summary(title),
-                        action_payload: json!({
-                            "generation": generation,
-                            "request_id": request_id,
-                            "interaction_kind": perm["kind"],
-                            "title": compact_summary(title),
-                        }),
-                        resolution_event_id: None,
-                    });
-                }
-            }
+        for perm in actor_pending_permissions(&group.group_id, &actor.id) {
+            items.push(NeedsYouItem {
+                host_id: host_id.to_owned(),
+                group_id: group.group_id.clone(),
+                actor_id: actor.id.clone(),
+                kind: NeedsYouKind::WaitingApproval,
+                since: perm.since,
+                summary: perm.title.clone(),
+                action_payload: json!({
+                    "generation": perm.generation,
+                    "request_id": perm.request_id,
+                    "interaction_kind": perm.interaction_kind,
+                    "title": perm.title,
+                }),
+                resolution_event_id: None,
+            });
         }
 
         let work = working_state::runtime_actor_fields(home, actor, group, running);
@@ -400,8 +512,17 @@ mod tests {
         let group_store = GroupStore::new(home.clone()).expect("store");
         let mut group = group_store.create("Ops", "").expect("group");
         actors::add(&mut group, Actor::new("codex-1")).expect("add actor");
+        let saved_actor = actors::find(&group, "codex-1")
+            .expect("saved actor")
+            .clone();
         group_store.save(&group).expect("save");
         let ledger_path = group_store.ledger_path(&group.group_id).expect("ledger");
+        let mut add_ev = Event::new("actor.add", &group.group_id);
+        add_ev.by = "user".into();
+        add_ev
+            .data
+            .insert("actor".into(), serde_json::to_value(&saved_actor).unwrap());
+        ledger::append(&ledger_path, &add_ev).expect("append actor.add");
 
         // 1. Open request_reply addressed to user with a long multi-line body.
         let mut ask = Event::new("chat.message", &group.group_id);
@@ -475,5 +596,104 @@ mod tests {
         assert_eq!(after.groups[0].unread_count, 0);
         assert_eq!(after.items.len(), 1);
         assert_eq!(after.items[0].kind, NeedsYouKind::WaitingReply);
+    }
+
+    #[test]
+    fn includes_open_waiting_user_tasks_read_only_without_inflating_alert_count() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let group_store = GroupStore::new(home.clone()).expect("store");
+        let group = group_store.create("Tasks", "").expect("group");
+        let contexts = ContextStore::new(home.clone()).expect("contexts");
+        let operations = vec![
+            json!({
+                "op": "task.create",
+                "title": "Confirm rollout",
+                "status": "active",
+                "waiting_on": "user",
+                "assignee": "dev",
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            json!({
+                "op": "task.create",
+                "title": "Already finished",
+                "status": "done",
+                "waiting_on": "user",
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        ];
+        contexts
+            .sync(&group.group_id, &operations, None, "user", false)
+            .expect("sync tasks");
+
+        let req = DaemonRequest {
+            v: 1,
+            op: "needs_you_summary".into(),
+            args: Default::default(),
+        };
+        let parsed: NeedsYouSummary =
+            serde_json::from_value(Value::Object(summary(&home, &req).expect("summary")))
+                .expect("deserialize summary");
+        assert_eq!(parsed.total_count, 0);
+        assert!(parsed.items.is_empty());
+        assert_eq!(parsed.waiting_tasks.len(), 1);
+        assert_eq!(parsed.waiting_tasks[0].title, "Confirm rollout");
+        assert_eq!(parsed.waiting_tasks[0].assignee, "dev");
+    }
+
+    #[test]
+    fn hides_unavailable_and_unknown_requester_cards_from_needs_you() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let group_store = GroupStore::new(home.clone()).expect("store");
+        let mut group = group_store.create("Filter", "").expect("group");
+        let ledger_path = group_store.ledger_path(&group.group_id).expect("ledger");
+
+        let gone = Actor::new("gone-bot");
+        actors::add(&mut group, gone.clone()).expect("add gone");
+        group_store.save(&group).expect("save");
+        let mut add_gone = Event::new("actor.add", &group.group_id);
+        add_gone.by = "user".into();
+        add_gone
+            .data
+            .insert("actor".into(), serde_json::to_value(&gone).unwrap());
+        ledger::append(&ledger_path, &add_gone).expect("append actor.add");
+
+        // Request from actor later removed -> Unavailable.
+        let mut ask_gone = Event::new("chat.message", &group.group_id);
+        ask_gone.by = "gone-bot".into();
+        ask_gone.data.insert("to".into(), json!(["user"]));
+        ask_gone
+            .data
+            .insert("message_mode".into(), json!("request_reply"));
+        ask_gone.data.insert("text".into(), json!("From gone bot"));
+        ledger::append(&ledger_path, &ask_gone).expect("append ask_gone");
+        group.actors.retain(|a| a.id != "gone-bot");
+        group_store.save(&group).expect("save removed");
+
+        // Request from never-registered sender -> Unknown.
+        let mut ask_unknown = Event::new("chat.message", &group.group_id);
+        ask_unknown.by = "ghost".into();
+        ask_unknown.data.insert("to".into(), json!(["user"]));
+        ask_unknown
+            .data
+            .insert("message_mode".into(), json!("request_reply"));
+        ask_unknown.data.insert("text".into(), json!("From ghost"));
+        ledger::append(&ledger_path, &ask_unknown).expect("append ask_unknown");
+
+        let req = DaemonRequest {
+            v: 1,
+            op: "needs_you_summary".into(),
+            args: Default::default(),
+        };
+        let parsed: NeedsYouSummary =
+            serde_json::from_value(Value::Object(summary(&home, &req).expect("summary")))
+                .expect("deserialize summary");
+        assert!(parsed.items.is_empty());
+        assert_eq!(parsed.total_count, 0);
     }
 }

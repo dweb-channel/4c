@@ -601,12 +601,12 @@ async fn bearer_safe_custom_token_authenticates_with_a_header() {
     let (_temp, home) = home();
     AccessTokenStore::new(home.clone())
         .expect("store")
-        .create("admin", Vec::new(), true, Some("token+/_-."))
+        .create("admin", Vec::new(), true, Some("bearer-safe-token+/_-."))
         .expect("token");
     let response = cccc_web::app(home)
         .oneshot(
             Request::get("/api/v1/web_access/session")
-                .header(header::AUTHORIZATION, "Bearer token+/_-.")
+                .header(header::AUTHORIZATION, "Bearer bearer-safe-token+/_-.")
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -743,6 +743,83 @@ async fn native_recovery_is_denied_to_group_principals_and_exhibit_even_with_a_k
                     .get("result")
                     .is_none_or(|result| result.get("recovery").is_none())
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn repeated_auth_failures_rate_limit_by_ip_and_reset_on_success() {
+    let (_temp, home) = home();
+    let admin = AccessTokenStore::new(home.clone())
+        .expect("store")
+        .create("admin", Vec::new(), true, None)
+        .expect("admin");
+    let app = cccc_web::app(home);
+
+    // 1. Anonymous session probes without credentials never trigger rate limiting.
+    for _ in 0..12 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/web_access/session")
+                    .header("x-forwarded-for", "198.51.100.10")
+                    .body(Body::empty())
+                    .expect("anon"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    // 2. Successful auth resets failures accumulated before the limit.
+    for _ in 0..9 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/groups")
+                    .header("x-forwarded-for", "198.51.100.11")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token-value")
+                    .body(Body::empty())
+                    .expect("bad"),
+            )
+            .await
+            .expect("resp");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+    let ok_resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/web_access/session")
+                .header("x-forwarded-for", "198.51.100.11")
+                .header(header::AUTHORIZATION, format!("Bearer {}", admin.token))
+                .body(Body::empty())
+                .expect("good"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+
+    // After reset, another 9 failures still return 401; the 10th returns 429 + Retry-After.
+    for attempt in 1..=10 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get("/api/v1/groups")
+                    .header("x-forwarded-for", "198.51.100.11")
+                    .header(header::AUTHORIZATION, "Bearer wrong-token-value")
+                    .body(Body::empty())
+                    .expect("bad"),
+            )
+            .await
+            .expect("resp");
+        if attempt < 10 {
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert!(resp.headers().contains_key(header::RETRY_AFTER));
+            let body = resp.into_body().collect().await.expect("body").to_bytes();
+            let payload: Value = serde_json::from_slice(&body).expect("json");
+            assert_eq!(payload["error"]["code"], "auth_rate_limited");
         }
     }
 }

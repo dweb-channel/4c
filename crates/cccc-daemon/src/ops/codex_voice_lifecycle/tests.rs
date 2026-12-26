@@ -40,6 +40,7 @@ async fn in_flight_snapshot_includes_starting_native_and_active_inputs_without_w
         message: String::new(),
         completed_text: String::new(),
         result_overflowed: false,
+        work: Default::default(),
     });
     assert!(
         lifecycle.try_in_flight().is_none(),
@@ -675,6 +676,7 @@ async fn inconsistent_opencode_association_suppresses_all_result_text_and_drains
             message: String::new(),
             completed_text: "fixture result".into(),
             result_overflowed: false,
+            work: Default::default(),
         });
         state.native_pending.push_back(PendingStart {
             delegation_id: "P".into(),

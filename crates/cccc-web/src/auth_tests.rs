@@ -514,12 +514,25 @@ async fn companion_scope_blocks_interactive_ws_ai_inbox_read_and_im_endpoints() 
     for allowed_read in [
         "/api/v1/groups/g_demo/inbox/user/read",
         "/api/v1/groups/g_demo/inbox/%40user/read",
+        "/api/v1/groups/g_demo/messages/ev_1/reply-request/cancel",
     ] {
         let req = Request::builder()
             .method(Method::POST)
             .uri(allowed_read)
             .body(Body::empty())
-            .expect("user read");
+            .expect("user reply action");
         assert!(companion_scope_allows(&device, &req), "{allowed_read}");
     }
+    let read_only = AuthenticatedDevice {
+        device_id: "dev_ro".into(),
+        device_name: "Watch".into(),
+        scopes: vec![DeviceScope::Read],
+        allowed_groups: vec!["g_demo".into()],
+    };
+    let cancel_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/groups/g_demo/messages/ev_1/reply-request/cancel")
+        .body(Body::empty())
+        .expect("cancel req");
+    assert!(!companion_scope_allows(&read_only, &cancel_req));
 }

@@ -24,14 +24,24 @@ pub fn tail(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
 }
 
 pub fn search(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
-    let path = ledger_path(home, request)?;
+    let group = super::messaging::load(home, request)?;
+    let path = store(home)?
+        .ledger_path(&group.group_id)
+        .map_err(OpError::io)?;
     let include_task_replies = boolean_filter(request, "include_task_replies")?;
+    let member = member_filter(request)?;
+    let member_is_foreman = member.as_deref().is_some_and(|id| {
+        cccc_core::actors::effective_role(&group, id) == Some(cccc_contracts::ActorRole::Foreman)
+    });
+    let member_echo = member.clone();
     let query = Query {
         kind: kind(request, "all"),
         text: string_arg(request, "q").unwrap_or_default(),
         task_id: task_filter(request)?,
         by: string_arg(request, "by").unwrap_or_default(),
         by_any: sender_ids(request)?,
+        member,
+        member_is_foreman,
         has_attachments: boolean_filter(request, "has_attachments")?,
         include_task_replies,
         recipient: recipient(request)?,
@@ -47,6 +57,7 @@ pub fn search(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             || !query.text.trim().is_empty()
             || !query.by.is_empty()
             || !query.by_any.is_empty()
+            || query.member.is_some()
             || query.has_attachments
             || query.recipient.is_some()
             || query.since.is_some()
@@ -67,6 +78,9 @@ pub fn search(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let mut response = result(home, request, page)?;
     if include_task_replies {
         response.insert("include_task_replies".into(), Value::Bool(true));
+    }
+    if let Some(member) = member_echo {
+        response.insert("member".into(), Value::String(member));
     }
     Ok(response)
 }
@@ -170,6 +184,8 @@ struct Query {
     include_task_replies: bool,
     by: String,
     by_any: HashSet<String>,
+    member: Option<String>,
+    member_is_foreman: bool,
     has_attachments: bool,
     recipient: Option<String>,
     since: Option<chrono::DateTime<chrono::FixedOffset>>,
@@ -209,6 +225,10 @@ fn page(
         matches_kind(event, query.kind)
             && (query.by.is_empty() || event.by == query.by)
             && (query.by_any.is_empty() || query.by_any.contains(&event.by))
+            && query
+                .member
+                .as_deref()
+                .is_none_or(|member| matches_member(event, member, query.member_is_foreman))
             && (!query.has_attachments || has_attachments(event))
             && query.recipient.as_ref().is_none_or(|recipient| {
                 event
@@ -540,6 +560,131 @@ fn sender_ids(request: &DaemonRequest) -> Result<HashSet<String>, OpError> {
                 .ok_or_else(invalid)
         })
         .collect()
+}
+
+fn member_filter(request: &DaemonRequest) -> Result<Option<String>, OpError> {
+    request
+        .args
+        .get("member")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    OpError::new("invalid_args", "member must be a nonempty member identity")
+                })
+        })
+        .transpose()
+}
+
+fn is_direct_human_id(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower == "user" || lower == "@user" || lower.starts_with("user:")
+}
+
+fn is_user_visible_recipient(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    is_direct_human_id(trimmed)
+        || trimmed.eq_ignore_ascii_case("@all")
+        || trimmed.eq_ignore_ascii_case("all")
+}
+
+fn has_nonempty_str(data: &serde_json::Map<String, Value>, key: &str) -> bool {
+    data.get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+/// 成员 1 对 1 视图服务端过滤规则，与前端 `matchesDirectMemberChat` 保持一致：
+/// 保留该成员发出的消息、你与该成员的双向对话、涉及该成员的同群/跨群协作，以及指向该成员的系统通知。
+fn matches_member(event: &Event, member: &str, is_foreman: bool) -> bool {
+    if event.kind == "system.notify" {
+        return event
+            .data
+            .get("target_actor_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            == Some(member);
+    }
+    if event.kind != "chat.message" {
+        return false;
+    }
+    let by = event.by.trim();
+    if by == member {
+        return true;
+    }
+    let has_destination = has_nonempty_str(&event.data, "dst_group_id")
+        || has_nonempty_str(&event.data, "dst_instance_id");
+    let group_chat = event
+        .data
+        .get("group_chat")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let to: Vec<&str> = event
+        .data
+        .get("to")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let matches_role = |recipient: &str| {
+        if is_foreman {
+            recipient.eq_ignore_ascii_case("@foreman")
+        } else {
+            recipient.eq_ignore_ascii_case("@peers")
+        }
+    };
+
+    if is_direct_human_id(by) {
+        if has_destination {
+            return false;
+        }
+        if to.contains(&member) {
+            return true;
+        }
+        if group_chat
+            || to.iter().any(|recipient| {
+                recipient.eq_ignore_ascii_case("@all") || recipient.eq_ignore_ascii_case("all")
+            })
+        {
+            return true;
+        }
+        if is_foreman {
+            return to.is_empty()
+                || to
+                    .iter()
+                    .any(|recipient| recipient.eq_ignore_ascii_case("@foreman"));
+        }
+        return to
+            .iter()
+            .any(|recipient| recipient.eq_ignore_ascii_case("@peers"));
+    }
+
+    if has_destination || group_chat {
+        return false;
+    }
+    let is_cross_inbound = by.starts_with("connect:")
+        || by.starts_with("group_bridge:")
+        || by.contains("::")
+        || has_nonempty_str(&event.data, "src_group_id");
+    if !is_cross_inbound
+        && to
+            .iter()
+            .any(|recipient| is_user_visible_recipient(recipient))
+    {
+        return false;
+    }
+    to.iter()
+        .any(|recipient| *recipient == member || matches_role(recipient))
 }
 
 fn boolean_filter(request: &DaemonRequest, name: &str) -> Result<bool, OpError> {

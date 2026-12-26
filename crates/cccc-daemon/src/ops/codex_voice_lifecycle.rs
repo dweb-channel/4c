@@ -7,8 +7,12 @@ use tokio::task::JoinHandle;
 #[cfg(test)]
 mod cancel_inputs_tests;
 mod events;
+mod live;
+pub use live::LiveTurn;
 mod queue;
 pub use queue::GroupWaitDeadline;
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -164,6 +168,7 @@ struct ActiveTurn {
     message: String,
     completed_text: String,
     result_overflowed: bool,
+    work: live::Work,
 }
 
 #[derive(Debug, Clone)]
@@ -198,10 +203,21 @@ pub(crate) struct AnalystLifecycle {
     queue_task: Mutex<Option<JoinHandle<()>>>,
     queue_notify: Arc<tokio::sync::Notify>,
     queue_len: std::sync::atomic::AtomicUsize,
+    /// Values hidden from what `live` shows.
+    private: Vec<String>,
+    last_live: Mutex<Option<LiveTurn>>,
 }
 
 impl AnalystLifecycle {
+    #[cfg(test)]
     pub(crate) fn start(session: Arc<AnalystSession>) -> Arc<Self> {
+        Self::start_with_private(session, Vec::new())
+    }
+
+    pub(crate) fn start_with_private(
+        session: Arc<AnalystSession>,
+        private: Vec<String>,
+    ) -> Arc<Self> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let mut source = session.subscribe();
         let resumed_inbox_pending = session.has_resumed_inbox();
@@ -218,6 +234,8 @@ impl AnalystLifecycle {
             queue_task: Mutex::new(None),
             queue_notify: Arc::new(tokio::sync::Notify::new()),
             queue_len: std::sync::atomic::AtomicUsize::new(0),
+            private,
+            last_live: Mutex::new(None),
         });
         let weak = Arc::downgrade(&lifecycle);
         let task = tokio::spawn(async move {

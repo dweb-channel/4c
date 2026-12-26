@@ -9,9 +9,10 @@ pub(super) use cccc_core::unix_socket_path::SocketPath;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, Semaphore};
@@ -68,10 +69,45 @@ struct Service {
     epoch_changed: tokio::sync::watch::Sender<u64>,
 }
 
+/// How an owner notices that its CCCC_HOME was deleted. Without its home no
+/// daemon can find or stop it, and its watchdog has no list left to read.
+#[derive(Clone, Copy)]
+pub(super) struct HomeCheck {
+    pub every: Duration,
+    /// Consecutive misses before the home counts as deleted.
+    pub misses: u32,
+}
+
+impl HomeCheck {
+    pub(super) const DEFAULT: Self = Self {
+        every: Duration::from_secs(10),
+        misses: 3,
+    };
+}
+
+/// Longest wait for an orderly stop once the home is gone.
+const LOST_HOME_STOP: Duration = Duration::from_secs(10);
+
+/// Whether the lock this owner holds is no longer the file at its path. Any
+/// other error, such as a permission or I/O failure, is not a deletion.
+fn lock_is_gone(lock: &File, path: &Path) -> bool {
+    let Ok(held) = lock.metadata() else {
+        return false;
+    };
+    match std::fs::metadata(path) {
+        Ok(found) => (found.dev(), found.ino()) != (held.dev(), held.ino()),
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
 pub(super) async fn run(
     home: HomeLayout,
     owner_id: &str,
     launcher: Option<Arc<dyn super::browser::BrowserLauncher>>,
+    home_check: HomeCheck,
 ) -> Result<()> {
     let paths = Paths::new(&home, owner_id)?;
     paths.initialize()?;
@@ -133,8 +169,29 @@ pub(super) async fn run(
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     cccc_core::fs::write_json(&owner_guard.paths.address, &service.address)?;
     let connections = Arc::new(Semaphore::new(64));
+    let mut home_checks = tokio::time::interval(home_check.every);
+    home_checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut misses = 0;
     loop {
         tokio::select! {
+            _ = home_checks.tick() => {
+                if !lock_is_gone(&owner_guard._lock, &owner_guard.paths.lock) {
+                    misses = 0;
+                    continue;
+                }
+                misses += 1;
+                if misses < home_check.misses {
+                    continue;
+                }
+                tracing::warn!("CCCC_HOME was deleted; stopping this session owner and its members");
+                let stopped = tokio::time::timeout(LOST_HOME_STOP, stop_for_signal(service.clone())).await;
+                if !matches!(stopped, Ok(true)) {
+                    // A stop still running would keep the runtime from closing.
+                    let forced = cccc_runtime::force_terminate_owned();
+                    std::process::exit(i32::from(forced.is_err()));
+                }
+                break;
+            },
             _ = service.stopped.notified() => {
                 owner_guard.retired = service.backend.is_empty().unwrap_or(false);
                 break;

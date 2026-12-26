@@ -70,6 +70,7 @@ pub(super) fn reset(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         super::voice_secretary::purge_deleted_group(home, &old.group_id).map_err(OpError::io)?;
         drop(browser_work);
         cccc_core::web_model_connectors::remove_browser_work_locks(home, &old.group_id);
+        super::groups::remove_browser_data(home, &old.group_id);
     }
     object(json!({
         "old_group_id":old.group_id,

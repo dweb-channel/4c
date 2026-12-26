@@ -1,6 +1,5 @@
-//! Verifies that the debug/test-only `run_test_child_impl` orphan watcher
-//! stops managed children and exits the test session owner if a test panics
-//! mid-run and drops its temporary home without issuing an explicit shutdown.
+//! Verifies that a session owner whose CCCC_HOME is deleted stops its managed
+//! children and exits, as when a test panics and drops its temporary home.
 use super::transport::Address;
 use cccc_contracts::{Actor, ActorRuntime, DaemonRequest};
 use cccc_core::{GroupStore, HomeLayout, actors, group_scope, scope};

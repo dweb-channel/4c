@@ -1,6 +1,6 @@
 use super::*;
 use crate::ops::codex_voice_lifecycle::{
-    AnalystCompletionSource, GroupWaitDeadline, InputCancelReport,
+    AnalystCompletionSource, GroupWaitDeadline, InputCancelReport, LiveTurn,
 };
 use anyhow::{Context, Result};
 use cccc_client::DaemonClient;
@@ -20,11 +20,16 @@ impl LocalAnalyst {
         host: BTreeMap<String, String>,
     ) -> Result<Self> {
         let instance = uuid::Uuid::new_v4().simple().to_string();
+        let private = crate::ops::local_headless::journal_private_values(
+            &config.environment,
+            &host,
+            std::iter::empty(),
+        );
         let session =
             AnalystSession::launch_with_group_terminal(home, config, Some(&instance), host)
                 .await
                 .context("launch global Voice Analyst")?;
-        let mut analyst = Self::from_session(session);
+        let mut analyst = Self::with_private(session, private);
         analyst.instance = instance;
         analyst.renew_lease(home).await;
         Ok(analyst)
@@ -61,9 +66,14 @@ impl LocalAnalyst {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_session(session: AnalystSession) -> Self {
+        Self::with_private(session, Vec::new())
+    }
+
+    fn with_private(session: AnalystSession, private: Vec<String>) -> Self {
         let session = Arc::new(session);
-        let lifecycle = AnalystLifecycle::start(Arc::clone(&session));
+        let lifecycle = AnalystLifecycle::start_with_private(Arc::clone(&session), private);
         Self {
             instance: String::new(),
             session,
@@ -109,6 +119,10 @@ impl LocalAnalyst {
     /// In-flight lifecycle IDs, or None if their owner is currently busy.
     pub fn try_in_flight(&self) -> Option<(Vec<String>, Vec<String>)> {
         self.lifecycle.try_in_flight()
+    }
+    /// What the current turn is doing, when it may be shown.
+    pub fn live(&self) -> Option<LiveTurn> {
+        self.lifecycle.live()
     }
     pub fn permissions(&self) -> Vec<serde_json::Value> {
         self.session.permissions()

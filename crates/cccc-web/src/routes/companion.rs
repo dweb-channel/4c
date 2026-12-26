@@ -6,8 +6,9 @@
 //! - `DELETE /api/v1/devices/{device_id}` — revoke device immediately + purge push tokens (admin)
 //! - `GET/POST /api/v1/push/devices` & `DELETE /api/v1/push/devices/{push_device_id}` — wake-only push registry
 
-use axum::extract::{Extension, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use cccc_contracts::companion::{
@@ -19,16 +20,21 @@ use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::push_devices::{ApnsConfig, PushDeviceStore};
 use cccc_core::relay_config::{RelayConfig, RelayE2eeIdentity};
 use serde_json::{Map, json};
+use std::net::SocketAddr;
 
 use crate::AppState;
 use crate::api::{ApiError, ApiResult, call, success};
 use crate::auth::Principal;
+use crate::auth_rate_limit::{extract_client_ip, rate_limited_response};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/host/identity", get(host_identity))
         .route("/api/v1/needs-you", get(needs_you))
-        .route("/api/v1/devices/pairing", post(create_pairing))
+        .route(
+            "/api/v1/devices/pairing",
+            post(create_pairing).delete(revoke_pairing),
+        )
         .route("/api/v1/devices/pairing/exchange", post(exchange_pairing))
         .route("/api/v1/devices", get(list_devices))
         .route("/api/v1/devices/{device_id}", delete(revoke_device))
@@ -117,7 +123,20 @@ async fn needs_you(
     if !principal.is_admin && !principal.allowed_groups.iter().any(|g| g == "*") {
         args.insert("allowed_groups".into(), json!(principal.allowed_groups));
     }
-    call(&state, "needs_you_summary", args).await
+    let Json(mut body) = call(&state, "needs_you_summary", args).await?;
+    // Chet is a global admin assistant; merge its live in-process approvals for
+    // admin callers so `/api/v1/needs-you` remains the single decision outlet.
+    if principal.is_admin {
+        let chet_approvals = state.codex_voice.pending_chet_approvals();
+        if !chet_approvals.is_empty()
+            && let Some(result) = body
+                .get_mut("result")
+                .and_then(serde_json::Value::as_object_mut)
+        {
+            result.insert("chet_approvals".into(), json!(chet_approvals));
+        }
+    }
+    Ok(Json(body))
 }
 
 async fn create_pairing(
@@ -147,6 +166,17 @@ async fn create_pairing(
     .map_err(map_io_error)?;
     session.lan_reachable = lan_reachable;
     Ok(success(json!(session)))
+}
+
+async fn revoke_pairing(State(state): State<AppState>) -> ApiResult {
+    let home = state.home.clone();
+    let revoked_count = tokio::task::spawn_blocking(move || {
+        CompanionDeviceStore::new(home)?.revoke_all_pairing_sessions()
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("pairing_revoke_failed", "pairing revoke task failed"))?
+    .map_err(map_io_error)?;
+    Ok(success(json!({ "revoked_count": revoked_count })))
 }
 
 /// Derives a clean `http(s)://...` base URL from `Origin` or `Host` + TLS state
@@ -279,16 +309,38 @@ fn preferred_lan_ipv4() -> Option<std::net::Ipv4Addr> {
 
 async fn exchange_pairing(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     Json(body): Json<PairingExchangeRequest>,
-) -> ApiResult {
+) -> Response {
+    let client_ip = extract_client_ip(&headers, peer.map(|Extension(info)| info.0));
+    if let Err(retry_after) = state.auth_rate_limit.check(client_ip.as_deref()) {
+        return rate_limited_response(retry_after);
+    }
     let home = state.home.clone();
-    let paired = tokio::task::spawn_blocking(move || {
+    let result = match tokio::task::spawn_blocking(move || {
         CompanionDeviceStore::new(home)?.exchange_pairing(body)
     })
     .await
-    .map_err(|_| ApiError::unavailable("pairing_failed", "pairing exchange task failed"))?
-    .map_err(map_io_error)?;
-    Ok(success(json!(paired)))
+    {
+        Ok(inner) => inner,
+        Err(_) => {
+            return ApiError::unavailable("pairing_failed", "pairing exchange task failed")
+                .into_response();
+        }
+    };
+    match result {
+        Ok(paired) => {
+            state.auth_rate_limit.clear(client_ip.as_deref());
+            success(json!(paired)).into_response()
+        }
+        Err(err) => {
+            if let Some(retry_after) = state.auth_rate_limit.record_failure(client_ip.as_deref()) {
+                return rate_limited_response(retry_after);
+            }
+            map_io_error(err).into_response()
+        }
+    }
 }
 
 async fn list_devices(State(state): State<AppState>) -> ApiResult {
@@ -753,5 +805,42 @@ mod tests {
             .await
             .expect("res");
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        // 7. Admin creates a pairing session and revokes it via DELETE /api/v1/devices/pairing.
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/devices/pairing")
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", admin_token.token),
+                    )
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"label":"Temp","scopes":["read"]}"#))
+                    .expect("create pairing"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri("/api/v1/devices/pairing")
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", admin_token.token),
+                    )
+                    .body(Body::empty())
+                    .expect("revoke pairing"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["result"]["revoked_count"], 1);
     }
 }

@@ -141,6 +141,13 @@ impl CodexVoiceAnalyst {
             Binding::Managed(r) => r.state().in_flight.clone(),
         }
     }
+    /// What the current turn is doing, when it may be shown.
+    pub fn live(&self) -> Option<crate::ops::codex_voice_lifecycle::LiveTurn> {
+        match &self.0 {
+            Binding::Local(l) => l.live(),
+            Binding::Managed(r) => r.state().live.clone(),
+        }
+    }
     pub fn permissions(&self) -> Vec<Value> {
         match &self.0 {
             Binding::Local(l) => l.permissions(),

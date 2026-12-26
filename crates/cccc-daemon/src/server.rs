@@ -144,6 +144,9 @@ async fn serve_tcp(
     )?;
     let mut automation_interval = tokio::time::interval(Duration::from_secs(5));
     automation_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut apns_fallback_interval =
+        tokio::time::interval(crate::server_apns_wake::FALLBACK_SCAN_INTERVAL);
+    apns_fallback_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut automation = AutomationScheduler::new();
     let mut fallback_auto = FallbackAutoScheduler::new();
     let mut chet_proactive = ChetProactiveScheduler::new();
@@ -170,11 +173,16 @@ async fn serve_tcp(
                 signal?;
                 break;
             }
+            _ = crate::server_apns_wake::wait_for_change() => {
+                apns_wake.trigger(paths.home.clone());
+            }
+            _ = apns_fallback_interval.tick() => {
+                apns_wake.trigger(paths.home.clone());
+            }
             _ = automation_interval.tick() => {
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
                 fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
                 chet_proactive.trigger(paths.home.clone(), dispatch_locks.clone());
-                apns_wake.trigger(paths.home.clone());
             },
         }
     }
@@ -238,6 +246,9 @@ async fn serve_platform_default(
     )?;
     let mut automation_interval = tokio::time::interval(Duration::from_secs(5));
     automation_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut apns_fallback_interval =
+        tokio::time::interval(crate::server_apns_wake::FALLBACK_SCAN_INTERVAL);
+    apns_fallback_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut automation = AutomationScheduler::new();
     let mut fallback_auto = FallbackAutoScheduler::new();
     let mut chet_proactive = ChetProactiveScheduler::new();
@@ -264,11 +275,16 @@ async fn serve_platform_default(
                 signal?;
                 break;
             }
+            _ = crate::server_apns_wake::wait_for_change() => {
+                apns_wake.trigger(paths.home.clone());
+            }
+            _ = apns_fallback_interval.tick() => {
+                apns_wake.trigger(paths.home.clone());
+            }
             _ = automation_interval.tick() => {
                 automation.trigger(paths.home.clone(), dispatch_locks.clone());
                 fallback_auto.trigger(paths.home.clone(), dispatch_locks.clone());
                 chet_proactive.trigger(paths.home.clone(), dispatch_locks.clone());
-                apns_wake.trigger(paths.home.clone());
             },
         }
     }

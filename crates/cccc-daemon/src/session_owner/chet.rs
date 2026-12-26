@@ -179,6 +179,9 @@ pub(crate) struct State {
     pub materialized: bool,
     pub resumable: bool,
     pub voice: HashMap<String, Uuid>,
+    /// Absent from a holder of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<crate::ops::codex_voice_lifecycle::LiveTurn>,
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Description {

@@ -37,6 +37,11 @@ fn automation_contract_is_versioned_and_frontend_compatible() {
     assert_eq!(standup["action"]["snippet_ref"], "standup");
     assert_eq!(initial.result["version"], 1);
 
+    ok(
+        &home,
+        "actor_add",
+        json!({"group_id":group_id,"actor_id":"lead","runtime":"codex","by":"user"}),
+    );
     let updated = ok(
         &home,
         "group_automation_update",
@@ -1283,6 +1288,50 @@ fn repeating_rule_limits_must_be_positive_integers() {
             1
         );
     }
+}
+
+#[test]
+fn a_reminder_nobody_can_receive_says_so_and_is_sent_once_someone_can() {
+    use cccc_core::{GroupStore, automation};
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = HomeLayout::from_path(temp.path()).expect("home");
+    let group_id = run_now_fixture(&home);
+    let store = GroupStore::new(home.clone()).expect("store");
+    let set_enabled = |enabled: bool| {
+        store
+            .mutate(&group_id, |group| {
+                group.state = cccc_contracts::GroupState::Active;
+                group.automation = json!({"version":1,"rules":[
+                    {"id":"once","enabled":true,"to":["peer1"],
+                     "trigger":{"kind":"at","at":"2020-01-01T00:00:00Z"},
+                     "action":{"kind":"notify","message":"check"}}
+                ]})
+                .as_object()
+                .expect("automation")
+                .clone();
+                let actor = group.actors.iter_mut().find(|actor| actor.id == "peer1");
+                actor.expect("peer1").enabled = enabled;
+                Ok(())
+            })
+            .expect("fixture");
+    };
+    let status = || {
+        let state = ok(
+            &home,
+            "group_automation_state",
+            json!({"group_id":group_id}),
+        );
+        state.result["status"]["once"].clone()
+    };
+    set_enabled(false);
+    let tick = || automation::tick_group(&home, &group_id, false).expect("tick");
+    assert!(tick().notifications.is_empty());
+    assert_eq!(status()["suppressed_reason"], "no_recipient");
+    assert_eq!(status()["next_fire_at"], "");
+
+    set_enabled(true);
+    assert_eq!(status()["suppressed_reason"], Value::Null);
+    assert_eq!(tick().notifications.len(), 1);
 }
 
 fn assert_cron_rejected(response: DaemonResponse) {

@@ -192,6 +192,17 @@ async fn cleanup_group_resources(state: &AppState, group_id: &str, response: &mu
     let prefixes = [format!("{group_id}::"), format!("web-model::{group_id}::")];
     if let Err(error) = state.browser_surfaces.close_prefixes(&prefixes).await {
         response.0["result"]["browser_cleanup_warning"] = Value::String(error.to_string());
+        return;
+    }
+    // The daemon already removed these files; a browser open until now may have written more.
+    let (home, id) = (state.home.clone(), group_id.to_owned());
+    let removed =
+        tokio::task::spawn_blocking(move || cccc_core::group_disk::remove_browser_data(&home, &id))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|result| result);
+    if let Err(error) = removed {
+        response.0["result"]["browser_cleanup_warning"] = Value::String(error.to_string());
     }
 }
 async fn start(State(state): State<AppState>, Path(group_id): Path<String>) -> ApiResult {

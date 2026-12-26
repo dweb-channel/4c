@@ -223,6 +223,7 @@ impl Running {
             permissions: self.analyst.permissions(),
             queued: self.analyst.queued_inputs(),
             in_flight,
+            live: self.analyst.live(),
             lost: self.analyst.opencode_connection_lost(),
             disconnected: self.disconnected.load(Ordering::Acquire)
                 || self.retiring.load(Ordering::Acquire),

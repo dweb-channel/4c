@@ -105,6 +105,21 @@ fn project_live(
     }
 }
 
+/// The running turn as the Chet page shows it, beside the inputs it answers.
+pub(super) fn live_status(
+    turn: cccc_daemon::experimental_codex_voice::LiveTurn,
+    voice: &HashMap<String, Uuid>,
+) -> serde_json::Value {
+    let input_ids = turn
+        .delegation_ids
+        .iter()
+        .filter_map(|id| resolve_input_id(id, voice))
+        .collect::<Vec<_>>();
+    serde_json::json!({"turn_id":turn.turn_id,"input_ids":input_ids,"revision":turn.revision,
+                       "thinking":turn.thinking,"thinking_truncated":turn.thinking_truncated,
+                       "activities":turn.activities,"text":turn.text})
+}
+
 pub(super) fn in_flight_status(
     live: &HashMap<Uuid, LivePhase>,
     voice: &HashMap<String, Uuid>,

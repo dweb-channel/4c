@@ -6,6 +6,7 @@
 )]
 mod api;
 mod auth;
+mod auth_rate_limit;
 #[cfg(feature = "browser-automation")]
 mod browser_surface;
 #[cfg(not(feature = "browser-automation"))]
@@ -180,6 +181,7 @@ pub(crate) struct AppState {
     push: Arc<web_push::Runtime>,
     relay: Arc<relay_bridge::RelayRuntime>,
     lan_routes: Arc<lan_route::LanRoutes>,
+    auth_rate_limit: Arc<auth_rate_limit::AuthFailureLimiter>,
 }
 
 /// The host's own interface starts an attended update through this, with the
@@ -400,6 +402,7 @@ fn app_with_shutdown_and_recovery(
         push,
         relay: Arc::new(relay_bridge::RelayRuntime::default()),
         lan_routes: Arc::default(),
+        auth_rate_limit: Arc::default(),
     };
     let app = router_for_state(state.clone());
     (app, im_workers, browser_surfaces, state, voice_shutdown)

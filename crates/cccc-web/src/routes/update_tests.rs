@@ -91,6 +91,7 @@ fn state_with(
         push: Default::default(),
         relay: Default::default(),
         lan_routes: Default::default(),
+        auth_rate_limit: Default::default(),
         home,
     };
     (state, restart, closed)

@@ -25,7 +25,7 @@ pub(crate) use managed_reader::verify_claude_reader_release;
 pub(crate) use events::append as append_event;
 pub(crate) use events::contains_dedupe as contains_event_dedupe;
 pub(crate) use notice_gate::held_batch;
-pub(super) use output::journal_private_values;
+pub(super) use output::{journal_private_values, plan_activity, tool_activity};
 pub(crate) use supervisor::{legacy_codex_server, precheck_config};
 pub(crate) use supervisor::{start_deepseek, submit_prepared};
 

@@ -11,6 +11,7 @@ struct Fingerprint {
     usage: String,
     terminal_report: Option<(String, u64)>,
     web_model_delivery: Option<String>,
+    pending_permission_ids: Vec<String>,
 }
 
 #[derive(Default)]
@@ -62,6 +63,17 @@ impl Publisher {
                     .get("web_model_delivery_attention")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
+                let pending_permission_ids = payload
+                    .get("pending_permission_ids")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 snapshot.insert(
                     actor.id.clone(),
                     Fingerprint {
@@ -70,6 +82,7 @@ impl Publisher {
                         usage,
                         terminal_report,
                         web_model_delivery,
+                        pending_permission_ids,
                     },
                 );
                 payloads.push(Value::Object(payload));
@@ -83,14 +96,17 @@ impl Publisher {
         if previous == snapshot {
             return;
         }
+        let (needs_you_changed, urgent_kind) = detect_needs_you_transition(&previous, &snapshot);
         // Clients apply only the terminal reports from a terminal-only event, so
         // any other changed field makes this an ordinary activity event.
-        let terminal_program_only = previous.len() == snapshot.len()
+        let terminal_program_only = !needs_you_changed
+            && previous.len() == snapshot.len()
             && snapshot.iter().all(|(actor_id, current)| {
                 previous.get(actor_id).is_some_and(|old| {
                     old.state == current.state
                         && old.runner == current.runner
                         && old.web_model_delivery == current.web_model_delivery
+                        && old.pending_permission_ids == current.pending_permission_ids
                 })
             });
         for (actor_id, fingerprint) in &previous {
@@ -118,6 +134,16 @@ impl Publisher {
                 .data
                 .insert("terminal_program_only".into(), Value::Bool(true));
         }
+        if needs_you_changed {
+            event
+                .data
+                .insert("needs_you_changed".into(), Value::Bool(true));
+            if let Some(kind) = urgent_kind {
+                event
+                    .data
+                    .insert("urgent_kind".into(), Value::String(kind.to_owned()));
+            }
+        }
         let result = store
             .ledger_path(&group.group_id)
             .and_then(|path| ledger::append(&path, &event));
@@ -126,6 +152,9 @@ impl Publisher {
                 // Only committed events advance the publication cursor. A
                 // failed append is retried by the next ordinary status tick.
                 self.previous.insert(group.group_id.clone(), snapshot);
+                if needs_you_changed {
+                    crate::server_apns_wake::notify_urgent_change();
+                }
             }
             Err(error) => tracing::warn!(
                 %error,
@@ -167,7 +196,74 @@ pub(super) fn activity_payload(
             web_model_delivery_attention(home, group, actor).map_or(Value::Null, Value::from),
         );
     }
+    let mut pending_permission_ids: Vec<String> =
+        super::needs_you::actor_pending_permissions(&group.group_id, &actor.id)
+            .into_iter()
+            .map(|perm| perm.request_id)
+            .collect();
+    pending_permission_ids.sort();
+    pending_permission_ids.dedup();
+    if !pending_permission_ids.is_empty() {
+        payload.insert(
+            "pending_permission_ids".into(),
+            json!(pending_permission_ids),
+        );
+    }
     Some(payload)
+}
+
+fn is_urgent_error_state(state: &str) -> bool {
+    matches!(state, "error" | "stuck")
+}
+
+/// Detects whether any actor entered/left a permission approval or error/stuck
+/// state, and returns the highest-urgency newly entered kind when applicable.
+fn detect_needs_you_transition(
+    previous: &BTreeMap<String, Fingerprint>,
+    current: &BTreeMap<String, Fingerprint>,
+) -> (bool, Option<&'static str>) {
+    let mut changed = false;
+    let mut new_approval = false;
+    let mut new_error = false;
+    for (actor_id, next) in current {
+        let prev = previous.get(actor_id);
+        let prev_perms = prev
+            .map(|fp| fp.pending_permission_ids.as_slice())
+            .unwrap_or(&[]);
+        if prev_perms != next.pending_permission_ids.as_slice() {
+            changed = true;
+            if next
+                .pending_permission_ids
+                .iter()
+                .any(|id| !prev_perms.contains(id))
+            {
+                new_approval = true;
+            }
+        }
+        let prev_err = prev.is_some_and(|fp| is_urgent_error_state(&fp.state));
+        let next_err = is_urgent_error_state(&next.state);
+        if prev_err != next_err {
+            changed = true;
+            if next_err {
+                new_error = true;
+            }
+        }
+    }
+    for (actor_id, prev) in previous {
+        if !current.contains_key(actor_id)
+            && (!prev.pending_permission_ids.is_empty() || is_urgent_error_state(&prev.state))
+        {
+            changed = true;
+        }
+    }
+    let urgent_kind = if new_approval {
+        Some("waiting_approval")
+    } else if new_error {
+        Some("member_error")
+    } else {
+        None
+    };
+    (changed, urgent_kind)
 }
 
 /// What a ChatGPT Web Model member's browser delivery needs from the user:
@@ -229,6 +325,7 @@ mod tests {
                     usage: String::new(),
                     terminal_report: None,
                     web_model_delivery: None,
+                    pending_permission_ids: Vec::new(),
                 },
             )]),
         );
@@ -386,6 +483,32 @@ mod tests {
             events
                 .iter()
                 .all(|event| !event.data.contains_key("terminal_program_only"))
+        );
+    }
+
+    #[test]
+    fn detects_permission_approval_and_error_transitions_for_needs_you() {
+        let base = |state: &str, perms: &[&str]| Fingerprint {
+            state: state.into(),
+            runner: "headless".into(),
+            usage: String::new(),
+            terminal_report: None,
+            web_model_delivery: None,
+            pending_permission_ids: perms.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let idle = BTreeMap::from([("a".into(), base("working", &[]))]);
+        let approval = BTreeMap::from([("a".into(), base("working", &["req-1"]))]);
+        let errored = BTreeMap::from([("a".into(), base("error", &[]))]);
+
+        assert_eq!(detect_needs_you_transition(&idle, &idle), (false, None));
+        assert_eq!(
+            detect_needs_you_transition(&idle, &approval),
+            (true, Some("waiting_approval"))
+        );
+        assert_eq!(detect_needs_you_transition(&approval, &idle), (true, None));
+        assert_eq!(
+            detect_needs_you_transition(&idle, &errored),
+            (true, Some("member_error"))
         );
     }
 

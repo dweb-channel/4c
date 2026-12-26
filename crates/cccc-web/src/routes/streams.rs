@@ -47,6 +47,8 @@ struct GlobalEvent<'a> {
     group_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     user: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs_you: Option<bool>,
 }
 
 fn global_sse_event(event: &cccc_contracts::Event) -> StreamEvent {
@@ -57,6 +59,11 @@ fn global_sse_event(event: &cccc_contracts::Event) -> StreamEvent {
     } else {
         None
     };
+    let needs_you = (user.is_some()
+        || user_requests::closes(event).is_some()
+        || (event.kind == ACTOR_ACTIVITY_EVENT_KIND
+            && event.data.get("needs_you_changed") == Some(&serde_json::Value::Bool(true))))
+    .then_some(true);
     StreamEvent::new(
         GLOBAL_EVENT_NAME,
         GlobalEvent {
@@ -66,6 +73,7 @@ fn global_sse_event(event: &cccc_contracts::Event) -> StreamEvent {
             kind: &event.kind,
             group_id: &event.group_id,
             user,
+            needs_you,
         },
     )
     .with_id(event.id.clone())

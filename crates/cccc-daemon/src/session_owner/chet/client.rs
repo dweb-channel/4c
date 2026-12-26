@@ -292,7 +292,11 @@ impl Remote {
                                 }
                             }
                             Err(_) => {
-                                handle.state().in_flight = None;
+                                {
+                                    let mut state = handle.state();
+                                    state.in_flight = None;
+                                    state.live = None;
+                                }
                                 if let Ok(observed) = Self::discover(&home).await
                                     && observed
                                         .as_ref()

@@ -906,6 +906,91 @@ impl CodexVoiceSessions {
         self.chet_group_input_active.load(Ordering::Acquire)
     }
 
+    /// Non-blocking snapshot of live permission/confirmation cards across the
+    /// default Chet and all further Chets for the unified `/api/v1/needs-you` summary.
+    pub(crate) fn pending_chet_approvals(
+        &self,
+    ) -> Vec<cccc_contracts::needs_you::NeedsYouChetApproval> {
+        let mut approvals = Vec::new();
+        self.collect_own_chet_approvals(None, &mut approvals);
+        let further_entries: Vec<(String, Arc<CodexVoiceSessions>)> = self
+            .further
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|(id, sessions)| (id.clone(), Arc::clone(sessions)))
+            .collect();
+        for (chet_id, sessions) in further_entries {
+            sessions.collect_own_chet_approvals(Some(chet_id), &mut approvals);
+        }
+        approvals
+    }
+
+    fn collect_own_chet_approvals(
+        &self,
+        chet_id: Option<String>,
+        approvals: &mut Vec<cccc_contracts::needs_you::NeedsYouChetApproval>,
+    ) {
+        if let Some(generation) = self.chet_confirmation.generation() {
+            approvals.push(cccc_contracts::needs_you::NeedsYouChetApproval {
+                chet_id: chet_id.clone(),
+                generation,
+                request_id: "chet-confirmation-terminal".into(),
+                title: "Chet startup confirmation required".into(),
+                kind: "confirmation".into(),
+                since: cccc_contracts::utc_now(),
+            });
+        }
+        let Ok(state) = self.state.try_lock() else {
+            return;
+        };
+        let Some(analyst) = state
+            .analyst
+            .as_ref()
+            .filter(|owner| !owner.analyst.holder_gone())
+        else {
+            return;
+        };
+        let generation = analyst.analyst.generation().to_owned();
+        for perm in analyst.analyst.permissions() {
+            let request_id = perm["request_id"]
+                .as_str()
+                .or_else(|| perm["id"].as_str())
+                .unwrap_or_default()
+                .trim();
+            if request_id.is_empty() {
+                continue;
+            }
+            let title = ["title", "summary", "reason", "command", "tool", "tool_name"]
+                .iter()
+                .find_map(|key| {
+                    perm.get(*key)
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                })
+                .unwrap_or("Chet approval required");
+            let kind = perm["kind"]
+                .as_str()
+                .unwrap_or("permission")
+                .trim()
+                .to_owned();
+            let since = perm["created_at"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(cccc_contracts::utc_now);
+            approvals.push(cccc_contracts::needs_you::NeedsYouChetApproval {
+                chet_id: chet_id.clone(),
+                generation: generation.clone(),
+                request_id: request_id.to_owned(),
+                title: title.chars().take(160).collect(),
+                kind,
+                since,
+            });
+        }
+    }
+
     pub(crate) async fn chet_status(&self) -> serde_json::Value {
         let state = self.state.try_lock().ok();
         self.chet_status_locked(state.as_deref())
@@ -947,6 +1032,7 @@ impl CodexVoiceSessions {
         }
         let mut queued = Vec::new();
         let mut working = Vec::new();
+        let mut turn = None;
         let generation =
             if let Some(analyst) = state.analyst.as_ref().filter(|a| !a.analyst.holder_gone()) {
                 let Some((pending_ids, working_ids)) = analyst.analyst.try_in_flight() else {
@@ -972,6 +1058,10 @@ impl CodexVoiceSessions {
                     .unwrap_or_else(|error| error.into_inner());
                 (queued, working) =
                     chet_events::in_flight_status(&live, &voice, &pending_ids, &working_ids);
+                turn = analyst
+                    .analyst
+                    .live()
+                    .map(|turn| chet_events::live_status(turn, &voice));
                 Some(analyst.analyst.generation().to_owned())
             } else {
                 None
@@ -984,7 +1074,7 @@ impl CodexVoiceSessions {
                 .as_ref()
                 .is_some_and(|a| a.analyst.history_failed());
         serde_json::json!({"generation":generation,"preparing":preparing,"queued":queued,
-                           "working":working,"history_write_failed":host_failure,
+                           "working":working,"live":turn,"history_write_failed":host_failure,
                            "start_problem":if generation.is_some() { serde_json::Value::Null } else { start_problem.unwrap_or(serde_json::Value::Null) },
                            "owner_busy":false,
                            "confirmation_terminal":generation.is_none() && confirmation.is_some(),

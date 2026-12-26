@@ -49,6 +49,31 @@ pub struct GroupNeedsYouCounts {
     pub needs_you_count: usize,
 }
 
+/// A non-terminal task marked `waiting_on = "user"`, surfaced read-only in the
+/// unified "Needs You" summary without triggering push alerts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NeedsYouWaitingTask {
+    pub group_id: String,
+    pub task_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignee: String,
+    pub updated_at: String,
+}
+
+/// Pending confirmation or permission card owned by a Chet session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NeedsYouChetApproval {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chet_id: Option<String>,
+    pub generation: String,
+    pub request_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    pub since: String,
+}
+
 /// Cross-group "Needs You" projection consumed by client-core and PWA Waiting UI.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NeedsYouSummary {
@@ -57,4 +82,8 @@ pub struct NeedsYouSummary {
     pub total_count: usize,
     pub items: Vec<NeedsYouItem>,
     pub groups: Vec<GroupNeedsYouCounts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_tasks: Vec<NeedsYouWaitingTask>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chet_approvals: Vec<NeedsYouChetApproval>,
 }

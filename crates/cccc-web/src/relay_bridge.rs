@@ -37,7 +37,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const WAKE_DEBOUNCE: Duration = Duration::from_secs(2);
-const APPROVAL_POLL_INTERVAL: Duration = Duration::from_secs(3);
+const APPROVAL_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const RELAY_SYNTHETIC_HOST: &str = "relay.cccc.invalid";
 
 /// Trailing-edge wake throttle: emits immediately when outside the debounce
@@ -113,6 +113,18 @@ fn classify_ledger_wake(event: &cccc_contracts::Event) -> Option<&'static str> {
         }),
         "system.notify" => Some("update"),
         kind if kind == "actor.activity" || kind.starts_with("headless.") => {
+            if let Some(urgent) = event
+                .data
+                .get("urgent_kind")
+                .and_then(serde_json::Value::as_str)
+            {
+                if urgent == "waiting_approval" {
+                    return Some("waiting_approval");
+                }
+                if urgent == "member_error" {
+                    return Some("member_error");
+                }
+            }
             let sub = event
                 .data
                 .get("kind")
@@ -126,6 +138,8 @@ fn classify_ledger_wake(event: &cccc_contracts::Event) -> Option<&'static str> {
                 Some("waiting_approval")
             } else if matches!(sub, "error" | "stuck") {
                 Some("member_error")
+            } else if event.data.get("needs_you_changed") == Some(&serde_json::Value::Bool(true)) {
+                Some("update")
             } else {
                 None
             }

@@ -59,15 +59,7 @@ pub fn notify_events(
     if message.is_empty() {
         return Vec::new();
     }
-    let to = rule
-        .get("to")
-        .cloned()
-        .unwrap_or_else(|| json!(["@foreman"]));
-    let mut routing = Event::new("system.notify", &group.group_id);
-    routing.by = "system".into();
-    routing.data = json!({"to":to}).as_object().cloned().unwrap_or_default();
-    actors::visible(group)
-        .filter(|actor| actor.enabled && inbox::is_for_actor(group, &routing, &actor.id))
+    recipients(group, rule)
         .map(|actor| {
             let mut event = Event::new("system.notify", &group.group_id);
             event.by = "system".into();
@@ -88,6 +80,33 @@ pub fn notify_events(
             event
         })
         .collect()
+}
+
+/// The enabled members a notification rule reaches now.
+fn recipients<'a>(
+    group: &'a GroupDoc,
+    rule: &Map<String, Value>,
+) -> impl Iterator<Item = &'a cccc_contracts::Actor> {
+    let to = rule
+        .get("to")
+        .cloned()
+        .unwrap_or_else(|| json!(["@foreman"]));
+    let mut routing = Event::new("system.notify", &group.group_id);
+    routing.by = "system".into();
+    routing.data = json!({"to":to}).as_object().cloned().unwrap_or_default();
+    actors::visible(group)
+        .filter(move |actor| actor.enabled && inbox::is_for_actor(group, &routing, &actor.id))
+}
+
+/// Whether a rule only notifies and nobody can receive it. Such a rule stays
+/// due until one of its recipients is enabled.
+pub fn lacks_recipient(group: &GroupDoc, rule: &Map<String, Value>) -> bool {
+    rule.get("action")
+        .and_then(|action| action.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("notify")
+        == "notify"
+        && recipients(group, rule).next().is_none()
 }
 
 fn snippet(group: &GroupDoc, action: Option<&Map<String, Value>>) -> Option<String> {

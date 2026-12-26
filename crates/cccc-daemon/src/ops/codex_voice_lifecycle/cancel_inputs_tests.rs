@@ -76,6 +76,7 @@ fn active(turn_id: &str, ids: &[&str]) -> ActiveTurn {
         message: String::new(),
         completed_text: String::new(),
         result_overflowed: false,
+        work: Default::default(),
     }
 }
 

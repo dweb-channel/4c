@@ -850,6 +850,97 @@ pub(super) fn summary(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     object(json!({"groups": groups, "as_of": as_of}))
 }
 
+/// Default TTL after which an unanswered local user reply request is automatically cancelled.
+pub(crate) const USER_REQUEST_EXPIRY_TTL: chrono::Duration = chrono::Duration::hours(72);
+
+const AUTO_CANCEL_PAGE_LIMIT: usize = 200;
+const REASON_REQUESTER_UNAVAILABLE: &str = "requester_unavailable";
+const REASON_REQUESTER_UNKNOWN: &str = "requester_unknown";
+const REASON_EXPIRED: &str = "expired";
+
+fn is_cross_group_or_connect(event: &Event) -> bool {
+    event.data.contains_key("connect_message")
+        || event
+            .data
+            .get("src_group_id")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+        || event
+            .data
+            .get("dst_group_id")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+}
+
+/// Scans open user reply requests for one Group (must be called under the Group
+/// write lock) and auto-cancels requests whose requester is invalid
+/// (`Unavailable`/`Unknown`) or whose age exceeds `USER_REQUEST_EXPIRY_TTL`.
+pub(crate) fn expire_stale_user_requests(home: &HomeLayout, group_id: &str) -> usize {
+    expire_stale_user_requests_at(home, group_id, chrono::Utc::now(), USER_REQUEST_EXPIRY_TTL)
+}
+
+fn expire_stale_user_requests_at(
+    home: &HomeLayout,
+    group_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    ttl: chrono::Duration,
+) -> usize {
+    let Ok(page) = user_requests::page(home, group_id, None, AUTO_CANCEL_PAGE_LIMIT) else {
+        return 0;
+    };
+    let local_open: Vec<Event> = page
+        .events
+        .into_iter()
+        .filter(|event| !is_cross_group_or_connect(event))
+        .collect();
+    if local_open.is_empty() {
+        return 0;
+    }
+    let ids: Vec<String> = local_open.iter().map(|event| event.id.clone()).collect();
+    let Ok(requesters) = messaging_status::user_request_requesters(home, group_id, &ids) else {
+        return 0;
+    };
+
+    let mut cancelled = 0usize;
+    for event in local_open {
+        let requester = requesters
+            .get(&event.id)
+            .copied()
+            .unwrap_or(Requester::Unknown);
+        let reason = match requester {
+            Requester::Unavailable => Some(REASON_REQUESTER_UNAVAILABLE),
+            Requester::Unknown => Some(REASON_REQUESTER_UNKNOWN),
+            // Cross-group / Connect requests follow their own remote routing rules.
+            Requester::Unsupported => None,
+            Requester::Available => chrono::DateTime::parse_from_rfc3339(&event.ts)
+                .ok()
+                .map(|ts| ts.with_timezone(&chrono::Utc))
+                .and_then(|asked_at| (now - asked_at >= ttl).then_some(REASON_EXPIRED)),
+        };
+        let Some(reason) = reason else {
+            continue;
+        };
+        match super::messaging::append_system_reply_request_cancel(
+            home, group_id, &event.id, reason,
+        ) {
+            Ok(Some(_)) => cancelled += 1,
+            Ok(None) => {}
+            // In shared Groups, another member's chain cannot be cancelled locally.
+            Err(error) if error.code == "permission_denied" => {}
+            Err(error) => {
+                tracing::warn!(
+                    error = %error.message,
+                    %group_id,
+                    event_id = %event.id,
+                    reason,
+                    "failed to auto-cancel stale user reply request"
+                );
+            }
+        }
+    }
+    cancelled
+}
+
 /// An answered or cancelled request stays closed for every later step,
 /// including a retry that would complete its copy in another Group.
 pub(super) fn closed_error(state: &str) -> OpError {
@@ -859,4 +950,208 @@ pub(super) fn closed_error(state: &str) -> OpError {
     );
     error.details.insert("state".into(), json!(state));
     error
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    use cccc_contracts::Actor;
+    use cccc_core::GroupStore;
+
+    fn add_registered_actor(
+        group_store: &GroupStore,
+        group: &mut GroupDoc,
+        ledger_path: &std::path::Path,
+        actor_id: &str,
+    ) {
+        actors::add(group, Actor::new(actor_id)).expect("add actor");
+        let saved_actor = actors::find(group, actor_id).expect("saved actor").clone();
+        group_store.save(group).expect("save group");
+        let mut add_ev = Event::new("actor.add", &group.group_id);
+        add_ev.by = "user".into();
+        add_ev
+            .data
+            .insert("actor".into(), serde_json::to_value(&saved_actor).unwrap());
+        ledger::append(ledger_path, &add_ev).expect("append actor.add");
+    }
+
+    fn append_request(
+        ledger_path: &std::path::Path,
+        group_id: &str,
+        by: &str,
+        ts: chrono::DateTime<chrono::Utc>,
+        text: &str,
+        extra: Option<(&str, Value)>,
+    ) -> Event {
+        let mut ev = Event::new("chat.message", group_id);
+        ev.by = by.into();
+        ev.ts = ts.to_rfc3339();
+        ev.data.insert("to".into(), json!(["user"]));
+        ev.data
+            .insert("message_mode".into(), json!("request_reply"));
+        ev.data.insert("text".into(), json!(text));
+        if let Some((k, v)) = extra {
+            ev.data.insert(k.into(), v);
+        }
+        ledger::append(ledger_path, &ev).expect("append request");
+        ev
+    }
+
+    #[test]
+    fn auto_cancels_unavailable_unknown_and_expired_requests_idempotently() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let group_store = GroupStore::new(home.clone()).expect("store");
+        let mut group = group_store.create("Expiry", "").expect("group");
+        let ledger_path = group_store.ledger_path(&group.group_id).expect("ledger");
+
+        let now = chrono::Utc::now();
+        add_registered_actor(&group_store, &mut group, &ledger_path, "active-bot");
+        add_registered_actor(&group_store, &mut group, &ledger_path, "gone-bot");
+
+        // 1. Fresh valid request -> must stay open.
+        let fresh = append_request(
+            &ledger_path,
+            &group.group_id,
+            "active-bot",
+            now - chrono::Duration::hours(1),
+            "Still valid",
+            None,
+        );
+        // 2. Expired (> 72h) valid request -> must auto-cancel with reason=expired.
+        let expired = append_request(
+            &ledger_path,
+            &group.group_id,
+            "active-bot",
+            now - chrono::Duration::hours(73),
+            "Too old",
+            None,
+        );
+        // 3. Requester removed afterwards -> Unavailable -> requester_unavailable.
+        let unavailable = append_request(
+            &ledger_path,
+            &group.group_id,
+            "gone-bot",
+            now - chrono::Duration::minutes(10),
+            "Bot left",
+            None,
+        );
+        group.actors.retain(|a| a.id != "gone-bot");
+        group_store.save(&group).expect("save without gone-bot");
+        // 4. Never registered in ledger -> Unknown -> requester_unknown.
+        let unknown = append_request(
+            &ledger_path,
+            &group.group_id,
+            "ghost-bot",
+            now - chrono::Duration::minutes(5),
+            "Ghost asked",
+            None,
+        );
+        // 5. Relayed cross-group request -> Unsupported -> must NOT be auto-cancelled.
+        let relayed = append_request(
+            &ledger_path,
+            &group.group_id,
+            "remote-bot",
+            now - chrono::Duration::hours(96),
+            "From another group",
+            Some(("src_group_id", json!("g_remote"))),
+        );
+
+        let first_run =
+            expire_stale_user_requests_at(&home, &group.group_id, now, USER_REQUEST_EXPIRY_TTL);
+        assert_eq!(first_run, 3);
+
+        // Idempotent second run must write zero duplicate cancellations.
+        let second_run =
+            expire_stale_user_requests_at(&home, &group.group_id, now, USER_REQUEST_EXPIRY_TTL);
+        assert_eq!(second_run, 0);
+
+        let open_ids: Vec<String> = user_requests::page(&home, &group.group_id, None, 20)
+            .expect("open page")
+            .events
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert!(open_ids.contains(&fresh.id));
+        assert!(open_ids.contains(&relayed.id));
+        assert!(!open_ids.contains(&expired.id));
+        assert!(!open_ids.contains(&unavailable.id));
+        assert!(!open_ids.contains(&unknown.id));
+
+        let cancels: std::collections::HashMap<String, String> = ledger::read_all(&ledger_path)
+            .expect("ledger")
+            .into_iter()
+            .filter(|ev| ev.kind == "chat.reply_request.cancelled")
+            .filter_map(|ev| {
+                assert_eq!(ev.by, "system");
+                let src = ev.data.get("source_event_id")?.as_str()?.to_owned();
+                let reason = ev.data.get("reason")?.as_str()?.to_owned();
+                Some((src, reason))
+            })
+            .collect();
+        assert_eq!(cancels.len(), 3);
+        assert_eq!(
+            cancels.get(&expired.id).map(String::as_str),
+            Some("expired")
+        );
+        assert_eq!(
+            cancels.get(&unavailable.id).map(String::as_str),
+            Some("requester_unavailable")
+        );
+        assert_eq!(
+            cancels.get(&unknown.id).map(String::as_str),
+            Some("requester_unknown")
+        );
+    }
+
+    #[test]
+    fn user_can_manually_cancel_requests_from_unavailable_or_unknown_requesters() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        let group_store = GroupStore::new(home.clone()).expect("store");
+        let mut group = group_store.create("ManualCancel", "").expect("group");
+        let ledger_path = group_store.ledger_path(&group.group_id).expect("ledger");
+        let now = chrono::Utc::now();
+
+        add_registered_actor(&group_store, &mut group, &ledger_path, "gone-bot");
+        let unavailable = append_request(
+            &ledger_path,
+            &group.group_id,
+            "gone-bot",
+            now,
+            "Bot removed later",
+            None,
+        );
+        group.actors.retain(|a| a.id != "gone-bot");
+        group_store.save(&group).expect("save without gone-bot");
+
+        let unknown = append_request(
+            &ledger_path,
+            &group.group_id,
+            "ghost-bot",
+            now,
+            "Never registered",
+            None,
+        );
+
+        for ev in [&unavailable, &unknown] {
+            let req = DaemonRequest {
+                v: 1,
+                op: "reply_request_cancel".into(),
+                args: json!({
+                    "group_id": group.group_id,
+                    "source_event_id": ev.id,
+                    "by": "user",
+                })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            };
+            let resp = crate::dispatch::dispatch(&home, &req);
+            assert!(resp.ok, "user must cancel {}: {:?}", ev.id, resp.error);
+        }
+
+        let open = user_requests::page(&home, &group.group_id, None, 20).expect("open page");
+        assert!(open.events.is_empty());
+    }
 }

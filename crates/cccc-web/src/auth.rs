@@ -1,4 +1,4 @@
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -7,8 +7,10 @@ use cccc_core::access_tokens::{AccessToken, AccessTokenStore};
 use cccc_core::companion_devices::{AuthenticatedDevice, CompanionDeviceStore};
 use percent_encoding::percent_decode_str;
 use serde_json::json;
+use std::net::SocketAddr;
 
 use crate::AppState;
+use crate::auth_rate_limit::{extract_client_ip, rate_limited_response};
 use crate::routes::access_token_support::{cookie, cookie_name};
 
 #[derive(Debug, Clone)]
@@ -109,11 +111,22 @@ pub async fn authorize(
     {
         return next.run(request).await;
     }
+    let peer_addr = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0);
+    let client_ip = extract_client_ip(request.headers(), peer_addr);
     let secure_cookie = crate::request_origin::is_https(&state, request.headers());
     let session_cookie_name = cookie_name(&state, request.headers());
     let (raw, mut token_source) = request_token(&request, &session_cookie_name);
     // 显式携带 Bearer 或伴侣设备签名头的请求，认证失败时严禁静默回退为回环 local 管理员。
     let explicit_credentials = has_explicit_non_cookie_credentials(&request, token_source);
+    let presented_credentials = !raw.is_empty() || explicit_credentials;
+    if presented_credentials
+        && let Err(retry_after) = state.auth_rate_limit.check(client_ip.as_deref())
+    {
+        return rate_limited_response(retry_after);
+    }
     let mut principal = match store.lookup(&raw) {
         Ok(Some(token)) => Some(Principal::from_token(token)),
         Ok(None) => None,
@@ -139,6 +152,14 @@ pub async fn authorize(
             }
             Ok(None) => {}
             Err(error) => return auth_store_failure(error),
+        }
+    }
+    if presented_credentials {
+        if principal.is_some() {
+            state.auth_rate_limit.clear(client_ip.as_deref());
+        } else if let Some(retry_after) = state.auth_rate_limit.record_failure(client_ip.as_deref())
+        {
+            return rate_limited_response(retry_after);
         }
     }
     if principal.is_none()
@@ -551,6 +572,7 @@ fn companion_scope_allows(device: &AuthenticatedDevice, request: &Request) -> bo
             || path.ends_with("/send_upload")
             || path.ends_with("/reply-request/answer")
             || path.ends_with("/reply-request/answer_upload")
+            || path.ends_with("/reply-request/cancel")
             || path.ends_with("/inbox/user/read")
             || path.ends_with("/inbox/%40user/read"))
     {

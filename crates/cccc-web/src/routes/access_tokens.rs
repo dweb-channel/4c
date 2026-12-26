@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -6,12 +6,14 @@ use axum::{Json, Router};
 use cccc_core::access_tokens::{AccessTokenStore, is_last_admin_required};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 
 use super::access_token_support::{
     clean_groups, cookie, cookie_name, error, expired_cookie, mask, server_error, store, valid_id,
 };
 use crate::AppState;
 use crate::auth::Principal;
+use crate::auth_rate_limit::{extract_client_ip, rate_limited_response};
 
 #[derive(Debug, Deserialize)]
 struct CreateBody {
@@ -62,10 +64,12 @@ async fn list(State(state): State<AppState>) -> Response {
 
 async fn create(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     principal: Option<Extension<Principal>>,
     headers: HeaderMap,
     Json(body): Json<CreateBody>,
 ) -> Response {
+    let client_ip = extract_client_ip(&headers, peer.map(|Extension(info)| info.0));
     let store = match store(&state) {
         Ok(store) => store,
         Err(error_value) => return server_error(error_value),
@@ -86,14 +90,27 @@ async fn create(
         let local = principal.as_ref().is_some_and(|value| {
             value.is_admin && value.raw_token.is_empty() && value.user_id == "local"
         });
+        if !local && let Err(retry_after) = state.auth_rate_limit.check(client_ip.as_deref()) {
+            return rate_limited_response(retry_after);
+        }
         let supplied = body.bootstrap_token.as_deref().unwrap_or_default();
         match if local {
             Ok(true)
         } else {
             cccc_core::web_bootstrap::consume_web_bootstrap_token(&state.home, supplied)
         } {
-            Ok(true) => {}
+            Ok(true) => {
+                if !local {
+                    state.auth_rate_limit.clear(client_ip.as_deref());
+                }
+            }
             Ok(false) => {
+                if !local
+                    && let Some(retry_after) =
+                        state.auth_rate_limit.record_failure(client_ip.as_deref())
+                {
+                    return rate_limited_response(retry_after);
+                }
                 return error(
                     StatusCode::UNAUTHORIZED,
                     "bootstrap_required",
@@ -293,10 +310,18 @@ async fn web_session(
 
 async fn exchange(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Query(query): Query<ExchangeQuery>,
     headers: HeaderMap,
 ) -> Response {
+    let client_ip = extract_client_ip(&headers, peer.map(|Extension(info)| info.0));
+    if let Err(retry_after) = state.auth_rate_limit.check(client_ip.as_deref()) {
+        return rate_limited_response(retry_after);
+    }
     let Some(origin) = crate::request_origin::served_origin(&state, &headers) else {
+        if let Some(retry_after) = state.auth_rate_limit.record_failure(client_ip.as_deref()) {
+            return rate_limited_response(retry_after);
+        }
         return error(
             StatusCode::UNAUTHORIZED,
             "web_login_grant_invalid",
@@ -306,6 +331,9 @@ async fn exchange(
     let token_id = match cccc_core::web_login_grants::consume(&state.home, &query.code, &origin) {
         Ok(Some(token_id)) => token_id,
         Ok(None) => {
+            if let Some(retry_after) = state.auth_rate_limit.record_failure(client_ip.as_deref()) {
+                return rate_limited_response(retry_after);
+            }
             return error(
                 StatusCode::UNAUTHORIZED,
                 "web_login_grant_invalid",
@@ -321,12 +349,16 @@ async fn exchange(
         Err(error_value) => return server_error(error_value),
     };
     let Some(token) = token else {
+        if let Some(retry_after) = state.auth_rate_limit.record_failure(client_ip.as_deref()) {
+            return rate_limited_response(retry_after);
+        }
         return error(
             StatusCode::UNAUTHORIZED,
             "web_login_grant_invalid",
             "Web login link is invalid or expired",
         );
     };
+    state.auth_rate_limit.clear(client_ip.as_deref());
     let mut response = StatusCode::SEE_OTHER.into_response();
     response.headers_mut().insert(
         header::LOCATION,

@@ -152,6 +152,7 @@ async fn ledger_search(
             "include_task_replies":query_bool(&query, "include_task_replies")?,
             "by":query.get("by"),
             "by_any":by_any,
+            "member":query.get("member"),
             "has_attachments":query_bool(&query, "has_attachments")?,
             "to":query.get("to"),
             "since_ts":query.get("since_ts"),

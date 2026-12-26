@@ -88,35 +88,40 @@ fn project_structured_event(session: &Session, message: &Value) {
             data.insert("delta".into(), json!(delta));
             "headless.message.delta"
         }
-        ProtocolEvent::Plan(entries) => match plan_activity(session, &entries, turn_id) {
-            Some(activity) => {
-                data.extend(activity);
-                "headless.activity.updated"
+        ProtocolEvent::Plan(entries) => {
+            match plan_activity(&session.journal_private, &entries, turn_id) {
+                Some(activity) => {
+                    data.extend(activity);
+                    "headless.activity.updated"
+                }
+                None => return,
             }
-            None => return,
-        },
+        }
         ProtocolEvent::ApprovalRequired { .. } => {
+            crate::server_apns_wake::notify_urgent_change();
             data.insert("summary".into(), json!("Permission confirmation required"));
             data.insert("kind".into(), json!("approval"));
             "headless.activity.updated"
         }
-        ProtocolEvent::Tool(call) => match tool_activity(session, &call, turn_id) {
-            Some((kind, activity)) => {
-                if kind == "headless.activity.started"
-                    && let Ok(mut active) = session.active_turn.lock()
-                    && let Some(turn) = active.as_mut()
-                {
-                    let tool_title = activity
-                        .get("tool_name")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    super::direct_reply::on_tool_started(&mut turn.segments, tool_title);
+        ProtocolEvent::Tool(call) => {
+            match tool_activity(&session.journal_private, &call, turn_id) {
+                Some((kind, activity)) => {
+                    if kind == "headless.activity.started"
+                        && let Ok(mut active) = session.active_turn.lock()
+                        && let Some(turn) = active.as_mut()
+                    {
+                        let tool_title = activity
+                            .get("tool_name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        super::direct_reply::on_tool_started(&mut turn.segments, tool_title);
+                    }
+                    data.extend(activity);
+                    kind
                 }
-                data.extend(activity);
-                kind
+                None => return,
             }
-            None => return,
-        },
+        }
         ProtocolEvent::TurnCompleted { .. } | ProtocolEvent::ItemCompleted(_) => return,
     };
     emit(session, kind, data);
@@ -124,17 +129,15 @@ fn project_structured_event(session: &Session, message: &Value) {
 
 /// A tool call the adapter identified as started or finished. Anonymous
 /// progress titles stay out of the journal.
-fn tool_activity(
-    session: &Session,
+pub(in crate::ops) fn tool_activity(
+    private: &[String],
     call: &ToolActivity<'_>,
     turn_id: &str,
 ) -> Option<(&'static str, Map<String, Value>)> {
     let item_id = call.item.filter(|id| !id.is_empty())?;
     let phase = call.phase?;
     // Redact before shortening, so the cut cannot split a private value.
-    let redact = |text: &str| {
-        crate::ops::codex_voice_analyst::sanitize_diagnostic(text, &session.journal_private)
-    };
+    let redact = |text: &str| crate::ops::codex_voice_analyst::sanitize_diagnostic(text, private);
     let tool = redact(call.title).chars().take(400).collect::<String>();
     let item_type = call.item_type.unwrap_or("toolCall");
     let detail = redact(call.detail.unwrap_or_default());
@@ -166,7 +169,7 @@ fn tool_activity(
         };
         activity.insert(field.into(), json!(detail));
     }
-    insert_facts(session, call, &mut activity);
+    insert_facts(private, call, &mut activity);
     Some((kind, activity))
 }
 
@@ -189,9 +192,9 @@ const MAX_OUTPUT_CHARS: usize = 1200;
 
 /// What the call works on and what came of it. Every text is redacted whole
 /// and only then shortened.
-fn insert_facts(session: &Session, call: &ToolActivity<'_>, activity: &mut Map<String, Value>) {
+fn insert_facts(private: &[String], call: &ToolActivity<'_>, activity: &mut Map<String, Value>) {
     let facts = &call.facts;
-    let redact = |text: &str| redact_tool_text(text, &session.journal_private);
+    let redact = |text: &str| redact_tool_text(text, private);
     let line = |text: &str, limit: usize| {
         let words = redact(text);
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -268,8 +271,8 @@ fn keeps_credentials(path: &str) -> bool {
         )
 }
 
-fn plan_activity(
-    session: &Session,
+pub(in crate::ops) fn plan_activity(
+    private: &[String],
     raw_entries: &[Value],
     turn_id: &str,
 ) -> Option<Map<String, Value>> {
@@ -281,13 +284,11 @@ fn plan_activity(
         if raw_content.is_empty() {
             continue;
         }
-        let content: String = crate::ops::codex_voice_analyst::sanitize_diagnostic(
-            raw_content,
-            &session.journal_private,
-        )
-        .chars()
-        .take(240)
-        .collect();
+        let content: String =
+            crate::ops::codex_voice_analyst::sanitize_diagnostic(raw_content, private)
+                .chars()
+                .take(240)
+                .collect();
         let status = match entry["status"].as_str() {
             Some("completed") => {
                 completed += 1;

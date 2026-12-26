@@ -16,42 +16,128 @@ use cccc_core::apns_sender::Http2ApnsSender;
 use cccc_core::push_devices::{ApnsConfig, PushDeviceStore};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 const DEBOUNCE_WINDOW: Duration = Duration::from_secs(15);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
+pub(crate) const FALLBACK_SCAN_INTERVAL: Duration = Duration::from_secs(30);
+/// If the user moved the mouse or typed on this Mac within this window, treat
+/// the user as actively at the Mac and defer mobile APNs pushes briefly.
+const MAC_ACTIVE_IDLE_THRESHOLD_SECS: f64 = 60.0;
+/// Delay applied to newly arrived iOS APNs pushes while the user is actively
+/// working at the Mac. If resolved on Mac before this expires, iOS stays silent.
+const MAC_ACTIVE_DEFER_WINDOW: Duration = Duration::from_secs(60);
 
-/// Stateful deduplicator/debouncer for urgent Needs You wake events.
+/// Parses macOS `ioreg -c IOHIDSystem -d 4` output and returns HID idle time in seconds.
+fn parse_hid_idle_seconds(output: &str) -> Option<f64> {
+    for line in output.lines() {
+        let Some((_, rest)) = line.split_once("\"HIDIdleTime\"") else {
+            continue;
+        };
+        let value = rest.trim().trim_start_matches('=').trim();
+        let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(nanos) = digits.parse::<u64>() {
+            return Some(nanos as f64 / 1_000_000_000.0);
+        }
+    }
+    None
+}
+
+/// Returns `true` when the local macOS session had recent keyboard/pointer input,
+/// requiring zero unsafe code and zero Accessibility / Screen Recording permissions.
+fn local_mac_user_active() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(output) = cccc_runtime::background_command("/usr/sbin/ioreg")
+            .args(["-c", "IOHIDSystem", "-d", "4"])
+            .output()
+        else {
+            return false;
+        };
+        if !output.status.success() {
+            return false;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        parse_hid_idle_seconds(&text)
+            .is_some_and(|idle| (0.0..MAC_ACTIVE_IDLE_THRESHOLD_SECS).contains(&idle))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+fn wake_signal() -> &'static Arc<Notify> {
+    static SIGNAL: OnceLock<Arc<Notify>> = OnceLock::new();
+    SIGNAL.get_or_init(|| Arc::new(Notify::new()))
+}
+
+/// Immediately wakes the daemon's APNs dispatcher when an urgent Needs You
+/// item (`request_reply`, `waiting_approval`, or `member_error`) changes.
+pub(crate) fn notify_urgent_change() {
+    wake_signal().notify_one();
+}
+
+pub(crate) async fn wait_for_change() {
+    wake_signal().notified().await;
+}
+
+/// Stateful deduplicator/debouncer for urgent Needs You wake events, with
+/// automatic deferral while the user is actively working at the Mac.
 #[derive(Debug)]
 pub(crate) struct ApnsWakeTracker {
     initialized: bool,
     seen_keys: HashSet<String>,
+    /// Urgent items held back briefly while the user is actively using the Mac:
+    /// `fingerprint -> (group_id, kind, release_at)`. Cleared automatically if
+    /// resolved on Mac before `release_at`.
+    deferred: HashMap<String, (String, NeedsYouKind, Instant)>,
     last_dispatched: HashMap<(String, NeedsYouKind), Instant>,
     debounce_window: Duration,
+    mac_active_defer: Duration,
 }
 
 impl ApnsWakeTracker {
     pub(crate) fn new(debounce_window: Duration) -> Self {
+        Self::with_mac_defer(debounce_window, MAC_ACTIVE_DEFER_WINDOW)
+    }
+
+    pub(crate) fn with_mac_defer(debounce_window: Duration, mac_active_defer: Duration) -> Self {
         Self {
             initialized: false,
             seen_keys: HashSet::new(),
+            deferred: HashMap::new(),
             last_dispatched: HashMap::new(),
             debounce_window,
+            mac_active_defer,
         }
     }
 
-    /// Observes a fresh `NeedsYouSummary` snapshot and returns the deduplicated
-    /// list of `(group_id, kind)` pairs that should trigger a wake-only APNs
-    /// notification now.
+    /// Observes a fresh `NeedsYouSummary` snapshot assuming the host user is
+    /// not active (immediate dispatch).
+    #[cfg(test)]
     pub(crate) fn observe(
         &mut self,
         summary: &NeedsYouSummary,
         now: Instant,
     ) -> Vec<(String, NeedsYouKind)> {
+        self.observe_with_host_activity(summary, now, false).0
+    }
+
+    /// Observes a fresh `NeedsYouSummary` snapshot and returns:
+    /// - deduplicated `(group_id, kind)` pairs ready to dispatch via APNs now;
+    /// - optional earliest deadline when a deferred item should be re-checked.
+    pub(crate) fn observe_with_host_activity(
+        &mut self,
+        summary: &NeedsYouSummary,
+        now: Instant,
+        mac_user_active: bool,
+    ) -> (Vec<(String, NeedsYouKind)>, Option<Instant>) {
         let mut current_keys = HashSet::new();
-        let mut newly_urgent = Vec::new();
+        let mut ready_urgent = Vec::new();
 
         for item in &summary.items {
             if !is_urgent_wake_kind(item.kind) {
@@ -59,7 +145,18 @@ impl ApnsWakeTracker {
             }
             let key = item_fingerprint(item);
             if self.initialized && !self.seen_keys.contains(&key) {
-                newly_urgent.push((item.group_id.clone(), item.kind));
+                if mac_user_active && !self.mac_active_defer.is_zero() {
+                    self.deferred.insert(
+                        key.clone(),
+                        (
+                            item.group_id.clone(),
+                            item.kind,
+                            now + self.mac_active_defer,
+                        ),
+                    );
+                } else {
+                    ready_urgent.push((item.group_id.clone(), item.kind));
+                }
             }
             current_keys.insert(key);
         }
@@ -67,8 +164,29 @@ impl ApnsWakeTracker {
         self.seen_keys = current_keys;
         if !self.initialized {
             self.initialized = true;
-            return Vec::new();
+            return (Vec::new(), None);
         }
+
+        // Drop deferred items that were already resolved on Mac before their deadline.
+        self.deferred.retain(|key, _| self.seen_keys.contains(key));
+
+        // Release deferred items once their delay elapses or the user leaves the Mac.
+        let due_keys: Vec<String> = self
+            .deferred
+            .iter()
+            .filter(|(_, (_, _, release_at))| !mac_user_active || now >= *release_at)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in due_keys {
+            if let Some((group_id, kind, _)) = self.deferred.remove(&key) {
+                ready_urgent.push((group_id, kind));
+            }
+        }
+        let next_deadline = self
+            .deferred
+            .values()
+            .map(|(_, _, release_at)| *release_at)
+            .min();
 
         // 定期淘汰过期防抖记录，避免长期运行下已删除群组堆积。
         let stale_cutoff = self.debounce_window.saturating_mul(4);
@@ -77,7 +195,7 @@ impl ApnsWakeTracker {
 
         let mut to_dispatch = Vec::new();
         let mut emitted_in_tick = HashSet::new();
-        for (group_id, kind) in newly_urgent {
+        for (group_id, kind) in ready_urgent {
             let bucket = (group_id.clone(), kind);
             if !emitted_in_tick.insert(bucket.clone()) {
                 continue;
@@ -90,7 +208,7 @@ impl ApnsWakeTracker {
             self.last_dispatched.insert(bucket, now);
             to_dispatch.push((group_id, kind));
         }
-        to_dispatch
+        (to_dispatch, next_deadline)
     }
 }
 
@@ -129,6 +247,7 @@ fn item_fingerprint(item: &NeedsYouItem) -> String {
 
 pub(crate) struct ApnsWakeScheduler {
     task: Option<JoinHandle<()>>,
+    defer_timer: Arc<Mutex<Option<JoinHandle<()>>>>,
     tracker: Arc<Mutex<ApnsWakeTracker>>,
     sender: Arc<Mutex<Option<Arc<Http2ApnsSender>>>>,
     cancelled: Arc<AtomicBool>,
@@ -139,6 +258,7 @@ impl ApnsWakeScheduler {
     pub(crate) fn new() -> Self {
         Self {
             task: None,
+            defer_timer: Arc::new(Mutex::new(None)),
             tracker: Arc::new(Mutex::new(ApnsWakeTracker::new(DEBOUNCE_WINDOW))),
             sender: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -158,6 +278,7 @@ impl ApnsWakeScheduler {
         let sender_slot = Arc::clone(&self.sender);
         let cancelled = Arc::clone(&self.cancelled);
         let pending_rescan = Arc::clone(&self.pending_rescan);
+        let defer_timer = Arc::clone(&self.defer_timer);
 
         self.task = Some(tokio::spawn(async move {
             loop {
@@ -173,20 +294,27 @@ impl ApnsWakeScheduler {
                         .unwrap_or(false);
                 if ready && !cancelled.load(Ordering::Acquire) {
                     let scan_home = home.clone();
-                    let summary = tokio::task::spawn_blocking(move || {
-                        crate::ops::needs_you::snapshot_summary(&scan_home)
+                    let snapshot = tokio::task::spawn_blocking(move || {
+                        let summary = crate::ops::needs_you::snapshot_summary(&scan_home)?;
+                        let mac_active = local_mac_user_active();
+                        Some((summary, mac_active))
                     })
                     .await
                     .ok()
                     .flatten();
 
-                    if let Some(summary) = summary
+                    if let Some((summary, mac_active)) = snapshot
                         && !cancelled.load(Ordering::Acquire)
                     {
-                        let triggers = match tracker.lock() {
-                            Ok(mut guard) => guard.observe(&summary, Instant::now()),
-                            Err(_) => Vec::new(),
+                        let (triggers, next_deadline) = match tracker.lock() {
+                            Ok(mut guard) => guard.observe_with_host_activity(
+                                &summary,
+                                Instant::now(),
+                                mac_active,
+                            ),
+                            Err(_) => (Vec::new(), None),
                         };
+                        arm_defer_timer(&defer_timer, next_deadline, &cancelled);
                         if !triggers.is_empty()
                             && !cancelled.load(Ordering::Acquire)
                             && let Some(sender) = get_or_init_sender(&sender_slot)
@@ -222,6 +350,11 @@ impl ApnsWakeScheduler {
 
     pub(crate) async fn finish(mut self) {
         self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.defer_timer.lock()
+            && let Some(timer) = guard.take()
+        {
+            timer.abort();
+        }
         if let Some(mut task) = self.task.take()
             && tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut task)
                 .await
@@ -231,6 +364,31 @@ impl ApnsWakeScheduler {
             let _ = task.await;
         }
     }
+}
+
+/// Schedules a single one-shot wakeup at the earliest deferred APNs deadline so
+/// delayed items fire right on time without increasing polling frequency.
+fn arm_defer_timer(
+    slot: &Mutex<Option<JoinHandle<()>>>,
+    deadline: Option<Instant>,
+    cancelled: &Arc<AtomicBool>,
+) {
+    let Ok(mut guard) = slot.lock() else {
+        return;
+    };
+    if let Some(prev) = guard.take() {
+        prev.abort();
+    }
+    let Some(deadline) = deadline else {
+        return;
+    };
+    let cancelled = Arc::clone(cancelled);
+    *guard = Some(tokio::spawn(async move {
+        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+        if !cancelled.load(Ordering::Acquire) {
+            notify_urgent_change();
+        }
+    }));
 }
 
 fn has_apns_config_and_targets(home: &HomeLayout) -> bool {
@@ -264,6 +422,8 @@ mod tests {
             total_count: items.len(),
             items,
             groups: Vec::new(),
+            waiting_tasks: Vec::new(),
+            chet_approvals: Vec::new(),
         }
     }
 
@@ -351,5 +511,74 @@ mod tests {
         assert!(scheduler.pending_rescan.load(Ordering::Acquire));
         let _ = tx.send(());
         scheduler.finish().await;
+    }
+
+    #[test]
+    fn defers_ios_apns_while_mac_user_active_cancels_if_resolved_and_releases_on_expiry() {
+        let mut tracker =
+            ApnsWakeTracker::with_mac_defer(Duration::from_secs(15), Duration::from_secs(60));
+        let t0 = Instant::now();
+
+        // Seed empty baseline.
+        assert!(
+            tracker
+                .observe_with_host_activity(&make_summary(vec![]), t0, true)
+                .0
+                .is_empty()
+        );
+
+        // 1. New approval arrives while user is active at Mac -> deferred, NOT sent immediately.
+        let req1 = make_summary(vec![item("g_1", NeedsYouKind::WaitingApproval, "req-1")]);
+        let (sent, deadline) =
+            tracker.observe_with_host_activity(&req1, t0 + Duration::from_secs(5), true);
+        assert!(sent.is_empty());
+        assert_eq!(deadline, Some(t0 + Duration::from_secs(65)));
+
+        // 2. User handles it on Mac before 60s -> cleared from deferred, never pushes iOS.
+        let (sent, deadline) = tracker.observe_with_host_activity(
+            &make_summary(vec![]),
+            t0 + Duration::from_secs(20),
+            true,
+        );
+        assert!(sent.is_empty());
+        assert_eq!(deadline, None);
+        let (sent, _) = tracker.observe_with_host_activity(
+            &make_summary(vec![]),
+            t0 + Duration::from_secs(90),
+            true,
+        );
+        assert!(sent.is_empty());
+
+        // 3. Another approval arrives while user is active at Mac and stays unhandled past 60s -> releases.
+        let req2 = make_summary(vec![item("g_1", NeedsYouKind::WaitingReply, "ev-2")]);
+        let (sent, deadline) =
+            tracker.observe_with_host_activity(&req2, t0 + Duration::from_secs(100), true);
+        assert!(sent.is_empty());
+        assert_eq!(deadline, Some(t0 + Duration::from_secs(160)));
+
+        let (sent, deadline) =
+            tracker.observe_with_host_activity(&req2, t0 + Duration::from_secs(161), true);
+        assert_eq!(sent, vec![("g_1".to_owned(), NeedsYouKind::WaitingReply)]);
+        assert_eq!(deadline, None);
+
+        // 4. Deferred item releases immediately if user leaves the Mac before 60s.
+        let req3 = make_summary(vec![item("g_2", NeedsYouKind::WaitingApproval, "req-3")]);
+        let (sent, _) =
+            tracker.observe_with_host_activity(&req3, t0 + Duration::from_secs(200), true);
+        assert!(sent.is_empty());
+        let (sent, deadline) =
+            tracker.observe_with_host_activity(&req3, t0 + Duration::from_secs(210), false);
+        assert_eq!(
+            sent,
+            vec![("g_2".to_owned(), NeedsYouKind::WaitingApproval)]
+        );
+        assert_eq!(deadline, None);
+    }
+
+    #[test]
+    fn parses_macos_hid_idle_time_nanoseconds() {
+        let sample = "    | |     \"HIDIdleTime\" = 12500000000\n";
+        assert_eq!(parse_hid_idle_seconds(sample), Some(12.5));
+        assert_eq!(parse_hid_idle_seconds("no idle line"), None);
     }
 }
