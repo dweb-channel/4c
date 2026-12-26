@@ -60,7 +60,7 @@ public struct WakeNotificationEnricher: Sendable {
 
     public init(
         hostStore: HostStore = HostStore(),
-        adapter: any ClientCoreAdapter = LANHTTPClientAdapter()
+        adapter: any ClientCoreAdapter = CompositeClientAdapter.makeDefaultLiveAdapter()
     ) {
         self.hostStore = hostStore
         self.adapter = adapter

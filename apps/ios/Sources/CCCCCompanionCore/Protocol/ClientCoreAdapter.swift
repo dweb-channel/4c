@@ -10,6 +10,9 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
     case invalidResponse(String)
     case serverRejected(statusCode: Int, message: String)
     case missingHostCredential(String)
+    case conflict(String)
+    case hostMismatch
+    case secureStorage(String)
 
     public var errorDescription: String? {
         switch self {
@@ -29,6 +32,12 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
             return message
         case .missingHostCredential:
             return "Missing device credential in Keychain. Pair this host again."
+        case .conflict(let detail):
+            return "Action conflict: \(detail)"
+        case .hostMismatch:
+            return "A different host answered at this address."
+        case .secureStorage(let detail):
+            return "Secure storage unavailable: \(detail)"
         }
     }
 
@@ -40,7 +49,7 @@ public enum ClientCoreError: Error, LocalizedError, Sendable, Equatable {
         case .serverRejected(let statusCode, _):
             return statusCode >= 500 || statusCode == 408 || statusCode == 429
         case .unauthorizedRevoked, .insufficientScope, .invalidPairingPayload, .pairingExpired,
-            .invalidResponse, .missingHostCredential:
+            .invalidResponse, .missingHostCredential, .conflict, .hostMismatch, .secureStorage:
             return false
         }
     }
@@ -84,6 +93,86 @@ public protocol ClientCoreAdapter: Sendable {
         host: HostRecord,
         request: PushDeviceRegisterRequest
     ) async throws -> PushDeviceView
+
+    /// 使用扫码配对载荷与可选覆盖地址完成配对（Rust 核心可直接解析二维码内 `base_url`）。
+    func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord
+
+    /// 将指定群组标记已读至 `eventId`（幂等安全，不入离线重放队列）。
+    func markRead(
+        host: HostRecord,
+        groupId: String,
+        eventId: String
+    ) async throws
+
+    /// 若底层核心（如 Rust `cccc-client-core`）自有 SQLite 持久化 Host 列表，返回其托管记录。
+    func loadManagedHosts() async -> [HostRecord]?
+
+    /// 若底层核心原生支持跨 Host 并发刷新与校时，返回聚合结果；返回 `nil` 时由上层逐 Host 并发拉取。
+    func refreshManagedHosts(_ hosts: [HostRecord]) async -> [HostRefreshOutcome]?
+
+    /// 启动/停止底层长连接同步（Rust 核心 SSE 实时流；纯 HTTP 适配器为空操作）。
+    func startLiveSync() async
+    func stopLiveSync() async
+}
+
+public extension ClientCoreAdapter {
+    func pairWithQR(
+        payload: DevicePairingPayload,
+        endpoint: URL?,
+        hostDisplayName: String,
+        deviceName: String,
+        identityStore: DeviceIdentityStore
+    ) async throws -> HostRecord {
+        guard let resolvedEndpoint = endpoint ?? payload.baseURL else {
+            throw ClientCoreError.invalidPairingPayload("Missing host address in QR payload.")
+        }
+        let identity = try identityStore.loadOrCreateIdentity()
+        let response = try await exchangePairing(
+            payload: payload,
+            endpoint: resolvedEndpoint,
+            deviceName: deviceName,
+            identity: identity
+        )
+        if !response.deviceToken.isEmpty {
+            try identityStore.saveDeviceToken(response.deviceToken, for: response.hostId)
+        }
+        let cleanName = hostDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HostRecord(
+            hostId: response.hostId,
+            displayName: cleanName.isEmpty ? (payload.hostLabel ?? resolvedEndpoint.host ?? response.hostId) : cleanName,
+            baseURL: resolvedEndpoint,
+            hostPublicKey: payload.hostPublicKey,
+            deviceId: response.device.deviceId,
+            deviceName: response.device.deviceName,
+            scopes: response.device.scopes,
+            allowedGroups: response.device.allowedGroups,
+            pairedAt: response.device.pairedAt,
+            lastSyncedAt: Date(),
+            isDemo: false,
+            isRevoked: false
+        )
+    }
+
+    func markRead(host: HostRecord, groupId: String, eventId: String) async throws {
+        let action = OfflineAction(
+            hostId: host.hostId,
+            groupId: groupId,
+            targetItemId: "\(host.hostId)::\(groupId)::\(eventId)",
+            payload: .markRead(actorId: "user", eventId: eventId)
+        )
+        _ = try await executeAction(action, host: host)
+    }
+
+    func loadManagedHosts() async -> [HostRecord]? { nil }
+    func refreshManagedHosts(_ hosts: [HostRecord]) async -> [HostRefreshOutcome]? { nil }
+    func startLiveSync() async {}
+    func stopLiveSync() async {}
 }
 
 /// 单个 Host 刷新结果，确保多 Host 并发刷新时单点故障彼此完全隔离。

@@ -265,6 +265,210 @@ struct CoreEngineTests {
         #expect(KeychainSecretStore.sanitizeAccessGroup("$(AppIdentifierPrefix)io.cccc.companion.shared") == nil)
         #expect(KeychainSecretStore.sanitizeAccessGroup("TEAMID1234.io.cccc.companion.shared") == "TEAMID1234.io.cccc.companion.shared")
     }
+
+    @Test("RustClientCoreAdapter maps multi-host refresh, QR pairing, actions, and markRead cleanly")
+    func rustClientCoreAdapterBridge() async throws {
+        let backend = StubRustCoreBackend()
+        let adapter = RustClientCoreAdapter(backend: backend)
+
+        let onlineHost = HostRecord(
+            hostId: "host_a",
+            displayName: "Studio",
+            baseURL: URL(string: "http://192.168.1.24:8848")!,
+            hostPublicKey: "pk_a",
+            deviceId: "dev_a",
+            deviceName: "iPhone",
+            scopes: [.read, .reply, .approve]
+        )
+        let revokedHost = HostRecord(
+            hostId: "host_b",
+            displayName: "Old Mac",
+            baseURL: URL(string: "http://192.168.1.25:8848")!,
+            hostPublicKey: "pk_b",
+            deviceId: "dev_b",
+            deviceName: "iPhone",
+            scopes: [.read]
+        )
+
+        let outcomes = await adapter.refreshManagedHosts([onlineHost, revokedHost])
+        #expect(outcomes?.count == 2)
+        let byId = Dictionary(uniqueKeysWithValues: (outcomes ?? []).map { ($0.hostId, $0) })
+        #expect(byId["host_a"]?.connectionState == .online)
+        #expect(byId["host_a"]?.summary?.items.first?.approvalId == "req_1")
+        #expect(byId["host_b"]?.connectionState == .revoked)
+
+        let approveAction = OfflineAction(
+            idempotencyKey: "k_decide",
+            hostId: "host_a",
+            groupId: "g_1",
+            targetItemId: "item_1",
+            payload: .approve(
+                actorId: "bot",
+                approvalId: "req_1",
+                generation: "gen_2",
+                interactionKind: "permission",
+                sourceEventId: nil,
+                note: nil
+            )
+        )
+        let receipt = try await adapter.executeAction(approveAction, host: onlineHost)
+        #expect(receipt.idempotencyKey == "k_decide")
+        #expect(await backend.lastCommand == .decide(
+            groupId: "g_1",
+            actorId: "bot",
+            generation: "gen_2",
+            requestId: "req_1",
+            allow: true
+        ))
+
+        try await adapter.markRead(host: onlineHost, groupId: "g_1", eventId: "evt_99")
+        #expect(await backend.lastMarkRead == "host_a::g_1::evt_99")
+
+        let qrPayload = DevicePairingPayload(
+            hostId: "host_c",
+            hostPublicKey: "pk_c",
+            pairingId: "pair_c",
+            pairingCode: "code_c",
+            expiresAt: ISO8601DateParser.format(Date().addingTimeInterval(300)),
+            baseURL: URL(string: "http://192.168.1.30:8848")
+        )
+        let paired = try await adapter.pairWithQR(
+            payload: qrPayload,
+            endpoint: nil,
+            hostDisplayName: "Office Mac",
+            deviceName: "iPhone",
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore())
+        )
+        #expect(paired.hostId == "host_c")
+        #expect(paired.baseURL.absoluteString == "http://192.168.1.30:8848")
+        #expect(await backend.lastPairBaseUrl == nil)
+    }
+
+    @Test("LANHTTPClientAdapter uses inbox/user/read, supports tokenless pairing, and SecretStore distinguishes lock errors")
+    func lanFallbackMarkReadAndTokenlessPairing() throws {
+        let action = OfflineAction(
+            idempotencyKey: "k_read",
+            hostId: "h1",
+            groupId: "g_alpha",
+            targetItemId: "t1",
+            payload: .markRead(actorId: "bot", eventId: "evt_42")
+        )
+        let parts = LANHTTPClientAdapter.buildActionRequestParts(action)
+        #expect(parts.path == "/api/v1/groups/g_alpha/inbox/user/read")
+        #expect(parts.body["event_id"]?.stringValue == "evt_42")
+
+        let tokenlessJSON = """
+        {
+          "host_id": "host_1",
+          "device": {
+            "device_id": "dev_1",
+            "device_name": "iPhone",
+            "public_key": "pk",
+            "scopes": ["read", "reply", "approve"],
+            "allowed_groups": [],
+            "paired_at": "2026-12-26T00:00:00Z"
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(PairingExchangeResponse.self, from: Data(tokenlessJSON.utf8))
+        #expect(decoded.deviceToken.isEmpty)
+
+        let secretStore = InMemorySecretStore()
+        #expect(try secretStore.readSecretThrowing(account: "missing") == nil)
+        secretStore.setSimulatedFailure("Device is locked")
+        #expect(throws: (any Error).self) {
+            _ = try secretStore.readSecretThrowing(account: "missing")
+        }
+    }
+}
+
+private actor StubRustCoreBackend: RustCoreBackend {
+    var lastCommand: RustActionCommand?
+    var lastMarkRead: String?
+    var lastPairBaseUrl: String?
+
+    nonisolated func hosts() throws -> [RustHostSnapshot] { [] }
+
+    nonisolated func inbox() throws -> RustInboxSnapshot {
+        RustInboxSnapshot(
+            hosts: [
+                RustHostSnapshot(
+                    hostId: "host_a",
+                    baseUrl: "http://192.168.1.24:8848",
+                    label: "Studio",
+                    deviceId: "dev_a",
+                    scopes: [.read, .reply, .approve],
+                    status: .online,
+                    syncedAt: ISO8601DateParser.format()
+                ),
+                RustHostSnapshot(
+                    hostId: "host_b",
+                    baseUrl: "http://192.168.1.25:8848",
+                    label: "Old Mac",
+                    deviceId: "dev_b",
+                    scopes: [.read],
+                    status: .revoked,
+                    syncedAt: nil
+                ),
+            ],
+            entries: [
+                RustInboxEntrySnapshot(
+                    key: "host_a::g_1::req_1",
+                    hostId: "host_a",
+                    groupId: "g_1",
+                    actorId: "bot",
+                    kind: .waitingApproval,
+                    since: ISO8601DateParser.format(),
+                    summary: "Approve release",
+                    eventId: "evt_1",
+                    approvalGeneration: "gen_2",
+                    approvalRequestId: "req_1"
+                ),
+            ],
+            groups: [
+                RustGroupSnapshot(
+                    hostId: "host_a",
+                    groupId: "g_1",
+                    title: "core",
+                    unreadCount: 1,
+                    runningCount: 2,
+                    needsYouCount: 1
+                ),
+            ]
+        )
+    }
+
+    func refresh() async throws -> RustInboxSnapshot { try inbox() }
+    func refreshHost(hostId: String) async throws {}
+
+    func pair(baseUrl: String?, qrPayload: String, deviceName: String, label: String) async throws -> RustHostSnapshot {
+        lastPairBaseUrl = baseUrl
+        return RustHostSnapshot(
+            hostId: "host_c",
+            baseUrl: baseUrl ?? "http://192.168.1.30:8848",
+            label: label,
+            deviceId: "dev_c",
+            scopes: [.read, .reply, .approve],
+            status: .online,
+            syncedAt: ISO8601DateParser.format()
+        )
+    }
+
+    func submit(hostId: String, command: RustActionCommand, idempotencyKey: String?) async throws -> RustActionSubmission {
+        lastCommand = command
+        return RustActionSubmission(actionId: idempotencyKey ?? "act_1", state: .pending)
+    }
+
+    func syncMessages(hostId: String, groupId: String, limit: UInt32) async throws -> [ThreadMessage] { [] }
+
+    func markRead(hostId: String, groupId: String, eventId: String) async throws {
+        lastMarkRead = "\(hostId)::\(groupId)::\(eventId)"
+    }
+
+    func removeHost(hostId: String) async throws {}
+    func registerPush(hostId: String, platform: PushPlatform, pushToken: String, sandbox: Bool) async throws {}
+    func start() async throws {}
+    nonisolated func stop() {}
 }
 
 private struct StubMultiHostAdapter: ClientCoreAdapter {

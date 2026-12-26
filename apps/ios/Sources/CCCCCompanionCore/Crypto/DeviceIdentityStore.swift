@@ -86,8 +86,20 @@ public struct DeviceSigningIdentity: Sendable {
 /// 凭据安全存储抽象（生产环境使用系统 Keychain，单测可注入内存实现）。
 public protocol SecretStore: Sendable {
     func readSecret(account: String) -> Data?
+    func readSecretThrowing(account: String) throws -> Data?
     func writeSecret(_ data: Data, account: String) throws
     func deleteSecret(account: String)
+    func deleteSecretThrowing(account: String) throws
+}
+
+public extension SecretStore {
+    func readSecretThrowing(account: String) throws -> Data? {
+        readSecret(account: account)
+    }
+
+    func deleteSecretThrowing(account: String) throws {
+        deleteSecret(account: account)
+    }
 }
 
 /// 基于系统 Keychain 的隔离凭据存储（凭据绝不落盘明文，支持主 App 与 NotificationServiceExtension 共享 access group，并在未签名/模拟器环境下优雅回退）。
@@ -122,12 +134,29 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     }
 
     public func readSecret(account: String) -> Data? {
+        try? readSecretThrowing(account: account)
+    }
+
+    /// 区分「无记录（返回 nil）」与「Keychain 被锁定/不可访问（抛错）」，满足 Rust `SecureStore::load` 契约。
+    public func readSecretThrowing(account: String) throws -> Data? {
         if let accessGroup {
-            if let shared = readItem(account: account, accessGroup: accessGroup) {
-                return shared
+            let (sharedData, status) = readItemWithStatus(account: account, accessGroup: accessGroup)
+            if status == errSecSuccess {
+                return sharedData
+            }
+            if status != errSecItemNotFound && status != errSecMissingEntitlement {
+                throw keychainError(operation: "read", status: status)
             }
         }
-        return readItem(account: account, accessGroup: nil)
+
+        let (fallbackData, status) = readItemWithStatus(account: account, accessGroup: nil)
+        if status == errSecSuccess {
+            return fallbackData
+        }
+        if status == errSecItemNotFound {
+            return nil
+        }
+        throw keychainError(operation: "read", status: status)
     }
 
     public func writeSecret(_ data: Data, account: String) throws {
@@ -157,20 +186,37 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     }
 
     public func deleteSecret(account: String) {
-        if let accessGroup {
-            SecItemDelete(baseQuery(account: account, accessGroup: accessGroup) as CFDictionary)
-        }
-        SecItemDelete(baseQuery(account: account, accessGroup: nil) as CFDictionary)
+        try? deleteSecretThrowing(account: account)
     }
 
-    private func readItem(account: String, accessGroup: String?) -> Data? {
+    public func deleteSecretThrowing(account: String) throws {
+        if let accessGroup {
+            let status = SecItemDelete(baseQuery(account: account, accessGroup: accessGroup) as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound && status != errSecMissingEntitlement {
+                throw keychainError(operation: "delete", status: status)
+            }
+        }
+        let fallbackStatus = SecItemDelete(baseQuery(account: account, accessGroup: nil) as CFDictionary)
+        if fallbackStatus != errSecSuccess && fallbackStatus != errSecItemNotFound {
+            throw keychainError(operation: "delete", status: fallbackStatus)
+        }
+    }
+
+    private func readItemWithStatus(account: String, accessGroup: String?) -> (Data?, OSStatus) {
         var query = baseQuery(account: account, accessGroup: accessGroup)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        return (status == errSecSuccess ? (result as? Data) : nil, status)
+    }
+
+    private func keychainError(operation: String, status: OSStatus) -> NSError {
+        NSError(
+            domain: NSOSStatusErrorDomain,
+            code: Int(status),
+            userInfo: [NSLocalizedDescriptionKey: "Keychain \(operation) failed (\(status))"]
+        )
     }
 
     private func writeItem(_ data: Data, account: String, accessGroup: String?) -> OSStatus {
@@ -195,23 +241,63 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
-/// 内存凭据存储（用于预览与自动化单测，避免触碰宿主机 Keychain）。
+/// 内存凭据存储（用于预览与自动化单测，避免触碰宿主机 Keychain；支持模拟锁定态）。
 public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: Data] = [:]
+    private var simulatedFailureMessage: String?
 
     public init() {}
 
+    public func setSimulatedFailure(_ message: String?) {
+        lock.withLock { simulatedFailureMessage = message }
+    }
+
     public func readSecret(account: String) -> Data? {
-        lock.withLock { storage[account] }
+        try? readSecretThrowing(account: account)
+    }
+
+    public func readSecretThrowing(account: String) throws -> Data? {
+        try lock.withLock {
+            if let message = simulatedFailureMessage {
+                throw NSError(
+                    domain: "io.cccc.companion.secret_store",
+                    code: Int(errSecInteractionNotAllowed),
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+            }
+            return storage[account]
+        }
     }
 
     public func writeSecret(_ data: Data, account: String) throws {
-        lock.withLock { storage[account] = data }
+        try lock.withLock {
+            if let message = simulatedFailureMessage {
+                throw NSError(
+                    domain: "io.cccc.companion.secret_store",
+                    code: Int(errSecInteractionNotAllowed),
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+            }
+            storage[account] = data
+        }
     }
 
     public func deleteSecret(account: String) {
-        lock.withLock { _ = storage.removeValue(forKey: account) }
+        try? deleteSecretThrowing(account: account)
+    }
+
+    public func deleteSecretThrowing(account: String) throws {
+        try lock.withLock {
+            if let message = simulatedFailureMessage {
+                throw NSError(
+                    domain: "io.cccc.companion.secret_store",
+                    code: Int(errSecInteractionNotAllowed),
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+            }
+            _ = storage.removeValue(forKey: account)
+        }
     }
 }
 

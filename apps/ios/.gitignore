@@ -1,5 +1,10 @@
 # Local signing overrides (never commit real Team ID or certificates)
 Config/Signing.local.xcconfig
+
+# Generated Rust UniFFI XCFramework & staged Swift bindings (built via scripts/build-rust-xcframework.sh)
+Frameworks/CcccClientCoreFFI.xcframework/
+Sources/CcccClientCoreBindings/
+
 .build/
 .swiftpm/
 DerivedData/
