@@ -66,19 +66,21 @@ public struct NeedsYouWidgetContentView: View {
                 Divider().overlay(CompanionTheme.hairline)
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(snapshot.topItems.prefix(2)) { item in
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(CompanionTheme.tint(for: item.kind))
-                                .frame(width: 6, height: 6)
-                            Text(item.summary)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(CompanionTheme.inkPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(item.hostName)
-                                .font(.caption2)
-                                .foregroundStyle(CompanionTheme.inkTertiary)
-                                .lineLimit(1)
+                        Link(destination: item.deepLinkURL) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(CompanionTheme.tint(for: item.kind))
+                                    .frame(width: 6, height: 6)
+                                Text(item.summary)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(CompanionTheme.inkPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(item.hostName)
+                                    .font(.caption2)
+                                    .foregroundStyle(CompanionTheme.inkTertiary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                 }
@@ -148,6 +150,7 @@ public struct NeedsYouLiveActivityLockScreenView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .widgetURL(state.deepLinkURL)
     }
 }
 #endif

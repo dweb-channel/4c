@@ -18,6 +18,7 @@ public struct ActionDetailSheet: View {
     public init(row: InboxRowModel, store: CompanionStore) {
         self.row = row
         self.store = store
+        self._replyText = State(initialValue: store.draft(for: row.id))
     }
 
     private var threadKey: String {
@@ -54,6 +55,9 @@ public struct ActionDetailSheet: View {
                         dismiss()
                     }
                 }
+            }
+            .onChange(of: replyText) { _, newValue in
+                store.saveDraft(newValue, for: row.id)
             }
             .onDisappear {
                 dictation.stop()

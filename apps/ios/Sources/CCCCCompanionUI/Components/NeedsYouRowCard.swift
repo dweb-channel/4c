@@ -92,6 +92,13 @@ public struct NeedsYouRowCard: View {
                                     .foregroundStyle(CompanionTheme.approvalAmber)
                                     .accessibilityLabel(L10n.t("inbox.queued_offline_a11y"))
                             }
+
+                            if row.hasDraft && !isSettled {
+                                Image(systemName: "pencil.line")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(CompanionTheme.inkSecondary)
+                                    .accessibilityLabel(L10n.t("inbox.draft_a11y"))
+                            }
                         }
                     }
 

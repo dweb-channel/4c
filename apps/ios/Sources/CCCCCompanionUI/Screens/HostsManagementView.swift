@@ -266,12 +266,27 @@ public struct HostsManagementView: View {
                     .lineLimit(1)
             }
 
+            if !host.isDemo, !state.isHealthy, let lastSynced = host.lastSyncedAt {
+                Text(lastSyncedDisplay(lastSynced))
+                    .font(.caption2)
+                    .foregroundStyle(CompanionTheme.inkTertiary)
+                    .lineLimit(1)
+            }
+
             HStack(spacing: 14) {
                 Text(scopesSummary)
                     .font(.caption)
                     .foregroundStyle(CompanionTheme.inkSecondary)
                 Spacer()
-                if !host.isDemo {
+                if state == .revoked || host.isRevoked {
+                    Button(L10n.t("hosts.re_pair")) {
+                        dismiss()
+                        onOpenPairing()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionTheme.inkPrimary)
+                    .buttonStyle(.borderless)
+                } else if !host.isDemo {
                     Button(L10n.t("hosts.remote_relay")) {
                         hostEditingRelay = host
                     }
@@ -340,6 +355,14 @@ public struct HostsManagementView: View {
         case "mark_read": return L10n.t("action.mark_read")
         default: return raw.replacingOccurrences(of: "_", with: " ").capitalized
         }
+    }
+
+    private func lastSyncedDisplay(_ date: Date) -> String {
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 45 {
+            return L10n.t("hosts.last_synced_now")
+        }
+        return L10n.f("hosts.last_synced", CompactRelativeTime.string(from: date))
     }
 
     private func abbreviatedDeviceId(_ id: String) -> String {

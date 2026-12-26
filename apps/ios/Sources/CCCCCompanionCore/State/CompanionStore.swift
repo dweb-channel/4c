@@ -7,17 +7,20 @@ public struct InboxRowModel: Sendable, Hashable, Identifiable {
     public let hostName: String
     public let groupTitle: String
     public let hasPendingOfflineAction: Bool
+    public let hasDraft: Bool
 
     public init(
         item: NeedsYouItem,
         hostName: String,
         groupTitle: String,
-        hasPendingOfflineAction: Bool = false
+        hasPendingOfflineAction: Bool = false,
+        hasDraft: Bool = false
     ) {
         self.item = item
         self.hostName = hostName
         self.groupTitle = groupTitle
         self.hasPendingOfflineAction = hasPendingOfflineAction
+        self.hasDraft = hasDraft
     }
 
     public var id: String { item.id }
@@ -81,6 +84,8 @@ public final class CompanionStore {
     // 按需懒加载的群聊上下文缓存（仅在打开详情展开时填充）
     public private(set) var threadMessagesByKey: [String: [ThreadMessage]] = [:]
     public private(set) var loadingThreadKeys: Set<String> = []
+    // 按条目 ID 自动持久化的未发送回复草稿（防切页/误下滑丢失）
+    public private(set) var draftsByItemId: [String: String] = [:]
 
     // 本地乐观完成的条目（减少操作后等待网络往返的迟滞感）
     private var optimisticallyResolvedIds: Set<String> = []
@@ -160,8 +165,58 @@ public final class CompanionStore {
             try? await hostStore.saveHosts(storedHosts)
         }
         hosts = storedHosts
+        draftsByItemId = loadDraftsFromDisk()
         await reloadPendingOfflineActions()
         hasBootstrapped = true
+    }
+
+    // MARK: - Draft Persistence
+
+    private var draftsFileURL: URL {
+        let base = snapshotDirectoryURL ?? CompanionAppGroup.sharedDirectoryURL()
+        return base.appendingPathComponent("reply_drafts.json")
+    }
+
+    public func draft(for itemId: String) -> String {
+        draftsByItemId[itemId] ?? ""
+    }
+
+    public func saveDraft(_ text: String, for itemId: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if draftsByItemId.removeValue(forKey: itemId) != nil {
+                persistDraftsToDisk()
+            }
+            return
+        }
+        if draftsByItemId[itemId] != text {
+            draftsByItemId[itemId] = text
+            persistDraftsToDisk()
+        }
+    }
+
+    public func clearDraft(for itemId: String) {
+        if draftsByItemId.removeValue(forKey: itemId) != nil {
+            persistDraftsToDisk()
+        }
+    }
+
+    private func loadDraftsFromDisk() -> [String: String] {
+        guard let data = try? Data(contentsOf: draftsFileURL),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    private func persistDraftsToDisk() {
+        let url = draftsFileURL
+        let snapshot = draftsByItemId
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: [.atomic])
     }
 
     public func bootstrap() async {
@@ -407,7 +462,8 @@ public final class CompanionStore {
                         item: item,
                         hostName: hostName,
                         groupTitle: groupTitle,
-                        hasPendingOfflineAction: hasPending
+                        hasPendingOfflineAction: hasPending,
+                        hasDraft: !(draftsByItemId[item.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     )
                 )
             }
@@ -508,7 +564,9 @@ public final class CompanionStore {
                 note: note
             )
         )
-        return await submitAction(action, successMessage: L10n.t("banner.approved"))
+        let accepted = await submitAction(action, successMessage: L10n.t("banner.approved"))
+        if accepted { clearDraft(for: item.id) }
+        return accepted
     }
 
     @discardableResult
@@ -526,7 +584,9 @@ public final class CompanionStore {
                 reason: reason
             )
         )
-        return await submitAction(action, successMessage: L10n.t("banner.denied"))
+        let accepted = await submitAction(action, successMessage: L10n.t("banner.denied"))
+        if accepted { clearDraft(for: item.id) }
+        return accepted
     }
 
     @discardableResult
@@ -541,7 +601,9 @@ public final class CompanionStore {
                 note: note
             )
         )
-        return await submitAction(action, successMessage: L10n.f("banner.sent_option", option.label))
+        let accepted = await submitAction(action, successMessage: L10n.f("banner.sent_option", option.label))
+        if accepted { clearDraft(for: item.id) }
+        return accepted
     }
 
     @discardableResult
@@ -558,7 +620,9 @@ public final class CompanionStore {
                 text: trimmed
             )
         )
-        return await submitAction(action, successMessage: L10n.t("banner.reply_sent"))
+        let accepted = await submitAction(action, successMessage: L10n.t("banner.reply_sent"))
+        if accepted { clearDraft(for: item.id) }
+        return accepted
     }
 
     /// 标记指定条目已读（安全幂等，直接透传至后端 `inbox/user/read`）。
@@ -867,6 +931,12 @@ public final class CompanionStore {
         pendingOfflineActions = await offlineQueue.removeAll(forHostId: host.hostId)
         summaries.removeValue(forKey: host.hostId)
         hostStates.removeValue(forKey: host.hostId)
+        let hostPrefix = "\(host.hostId)::"
+        let removedDrafts = draftsByItemId.keys.filter { $0.hasPrefix(hostPrefix) }
+        if !removedDrafts.isEmpty {
+            for key in removedDrafts { draftsByItemId.removeValue(forKey: key) }
+            persistDraftsToDisk()
+        }
         if selectedHostId == host.hostId {
             selectedHostId = nil
             selectedGroupKey = nil
@@ -935,6 +1005,8 @@ public final class CompanionStore {
         let topItems = activeRows.prefix(3).map { row in
             CompanionWidgetSnapshot.PreviewItem(
                 id: row.id,
+                hostId: row.item.hostId,
+                groupId: row.item.groupId,
                 hostName: row.hostName,
                 groupTitle: row.groupTitle,
                 actorId: row.item.actorId,

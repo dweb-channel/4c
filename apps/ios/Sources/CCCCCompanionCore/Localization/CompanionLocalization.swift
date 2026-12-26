@@ -212,6 +212,7 @@ public enum L10n {
         "inbox.hosts_unreachable_count": "%d hosts unreachable",
         "inbox.queued_offline_count": "%d queued offline",
         "inbox.queued_offline_a11y": "Queued offline",
+        "inbox.draft_a11y": "Unsent draft",
         "inbox.working_active_count": "%d active",
 
         // Actions & detail sheet
@@ -263,7 +264,10 @@ public enum L10n {
         "hosts.device_prefix": "Device · %@",
         "hosts.relay_configured_suffix": "%@ · Relay configured",
         "hosts.remote_relay": "Remote Relay",
+        "hosts.re_pair": "Re-pair",
         "hosts.disconnect": "Disconnect",
+        "hosts.last_synced": "Last synced · %@",
+        "hosts.last_synced_now": "Synced just now",
         "hosts.status_none": "No hosts paired",
         "hosts.status_connected_relay": "Connected via Encrypted Relay",
         "hosts.status_all_connected": "All %d hosts connected",
@@ -423,6 +427,7 @@ public enum L10n {
         "inbox.hosts_unreachable_count": "%d 台主机暂时无法连接",
         "inbox.queued_offline_count": "%d 项离线待同步",
         "inbox.queued_offline_a11y": "离线排队中",
+        "inbox.draft_a11y": "有未发送草稿",
         "inbox.working_active_count": "%d 个运行中",
 
         // Actions & detail sheet
@@ -474,7 +479,10 @@ public enum L10n {
         "hosts.device_prefix": "设备 · %@",
         "hosts.relay_configured_suffix": "%@ · 已配中转",
         "hosts.remote_relay": "远端中转",
+        "hosts.re_pair": "重新配对",
         "hosts.disconnect": "断开",
+        "hosts.last_synced": "上次同步 · %@",
+        "hosts.last_synced_now": "刚刚同步",
         "hosts.status_none": "尚未配对主机",
         "hosts.status_connected_relay": "已通过加密中转连接",
         "hosts.status_all_connected": "全部 %d 台主机已连接",
@@ -634,6 +642,7 @@ public enum L10n {
         "inbox.hosts_unreachable_count": "%d 台のホストに接続できません",
         "inbox.queued_offline_count": "オフライン保留 %d 件",
         "inbox.queued_offline_a11y": "オフライン保留中",
+        "inbox.draft_a11y": "未送信の下書き",
         "inbox.working_active_count": "%d 件稼働中",
 
         // Actions & detail sheet
@@ -685,7 +694,10 @@ public enum L10n {
         "hosts.device_prefix": "デバイス · %@",
         "hosts.relay_configured_suffix": "%@ · リレー設定済み",
         "hosts.remote_relay": "リモートリレー",
+        "hosts.re_pair": "再ペアリング",
         "hosts.disconnect": "切断",
+        "hosts.last_synced": "最終同期 · %@",
+        "hosts.last_synced_now": "たった今同期",
         "hosts.status_none": "ホストが未接続です",
         "hosts.status_connected_relay": "暗号化リレーで接続中",
         "hosts.status_all_connected": "全 %d 台のホストに接続中",

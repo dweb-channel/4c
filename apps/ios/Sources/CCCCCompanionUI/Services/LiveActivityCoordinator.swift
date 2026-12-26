@@ -19,6 +19,9 @@ public struct NeedsYouActivityAttributes: ActivityAttributes {
         public let memberErrorCount: Int
         public let leadHostName: String
         public let leadSummary: String
+        public let leadItemId: String?
+        public let leadHostId: String?
+        public let leadGroupId: String?
 
         public init(
             totalNeedsYouCount: Int,
@@ -26,7 +29,10 @@ public struct NeedsYouActivityAttributes: ActivityAttributes {
             waitingReplyCount: Int,
             memberErrorCount: Int,
             leadHostName: String,
-            leadSummary: String
+            leadSummary: String,
+            leadItemId: String? = nil,
+            leadHostId: String? = nil,
+            leadGroupId: String? = nil
         ) {
             self.totalNeedsYouCount = totalNeedsYouCount
             self.waitingApprovalCount = waitingApprovalCount
@@ -34,6 +40,20 @@ public struct NeedsYouActivityAttributes: ActivityAttributes {
             self.memberErrorCount = memberErrorCount
             self.leadHostName = leadHostName
             self.leadSummary = leadSummary
+            self.leadItemId = leadItemId
+            self.leadHostId = leadHostId
+            self.leadGroupId = leadGroupId
+        }
+
+        public var deepLinkURL: URL {
+            if let itemId = leadItemId, !itemId.isEmpty {
+                return CompanionDeepLink.itemURL(
+                    itemId: itemId,
+                    hostId: leadHostId ?? "",
+                    groupId: leadGroupId ?? ""
+                ) ?? CompanionDeepLink.inboxURL
+            }
+            return CompanionDeepLink.inboxURL
         }
     }
 
@@ -64,7 +84,10 @@ public final class LiveActivityCoordinator {
             waitingReplyCount: snapshot.waitingReplyCount,
             memberErrorCount: snapshot.memberErrorCount,
             leadHostName: lead?.hostName ?? L10n.t("inbox.empty_all_clear"),
-            leadSummary: lead?.summary ?? L10n.t("widget.no_pending_hosts")
+            leadSummary: lead?.summary ?? L10n.t("widget.no_pending_hosts"),
+            leadItemId: lead?.id,
+            leadHostId: lead?.hostId,
+            leadGroupId: lead?.groupId
         )
 
         Task {

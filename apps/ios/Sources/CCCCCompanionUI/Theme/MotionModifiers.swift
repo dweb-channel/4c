@@ -64,6 +64,14 @@ public enum CompactRelativeTime {
         language: CompanionLanguage? = nil
     ) -> String {
         guard let date = ISO8601DateParser.parse(isoString) else { return "" }
+        return string(from: date, now: now, language: language)
+    }
+
+    public static func string(
+        from date: Date,
+        now: Date = Date(),
+        language: CompanionLanguage? = nil
+    ) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(date)))
         if seconds < 45 { return L10n.t("common.now", language: language) }
         if seconds < 3_600 { return L10n.f("time.minutes_short", seconds / 60, language: language) }

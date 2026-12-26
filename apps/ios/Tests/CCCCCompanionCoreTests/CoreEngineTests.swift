@@ -516,6 +516,58 @@ struct CoreEngineTests {
         await store.revokeAndRemoveHost(firstHost)
         #expect(store.selectedGroupKey == nil)
     }
+
+    @Test("Drafts persist across store reloads, clear on reply, and CompanionDeepLink round-trips widget items")
+    @MainActor
+    func draftsPersistenceAndWidgetDeepLink() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cccc-ios-drafts-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store1 = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store1.bootstrap()
+        let row = store1.needsYouRows.first!
+        store1.saveDraft("Proceed with canary rollout", for: row.id)
+        #expect(store1.needsYouRows.first(where: { $0.id == row.id })?.hasDraft == true)
+
+        // 重建 Store 验证草稿跨冷启动持久化
+        let store2 = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store2.bootstrap()
+        #expect(store2.draft(for: row.id) == "Proceed with canary rollout")
+
+        let accepted = await store2.reply(to: row.item, text: store2.draft(for: row.id))
+        #expect(accepted)
+        #expect(store2.draft(for: row.id).isEmpty)
+
+        // 深链往返与旧版 PreviewItem JSON 兼容解码
+        let itemURL = CompanionDeepLink.itemURL(itemId: "h1::g1::e1", hostId: "h1", groupId: "g1")!
+        #expect(CompanionDeepLink.parse(itemURL) == .item(hostId: "h1", groupId: "g1", itemId: "h1::g1::e1"))
+        #expect(CompanionDeepLink.parse(CompanionDeepLink.inboxURL) == .inbox)
+
+        let legacyItemJSON = """
+        {"id":"old-1","hostName":"Studio","groupTitle":"core","actorId":"bot","kind":"waiting_approval","summary":"Approve"}
+        """
+        let decodedLegacy = try JSONDecoder().decode(
+            CompanionWidgetSnapshot.PreviewItem.self,
+            from: Data(legacyItemJSON.utf8)
+        )
+        #expect(decodedLegacy.hostId.isEmpty)
+        #expect(decodedLegacy.groupId.isEmpty)
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {

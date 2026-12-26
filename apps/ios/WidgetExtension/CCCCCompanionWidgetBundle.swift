@@ -51,20 +51,24 @@ private struct NeedsYouWidgetEntryContainer: View {
 
     var body: some View {
         let lang = CompanionLanguagePreference.reloadFromStorage()
-        switch family {
-        case .accessoryRectangular:
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.f("widget.waiting_compact", entry.snapshot.totalNeedsYouCount, language: lang))
-                    .font(.caption.weight(.semibold))
-                Text(entry.snapshot.topItems.first?.summary ?? L10n.t("inbox.empty_all_clear", language: lang))
-                    .font(.caption2)
-                    .lineLimit(2)
+        let leadURL = entry.snapshot.topItems.first?.deepLinkURL ?? CompanionDeepLink.inboxURL
+        Group {
+            switch family {
+            case .accessoryRectangular:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.f("widget.waiting_compact", entry.snapshot.totalNeedsYouCount, language: lang))
+                        .font(.caption.weight(.semibold))
+                    Text(entry.snapshot.topItems.first?.summary ?? L10n.t("inbox.empty_all_clear", language: lang))
+                        .font(.caption2)
+                        .lineLimit(2)
+                }
+            case .systemSmall:
+                NeedsYouWidgetContentView(snapshot: entry.snapshot, isCompact: true)
+            default:
+                NeedsYouWidgetContentView(snapshot: entry.snapshot, isCompact: false)
             }
-        case .systemSmall:
-            NeedsYouWidgetContentView(snapshot: entry.snapshot, isCompact: true)
-        default:
-            NeedsYouWidgetContentView(snapshot: entry.snapshot, isCompact: false)
         }
+        .widgetURL(leadURL)
     }
 }
 
@@ -100,6 +104,7 @@ struct NeedsYouLiveActivityWidget: Widget {
                 Text("\(context.state.totalNeedsYouCount)")
                     .font(.caption.weight(.semibold).monospacedDigit())
             }
+            .widgetURL(context.state.deepLinkURL)
         }
     }
 }

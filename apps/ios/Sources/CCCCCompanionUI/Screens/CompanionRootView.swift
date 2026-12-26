@@ -7,6 +7,7 @@ public struct CompanionRootView: View {
     @Bindable var pushManager: WakePushManager
     @State private var biometric = BiometricAuthService()
     @State private var liveActivity = LiveActivityCoordinator()
+    @State private var networkPath = NetworkPathCoordinator()
 
     private struct PairingSheetSession: Identifiable {
         let id = UUID()
@@ -80,12 +81,25 @@ public struct CompanionRootView: View {
                 .presentationDetents([.large])
         }
         .onOpenURL { url in
-            guard url.scheme?.lowercased() == "cccc",
-                  url.host?.lowercased() == "pair"
-            else { return }
-            isShowingHosts = false
-            selectedRow = nil
-            pairingSession = PairingSheetSession(initialPayload: url.absoluteString)
+            guard let link = CompanionDeepLink.parse(url) else { return }
+            switch link {
+            case .pair(let rawURL):
+                isShowingHosts = false
+                selectedRow = nil
+                pairingSession = PairingSheetSession(initialPayload: rawURL)
+            case .item(let hostId, let groupId, let itemId):
+                isShowingHosts = false
+                pairingSession = nil
+                Task {
+                    await openNotificationTarget(
+                        NotificationRouteTarget(hostId: hostId, groupId: groupId, itemId: itemId)
+                    )
+                }
+            case .inbox:
+                isShowingHosts = false
+                pairingSession = nil
+                selectedRow = nil
+            }
         }
         .onChange(of: pushManager.pendingRouteTarget?.id) { _, _ in
             guard let target = pushManager.consumePendingRouteTarget() else { return }
@@ -114,6 +128,9 @@ public struct CompanionRootView: View {
                 manager?.registerTokenForHost(host)
             }
             await companionStore.bootstrap()
+            networkPath.start { [weak companionStore] in
+                await companionStore?.refreshAll()
+            }
             if let target = manager.consumePendingRouteTarget() {
                 await openNotificationTarget(target)
             }
@@ -121,10 +138,15 @@ public struct CompanionRootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
+                let companionStore = store
+                networkPath.start { [weak companionStore] in
+                    await companionStore?.refreshAll()
+                }
                 Task {
                     await store.refreshAll()
                 }
             case .background:
+                networkPath.stop()
                 biometric.lockIfNeeded()
             default:
                 break
