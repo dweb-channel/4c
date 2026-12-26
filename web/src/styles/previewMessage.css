@@ -136,11 +136,6 @@
   border-top-right-radius: 0.375rem;
 }
 
-:root[data-ui-style="preview"] .lcd-row-highlighted .lcd-row-content {
-  outline: 2px solid var(--color-border-focus);
-  outline-offset: 2px;
-}
-
 :root[data-ui-style="preview"] .lcd-row-content.lcd-row-streaming {
   opacity: 0.95;
 }

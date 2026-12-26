@@ -406,13 +406,20 @@
   border: 1px solid transparent !important;
   box-shadow: none !important;
   padding: 0.125rem 0;
-  border-radius: 8px;
+  border-radius: 10px;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
 }
 
-:root[data-ui-style="preview"] .lcd-row-highlighted .lcd-row-content {
-  background: var(--glass-tab-bg) !important;
-  border-color: var(--color-border-secondary) !important;
-  padding: 0.5rem 0.75rem;
+/* 定位/跳转高亮：使用单层柔和微底色与细边，避免叠画 outline + border 双层框；负外边距抵消内边距，文字位置零抖动。 */
+:root[data-ui-style="preview"] .lcd-row-highlighted:not([data-lcd-user]) .lcd-row-content {
+  outline: none;
+  background: color-mix(in srgb, var(--color-accent-primary) 7%, var(--glass-tab-bg)) !important;
+  border-color: color-mix(in srgb, var(--color-border-secondary) 48%, transparent) !important;
+  margin: -0.375rem -0.625rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 12px;
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-lcd-user] .lcd-row-content {
@@ -422,6 +429,11 @@
   padding: 0.5625rem 0.9375rem;
   border-radius: 16px;
   border-top-right-radius: 6px;
+}
+
+:root[data-ui-style="preview"] .lcd-row-highlighted[data-lcd-user] .lcd-row-content {
+  outline: none;
+  border-color: color-mix(in srgb, var(--color-border-focus) 45%, transparent) !important;
 }
 
 /* Preview mode keeps only actionable Needs You counts visible with a restrained pill;
