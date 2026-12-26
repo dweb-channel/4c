@@ -52,6 +52,15 @@ pub struct PairingSessionResponse {
     /// instead of rendering an unreachable LAN QR code.
     #[serde(default = "default_true")]
     pub lan_reachable: bool,
+    /// Optional self-hosted blind relay HTTP(S) base URL when relay mode is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    /// Base64-encoded 32-byte X25519 public key used for E2EE relay envelopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_e2ee_public_key: Option<String>,
+    /// True when the host has an enabled blind relay endpoint usable remotely.
+    #[serde(default)]
+    pub relay_reachable: bool,
     pub qr_payload: String,
 }
 

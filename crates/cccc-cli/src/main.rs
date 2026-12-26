@@ -26,7 +26,7 @@ mod web_launch;
 mod web_voice_recovery;
 
 use anyhow::{Result, bail};
-use args::{Cli, CommandKind, DaemonAction, HermesAction, RuntimeAction, WebModeArg};
+use args::{Cli, CommandKind, DaemonAction, HermesAction, RelayAction, RuntimeAction, WebModeArg};
 use cccc_client::DaemonClient;
 use cccc_core::{GroupStore, HomeLayout, active};
 use cccc_daemon::{DetachedDaemon, StartOutcome};
@@ -103,6 +103,32 @@ async fn run() -> Result<()> {
     // CCCC_HOME under a removed working directory.
     if let Some(CommandKind::HostStatus(args)) = &cli.command {
         return commands::host_status::run(args.json);
+    }
+    if let Some(CommandKind::Relay {
+        action: RelayAction::Serve {
+            listen,
+            auth_token_env,
+        },
+    }) = &cli.command
+    {
+        let auth_token = match auth_token_env.as_deref() {
+            Some(var_name) => {
+                let value = std::env::var(var_name).map_err(|_| {
+                    anyhow::anyhow!("relay auth token env var `{var_name}` is not set")
+                })?;
+                let trimmed = value.trim().to_owned();
+                if trimmed.is_empty() {
+                    bail!("relay auth token env var `{var_name}` is empty");
+                }
+                Some(trimmed)
+            }
+            None => None,
+        };
+        let config = cccc_relay::RelayServerConfig {
+            auth_token,
+            ..Default::default()
+        };
+        return cccc_relay::serve(listen, config).await;
     }
     let home = HomeLayout::resolve()?;
     let client = DaemonClient::new(home.clone());
@@ -218,6 +244,7 @@ async fn run() -> Result<()> {
             commands::doctor::run(&home, PRODUCT_VERSION, args.all, args.json).await
         }
         Some(CommandKind::HostStatus(args)) => commands::host_status::run(args.json),
+        Some(CommandKind::Relay { .. }) => unreachable!("handled before HomeLayout::resolve"),
         Some(CommandKind::Setup(args)) => {
             // Setup owns synchronous provider commands and the explicit ACP login runtime.
             tokio::task::spawn_blocking(move || commands::setup::run(&home, args)).await?

@@ -164,6 +164,18 @@ impl CompanionDeviceStore {
             Ok(())
         })?;
 
+        let relay_cfg = crate::relay_config::RelayConfig::load(&self.home).unwrap_or_default();
+        let (relay_url, host_e2ee_public_key, relay_reachable) = if relay_cfg.is_active() {
+            let url = relay_cfg.http_base_url();
+            let e2ee_pk = crate::relay_config::RelayE2eeIdentity::load_or_create(&self.home)
+                .ok()
+                .map(|id| id.public_key_b64());
+            let reachable = url.is_some();
+            (url, e2ee_pk, reachable)
+        } else {
+            (None, None, false)
+        };
+
         let mut qr_map = serde_json::json!({
             "v": 1,
             "host_id": identity.peer_id,
@@ -176,6 +188,19 @@ impl CompanionDeviceStore {
             && let Some(obj) = qr_map.as_object_mut()
         {
             obj.insert("base_url".into(), serde_json::Value::String(url.clone()));
+        }
+        if let Some(ref r_url) = relay_url
+            && let Some(obj) = qr_map.as_object_mut()
+        {
+            obj.insert("relay_url".into(), serde_json::Value::String(r_url.clone()));
+        }
+        if let Some(ref e2ee_pk) = host_e2ee_public_key
+            && let Some(obj) = qr_map.as_object_mut()
+        {
+            obj.insert(
+                "host_e2ee_public_key".into(),
+                serde_json::Value::String(e2ee_pk.clone()),
+            );
         }
         let qr_payload = qr_map.to_string();
 
@@ -196,6 +221,9 @@ impl CompanionDeviceStore {
             expires_at,
             base_url,
             lan_reachable,
+            relay_url,
+            host_e2ee_public_key,
+            relay_reachable,
             qr_payload,
         })
     }

@@ -78,6 +78,7 @@ pub mod presentation;
 pub mod profiles;
 pub mod push_devices;
 pub mod registry;
+pub mod relay_config;
 pub mod runtime_mcp;
 pub mod runtime_switches;
 pub mod scope;

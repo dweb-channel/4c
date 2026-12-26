@@ -231,6 +231,24 @@ pub enum CommandKind {
     },
     /// Start the daemon and Web UI without the terminal status panel (headless).
     Web(WebArgs),
+    /// Run a stateless zero-knowledge blind relay server for remote E2EE companion access.
+    Relay {
+        #[command(subcommand)]
+        action: RelayAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RelayAction {
+    /// Start the blind relay server.
+    Serve {
+        /// Listen address (e.g. 0.0.0.0:8787 or 127.0.0.1:8787).
+        #[arg(long, default_value = "0.0.0.0:8787")]
+        listen: String,
+        /// Environment variable name holding the shared relay access token.
+        #[arg(long)]
+        auth_token_env: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Subcommand)]

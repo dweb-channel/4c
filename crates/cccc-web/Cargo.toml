@@ -92,6 +92,7 @@ url.workspace = true
 weixin-agent = { workspace = true, optional = true }
 
 [dev-dependencies]
+cccc-relay = { package = "cccc-pair-relay", version = "=0.4.87", path = "../cccc-relay" }
 tokio-rustls.workspace = true
 
 [build-dependencies]

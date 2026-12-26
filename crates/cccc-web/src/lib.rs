@@ -26,6 +26,7 @@ mod local_browser_auth;
 mod network;
 mod proxy_tunnel;
 mod readonly;
+pub mod relay_bridge;
 mod request_origin;
 mod routes;
 mod security_headers;
@@ -177,6 +178,7 @@ pub(crate) struct AppState {
     exhibit_allow_terminal: bool,
     /// Wakes the Web Push notifier when a browser subscribes.
     push: Arc<web_push::Runtime>,
+    relay: Arc<relay_bridge::RelayRuntime>,
     lan_routes: Arc<lan_route::LanRoutes>,
 }
 
@@ -396,6 +398,7 @@ fn app_with_shutdown_and_recovery(
         web_mode,
         exhibit_allow_terminal: readonly::exhibit_allow_terminal_from_env(),
         push,
+        relay: Arc::new(relay_bridge::RelayRuntime::default()),
         lan_routes: Arc::default(),
     };
     let app = router_for_state(state.clone());
@@ -804,6 +807,7 @@ where
             .await;
         chet_group_input::spawn(app_state.clone());
         chet_im_input::spawn(app_state.clone());
+        relay_bridge::spawn(app_state.clone(), app.clone());
     }
     routes::spawn_dots_events(app_state);
     if let Some(checker) = &update_checker {

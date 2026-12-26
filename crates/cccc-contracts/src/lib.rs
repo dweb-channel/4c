@@ -18,6 +18,8 @@ pub mod message;
 pub mod message_args;
 pub mod message_pins;
 pub mod needs_you;
+pub mod relay;
+pub mod relay_crypto;
 pub mod reply_question;
 pub mod session_node;
 pub mod task_source;

@@ -13,9 +13,11 @@ use axum::{Json, Router};
 use cccc_contracts::companion::{
     PairingExchangeRequest, PairingSessionCreateRequest, PushDeviceRegisterRequest, PushPlatform,
 };
+use cccc_contracts::relay::RelaySettingsUpdateRequest;
 use cccc_core::companion_devices::{AuthenticatedDevice, CompanionDeviceStore};
 use cccc_core::instance_identity::InstanceIdentity;
 use cccc_core::push_devices::{ApnsConfig, PushDeviceStore};
+use cccc_core::relay_config::{RelayConfig, RelayE2eeIdentity};
 use serde_json::{Map, json};
 
 use crate::AppState;
@@ -39,6 +41,10 @@ pub fn routes() -> Router<AppState> {
             delete(unregister_push_device),
         )
         .route("/api/v1/push/status", get(push_status))
+        .route(
+            "/api/v1/relay/settings",
+            get(get_relay_settings).put(update_relay_settings),
+        )
 }
 
 /// Public, read-only host identity endpoint so companion clients receiving 401
@@ -46,15 +52,60 @@ pub fn routes() -> Router<AppState> {
 /// local drafts or credentials.
 async fn host_identity(State(state): State<AppState>) -> ApiResult {
     let home = state.home.clone();
-    let identity = tokio::task::spawn_blocking(move || InstanceIdentity::load_or_create(&home))
-        .await
-        .map_err(|_| ApiError::unavailable("host_identity_failed", "host identity task failed"))?
-        .map_err(map_io_error)?;
-    Ok(success(json!({
-        "host_id": identity.peer_id,
-        "host_public_key": identity.public_key_b64,
-        "server_time": chrono::Utc::now().timestamp(),
-    })))
+    let payload = tokio::task::spawn_blocking(move || {
+        let identity = InstanceIdentity::load_or_create(&home)?;
+        let mut obj = Map::new();
+        obj.insert("host_id".into(), json!(identity.peer_id));
+        obj.insert("host_public_key".into(), json!(identity.public_key_b64));
+        obj.insert("server_time".into(), json!(chrono::Utc::now().timestamp()));
+        let relay_cfg = RelayConfig::load(&home).unwrap_or_default();
+        if relay_cfg.is_active() {
+            if let Some(relay_url) = relay_cfg.http_base_url() {
+                obj.insert("relay_url".into(), json!(relay_url));
+            }
+            if let Ok(e2ee) = RelayE2eeIdentity::load_or_create(&home) {
+                obj.insert("host_e2ee_public_key".into(), json!(e2ee.public_key_b64()));
+            }
+        }
+        Ok::<_, std::io::Error>(serde_json::Value::Object(obj))
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("host_identity_failed", "host identity task failed"))?
+    .map_err(map_io_error)?;
+    Ok(success(payload))
+}
+
+async fn get_relay_settings(State(state): State<AppState>) -> ApiResult {
+    let home = state.home.clone();
+    let status = state.relay.status();
+    let view = tokio::task::spawn_blocking(move || {
+        let cfg = RelayConfig::load(&home)?;
+        let e2ee = RelayE2eeIdentity::load_or_create(&home)?;
+        Ok::<_, std::io::Error>(cfg.to_view(&e2ee, status.connected, status.last_error))
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("relay_settings_failed", "relay settings task failed"))?
+    .map_err(map_io_error)?;
+    Ok(success(json!(view)))
+}
+
+async fn update_relay_settings(
+    State(state): State<AppState>,
+    Json(body): Json<RelaySettingsUpdateRequest>,
+) -> ApiResult {
+    let home = state.home.clone();
+    let (cfg, e2ee) = tokio::task::spawn_blocking(move || {
+        let cfg = RelayConfig::update(&home, body)?;
+        let e2ee = RelayE2eeIdentity::load_or_create(&home)?;
+        Ok::<_, std::io::Error>((cfg, e2ee))
+    })
+    .await
+    .map_err(|_| ApiError::unavailable("relay_settings_failed", "relay update task failed"))?
+    .map_err(map_io_error)?;
+    state.relay.notify_config_changed();
+    let status = state.relay.status();
+    let view = cfg.to_view(&e2ee, status.connected, status.last_error);
+    Ok(success(json!(view)))
 }
 
 async fn needs_you(

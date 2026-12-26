@@ -391,6 +391,8 @@ fn requires_admin(method: &Method, path: &str) -> bool {
         || path.ends_with("/connect/catalog")
         || path.ends_with("/trackers/settings")
         || path.starts_with("/api/v1/remote_access")
+        || path == "/api/v1/relay/settings"
+        || path.starts_with("/api/v1/relay/")
         || path.starts_with("/api/v1/update/")
         || path == "/api/v1/debug/tail_logs"
         || path == "/api/v1/debug/clear_logs"

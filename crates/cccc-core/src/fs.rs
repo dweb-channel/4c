@@ -77,6 +77,11 @@ pub fn write_secret_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()>
     protect(path)
 }
 
+pub fn write_secret_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
+    atomic_write(path, data)?;
+    protect(path)
+}
+
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)
 }
