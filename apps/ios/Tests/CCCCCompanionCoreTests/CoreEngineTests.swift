@@ -568,6 +568,52 @@ struct CoreEngineTests {
         #expect(decodedLegacy.hostId.isEmpty)
         #expect(decodedLegacy.groupId.isEmpty)
     }
+
+    @Test("Group chat send routes via /send and Rust .send, appends message, and clears group draft")
+    @MainActor
+    func groupChatSendFlowAndContract() async throws {
+        let sendAction = OfflineAction(
+            idempotencyKey: "k_send",
+            hostId: "h1",
+            groupId: "g_core",
+            targetItemId: CompanionStore.groupChatDraftKey(hostId: "h1", groupId: "g_core"),
+            payload: .reply(sourceEventId: nil, actorId: "@foreman", text: "Check CI status")
+        )
+        let parts = LANHTTPClientAdapter.buildActionRequestParts(sendAction)
+        #expect(parts.path == "/api/v1/groups/g_core/send")
+        #expect(parts.body["to"]?.arrayValue?.first?.stringValue == "@foreman")
+
+        let rustCmd = try RustClientCoreAdapter.makeActionCommand(from: sendAction)
+        #expect(rustCmd == .send(groupId: "g_core", to: ["@foreman"], text: "Check CI status"))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cccc-ios-groupchat-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = CompanionStore(
+            adapter: CompositeClientAdapter(liveAdapter: StubMultiHostAdapter(), previewAdapter: PreviewClientAdapter()),
+            hostStore: HostStore(directoryURL: tempDir),
+            identityStore: DeviceIdentityStore(secretStore: InMemorySecretStore()),
+            offlineQueue: OfflineActionQueue(directoryURL: tempDir),
+            snapshotDirectoryURL: tempDir,
+            seedDemoIfEmpty: true
+        )
+        await store.bootstrap()
+        let targetGroup = store.workingGroups.first!
+        let draftKey = CompanionStore.groupChatDraftKey(hostId: targetGroup.hostId, groupId: targetGroup.groupId)
+        store.saveDraft("Run smoke tests", for: draftKey)
+
+        let sent = await store.sendGroupMessage(
+            hostId: targetGroup.hostId,
+            groupId: targetGroup.groupId,
+            recipient: "@foreman",
+            text: "Run smoke tests"
+        )
+        #expect(sent)
+        #expect(store.draft(for: draftKey).isEmpty)
+        let threadKey = "\(targetGroup.hostId)::\(targetGroup.groupId)"
+        #expect(store.threadMessagesByKey[threadKey]?.last?.text == "Run smoke tests")
+    }
 }
 
 private actor StubRustCoreBackend: RustCoreBackend {

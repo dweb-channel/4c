@@ -15,6 +15,7 @@ public struct CompanionRootView: View {
     }
 
     @State private var selectedRow: InboxRowModel?
+    @State private var selectedGroupChat: GroupSummary?
     @State private var isShowingHosts = false
     @State private var pairingSession: PairingSheetSession?
 
@@ -32,6 +33,9 @@ public struct CompanionRootView: View {
                     store: store,
                     onSelectRow: { row in
                         selectedRow = row
+                    },
+                    onSelectGroup: { group in
+                        selectedGroupChat = group
                     },
                     onOpenHosts: {
                         isShowingHosts = true
@@ -61,6 +65,12 @@ public struct CompanionRootView: View {
             ActionDetailSheet(row: row, store: store)
                 .environment(\.locale, store.resolvedLocale)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $selectedGroupChat) { group in
+            GroupChatSheet(group: group, store: store)
+                .environment(\.locale, store.resolvedLocale)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isShowingHosts) {

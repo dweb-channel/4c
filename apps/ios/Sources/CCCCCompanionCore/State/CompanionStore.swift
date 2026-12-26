@@ -411,6 +411,20 @@ public final class CompanionStore {
         }
     }
 
+    /// 供「暂无待处理」空态或轻量群聊入口展示当前筛选下的全部可用工作组。
+    public var chatGroups: [GroupSummary] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return allGroups.filter { group in
+            if let selectedHostId, group.hostId != selectedHostId { return false }
+            if let selectedGroupKey, group.id != selectedGroupKey { return false }
+            if !query.isEmpty {
+                return group.title.localizedCaseInsensitiveContains(query)
+                    || group.hostName.localizedCaseInsensitiveContains(query)
+            }
+            return true
+        }
+    }
+
     public var needsYouRows: [InboxRowModel] {
         filteredRows(for: .needsYou)
     }
@@ -625,6 +639,60 @@ public final class CompanionStore {
         return accepted
     }
 
+    /// 主动向指定主机的某个工作组发送新消息（支持 `@foreman` / `@all` / 指定成员 ID，复用幂等离线队列与按群草稿）。
+    @discardableResult
+    public func sendGroupMessage(
+        hostId: String,
+        groupId: String,
+        recipient: String,
+        text: String
+    ) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let draftKey = Self.groupChatDraftKey(hostId: hostId, groupId: groupId)
+        let threadKey = "\(hostId)::\(groupId)"
+        let optimisticId = "local_\(UUID().uuidString.lowercased())"
+        let optimisticMessage = ThreadMessage(
+            id: optimisticId,
+            sender: "user",
+            isUser: true,
+            text: trimmed,
+            timestamp: ISO8601DateParser.format()
+        )
+        var existing = threadMessagesByKey[threadKey] ?? []
+        existing.append(optimisticMessage)
+        threadMessagesByKey[threadKey] = existing
+
+        let action = OfflineAction(
+            hostId: hostId,
+            groupId: groupId,
+            targetItemId: draftKey,
+            payload: .reply(
+                sourceEventId: nil,
+                actorId: recipient.trimmingCharacters(in: .whitespacesAndNewlines),
+                text: trimmed
+            )
+        )
+        let accepted = await submitAction(action, successMessage: L10n.t("banner.message_sent"))
+        if accepted {
+            clearDraft(for: draftKey)
+            await loadGroupContextIfNeeded(hostId: hostId, groupId: groupId, limit: 24, force: true)
+            // 若离线排队中，服务端尚未返回刚发的消息，保留本地乐观气泡让用户清晰看到已发出内容
+            if let current = threadMessagesByKey[threadKey],
+               !current.contains(where: { $0.isUser && $0.text == trimmed })
+            {
+                threadMessagesByKey[threadKey] = current + [optimisticMessage]
+            }
+        } else {
+            threadMessagesByKey[threadKey]?.removeAll { $0.id == optimisticId }
+        }
+        return accepted
+    }
+
+    public static func groupChatDraftKey(hostId: String, groupId: String) -> String {
+        "\(hostId)::\(groupId)::group_chat"
+    }
+
     /// 标记指定条目已读（安全幂等，直接透传至后端 `inbox/user/read`）。
     public func markRead(item: NeedsYouItem) async {
         guard let host = hosts.first(where: { $0.hostId == item.hostId }),
@@ -771,7 +839,8 @@ public final class CompanionStore {
 
     @discardableResult
     public func flushOfflineQueue(silent: Bool = false) async -> QueueFlushReport {
-        if adapter.managesOfflineQueue {
+        let hasOnlyManagedHosts = adapter.managesOfflineQueue && !hosts.contains(where: \.isDemo)
+        if hasOnlyManagedHosts {
             let beforeCount = pendingOfflineActions.filter { $0.status == .pending }.count
             let outcomes = await adapter.refreshAllHosts(hosts)
             applyRefreshOutcomes(outcomes)
@@ -837,7 +906,12 @@ public final class CompanionStore {
 
     // MARK: - On-Demand Group Context (Lazy Load)
 
-    public func loadGroupContextIfNeeded(hostId: String, groupId: String, force: Bool = false) async {
+    public func loadGroupContextIfNeeded(
+        hostId: String,
+        groupId: String,
+        limit: Int = 12,
+        force: Bool = false
+    ) async {
         let key = "\(hostId)::\(groupId)"
         if !force && threadMessagesByKey[key] != nil { return }
         guard !loadingThreadKeys.contains(key),
@@ -848,7 +922,7 @@ public final class CompanionStore {
         defer { loadingThreadKeys.remove(key) }
 
         do {
-            let messages = try await adapter.fetchGroupContext(host: host, groupId: groupId, limit: 12)
+            let messages = try await adapter.fetchGroupContext(host: host, groupId: groupId, limit: limit)
             threadMessagesByKey[key] = messages
         } catch {
             showBanner(error.localizedDescription, tone: .warning)

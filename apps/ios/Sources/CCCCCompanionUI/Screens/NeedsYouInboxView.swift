@@ -12,6 +12,7 @@ import SwiftUI
 public struct NeedsYouInboxView: View {
     @Bindable var store: CompanionStore
     let onSelectRow: (InboxRowModel) -> Void
+    let onSelectGroup: (GroupSummary) -> Void
     let onOpenHosts: () -> Void
     let onOpenPairing: () -> Void
 
@@ -21,11 +22,13 @@ public struct NeedsYouInboxView: View {
     public init(
         store: CompanionStore,
         onSelectRow: @escaping (InboxRowModel) -> Void,
+        onSelectGroup: @escaping (GroupSummary) -> Void = { _ in },
         onOpenHosts: @escaping () -> Void,
         onOpenPairing: @escaping () -> Void
     ) {
         self.store = store
         self.onSelectRow = onSelectRow
+        self.onSelectGroup = onSelectGroup
         self.onOpenHosts = onOpenHosts
         self.onOpenPairing = onOpenPairing
     }
@@ -176,7 +179,12 @@ public struct NeedsYouInboxView: View {
                     ? L10n.t("inbox.empty_all_clear")
                     : L10n.t("inbox.empty_no_matches")
             )
-            .padding(.top, CompanionTheme.Spacing.xl)
+            .padding(.top, CompanionTheme.Spacing.lg)
+
+            // 首屏无待处理时，直接列出可对话的工作组（点击直达轻量群聊，无需等有待办才能发指令）
+            if !store.chatGroups.isEmpty {
+                groupsQuickChatCard(store.chatGroups)
+            }
         } else {
             let rows = store.needsYouRows
             LazyVStack(spacing: 0) {
@@ -273,16 +281,17 @@ public struct NeedsYouInboxView: View {
                                 Text(L10n.f("inbox.working_active_count", group.runningCount))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(CompanionTheme.inkTertiary)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.55))
                             }
                             .padding(.horizontal, CompanionTheme.Spacing.md)
                             .padding(.vertical, 11)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                withAnimation(CompanionMotion.snappy) {
-                                    store.selectedHostId = group.hostId
-                                    store.selectedGroupKey = group.id
-                                }
-                                CompanionHaptics.selection()
+                                CompanionHaptics.lightImpact()
+                                onSelectGroup(group)
                             }
 
                             if index < groups.count - 1 {
@@ -367,6 +376,71 @@ public struct NeedsYouInboxView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func groupsQuickChatCard(_ groups: [GroupSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.t("chat.groups_section"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CompanionTheme.inkTertiary)
+                .padding(.horizontal, CompanionTheme.Spacing.md + 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(
+                                group.runningCount > 0
+                                    ? CompanionTheme.settledEmerald
+                                    : CompanionTheme.inkTertiary.opacity(0.45)
+                            )
+                            .frame(width: 6, height: 6)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(CompanionTheme.inkPrimary)
+                                .lineLimit(1)
+                            if showHostNameInRows {
+                                Text(group.hostName)
+                                    .font(.caption)
+                                    .foregroundStyle(CompanionTheme.inkTertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer()
+
+                        if group.runningCount > 0 {
+                            Text(L10n.f("inbox.working_active_count", group.runningCount))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(CompanionTheme.inkTertiary)
+                        }
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(CompanionTheme.inkTertiary.opacity(0.55))
+                    }
+                    .padding(.horizontal, CompanionTheme.Spacing.md)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        CompanionHaptics.lightImpact()
+                        onSelectGroup(group)
+                    }
+
+                    if index < groups.count - 1 {
+                        insetDivider(leading: 34)
+                    }
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous)
+                    .fill(CompanionTheme.groupedSurface)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: CompanionTheme.Radius.card, style: .continuous))
+            .padding(.horizontal, CompanionTheme.Spacing.md)
+        }
     }
 
     // MARK: - Helpers

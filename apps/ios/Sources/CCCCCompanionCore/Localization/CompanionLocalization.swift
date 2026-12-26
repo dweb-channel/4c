@@ -230,11 +230,20 @@ public enum L10n {
         "detail.dictate_start_a11y": "Dictate reply",
         "detail.dictate_stop_a11y": "Stop dictation",
 
+        // Group chat
+        "chat.groups_section": "Groups",
+        "chat.empty_messages": "No messages yet. Send one to start.",
+        "chat.message_placeholder": "Message %@…",
+        "chat.send_a11y": "Send message",
+        "chat.refresh_a11y": "Refresh messages",
+        "chat.you": "You",
+
         // Feedback banners
         "banner.approved": "Approved",
         "banner.denied": "Denied",
         "banner.sent_option": "Sent %@",
         "banner.reply_sent": "Reply sent",
+        "banner.message_sent": "Message sent",
         "banner.action_synced": "Action synced",
         "banner.action_rejected": "Action rejected by host",
         "banner.queued_offline": "Queued offline · will sync when reconnected",
@@ -445,11 +454,20 @@ public enum L10n {
         "detail.dictate_start_a11y": "语音输入",
         "detail.dictate_stop_a11y": "停止录音",
 
+        // Group chat
+        "chat.groups_section": "工作组",
+        "chat.empty_messages": "暂无消息，发一条开始对话。",
+        "chat.message_placeholder": "发给 %@…",
+        "chat.send_a11y": "发送消息",
+        "chat.refresh_a11y": "刷新消息",
+        "chat.you": "我",
+
         // Feedback banners
         "banner.approved": "已允许",
         "banner.denied": "已拒绝",
         "banner.sent_option": "已发送：%@",
         "banner.reply_sent": "已发送回复",
+        "banner.message_sent": "消息已发送",
         "banner.action_synced": "操作已同步",
         "banner.action_rejected": "主机拒绝了此操作",
         "banner.queued_offline": "已离线排队，重连后自动同步",
@@ -660,11 +678,20 @@ public enum L10n {
         "detail.dictate_start_a11y": "音声入力",
         "detail.dictate_stop_a11y": "音声入力を停止",
 
+        // Group chat
+        "chat.groups_section": "グループ",
+        "chat.empty_messages": "メッセージはまだありません。送信して開始できます。",
+        "chat.message_placeholder": "%@ に送信…",
+        "chat.send_a11y": "メッセージを送信",
+        "chat.refresh_a11y": "メッセージを更新",
+        "chat.you": "自分",
+
         // Feedback banners
         "banner.approved": "許可しました",
         "banner.denied": "拒否しました",
         "banner.sent_option": "送信しました：%@",
         "banner.reply_sent": "返信を送信しました",
+        "banner.message_sent": "メッセージを送信しました",
         "banner.action_synced": "操作を同期しました",
         "banner.action_rejected": "ホストにより拒否されました",
         "banner.queued_offline": "オフライン保存済み・再接続後に自動送信します",

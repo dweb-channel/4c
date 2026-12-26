@@ -597,7 +597,8 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable
             if let sourceEventId, !sourceEventId.isEmpty {
                 return .reply(groupId: action.groupId, eventId: sourceEventId, text: text)
             }
-            return .send(groupId: action.groupId, to: [actorId], text: text)
+            let cleanedActor = actorId.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .send(groupId: action.groupId, to: cleanedActor.isEmpty ? [] : [cleanedActor], text: text)
 
         case .markRead:
             throw ClientCoreError.invalidResponse("markRead is executed directly, not queued.")

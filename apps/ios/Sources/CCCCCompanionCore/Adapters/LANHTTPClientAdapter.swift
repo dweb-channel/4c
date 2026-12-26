@@ -216,9 +216,10 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             return ("/api/v1/groups/\(escapedGroup)/messages/\(escapedEvent)/reply-request/answer", body)
 
         case .reply(let sourceEventId, let actorId, let text):
+            let cleanedActor = actorId.trimmingCharacters(in: .whitespacesAndNewlines)
             var payload: [String: JSONValue] = [
                 "text": .string(text),
-                "to": .array([.string(actorId)]),
+                "to": .array(cleanedActor.isEmpty ? [] : [.string(cleanedActor)]),
                 "idempotency_key": .string(action.idempotencyKey),
             ]
             if let sourceEventId {
