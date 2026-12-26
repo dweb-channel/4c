@@ -2,13 +2,10 @@ import { useUIStore } from "../../stores/useUIStore";
 import { useModalStore } from "../../stores/useModalStore";
 import { type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { GROUP_STATUS_LABEL_KEYS, getSelectedGroupStatus } from "../../utils/groupStatus";
 import { GroupDoc, GroupRuntimeStatus, TextScale, Theme } from "../../types";
-import { ClipboardIcon, EditIcon, SearchIcon, MoreIcon } from "../Icons";
+import { ClipboardIcon, SearchIcon, MoreIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
-import { HeaderStatusMenu } from "./HeaderStatusMenu";
 import { useSseErrorDetailText } from "../../hooks/useSseErrorDetailText";
-import { groupRunMenuActions } from "./groupRunMenuActions";
 import type { GroupControl } from "../../utils/groupControls";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
@@ -32,7 +29,7 @@ export interface AppHeaderProps {
   /** Search is open over the messages on a desktop; the button then reads as pressed. */
   searchOpen?: boolean;
   onOpenContext: () => void;
-  /** Opens the Group run menu from the status badge; absent when the viewer cannot control Groups. */
+  /** Kept in props for caller compatibility; group run controls live in the sidebar/menu. */
   onControlGroup?: (groupId: string, control: GroupControl) => void;
   onOpenSettings: () => void;
   canAccessAccount: boolean;
@@ -57,15 +54,10 @@ export function AppHeader({
   onTextScaleChange,
   webReadOnly,
   selectedGroupId,
-  groupDoc,
-  selectedGroupRunning,
-  selectedGroupRuntimeStatus,
   onOpenSidebar,
-  onOpenGroupEdit,
   onOpenSearch,
   searchOpen = false,
   onOpenContext,
-  onControlGroup,
   onOpenSettings,
   canAccessAccount,
   accountLabel,
@@ -90,40 +82,26 @@ export function AppHeader({
   const totalPending = pending
     ? aggregatePendingIndicator(pending.summaries, Object.keys(pending.summaries))
     : null;
-  const controlsBusy = useUIStore((state) => state.busy.startsWith("group-"));
   const isSmallScreen = useUIStore((state) => state.isSmallScreen);
-  const groupTitle = groupDoc?.title || (selectedGroupId ? selectedGroupId : t("selectGroup"));
-  const canEditGroup = !!selectedGroupId && !webReadOnly && !!onOpenGroupEdit;
-  const selectedStatus = selectedGroupId
-    ? getSelectedGroupStatus(selectedGroupRunning, selectedGroupRuntimeStatus, groupDoc?.state)
-    : null;
-  const runLabel = selectedStatus
-    ? t("groupRun.control", {
-        group: groupTitle,
-        state: t(GROUP_STATUS_LABEL_KEYS[selectedStatus.key]),
-      })
-    : "";
   const sseErrorDetail = useSseErrorDetailText();
-  const statusControlLabel =
-    sseStatus === "connected"
-      ? runLabel
-      : `${runLabel} · ${t(sseStatus === "connecting" ? "reconnecting" : "disconnected")}${sseErrorDetail ? ` · ${sseErrorDetail}` : ""}. ${t("connectionInterruptedHint")}`;
-  const runMenuActions =
-    selectedStatus && onControlGroup && !webReadOnly
-      ? groupRunMenuActions(
-          selectedStatus.key,
-          t,
-          (control) => onControlGroup(selectedGroupId, control),
-          controlsBusy,
-        )
-      : [];
+  const connectionWarning =
+    sseStatus !== "connected"
+      ? {
+          text: t(sseStatus === "connecting" ? "reconnecting" : "disconnected"),
+          label: `${t(sseStatus === "connecting" ? "reconnecting" : "disconnected")}${sseErrorDetail ? ` · ${sseErrorDetail}` : ""}. ${t("connectionInterruptedHint")}`,
+        }
+      : null;
   const workShortcuts = (
     <div
-      className="hidden min-w-0 flex-1 basis-0 items-center justify-end @min-[760px]/group-header:flex"
+      className="hidden shrink-0 items-center justify-end @min-[760px]/group-header:flex"
       data-group-work-shortcuts-host
     >
       {!webReadOnly && (
         <div className="flex shrink-0 items-center gap-0.5" data-group-work-shortcuts>
+          <span
+            aria-hidden="true"
+            className="mx-1 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
+          />
           <IconButton
             type="button"
             variant="ghost"
@@ -158,7 +136,7 @@ export function AppHeader({
   );
   return (
     <header
-      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top,0px)] z-20 flex h-[var(--app-mobile-header-height,48px)] shrink-0 items-center px-[12px] pt-[var(--app-mobile-header-inset,0px)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-10 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
+      className={`@container/group-header fixed inset-x-0 top-[var(--app-mobile-header-top,0px)] z-20 flex h-[var(--app-mobile-header-height,48px)] shrink-0 items-center border-b border-[var(--glass-border-subtle)] px-[10px] pt-[var(--app-mobile-header-inset,0px)] glass-header transition-transform duration-150 motion-reduce:transition-none md:relative md:inset-auto md:h-10 md:px-3 md:pt-0 ${mobileReadingHidden ? "pointer-events-none" : ""}`}
       inert={mobileReadingHidden || undefined}
       aria-hidden={mobileReadingHidden || undefined}
       data-app-header
@@ -174,61 +152,55 @@ export function AppHeader({
       }
     >
       <div
-        className="@container/group-work-header flex min-w-0 flex-1 items-center gap-1 md:gap-2 md:pr-3"
+        className="@container/group-work-header flex h-full min-w-0 flex-1 items-center gap-1 md:gap-2 md:pr-2"
         data-group-header-work
       >
-        <div
-          className="flex min-w-0 flex-1 basis-0 items-center gap-1 md:gap-2"
-          data-group-header-identity
-        >
+        <div className="flex shrink-0 items-center gap-1 empty:hidden" data-group-header-identity>
           <MobileSidebarKey
             onOpenSidebar={onOpenSidebar}
             pending={totalPending}
             chetAttention={chetAttention}
           />
           {!webReadOnly && voiceKey}
-          <div className="min-w-0">
+          {!selectedGroupId ? (
             <h1
               className="min-w-0 truncate text-sm font-semibold leading-tight text-[var(--color-text-primary)]"
-              title={groupTitle}
               data-group-title
             >
-              {groupTitle}
+              {t("selectGroup")}
             </h1>
-          </div>
-          {canEditGroup && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="hidden shrink-0 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)] @min-[480px]/group-work-header:inline-flex"
-              label={t("editGroup")}
-              aria-haspopup="dialog"
-              data-group-title-edit
-              onClick={onOpenGroupEdit}
-            >
-              <EditIcon size={15} strokeWidth={1.35} />
-            </IconButton>
-          )}
-          {selectedStatus && (
-            <HeaderStatusMenu
-              controlId={selectedGroupId}
-              status={selectedStatus}
-              connectionStatus={sseStatus}
-              menuLabel={runLabel}
-              triggerLabel={statusControlLabel}
-              actions={runMenuActions}
-            />
-          )}
+          ) : null}
         </div>
 
+        {/* 工作组视图下直接承载合并后的消息与成员 Tab 栏，彻底省去第二行顶栏 */}
         <div
           ref={workControlsRef}
-          className="flex shrink-0 items-center gap-1 empty:hidden"
+          className="flex h-full min-w-0 flex-1 items-center overflow-hidden empty:hidden"
           data-group-work-controls-host
         />
+
+        {connectionWarning ? (
+          <span
+            role="status"
+            data-connection-state={sseStatus}
+            title={connectionWarning.label}
+            aria-label={connectionWarning.label}
+            className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300"
+          >
+            <span
+              aria-hidden="true"
+              className={
+                sseStatus === "connecting"
+                  ? "h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse dark:bg-amber-400"
+                  : "h-1.5 w-1.5 rounded-full bg-rose-500 dark:bg-rose-400"
+              }
+            />
+            <span className="hidden sm:inline">{connectionWarning.text}</span>
+          </span>
+        ) : null}
+
         {!isSmallScreen ? (
-          <div className="flex min-w-0 shrink-0 items-center justify-end gap-2" data-lcd-header-end>
+          <div className="flex shrink-0 items-center justify-end gap-1" data-lcd-header-end>
             {workShortcuts}
           </div>
         ) : (
@@ -236,7 +208,7 @@ export function AppHeader({
         )}
       </div>
       <div
-        className="flex shrink-0 items-center justify-end gap-1 md:gap-1.5 md:min-w-[max(7.5rem,calc(var(--group-side-panel-width,0px)-1rem+4px))]"
+        className="flex shrink-0 items-center justify-end gap-1 md:gap-1.5"
         data-group-header-resources
       >
         <div
@@ -268,7 +240,7 @@ export function AppHeader({
             <IconButton
               type="button"
               variant="ghost"
-              className="relative shrink-0 max-md:h-[44px] max-md:w-[44px] text-[var(--color-text-secondary)] @min-[760px]/group-header:hidden"
+              className="relative shrink-0 max-md:h-[40px] max-md:w-[40px] text-[var(--color-text-secondary)] @min-[760px]/group-header:hidden"
               onClick={onOpenMobileMenu}
               label={t("menu")}
               data-group-header-menu

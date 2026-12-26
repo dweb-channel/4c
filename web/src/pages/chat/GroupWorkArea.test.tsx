@@ -246,18 +246,18 @@ describe("Group work area", () => {
   it("keeps an off-page failed owner reachable and clears attention once it is in view", async () => {
     useUIStore.getState().setGroupWorkView("g1", "terminals");
     await render({ errorActorId: "actor-8" });
-    const attention = host.querySelector<HTMLButtonElement>(
+    const attention = controlsHost.querySelector<HTMLButtonElement>(
       '[aria-label="workView.otherAttention"]',
     )!;
     expect(attention).not.toBeNull();
     await act(async () => attention.click());
     expect(useUIStore.getState().chatSessions.g1.terminalPage).toBe(1);
     expect(host.querySelector('[data-terminal="actor-8"][data-visible="true"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
+    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
     await click('[aria-label="workView.previous"]');
-    expect(host.querySelector('[aria-label="workView.otherAttention"]')).not.toBeNull();
+    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).not.toBeNull();
     await render();
-    expect(host.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
+    expect(controlsHost.querySelector('[aria-label="workView.otherAttention"]')).toBeNull();
   });
 
   it("keeps the terminal last in use when switching terminal layout preference", async () => {
@@ -626,7 +626,7 @@ describe("Terminal view with the message composer and member bar", () => {
         view: chatSessions.g1.workView,
         page: chatSessions.g1.terminalPage,
         reveal: terminalReveal,
-        pager: Boolean(host.querySelector('[aria-label="workView.pages"]')),
+        pager: Boolean(controlsHost.querySelector('[aria-label="workView.pages"]')),
         shown: visiblePanes(),
         framed: host
           .querySelector("[data-terminal-reveal]")
@@ -656,8 +656,12 @@ describe("Terminal view with the message composer and member bar", () => {
     await act(async () => useUIStore.getState().revealTerminal("g1", "actor-6"));
     expect(state()).toEqual(fromMessages);
     // Clicking a member tab from messages opens 1-on-1 chat, and the top-right toggle switches TUI <-> chat.
-    const messagesTab = host.querySelector<HTMLButtonElement>('[data-group-tab="messages"]')!;
-    const memberTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="actor-6"]')!;
+    const messagesTab = controlsHost.querySelector<HTMLButtonElement>(
+      '[data-group-tab="messages"]',
+    )!;
+    const memberTab = controlsHost.querySelector<HTMLButtonElement>(
+      '[data-group-tab-member="actor-6"]',
+    )!;
     await act(async () => memberTab.click());
     expect(useUIStore.getState().chatSessions.g1.workView).toBe("terminals");
     await act(async () => messagesTab.click());
@@ -672,9 +676,9 @@ describe("Terminal view with the message composer and member bar", () => {
       workView: "messages",
       activeMemberId: "actor-2",
     });
-    expect(host.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle).toBe(
-      "chat",
-    );
+    expect(
+      controlsHost.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle,
+    ).toBe("chat");
 
     // 点右上角 TUI 切换键进入该成员的终端模式。
     await click("[data-group-tui-toggle]");
@@ -682,9 +686,9 @@ describe("Terminal view with the message composer and member bar", () => {
       workView: "terminals",
       activeMemberId: "actor-2",
     });
-    expect(host.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle).toBe(
-      "tui",
-    );
+    expect(
+      controlsHost.querySelector<HTMLElement>("[data-group-tui-toggle]")?.dataset.groupTuiToggle,
+    ).toBe("tui");
 
     // TUI 模式下点另一成员 Tab 保持在 TUI 并跟随切换当前成员。
     await click('[data-group-tab-member="actor-3"]');

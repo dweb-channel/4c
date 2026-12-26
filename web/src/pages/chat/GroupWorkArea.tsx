@@ -135,6 +135,7 @@ export function GroupWorkArea({
   isVisible,
   covered = false,
   loading,
+  workControlsHost = null,
   sidePanelControlsHost,
   isSmallScreen,
   sidePanelControls,
@@ -549,6 +550,59 @@ export function GroupWorkArea({
   const topBarActiveMemberId =
     tiled && primaryPaneId && primaryPaneId !== GROUP_TERMINAL_TAB ? primaryPaneId : activeMemberId;
 
+  const topTabsBar =
+    showTopTabs && groupId ? (
+      <GroupTopTabsBar
+        groupId={groupId}
+        actors={actors}
+        liveWorkCards={liveWorkCards}
+        liveTurnSync={liveTurnSync}
+        isDark={isDark}
+        readOnly={readOnly}
+        actorStatusProvisional={actorStatusProvisional}
+        messagesActive={!tiled}
+        activeMemberId={topBarActiveMemberId}
+        shownPaneIds={shownPaneIds}
+        primaryPaneId={primaryPaneId}
+        unreadCount={session.chatUnreadCount}
+        terminal={terminalAvailable ? { running: terminalRunning } : null}
+        pager={!isSmallScreen && paneLimit > 1 ? pager : null}
+        embedded={Boolean(workControlsHost)}
+        onSelectMessages={() => selectMessagesTab(groupId)}
+        onSelectActor={(actorId) => {
+          lastFocused.current = { groupId, actorId };
+          setActivePane({ groupId, actorId });
+          if (tiled) {
+            revealTerminal(groupId, actorId);
+          } else {
+            selectMemberChat(groupId, actorId);
+          }
+        }}
+        onToggleTuiMode={() => {
+          if (tiled) {
+            if (primaryPaneId && primaryPaneId !== GROUP_TERMINAL_TAB) {
+              selectMemberChat(groupId, primaryPaneId);
+            } else if (activeMemberId) {
+              setView(groupId, "messages");
+            } else {
+              selectMessagesTab(groupId);
+            }
+            return;
+          }
+          if (activeMemberId) {
+            lastFocused.current = { groupId, actorId: activeMemberId };
+            setActivePane({ groupId, actorId: activeMemberId });
+            revealTerminal(groupId, activeMemberId);
+          } else if (terminalAvailable) {
+            lastFocused.current = { groupId, actorId: GROUP_TERMINAL_TAB };
+            setActivePane({ groupId, actorId: GROUP_TERMINAL_TAB });
+            revealTerminal(groupId, GROUP_TERMINAL_TAB);
+          }
+        }}
+        onAddAgent={!readOnly ? onAddAgent : undefined}
+      />
+    ) : null;
+
   return (
     <div
       onFocus={(event) => {
@@ -571,56 +625,11 @@ export function GroupWorkArea({
       data-group-work-area
     >
       {sidePanelControlsHost ? createPortal(sidePanelControls, sidePanelControlsHost) : null}
-      {showTopTabs && groupId ? (
-        <GroupTopTabsBar
-          groupId={groupId}
-          actors={actors}
-          liveWorkCards={liveWorkCards}
-          liveTurnSync={liveTurnSync}
-          isDark={isDark}
-          readOnly={readOnly}
-          actorStatusProvisional={actorStatusProvisional}
-          messagesActive={!tiled}
-          activeMemberId={topBarActiveMemberId}
-          shownPaneIds={shownPaneIds}
-          primaryPaneId={primaryPaneId}
-          unreadCount={session.chatUnreadCount}
-          terminal={terminalAvailable ? { running: terminalRunning } : null}
-          pager={!isSmallScreen && paneLimit > 1 ? pager : null}
-          onSelectMessages={() => selectMessagesTab(groupId)}
-          onSelectActor={(actorId) => {
-            lastFocused.current = { groupId, actorId };
-            setActivePane({ groupId, actorId });
-            if (tiled) {
-              revealTerminal(groupId, actorId);
-            } else {
-              selectMemberChat(groupId, actorId);
-            }
-          }}
-          onToggleTuiMode={() => {
-            if (tiled) {
-              if (primaryPaneId && primaryPaneId !== GROUP_TERMINAL_TAB) {
-                selectMemberChat(groupId, primaryPaneId);
-              } else if (activeMemberId) {
-                setView(groupId, "messages");
-              } else {
-                selectMessagesTab(groupId);
-              }
-              return;
-            }
-            if (activeMemberId) {
-              lastFocused.current = { groupId, actorId: activeMemberId };
-              setActivePane({ groupId, actorId: activeMemberId });
-              revealTerminal(groupId, activeMemberId);
-            } else if (terminalAvailable) {
-              lastFocused.current = { groupId, actorId: GROUP_TERMINAL_TAB };
-              setActivePane({ groupId, actorId: GROUP_TERMINAL_TAB });
-              revealTerminal(groupId, GROUP_TERMINAL_TAB);
-            }
-          }}
-          onAddAgent={!readOnly ? onAddAgent : undefined}
-        />
-      ) : null}
+      {topTabsBar
+        ? workControlsHost
+          ? createPortal(topTabsBar, workControlsHost)
+          : topTabsBar
+        : null}
       <div
         ref={root}
         data-group-work-body

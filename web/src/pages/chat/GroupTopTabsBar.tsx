@@ -72,6 +72,7 @@ function GroupTopMemberTabView({
   actorStatusProvisional,
   activeMode,
   liveSyncState = null,
+  embedded = false,
   onSelect,
 }: {
   groupId: string;
@@ -82,6 +83,7 @@ function GroupTopMemberTabView({
   activeMode: "primary" | "visible" | "none";
   /** 与聊天流 InlineLiveTurn 生命周期同步，避免回复落盘后绿点滞留。 */
   liveSyncState?: "active" | "settled" | null;
+  embedded?: boolean;
   onSelect: (actorId: string) => void;
 }) {
   const { t } = useTranslation(["chat", "actors", "common"]);
@@ -210,7 +212,8 @@ function GroupTopMemberTabView({
           data-group-tab-active={activeMode !== "none" ? activeMode : undefined}
           data-tone={ringTone}
           className={classNames(
-            "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+            "relative inline-flex shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+            embedded ? "h-full" : "h-9 pointer-coarse:h-11",
             activeMode === "primary"
               ? "font-medium text-[var(--color-text-primary)]"
               : activeMode === "visible"
@@ -326,6 +329,7 @@ const GroupTopMemberTab = memo(
     prev.actorStatusProvisional === next.actorStatusProvisional &&
     prev.activeMode === next.activeMode &&
     prev.liveSyncState === next.liveSyncState &&
+    prev.embedded === next.embedded &&
     prev.onSelect === next.onSelect,
 );
 
@@ -349,6 +353,8 @@ export interface GroupTopTabsBarProps {
   unreadCount: number;
   terminal: { running: boolean } | null;
   pager?: ReactNode;
+  /** 当直接嵌入主顶栏时去掉自身底边框与外侧水平留白，并填满主顶栏高度。 */
+  embedded?: boolean;
   onSelectMessages: () => void;
   onSelectActor: (actorId: string) => void;
   /** 切换当前成员的「对话 ↔ TUI」模式，或在「消息」Tab 下打开/切回工作组共享终端。 */
@@ -376,6 +382,7 @@ export function GroupTopTabsBar({
   unreadCount,
   terminal,
   pager,
+  embedded = false,
   onSelectMessages,
   onSelectActor,
   onToggleTuiMode,
@@ -439,7 +446,13 @@ export function GroupTopTabsBar({
       aria-label={t("workView.label")}
       onKeyDown={handleKeyDown}
       data-group-top-tabs
-      className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--glass-border-subtle)] px-2 sm:px-3 pointer-coarse:h-11"
+      data-group-top-tabs-embedded={embedded ? "true" : undefined}
+      className={classNames(
+        "flex items-center gap-1",
+        embedded
+          ? "h-full min-w-0 flex-1"
+          : "h-9 shrink-0 border-b border-[var(--glass-border-subtle)] px-2 sm:px-3 pointer-coarse:h-11",
+      )}
     >
       <button
         type="button"
@@ -448,7 +461,8 @@ export function GroupTopTabsBar({
         data-group-tab="messages"
         onClick={onSelectMessages}
         className={classNames(
-          "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+          "relative inline-flex shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+          embedded ? "h-full" : "h-9 pointer-coarse:h-11",
           isMessagesTabActive
             ? "font-medium text-[var(--color-text-primary)]"
             : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
@@ -480,8 +494,11 @@ export function GroupTopTabsBar({
       ) : null}
 
       <ScrollFade
-        className="min-w-0 flex-1"
-        innerClassName="flex w-full items-center gap-0.5 scrollbar-hide"
+        className={classNames("min-w-0 flex-1", embedded && "h-full")}
+        innerClassName={classNames(
+          "flex w-full items-center gap-0.5 scrollbar-hide",
+          embedded && "h-full",
+        )}
         fadeWidth={18}
       >
         {items.map((item) => {
@@ -503,13 +520,14 @@ export function GroupTopTabsBar({
               actorStatusProvisional={actorStatusProvisional}
               activeMode={activeMode}
               liveSyncState={resolveLiveSyncState(item.actorId, liveTurnSync)}
+              embedded={embedded}
               onSelect={onSelectActor}
             />
           );
         })}
       </ScrollFade>
 
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className={classNames("flex shrink-0 items-center gap-0.5", embedded && "h-full")}>
         {showTuiToggle ? (
           <button
             type="button"
@@ -527,7 +545,8 @@ export function GroupTopTabsBar({
             title={terminalLabel}
             onClick={onToggleTuiMode}
             className={classNames(
-              "relative inline-flex h-9 shrink-0 items-center gap-1 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-11",
+              "relative inline-flex shrink-0 items-center gap-1 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+              embedded ? "h-full" : "h-9 pointer-coarse:h-11",
               terminalActiveMode === "primary"
                 ? "bg-[var(--glass-tab-bg)]/60 font-medium text-[var(--color-text-primary)]"
                 : terminalActiveMode === "visible"

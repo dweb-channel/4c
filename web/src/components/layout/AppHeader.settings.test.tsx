@@ -110,36 +110,13 @@ describe("header settings menu", () => {
   });
 });
 
-it("keeps the title readable without exposing editing when unavailable", async () => {
+it("omits redundant group title/edit/status in group view and shows selectGroup when none is selected", async () => {
   await mount();
-  expect(host.querySelector('[aria-label="editGroup"]')).not.toBeNull();
-  for (const unavailable of [
-    { webReadOnly: true },
-    { selectedGroupId: "" },
-    { onOpenGroupEdit: undefined },
-  ]) {
-    await act(async () => root.render(<AppHeader {...props} {...unavailable} />));
-    expect(host.querySelector('[aria-label="editGroup"]')).toBeNull();
-    expect(host.querySelector("h1")?.textContent).toBeTruthy();
-    expect(host.querySelector("h1 button")).toBeNull();
-  }
-});
+  expect(host.querySelector("[data-group-title]")).toBeNull();
+  expect(host.querySelector("[data-group-title-edit]")).toBeNull();
+  expect(host.querySelector("[data-group-run-controls]")).toBeNull();
+  expect(host.querySelector("[data-group-work-controls-host]")).not.toBeNull();
 
-it("turns the status badge into the Group run menu", async () => {
-  const onControlGroup = vi.fn();
-  await mount({
-    groupDoc: { group_id: "group-1", state: "active" },
-    selectedGroupRunning: true,
-    onControlGroup,
-  });
-  const trigger = host.querySelector<HTMLButtonElement>("[data-group-run-controls]")!;
-  expect(trigger.textContent).toContain("statusRunning");
-  await act(async () => trigger.click());
-  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-  const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) =>
-    item.textContent?.trim(),
-  );
-  expect(labels).toEqual(["pauseDelivery", "stopAllAgents"]);
-  await act(async () => menu.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click());
-  expect(onControlGroup).toHaveBeenCalledWith("group-1", "pause");
+  await act(async () => root.render(<AppHeader {...props} selectedGroupId="" />));
+  expect(host.querySelector("[data-group-title]")?.textContent).toBe("selectGroup");
 });
