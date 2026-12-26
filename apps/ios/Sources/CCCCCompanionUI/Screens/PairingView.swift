@@ -221,8 +221,10 @@ public struct PairingView: View {
                 Divider().overlay(CompanionTheme.hairline)
                 metaRow(
                     label: "Device Key",
-                    value: store.loadDevicePublicKeyFingerprint(),
-                    monospaced: true
+                    value: store.usesPerHostDeviceKeys
+                        ? "Generated per host (Ed25519)"
+                        : store.loadDevicePublicKeyFingerprint(),
+                    monospaced: !store.usesPerHostDeviceKeys
                 )
                 if let scopes = payload.scopes, !scopes.isEmpty {
                     Divider().overlay(CompanionTheme.hairline)

@@ -116,6 +116,24 @@ public protocol ClientCoreAdapter: Sendable {
     /// 若底层核心原生支持跨 Host 并发刷新与校时，返回聚合结果；返回 `nil` 时由上层逐 Host 并发拉取。
     func refreshManagedHosts(_ hosts: [HostRecord]) async -> [HostRefreshOutcome]?
 
+    /// 底层核心是否自行持久化与重放离线队列（Rust 核心为 `true`，纯 HTTP 适配器为 `false`）。
+    var managesOfflineQueue: Bool { get }
+
+    /// 底层核心是否为每个 Host 独立生成 Ed25519 设备密钥（Rust 核心为 `true`）。
+    var usesPerHostDeviceKeys: Bool { get }
+
+    /// 若底层核心自行管理离线队列，返回其真实待发送/失败动作列表作为唯一真值。
+    func loadManagedPendingActions(for hosts: [HostRecord]) async -> [OfflineAction]?
+
+    /// 在底层核心中撤销/丢弃指定离线动作。
+    func discardManagedAction(hostId: String, actionId: String) async -> Bool
+
+    /// 从底层本地 SQLite 缓存无阻塞读取当前最新快照（用于 SSE 事件回流即时重投影）。
+    func cachedRefreshOutcomes(for hosts: [HostRecord]) async -> [HostRefreshOutcome]?
+
+    /// 注册底层实时事件流（如 Rust `core.listen()`）更新回调。
+    func setOnLiveEvent(_ handler: (@Sendable () -> Void)?) async
+
     /// 启动/停止底层长连接同步（Rust 核心 SSE 实时流；纯 HTTP 适配器为空操作）。
     func startLiveSync() async
     func stopLiveSync() async
@@ -169,6 +187,12 @@ public extension ClientCoreAdapter {
         _ = try await executeAction(action, host: host)
     }
 
+    var managesOfflineQueue: Bool { false }
+    var usesPerHostDeviceKeys: Bool { false }
+    func loadManagedPendingActions(for hosts: [HostRecord]) async -> [OfflineAction]? { nil }
+    func discardManagedAction(hostId: String, actionId: String) async -> Bool { false }
+    func cachedRefreshOutcomes(for hosts: [HostRecord]) async -> [HostRefreshOutcome]? { nil }
+    func setOnLiveEvent(_ handler: (@Sendable () -> Void)?) async {}
     func loadManagedHosts() async -> [HostRecord]? { nil }
     func refreshManagedHosts(_ hosts: [HostRecord]) async -> [HostRefreshOutcome]? { nil }
     func startLiveSync() async {}

@@ -56,6 +56,11 @@ public struct ActionDetailSheet: View {
             .onDisappear {
                 dictation.stop()
             }
+            .task {
+                if row.item.kind == .doneUnread && !row.item.isResolved {
+                    await store.markRead(item: row.item)
+                }
+            }
         }
     }
 
@@ -219,6 +224,25 @@ public struct ActionDetailSheet: View {
                     .buttonStyle(TactileButtonStyle())
                 }
             }
+        } else if row.item.kind == .doneUnread && !row.item.isResolved {
+            Button {
+                CompanionHaptics.success()
+                Task {
+                    await store.markRead(item: row.item)
+                    dismiss()
+                }
+            } label: {
+                Label("Mark as read", systemImage: "checkmark")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .foregroundStyle(CompanionTheme.inkInverse)
+                    .background(
+                        RoundedRectangle(cornerRadius: CompanionTheme.Radius.control, style: .continuous)
+                            .fill(CompanionTheme.accentCharcoal)
+                    )
+            }
+            .buttonStyle(TactileButtonStyle())
         }
     }
 
@@ -366,8 +390,10 @@ public struct ActionDetailSheet: View {
                     dictation.stop()
                     CompanionHaptics.success()
                     Task {
-                        await store.reply(to: row.item, text: text)
-                        dismiss()
+                        let accepted = await store.reply(to: row.item, text: text)
+                        if accepted {
+                            dismiss()
+                        }
                     }
                 } label: {
                     Image(systemName: "arrow.up")

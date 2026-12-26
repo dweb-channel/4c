@@ -74,9 +74,15 @@ public final class CompanionStore {
     // 本地乐观完成的条目（减少操作后等待网络往返的迟滞感）
     private var optimisticallyResolvedIds: Set<String> = []
 
-    // 外部集成回调（用于主 App 同步系统角标、Widget 刷新与 Live Activity）
+    // 外部集成回调（用于主 App 同步系统角标、Widget 刷新、Live Activity 与新配对 Host 补报 APNs）
     @ObservationIgnored public var onSnapshotUpdated: ((CompanionWidgetSnapshot) -> Void)?
     @ObservationIgnored public var onNeedsYouItemsAppeared: (([InboxRowModel]) -> Void)?
+    @ObservationIgnored public var onHostPaired: ((HostRecord) -> Void)?
+
+    /// 指示底层是否启用每 Host 独立 Ed25519 密钥（Rust `cccc-client-core` 模式）。
+    public var usesPerHostDeviceKeys: Bool {
+        adapter.usesPerHostDeviceKeys
+    }
 
     // MARK: - Dependencies
 
@@ -88,6 +94,7 @@ public final class CompanionStore {
     @ObservationIgnored private let seedDemoIfEmpty: Bool
     @ObservationIgnored private var knownNeedsYouIds: Set<String> = []
     @ObservationIgnored private var hasCompletedInitialSync = false
+    @ObservationIgnored private var hasBootstrapped = false
 
     public init(
         adapter: CompositeClientAdapter = CompositeClientAdapter(),
@@ -107,7 +114,13 @@ public final class CompanionStore {
 
     // MARK: - Lifecycle
 
-    public func bootstrap() async {
+    /// 供后台交互通知冷启动调用，确保 hosts 与托管队列在执行动作前已就绪。
+    public func ensureBootstrapped() async {
+        guard !hasBootstrapped else { return }
+        await loadInitialHostsAndQueue()
+    }
+
+    private func loadInitialHostsAndQueue() async {
         var storedHosts = await hostStore.loadHosts()
         if let managedHosts = await adapter.loadManagedHosts(), !managedHosts.isEmpty {
             let existingById = Dictionary(uniqueKeysWithValues: storedHosts.map { ($0.hostId, $0) })
@@ -124,14 +137,26 @@ public final class CompanionStore {
                 return record
             }
             storedHosts = mergedReal
+            await hostStore.markDemoHostsRetired()
             try? await hostStore.saveHosts(storedHosts)
         }
-        if storedHosts.isEmpty && seedDemoIfEmpty {
+        let demoRetired = await hostStore.hasRetiredDemoHosts()
+        if storedHosts.isEmpty && seedDemoIfEmpty && !demoRetired {
             storedHosts = PreviewClientAdapter.sampleHosts()
             try? await hostStore.saveHosts(storedHosts)
         }
         hosts = storedHosts
-        pendingOfflineActions = await offlineQueue.pendingActions()
+        await reloadPendingOfflineActions()
+        hasBootstrapped = true
+    }
+
+    public func bootstrap() async {
+        await loadInitialHostsAndQueue()
+        await adapter.setOnLiveEvent { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.syncFromManagedCache()
+            }
+        }
         await refreshAll()
         await adapter.startLiveSync()
     }
@@ -140,13 +165,34 @@ public final class CompanionStore {
         await adapter.stopLiveSync()
     }
 
+    /// 收到 Rust `CoreEvent`（SSE 实时推送/动作状态变更）时，直接从本地 SQLite 缓存无阻塞重投影 UI。
+    public func syncFromManagedCache() async {
+        guard let outcomes = await adapter.cachedRefreshOutcomes(for: hosts) else {
+            return
+        }
+        applyRefreshOutcomes(outcomes)
+        await reloadPendingOfflineActions()
+    }
+
+    private func reloadPendingOfflineActions() async {
+        if adapter.managesOfflineQueue,
+           let managed = await adapter.loadManagedPendingActions(for: hosts)
+        {
+            pendingOfflineActions = managed
+        } else {
+            pendingOfflineActions = await offlineQueue.pendingActions()
+        }
+    }
+
     public func refreshAll() async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
-        // 先尝试冲刷离线队列中等待重放的操作
-        await flushOfflineQueue(silent: true)
+        // 纯 HTTP 模式先冲刷 Swift 本地离线队列；Rust 模式由核心在 refresh 时自行冲刷
+        if !adapter.managesOfflineQueue {
+            await flushOfflineQueue(silent: true)
+        }
 
         for host in hosts where !host.isRevoked {
             if hostStates[host.hostId] == nil {
@@ -155,6 +201,11 @@ public final class CompanionStore {
         }
 
         let outcomes = await adapter.refreshAllHosts(hosts)
+        applyRefreshOutcomes(outcomes)
+        await reloadPendingOfflineActions()
+    }
+
+    private func applyRefreshOutcomes(_ outcomes: [HostRefreshOutcome]) {
         var newlyAppeared: [InboxRowModel] = []
 
         for outcome in outcomes {
@@ -173,7 +224,7 @@ public final class CompanionStore {
             }
         }
 
-        try? await hostStore.saveHosts(hosts)
+        scheduleSaveHosts()
         lastUpdatedAt = Date()
 
         let currentNeedsYou = allRows(for: .needsYou)
@@ -187,6 +238,14 @@ public final class CompanionStore {
         publishWidgetSnapshot()
         if !newlyAppeared.isEmpty {
             onNeedsYouItemsAppeared?(newlyAppeared)
+        }
+    }
+
+    private func scheduleSaveHosts() {
+        let snapshot = hosts
+        let storeRef = hostStore
+        Task {
+            try? await storeRef.saveHosts(snapshot)
         }
     }
 
@@ -345,7 +404,8 @@ public final class CompanionStore {
 
     // MARK: - One-Tap Actions & Offline Queue
 
-    public func approve(item: NeedsYouItem, note: String? = nil) async {
+    @discardableResult
+    public func approve(item: NeedsYouItem, note: String? = nil) async -> Bool {
         let action = OfflineAction(
             hostId: item.hostId,
             groupId: item.groupId,
@@ -359,10 +419,11 @@ public final class CompanionStore {
                 note: note
             )
         )
-        await submitAction(action, successMessage: "Approved")
+        return await submitAction(action, successMessage: "Approved")
     }
 
-    public func deny(item: NeedsYouItem, reason: String? = nil) async {
+    @discardableResult
+    public func deny(item: NeedsYouItem, reason: String? = nil) async -> Bool {
         let action = OfflineAction(
             hostId: item.hostId,
             groupId: item.groupId,
@@ -376,10 +437,11 @@ public final class CompanionStore {
                 reason: reason
             )
         )
-        await submitAction(action, successMessage: "Denied")
+        return await submitAction(action, successMessage: "Denied")
     }
 
-    public func selectOption(item: NeedsYouItem, option: QuickOption, note: String? = nil) async {
+    @discardableResult
+    public func selectOption(item: NeedsYouItem, option: QuickOption, note: String? = nil) async -> Bool {
         let action = OfflineAction(
             hostId: item.hostId,
             groupId: item.groupId,
@@ -390,12 +452,13 @@ public final class CompanionStore {
                 note: note
             )
         )
-        await submitAction(action, successMessage: "Sent \(option.label)")
+        return await submitAction(action, successMessage: "Sent \(option.label)")
     }
 
-    public func reply(to item: NeedsYouItem, text: String) async {
+    @discardableResult
+    public func reply(to item: NeedsYouItem, text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         let action = OfflineAction(
             hostId: item.hostId,
             groupId: item.groupId,
@@ -406,17 +469,21 @@ public final class CompanionStore {
                 text: trimmed
             )
         )
-        await submitAction(action, successMessage: "Reply sent")
+        return await submitAction(action, successMessage: "Reply sent")
     }
 
     /// 标记指定条目已读（安全幂等，直接透传至后端 `inbox/user/read`）。
     public func markRead(item: NeedsYouItem) async {
         guard let host = hosts.first(where: { $0.hostId == item.hostId }),
-              let eventId = item.sourceEventId, !eventId.isEmpty
+              let eventId = item.sourceEventId ?? item.resolutionEventId,
+              !eventId.isEmpty
         else { return }
         do {
             try await adapter.markRead(host: host, groupId: item.groupId, eventId: eventId)
             optimisticallyResolvedIds.insert(item.id)
+            if let refreshed = try? await adapter.fetchNeedsYou(host: host) {
+                summaries[host.hostId] = refreshed
+            }
             publishWidgetSnapshot()
         } catch {
             showBanner(error.localizedDescription, tone: .warning)
@@ -479,11 +546,42 @@ public final class CompanionStore {
             targetItemId: itemId,
             payload: payload
         )
-        await submitAction(action, successMessage: "Action synced")
+        _ = await submitAction(action, successMessage: "Action synced")
     }
 
-    private func submitAction(_ action: OfflineAction, successMessage: String) async {
-        // 先入离线持久化队列（自带 idempotencyKey），同时乐观将条目归入 Settled
+    @discardableResult
+    private func submitAction(_ action: OfflineAction, successMessage: String) async -> Bool {
+        // Rust 核心自带 SQLite 离线幂等队列：直接提交并以 Rust 返回的 `.done` / `.pending` / `.failed` 为唯一真值，
+        // 避免双套队列错位与离线时误弹绿色成功提示。
+        if adapter.managesOfflineQueue,
+           let host = hosts.first(where: { $0.hostId == action.hostId }),
+           !host.isDemo
+        {
+            optimisticallyResolvedIds.insert(action.targetItemId)
+            publishWidgetSnapshot()
+            do {
+                let receipt = try await adapter.executeAction(action, host: host)
+                await reloadPendingOfflineActions()
+                if receipt.isQueued {
+                    showBanner("Queued offline · will sync when reconnected", tone: .warning)
+                } else {
+                    showBanner(successMessage, tone: .success)
+                    if let refreshed = try? await adapter.fetchNeedsYou(host: host) {
+                        summaries[host.hostId] = refreshed
+                    }
+                }
+                publishWidgetSnapshot()
+                return true
+            } catch {
+                optimisticallyResolvedIds.remove(action.targetItemId)
+                await reloadPendingOfflineActions()
+                showBanner(error.localizedDescription, tone: .error)
+                publishWidgetSnapshot()
+                return false
+            }
+        }
+
+        // 纯 HTTP / Demo 模式：经 Swift 本地持久化队列（自带 idempotencyKey）投递
         optimisticallyResolvedIds.insert(action.targetItemId)
         pendingOfflineActions = await offlineQueue.enqueue(action)
         publishWidgetSnapshot()
@@ -497,6 +595,7 @@ public final class CompanionStore {
                 summaries[host.hostId] = refreshed
                 publishWidgetSnapshot()
             }
+            return true
         } else if report.failedKeys.contains(action.idempotencyKey) {
             optimisticallyResolvedIds.remove(action.targetItemId)
             let reason = pendingOfflineActions
@@ -504,13 +603,40 @@ public final class CompanionStore {
                 .lastError ?? "Action rejected by host"
             showBanner(reason, tone: .error)
             publishWidgetSnapshot()
+            return false
         } else {
             showBanner("Queued offline · will sync when reconnected", tone: .warning)
+            return true
         }
     }
 
     @discardableResult
     public func flushOfflineQueue(silent: Bool = false) async -> QueueFlushReport {
+        if adapter.managesOfflineQueue {
+            let beforeCount = pendingOfflineActions.filter { $0.status == .pending }.count
+            let outcomes = await adapter.refreshAllHosts(hosts)
+            applyRefreshOutcomes(outcomes)
+            await reloadPendingOfflineActions()
+            let afterPending = pendingOfflineActions.filter { $0.status == .pending }.count
+            let failedKeys = pendingOfflineActions
+                .filter { $0.status == .failed }
+                .map(\.idempotencyKey)
+            let deliveredCount = max(0, beforeCount - afterPending)
+            if !silent {
+                if deliveredCount > 0 {
+                    showBanner("Synced \(deliveredCount) queued action(s)", tone: .success)
+                } else if !failedKeys.isEmpty {
+                    showBanner("Some queued actions need attention", tone: .error)
+                }
+            }
+            return QueueFlushReport(
+                deliveredKeys: [],
+                retriedKeys: pendingOfflineActions.filter { $0.status == .pending }.map(\.idempotencyKey),
+                failedKeys: failedKeys,
+                remainingCount: pendingOfflineActions.count
+            )
+        }
+
         let hostMap = Dictionary(uniqueKeysWithValues: hosts.map { ($0.hostId, $0) })
         let report = await offlineQueue.flush(hostsById: hostMap) { [adapter] action, host in
             try await adapter.executeAction(action, host: host)
@@ -529,6 +655,12 @@ public final class CompanionStore {
     public func discardOfflineAction(idempotencyKey: String) async {
         if let action = pendingOfflineActions.first(where: { $0.idempotencyKey == idempotencyKey }) {
             optimisticallyResolvedIds.remove(action.targetItemId)
+            if adapter.managesOfflineQueue {
+                _ = await adapter.discardManagedAction(hostId: action.hostId, actionId: idempotencyKey)
+                await reloadPendingOfflineActions()
+                publishWidgetSnapshot()
+                return
+            }
         }
         pendingOfflineActions = await offlineQueue.remove(idempotencyKey: idempotencyKey)
         publishWidgetSnapshot()
@@ -570,7 +702,8 @@ public final class CompanionStore {
             identityStore: identityStore
         )
 
-        // 首次配对真实 Host 后自动退场示例数据，避免演示卡片混入真实收件箱
+        // 首次配对真实 Host 后永久退场示例数据，避免演示卡片混入真实收件箱或在删空后重现
+        await hostStore.markDemoHostsRetired()
         let demoIds = hosts.filter(\.isDemo).map(\.hostId)
         for demoId in demoIds {
             summaries.removeValue(forKey: demoId)
@@ -585,6 +718,7 @@ public final class CompanionStore {
         hosts = try await hostStore.upsert(record)
         hostStates[record.hostId] = .online
         showBanner("Paired with \(record.displayName)", tone: .success)
+        onHostPaired?(record)
         await refreshAll()
         return record
     }
@@ -607,20 +741,29 @@ public final class CompanionStore {
         } else {
             hosts.removeAll { $0.hostId == host.hostId }
         }
+        if !host.isDemo || hosts.isEmpty {
+            await hostStore.markDemoHostsRetired()
+        }
+        await reloadPendingOfflineActions()
         publishWidgetSnapshot()
         showBanner("Disconnected \(host.displayName)", tone: .neutral)
     }
 
     public func registerAPNsTokenAcrossHosts(_ hexToken: String, sandbox: Bool) async {
         for host in hosts where !host.isRevoked && !host.isDemo {
-            let request = PushDeviceRegisterRequest(
-                platform: .apns,
-                deviceToken: hexToken,
-                deviceId: host.deviceId,
-                sandbox: sandbox
-            )
-            _ = try? await adapter.registerPushToken(host: host, request: request)
+            await registerAPNsToken(hexToken, for: host, sandbox: sandbox)
         }
+    }
+
+    public func registerAPNsToken(_ hexToken: String, for host: HostRecord, sandbox: Bool) async {
+        guard !host.isRevoked && !host.isDemo else { return }
+        let request = PushDeviceRegisterRequest(
+            platform: .apns,
+            deviceToken: hexToken,
+            deviceId: host.deviceId,
+            sandbox: sandbox
+        )
+        _ = try? await adapter.registerPushToken(host: host, request: request)
     }
 
     public func loadDevicePublicKeyFingerprint() -> String {

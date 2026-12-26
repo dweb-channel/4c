@@ -133,12 +133,19 @@ public enum RustActionCommand: Sendable, Equatable {
     case send(groupId: String, to: [String], text: String)
 }
 
+/// Rust `cccc-client-core` 动作提交的精确投递状态（严格区分已送达 `.done`、离线排队 `.pending` 与被拒绝 `.failed`）。
+public enum RustActionDeliveryState: String, Sendable, Equatable {
+    case pending
+    case done
+    case failed
+}
+
 public struct RustActionSubmission: Sendable, Equatable {
     public let actionId: String
-    public let state: OfflineActionStatus
+    public let state: RustActionDeliveryState
     public let errorDetail: String?
 
-    public init(actionId: String, state: OfflineActionStatus, errorDetail: String? = nil) {
+    public init(actionId: String, state: RustActionDeliveryState, errorDetail: String? = nil) {
         self.actionId = actionId
         self.state = state
         self.errorDetail = errorDetail
@@ -157,8 +164,17 @@ public protocol RustCoreBackend: Sendable {
     func markRead(hostId: String, groupId: String, eventId: String) async throws
     func removeHost(hostId: String) async throws
     func registerPush(hostId: String, platform: PushPlatform, pushToken: String, sandbox: Bool) async throws
+    func pendingActions(hostId: String) throws -> [OfflineAction]
+    func discardAction(hostId: String, actionId: String) throws -> Bool
+    func startListening(onEvent: @escaping @Sendable () -> Void) -> Task<Void, Never>?
     func start() async throws
     func stop()
+}
+
+public extension RustCoreBackend {
+    func pendingActions(hostId: String) throws -> [OfflineAction] { [] }
+    func discardAction(hostId: String, actionId: String) throws -> Bool { false }
+    func startListening(onEvent: @escaping @Sendable () -> Void) -> Task<Void, Never>? { nil }
 }
 
 // MARK: - RustClientCoreAdapter
@@ -170,12 +186,18 @@ public protocol RustCoreBackend: Sendable {
 /// - 401 校时与 `host_id` 校验防误删由 Rust `HostApi::call` 内置保障；
 /// - 离线幂等动作队列与跨 Host 缓存持久化于 Rust SQLite；
 /// - `pair(baseUrl:qrPayload:...)` 自动消费二维码内可达 `base_url`。
-public final class RustClientCoreAdapter: ClientCoreAdapter, Sendable {
+public final class RustClientCoreAdapter: ClientCoreAdapter, @unchecked Sendable {
     private let backend: any RustCoreBackend
+    private let stateLock = NSLock()
+    private var liveEventHandler: (@Sendable () -> Void)?
+    private var listenTask: Task<Void, Never>?
 
     public init(backend: any RustCoreBackend) {
         self.backend = backend
     }
+
+    public var managesOfflineQueue: Bool { true }
+    public var usesPerHostDeviceKeys: Bool { true }
 
     /// 指示当前构建是否已链接 `CcccClientCoreFFI.xcframework`。
     public static var isNativeLibraryAvailable: Bool {
@@ -186,27 +208,46 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, Sendable {
         #endif
     }
 
-    /// 若当前构建已包含 `CcccClientCoreFFI.xcframework`，打开共享 App Group SQLite 与 Keychain 回调并返回适配器；
-    /// 未预编译 `.xcframework` 时返回 `nil`，由调用方优雅回退至 `LANHTTPClientAdapter`。
-    public static func makeDefaultIfAvailable(
+    /// 尝试打开 Rust 核心并返回明确结果：
+    /// - 未链接 `.xcframework` 时返回 `nil`（允许干净检出环境回退 `LANHTTPClientAdapter`）；
+    /// - 已链接 `.xcframework` 但打开 SQLite/Keychain 失败时返回 `.failure`，严禁静默跨密钥空间回退。
+    public static func makeDefaultResult(
         secretStore: any SecretStore = KeychainSecretStore(),
         databaseURL: URL? = nil
-    ) -> RustClientCoreAdapter? {
+    ) -> Result<RustClientCoreAdapter, ClientCoreError>? {
         #if canImport(CcccClientCoreBindings)
         let dbURL = databaseURL
             ?? CompanionAppGroup.sharedDirectoryURL().appendingPathComponent("cccc_client_core.sqlite3")
-        guard let backend = try? LiveRustCoreBackend(
-            databasePath: dbURL.path,
-            secretStore: secretStore
-        ) else {
-            return nil
+        do {
+            let backend = try LiveRustCoreBackend(
+                databasePath: dbURL.path,
+                secretStore: secretStore
+            )
+            return .success(RustClientCoreAdapter(backend: backend))
+        } catch let error as ClientCoreError {
+            return .failure(error)
+        } catch {
+            return .failure(.invalidResponse(error.localizedDescription))
         }
-        return RustClientCoreAdapter(backend: backend)
         #else
         _ = secretStore
         _ = databaseURL
         return nil
         #endif
+    }
+
+    /// 若当前构建已包含 `CcccClientCoreFFI.xcframework` 且成功打开，返回适配器；否则返回 `nil`。
+    public static func makeDefaultIfAvailable(
+        secretStore: any SecretStore = KeychainSecretStore(),
+        databaseURL: URL? = nil
+    ) -> RustClientCoreAdapter? {
+        guard case .success(let adapter) = makeDefaultResult(
+            secretStore: secretStore,
+            databaseURL: databaseURL
+        ) else {
+            return nil
+        }
+        return adapter
     }
 
     // MARK: - ClientCoreAdapter
@@ -252,7 +293,8 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, Sendable {
             receipt: .object([
                 "action_id": .string(result.actionId),
                 "state": .string(result.state.rawValue),
-            ])
+            ]),
+            isQueued: result.state == .pending
         )
     }
 
@@ -376,12 +418,63 @@ public final class RustClientCoreAdapter: ClientCoreAdapter, Sendable {
         }
     }
 
+    public func loadManagedPendingActions(for hosts: [HostRecord]) async -> [OfflineAction]? {
+        var collected: [OfflineAction] = []
+        for host in hosts where !host.isDemo {
+            if let hostActions = try? backend.pendingActions(hostId: host.hostId) {
+                collected.append(contentsOf: hostActions)
+            }
+        }
+        return collected
+    }
+
+    public func discardManagedAction(hostId: String, actionId: String) async -> Bool {
+        (try? backend.discardAction(hostId: hostId, actionId: actionId)) ?? false
+    }
+
+    public func cachedRefreshOutcomes(for hosts: [HostRecord]) async -> [HostRefreshOutcome]? {
+        guard !hosts.isEmpty else { return [] }
+        guard let inbox = try? backend.inbox() else { return nil }
+        return Self.makeRefreshOutcomes(requestedHosts: hosts, from: inbox)
+    }
+
+    public func setOnLiveEvent(_ handler: (@Sendable () -> Void)?) async {
+        let shouldRestart: Bool = stateLock.withLock {
+            liveEventHandler = handler
+            return listenTask != nil
+        }
+        if shouldRestart {
+            restartListener()
+        }
+    }
+
     public func startLiveSync() async {
+        restartListener()
         try? await backend.start()
     }
 
     public func stopLiveSync() async {
+        let existing: Task<Void, Never>? = stateLock.withLock {
+            let task = listenTask
+            listenTask = nil
+            return task
+        }
+        existing?.cancel()
         backend.stop()
+    }
+
+    private func restartListener() {
+        let (previous, handler): (Task<Void, Never>?, (@Sendable () -> Void)?) = stateLock.withLock {
+            let old = listenTask
+            listenTask = nil
+            return (old, liveEventHandler)
+        }
+        previous?.cancel()
+        guard let handler else { return }
+        let task = backend.startListening(onEvent: handler)
+        stateLock.withLock {
+            listenTask = task
+        }
     }
 
     // MARK: - Pure Model Conversions (Testable Without XCFramework)
@@ -692,10 +785,10 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
                 request: request,
                 idempotencyKey: idempotencyKey
             )
-            let mappedState: OfflineActionStatus
+            let mappedState: RustActionDeliveryState
             switch view.state {
             case .pending: mappedState = .pending
-            case .done: mappedState = .pending
+            case .done: mappedState = .done
             case .failed: mappedState = .failed
             }
             return RustActionSubmission(
@@ -765,6 +858,37 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
         }
     }
 
+    public func pendingActions(hostId: String) throws -> [OfflineAction] {
+        do {
+            return try core.actions(hostId: hostId)
+                .filter { $0.state != .done }
+                .map(Self.mapActionView)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    public func discardAction(hostId: String, actionId: String) throws -> Bool {
+        do {
+            return try core.discardAction(hostId: hostId, actionId: actionId)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    public func startListening(onEvent: @escaping @Sendable () -> Void) -> Task<Void, Never>? {
+        let listener = core.listen()
+        return Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                guard (await listener.next()) != nil else {
+                    break
+                }
+                if Task.isCancelled { break }
+                onEvent()
+            }
+        }
+    }
+
     public func start() async throws {
         do {
             try await core.start()
@@ -778,6 +902,59 @@ public final class LiveRustCoreBackend: RustCoreBackend, @unchecked Sendable {
     }
 
     // MARK: - UniFFI Mapping Helpers
+
+    private static func mapActionView(_ view: CcccClientCoreBindings.ActionView) -> OfflineAction {
+        let groupId: String
+        let payload: OfflineActionPayload
+        switch view.request {
+        case .decide(let gId, let actorId, let generation, let requestId, let allow):
+            groupId = gId
+            payload = allow
+                ? .approve(
+                    actorId: actorId,
+                    approvalId: requestId,
+                    generation: generation,
+                    interactionKind: "permission",
+                    sourceEventId: nil,
+                    note: nil
+                )
+                : .deny(
+                    actorId: actorId,
+                    approvalId: requestId,
+                    generation: generation,
+                    interactionKind: "permission",
+                    sourceEventId: nil,
+                    reason: nil
+                )
+        case .answer(let gId, let sourceEventId, let optionId, let text):
+            groupId = gId
+            payload = .selectOption(
+                sourceEventId: sourceEventId,
+                optionId: optionId ?? "",
+                note: text
+            )
+        case .reply(let gId, let eventId, let text):
+            groupId = gId
+            payload = .reply(sourceEventId: eventId, actorId: "assistant", text: text)
+        case .send(let gId, let to, let text):
+            groupId = gId
+            payload = .reply(sourceEventId: nil, actorId: to.first ?? "assistant", text: text)
+        }
+
+        let status: OfflineActionStatus = (view.state == .failed) ? .failed : .pending
+        let createdAt = ISO8601DateParser.parse(view.createdAt) ?? Date()
+        return OfflineAction(
+            idempotencyKey: view.actionId,
+            hostId: view.hostId,
+            groupId: groupId,
+            targetItemId: "\(view.hostId)::\(groupId)::\(view.actionId)",
+            payload: payload,
+            createdAt: createdAt,
+            attemptCount: 1,
+            status: status,
+            lastError: view.errorDetail ?? view.errorCode
+        )
+    }
 
     private static func mapHostView(_ view: CcccClientCoreBindings.HostView) -> RustHostSnapshot {
         let status: RustHostSnapshot.Status

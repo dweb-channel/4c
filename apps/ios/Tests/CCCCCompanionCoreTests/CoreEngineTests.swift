@@ -313,6 +313,7 @@ struct CoreEngineTests {
         )
         let receipt = try await adapter.executeAction(approveAction, host: onlineHost)
         #expect(receipt.idempotencyKey == "k_decide")
+        #expect(receipt.isQueued == false)
         #expect(await backend.lastCommand == .decide(
             groupId: "g_1",
             actorId: "bot",
@@ -320,6 +321,16 @@ struct CoreEngineTests {
             requestId: "req_1",
             allow: true
         ))
+
+        await backend.setNextSubmitState(.pending)
+        let queuedReceipt = try await adapter.executeAction(approveAction, host: onlineHost)
+        #expect(queuedReceipt.isQueued == true)
+
+        await backend.setNextSubmitState(.failed)
+        await #expect(throws: ClientCoreError.self) {
+            _ = try await adapter.executeAction(approveAction, host: onlineHost)
+        }
+        await backend.setNextSubmitState(.done)
 
         try await adapter.markRead(host: onlineHost, groupId: "g_1", eventId: "evt_99")
         #expect(await backend.lastMarkRead == "host_a::g_1::evt_99")
@@ -379,6 +390,10 @@ struct CoreEngineTests {
         #expect(throws: (any Error).self) {
             _ = try secretStore.readSecretThrowing(account: "missing")
         }
+
+        // App Group 动态解析过滤未展开占位符，支持真机自定义 group ID
+        #expect(CompanionAppGroup.sanitizeIdentifier("$(CCCC_APP_GROUP_ID)") == nil)
+        #expect(CompanionAppGroup.sanitizeIdentifier("group.com.acme.cccc") == "group.com.acme.cccc")
     }
 }
 
@@ -386,6 +401,11 @@ private actor StubRustCoreBackend: RustCoreBackend {
     var lastCommand: RustActionCommand?
     var lastMarkRead: String?
     var lastPairBaseUrl: String?
+    var nextSubmitState: RustActionDeliveryState = .done
+
+    func setNextSubmitState(_ state: RustActionDeliveryState) {
+        nextSubmitState = state
+    }
 
     nonisolated func hosts() throws -> [RustHostSnapshot] { [] }
 
@@ -456,7 +476,11 @@ private actor StubRustCoreBackend: RustCoreBackend {
 
     func submit(hostId: String, command: RustActionCommand, idempotencyKey: String?) async throws -> RustActionSubmission {
         lastCommand = command
-        return RustActionSubmission(actionId: idempotencyKey ?? "act_1", state: .pending)
+        return RustActionSubmission(
+            actionId: idempotencyKey ?? "act_1",
+            state: nextSubmitState,
+            errorDetail: nextSubmitState == .failed ? "Rejected by host" : nil
+        )
     }
 
     func syncMessages(hostId: String, groupId: String, limit: UInt32) async throws -> [ThreadMessage] { [] }

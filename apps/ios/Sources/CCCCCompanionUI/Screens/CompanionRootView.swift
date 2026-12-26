@@ -86,6 +86,9 @@ public struct CompanionRootView: View {
                     manager?.postLocalNotification(for: row, badgeCount: badge)
                 }
             }
+            companionStore.onHostPaired = { [weak manager] host in
+                manager?.registerTokenForHost(host)
+            }
             await companionStore.bootstrap()
         }
         .onChange(of: scenePhase) { _, newPhase in

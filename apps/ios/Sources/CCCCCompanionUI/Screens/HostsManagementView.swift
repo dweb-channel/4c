@@ -119,11 +119,18 @@ public struct HostsManagementView: View {
                     }
 
                     HStack {
-                        Label("Device key", systemImage: "key")
+                        Label(
+                            store.usesPerHostDeviceKeys ? "Device keys" : "Device key",
+                            systemImage: "key"
+                        )
                         Spacer()
-                        Text(store.loadDevicePublicKeyFingerprint())
-                            .font(.caption.monospaced())
-                            .foregroundStyle(CompanionTheme.inkSecondary)
+                        Text(
+                            store.usesPerHostDeviceKeys
+                                ? "Per-host Ed25519"
+                                : store.loadDevicePublicKeyFingerprint()
+                        )
+                        .font(store.usesPerHostDeviceKeys ? .caption : .caption.monospaced())
+                        .foregroundStyle(CompanionTheme.inkSecondary)
                     }
                 } header: {
                     Text("Device & security")
@@ -212,6 +219,13 @@ public struct HostsManagementView: View {
                 .foregroundStyle(CompanionTheme.inkTertiary)
                 .lineLimit(1)
 
+            if !host.isDemo && !host.deviceId.isEmpty {
+                Text("Device · \(abbreviatedDeviceId(host.deviceId))")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(CompanionTheme.inkTertiary)
+                    .lineLimit(1)
+            }
+
             HStack {
                 Text(scopesSummary)
                     .font(.caption)
@@ -226,5 +240,10 @@ public struct HostsManagementView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private func abbreviatedDeviceId(_ id: String) -> String {
+        guard id.count > 16 else { return id }
+        return "\(id.prefix(10))…\(id.suffix(6))"
     }
 }

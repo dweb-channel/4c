@@ -55,15 +55,21 @@ public struct EnrichedNotificationPayload: Sendable, Equatable {
 /// APNs 只携带 `{ host_id, event_kind }`，本组件在设备端直接向已配对的 Host 拉取轻量摘要，
 /// 保证第三方推送通道永远看不到任何对话内容、组标题或成员名。
 public struct WakeNotificationEnricher: Sendable {
+    /// 严守 iOS `UNNotificationServiceExtension` ~25s 硬时间上限，留足安全裕量。
+    public static let defaultTimeoutSeconds: TimeInterval = 15
+
     private let hostStore: HostStore
     private let adapter: any ClientCoreAdapter
+    private let timeoutSeconds: TimeInterval
 
     public init(
         hostStore: HostStore = HostStore(),
-        adapter: any ClientCoreAdapter = CompositeClientAdapter.makeDefaultLiveAdapter()
+        adapter: any ClientCoreAdapter = CompositeClientAdapter.makeDefaultLiveAdapter(),
+        timeoutSeconds: TimeInterval = WakeNotificationEnricher.defaultTimeoutSeconds
     ) {
         self.hostStore = hostStore
         self.adapter = adapter
+        self.timeoutSeconds = max(1, timeoutSeconds)
     }
 
     public func enrich(wakePayload: PushWakePayload) async -> EnrichedNotificationPayload {
@@ -73,7 +79,7 @@ public struct WakeNotificationEnricher: Sendable {
         }
 
         do {
-            let summary = try await adapter.fetchNeedsYou(host: host)
+            let summary = try await fetchNeedsYouWithTimeout(host: host)
             let activeItems = summary.items.filter { !$0.isResolved }
             let matchedItem = activeItems.first(where: { $0.kind == wakePayload.eventKind })
                 ?? activeItems.sorted(by: { $0.kind.priorityRank < $1.kind.priorityRank }).first
@@ -94,6 +100,25 @@ public struct WakeNotificationEnricher: Sendable {
             )
         } catch {
             return fallbackPayload(for: wakePayload, hostName: host.displayName)
+        }
+    }
+
+    private func fetchNeedsYouWithTimeout(host: HostRecord) async throws -> NeedsYouSummary {
+        let limit = timeoutSeconds
+        let currentAdapter = adapter
+        return try await withThrowingTaskGroup(of: NeedsYouSummary.self) { group in
+            group.addTask {
+                try await currentAdapter.fetchNeedsYou(host: host)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(limit))
+                throw ClientCoreError.hostUnreachable("Notification enrichment timed out.")
+            }
+            guard let first = try await group.next() else {
+                throw ClientCoreError.hostUnreachable("Notification enrichment cancelled.")
+            }
+            group.cancelAll()
+            return first
         }
     }
 

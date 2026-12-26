@@ -264,6 +264,8 @@ public struct IdempotentActionReceipt: Codable, Sendable, Equatable {
     public let replayed: Bool
     public let receipt: JSONValue
     public let recordedAt: String
+    /// 当底层核心（如 Rust `cccc-client-core`）将操作持久化为离线待重放而非即时送达时为 `true`。
+    public let isQueued: Bool
 
     public enum CodingKeys: String, CodingKey {
         case idempotencyKey = "idempotency_key"
@@ -278,12 +280,25 @@ public struct IdempotentActionReceipt: Codable, Sendable, Equatable {
         action: String,
         replayed: Bool,
         receipt: JSONValue = .object([:]),
-        recordedAt: String = ISO8601DateParser.format()
+        recordedAt: String = ISO8601DateParser.format(),
+        isQueued: Bool = false
     ) {
         self.idempotencyKey = idempotencyKey
         self.action = action
         self.replayed = replayed
         self.receipt = receipt
         self.recordedAt = recordedAt
+        self.isQueued = isQueued
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.idempotencyKey = try container.decode(String.self, forKey: .idempotencyKey)
+        self.action = try container.decode(String.self, forKey: .action)
+        self.replayed = try container.decodeIfPresent(Bool.self, forKey: .replayed) ?? false
+        self.receipt = try container.decodeIfPresent(JSONValue.self, forKey: .receipt) ?? .object([:])
+        self.recordedAt = try container.decodeIfPresent(String.self, forKey: .recordedAt)
+            ?? ISO8601DateParser.format()
+        self.isQueued = false
     }
 }

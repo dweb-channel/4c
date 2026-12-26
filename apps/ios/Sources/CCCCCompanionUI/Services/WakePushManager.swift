@@ -104,14 +104,27 @@ public final class WakePushManager: NSObject {
     public func didRegisterAPNsToken(_ tokenData: Data) {
         let hex = tokenData.map { String(format: "%02x", $0) }.joined()
         apnsHexToken = hex
-        #if DEBUG
-        let isSandbox = true
-        #else
-        let isSandbox = false
-        #endif
+        let isSandbox = Self.currentAPNsSandboxFlag
         Task {
             await store?.registerAPNsTokenAcrossHosts(hex, sandbox: isSandbox)
         }
+    }
+
+    /// 新配对 Host 成功后，若本机已持有 APNs token，立即向该 Host 补报推送凭据。
+    public func registerTokenForHost(_ host: HostRecord) {
+        guard let hex = apnsHexToken, !hex.isEmpty else { return }
+        let isSandbox = Self.currentAPNsSandboxFlag
+        Task {
+            await store?.registerAPNsToken(hex, for: host, sandbox: isSandbox)
+        }
+    }
+
+    private static var currentAPNsSandboxFlag: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// 处理 APNs 静默/远端 wake-only 推送（仅含 `host_id` + `event_kind`，绝不含正文）。
@@ -187,6 +200,21 @@ extension WakePushManager: UNUserNotificationCenterDelegate {
         [.banner, .sound, .badge, .list]
     }
 
+    @MainActor
+    private func processNotificationResponse(
+        actionId: String,
+        payload: [String: String],
+        replyText: String?
+    ) async {
+        guard let store else { return }
+        await store.ensureBootstrapped()
+        await store.handleNotificationAction(
+            actionIdentifier: actionId,
+            userInfo: payload,
+            replyText: replyText
+        )
+    }
+
     nonisolated public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
@@ -201,16 +229,11 @@ extension WakePushManager: UNUserNotificationCenterDelegate {
         }
         let replyText = (response as? UNTextInputNotificationResponse)?.userText
 
-        let payload = stringUserInfo
-        await MainActor.run {
-            guard let store = self.store else { return }
-            Task {
-                await store.handleNotificationAction(
-                    actionIdentifier: actionId,
-                    userInfo: payload,
-                    replyText: replyText
-                )
-            }
-        }
+        // 严格等待后台初始化与动作同步/入队完成后再返回，防止 iOS 提前挂起进程丢弃审批或回复。
+        await processNotificationResponse(
+            actionId: actionId,
+            payload: stringUserInfo,
+            replyText: replyText
+        )
     }
 }
