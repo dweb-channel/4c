@@ -55,6 +55,7 @@ import {
   type ComposerCompactState,
   type RuntimeActorRenderer,
 } from "./GroupWorkArea";
+import type { ActorTabActions } from "./GroupTopTabsBar";
 import { WorkViewComposerSlot } from "./WorkViewComposerSlot";
 import { InlineLiveTurn } from "./InlineLiveTurn";
 import {
@@ -226,6 +227,7 @@ export interface ChatTabProps {
   actors: Actor[];
   runtimeActors: Actor[];
   renderRuntimeActor: RuntimeActorRenderer;
+  actorTabActions?: ActorTabActions;
   workControlsHost?: HTMLElement | null;
   sidePanelControlsHost?: HTMLElement | null;
 
@@ -278,6 +280,7 @@ export function ChatTab({
   actors,
   runtimeActors,
   renderRuntimeActor,
+  actorTabActions,
   workControlsHost = null,
   sidePanelControlsHost = null,
   recipientActors,
@@ -1797,6 +1800,7 @@ export function ChatTab({
                   liveWorkCards={liveWorkCards}
                   liveTurnSync={inlineLiveModel}
                   actorStatusProvisional={selectedGroupActorStatusProvisional}
+                  actorActions={!readOnly ? actorTabActions : undefined}
                   onAddAgent={!readOnly ? addAgent : undefined}
                   sidePanelControls={
                     !selectedGroupId ? undefined : !isSmallScreen ? (

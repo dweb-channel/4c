@@ -204,4 +204,69 @@ describe("GroupTopTabsBar", () => {
     expect(helperTab.dataset.tone).toBe("active");
     expect(helperTab.querySelector('[data-member-tab-dot="working"]')).not.toBeNull();
   });
+
+  it("opens actor quick menu via right-click on any tab and subtle ellipsis on the active tab", async () => {
+    const onEdit = vi.fn();
+    const onToggleEnabled = vi.fn();
+    const onRelaunch = vi.fn();
+    const onRemove = vi.fn();
+    const actors: Actor[] = [
+      { id: "dev", title: "dev", runtime: "claude", running: true } as Actor,
+      { id: "mac", title: "Mac Tauri", runtime: "antigravity", running: false } as Actor,
+    ];
+
+    await renderBar({
+      actors,
+      messagesActive: true,
+      activeMemberId: "dev",
+      actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
+    });
+
+    // 仅当前选中的成员 Tab 露 ⋯ 入口，未选中成员零额外占位。
+    expect(host.querySelector('[data-group-tab-member-menu="dev"]')).not.toBeNull();
+    expect(host.querySelector('[data-group-tab-member-menu="mac"]')).toBeNull();
+
+    // 右键未选中的已停止成员 Tab，一步弹出菜单并可直接编辑。
+    const macTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="mac"]')!;
+    await act(async () => {
+      macTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    const editItem = document.body.querySelector<HTMLButtonElement>(
+      '[role="menuitem"][data-menu-action="edit-actor"]',
+    )!;
+    expect(editItem).not.toBeNull();
+    expect(
+      document.body.querySelector('[role="menuitem"][data-menu-action="launch-actor"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('[role="menuitem"][data-menu-action="remove-actor"]'),
+    ).not.toBeNull();
+    await act(async () => editItem.click());
+    expect(onEdit).toHaveBeenCalledWith(actors[1]);
+
+    // 点击选中成员 Tab 的 ⋯ 按钮弹出菜单，支持停止/重启/移除。
+    const devMenuBtn = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="dev"]')!;
+    await act(async () => devMenuBtn.click());
+    const removeItem = document.body.querySelector<HTMLButtonElement>(
+      '[role="menuitem"][data-menu-action="remove-actor"]',
+    )!;
+    expect(
+      document.body.querySelector('[role="menuitem"][data-menu-action="stop-actor"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('[role="menuitem"][data-menu-action="relaunch-actor"]'),
+    ).not.toBeNull();
+    await act(async () => removeItem.click());
+    expect(onRemove).toHaveBeenCalledWith(actors[0]);
+
+    // 只读模式隐藏 ⋯ 且右键不弹菜单。
+    await renderBar({
+      actors,
+      readOnly: true,
+      messagesActive: true,
+      activeMemberId: "dev",
+      actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
+    });
+    expect(host.querySelector('[data-group-tab-member-menu="dev"]')).toBeNull();
+  });
 });

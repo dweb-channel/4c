@@ -43,10 +43,13 @@ type ReferenceProps = (userProps?: HTMLAttributes<HTMLElement>) => Record<string
 export function MemberUsagePopover({
   label,
   usage,
+  suppressed = false,
   children,
 }: {
   label: ReactNode;
   usage: ActorUsageLimits | null | undefined;
+  /** When true (e.g. context menu is open), immediately hides and suppresses the hover card. */
+  suppressed?: boolean;
   children: (
     getReferenceProps: ReferenceProps,
     setReference: (node: HTMLElement | null) => void,
@@ -54,11 +57,14 @@ export function MemberUsagePopover({
 }) {
   const [level, setLevel] = useState<Level>(0);
   const cardId = useId();
-  const open = level > 0;
+  const open = !suppressed && level > 0;
   const setOpen = useCallback(
     (next: boolean) => setLevel((current) => (next ? (current === 0 ? 1 : current) : 0)),
     [],
   );
+  useEffect(() => {
+    if (suppressed) setLevel(0);
+  }, [suppressed]);
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: setOpen,
@@ -95,13 +101,13 @@ export function MemberUsagePopover({
   useEffect(() => cancelLongPress, [cancelLongPress]);
 
   const referenceProps: ReferenceProps = (userProps = {}) => {
-    const { onClick, ...rest } = userProps;
+    const { onClick, onContextMenu, ...rest } = userProps;
     return getReferenceProps({
       ...rest,
       "aria-expanded": level === 2,
       "aria-controls": level === 2 ? cardId : undefined,
       onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
-        if (isMousePointer(event)) hover.scheduleOpen();
+        if (!suppressed && isMousePointer(event)) hover.scheduleOpen();
       },
       onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
         if (isMousePointer(event)) hover.scheduleClose();
@@ -109,7 +115,7 @@ export function MemberUsagePopover({
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
         // A held press need not end in a click; a new press starts fresh.
         suppressClick.current = false;
-        if (isMousePointer(event)) return;
+        if (suppressed || isMousePointer(event)) return;
         cancelLongPress();
         longPress.current = window.setTimeout(() => {
           longPress.current = null;
@@ -121,10 +127,16 @@ export function MemberUsagePopover({
       onPointerCancel: cancelLongPress,
       onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
         // The held touch opened the card; the platform menu would cover it.
-        if (suppressClick.current) event.preventDefault();
+        if (suppressClick.current) {
+          event.preventDefault();
+          return;
+        }
+        hover.cancel();
+        setLevel(0);
+        onContextMenu?.(event as never);
       },
       onFocus: (event: ReactFocusEvent<HTMLElement>) => {
-        if (focusVisible(event.currentTarget)) setOpen(true);
+        if (!suppressed && focusVisible(event.currentTarget)) setOpen(true);
       },
       onBlur: () => hover.scheduleClose(),
       onClick: (event: ReactMouseEvent<HTMLElement>) => {

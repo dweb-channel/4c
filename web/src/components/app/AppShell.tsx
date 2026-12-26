@@ -1,7 +1,7 @@
 import { requestWorkspaceNavigation } from "../../stores/workspaceNavigation";
 import { canOpenExistingSessions } from "../../features/connect/existingSessionsAccess";
 import { WorkspaceNavigationDialog } from "../workspace/WorkspaceNavigationDialog";
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { AppHeader } from "../layout/AppHeader";
 import { AppStatusBar } from "../layout/AppStatusBar";
@@ -353,6 +353,20 @@ export function AppShell({
     !webReadOnly && canUseVoice && messagesVisible && !workspaceReplaced,
   );
 
+  const actorTabActions = useMemo(
+    () =>
+      webReadOnly
+        ? undefined
+        : {
+            busy,
+            onEdit: onEditActor,
+            onToggleEnabled: onToggleActorEnabled,
+            onRelaunch: onRelaunchActor,
+            onRemove: onRemoveActor,
+          },
+    [busy, onEditActor, onRelaunchActor, onRemoveActor, onToggleActorEnabled, webReadOnly],
+  );
+
   // 桌面端主机读数移入 24px 细状态栏；移动端保持在侧栏抽屉底部且仅打开时轮询。
   const hostStatusEnabled = hostStatusAllowed && (!isSmallScreen || sidebarOpen);
   const runningActorCount = runtimeActors.filter((actor) => actor.running).length;
@@ -491,6 +505,7 @@ export function AppShell({
                         groupLabelById={groupLabelById}
                         actors={actors}
                         runtimeActors={runtimeActors}
+                        actorTabActions={actorTabActions}
                         renderRuntimeActor={(actorId, view) => {
                           const actor = runtimeActors.find((item) => item.id === actorId) || null;
                           return (

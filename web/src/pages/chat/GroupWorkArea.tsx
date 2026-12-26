@@ -24,7 +24,7 @@ import {
   type TerminalPaneLimit,
 } from "../../stores/terminalPaneLimit";
 import { terminalCapacity, terminalPageLayout } from "./groupWorkLayout";
-import { GroupTopTabsBar } from "./GroupTopTabsBar";
+import { GroupTopTabsBar, type ActorTabActions } from "./GroupTopTabsBar";
 import type { LiveWorkCard } from "./liveWorkCards";
 import {
   useRetainedRuntimeActors,
@@ -99,6 +99,7 @@ type Props = {
   liveWorkCards?: LiveWorkCard[];
   liveTurnSync?: { activeActorIds: ReadonlySet<string>; settledActorIds: ReadonlySet<string> };
   actorStatusProvisional?: boolean;
+  actorActions?: ActorTabActions;
   onAddAgent?: () => void;
   showTopTabs?: boolean;
   renderActor: RuntimeActorRenderer;
@@ -142,6 +143,7 @@ export function GroupWorkArea({
   liveWorkCards = [],
   liveTurnSync,
   actorStatusProvisional = false,
+  actorActions,
   onAddAgent,
   showTopTabs = true,
   renderActor,
@@ -599,6 +601,7 @@ export function GroupWorkArea({
             revealTerminal(groupId, GROUP_TERMINAL_TAB);
           }
         }}
+        actorActions={readOnly ? undefined : actorActions}
         onAddAgent={!readOnly ? onAddAgent : undefined}
       />
     ) : null;

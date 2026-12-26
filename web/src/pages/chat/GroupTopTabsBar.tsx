@@ -3,7 +3,18 @@ import { useTranslation } from "react-i18next";
 import { Hourglass, Mail } from "lucide-react";
 
 import { ActorAvatar } from "../../components/ActorAvatar";
-import { PlusIcon, TerminalIcon, WorkMessagesIcon } from "../../components/Icons";
+import {
+  EditIcon,
+  MoreIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshIcon,
+  StopIcon,
+  TerminalIcon,
+  TrashIcon,
+  WorkMessagesIcon,
+} from "../../components/Icons";
+import { useGroupMenu, type GroupMenuActionItem } from "../../components/layout/useGroupMenu";
 import { ScrollFade } from "../../components/ScrollFade";
 import { MemberUsagePopover } from "../../components/usage/MemberUsagePopover";
 import { useVoiceCallMarks } from "../../features/codexVoice/useVoiceCallTargetMarks";
@@ -13,7 +24,7 @@ import { useActorDisplayState } from "../../hooks/useActorDisplayState";
 import { useStartupInputWaiting } from "../../hooks/useStartupInputWaiting";
 import { useGroupStore } from "../../stores";
 import { usePublishLiveWorkPhases } from "../../stores/useLiveWorkPhaseStore";
-import type { Actor } from "../../types";
+import { isRetiredRuntime, type Actor } from "../../types";
 import { classNames } from "../../utils/classNames";
 import { hasManagedRuntimeOutput } from "../../utils/headlessRuntimeSupport";
 import { manualStartHintShown } from "../../utils/manualStartHint";
@@ -65,25 +76,38 @@ function resolveLiveSyncState(
   return null;
 }
 
+/** 顶部成员 Tab 右键菜单与选中态 `⋯` 快捷操作回调。 */
+export interface ActorTabActions {
+  busy?: string;
+  onEdit?: (actor: Actor) => void;
+  onToggleEnabled?: (actor: Actor, isRunning?: boolean) => void;
+  onRelaunch?: (actor: Actor) => void;
+  onRemove?: (actor: Actor) => void;
+}
+
 function GroupTopMemberTabView({
   groupId,
   item,
   isDark,
+  readOnly = false,
   actorStatusProvisional,
   activeMode,
   liveSyncState = null,
   embedded = false,
+  actorActions,
   onSelect,
 }: {
   groupId: string;
   item: RuntimeDockItem;
   isDark: boolean;
+  readOnly?: boolean;
   actorStatusProvisional: boolean;
   /** primary: 当前单页选中或分屏焦点；visible: 分屏同屏显示中；none: 未在当前屏 */
   activeMode: "primary" | "visible" | "none";
   /** 与聊天流 InlineLiveTurn 生命周期同步，避免回复落盘后绿点滞留。 */
   liveSyncState?: "active" | "settled" | null;
   embedded?: boolean;
+  actorActions?: ActorTabActions;
   onSelect: (actorId: string) => void;
 }) {
   const { t } = useTranslation(["chat", "actors", "common"]);
@@ -94,6 +118,67 @@ function GroupTopMemberTabView({
     actor: item.actor,
     actorStatusProvisional,
   });
+  const retired = Boolean(item.actor.runtime_retired) || isRetiredRuntime(item.actor.runtime);
+  const isBusy = Boolean(actorActions?.busy && actorActions.busy.includes(item.actorId));
+  const menuActions = useMemo<GroupMenuActionItem[]>(() => {
+    if (readOnly || !actorActions) return [];
+    const actions: GroupMenuActionItem[] = [];
+    if (actorActions.onEdit) {
+      actions.push({
+        label: t("common:edit"),
+        icon: <EditIcon size={15} />,
+        disabled: isBusy,
+        section: "edit",
+        itemKey: "edit-actor",
+        onClick: () => actorActions.onEdit?.(item.actor),
+      });
+    }
+    if (actorActions.onToggleEnabled) {
+      if (isRunning) {
+        actions.push({
+          label: t("actors:quit"),
+          icon: <StopIcon size={15} />,
+          disabled: isBusy,
+          section: "run",
+          itemKey: "stop-actor",
+          onClick: () => actorActions.onToggleEnabled?.(item.actor, true),
+        });
+      } else if (!retired && !item.actor.fallback_switching) {
+        actions.push({
+          label: t("actors:launch"),
+          icon: <PlayIcon size={15} />,
+          disabled: isBusy,
+          section: "run",
+          itemKey: "launch-actor",
+          onClick: () => actorActions.onToggleEnabled?.(item.actor, false),
+        });
+      }
+    }
+    if (actorActions.onRelaunch && isRunning && !retired) {
+      actions.push({
+        label: t("actors:relaunch"),
+        icon: <RefreshIcon size={15} />,
+        disabled: isBusy,
+        section: "run",
+        itemKey: "relaunch-actor",
+        onClick: () => actorActions.onRelaunch?.(item.actor),
+      });
+    }
+    if (actorActions.onRemove) {
+      actions.push({
+        label: t("common:remove"),
+        icon: <TrashIcon size={15} />,
+        disabled: isBusy,
+        tone: "danger",
+        section: "danger",
+        itemKey: "remove-actor",
+        onClick: () => actorActions.onRemove?.(item.actor),
+      });
+    }
+    return actions;
+  }, [actorActions, isBusy, isRunning, item.actor, readOnly, retired, t]);
+  const menuLabel = `${item.actorLabel} · ${t("actors:editAgentConfig", { defaultValue: "Actions" })}`;
+  const menu = useGroupMenu(menuLabel, menuActions);
   const groupState = useGroupStore((state) =>
     state.groupDoc?.group_id === groupId ? state.groupDoc.state : undefined,
   );
@@ -196,120 +281,160 @@ function GroupTopMemberTabView({
   }, [activeMode]);
 
   const selected = activeMode !== "none";
+  const showPrimaryMenuKey = activeMode === "primary" && menu.available;
 
   return (
-    <MemberUsagePopover label={tooltip} usage={item.actor.usage_limits}>
-      {(getReferenceProps, setReference) => (
-        <button
-          ref={(node) => {
-            buttonRef.current = node;
-            setReference(node);
-          }}
-          type="button"
-          role="tab"
-          aria-selected={selected}
-          data-group-tab-member={item.actorId}
-          data-group-tab-active={activeMode !== "none" ? activeMode : undefined}
-          data-tone={ringTone}
-          className={classNames(
-            "relative inline-flex shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
-            embedded ? "h-full" : "h-9 pointer-coarse:h-11",
-            activeMode === "primary"
-              ? "font-medium text-[var(--color-text-primary)]"
-              : activeMode === "visible"
-                ? "bg-[var(--glass-tab-bg)]/55 font-medium text-[var(--color-text-primary)]"
-                : isStopped
-                  ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]"
-                  : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
+    <>
+      <div
+        className={classNames(
+          "relative inline-flex shrink-0 items-center rounded-t-md transition-colors",
+          embedded ? "h-full" : "h-9 pointer-coarse:h-11",
+          activeMode === "primary"
+            ? "font-medium text-[var(--color-text-primary)]"
+            : activeMode === "visible"
+              ? "bg-[var(--glass-tab-bg)]/55 font-medium text-[var(--color-text-primary)]"
+              : isStopped
+                ? "text-[var(--color-text-tertiary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-secondary)]"
+                : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
+        )}
+        onContextMenu={menu.available ? menu.onContextMenu : undefined}
+      >
+        <MemberUsagePopover label={tooltip} usage={item.actor.usage_limits} suppressed={menu.open}>
+          {(getReferenceProps, setReference) => (
+            <button
+              ref={(node) => {
+                buttonRef.current = node;
+                setReference(node);
+              }}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              data-group-tab-member={item.actorId}
+              data-group-tab-active={activeMode !== "none" ? activeMode : undefined}
+              data-tone={ringTone}
+              className={classNames(
+                "inline-flex h-full shrink-0 items-center gap-1.5 rounded-t-md text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-text-secondary)]",
+                showPrimaryMenuKey ? "pl-2 pr-1" : "px-2",
+              )}
+              {...getReferenceProps({
+                onClick: () => onSelect(item.actorId),
+                onContextMenu: menu.available ? menu.onContextMenu : undefined,
+                onKeyDown: menu.available
+                  ? (event) => {
+                      menu.onKeyDown(event);
+                    }
+                  : undefined,
+                "aria-label":
+                  item.runner === "headless"
+                    ? t("chat:runtimeDockOpenLiveWork", {
+                        name: item.actorLabel,
+                        defaultValue: `Open live work for ${item.actorLabel}`,
+                      })
+                    : t("chat:runtimeDockOpenTerminal", {
+                        name: item.actorLabel,
+                        defaultValue: `Open terminal for ${item.actorLabel}`,
+                      }),
+                "aria-describedby": statusId,
+              })}
+            >
+              <span className="relative inline-flex shrink-0 items-center justify-center">
+                <ActorAvatar
+                  avatarUrl={item.actor.avatar_url || undefined}
+                  avatarBadge={item.actor.avatar_badge || undefined}
+                  runtime={item.runtime}
+                  title={item.actorLabel}
+                  isDark={isDark}
+                  sizeClassName="h-[18px] w-[18px]"
+                  textClassName="text-[10px]"
+                  className={classNames("rounded-[5px]", isStopped && "opacity-50 grayscale-[40%]")}
+                />
+                {isAttention ? (
+                  <span
+                    aria-hidden="true"
+                    data-member-tab-dot="attention"
+                    className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-[1.5px] ring-[var(--color-bg-primary)] dark:bg-amber-400"
+                  />
+                ) : working ? (
+                  <span
+                    aria-hidden="true"
+                    data-member-tab-dot="working"
+                    className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-[1.5px] ring-[var(--color-bg-primary)] animate-pulse dark:bg-emerald-400"
+                  />
+                ) : null}
+                {inVoiceCall ? (
+                  <VoiceCallTargetBadge
+                    small
+                    label={inVoiceCallLabel}
+                    className="pointer-events-none absolute -bottom-0.5 -left-0.5 z-10"
+                  />
+                ) : null}
+              </span>
+              <span className="max-w-[7.5rem] truncate leading-none">{item.actorLabel}</span>
+              {mailCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  data-tab-badge="mail"
+                  className={classNames(
+                    "inline-flex h-4 items-center gap-0.5 rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
+                    isDark ? "bg-amber-950/90 text-amber-200" : "bg-amber-100 text-amber-900",
+                  )}
+                >
+                  <Mail className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
+                  {mailCount > 99 ? "99+" : mailCount}
+                </span>
+              ) : null}
+              {queuedCount > 0 ? (
+                <span
+                  aria-hidden="true"
+                  data-tab-badge="queue"
+                  className="inline-flex h-4 items-center gap-0.5 rounded-full bg-[var(--glass-tab-bg)] px-1 text-[10px] font-semibold leading-none tabular-nums text-[var(--color-text-secondary)]"
+                >
+                  <Hourglass className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
+                  {queuedCount > 99 ? "99+" : queuedCount}
+                </span>
+              ) : null}
+              <span id={statusId} className="sr-only">
+                {tooltip}
+              </span>
+            </button>
           )}
-          {...getReferenceProps({
-            onClick: () => onSelect(item.actorId),
-            "aria-label":
-              item.runner === "headless"
-                ? t("chat:runtimeDockOpenLiveWork", {
-                    name: item.actorLabel,
-                    defaultValue: `Open live work for ${item.actorLabel}`,
-                  })
-                : t("chat:runtimeDockOpenTerminal", {
-                    name: item.actorLabel,
-                    defaultValue: `Open terminal for ${item.actorLabel}`,
-                  }),
-            "aria-describedby": statusId,
-          })}
-        >
-          <span className="relative inline-flex shrink-0 items-center justify-center">
-            <ActorAvatar
-              avatarUrl={item.actor.avatar_url || undefined}
-              avatarBadge={item.actor.avatar_badge || undefined}
-              runtime={item.runtime}
-              title={item.actorLabel}
-              isDark={isDark}
-              sizeClassName="h-[18px] w-[18px]"
-              textClassName="text-[10px]"
-              className={classNames("rounded-[5px]", isStopped && "opacity-50 grayscale-[40%]")}
-            />
-            {isAttention ? (
-              <span
-                aria-hidden="true"
-                data-member-tab-dot="attention"
-                className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-[1.5px] ring-[var(--color-bg-primary)] dark:bg-amber-400"
-              />
-            ) : working ? (
-              <span
-                aria-hidden="true"
-                data-member-tab-dot="working"
-                className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-[1.5px] ring-[var(--color-bg-primary)] animate-pulse dark:bg-emerald-400"
-              />
-            ) : null}
-            {inVoiceCall ? (
-              <VoiceCallTargetBadge
-                small
-                label={inVoiceCallLabel}
-                className="pointer-events-none absolute -bottom-0.5 -left-0.5 z-10"
-              />
-            ) : null}
-          </span>
-          <span className="max-w-[7.5rem] truncate leading-none">{item.actorLabel}</span>
-          {mailCount > 0 ? (
-            <span
-              aria-hidden="true"
-              data-tab-badge="mail"
-              className={classNames(
-                "inline-flex h-4 items-center gap-0.5 rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums",
-                isDark ? "bg-amber-950/90 text-amber-200" : "bg-amber-100 text-amber-900",
-              )}
-            >
-              <Mail className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
-              {mailCount > 99 ? "99+" : mailCount}
-            </span>
-          ) : null}
-          {queuedCount > 0 ? (
-            <span
-              aria-hidden="true"
-              data-tab-badge="queue"
-              className="inline-flex h-4 items-center gap-0.5 rounded-full bg-[var(--glass-tab-bg)] px-1 text-[10px] font-semibold leading-none tabular-nums text-[var(--color-text-secondary)]"
-            >
-              <Hourglass className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
-              {queuedCount > 99 ? "99+" : queuedCount}
-            </span>
-          ) : null}
-          {activeMode !== "none" ? (
-            <span
-              aria-hidden="true"
-              className={classNames(
-                "pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full",
-                activeMode === "primary"
-                  ? "bg-[var(--color-text-primary)]"
-                  : "bg-[var(--color-text-tertiary)]/55",
-              )}
-            />
-          ) : null}
-          <span id={statusId} className="sr-only">
-            {tooltip}
-          </span>
-        </button>
-      )}
-    </MemberUsagePopover>
+        </MemberUsagePopover>
+        {showPrimaryMenuKey ? (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menu.open}
+            aria-label={menuLabel}
+            title={t("common:edit")}
+            data-group-tab-member-menu={item.actorId}
+            onClick={(event) => {
+              event.stopPropagation();
+              menu.toggle(event.currentTarget);
+            }}
+            className={classNames(
+              "mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-7 pointer-coarse:w-7",
+              menu.open
+                ? "bg-[var(--glass-tab-bg-hover)] text-[var(--color-text-primary)]"
+                : "text-[var(--color-text-tertiary)] opacity-70 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:opacity-100",
+            )}
+          >
+            <MoreIcon size={13} aria-hidden="true" />
+          </button>
+        ) : null}
+        {activeMode !== "none" ? (
+          <span
+            aria-hidden="true"
+            className={classNames(
+              "pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full",
+              activeMode === "primary"
+                ? "bg-[var(--color-text-primary)]"
+                : "bg-[var(--color-text-tertiary)]/55",
+            )}
+          />
+        ) : null}
+      </div>
+      {menu.menu}
+    </>
   );
 }
 
@@ -326,10 +451,12 @@ const GroupTopMemberTab = memo(
     prev.item.webModelQueuedCount === next.item.webModelQueuedCount &&
     prev.item.unreadCount === next.item.unreadCount &&
     prev.isDark === next.isDark &&
+    prev.readOnly === next.readOnly &&
     prev.actorStatusProvisional === next.actorStatusProvisional &&
     prev.activeMode === next.activeMode &&
     prev.liveSyncState === next.liveSyncState &&
     prev.embedded === next.embedded &&
+    prev.actorActions === next.actorActions &&
     prev.onSelect === next.onSelect,
 );
 
@@ -359,6 +486,7 @@ export interface GroupTopTabsBarProps {
   onSelectActor: (actorId: string) => void;
   /** 切换当前成员的「对话 ↔ TUI」模式，或在「消息」Tab 下打开/切回工作组共享终端。 */
   onToggleTuiMode: () => void;
+  actorActions?: ActorTabActions;
   onAddAgent?: () => void;
 }
 
@@ -387,6 +515,7 @@ export function GroupTopTabsBar({
   onSelectMessages,
   onSelectActor,
   onToggleTuiMode,
+  actorActions,
   onAddAgent,
 }: GroupTopTabsBarProps) {
   const { t } = useTranslation("chat");
@@ -518,10 +647,12 @@ export function GroupTopTabsBar({
               groupId={groupId}
               item={item}
               isDark={isDark}
+              readOnly={readOnly}
               actorStatusProvisional={actorStatusProvisional}
               activeMode={activeMode}
               liveSyncState={resolveLiveSyncState(item.actorId, liveTurnSync)}
               embedded={embedded}
+              actorActions={actorActions}
               onSelect={onSelectActor}
             />
           );
