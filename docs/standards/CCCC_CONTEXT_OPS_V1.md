@@ -314,6 +314,13 @@ Notes:
 - Moving to `archived` records `archived_from`.
 - This operation changes only task lifecycle state. It does not implicitly
   rewrite an assignee's `agent_state` or append daily/stable memory.
+- Once a day the daemon tidies each Group's board as `system`, recorded as `context.sync`:
+  - In a running Group that is `active` or `idle`, an `active` task moves to `planned` and
+    loses its claim when neither it nor any task below it was updated for 7 days. Tasks with
+    `waiting_on` `user` or `external` stay. An available foreman gets one `system.notify`
+    with `context.kind="task_upkeep"` and the `task_ids`.
+  - A `done` task moves to `archived` when neither it nor any task below it was updated for
+    14 days, its parent is not open and it has no open child task.
 
 #### `task.restore`
 
@@ -358,15 +365,16 @@ be arbitrated.
 Rules:
 - The task MUST be `planned` or `active`.
 - The claim is persisted on the task as `claimed_by` and `claimed_at`. It
-  has no built-in expiry: how long a claim may stand is each user's call,
-  expressed with their own scheduled rules, not a hard-coded threshold.
+  has no expiry of its own while the task is being updated: how long such a
+  claim may stand is each user's call, expressed with their own scheduled rules.
 - While an actor holds the claim, another actor's claim MUST fail, naming
   the holder. The holder claiming again is a no-op that refreshes
   `claimed_at`.
 - A claim ends when the holder releases it, the task moves to `done` or
   `archived`, the task's `assignee` changes to someone other than the holder
   (an update that resends the unchanged `assignee` keeps the claim), the
-  holder is removed from the group, or the foreman/user force-releases it.
+  holder is removed from the group, the foreman/user force-releases it, or the
+  daily upkeep returns the idle task to `planned`.
 - Claiming an unowned task sets `assignee` to the claimant. Claim fields
   carried by `task.create` or `task.update` are ignored, never stored.
 - Claiming is advisory for existing flows: `task.update` and `task.move`

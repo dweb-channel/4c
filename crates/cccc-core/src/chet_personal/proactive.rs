@@ -48,7 +48,7 @@ pub struct GroupMemory {
     pub done: BTreeSet<String>,
     /// Tasks that stopped moving.
     pub stalled: BTreeMap<String, Stalled>,
-    /// When old work was last gone through, which happens once a day.
+    /// When the user last heard what waits for them, which happens once a day.
     #[serde(default)]
     pub reviewed_at: Option<String>,
 }
@@ -75,8 +75,6 @@ pub enum ItemKind {
     NoProgress,
     /// Assigned, but the member never began.
     NotStarted,
-    /// Under way for the board, but nobody touched it for days.
-    LeftBehind,
     /// Finished as far as the members can take it.
     WaitingForUser,
 }
