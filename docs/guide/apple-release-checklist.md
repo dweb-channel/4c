@@ -56,8 +56,8 @@ export SIDECAR_BIN="$PWD/target/release/cccc"
 1. 注册 1 个 **App Group**（例如 `group.com.yourorg.cccc.companion`）；
 2. 注册 3 个 **App ID** 并统一勾选 **App Groups** + **Keychain Sharing**，其中主 App 额外勾选 **Push Notifications**：
    - 主 App：`<YOUR_PREFIX>`（例如 `com.yourorg.cccc.companion`）
-   - 通知服务扩展：`<YOUR_PREFIX>.NotificationService`
-   - 桌面小组件/灵动岛：`<YOUR_PREFIX>.Widgets`
+   - 通知服务扩展：`<YOUR_PREFIX>.notification-service`
+   - 桌面小组件/灵动岛：`<YOUR_PREFIX>.widgets`
 3. 在 App Store Connect 新建对应主 App Bundle ID 的 App 记录；
 4. 如需锁屏实时推送，在 Apple Developer → **Keys** 新建 1 把启用 **Apple Push Notifications service (APNs)** 的 `.p8` 密钥，妥善下载到本机隔离目录（权限 `0600`）。
 
