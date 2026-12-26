@@ -11,7 +11,15 @@ import {
   useInteractions,
   useRole,
 } from "@floating-ui/react";
+import { classNames } from "../../utils/classNames";
 import { GroupMenuAction } from "./GroupMenuAction";
+
+export type GroupMenuOptions = {
+  /** 可选顶部上下文身份头（如成员头像、名称与状态），与下方操作列表以细线自然分隔。 */
+  header?: ReactNode;
+  /** 面板额外尺寸或排布样式。 */
+  panelClassName?: string;
+};
 
 export type GroupMenuActionItem = {
   /** Also identifies the item, so it should not change while the menu is open. */
@@ -33,13 +41,17 @@ export type GroupMenuActionItem = {
 };
 
 // Local sortable rows and remote rows share the same actions and focus behavior.
-export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
+export function useGroupMenu(
+  label: string,
+  actions: GroupMenuActionItem[],
+  options?: GroupMenuOptions,
+) {
   const [open, setOpen] = useState(false);
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: setOpen,
     placement: "bottom-end",
-    middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })],
+    middleware: [offset(6), flip({ padding: 12 }), shift({ padding: 12 })],
     whileElementsMounted: autoUpdate,
     strategy: "fixed",
   });
@@ -89,9 +101,20 @@ export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
             })}
             // A column: its items are inline-flex buttons, and in a block container the
             // width to fit would be that of adjacent items placed side by side.
-            className="z-max flex min-w-[180px] max-w-[calc(100vw-24px)] flex-col rounded-xl p-1.5 shadow-2xl glass-panel"
+            className={classNames(
+              "z-max flex min-w-[188px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-[var(--color-bg-elevated)] p-1.5 shadow-[0_12px_36px_-8px_rgba(0,0,0,0.22),0_2px_8px_-2px_rgba(0,0,0,0.08)] ring-1 ring-inset ring-white/[0.06] backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.97] duration-150 motion-reduce:animate-none dark:border-white/[0.1] dark:shadow-[0_18px_48px_-10px_rgba(0,0,0,0.72),0_4px_12px_-2px_rgba(0,0,0,0.42)]",
+              options?.panelClassName,
+            )}
             data-group-menu
           >
+            {options?.header ? (
+              <div
+                className="mb-1 border-b border-[var(--glass-border-subtle)]/80 px-2 pb-2 pt-1.5"
+                data-group-menu-header
+              >
+                {options.header}
+              </div>
+            ) : null}
             {actions.map((action, index) => (
               <Fragment key={action.label}>
                 {/* Only a destructive group is set apart, so it is not hit by accident;
@@ -100,7 +123,7 @@ export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
                 action.tone === "danger" &&
                 actions[index - 1]?.section !== action.section ? (
                   <div
-                    className="mx-2 my-1 border-t border-[var(--glass-border-subtle)]"
+                    className="mx-1.5 my-1 border-t border-[var(--glass-border-subtle)]/75"
                     role="separator"
                   />
                 ) : null}

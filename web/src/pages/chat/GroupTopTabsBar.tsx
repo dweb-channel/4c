@@ -126,7 +126,7 @@ function GroupTopMemberTabView({
     if (actorActions.onEdit) {
       actions.push({
         label: t("common:edit"),
-        icon: <EditIcon size={15} />,
+        icon: <EditIcon size={14} strokeWidth={1.65} />,
         disabled: isBusy,
         section: "edit",
         itemKey: "edit-actor",
@@ -137,7 +137,7 @@ function GroupTopMemberTabView({
       if (isRunning) {
         actions.push({
           label: t("actors:quit"),
-          icon: <StopIcon size={15} />,
+          icon: <StopIcon size={14} strokeWidth={1.65} />,
           disabled: isBusy,
           section: "run",
           itemKey: "stop-actor",
@@ -146,7 +146,7 @@ function GroupTopMemberTabView({
       } else if (!retired && !item.actor.fallback_switching) {
         actions.push({
           label: t("actors:launch"),
-          icon: <PlayIcon size={15} />,
+          icon: <PlayIcon size={14} strokeWidth={1.65} />,
           disabled: isBusy,
           section: "run",
           itemKey: "launch-actor",
@@ -157,7 +157,7 @@ function GroupTopMemberTabView({
     if (actorActions.onRelaunch && isRunning && !retired) {
       actions.push({
         label: t("actors:relaunch"),
-        icon: <RefreshIcon size={15} />,
+        icon: <RefreshIcon size={14} strokeWidth={1.65} />,
         disabled: isBusy,
         section: "run",
         itemKey: "relaunch-actor",
@@ -167,7 +167,7 @@ function GroupTopMemberTabView({
     if (actorActions.onRemove) {
       actions.push({
         label: t("common:remove"),
-        icon: <TrashIcon size={15} />,
+        icon: <TrashIcon size={14} strokeWidth={1.65} />,
         disabled: isBusy,
         tone: "danger",
         section: "danger",
@@ -178,7 +178,6 @@ function GroupTopMemberTabView({
     return actions;
   }, [actorActions, isBusy, isRunning, item.actor, readOnly, retired, t]);
   const menuLabel = `${item.actorLabel} · ${t("actors:editAgentConfig", { defaultValue: "Actions" })}`;
-  const menu = useGroupMenu(menuLabel, menuActions);
   const groupState = useGroupStore((state) =>
     state.groupDoc?.group_id === groupId ? state.groupDoc.state : undefined,
   );
@@ -279,6 +278,58 @@ function GroupTopMemberTabView({
     if (activeMode !== "primary") return;
     buttonRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, [activeMode]);
+
+  const statusShortLine = statusLabel.split("\n")[0] || "";
+  const menuHeader = (
+    <div className="flex items-center gap-2.5">
+      <ActorAvatar
+        avatarUrl={item.actor.avatar_url || undefined}
+        avatarBadge={item.actor.avatar_badge || undefined}
+        runtime={item.runtime}
+        title={item.actorLabel}
+        isDark={isDark}
+        sizeClassName="h-7 w-7"
+        textClassName="text-xs"
+        className={classNames(
+          "shrink-0 rounded-lg ring-1 ring-black/[0.06] dark:ring-white/[0.08]",
+          isStopped && "opacity-60 grayscale-[35%]",
+        )}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-semibold leading-tight text-[var(--color-text-primary)]">
+          {item.actorLabel}
+        </div>
+        <div className="mt-1 flex items-center gap-1.5 text-[11px] leading-none text-[var(--color-text-tertiary)]">
+          <span
+            aria-hidden="true"
+            className={classNames(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              isAttention
+                ? "bg-amber-500 dark:bg-amber-400"
+                : isStopped
+                  ? "bg-[var(--color-text-tertiary)]/55"
+                  : working
+                    ? "bg-emerald-500 animate-pulse dark:bg-emerald-400"
+                    : "bg-emerald-500/80 dark:bg-emerald-400/80",
+            )}
+          />
+          <span className="truncate">{statusShortLine}</span>
+          {item.runtime ? (
+            <>
+              <span aria-hidden="true" className="opacity-50">
+                ·
+              </span>
+              <span className="truncate font-mono text-[10.5px] opacity-85">{item.runtime}</span>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+  const menu = useGroupMenu(menuLabel, menuActions, {
+    header: menuHeader,
+    panelClassName: "w-[224px]",
+  });
 
   const selected = activeMode !== "none";
   const showPrimaryMenuKey = activeMode === "primary" && menu.available;
@@ -412,10 +463,10 @@ function GroupTopMemberTabView({
               menu.toggle(event.currentTarget);
             }}
             className={classNames(
-              "mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-7 pointer-coarse:w-7",
+              "mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-all focus-visible:outline-2 focus-visible:outline-[var(--color-text-secondary)] pointer-coarse:h-7 pointer-coarse:w-7",
               menu.open
-                ? "bg-[var(--glass-tab-bg-hover)] text-[var(--color-text-primary)]"
-                : "text-[var(--color-text-tertiary)] opacity-70 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:opacity-100",
+                ? "bg-[var(--glass-tab-bg-hover)] text-[var(--color-text-primary)] opacity-100"
+                : "text-[var(--color-text-tertiary)] opacity-45 hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] hover:opacity-100",
             )}
           >
             <MoreIcon size={13} aria-hidden="true" />
