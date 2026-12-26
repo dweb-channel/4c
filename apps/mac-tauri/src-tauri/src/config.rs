@@ -74,6 +74,7 @@ impl Default for PersistedShellConfig {
 pub struct ShellConfig {
     pub persisted: PersistedShellConfig,
     pub config_path: PathBuf,
+    pub client_db_path: PathBuf,
     pub managed_home: PathBuf,
     pub logs_dir: PathBuf,
     pub sidecar_log_path: PathBuf,
@@ -121,11 +122,16 @@ impl ShellConfig {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| app_support.join("cccc-home"));
+        let client_db_path = env::var_os("CCCC_TAURI_CLIENT_DB")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| app_support.join("client-core.sqlite3"));
         let sidecar_log_path = logs_dir.join("sidecar.log");
 
         Self {
             persisted,
             config_path,
+            client_db_path,
             managed_home,
             logs_dir,
             sidecar_log_path,

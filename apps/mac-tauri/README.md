@@ -1,10 +1,10 @@
 # 4C macOS Desktop Shell (`apps/mac-tauri`)
 
-基于 Tauri 2 的 macOS 原生桌面壳（对齐 Epic #21 Phase 1 / Issue #24），复用仓库现有 React 前端产物（`../../web/dist`），不复制前端代码，且作为独立 Cargo workspace 与主仓库完全隔离。
+基于 Tauri 2 的 macOS 原生桌面壳（对齐 Epic #21 Phase 1 / Issue #24），复用仓库现有 React 前端产物（`web/dist`，`src-tauri` 相对路径 `../../../web/dist`），不复制前端代码，且作为独立 Cargo workspace 与主仓库完全隔离。
 
 ## 核心能力
 
-- **前端零复制复用**：开发模式热连 Vite（`http://127.0.0.1:5555/ui/`），生产打包直接内嵌 `../../web/dist` 并在 daemon 就绪后平滑载入同源 Web UI。
+- **前端零复制复用**：开发模式热连 Vite（`http://127.0.0.1:5555/ui/`），生产打包直接内嵌 `../../../web/dist` 并在 daemon 就绪后平滑载入同源 Web UI。
 - **双模式 Daemon 生命周期管理（`src/sidecar.rs`）**：
   - `auto`（默认）：优先探测并附着外部已运行的 `cccc` daemon（只读解析 `<CCCC_HOME>/daemon/web_runtime.json` 或 `CCCC_WEB_PORT` / `8848`），未检测到时再启动隔离的内置 sidecar；
   - `external`：仅连接外部 daemon（兼容 CLI / PWA / 远端），绝不拉起或停止外部进程；
@@ -13,9 +13,9 @@
   - 菜单栏实时显示 `needs-you` 待处理计数、状态摘要、模式切换、重启内置 sidecar、打开日志目录、检查更新与退出；
   - 默认全局唤醒快捷键 `⌘⇧C`（可通过 `CCCC_TAURI_SHORTCUT` 覆盖）；
   - 订阅 `/api/v1/events/stream`（SSE）并结合兜底轮询，对新增的 `waiting-approval` 与 `waiting-reply` 发送去重系统通知。
-- **桥接层（`src/client_bridge.rs`）**：
-  - 优先对接 `#22` 的 `GET /api/v1/needs-you`，在尚未合入 `#22` 的 daemon 上优雅回退 `/api/v1/reply-requests/summary` 与 `/api/v1/groups`；
-  - 暴露稳定 Tauri Commands 与 Events，后续 `#23`（`crates/cccc-client-core`）落盘后可直接替换内部传输实现。
+- **桥接层（`src/client_bridge.rs`、`src/secure_store.rs`）**：
+  - 直接以路径依赖接入共享 `crates/cccc-client-core`（关闭 `mobile` feature，零 UniFFI 开销），统一承载多 Host 配对（`pair_remote_host`）、macOS Keychain Ed25519 私钥存储、401 校时、SQLite 本地缓存、离线幂等动作队列（`submit_remote_action`）与 `mark_remote_read`；
+  - 同时保留本机免配对回环 sidecar / 外部 daemon 的直连探测、SSE 唤醒与 WebView 导航体验，并按 `host_id` 自动去重聚合本机与远端 `needs-you` 快照。
 
 ## 本地开发与校验
 

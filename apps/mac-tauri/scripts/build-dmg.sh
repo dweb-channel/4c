@@ -41,6 +41,12 @@ if [[ -n "${SIDECAR_BIN:-}" ]]; then
   EXTRA_CONFIG_ARGS+=(--config '{"bundle":{"externalBin":["binaries/cccc"]}}')
 fi
 
+# 本地未提供 minisign 私钥时自动关闭 updater 签名产物生成，确保本地构建零报错
+if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+  echo ">>> 未设置 TAURI_SIGNING_PRIVATE_KEY，跳过 updater 签名产物（本地构建模式）。"
+  EXTRA_CONFIG_ARGS+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+fi
+
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   echo ">>> 已检测到 APPLE_SIGNING_IDENTITY，启用 macOS 代码签名与 Hardened Runtime。"
 fi

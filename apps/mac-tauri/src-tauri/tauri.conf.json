@@ -5,7 +5,7 @@
   "identifier": "ai.dweb.4c.mac",
   "build": {
     "devUrl": "http://127.0.0.1:5555/ui/",
-    "frontendDist": "../../web/dist"
+    "frontendDist": "../../../web/dist"
   },
   "app": {
     "withGlobalTauri": false,
