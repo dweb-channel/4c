@@ -515,9 +515,13 @@ function ChangeRow({
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<ChetSaveError>("");
   const refused = change.origin === "refused";
+  const withheld = change.withheld;
+  const summaryText = withheld
+    ? t(`chet.personal.withheld.${withheld}`)
+    : excerptText(change.excerpt) || t("chet.personal.empty");
   const toggle = async () => {
     onToggle();
-    if (open || text !== null) return;
+    if (withheld || open || text !== null) return;
     const response = await fetchChetChangeText(change.id, chet);
     if (response.ok) setText(response.result.text);
     setError(response.ok ? "" : response.error.code);
@@ -528,7 +532,7 @@ function ChangeRow({
     if (!failure) onRestored();
   };
   return (
-    <li data-chet-change={change.origin}>
+    <li data-chet-change={change.origin} data-chet-change-withheld={withheld || undefined}>
       <button
         type="button"
         aria-expanded={open}
@@ -536,8 +540,13 @@ function ChangeRow({
         className="flex w-full items-center gap-3 rounded-md py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-[var(--color-text-primary)]">
-            {excerptText(change.excerpt) || t("chet.personal.empty")}
+          <span
+            className={classNames(
+              "block truncate text-sm",
+              withheld ? "text-[var(--color-text-secondary)]" : "text-[var(--color-text-primary)]",
+            )}
+          >
+            {summaryText}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-x-2 text-xs text-[var(--color-text-muted)]">
             <span
@@ -571,27 +580,31 @@ function ChangeRow({
               {t("chet.personal.refusedNote")}
             </p>
           ) : null}
-          <Problem text={errorText(error)} />
-          {text === null ? null : (
-            <div
-              role="region"
-              aria-label={t("chet.personal.restoreText")}
-              tabIndex={0}
-              className="max-h-52 overflow-y-auto rounded-md bg-[var(--glass-tab-bg)] px-3 py-2 text-xs leading-5 break-words whitespace-pre-wrap text-[var(--color-text-secondary)]"
-            >
-              {text.trim() || t("chet.personal.empty")}
-            </div>
-          )}
-          {readOnly ? null : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={text === null || personal.busy}
-              onClick={() => void restore()}
-            >
-              {t(refused ? "chet.personal.accept" : "chet.personal.restore")}
-            </Button>
+          {withheld ? null : (
+            <>
+              <Problem text={errorText(error)} />
+              {text === null ? null : (
+                <div
+                  role="region"
+                  aria-label={t("chet.personal.restoreText")}
+                  tabIndex={0}
+                  className="max-h-52 overflow-y-auto rounded-md bg-[var(--glass-tab-bg)] px-3 py-2 text-xs leading-5 break-words whitespace-pre-wrap text-[var(--color-text-secondary)]"
+                >
+                  {text.trim() || t("chet.personal.empty")}
+                </div>
+              )}
+              {readOnly ? null : (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={text === null || personal.busy}
+                  onClick={() => void restore()}
+                >
+                  {t(refused ? "chet.personal.accept" : "chet.personal.restore")}
+                </Button>
+              )}
+            </>
           )}
         </div>
       </SmoothDisclosure>

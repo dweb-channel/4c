@@ -1248,6 +1248,10 @@
       "restoreText": "復元後の内容",
       "empty": "（空）",
       "refusedNote": "あなたではなく、メンバーのメッセージによる変更の可能性があります。",
+      "withheld": {
+        "secret": "ブロック済み（機密情報を含む内容は保存していません）",
+        "too_long": "ブロック済み（長すぎる内容は保存していません）"
+      },
       "briefing": "報告",
       "done": "完了",
       "waiting_for_person": "{{member}} が確認を待っています",

@@ -1248,6 +1248,10 @@
       "restoreText": "Text after restoring",
       "empty": "(empty)",
       "refusedNote": "This may have come from a member’s message, not from you.",
+      "withheld": {
+        "secret": "Blocked — text with sensitive info was not kept",
+        "too_long": "Blocked — oversized text was not kept"
+      },
       "briefing": "Report",
       "done": "Done",
       "waiting_for_person": "{{member}} is waiting for you",

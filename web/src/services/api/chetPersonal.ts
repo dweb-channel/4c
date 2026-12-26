@@ -11,6 +11,8 @@ export type ChetFile = {
   has_secret: boolean;
 };
 
+export type ChetChangeWithheld = "secret" | "too_long";
+
 export type ChetFileChange = {
   id: string;
   at: string;
@@ -20,6 +22,8 @@ export type ChetFileChange = {
   excerpt: string;
   added: number;
   removed: number;
+  /** Why a refused text was not kept, so it cannot be restored. */
+  withheld?: ChetChangeWithheld;
 };
 
 export type ChetProactiveSettings = {

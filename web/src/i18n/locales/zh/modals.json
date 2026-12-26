@@ -1248,6 +1248,10 @@
       "restoreText": "恢复后的内容",
       "empty": "（空）",
       "refusedNote": "这次改动可能来自成员的消息，不是你的要求。",
+      "withheld": {
+        "secret": "已拦截，未保留含敏感信息的内容",
+        "too_long": "已拦截，未保留超长内容"
+      },
       "briefing": "主动汇报",
       "done": "已完成",
       "waiting_for_person": "{{member}} 在等你确认",
