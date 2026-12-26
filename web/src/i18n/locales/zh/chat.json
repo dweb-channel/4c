@@ -1505,7 +1505,7 @@
     "statusPtyPermission": "等待终端权限确认",
     "statusPtyAuth": "等待终端登录授权",
     "statusPtyQuestion": "等待终端输入",
-    "statusPtyWorking": "终端执行中",
+    "statusPtyWorking": "正在处理中",
     "statusWorking": "处理中",
     "responding": "生成回复中",
     "openTerminal": "查看终端",

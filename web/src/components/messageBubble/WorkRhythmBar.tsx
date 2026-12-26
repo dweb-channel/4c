@@ -172,7 +172,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
   const summaryLine = summaryParts.join(" · ");
 
   // 6 micro 2px vertical rhythm bars aligned identically with InlineLiveTurn.
-  const barHeights = [5, 9, 6, 11, 8, 5];
+  const barHeights = [5, 9, 12, 8, 10, 5];
 
   return (
     <div className="mb-1.5" data-work-rhythm-bar>
@@ -184,7 +184,7 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
       >
         <span
           aria-hidden="true"
-          className="inline-flex h-3 shrink-0 items-end gap-[2px] text-[var(--color-text-tertiary)] opacity-80 group-hover:opacity-100"
+          className="inline-flex h-3 shrink-0 items-center gap-[2px] text-[var(--color-text-tertiary)] opacity-80 group-hover:opacity-100"
         >
           {barHeights.map((h, index) => (
             <i

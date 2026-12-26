@@ -1505,7 +1505,7 @@
     "statusPtyPermission": "ターミナルの権限確認待ち",
     "statusPtyAuth": "ターミナルのログイン認証待ち",
     "statusPtyQuestion": "ターミナル入力待ち",
-    "statusPtyWorking": "ターミナルで実行中",
+    "statusPtyWorking": "処理中",
     "statusWorking": "処理中",
     "responding": "応答を生成中",
     "openTerminal": "ターミナルを開く",

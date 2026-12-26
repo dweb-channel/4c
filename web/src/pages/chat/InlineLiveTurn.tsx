@@ -25,7 +25,7 @@ type InlineLiveTurnProps = {
   onOpenRuntimeActor: (actorId: string) => void;
 };
 
-const RHYTHM_BAR_HEIGHTS = [5, 9, 6, 11, 8, 5];
+const RHYTHM_BAR_HEIGHTS = [5, 9, 12, 8, 10, 5];
 const LONG_STREAM_THRESHOLD_CHARS = 3000;
 const SHORT_STREAM_STEP_MS = 40;
 const LONG_STREAM_STEP_MS = 90;
@@ -143,6 +143,9 @@ function statusTextForTurn(
   if (turn.activeTool) return turn.activeTool.summary;
   const activePlan = turn.planSteps.find((step) => step.status === "in_progress");
   if (activePlan) return activePlan.content;
+  if (turn.mode === "pty" && turn.statusLine && turn.statusKey === "ptyWorking") {
+    return turn.statusLine;
+  }
   switch (turn.statusKey) {
     case "thinking":
       return t("inlineLive.statusThinking", { defaultValue: "Thinking" });
@@ -161,7 +164,7 @@ function statusTextForTurn(
     case "ptyQuestion":
       return t("inlineLive.statusPtyQuestion", { defaultValue: "Waiting for terminal input" });
     case "ptyWorking":
-      return t("inlineLive.statusPtyWorking", { defaultValue: "Running in terminal" });
+      return t("inlineLive.statusPtyWorking", { defaultValue: "Working" });
     case "working":
     default:
       return t("inlineLive.statusWorking", { defaultValue: "Working" });
@@ -283,7 +286,13 @@ function ActorLiveTurnRow({
     return statusTextForTurn(turn, t);
   }, [completedCount, rawMarkdown, t, turn]);
   const calmActionHeadline = useCalmLiveHeadline(rawActionHeadline, CALM_HEADLINE_MS);
-  const rhythmHeadline = elapsed ? `${calmActionHeadline} · ${elapsed}` : calmActionHeadline;
+  const isAttentionTerminal =
+    turn.statusKey === "ptyPermission" ||
+    turn.statusKey === "ptyAuth" ||
+    turn.statusKey === "ptyQuestion" ||
+    turn.phase === "waiting";
+  const isErrorPhase = turn.phase === "error";
+  const hasStreamBody = Boolean(smoothedMarkdown) || turn.planSteps.length > 0;
 
   // 超过 4 步的执行计划默认折叠为当前进行中与相邻步骤，避免长计划挤占过多垂直空间。
   const canCompactPlan = turn.planSteps.length > COMPACT_PLAN_STEP_LIMIT;
@@ -319,59 +328,96 @@ function ActorLiveTurnRow({
             />
             <span className="lcd-row-name">{turn.actorLabel}</span>
           </span>
-          {turn.needsTerminalFallback && (
-            <button
-              type="button"
-              onClick={() => onOpenRuntimeActor(turn.actorId)}
-              className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-bg-hover)] hover:text-[var(--color-text-primary)]"
-            >
-              <Terminal className="h-3 w-3" />
-              <span>{t("inlineLive.openTerminal", { defaultValue: "Open terminal" })}</span>
-            </button>
-          )}
         </div>
 
         {/* 与 MessageBubble 保持相同左缩进（2rem）与正文阅读宽度 */}
         <div className="lcd-row-body">
           <div className="lcd-row-content">
-            {/* 6 根 2px 呼吸节奏条 + 一行冷静摘要，与落盘 WorkRhythmBar 1:1 几何对齐 */}
-            <div className="mb-1.5" data-inline-live-rhythm>
-              <button
-                type="button"
-                disabled={!hasDetails}
-                aria-expanded={hasDetails ? detailsExpanded : undefined}
-                onClick={() => hasDetails && setDetailsExpanded((prev) => !prev)}
-                className={classNames(
-                  "group/rhythm inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[11.5px] leading-4 text-[var(--color-text-tertiary)] transition-colors",
-                  hasDetails
-                    ? "cursor-pointer hover:text-[var(--color-text-secondary)]"
-                    : "cursor-default",
-                )}
-              >
-                <span
-                  aria-hidden="true"
+            {/* 6 根 2px 光学居中声波节奏条 + 柔和微光状态 + 独立等宽计时 + 精致终端微胶囊 */}
+            <div className={hasStreamBody ? "mb-1.5" : "mb-0.5"} data-inline-live-rhythm>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <button
+                  type="button"
+                  disabled={!hasDetails}
+                  aria-expanded={hasDetails ? detailsExpanded : undefined}
+                  onClick={() => hasDetails && setDetailsExpanded((prev) => !prev)}
                   className={classNames(
-                    "inline-flex h-3 shrink-0 items-end gap-[2px] text-[var(--color-text-tertiary)]",
-                    turn.phase !== "error" ? "workbench-rhythm-live" : "opacity-60",
+                    "group/rhythm inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[12px] leading-4 transition-colors",
+                    hasDetails
+                      ? "cursor-pointer hover:text-[var(--color-text-primary)]"
+                      : "cursor-default",
                   )}
                 >
-                  {RHYTHM_BAR_HEIGHTS.map((h, index) => (
-                    <i
-                      key={index}
-                      className="block w-[2px] rounded-full bg-current"
-                      style={{ height: `${h}px` }}
-                    />
-                  ))}
-                </span>
-                <span className="min-w-0 truncate tabular-nums">{rhythmHeadline}</span>
-                {hasDetails ? (
-                  detailsExpanded ? (
-                    <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover/rhythm:opacity-90" />
-                  )
+                  <span
+                    aria-hidden="true"
+                    className={classNames(
+                      "inline-flex h-3 shrink-0 items-center gap-[2px]",
+                      isErrorPhase
+                        ? "text-rose-500/80 dark:text-rose-400/80"
+                        : isAttentionTerminal
+                          ? "workbench-rhythm-live text-amber-600/85 dark:text-amber-400/85"
+                          : "workbench-rhythm-bars workbench-rhythm-live",
+                    )}
+                  >
+                    {RHYTHM_BAR_HEIGHTS.map((h, index) => (
+                      <i
+                        key={index}
+                        className="block w-[2px] rounded-full bg-current"
+                        style={{ height: `${h}px` }}
+                      />
+                    ))}
+                  </span>
+                  <span
+                    className={classNames(
+                      "min-w-0 truncate",
+                      isErrorPhase
+                        ? "text-rose-600 dark:text-rose-400"
+                        : isAttentionTerminal
+                          ? "font-medium text-amber-700 dark:text-amber-300"
+                          : "workbench-live-shimmer font-medium",
+                    )}
+                  >
+                    {calmActionHeadline}
+                  </span>
+                  {elapsed ? (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--color-text-tertiary)]"
+                      data-inline-live-elapsed
+                    >
+                      <span aria-hidden="true" className="opacity-50">
+                        ·
+                      </span>
+                      <span>{elapsed}</span>
+                    </span>
+                  ) : null}
+                  {hasDetails ? (
+                    detailsExpanded ? (
+                      <ChevronDown className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-70" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-60 transition-opacity group-hover/rhythm:opacity-95" />
+                    )
+                  ) : null}
+                </button>
+
+                {turn.needsTerminalFallback ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRuntimeActor(turn.actorId)}
+                    data-inline-live-terminal-btn
+                    className={classNames(
+                      "inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none transition-colors active:scale-[0.98]",
+                      isErrorPhase
+                        ? "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-300 dark:hover:bg-rose-400/20"
+                        : isAttentionTerminal
+                          ? "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+                          : "border-black/[0.08] bg-black/[0.03] text-[var(--color-text-secondary)] hover:border-black/[0.15] hover:bg-black/[0.06] hover:text-[var(--color-text-primary)] dark:border-white/[0.09] dark:bg-white/[0.04] dark:hover:border-white/[0.18] dark:hover:bg-white/[0.08]",
+                    )}
+                  >
+                    <Terminal className="h-3 w-3 shrink-0 opacity-80" strokeWidth={1.8} />
+                    <span>{t("inlineLive.openTerminal", { defaultValue: "Open terminal" })}</span>
+                  </button>
                 ) : null}
-              </button>
+              </div>
 
               <SmoothDisclosure open={detailsExpanded && hasDetails}>
                 <div className="mt-1 ml-1 space-y-2 border-l border-[var(--color-border-primary)] pl-2.5 text-[11.5px] text-[var(--color-text-secondary)]">

@@ -215,6 +215,19 @@ function resolveActorWorkingState(actor: Actor): string {
     .toLowerCase();
 }
 
+const MACHINE_WORKING_REASON_PATTERN = /^[a-z0-9_.:/-]+$/i;
+
+/**
+ * 提取 PTY 成员面向人类可读的进展摘要，严格过滤 `pty_running_state_unknown`、`working`
+ * 等纯内部机器枚举标记，避免把实现细节直接暴露到聊天界面。
+ */
+function extractReadablePtyReason(actor: Actor): string {
+  const raw = oneLine(actor.effective_working_reason);
+  if (!raw) return "";
+  if (MACHINE_WORKING_REASON_PATTERN.test(raw)) return "";
+  return truncateText(raw, 64);
+}
+
 function isActorRunning(actor: Actor): boolean {
   if (typeof actor.running === "boolean") return actor.running;
   return Boolean(actor.enabled);
@@ -748,7 +761,7 @@ export function buildInlineLiveTurnModel(args: {
       narrativeBlocks: [],
       completedTools: [],
       activeTool: null,
-      statusLine: "",
+      statusLine: extractReadablePtyReason(actor),
       statusKey,
       canCancel: false,
       needsTerminalFallback: true,

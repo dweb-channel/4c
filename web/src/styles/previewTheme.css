@@ -717,40 +717,94 @@
   fill: rgba(228, 228, 231, 0.92) !important;
 }
 
-/* Quiet 2px rhythm bar breathing for in-place live turns (zero layout shift, no text flash) */
+/* 收紧实时态行头与状态行的垂直间距，使头像/成员名与下方状态自然聚拢，无松散断层 */
+:root[data-ui-style="preview"] .lcd-row[data-inline-live-actor] {
+  gap: 0.125rem;
+}
+
+:root[data-ui-style="preview"] .lcd-row[data-inline-live-actor] .lcd-row-head {
+  min-height: 1.5rem;
+}
+
+/* 细腻 2px 声波节奏条：中心对齐的微幅呼吸律动（GPU 合成，零布局抖动） */
 @keyframes workbench-rhythm-breathe {
   0%,
   100% {
-    opacity: 0.32;
+    opacity: 0.34;
+    transform: scaleY(0.54);
   }
   50% {
-    opacity: 0.92;
+    opacity: 0.96;
+    transform: scaleY(1);
   }
+}
+
+.workbench-rhythm-bars {
+  color: color-mix(
+    in srgb,
+    var(--preview-actor, var(--color-text-secondary)) 42%,
+    var(--color-text-tertiary)
+  );
 }
 
 .workbench-rhythm-live > i {
-  animation: workbench-rhythm-breathe 1.5s ease-in-out infinite;
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: workbench-rhythm-breathe 1.6s ease-in-out infinite;
 }
 
 .workbench-rhythm-live > i:nth-child(2) {
-  animation-delay: 0.18s;
+  animation-delay: 0.16s;
 }
 .workbench-rhythm-live > i:nth-child(3) {
-  animation-delay: 0.36s;
+  animation-delay: 0.32s;
 }
 .workbench-rhythm-live > i:nth-child(4) {
-  animation-delay: 0.54s;
+  animation-delay: 0.48s;
 }
 .workbench-rhythm-live > i:nth-child(5) {
-  animation-delay: 0.72s;
+  animation-delay: 0.64s;
 }
 .workbench-rhythm-live > i:nth-child(6) {
-  animation-delay: 0.9s;
+  animation-delay: 0.8s;
+}
+
+/* 进行中状态文案的低振幅柔和微光扫过，计时数字单独隔离不参与扫光 */
+@keyframes workbench-live-shimmer-sweep {
+  0% {
+    background-position: 140% 50%;
+  }
+  100% {
+    background-position: -140% 50%;
+  }
+}
+
+.workbench-live-shimmer {
+  background-image: linear-gradient(
+    105deg,
+    var(--color-text-secondary) 0%,
+    var(--color-text-secondary) 36%,
+    var(--color-text-primary) 50%,
+    var(--color-text-secondary) 64%,
+    var(--color-text-secondary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: workbench-live-shimmer-sweep 2.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .workbench-rhythm-live > i {
     animation: none;
-    opacity: 0.8;
+    opacity: 0.82;
+    transform: none;
+  }
+
+  .workbench-live-shimmer {
+    animation: none;
+    background-image: none;
+    color: var(--color-text-secondary);
   }
 }

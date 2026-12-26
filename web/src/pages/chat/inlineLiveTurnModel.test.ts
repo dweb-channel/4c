@@ -94,6 +94,40 @@ describe("inlineLiveTurnModel", () => {
     expect(model.turns[0].mode).toBe("pty");
     expect(model.turns[0].needsTerminalFallback).toBe(true);
     expect(model.turns[0].canCancel).toBe(false);
+    expect(model.turns[0].statusLine).toBe("");
+
+    // 过滤内部机器枚举（pty_running_state_unknown），保留可读人类进展摘要。
+    const internalReasonModel = buildInlineLiveTurnModel({
+      actors: [
+        makeActor({
+          id: "pty-dev",
+          runtime: "codex",
+          runtime_mode: "default",
+          runner: "pty",
+          effective_working_state: "working",
+          effective_working_reason: "pty_running_state_unknown",
+        }),
+      ],
+      liveWorkCards: [],
+      messages: [],
+    });
+    expect(internalReasonModel.turns[0].statusLine).toBe("");
+
+    const humanReasonModel = buildInlineLiveTurnModel({
+      actors: [
+        makeActor({
+          id: "pty-dev",
+          runtime: "codex",
+          runtime_mode: "default",
+          runner: "pty",
+          effective_working_state: "working",
+          effective_working_reason: "正在运行单元测试并检查日志",
+        }),
+      ],
+      liveWorkCards: [],
+      messages: [],
+    });
+    expect(humanReasonModel.turns[0].statusLine).toBe("正在运行单元测试并检查日志");
   });
 
   it("folds same-turn peer delegations and marks completion in place", () => {
