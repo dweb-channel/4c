@@ -109,6 +109,24 @@ public final class CompanionStore {
 
     public func bootstrap() async {
         var storedHosts = await hostStore.loadHosts()
+        if let managedHosts = await adapter.loadManagedHosts(), !managedHosts.isEmpty {
+            let demoHosts = storedHosts.filter(\.isDemo)
+            let existingById = Dictionary(uniqueKeysWithValues: storedHosts.map { ($0.hostId, $0) })
+            let mergedReal = managedHosts.map { managed -> HostRecord in
+                var record = managed
+                if let existing = existingById[managed.hostId] {
+                    if !existing.hostPublicKey.isEmpty {
+                        record.hostPublicKey = existing.hostPublicKey
+                    }
+                    if !existing.deviceName.isEmpty {
+                        record.deviceName = existing.deviceName
+                    }
+                }
+                return record
+            }
+            storedHosts = mergedReal + demoHosts
+            try? await hostStore.saveHosts(storedHosts)
+        }
         if storedHosts.isEmpty && seedDemoIfEmpty {
             storedHosts = PreviewClientAdapter.sampleHosts()
             try? await hostStore.saveHosts(storedHosts)
@@ -116,6 +134,11 @@ public final class CompanionStore {
         hosts = storedHosts
         pendingOfflineActions = await offlineQueue.pendingActions()
         await refreshAll()
+        await adapter.startLiveSync()
+    }
+
+    public func stopLiveSync() async {
+        await adapter.stopLiveSync()
     }
 
     public func refreshAll() async {
@@ -387,6 +410,20 @@ public final class CompanionStore {
         await submitAction(action, successMessage: "Reply sent")
     }
 
+    /// 标记指定条目已读（安全幂等，直接透传至后端 `inbox/user/read`）。
+    public func markRead(item: NeedsYouItem) async {
+        guard let host = hosts.first(where: { $0.hostId == item.hostId }),
+              let eventId = item.sourceEventId, !eventId.isEmpty
+        else { return }
+        do {
+            try await adapter.markRead(host: host, groupId: item.groupId, eventId: eventId)
+            optimisticallyResolvedIds.insert(item.id)
+            publishWidgetSnapshot()
+        } catch {
+            showBanner(error.localizedDescription, tone: .warning)
+        }
+    }
+
     /// 支持从系统交互通知栏直接触发审批/回复（无需先切进详情页）。
     public func handleNotificationAction(
         actionIdentifier: String,
@@ -522,34 +559,16 @@ public final class CompanionStore {
 
     public func completePairing(
         payload: DevicePairingPayload,
-        endpoint: URL,
+        endpoint: URL?,
         hostDisplayName: String,
         deviceName: String
     ) async throws -> HostRecord {
-        let identity = try identityStore.loadOrCreateIdentity()
-        let response = try await adapter.exchangePairing(
+        let record = try await adapter.pairWithQR(
             payload: payload,
             endpoint: endpoint,
+            hostDisplayName: hostDisplayName,
             deviceName: deviceName,
-            identity: identity
-        )
-
-        try identityStore.saveDeviceToken(response.deviceToken, for: response.hostId)
-
-        let cleanName = hostDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let record = HostRecord(
-            hostId: response.hostId,
-            displayName: cleanName.isEmpty ? (payload.hostLabel ?? endpoint.host ?? response.hostId) : cleanName,
-            baseURL: endpoint,
-            hostPublicKey: payload.hostPublicKey,
-            deviceId: response.device.deviceId,
-            deviceName: response.device.deviceName,
-            scopes: response.device.scopes,
-            allowedGroups: response.device.allowedGroups,
-            pairedAt: response.device.pairedAt,
-            lastSyncedAt: Date(),
-            isDemo: false,
-            isRevoked: false
+            identityStore: identityStore
         )
 
         hosts = try await hostStore.upsert(record)

@@ -67,15 +67,28 @@ public struct DevicePairingPayload: Codable, Sendable, Equatable {
         guard let date = ISO8601DateParser.parse(expiresAt) else { return false }
         return date < Date()
     }
+
+    /// 序列化为标准 #22 配对 JSON 字符串（供 `cccc-client-core` `pair(baseUrl:qrPayload:...)` 直接消费）。
+    public func canonicalQRPayloadJSON() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(self),
+           let json = String(data: data, encoding: .utf8)
+        {
+            return json
+        }
+        return "{}"
+    }
 }
 
-/// 配对兑换请求体，严格对齐 #22 `PairingExchangeRequest`。
+/// 配对兑换请求体，严格对齐 #22/#23 `PairingExchangeRequest`（支持 `issue_device_token: false` 纯 Ed25519 模式）。
 public struct PairingExchangeRequest: Codable, Sendable, Equatable {
     public let pairingId: String
     public let pairingCode: String
     public let deviceName: String
     public let publicKey: String
     public let signature: String
+    public let issueDeviceToken: Bool?
 
     public enum CodingKeys: String, CodingKey {
         case pairingId = "pairing_id"
@@ -83,6 +96,7 @@ public struct PairingExchangeRequest: Codable, Sendable, Equatable {
         case deviceName = "device_name"
         case publicKey = "public_key"
         case signature
+        case issueDeviceToken = "issue_device_token"
     }
 
     public init(
@@ -90,13 +104,15 @@ public struct PairingExchangeRequest: Codable, Sendable, Equatable {
         pairingCode: String,
         deviceName: String,
         publicKey: String,
-        signature: String
+        signature: String,
+        issueDeviceToken: Bool? = false
     ) {
         self.pairingId = pairingId
         self.pairingCode = pairingCode
         self.deviceName = deviceName
         self.publicKey = publicKey
         self.signature = signature
+        self.issueDeviceToken = issueDeviceToken
     }
 }
 
@@ -146,7 +162,7 @@ public struct PairedDeviceView: Codable, Sendable, Equatable, Identifiable {
     public var isRevoked: Bool { revokedAt != nil }
 }
 
-/// 配对兑换响应，严格对齐 #22 `PairingExchangeResponse`。
+/// 配对兑换响应，严格对齐 #22/#23 `PairingExchangeResponse`（当 `issue_device_token: false` 时 `device_token` 可省略）。
 public struct PairingExchangeResponse: Codable, Sendable, Equatable {
     public let hostId: String
     public let device: PairedDeviceView
@@ -158,10 +174,17 @@ public struct PairingExchangeResponse: Codable, Sendable, Equatable {
         case deviceToken = "device_token"
     }
 
-    public init(hostId: String, device: PairedDeviceView, deviceToken: String) {
+    public init(hostId: String, device: PairedDeviceView, deviceToken: String = "") {
         self.hostId = hostId
         self.device = device
         self.deviceToken = deviceToken
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.hostId = try container.decode(String.self, forKey: .hostId)
+        self.device = try container.decode(PairedDeviceView.self, forKey: .device)
+        self.deviceToken = try container.decodeIfPresent(String.self, forKey: .deviceToken) ?? ""
     }
 }
 

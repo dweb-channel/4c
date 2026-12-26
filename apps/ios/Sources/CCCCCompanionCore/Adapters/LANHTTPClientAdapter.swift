@@ -227,14 +227,18 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             }
             return ("/api/v1/groups/\(escapedGroup)/send", .object(payload))
 
-        case .markRead(let actorId, let eventId):
-            let escapedActor = actorId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? actorId
+        case .markRead(_, let eventId):
             var payload: [String: JSONValue] = [
                 "idempotency_key": .string(action.idempotencyKey),
             ]
-            if let eventId { payload["event_id"] = .string(eventId) }
-            return ("/api/v1/groups/\(escapedGroup)/inbox/\(escapedActor)/read", .object(payload))
+            if let eventId, !eventId.isEmpty { payload["event_id"] = .string(eventId) }
+            return ("/api/v1/groups/\(escapedGroup)/inbox/user/read", .object(payload))
         }
+    }
+
+    /// 供单元测试与契约校验复用精确 REST 请求构造。
+    public static func buildActionRequestParts(_ action: OfflineAction) -> (path: String, body: JSONValue) {
+        LANHTTPClientAdapter().buildActionRequest(action)
     }
 
     // MARK: - On-Demand Group Context (Lazy Load Only)
@@ -296,7 +300,8 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             pairingCode: payload.pairingCode,
             deviceName: deviceName,
             publicKey: identity.publicKeyBase64,
-            signature: signature
+            signature: signature,
+            issueDeviceToken: false
         )
 
         let bodyData = try encoder.encode(requestModel)
@@ -361,7 +366,7 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         return try decoder.decode(PushDeviceView.self, from: data)
     }
 
-    // MARK: - Signed Request Transport
+    // MARK: - Signed Request Transport (Pure Ed25519 + Optional Legacy Bearer + 401 Clock Skew Retry)
 
     private func performAuthenticatedRequest(
         host: HostRecord,
@@ -370,11 +375,57 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         bodyData: Data? = nil,
         extraHeaders: [String: String] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
-        guard let token = identityStore.loadDeviceToken(for: host.hostId), !token.isEmpty else {
-            throw ClientCoreError.missingHostCredential(host.hostId)
-        }
         let identity = try identityStore.loadOrCreateIdentity()
-        let timestamp = Int64(Date().timeIntervalSince1970)
+        let optionalToken = identityStore.loadDeviceToken(for: host.hostId)
+
+        let first = try await sendSignedAttempt(
+            host: host,
+            method: method,
+            pathAndQuery: pathAndQuery,
+            bodyData: bodyData,
+            extraHeaders: extraHeaders,
+            identity: identity,
+            bearerToken: optionalToken,
+            timestamp: Int64(Date().timeIntervalSince1970)
+        )
+
+        if first.1.statusCode != 401 {
+            try validateHTTPResponse(first.1, data: first.0)
+            return first
+        }
+
+        // 401 时先向 `/api/v1/host/identity` 核对主机身份与时钟偏移，避免时钟漂移或错连主机误标 Revoked
+        guard let serverIdentity = await fetchHostIdentity(baseURL: host.baseURL) else {
+            throw ClientCoreError.hostUnreachable("Unable to verify host identity after 401.")
+        }
+        guard serverIdentity.hostId == host.hostId else {
+            throw ClientCoreError.hostMismatch
+        }
+
+        let retry = try await sendSignedAttempt(
+            host: host,
+            method: method,
+            pathAndQuery: pathAndQuery,
+            bodyData: bodyData,
+            extraHeaders: extraHeaders,
+            identity: identity,
+            bearerToken: optionalToken,
+            timestamp: serverIdentity.serverTime
+        )
+        try validateHTTPResponse(retry.1, data: retry.0)
+        return retry
+    }
+
+    private func sendSignedAttempt(
+        host: HostRecord,
+        method: String,
+        pathAndQuery: String,
+        bodyData: Data?,
+        extraHeaders: [String: String],
+        identity: DeviceSigningIdentity,
+        bearerToken: String?,
+        timestamp: Int64
+    ) async throws -> (Data, HTTPURLResponse) {
         let signature = try identity.signRequest(
             method: method,
             pathAndQuery: pathAndQuery,
@@ -389,7 +440,9 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
         if bodyData != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let bearerToken, !bearerToken.isEmpty {
+            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         request.setValue(host.deviceId, forHTTPHeaderField: "X-CCCC-Device-Id")
         request.setValue(String(timestamp), forHTTPHeaderField: "X-CCCC-Device-Timestamp")
         request.setValue(signature, forHTTPHeaderField: "X-CCCC-Device-Signature")
@@ -397,9 +450,22 @@ public final class LANHTTPClientAdapter: ClientCoreAdapter, @unchecked Sendable 
             request.setValue(value, forHTTPHeaderField: header)
         }
 
-        let (data, response) = try await executeRaw(request)
-        try validateHTTPResponse(response, data: data)
-        return (data, response)
+        return try await executeRaw(request)
+    }
+
+    private func fetchHostIdentity(baseURL: URL) async -> HostIdentityProbe? {
+        let url = buildURL(base: baseURL, pathAndQuery: "/api/v1/host/identity")
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await executeRaw(request),
+              response.statusCode == 200,
+              let envelope = try? decoder.decode(APIResultEnvelope<HostIdentityProbe>.self, from: data),
+              let result = envelope.result
+        else {
+            return nil
+        }
+        return result
     }
 
     private func executeRaw(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -458,5 +524,15 @@ private struct PushDeviceResultWrapper: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case pushDevice = "push_device"
+    }
+}
+
+private struct HostIdentityProbe: Decodable {
+    let hostId: String
+    let serverTime: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case hostId = "host_id"
+        case serverTime = "server_time"
     }
 }

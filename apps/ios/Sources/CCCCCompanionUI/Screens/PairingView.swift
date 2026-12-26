@@ -313,12 +313,22 @@ public struct PairingView: View {
 
     private func submitPairing(_ payload: DevicePairingPayload) {
         let trimmedEndpoint = endpointString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmedEndpoint),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https"
-        else {
-            errorMessage = "Enter a valid http:// or https:// host address."
-            return
+        let overrideURL: URL?
+        if trimmedEndpoint.isEmpty {
+            guard payload.baseURL != nil else {
+                errorMessage = "Enter a valid http:// or https:// host address."
+                return
+            }
+            overrideURL = nil
+        } else {
+            guard let url = URL(string: trimmedEndpoint),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https"
+            else {
+                errorMessage = "Enter a valid http:// or https:// host address."
+                return
+            }
+            overrideURL = url
         }
 
         isSubmitting = true
@@ -328,7 +338,7 @@ public struct PairingView: View {
             do {
                 _ = try await store.completePairing(
                     payload: payload,
-                    endpoint: url,
+                    endpoint: overrideURL,
                     hostDisplayName: hostDisplayName,
                     deviceName: deviceName.isEmpty ? Self.defaultDeviceName() : deviceName
                 )
