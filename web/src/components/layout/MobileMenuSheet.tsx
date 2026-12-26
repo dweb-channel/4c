@@ -329,19 +329,6 @@ export function MobileMenuSheet({
                 ) : null}
               </button>
             ) : null}
-            <button
-              className={rowButtonClass}
-              onClick={() => {
-                onClose();
-                onOpenSettings();
-              }}
-              disabled={!selectedGroupId && !canAccessAccount}
-            >
-              <div className="flex items-center gap-3">
-                <SettingsIcon size={18} />
-                <span>{t("settingsButton")}</span>
-              </div>
-            </button>
             {canAccessAccount && onOpenConnectPhone ? (
               <button
                 className={rowButtonClass}
@@ -357,6 +344,19 @@ export function MobileMenuSheet({
                 </div>
               </button>
             ) : null}
+            <button
+              className={rowButtonClass}
+              onClick={() => {
+                onClose();
+                onOpenSettings();
+              }}
+              disabled={!selectedGroupId && !canAccessAccount}
+            >
+              <div className="flex items-center gap-3">
+                <SettingsIcon size={18} />
+                <span>{t("settingsButton")}</span>
+              </div>
+            </button>
             {onOpenGroupEdit ? (
               <button
                 className={rowButtonClass}

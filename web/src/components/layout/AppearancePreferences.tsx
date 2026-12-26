@@ -83,9 +83,7 @@ export function AppearancePreferences({
   const moreId = useId();
   return (
     <fieldset className="min-w-0" data-appearance-preferences>
-      <legend className="px-2 pt-1.5 pb-1 text-xs font-semibold text-[var(--color-text-tertiary)]">
-        {t("appearanceSection")}
-      </legend>
+      <legend className="sr-only">{t("appearanceSection")}</legend>
       <AppearanceChoice<Theme>
         name="theme"
         label={t("themeLabel")}

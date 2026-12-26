@@ -112,21 +112,6 @@ export function AppSettingsMenu({
             </span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className={row}
-          disabled={!canOpenSettings}
-          onClick={() => openDialog(onOpenSettings)}
-          data-app-settings-open-all
-        >
-          <span
-            aria-hidden="true"
-            className="flex size-8 shrink-0 items-center justify-center text-[var(--color-text-secondary)]"
-          >
-            <SettingsIcon size={17} />
-          </span>
-          <span className="flex-1">{t("allSettings")}</span>
-        </button>
         {canAccessAccount && onOpenConnectPhone ? (
           <button
             type="button"
@@ -143,6 +128,21 @@ export function AppSettingsMenu({
             <span className="flex-1">{t("connectPhone")}</span>
           </button>
         ) : null}
+        <button
+          type="button"
+          className={row}
+          disabled={!canOpenSettings}
+          onClick={() => openDialog(onOpenSettings)}
+          data-app-settings-open-all
+        >
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center text-[var(--color-text-secondary)]"
+          >
+            <SettingsIcon size={17} />
+          </span>
+          <span className="flex-1">{t("allSettings")}</span>
+        </button>
         {divider}
         <AppearancePreferences {...appearance} />
       </PopoverContent>
