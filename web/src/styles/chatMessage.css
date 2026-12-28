@@ -7,6 +7,10 @@
   display: none;
 }
 
+[data-action-preview-icon] {
+  display: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   @container messages (width >= 28rem) {
     .message-actions-menu {

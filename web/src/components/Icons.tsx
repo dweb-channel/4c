@@ -28,6 +28,7 @@ import {
   File,
   FileText,
   Folder,
+  Forward,
   House,
   Image,
   Inbox,
@@ -175,6 +176,7 @@ export const MicrophoneOffIcon = createIcon(MicOff, 1.5, "mic-off");
 export const VolumeIcon = createIcon(Volume2, 1.5, "volume-2");
 export const CameraIcon = createIcon(Camera, 1.9, "camera");
 export const ReplyIcon = createIcon(Reply, 1.5, "undo");
+export const ForwardIcon = createIcon(Forward, 1.5);
 export const AlertIcon = createIcon(CircleAlert, 2, "square-alert");
 export const AccountIcon = createIcon(CircleUserRound, 1.8, "user");
 export const InfoIcon = createIcon(Info, 2, "circle-info");

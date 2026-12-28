@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { LedgerEvent } from "../../types";
-import { CopyIcon, MoreHorizontalIcon, MoreIcon } from "../Icons";
+import { CopyIcon, ForwardIcon, MoreHorizontalIcon, MoreIcon, ReplyIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { classNames } from "../../utils/classNames";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -106,14 +106,26 @@ export function MessageActions(props: MessageActionsProps) {
           size="sm"
           className="min-h-7 rounded-lg px-2 py-1 text-xs duration-150"
           data-show-in-chat={action === show || undefined}
+          data-message-action-key={action.key}
           aria-label={action.key === "copy" ? action.label : undefined}
-          title={action.key === "copy" ? action.label : undefined}
+          title={
+            action.key === "copy" || action.key === "reply" || action.key === "relay"
+              ? action.label
+              : undefined
+          }
           onClick={action.run}
         >
           {action.key === "copy" ? (
             <CopyIcon size={14} aria-hidden="true" />
           ) : (
-            <span>{action.label}</span>
+            <>
+              {action.key === "reply" ? (
+                <ReplyIcon data-action-preview-icon="" size={14} aria-hidden="true" />
+              ) : action.key === "relay" ? (
+                <ForwardIcon data-action-preview-icon="" size={14} aria-hidden="true" />
+              ) : null}
+              <span data-action-label={action.key}>{action.label}</span>
+            </>
           )}
         </Button>
       ))}
