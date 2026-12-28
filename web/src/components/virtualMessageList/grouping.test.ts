@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { LedgerEvent } from "../../types";
-import { getMessageRowGrouping, shouldShowPreviewTimeDivider } from "./grouping";
+import {
+  computeMessageTurnDurations,
+  getMessageRowGrouping,
+  shouldShowPreviewTimeDivider,
+} from "./grouping";
 
 function message(by: string, ts: string, data: Record<string, unknown> = {}): LedgerEvent {
   return {
@@ -126,5 +130,23 @@ describe("message row grouping", () => {
     expect(shouldShowPreviewTimeDivider(first, withinFiveMin)).toBe(false);
     expect(shouldShowPreviewTimeDivider(withinFiveMin, afterFiveMin)).toBe(true);
     expect(shouldShowPreviewTimeDivider(first, notice)).toBe(false);
+  });
+
+  it("computes end-to-end turn elapsed durations from reply_to and adjacent user prompts", () => {
+    const u1 = { ...message("user", "2026-11-02T15:00:00.000Z", { to: ["@foreman"] }), id: "u1" };
+    const a1 = { ...message("claude", "2026-11-02T15:00:06.200Z", { reply_to: "u1" }), id: "a1" };
+    // Second reply to the same user prompt measures incremental time from a1, not double-counting
+    const a2 = { ...message("claude", "2026-11-02T15:01:18.200Z", { reply_to: "u1" }), id: "a2" };
+    // PTY fallback without reply_to immediately following a user prompt
+    const u2 = { ...message("user", "2026-11-02T15:05:00.000Z", { to: ["claude"] }), id: "u2" };
+    const a3 = { ...message("claude", "2026-11-02T15:05:31.000Z"), id: "a3" };
+
+    expect(computeMessageTurnDurations([u1, a1, a2, u2, a3])).toEqual([
+      "",
+      "6s",
+      "1m 12s",
+      "",
+      "31s",
+    ]);
   });
 });

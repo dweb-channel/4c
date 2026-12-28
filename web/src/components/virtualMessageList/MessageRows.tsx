@@ -1,4 +1,4 @@
-import type { MutableRefObject } from "react";
+import { useMemo, type MutableRefObject } from "react";
 import type { ChatDisplayEvent } from "../../hooks/chat/chatInternalChatter";
 import type { Actor, AgentState, LedgerEvent } from "../../types";
 import { MessageBubble, type MessageBubbleProps } from "../MessageBubble";
@@ -10,7 +10,11 @@ import {
 } from "../virtualMessageListHelpers";
 import { InternalChatterCollapseBar, InternalChatterCollapsedRow } from "./InternalChatterRow";
 import { VirtualMessageRow } from "./VirtualMessageRow";
-import { getMessageRowGrouping, shouldShowPreviewTimeDivider } from "./grouping";
+import {
+  computeMessageTurnDurations,
+  getMessageRowGrouping,
+  shouldShowPreviewTimeDivider,
+} from "./grouping";
 import { formatMessageTimestamp } from "../../utils/time";
 import type { VirtualMessageListProps } from "./types";
 
@@ -111,6 +115,7 @@ export function MessageRows({
   const deliveryStatus = (message: LedgerEvent) =>
     message.id ? webModelDeliveryStatusByEventId?.[String(message.id)] : undefined;
   const nonInternalActorCount = actors.filter((actor) => actor && !actor.internal_kind).length;
+  const turnDurations = useMemo(() => computeMessageTurnDurations(messages), [messages]);
 
   if (shouldVirtualize) {
     return (
@@ -142,6 +147,7 @@ export function MessageRows({
               virtualRow={virtualRow}
               message={message}
               timeDivider={timeDivider}
+              turnDuration={turnDurations[virtualRow.index] || undefined}
               resolvedReplyQuoteText={getReplyQuoteText(message, messageTextById)}
               suppressAdjacentReplyQuote={isAdjacentReply(previous, message)}
               suppressDirectRoute={shouldSuppressDirectRoute(
@@ -228,6 +234,7 @@ export function MessageRows({
             <MessageBubble
               {...common}
               event={message}
+              turnDuration={turnDurations[index] || undefined}
               resolvedReplyQuoteText={getReplyQuoteText(message, messageTextById)}
               suppressAdjacentReplyQuote={isAdjacentReply(previous, message)}
               suppressDirectRoute={shouldSuppressDirectRoute(

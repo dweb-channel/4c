@@ -1510,6 +1510,7 @@
   },
   "workRhythm": {
     "elapsed": "{{duration}}",
+    "turnElapsed": "所要 {{duration}}",
     "failedPrefix": "失敗: {{label}}",
     "thoughtSummary": "思考済み",
     "stageReads": "読取 {{count}}",

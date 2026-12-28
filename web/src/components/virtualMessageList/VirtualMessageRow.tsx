@@ -16,6 +16,7 @@ type VirtualMessageRowProps = {
   virtualRow: { key: React.Key; index: number; start: number };
   message: ChatDisplayEvent;
   timeDivider?: string;
+  turnDuration?: string;
   resolvedReplyQuoteText?: string;
   suppressAdjacentReplyQuote?: boolean;
   suppressDirectRoute?: boolean;
@@ -56,6 +57,7 @@ export const VirtualMessageRow = memo(function VirtualMessageRow({
   virtualRow,
   message,
   timeDivider,
+  turnDuration,
   resolvedReplyQuoteText,
   suppressAdjacentReplyQuote,
   suppressDirectRoute,
@@ -138,6 +140,7 @@ export const VirtualMessageRow = memo(function VirtualMessageRow({
       <MessageBubble
         {...messageBubbleProps}
         event={message}
+        turnDuration={turnDuration}
         resolvedReplyQuoteText={resolvedReplyQuoteText}
         suppressAdjacentReplyQuote={suppressAdjacentReplyQuote}
         suppressDirectRoute={suppressDirectRoute}

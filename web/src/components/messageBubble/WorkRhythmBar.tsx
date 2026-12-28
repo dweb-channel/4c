@@ -46,11 +46,13 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
   thoughtText = "",
   disclosureKey = null,
   messageTs,
+  fallbackDuration,
 }: {
   activities: StreamingActivity[];
   thoughtText?: string;
   disclosureKey?: string | null;
   messageTs?: string;
+  fallbackDuration?: string;
 }) {
   const { t } = useTranslation("chat");
   const [expanded, setExpanded] = useTurnDisclosure(disclosureKey, false);
@@ -149,10 +151,15 @@ export const WorkRhythmBar = memo(function WorkRhythmBar({
     if (uniqueLabels.length >= 3) break;
   }
 
-  const duration = formatDurationSeconds(
-    rawToolActivities.length > 0 ? rawToolActivities : Array.isArray(activities) ? activities : [],
-    messageTs,
-  );
+  const duration =
+    formatDurationSeconds(
+      rawToolActivities.length > 0
+        ? rawToolActivities
+        : Array.isArray(activities)
+          ? activities
+          : [],
+      messageTs,
+    ) || String(fallbackDuration || "").trim();
   const durationLabel = duration
     ? t("workRhythm.elapsed", { duration, defaultValue: duration })
     : "";

@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { FloatingPortal, autoUpdate, flip, offset, shift, useFloating } from "@floating-ui/react";
+import { Layers } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import {
@@ -102,6 +103,8 @@ export interface MessageBubbleProps {
   collapseHeader?: boolean;
   /** The message before this one is from the same sender. */
   sameSender?: boolean;
+  /** End-to-end turn elapsed duration computed from ledger timestamps (e.g. "6s", "1m 12s"). */
+  turnDuration?: string;
   resolvedReplyQuoteText?: string;
   /** Suppresses the redundant inline reply quote box when replying directly to the immediately preceding message. */
   suppressAdjacentReplyQuote?: boolean;
@@ -143,6 +146,7 @@ export const MessageBubble = memo(
     isHighlighted,
     collapseHeader,
     sameSender,
+    turnDuration,
     resolvedReplyQuoteText,
     suppressAdjacentReplyQuote,
     suppressDirectRoute,
@@ -838,6 +842,7 @@ export const MessageBubble = memo(
         thoughtText={bubbleTurnTrace.thoughtText}
         disclosureKey={turnDisclosureKey}
         messageTs={String(ev.ts || "")}
+        fallbackDuration={turnDuration}
       />
     ) : null;
     const bubbleContent = (
@@ -954,6 +959,16 @@ export const MessageBubble = memo(
       !replyMarked &&
       !pinned &&
       !showInConversation;
+    const showHeadTurnElapsed = Boolean(
+      turnDuration &&
+      !hasWorkRhythm &&
+      !collapseHeader &&
+      !isUserMessage &&
+      !isChetSender &&
+      !externalSender.isExternal &&
+      !isCrossGroupMessage &&
+      !isStreaming,
+    );
     const messageActionProps = {
       readOnly,
       copyableMessageText,
@@ -1030,6 +1045,22 @@ export const MessageBubble = memo(
               <span className="lcd-row-name">{lcdAuthorName}</span>
             </span>
           )}
+          {showHeadTurnElapsed ? (
+            <span className="lcd-row-elapsed" data-turn-elapsed>
+              <Layers
+                size={12.5}
+                strokeWidth={1.65}
+                className="shrink-0 opacity-70"
+                aria-hidden="true"
+              />
+              <span>
+                {t("workRhythm.turnElapsed", {
+                  duration: turnDuration,
+                  defaultValue: `用时 ${turnDuration}`,
+                })}
+              </span>
+            </span>
+          ) : null}
           {remoteBadgeLabel ? <span className="lcd-tag">{remoteBadgeLabel}</span> : null}
           {!collapseHeader && !remoteBadgeLabel && externalSender.platformBadge ? (
             <span className="lcd-tag" data-external-platform={sourcePlatform || undefined}>
@@ -1102,6 +1133,7 @@ export const MessageBubble = memo(
       prevProps.isHighlighted === nextProps.isHighlighted &&
       prevProps.collapseHeader === nextProps.collapseHeader &&
       prevProps.sameSender === nextProps.sameSender &&
+      prevProps.turnDuration === nextProps.turnDuration &&
       prevProps.resolvedReplyQuoteText === nextProps.resolvedReplyQuoteText &&
       prevProps.suppressAdjacentReplyQuote === nextProps.suppressAdjacentReplyQuote &&
       prevProps.suppressDirectRoute === nextProps.suppressDirectRoute &&

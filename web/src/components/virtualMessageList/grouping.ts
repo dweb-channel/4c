@@ -70,3 +70,76 @@ export function shouldShowPreviewTimeDivider(
   if (!Number.isFinite(previousTime)) return false;
   return Math.abs(currentTime - previousTime) >= 5 * 60 * 1000;
 }
+
+export function formatTurnDuration(deltaMs: number): string {
+  const sec = Math.max(1, Math.round(deltaMs / 1000));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+  }
+  const hours = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+}
+
+const MAX_EXPLICIT_REPLY_TURN_MS = 2 * 60 * 60 * 1000;
+const MAX_ADJACENT_USER_TURN_MS = 30 * 60 * 1000;
+
+/**
+ * Computes end-to-end turn elapsed labels (e.g. "6s", "1m 12s") for agent replies
+ * from ledger timestamps (`reply_to` target timestamp or immediately preceding user prompt).
+ */
+export function computeMessageTurnDurations(messages: readonly ChatDisplayEvent[]): string[] {
+  const tsById = new Map<string, number>();
+  for (const msg of messages) {
+    if (!msg || msg._chatterGroup || !msg.id || !msg.ts) continue;
+    const ms = Date.parse(String(msg.ts));
+    if (Number.isFinite(ms)) tsById.set(String(msg.id).trim(), ms);
+  }
+
+  const prevReplyTsByActorTarget = new Map<string, number>();
+  return messages.map((msg, index) => {
+    if (!msg || msg._chatterGroup || msg._streaming || msg.kind !== "chat.message" || !msg.ts) {
+      return "";
+    }
+    const by = String(msg.by || "").trim();
+    if (!by || by === "user" || by === "system" || by === "svc:chet") return "";
+    const data = msg.data as ChatMessageData | undefined;
+    if (data?.source_user_id || data?.source_user_name) return "";
+
+    const currentMs = Date.parse(String(msg.ts));
+    if (!Number.isFinite(currentMs)) return "";
+
+    const replyTo = typeof data?.reply_to === "string" ? data.reply_to.trim() : "";
+    if (replyTo && tsById.has(replyTo)) {
+      const pairKey = `${by}\u0000${replyTo}`;
+      const startMs = prevReplyTsByActorTarget.get(pairKey) ?? tsById.get(replyTo)!;
+      prevReplyTsByActorTarget.set(pairKey, currentMs);
+      const delta = currentMs - startMs;
+      if (delta >= 200 && delta <= MAX_EXPLICIT_REPLY_TURN_MS) {
+        return formatTurnDuration(delta);
+      }
+      return "";
+    }
+
+    const prev = index > 0 ? messages[index - 1] : undefined;
+    if (
+      prev &&
+      !prev._chatterGroup &&
+      prev.kind === "chat.message" &&
+      String(prev.by || "").trim() === "user" &&
+      prev.ts
+    ) {
+      const prevMs = Date.parse(String(prev.ts));
+      if (Number.isFinite(prevMs)) {
+        const delta = currentMs - prevMs;
+        if (delta >= 200 && delta <= MAX_ADJACENT_USER_TURN_MS) {
+          return formatTurnDuration(delta);
+        }
+      }
+    }
+    return "";
+  });
+}
