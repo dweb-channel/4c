@@ -1,90 +1,50 @@
 import { classNames } from "../../utils/classNames";
 
-// Chet's head: a solid disc in the LCD's ink with two small square eyes cut out of it. Each size
-// has its own grid, 16×16 for the 16 px places and 32×32 for the 32 px places, so neither is a
-// scaled copy of the other.
 type Grid = 16 | 32;
-type Frame = readonly string[];
 
-const EYES: Record<
-  Grid,
-  {
-    /** The left eye's square, whose mirror is the right eye. */
-    x: number;
-    y: number;
-    size: number;
-    /** How far the eyes move when Chet glances aside at work. */
-    glance: number;
+const SPIRIT_BODY_PATH =
+  "M32 12.5C35.2 12.5 36.8 15.2 39.4 17.2C46 22.4 49.5 28.5 49.5 36C49.5 44.8 42.1 50.5 32 50.5C21.9 50.5 14.5 44.8 14.5 36C14.5 26.8 21.5 19.3 28.5 14.8C29.8 14 30.6 12.5 32 12.5Z";
+
+type EyeSpec = { shiftX?: number; shiftY?: number; leftShut?: boolean; rightShut?: boolean };
+
+function renderEye(left: number, shiftY: number, shut: boolean) {
+  if (shut) {
+    return (
+      <rect
+        x={left - 0.3}
+        y={33.1 + shiftY}
+        width={6.4}
+        height={2.4}
+        rx={1.2}
+        fill="var(--chet-eye-fill, #FFF3D6)"
+      />
+    );
   }
-> = { 16: { x: 4, y: 6, size: 2, glance: 1 }, 32: { x: 8, y: 11, size: 4, glance: 2 } };
-
-/** One frame as rows of "#" (ink) and "." (screen). Closed eyes flatten to a crisp horizontal bar. */
-function face(
-  grid: Grid,
-  {
-    lookX = 0,
-    lookY = 0,
-    leftShut = false,
-    rightShut = false,
-  }: { lookX?: number; lookY?: number; leftShut?: boolean; rightShut?: boolean } = {},
-): Frame {
-  const { x: eyeX, y: eyeY, size, glance } = EYES[grid];
-  const radius = grid / 2;
-  const shiftX = lookX * glance;
-  const shiftY = lookY * glance;
-  const shutHeight = size >= 4 ? 2 : 1;
-  const leftEyeX = eyeX + shiftX;
-  const rightEyeX = grid - eyeX - size + shiftX;
-
-  const inSingleEye = (x: number, y: number, left: number, shut: boolean) => {
-    const top = shut ? eyeY + Math.floor(size / 2) : eyeY + shiftY;
-    const bottom = shut ? top + shutHeight : eyeY + shiftY + size;
-    return y >= top && y < bottom && x >= left && x < left + size;
-  };
-  const inEye = (x: number, y: number) =>
-    inSingleEye(x, y, leftEyeX, leftShut) || inSingleEye(x, y, rightEyeX, rightShut);
-  // A cell is in the disc when its centre is.
-  const inDisc = (x: number, y: number) =>
-    (x + 0.5 - radius) ** 2 + (y + 0.5 - radius) ** 2 <= radius ** 2;
-  return Array.from({ length: grid }, (_, y) =>
-    Array.from({ length: grid }, (_, x) => (inDisc(x, y) && !inEye(x, y) ? "#" : ".")).join(""),
+  return (
+    <rect
+      x={left}
+      y={29.2 + shiftY}
+      width={5.8}
+      height={9.5}
+      rx={2.9}
+      fill="var(--chet-eye-fill, #FFF3D6)"
+    />
   );
 }
 
-/** One path of 1×1 cells, a run of cells in a row as one rectangle. */
-function cells(frame: Frame): string {
-  let d = "";
-  frame.forEach((row, y) => {
-    for (let x = 0; x < row.length; ) {
-      if (row[x] !== "#") {
-        x += 1;
-        continue;
-      }
-      const start = x;
-      while (x < row.length && row[x] === "#") x += 1;
-      d += `M${start} ${y}h${x - start}v1h-${x - start}z`;
-    }
-  });
-  return d;
-}
-
-function frames(grid: Grid) {
-  return [
-    { name: "rest", d: cells(face(grid)) },
-    { name: "blink", d: cells(face(grid, { leftShut: true, rightShut: true })) },
-    { name: "work", d: cells(face(grid, { lookX: -1 })) },
-    { name: "glance", d: cells(face(grid, { lookX: 1 })) },
-    { name: "think", d: cells(face(grid, { lookY: -1 })) },
-    { name: "wink", d: cells(face(grid, { rightShut: true })) },
-  ];
-}
-
-const FRAMES: Record<Grid, ReturnType<typeof frames>> = { 16: frames(16), 32: frames(32) };
+const EYE_FRAMES: readonly { name: string; spec: EyeSpec }[] = [
+  { name: "rest", spec: {} },
+  { name: "blink", spec: { leftShut: true, rightShut: true } },
+  { name: "work", spec: { shiftX: -2.6 } },
+  { name: "glance", spec: { shiftX: 2.6 } },
+  { name: "think", spec: { shiftY: -2.6 } },
+  { name: "wink", spec: { rightShut: true } },
+];
 
 /**
- * Chet's pixel face conveys live activity directly: idle holds a calm gaze, while working
- * animates through natural blinks, glances, upward thinking, a subtle wink, and a gentle bob
- * (previewShell.css). Respects reduced motion by holding the still frame.
+ * Chet's smooth warm ink-drop spirit mascot conveys live activity directly: idle holds a calm
+ * gaze, while working animates through natural blinks, glances, upward thinking, a subtle wink,
+ * and a gentle bob (previewShell.css). Respects reduced motion by holding the still frame.
  */
 export function ChetHead({
   size,
@@ -97,21 +57,50 @@ export function ChetHead({
 }) {
   return (
     <svg
-      viewBox={`0 0 ${size} ${size}`}
+      viewBox="0 0 64 64"
       width={size}
       height={size}
-      shapeRendering="crispEdges"
+      fill="none"
       aria-hidden="true"
       focusable="false"
       className={classNames("chet-head flex-none", className)}
-      style={{ fill: "var(--lcd-ink)" }}
       data-chet-head={working ? "working" : "idle"}
     >
-      {FRAMES[size].map((frame) => (
-        <g key={frame.name} data-frame={frame.name}>
-          <path d={frame.d} />
-        </g>
-      ))}
+      <circle
+        cx="32"
+        cy="32"
+        r="30"
+        fill="var(--chet-badge-bg, #FAF8F3)"
+        stroke="var(--chet-badge-ring, rgba(29, 29, 27, 0.085))"
+        strokeWidth="1.6"
+      />
+      <path
+        d={SPIRIT_BODY_PATH}
+        fill="var(--chet-body-fill, #232320)"
+        stroke="var(--chet-body-stroke, transparent)"
+        strokeWidth="0.9"
+      />
+      <ellipse
+        cx="25.8"
+        cy="21"
+        rx="6.4"
+        ry="2.5"
+        transform="rotate(-22 25.8 21)"
+        fill="#FFFFFF"
+        fillOpacity="0.15"
+      />
+      <circle cx="19.8" cy="39.6" r="2.2" fill="#E88B6B" fillOpacity="0.28" />
+      <circle cx="44.2" cy="39.6" r="2.2" fill="#E88B6B" fillOpacity="0.28" />
+      {EYE_FRAMES.map(({ name, spec }) => {
+        const dx = spec.shiftX ?? 0;
+        const dy = spec.shiftY ?? 0;
+        return (
+          <g key={name} data-frame={name}>
+            {renderEye(22.4 + dx, dy, Boolean(spec.leftShut))}
+            {renderEye(35.8 + dx, dy, Boolean(spec.rightShut))}
+          </g>
+        );
+      })}
     </svg>
   );
 }

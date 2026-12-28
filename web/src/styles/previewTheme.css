@@ -377,6 +377,13 @@
   --preview-name-5: #72c2b2;
   --preview-name-6: #92c48a;
   --preview-name-7: #d4b06a;
+
+  /* Smooth warm ink-drop Chet badge tokens (dark: soft warm-stone disc so the ink silhouette stays crisp without glare) */
+  --chet-badge-bg: #dcd9d0;
+  --chet-badge-ring: rgba(255, 255, 255, 0.2);
+  --chet-body-fill: #1e1e21;
+  --chet-body-stroke: transparent;
+  --chet-eye-fill: #fff4d8;
 }
 
 /* Light: warm paper canvas (#F3F3EF) paired with a soft warm-grey rail (#EBEBEA) and
@@ -474,6 +481,13 @@
   --preview-name-5: #2a7566;
   --preview-name-6: #487a40;
   --preview-name-7: #8a6626;
+
+  /* Smooth warm ink-drop Chet badge tokens (light) */
+  --chet-badge-bg: #faf8f3;
+  --chet-badge-ring: rgba(29, 29, 27, 0.085);
+  --chet-body-fill: #232320;
+  --chet-body-stroke: transparent;
+  --chet-eye-fill: #fff3d6;
 }
 
 /* 阅读区与输入框居中舒展黄金栏宽（58rem = 928px），左右垂直基准线从顶层头像、消息白卡到底部输入框 100% 贯通对齐。 */
@@ -1043,20 +1057,6 @@
 :root[data-ui-style="preview"] [data-chet-group-message] {
   border-color: transparent;
   background: var(--glass-tab-bg);
-}
-
-/* 暗色下柔化侧栏左下角 Chet 头像亮度，避免大块纯白圆盘抢镜。 */
-:root[data-ui-style="preview"].dark [data-chet-dock-entry] [data-chet-mark] {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-:root[data-ui-style="preview"].dark [data-chet-dock-entry] .chet-head {
-  fill: rgba(228, 228, 231, 0.72) !important;
-  transition: fill var(--motion-duration-fast);
-}
-
-:root[data-ui-style="preview"].dark [data-chet-dock-entry]:hover .chet-head {
-  fill: rgba(228, 228, 231, 0.92) !important;
 }
 
 /* 收紧实时态行头与状态行的垂直间距，使头像/成员名与下方状态自然聚拢，无松散断层 */

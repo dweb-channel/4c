@@ -300,7 +300,7 @@ function ChetSidebarItem({
           <ChetHead
             size={16}
             working={summary.working}
-            className={summary.dim ? "opacity-[0.45] grayscale" : undefined}
+            className={classNames("h-6 w-6", summary.dim && "opacity-[0.45] grayscale")}
           />
         ) : (
           <span
@@ -373,7 +373,7 @@ function ChetSidebarItem({
               <ChetHead
                 size={16}
                 working={summary.working}
-                className={summary.dim ? "opacity-[0.45] grayscale" : undefined}
+                className={classNames("h-5 w-5", summary.dim && "opacity-[0.45] grayscale")}
               />
             )}
           </span>
