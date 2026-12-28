@@ -166,6 +166,7 @@ export function ChatMembers({
   onSelect,
 }: Props) {
   const { t } = useTranslation(["chat", "layout"]);
+  const groupLoaded = useGroupStore((s) => s.groupDoc?.group_id === groupId);
   const shared = useGroupStore((s) =>
     s.groupDoc?.group_id === groupId ? s.groupDoc.shared_group : undefined,
   );
@@ -250,7 +251,26 @@ export function ChatMembers({
       controller.abort();
     };
   }, [available, groupId, open]);
-  if (!available) return null;
+  if (!available) {
+    // 普通本地工作组直接在顶栏透出「邀请成员」一键直达入口，消除在侧栏三级菜单寻找共享开关的心智成本；
+    // 开启共享后自动交棒给下方成员树开关与侧栏邀请按钮，顶栏不重复占位。
+    if (!groupLoaded || shared || !canManageConnections) return null;
+    const inviteLabel = t("layout:shared.invite");
+    return createPortal(
+      <IconButton
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-chat-header-invite
+        label={inviteLabel}
+        className="shrink-0 text-[var(--color-text-secondary)] max-md:h-11 max-md:w-11"
+        onClick={() => useModalStore.getState().setGroupConnections(groupId)}
+      >
+        <UserPlus aria-hidden size={18} strokeWidth={1.5} />
+      </IconButton>,
+      header,
+    );
+  }
 
   function choose(id: string) {
     const state = useComposerStore.getState();
