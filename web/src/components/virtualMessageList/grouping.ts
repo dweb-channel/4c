@@ -54,3 +54,19 @@ export function getMessageRowGrouping(
     Math.abs(currentTime - previousTime) < 3 * 60 * 1000;
   return { collapseHeader, compactSpacing: collapseHeader, sameSender };
 }
+
+/** Whether to show a calm centered time divider above a chat row in preview mode (>= 5 min gap). */
+export function shouldShowPreviewTimeDivider(
+  previousMessage: ChatDisplayEvent | undefined,
+  message: ChatDisplayEvent | undefined,
+): boolean {
+  if (!message || message._chatterGroup || message.kind !== "chat.message" || !message.ts) {
+    return false;
+  }
+  const currentTime = new Date(String(message.ts)).getTime();
+  if (!Number.isFinite(currentTime)) return false;
+  if (!previousMessage || !previousMessage.ts) return true;
+  const previousTime = new Date(String(previousMessage.ts)).getTime();
+  if (!Number.isFinite(previousTime)) return false;
+  return Math.abs(currentTime - previousTime) >= 5 * 60 * 1000;
+}

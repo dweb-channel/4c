@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { SendIcon, StopIcon } from "../../components/Icons";
+import { ArrowUpIcon, SendIcon, StopIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import { LcdSpinner } from "../../components/LcdSpinner";
 
@@ -23,13 +23,18 @@ export function ComposerSendControl({
   title: string;
 }) {
   const { t } = useTranslation("chat");
-  const sendIcon = <SendIcon data-composer-send-icon size={14} strokeWidth={1.25} />;
+  const sendIcon = (
+    <>
+      <SendIcon data-composer-send-icon="classic" size={14} strokeWidth={1.25} />
+      <ArrowUpIcon data-composer-send-icon="preview" size={15} strokeWidth={2.2} />
+    </>
+  );
   const showStopPrimary = !canSend && !busy && canStopActiveTurn && Boolean(onStopActiveTurn);
   const emphasizePrimary = canSend && !busy;
   return (
     <div
       data-composer-send-control
-      className={`ml-auto flex shrink-0 items-stretch rounded-full transition-colors ${
+      className={`flex shrink-0 items-stretch rounded-full transition-colors ${
         emphasizePrimary || showStopPrimary ? "" : "bg-[var(--glass-tab-bg)]"
       }`}
     >
@@ -61,7 +66,10 @@ export function ComposerSendControl({
           ) : (
             <StopIcon size={12} strokeWidth={1.5} />
           )}
-          <span className="hidden max-w-28 truncate @min-[600px]/composer:inline">
+          <span
+            data-composer-stop-label
+            className="hidden max-w-28 truncate @min-[600px]/composer:inline"
+          >
             {t("stopAction", { defaultValue: "停止" })}
           </span>
         </Button>
@@ -69,6 +77,7 @@ export function ComposerSendControl({
         <Button
           variant={emphasizePrimary ? "default" : "ghost"}
           data-composer-send-primary
+          data-can-send={emphasizePrimary ? "true" : undefined}
           data-busy={busy ? "" : undefined}
           className={`!h-9 !min-h-9 !w-9 !min-w-9 rounded-full px-0 text-xs shadow-none @min-[600px]/composer:!h-8 @min-[600px]/composer:!min-h-8 @min-[600px]/composer:!w-auto @min-[600px]/composer:!min-w-9 @min-[600px]/composer:px-3 ${
             emphasizePrimary

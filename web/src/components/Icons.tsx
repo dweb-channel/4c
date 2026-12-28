@@ -4,6 +4,8 @@ import {
   Archive,
   ArchiveRestore,
   ArrowDown,
+  ArrowUp,
+  AtSign,
   AudioLines,
   Bookmark,
   Bell,
@@ -185,6 +187,8 @@ export const MessageSquareTextIcon = createIcon(MessageSquareText, 1.5, "message
 export const BellIcon = createIcon(Bell, 1.5, "bell");
 export const SparklesIcon = createIcon(Sparkles, 1.5, "sparkles");
 export const ArrowDownIcon = createIcon(ArrowDown, 2, "arrow-down");
+export const ArrowUpIcon = createIcon(ArrowUp, 2.2);
+export const AtSignIcon = createIcon(AtSign, 1.65);
 export const ChevronLeftIcon = createIcon(ChevronLeft, 1.5, "chevron-left");
 export const ChevronRightIcon = createIcon(ChevronRight, 1.5, "chevron-right");
 

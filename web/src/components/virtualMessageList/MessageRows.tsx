@@ -10,7 +10,8 @@ import {
 } from "../virtualMessageListHelpers";
 import { InternalChatterCollapseBar, InternalChatterCollapsedRow } from "./InternalChatterRow";
 import { VirtualMessageRow } from "./VirtualMessageRow";
-import { getMessageRowGrouping } from "./grouping";
+import { getMessageRowGrouping, shouldShowPreviewTimeDivider } from "./grouping";
+import { formatMessageTimestamp } from "../../utils/time";
 import type { VirtualMessageListProps } from "./types";
 
 type MessageRowsProps = Pick<
@@ -131,12 +132,16 @@ export function MessageRows({
           const message = messages[virtualRow.index];
           const previous = virtualRow.index > 0 ? messages[virtualRow.index - 1] : undefined;
           const grouping = getMessageRowGrouping(previous, message);
+        const timeDivider = shouldShowPreviewTimeDivider(previous, message)
+          ? formatMessageTimestamp(message.ts)
+          : "";
           return (
             <VirtualMessageRow
               {...common}
               key={virtualRow.key}
               virtualRow={virtualRow}
               message={message}
+              timeDivider={timeDivider}
               resolvedReplyQuoteText={getReplyQuoteText(message, messageTextById)}
               suppressAdjacentReplyQuote={isAdjacentReply(previous, message)}
               suppressDirectRoute={shouldSuppressDirectRoute(
@@ -190,6 +195,9 @@ export function MessageRows({
         }
         const previous = index > 0 ? messages[index - 1] : undefined;
         const grouping = getMessageRowGrouping(previous, message);
+        const timeDivider = shouldShowPreviewTimeDivider(previous, message)
+          ? formatMessageTimestamp(message.ts)
+          : "";
         return (
           <div
             key={String(getStableMessageKey(message, index))}
@@ -206,6 +214,11 @@ export function MessageRows({
             }
             className={grouping.compactSpacing ? "pb-2" : "pb-4"}
           >
+            {timeDivider ? (
+              <div className="preview-time-divider" aria-hidden="true">
+                {timeDivider}
+              </div>
+            ) : null}
             {message._chatterExpandedHeader && onCollapseChatterGroup ? (
               <InternalChatterCollapseBar
                 header={message._chatterExpandedHeader}

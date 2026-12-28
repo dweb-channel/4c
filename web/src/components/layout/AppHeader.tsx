@@ -281,6 +281,7 @@ export function AppHeader({
           <>
             <span
               aria-hidden="true"
+              data-header-divider=""
               className="hidden h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)] @min-[760px]/group-header:block"
             />
             <div className="hidden shrink-0 @min-[760px]/group-header:block">

@@ -519,6 +519,7 @@ function GroupTopMemberTabView({
         {activeMode !== "none" ? (
           <span
             aria-hidden="true"
+            data-tab-underline=""
             className={classNames(
               "pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full",
               activeMode === "primary"
@@ -710,6 +711,7 @@ export function GroupTopTabsBar({
         {isMessagesTabActive ? (
           <span
             aria-hidden="true"
+            data-tab-underline=""
             className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--color-text-primary)]"
           />
         ) : null}
@@ -718,6 +720,7 @@ export function GroupTopTabsBar({
       {hasTrailingSection ? (
         <span
           aria-hidden="true"
+          data-top-tabs-divider=""
           className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--glass-border-subtle)]"
         />
       ) : null}

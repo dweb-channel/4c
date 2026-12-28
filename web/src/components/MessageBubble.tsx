@@ -916,6 +916,30 @@ export const MessageBubble = memo(
       visibleReadStatusEntries.length === 0 &&
       Object.keys(ev._obligation_status ?? {}).some((id) => id !== "user");
     const showAgentState = canShowAgentState && !collapseHeader && !externalSender.isExternal;
+    const nonInternalActorCount = useMemo(
+      () =>
+        actors.filter((actor) => actor && !actor.internal_kind && actor.enabled !== false).length,
+      [actors],
+    );
+    const isPlainUserHead =
+      fromReader &&
+      !externalSender.isExternal &&
+      !externalSender.platformBadge &&
+      !remoteBadgeLabel &&
+      !voiceRelayOrigin &&
+      !toLabel &&
+      !isMail &&
+      !hasSource &&
+      !hasDestination &&
+      !replyMarked &&
+      !pinned &&
+      !showInConversation;
+    const isSingleActorChat =
+      !isUserMessage &&
+      !isCrossGroupMessage &&
+      !isChetSender &&
+      !externalSender.isExternal &&
+      nonInternalActorCount <= 1;
     const messageActionProps = {
       readOnly,
       copyableMessageText,
@@ -940,6 +964,8 @@ export const MessageBubble = memo(
         )}
         data-lcd-row
         data-lcd-user={fromReader || undefined}
+        data-plain-user-head={isPlainUserHead ? "true" : undefined}
+        data-single-actor-chat={isSingleActorChat ? "true" : undefined}
         data-lcd-cross-group={isCrossGroupMessage ? "true" : undefined}
         data-lcd-sideband={isSharedSidebandMessage ? "true" : undefined}
         data-lcd-continued={collapseHeader || undefined}
@@ -1033,7 +1059,10 @@ export const MessageBubble = memo(
         </div>
         {agentStateTooltip}
         <div className="lcd-row-body">
-          <div className={classNames("lcd-row-content", isStreaming ? "lcd-row-streaming" : "")}>
+          <div
+            className={classNames("lcd-row-content", isStreaming ? "lcd-row-streaming" : "")}
+            title={isPlainUserHead ? fullMessageTimestamp : undefined}
+          >
             {bubbleContent}
           </div>
           <MessageRowFooter actions={messageActionProps} status={messageFooter} />

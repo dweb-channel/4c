@@ -13,6 +13,7 @@ import {
   type WorkTimelineTranslator,
 } from "../../components/messageBubble/workRhythmModel";
 import { SmoothDisclosure } from "../../components/ui/SmoothDisclosure";
+import { useGroupStore } from "../../stores";
 import { buildTurnDisclosureKey, useTurnDisclosure } from "../../stores/turnDisclosureStore";
 import { getActorAccentIndex } from "../../types";
 import { normalizeAvatarBadge } from "../../utils/actorAvatarBadge";
@@ -287,6 +288,11 @@ function ActorLiveTurnRow({
   const completedCount = turn.completedTools.length;
   const completedPlanCount = turn.planSteps.filter((step) => step.status === "completed").length;
   const badge = useMemo(() => normalizeAvatarBadge(turn.avatarBadge), [turn.avatarBadge]);
+  const isSingleActorChat = useGroupStore(
+    (state) =>
+      state.actors.filter((actor) => actor && !actor.internal_kind && actor.enabled !== false)
+        .length <= 1,
+  );
 
   const translator = useMemo<WorkTimelineTranslator>(
     () => ({
@@ -387,6 +393,7 @@ function ActorLiveTurnRow({
       <div
         className="message-row lcd-row group"
         data-lcd-row
+        data-single-actor-chat={isSingleActorChat ? "true" : undefined}
         data-lcd-accent={getActorAccentIndex(turn.actorId)}
         data-inline-live-actor={turn.actorId}
         data-inline-live-mode={turn.mode}

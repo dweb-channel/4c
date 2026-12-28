@@ -260,7 +260,10 @@ export function SortableGroupItem({
           onMouseEnter={onWarm}
           onFocus={onWarm}
         >
-          <div className="flex min-w-0 flex-1 flex-col items-start justify-center">
+          <div
+            data-sidebar-group-main=""
+            className="flex min-w-0 flex-1 flex-col items-start justify-center"
+          >
             <span className="flex max-w-full min-w-0 items-center gap-1.5">
               <span
                 data-sidebar-group-name=""

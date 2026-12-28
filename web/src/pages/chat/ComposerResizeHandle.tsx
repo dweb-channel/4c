@@ -40,10 +40,10 @@ export function ComposerResizeHandle({
     >
       <div
         className={classNames(
-          "h-[3px] w-14 rounded-full transition-colors group-hover/composer-resize:h-[5px] group-hover/composer-resize:w-20 group-focus-visible/composer-resize:w-20",
+          "h-[3px] w-14 rounded-full transition-[opacity,width,height,background-color] duration-150 group-hover/composer-resize:h-[4px] group-hover/composer-resize:w-16 group-focus-visible/composer-resize:w-16",
           resizing
-            ? "bg-[var(--color-text-primary)]"
-            : "bg-[var(--glass-border)] group-hover/composer-resize:bg-[var(--color-text-secondary)] group-focus-visible/composer-resize:bg-[var(--color-text-secondary)]",
+            ? "bg-[var(--color-text-primary)] opacity-85"
+            : "bg-[var(--glass-border)] opacity-0 group-hover/composer-resize:bg-[var(--color-text-tertiary)] group-hover/composer-resize:opacity-60 group-focus-visible/composer-resize:bg-[var(--color-text-secondary)] group-focus-visible/composer-resize:opacity-100",
         )}
       />
     </div>

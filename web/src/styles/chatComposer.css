@@ -9,8 +9,17 @@
 [data-composer-compact="true"] [data-composer-recipient-row]:not([data-shared-chat]),
 [data-composer-compact="true"] [data-voice-mobile-status-slot]:empty,
 [data-composer-compact="true"] [data-composer-send-control],
+[data-composer-compact="true"] [data-composer-at-trigger],
+[data-composer-compact="true"] [data-composer-workspace-chip],
+[data-composer-compact="true"] [data-composer-runtime-pill],
 [data-composer-compact="true"] [data-composer-voice] .voice-mobile-only,
 [data-composer-compact="true"] [data-composer-voice] .voice-desktop-controls {
+  display: none;
+}
+
+/* Classic (pixel) theme keeps paperclip & send icons; preview theme swaps to clean + and ↑ */
+[data-composer-attach-icon="preview"],
+[data-composer-send-icon="preview"] {
   display: none;
 }
 [data-composer-compact="true"] [data-voice-mobile-status-slot]:not(:empty) {

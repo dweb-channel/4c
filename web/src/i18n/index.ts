@@ -48,6 +48,15 @@ export const i18nReady = i18n
       lookupQuerystring: "lang",
       lookupLocalStorage: "cccc-language",
       caches: ["localStorage"],
+      convertDetectedLanguage: (lng: string) => {
+        const lower = String(lng || "")
+          .trim()
+          .toLowerCase();
+        if (lower.startsWith("zh")) return "zh";
+        if (lower.startsWith("ja")) return "ja";
+        if (lower.startsWith("en")) return "en";
+        return lng;
+      },
     },
     supportedLngs: SUPPORTED_LANGUAGES,
     nonExplicitSupportedLngs: true,
