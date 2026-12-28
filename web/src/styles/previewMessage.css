@@ -13,11 +13,7 @@
   padding-block: 0.1875rem;
 }
 
-/* 左外挂头像槽（36px）：头像稳稳锚定在阅读列左边界，AI 白卡与顶部用时条向右内收一个头像位，使左右对话重心居中平衡。 */
-:root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]):not([data-inline-live-compact]) {
-  padding-inline-start: 2.25rem;
-}
-
+/* AI 卡片、顶部 24px 头像/用时行与底部悬停操作图标共享同一条 left:0 垂直左基准线（与底部输入框左边缘贯通对齐）。 */
 :root[data-ui-style="preview"] .lcd-row[data-lcd-user] {
   align-items: flex-end;
 }
@@ -26,8 +22,8 @@
   display: flex;
   max-width: 100%;
   min-height: 1.5rem;
-  margin-bottom: 0.25rem;
-  padding-inline-start: 0.125rem;
+  margin-bottom: 0.375rem;
+  padding-inline-start: 0;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
@@ -47,20 +43,46 @@
   display: none;
 }
 
-/* 单成员对话下无额外路由标签时，收起空头行高度：头像左外挂于首行（有节奏条时与「用时 Xs ›」水平同排，无节奏条时与白卡左上侧并排对齐）。 */
-:root[data-ui-style="preview"] .lcd-row[data-plain-ai-head="true"] > .lcd-row-head {
+/* 单成员常规 AI 回复隐藏行内重复时间戳（由居中时间分隔条与卡片 title 承载）。 */
+:root[data-ui-style="preview"] .lcd-row[data-plain-ai-head="true"] > .lcd-row-head .lcd-row-time {
+  display: none;
+}
+
+/* 连续同一 AI 消息且无节奏条时，收起空头行，使上下两张白卡沿左基准线紧凑衔接。 */
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"][data-lcd-continued]:not(
+    :has([data-work-rhythm-bar], [data-inline-live-rhythm])
+  )
+  > .lcd-row-head {
+  display: none;
+}
+
+/* 单成员群无节奏条的首条消息：24px 圆头像稳坐白卡左上角正上方（左边缘与白卡 0px 垂直对齐），右侧配安静浅灰名称标签。 */
+:root[data-ui-style="preview"] .lcd-row[data-single-actor-chat="true"] .lcd-row-name {
+  color: var(--color-text-tertiary);
+  font-size: 0.75rem;
+  font-weight: 450;
+}
+
+/* 单成员群包含节奏用时条（如「用时 1m 12s ›」）时：头像与节奏用时条合并为同一行 24px 顶栏，隐藏重复名称。 */
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"]:not([data-lcd-continued]):has(
+    [data-work-rhythm-bar],
+    [data-inline-live-rhythm]
+  )
+  > .lcd-row-head {
   min-height: 0;
   height: 0;
   margin: 0;
   padding: 0;
 }
 
-:root[data-ui-style="preview"] .lcd-row[data-plain-ai-head="true"] > .lcd-row-head .lcd-row-time {
-  display: none;
-}
-
-/* 单成员对话下顶栏胶囊已明确当前成员，视觉收起冗余重复的成员长名（保持 sr-only 语义与测试可读）。 */
-:root[data-ui-style="preview"] .lcd-row[data-single-actor-chat="true"] .lcd-row-name {
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"]:not([data-lcd-continued]):has(
+    [data-work-rhythm-bar],
+    [data-inline-live-rhythm]
+  )
+  .lcd-row-name {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -72,33 +94,47 @@
   border: 0;
 }
 
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"]:not([data-lcd-continued]):has(
+    [data-work-rhythm-bar],
+    [data-inline-live-rhythm]
+  )
+  .lcd-row-who
+  > .lcd-tile {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.265rem;
+}
+
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"][data-lcd-same-sender]:not([data-lcd-continued]):has(
+    [data-work-rhythm-bar],
+    [data-inline-live-rhythm]
+  )
+  .lcd-row-who
+  > .lcd-tile {
+  top: 0.14rem;
+}
+
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"]:not([data-lcd-continued])
+  :is([data-work-rhythm-bar] > button:first-child, [data-inline-live-rhythm] > div:first-child) {
+  margin-inline-start: 2rem;
+}
+
 :root[data-ui-style="preview"] .lcd-row-who {
   display: inline-flex;
   min-width: 0;
   align-items: center;
-  gap: 0.4375rem;
+  gap: 0.5rem;
   font-weight: 500;
 }
 
 :root[data-ui-style="preview"] .lcd-row-who > .lcd-tile {
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 1.5rem;
+  height: 1.5rem;
   flex: none;
   border-radius: 50%;
-}
-
-:root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-who > .lcd-tile {
-  position: absolute;
-  inset-inline-start: 0;
-  top: 0.1875rem;
-}
-
-/* 无节奏条且无头行时，头像微下移 3px 与白卡首行正文视觉中心对齐；有节奏条时与 24px 节奏条完美水平同排居中。 */
-:root[data-ui-style="preview"]
-  .lcd-row[data-plain-ai-head="true"]:not(:has([data-work-rhythm-bar], [data-inline-live-rhythm]))
-  .lcd-row-who
-  > .lcd-tile {
-  top: 0.375rem;
 }
 
 :root[data-ui-style="preview"] .lcd-row-name {
@@ -144,10 +180,10 @@
   margin-inline-start: 0;
 }
 
-/* AI 纯白圆角卡片向右内收一个头像位后，最大伸展至阅读栏 ~86% 处，与右侧用户气泡形成居中对称重心；短句自然贴合文字。 */
+/* AI 纯白圆角卡片与上方头像共享同一左基准线，最大伸展至阅读栏 ~88% 处，与右侧用户气泡形成舒展呼应；短句自然贴合文字。 */
 :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
   width: fit-content;
-  max-width: min(100%, 53rem);
+  max-width: min(100%, 51rem);
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-inline-live-actor] .lcd-row-body {
@@ -223,40 +259,38 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  /* 桌面端悬停操作条：固定 max-content 单行横排（哪怕短气泡「你好」宽仅 60px 也绝不折成竖列），
-     在 preview 下统一呈现精致纯图标小胶囊条，悬停平滑浮现于卡片下沿且不撑开常规流高度。 */
+  /* 桌面端悬停操作条：去外框胶囊盒子，以无框轻盈纯图标单行平铺于卡片下沿，首颗图标与卡片左基准线严格垂直对齐。 */
   :root[data-ui-style="preview"] .preview-message-actions {
     position: absolute;
-    top: calc(100% + 4px);
-    inset-inline-start: 0;
+    top: calc(100% + 3px);
+    inset-inline-start: -0.375rem;
     z-index: 20;
     width: max-content;
     white-space: nowrap;
-    padding: 2px 3px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--glass-panel-bg) 94%, transparent);
-    border: 1px solid var(--glass-bubble-border);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.05);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
     opacity: 0;
     pointer-events: none;
     transition: opacity 140ms ease;
   }
 
   :root[data-ui-style="preview"].dark .preview-message-actions {
-    background: color-mix(in srgb, var(--color-bg-elevated) 96%, transparent);
-    border-color: rgba(255, 255, 255, 0.1);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
   }
 
   :root[data-ui-style="preview"] .preview-message-footer[data-reader] .preview-message-actions {
     inset-inline-start: auto;
-    inset-inline-end: 0;
+    inset-inline-end: -0.375rem;
   }
 
   :root[data-ui-style="preview"] .preview-message-actions [data-message-actions-inline] {
     flex-wrap: nowrap !important;
     width: max-content;
-    gap: 1px;
+    gap: 2px;
   }
 
   :root[data-ui-style="preview"]
@@ -284,8 +318,17 @@
   :root[data-ui-style="preview"] .preview-message-actions [data-message-actions-inline] button {
     min-height: 1.625rem !important;
     height: 1.625rem !important;
-    padding-inline: 0.425rem !important;
-    border-radius: 7px;
+    padding-inline: 0.375rem !important;
+    border-radius: 6px;
+    color: var(--color-text-tertiary);
+  }
+
+  :root[data-ui-style="preview"]
+    .preview-message-actions
+    [data-message-actions-inline]
+    button:hover {
+    background: var(--glass-tab-bg-hover);
+    color: var(--color-text-primary);
   }
 
   /* 透明热区桥接卡片底边与悬浮操作条，防止鼠标下移点击复制/回复时丢失 hover */
@@ -382,10 +425,6 @@
 }
 
 @media (max-width: 639px) {
-  :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]):not([data-inline-live-compact]) {
-    padding-inline-start: 2rem;
-  }
-
   :root[data-ui-style="preview"] .lcd-row-body {
     max-width: 100%;
     margin-inline-start: 0;
@@ -396,8 +435,8 @@
   }
 
   :root[data-ui-style="preview"] .lcd-row-who > .lcd-tile {
-    width: 1.5rem;
-    height: 1.5rem;
+    width: 1.375rem;
+    height: 1.375rem;
   }
 }
 

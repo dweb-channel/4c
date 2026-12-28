@@ -403,8 +403,8 @@
   --glass-panel-border: rgba(28, 28, 25, 0.075);
 
   --glass-bubble-bg: #ffffff;
-  --glass-bubble-border: rgba(28, 28, 25, 0.065);
-  --glass-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.02), 0 0 0 1px rgba(28, 28, 25, 0.015);
+  --glass-bubble-border: rgba(28, 28, 25, 0.038);
+  --glass-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.018);
 
   --color-border-primary: rgba(28, 28, 25, 0.075);
   --color-border-secondary: rgba(28, 28, 25, 0.14);
@@ -453,7 +453,7 @@
   --preview-raised-shadow: 0 6px 24px rgba(0, 0, 0, 0.038), 0 1px 3px rgba(0, 0, 0, 0.02);
   /* User messages share the same crisp pure-white card elevation on the warm canvas. */
   --preview-bubble-user-bg: #ffffff;
-  --preview-bubble-user-border: rgba(28, 28, 25, 0.065);
+  --preview-bubble-user-border: rgba(28, 28, 25, 0.038);
   --preview-sidebar-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(28, 28, 25, 0.05);
   --preview-inline-code-bg: #f2f2ee;
   --preview-inline-code-border: rgba(28, 28, 25, 0.045);
@@ -482,10 +482,10 @@
   --preview-name-7: #8a6626;
 }
 
-/* 阅读区与输入框居中舒展黄金栏宽（64rem = 1024px，宽屏占比 ~60%），AI 与用户消息在温润暖灰画布上均呈柔和纯白圆角卡片。 */
+/* 阅读区与输入框居中舒展黄金栏宽（58rem = 928px），左右垂直基准线从顶层头像、消息白卡到底部输入框 100% 贯通对齐。 */
 :root[data-ui-style="preview"] .chat-reading-width {
   width: 100%;
-  max-width: 64rem;
+  max-width: 58rem;
   margin-inline: auto;
 }
 
@@ -493,8 +493,8 @@
   background: var(--glass-bubble-bg) !important;
   border: 1px solid var(--glass-bubble-border) !important;
   box-shadow: var(--glass-bubble-shadow) !important;
-  padding: 1.05rem 1.35rem;
-  border-radius: 16px;
+  padding: 0.95rem 1.2rem;
+  border-radius: 12px;
   font-size: 0.89rem;
   line-height: 1.72;
   transition:
@@ -516,8 +516,8 @@
   background: var(--preview-bubble-user-bg) !important;
   border: 1px solid var(--preview-bubble-user-border) !important;
   box-shadow: var(--glass-bubble-shadow) !important;
-  padding: 0.625rem 1.0625rem;
-  border-radius: 15px;
+  padding: 0.5625rem 0.975rem;
+  border-radius: 12px;
   line-height: 1.62;
 }
 
@@ -627,7 +627,7 @@
   display: none !important;
 }
 
-/* Warm, restrained Markdown typography, inline code & code blocks */
+/* Warm, restrained Markdown typography, paragraph breathing cadence, inline code & code blocks */
 :root[data-ui-style="preview"] .markdown-body {
   --tw-prose-body: var(--color-text-primary);
   --tw-prose-headings: var(--color-text-primary);
@@ -638,6 +638,18 @@
   --tw-prose-hr: var(--color-border-primary);
   --tw-prose-th-borders: var(--color-border-secondary);
   --tw-prose-td-borders: var(--color-border-primary);
+}
+
+:root[data-ui-style="preview"]
+  .lcd-row
+  .markdown-body
+  > :is(p, ul, ol, pre, blockquote, .code-block-wrapper, .markdown-table-scroll)
+  + :is(p, ul, ol, pre, blockquote, .code-block-wrapper, .markdown-table-scroll, h1, h2, h3, h4) {
+  margin-top: 0.65em;
+}
+
+:root[data-ui-style="preview"] .lcd-row .markdown-body :is(ul, ol) > li + li {
+  margin-top: 0.25em;
 }
 
 :root[data-ui-style="preview"] .markdown-body :not(pre) > code {
