@@ -556,7 +556,7 @@ export function ChatMembers({
             open ? "w-60" : "w-0",
           )}
         >
-          <div className="flex h-full w-60 flex-col border-l border-[var(--glass-border-subtle)]">
+          <div className="flex h-full w-60 flex-col border-l border-[var(--color-sidebar-border)] bg-[var(--color-sidebar-bg)]">
             <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
               <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2>
               {inviteButton}

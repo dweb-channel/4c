@@ -198,7 +198,7 @@
     "web/src/stores/useUIStore.ts": 767,
     "web/src/styles/previewMessage.css": 616,
     "web/src/styles/previewShell.css": 540,
-    "web/src/styles/previewTheme.css": 1360,
+    "web/src/styles/previewTheme.css": 1353,
     "web/src/types.ts": 1968,
     "web/src/utils/rolePresets.ts": 546,
     "web/src/utils/taskWorkflow.ts": 518
