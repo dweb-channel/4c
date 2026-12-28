@@ -375,8 +375,8 @@ function ActorLiveTurnRow({
     turn.statusKey === "ptyQuestion" ||
     turn.phase === "waiting";
   const isErrorPhase = turn.phase === "error";
-  const hasStreamBody =
-    Boolean(smoothedMarkdown) || turn.planSteps.length > 0 || liveTimelineSteps.length > 0;
+  const showLiveCardSurface =
+    Boolean(smoothedMarkdown) || turn.planSteps.length > 0 || (turn.mode === "structured" && !readOnly);
 
   // 超过 4 步的执行计划默认折叠为当前进行中与相邻步骤，避免长计划挤占过多垂直空间。
   const canCompactPlan = turn.planSteps.length > COMPACT_PLAN_STEP_LIMIT;
@@ -394,6 +394,7 @@ function ActorLiveTurnRow({
         className="message-row lcd-row group"
         data-lcd-row
         data-single-actor-chat={isSingleActorChat ? "true" : undefined}
+        data-plain-ai-head={isSingleActorChat ? "true" : undefined}
         data-lcd-accent={getActorAccentIndex(turn.actorId)}
         data-inline-live-actor={turn.actorId}
         data-inline-live-mode={turn.mode}
@@ -415,210 +416,214 @@ function ActorLiveTurnRow({
           </span>
         </div>
 
-        {/* 与 MessageBubble 保持相同左缩进（2rem）与正文阅读宽度 */}
+        {/* 左外挂头像右侧：顶部极简状态行与白卡外上方同排对齐（与落盘 WorkRhythmBar 1:1 几何同构，0px 跳动） */}
         <div className="lcd-row-body">
-          <div className="lcd-row-content">
-            {/* 顶部极简状态行：6 根 2px 声波节奏条 + 柔和微光状态 + 独立等宽计时 + PTY 终端微胶囊 */}
-            <div className={hasStreamBody ? "mb-1.5" : "mb-0.5"} data-inline-live-rhythm>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                <button
-                  type="button"
-                  disabled={!canToggleHeaderProcess}
-                  aria-expanded={canToggleHeaderProcess ? headerDisclosureExpanded : undefined}
-                  onClick={() => canToggleHeaderProcess && setThoughtExpanded((prev) => !prev)}
+          <div
+            className={showLiveCardSurface || timelineExpanded ? "mb-1.5" : "mb-0"}
+            data-inline-live-rhythm
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              <button
+                type="button"
+                disabled={!canToggleHeaderProcess}
+                aria-expanded={canToggleHeaderProcess ? headerDisclosureExpanded : undefined}
+                onClick={() => canToggleHeaderProcess && setThoughtExpanded((prev) => !prev)}
+                className={classNames(
+                  "group/rhythm inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[12px] leading-4 transition-colors",
+                  canToggleHeaderProcess
+                    ? "cursor-pointer hover:text-[var(--color-text-primary)]"
+                    : "cursor-default",
+                )}
+              >
+                <span
+                  aria-hidden="true"
                   className={classNames(
-                    "group/rhythm inline-flex min-h-6 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-[12px] leading-4 transition-colors",
-                    canToggleHeaderProcess
-                      ? "cursor-pointer hover:text-[var(--color-text-primary)]"
-                      : "cursor-default",
+                    "inline-flex h-3 shrink-0 items-center gap-[2px]",
+                    isErrorPhase
+                      ? "text-rose-500/80 dark:text-rose-400/80"
+                      : isAttentionTerminal
+                        ? "workbench-rhythm-live text-amber-600/85 dark:text-amber-400/85"
+                        : "workbench-rhythm-bars workbench-rhythm-live",
                   )}
                 >
+                  {RHYTHM_BAR_HEIGHTS.map((h, index) => (
+                    <i
+                      key={index}
+                      className="block w-[2px] rounded-full bg-current"
+                      style={{ height: `${h}px` }}
+                    />
+                  ))}
+                </span>
+                <span
+                  className={classNames(
+                    "min-w-0 truncate",
+                    isErrorPhase
+                      ? "text-rose-600 dark:text-rose-400"
+                      : isAttentionTerminal
+                        ? "font-medium text-amber-700 dark:text-amber-300"
+                        : "workbench-live-shimmer font-medium",
+                  )}
+                >
+                  {calmActionHeadline}
+                </span>
+                {elapsed ? (
                   <span
-                    aria-hidden="true"
-                    className={classNames(
-                      "inline-flex h-3 shrink-0 items-center gap-[2px]",
-                      isErrorPhase
-                        ? "text-rose-500/80 dark:text-rose-400/80"
-                        : isAttentionTerminal
-                          ? "workbench-rhythm-live text-amber-600/85 dark:text-amber-400/85"
-                          : "workbench-rhythm-bars workbench-rhythm-live",
-                    )}
+                    className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--color-text-tertiary)]"
+                    data-inline-live-elapsed
                   >
-                    {RHYTHM_BAR_HEIGHTS.map((h, index) => (
-                      <i
-                        key={index}
-                        className="block w-[2px] rounded-full bg-current"
-                        style={{ height: `${h}px` }}
-                      />
-                    ))}
-                  </span>
-                  <span
-                    className={classNames(
-                      "min-w-0 truncate",
-                      isErrorPhase
-                        ? "text-rose-600 dark:text-rose-400"
-                        : isAttentionTerminal
-                          ? "font-medium text-amber-700 dark:text-amber-300"
-                          : "workbench-live-shimmer font-medium",
-                    )}
-                  >
-                    {calmActionHeadline}
-                  </span>
-                  {elapsed ? (
-                    <span
-                      className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums text-[var(--color-text-tertiary)]"
-                      data-inline-live-elapsed
-                    >
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      <span>{elapsed}</span>
+                    <span aria-hidden="true" className="opacity-50">
+                      ·
                     </span>
-                  ) : null}
-                  {canToggleHeaderProcess ? (
-                    headerDisclosureExpanded ? (
-                      <ChevronDown className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-70" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-60 transition-opacity group-hover/rhythm:opacity-95" />
-                    )
-                  ) : null}
-                </button>
-
-                {turn.needsTerminalFallback ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenRuntimeActor(turn.actorId)}
-                    data-inline-live-terminal-btn
-                    className={classNames(
-                      "inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none transition-colors active:scale-[0.98]",
-                      isErrorPhase
-                        ? "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-300 dark:hover:bg-rose-400/20"
-                        : isAttentionTerminal
-                          ? "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
-                          : "border-black/[0.08] bg-black/[0.03] text-[var(--color-text-secondary)] hover:border-black/[0.15] hover:bg-black/[0.06] hover:text-[var(--color-text-primary)] dark:border-white/[0.09] dark:bg-white/[0.04] dark:hover:border-white/[0.18] dark:hover:bg-white/[0.08]",
-                    )}
-                  >
-                    <Terminal className="h-3 w-3 shrink-0 opacity-80" strokeWidth={1.8} />
-                    <span>{t("inlineLive.openTerminal", { defaultValue: "Open terminal" })}</span>
-                  </button>
+                    <span>{elapsed}</span>
+                  </span>
                 ) : null}
-              </div>
+                {canToggleHeaderProcess ? (
+                  headerDisclosureExpanded ? (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-70" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0 text-[var(--color-text-tertiary)] opacity-60 transition-opacity group-hover/rhythm:opacity-95" />
+                  )
+                ) : null}
+              </button>
 
-              {/* 思考过程折叠区：与落盘 WorkRhythmBar 共享 disclosureKey，限高独立滚动 */}
-              {hasThoughtDisclosure ? (
-                <SmoothDisclosure open={thoughtExpanded}>
-                  <div
-                    className="mt-1 ml-1 max-h-60 overflow-y-auto border-l border-[var(--color-border-primary)] pl-2.5 pr-1 text-[11.5px] whitespace-pre-wrap break-words leading-5 text-[var(--color-text-tertiary)]"
-                    data-inline-live-thought
-                  >
-                    {turn.thoughtText}
-                  </div>
-                </SmoothDisclosure>
+              {turn.needsTerminalFallback ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenRuntimeActor(turn.actorId)}
+                  data-inline-live-terminal-btn
+                  className={classNames(
+                    "inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none transition-colors active:scale-[0.98]",
+                    isErrorPhase
+                      ? "border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-300 dark:hover:bg-rose-400/20"
+                      : isAttentionTerminal
+                        ? "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+                        : "border-black/[0.08] bg-black/[0.03] text-[var(--color-text-secondary)] hover:border-black/[0.15] hover:bg-black/[0.06] hover:text-[var(--color-text-primary)] dark:border-white/[0.09] dark:bg-white/[0.04] dark:hover:border-white/[0.18] dark:hover:bg-white/[0.08]",
+                  )}
+                >
+                  <Terminal className="h-3 w-3 shrink-0 opacity-80" strokeWidth={1.8} />
+                  <span>{t("inlineLive.openTerminal", { defaultValue: "Open terminal" })}</span>
+                </button>
               ) : null}
             </div>
 
-            {/* Structured / ACP 实时直出「活体时间线」：0→1 步平滑展开、进入最终正文平滑收折进顶部摘要 */}
-            <SmoothDisclosure
-              open={timelineExpanded}
-              className={classNames("duration-[200ms]", timelineExpanded ? "mb-2" : "mb-0")}
-            >
-              {liveTimelineSteps.length > 0 ? (
-                <div data-inline-live-tools>
-                  <WorkStepTimeline
-                    steps={liveTimelineSteps}
-                    previewLimit={LIVE_TIMELINE_PREVIEW_LIMIT}
-                    disclosurePrefix={disclosureKey}
-                    live
-                  />
+            {/* 思考过程折叠区：与落盘 WorkRhythmBar 共享 disclosureKey，限高独立滚动 */}
+            {hasThoughtDisclosure ? (
+              <SmoothDisclosure open={thoughtExpanded}>
+                <div
+                  className="mt-1 ml-1 max-h-60 overflow-y-auto border-l border-[var(--color-border-primary)] pl-2.5 pr-1 text-[11.5px] whitespace-pre-wrap break-words leading-5 text-[var(--color-text-tertiary)]"
+                  data-inline-live-thought
+                >
+                  {turn.thoughtText}
                 </div>
-              ) : null}
-            </SmoothDisclosure>
+              </SmoothDisclosure>
+            ) : null}
+          </div>
 
-            {/* 去重卡片框后的轻量执行计划：1.5px 细竖线 + 一行进度，超过 4 步可收折 */}
-            {turn.planSteps.length > 0 && (
-              <div
-                className="mb-2 ml-1 border-l-[1.5px] border-[var(--color-border-secondary)] pl-2.5 text-xs"
-                data-inline-live-plan
-              >
-                <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--color-text-secondary)]">
-                  <ListChecks className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-tertiary)]" />
-                  <span className="tabular-nums">
-                    {t("inlineLive.planProgress", {
-                      done: completedPlanCount,
-                      total: turn.planSteps.length,
-                      defaultValue: `Plan · ${completedPlanCount}/${turn.planSteps.length}`,
-                    })}
-                  </span>
-                  {canCompactPlan ? (
-                    <button
-                      type="button"
-                      onClick={() => setPlanExpanded((prev) => !prev)}
-                      className="ml-1 text-[11px] font-normal text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
-                    >
-                      {planExpanded
-                        ? t("inlineLive.collapseSteps", { defaultValue: "Collapse" })
-                        : t("inlineLive.showAllSteps", {
-                            count: turn.planSteps.length,
-                            defaultValue: `Show all (${turn.planSteps.length})`,
-                          })}
-                    </button>
-                  ) : null}
-                </div>
-                <ul className="space-y-1">
-                  {visiblePlanSteps.map((step, idx) => (
-                    <li
-                      key={`${idx}:${step.content}`}
-                      className="flex items-start gap-2 leading-5"
-                      data-inline-plan-status={step.status}
-                    >
-                      <span className="mt-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                        {step.status === "completed" ? (
-                          <Check
-                            className="h-3 w-3 text-[var(--color-text-primary)]"
-                            strokeWidth={2.2}
-                          />
-                        ) : step.status === "in_progress" ? (
-                          <span className="inline-block h-2 w-2 rounded-full bg-[var(--color-text-primary)]" />
-                        ) : (
-                          <Circle className="h-2.5 w-2.5 text-[var(--color-text-tertiary)] opacity-60" />
-                        )}
-                      </span>
-                      <span
-                        className={classNames(
-                          "min-w-0 flex-1 break-words",
-                          step.status === "completed"
-                            ? "text-[var(--color-text-tertiary)] line-through decoration-[var(--color-border-primary)]"
-                            : step.status === "in_progress"
-                              ? "font-medium text-[var(--color-text-primary)]"
-                              : "text-[var(--color-text-secondary)]",
-                        )}
-                      >
-                        {step.content}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* 流式 Markdown 正文：稳定块缓存 + 轻量入场淡入，与落盘 MessageBubble 0px 跳动 */}
-            {smoothedMarkdown ? (
-              <div ref={markdownContainerRef}>
-                <StreamingMarkdownBody content={smoothedMarkdown} isDark={isDark} />
+          {/* Structured / ACP 实时直出「活体时间线」：0→1 步平滑展开、进入最终正文平滑收折进顶部摘要 */}
+          <SmoothDisclosure
+            open={timelineExpanded}
+            className={classNames("duration-[200ms]", timelineExpanded ? "mb-2" : "mb-0")}
+          >
+            {liveTimelineSteps.length > 0 ? (
+              <div data-inline-live-tools>
+                <WorkStepTimeline
+                  steps={liveTimelineSteps}
+                  previewLimit={LIVE_TIMELINE_PREVIEW_LIMIT}
+                  disclosurePrefix={disclosureKey}
+                  live
+                />
               </div>
             ) : null}
+          </SmoothDisclosure>
 
-            {/* 结构化权限与交互确认控件（适用于 ACP 与原生 Structured 模式） */}
-            {turn.mode === "structured" && !readOnly && (
-              <ActorAcpControls
-                groupId={groupId}
-                actorId={turn.actorId}
-                visible
-                readOnly={readOnly}
-                permissionsOnly
-              />
-            )}
-          </div>
+          {showLiveCardSurface ? (
+            <div className="lcd-row-content">
+              {/* 去重卡片框后的轻量执行计划：1.5px 细竖线 + 一行进度，超过 4 步可收折 */}
+              {turn.planSteps.length > 0 && (
+                <div
+                  className="mb-2 ml-1 border-l-[1.5px] border-[var(--color-border-secondary)] pl-2.5 text-xs"
+                  data-inline-live-plan
+                >
+                  <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--color-text-secondary)]">
+                    <ListChecks className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-tertiary)]" />
+                    <span className="tabular-nums">
+                      {t("inlineLive.planProgress", {
+                        done: completedPlanCount,
+                        total: turn.planSteps.length,
+                        defaultValue: `Plan · ${completedPlanCount}/${turn.planSteps.length}`,
+                      })}
+                    </span>
+                    {canCompactPlan ? (
+                      <button
+                        type="button"
+                        onClick={() => setPlanExpanded((prev) => !prev)}
+                        className="ml-1 text-[11px] font-normal text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
+                      >
+                        {planExpanded
+                          ? t("inlineLive.collapseSteps", { defaultValue: "Collapse" })
+                          : t("inlineLive.showAllSteps", {
+                              count: turn.planSteps.length,
+                              defaultValue: `Show all (${turn.planSteps.length})`,
+                            })}
+                      </button>
+                    ) : null}
+                  </div>
+                  <ul className="space-y-1">
+                    {visiblePlanSteps.map((step, idx) => (
+                      <li
+                        key={`${idx}:${step.content}`}
+                        className="flex items-start gap-2 leading-5"
+                        data-inline-plan-status={step.status}
+                      >
+                        <span className="mt-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                          {step.status === "completed" ? (
+                            <Check
+                              className="h-3 w-3 text-[var(--color-text-primary)]"
+                              strokeWidth={2.2}
+                            />
+                          ) : step.status === "in_progress" ? (
+                            <span className="inline-block h-2 w-2 rounded-full bg-[var(--color-text-primary)]" />
+                          ) : (
+                            <Circle className="h-2.5 w-2.5 text-[var(--color-text-tertiary)] opacity-60" />
+                          )}
+                        </span>
+                        <span
+                          className={classNames(
+                            "min-w-0 flex-1 break-words",
+                            step.status === "completed"
+                              ? "text-[var(--color-text-tertiary)] line-through decoration-[var(--color-border-primary)]"
+                              : step.status === "in_progress"
+                                ? "font-medium text-[var(--color-text-primary)]"
+                                : "text-[var(--color-text-secondary)]",
+                          )}
+                        >
+                          {step.content}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* 流式 Markdown 正文：稳定块缓存 + 轻量入场淡入，与落盘 MessageBubble 0px 跳动 */}
+              {smoothedMarkdown ? (
+                <div ref={markdownContainerRef}>
+                  <StreamingMarkdownBody content={smoothedMarkdown} isDark={isDark} />
+                </div>
+              ) : null}
+
+              {/* 结构化权限与交互确认控件（适用于 ACP 与原生 Structured 模式） */}
+              {turn.mode === "structured" && !readOnly && (
+                <ActorAcpControls
+                  groupId={groupId}
+                  actorId={turn.actorId}
+                  visible
+                  readOnly={readOnly}
+                  permissionsOnly
+                />
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
@@ -698,7 +703,7 @@ function CompactMultiTurnRow({
 
   return (
     <div ref={rowRef} data-message-row="true" className="pb-3" data-inline-live-compact-group>
-      <div className="message-row lcd-row group" data-lcd-row>
+      <div className="message-row lcd-row group" data-lcd-row data-inline-live-compact="">
         <div className="lcd-row-body">
           <div className="lcd-row-content">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

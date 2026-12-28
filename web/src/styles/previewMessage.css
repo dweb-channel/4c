@@ -10,7 +10,12 @@
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
-  padding-block: 0.5rem;
+  padding-block: 0.25rem;
+}
+
+/* 左外挂头像槽（36px）：头像稳稳锚定在阅读列左边界，AI 白卡与顶部用时条向右内收一个头像位，使左右对话重心居中平衡。 */
+:root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]):not([data-inline-live-compact]) {
+  padding-inline-start: 2.25rem;
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-lcd-user] {
@@ -20,8 +25,8 @@
 :root[data-ui-style="preview"] .lcd-row-head {
   display: flex;
   max-width: 100%;
-  min-height: 1.625rem;
-  margin-bottom: 0.35rem;
+  min-height: 1.5rem;
+  margin-bottom: 0.25rem;
   padding-inline-start: 0.125rem;
   min-width: 0;
   flex-wrap: wrap;
@@ -40,7 +45,19 @@
   display: none;
 }
 
-/* 单成员对话下顶栏胶囊已明确当前成员，视觉收起冗余重复的成员长名（保持 sr-only 语义与测试可读），仅保留精致小圆头像与悬停淡显时间。 */
+/* 单成员对话下无额外路由标签时，收起空头行高度：头像左外挂于首行（有节奏条时与「用时 Xs ›」水平同排，无节奏条时与白卡左上侧并排对齐）。 */
+:root[data-ui-style="preview"] .lcd-row[data-plain-ai-head="true"] > .lcd-row-head {
+  min-height: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+:root[data-ui-style="preview"] .lcd-row[data-plain-ai-head="true"] > .lcd-row-head .lcd-row-time {
+  display: none;
+}
+
+/* 单成员对话下顶栏胶囊已明确当前成员，视觉收起冗余重复的成员长名（保持 sr-only 语义与测试可读）。 */
 :root[data-ui-style="preview"] .lcd-row[data-single-actor-chat="true"] .lcd-row-name {
   position: absolute;
   width: 1px;
@@ -53,17 +70,6 @@
   border: 0;
 }
 
-:root[data-ui-style="preview"] .lcd-row[data-single-actor-chat="true"] .lcd-row-time {
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-
-:root[data-ui-style="preview"]
-  .lcd-row[data-single-actor-chat="true"]:is(:hover, :focus-within)
-  .lcd-row-time {
-  opacity: 0.72;
-}
-
 :root[data-ui-style="preview"] .lcd-row-who {
   display: inline-flex;
   min-width: 0;
@@ -73,10 +79,24 @@
 }
 
 :root[data-ui-style="preview"] .lcd-row-who > .lcd-tile {
-  width: 1.375rem;
-  height: 1.375rem;
+  width: 1.625rem;
+  height: 1.625rem;
   flex: none;
   border-radius: 50%;
+}
+
+:root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-who > .lcd-tile {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.1875rem;
+}
+
+/* 无节奏条且无头行时，头像微下移 3px 与白卡首行正文视觉中心对齐；有节奏条时与 24px 节奏条完美水平同排居中。 */
+:root[data-ui-style="preview"]
+  .lcd-row[data-plain-ai-head="true"]:not(:has([data-work-rhythm-bar], [data-inline-live-rhythm]))
+  .lcd-row-who
+  > .lcd-tile {
+  top: 0.375rem;
 }
 
 :root[data-ui-style="preview"] .lcd-row-name {
@@ -115,16 +135,17 @@
 }
 
 :root[data-ui-style="preview"] .lcd-row-body {
+  position: relative;
   width: fit-content;
   max-width: min(100%, 54rem);
   min-width: 0;
   margin-inline-start: 0;
 }
 
-/* AI 纯白圆角卡片与上方头像左边缘对齐：短句自然贴合文字不留大片空尾，长文/列表/代码块舒展至阅读栏宽；实时进度态保持适度最小宽度。 */
+/* AI 纯白圆角卡片向右内收一个头像位后，最大伸展至阅读栏 ~86% 处，与右侧用户气泡形成居中对称重心；短句自然贴合文字。 */
 :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
   width: fit-content;
-  max-width: min(100%, 54rem);
+  max-width: min(100%, 53rem);
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-inline-live-actor] .lcd-row-body {
@@ -132,7 +153,7 @@
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-lcd-user] .lcd-row-body {
-  max-width: min(76%, 38rem);
+  max-width: min(74%, 40rem);
   margin-inline: 0;
 }
 
@@ -211,9 +232,28 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  /* 桌面端悬停操作条脱离常规流高度，消除每条消息下方 28px 的幽灵空洞，使上下对话间距 1:1 均匀紧凑；悬停时平滑浮现于卡片下沿。 */
   :root[data-ui-style="preview"] .preview-message-actions {
+    position: absolute;
+    top: calc(100% + 2px);
+    inset-inline-start: 0.25rem;
+    z-index: 10;
     opacity: 0;
+    pointer-events: none;
     transition: opacity 140ms ease;
+  }
+
+  :root[data-ui-style="preview"] .preview-message-footer[data-reader] .preview-message-actions {
+    inset-inline-start: auto;
+    inset-inline-end: 0.25rem;
+  }
+
+  /* 透明热区桥接卡片底边与悬浮操作条，防止鼠标下移点击复制/回复时丢失 hover */
+  :root[data-ui-style="preview"] .preview-message-actions::before {
+    content: "";
+    position: absolute;
+    inset: -8px -6px -4px;
+    z-index: -1;
   }
 
   :root[data-ui-style="preview"]
@@ -225,6 +265,7 @@
     )
     .preview-message-actions {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -291,13 +332,17 @@
 }
 
 @media (max-width: 639px) {
+  :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]):not([data-inline-live-compact]) {
+    padding-inline-start: 2rem;
+  }
+
   :root[data-ui-style="preview"] .lcd-row-body {
     max-width: 100%;
     margin-inline-start: 0;
   }
 
   :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
-    width: 100%;
+    max-width: 100%;
   }
 
   :root[data-ui-style="preview"] .lcd-row-who > .lcd-tile {

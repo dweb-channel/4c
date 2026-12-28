@@ -2111,7 +2111,7 @@ export function ChatTab({
                               webModelDeliveryStatusByEventId={webModelDeliveryStatuses.rows}
                               viewKey={chatViewKey}
                               topInsetPx={overlayMobileChrome ? mobileReadingChromeHeightPx : 0}
-                              bottomInsetPx={chatWindowProps || hasChatFilter ? 0 : 40}
+                              bottomInsetPx={chatWindowProps || hasChatFilter ? 0 : 12}
                               collapseInternalChatter={
                                 (directMember ? true : collapseInternalChatter) &&
                                 !hasChatFilter &&

@@ -830,16 +830,18 @@ export const MessageBubble = memo(
       isStreaming,
       isUserMessage,
     ]);
+    const hasWorkRhythm =
+      bubbleTurnTrace.activities.length > 0 || Boolean(bubbleTurnTrace.thoughtText);
+    const workRhythmHeader = hasWorkRhythm ? (
+      <WorkRhythmBar
+        activities={bubbleTurnTrace.activities}
+        thoughtText={bubbleTurnTrace.thoughtText}
+        disclosureKey={turnDisclosureKey}
+        messageTs={String(ev.ts || "")}
+      />
+    ) : null;
     const bubbleContent = (
       <>
-        {bubbleTurnTrace.activities.length > 0 || bubbleTurnTrace.thoughtText ? (
-          <WorkRhythmBar
-            activities={bubbleTurnTrace.activities}
-            thoughtText={bubbleTurnTrace.thoughtText}
-            disclosureKey={turnDisclosureKey}
-            messageTs={String(ev.ts || "")}
-          />
-        ) : null}
         <MessageBubbleBody
           event={ev}
           messageContent={
@@ -940,6 +942,19 @@ export const MessageBubble = memo(
       !isChetSender &&
       !externalSender.isExternal &&
       nonInternalActorCount <= 1;
+    const isPlainAiHead =
+      isSingleActorChat &&
+      !collapseHeader &&
+      !remoteBadgeLabel &&
+      !externalSender.platformBadge &&
+      !voiceRelayOrigin &&
+      !toLabel &&
+      !isMail &&
+      !hasSource &&
+      !hasDestination &&
+      !replyMarked &&
+      !pinned &&
+      !showInConversation;
     const messageActionProps = {
       readOnly,
       copyableMessageText,
@@ -966,6 +981,7 @@ export const MessageBubble = memo(
         data-lcd-user={fromReader || undefined}
         data-plain-user-head={isPlainUserHead ? "true" : undefined}
         data-single-actor-chat={isSingleActorChat ? "true" : undefined}
+        data-plain-ai-head={isPlainAiHead ? "true" : undefined}
         data-lcd-cross-group={isCrossGroupMessage ? "true" : undefined}
         data-lcd-sideband={isSharedSidebandMessage ? "true" : undefined}
         data-lcd-continued={collapseHeader || undefined}
@@ -1059,9 +1075,10 @@ export const MessageBubble = memo(
         </div>
         {agentStateTooltip}
         <div className="lcd-row-body">
+          {workRhythmHeader}
           <div
             className={classNames("lcd-row-content", isStreaming ? "lcd-row-streaming" : "")}
-            title={isPlainUserHead ? fullMessageTimestamp : undefined}
+            title={isPlainUserHead || isPlainAiHead ? fullMessageTimestamp : undefined}
           >
             {bubbleContent}
           </div>

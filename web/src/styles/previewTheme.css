@@ -311,17 +311,17 @@
   --preview-choice-hover-border: rgba(255, 255, 255, 0.14);
 }
 
-/* Light: warm paper canvas (#F7F7F5) paired with a soft warm-grey rail (#EFEFED) and
+/* Light: warm paper canvas (#F3F3EF) paired with a soft warm-grey rail (#EBEBEA) and
    pure-white elevated cards (#FFFFFF) — calm, tactile hierarchy inspired by Cindy. */
 :root[data-ui-style="preview"]:not(.dark) {
-  --color-body-bg: #efefed;
-  --color-sidebar-bg: #efefed;
-  --color-sidebar-border: rgba(28, 28, 25, 0.045);
-  --color-chat-bg: #f7f7f5;
+  --color-body-bg: #ebebea;
+  --color-sidebar-bg: #ebebea;
+  --color-sidebar-border: rgba(28, 28, 25, 0.05);
+  --color-chat-bg: #f3f3ef;
 
-  --color-bg-primary: #f7f7f5;
-  --color-bg-secondary: #efefed;
-  --color-bg-tertiary: #e6e6e2;
+  --color-bg-primary: #f3f3ef;
+  --color-bg-secondary: #ebebea;
+  --color-bg-tertiary: #e2e2de;
   --color-bg-elevated: #ffffff;
 
   --glass-panel-bg: #ffffff;
@@ -411,10 +411,10 @@
   --preview-name-7: #8a6626;
 }
 
-/* 阅读区与输入框居中舒展限宽（920px），AI 与用户消息在温润暖灰画布上均呈柔和纯白圆角卡片。 */
+/* 阅读区与输入框居中舒展黄金栏宽（64rem = 1024px，宽屏占比 ~60%），AI 与用户消息在温润暖灰画布上均呈柔和纯白圆角卡片。 */
 :root[data-ui-style="preview"] .chat-reading-width {
   width: 100%;
-  max-width: 57.5rem;
+  max-width: 64rem;
   margin-inline: auto;
 }
 
@@ -745,19 +745,19 @@
 }
 
 :root[data-ui-style="preview"] [data-message-row="true"] {
-  padding-bottom: 0.5rem;
+  padding-bottom: 0.625rem;
 }
 
 :root[data-ui-style="preview"] .lcd-row {
-  padding-block: 0.25rem;
+  padding-block: 0.1875rem;
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-lcd-same-sender] {
-  padding-top: 0.125rem;
+  padding-top: 0.0625rem;
 }
 
 :root[data-ui-style="preview"] .preview-message-footer {
-  margin-top: 0.25rem;
+  margin-top: 0.125rem;
 }
 
 :root[data-ui-style="preview"] .preview-message-actions button {
