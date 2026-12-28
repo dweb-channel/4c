@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { LedgerEvent } from "../../types";
-import { getMessageRowGrouping } from "./grouping";
+import { getMessageRowGrouping, shouldShowPreviewTimeDivider } from "./grouping";
 
 function message(by: string, ts: string, data: Record<string, unknown> = {}): LedgerEvent {
   return {
@@ -108,5 +108,23 @@ describe("message row grouping", () => {
       compactSpacing: false,
       sameSender: false,
     });
+  });
+
+  it("shows preview time dividers on the first message and after >= 5 minute gaps", () => {
+    const first = message("user", "2026-11-02T15:00:00Z");
+    const withinFiveMin = message("claude", "2026-11-02T15:04:59Z");
+    const afterFiveMin = message("user", "2026-11-02T15:09:59Z");
+    const notice: LedgerEvent = {
+      id: "n2",
+      kind: "system.notify",
+      by: "system",
+      ts: "2026-11-02T15:20:00Z",
+      data: {},
+    };
+
+    expect(shouldShowPreviewTimeDivider(undefined, first)).toBe(true);
+    expect(shouldShowPreviewTimeDivider(first, withinFiveMin)).toBe(false);
+    expect(shouldShowPreviewTimeDivider(withinFiveMin, afterFiveMin)).toBe(true);
+    expect(shouldShowPreviewTimeDivider(first, notice)).toBe(false);
   });
 });

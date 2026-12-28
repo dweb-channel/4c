@@ -165,27 +165,32 @@ export function CreateGroupModal({
       titleId="create-group-title"
       title={
         <div>
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">{modalTitle}</h2>
-          <div className="text-sm mt-1 text-[var(--color-text-muted)]">{modalSubtitle}</div>
+          <h2 className="text-[1.0625rem] font-semibold tracking-tight text-[var(--color-text-primary)]">
+            {modalTitle}
+          </h2>
+          <div className="mt-0.5 text-[13px] text-[var(--color-text-tertiary)]">
+            {modalSubtitle}
+          </div>
         </div>
       }
       closeAriaLabel={t("common:close")}
-      panelClassName={`w-full h-full sm:max-h-[calc(100vh-4rem)] ${existingActive ? "sm:h-[calc(100vh-4rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-xl"}`}
+      headerClassName="!border-b-0 !pb-3"
+      panelClassName={`create-group-modal w-full h-full overflow-hidden sm:max-h-[calc(100vh-4rem)] ${existingActive ? "sm:h-[calc(100vh-4rem)] sm:w-[min(100vw-2rem,72rem)] sm:max-w-[72rem]" : "sm:h-auto sm:max-w-[33rem]"}`}
       modalRef={modalRef}
       footerActions={
         activeTab === "blank" ? (
-          <div className="flex flex-col-reverse gap-3 pb-2 sm:flex-row sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
               type="button"
-              variant="secondary"
-              className="w-full sm:w-auto transition-all ease-spring duration-300"
+              variant="ghost"
+              className="h-9 w-full rounded-[9px] px-4 text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] sm:w-auto"
               onClick={onCancelAndReset}
             >
               {t("common:cancel")}
             </Button>
             <Button
               type="button"
-              className="w-full sm:w-auto font-semibold transition-all ease-spring duration-300"
+              className="h-9 w-full rounded-[9px] px-4 font-medium shadow-none disabled:bg-[var(--glass-tab-bg)] disabled:text-[var(--color-text-muted)] disabled:opacity-100 sm:w-auto"
               onClick={onCreateGroup}
               disabled={!createGroupPath.trim() || creating}
             >
@@ -197,6 +202,7 @@ export function CreateGroupModal({
     >
       <ActorConfigTabs
         fill
+        segmented
         hideTabs={existingActive && pairing}
         ariaLabel={modalTitle}
         activeId={activeTab}
@@ -207,45 +213,18 @@ export function CreateGroupModal({
             label: t("createGroup.blankStart"),
             disabledReason: switchingDisabledReason,
             panel: (
-              <div className="p-6 space-y-5 overflow-y-auto min-h-0 flex-1 bg-[var(--color-bg-primary)]">
-                {dirSuggestions.length > 0 && !createGroupPath && (
-                  <div>
-                    <div className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]">
-                      {t("createGroup.quickSelect")}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {dirSuggestions.slice(0, 6).map((s) => (
-                        <button
-                          key={s.path}
-                          type="button"
-                          title={s.path}
-                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] glass-card"
-                          onClick={() => {
-                            setCreateGroupPath(s.path);
-                            setCreateGroupName(directoryNameFromPath(s.path));
-                            onFetchDirContents(s.path);
-                          }}
-                        >
-                          <span className="shrink-0 text-[var(--color-text-tertiary)]">
-                            {renderDirSuggestionIcon(s)}
-                          </span>
-                          <span className="truncate font-medium">{suggestionLabel(s)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pt-4 pb-5 sm:px-6">
                 <div>
                   <label
                     htmlFor={pathInputId}
-                    className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]"
+                    className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]"
                   >
                     {t("createGroup.projectDirectory")}
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2">
                     <Input
                       id={pathInputId}
-                      className="flex-1 font-mono"
+                      className="h-10 flex-1 rounded-[10px] font-mono text-[13px]"
                       value={createGroupPath}
                       onChange={(e) => {
                         setCreateGroupPath(e.target.value);
@@ -266,12 +245,43 @@ export function CreateGroupModal({
                     <Button
                       type="button"
                       variant="secondary"
+                      className="h-10 shrink-0 rounded-[10px] px-3.5 text-[13px] font-medium shadow-none"
                       onClick={() => onFetchDirContents(createGroupPath || "~")}
                     >
                       {t("createGroup.browse")}
                     </Button>
                   </div>
-                  <div className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  {dirSuggestions.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {dirSuggestions.slice(0, 6).map((s) => {
+                        const isPicked = createGroupPath.trim() === s.path;
+                        return (
+                          <button
+                            key={s.path}
+                            type="button"
+                            title={s.path}
+                            aria-pressed={isPicked}
+                            className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                              isPicked
+                                ? "border-[var(--preview-selected-border)] bg-[var(--preview-selected-bg)] font-medium text-[var(--color-text-primary)]"
+                                : "border-transparent bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+                            }`}
+                            onClick={() => {
+                              setCreateGroupPath(s.path);
+                              setCreateGroupName(directoryNameFromPath(s.path));
+                              onFetchDirContents(s.path);
+                            }}
+                          >
+                            <span className="shrink-0 opacity-75">
+                              {renderDirSuggestionIcon(s)}
+                            </span>
+                            <span className="truncate">{suggestionLabel(s)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="mt-2 text-xs text-[var(--color-text-tertiary)]">
                     {t("createGroup.pathAutoCreateHint")}
                   </div>
                 </div>
@@ -297,12 +307,13 @@ export function CreateGroupModal({
                 <div>
                   <label
                     htmlFor={groupNameInputId}
-                    className="block text-xs font-medium mb-2 text-[var(--color-text-muted)]"
+                    className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]"
                   >
                     {t("createGroup.groupName")}
                   </label>
                   <Input
                     id={groupNameInputId}
+                    className="h-10 rounded-[10px]"
                     value={createGroupName}
                     onChange={(e) => setCreateGroupName(e.target.value)}
                     onKeyDown={handleBlankKeyDown}
@@ -335,7 +346,7 @@ export function CreateGroupModal({
             disabledReason: entryDisabledReason ?? switchingDisabledReason,
             panel:
               (joinActive || joinVisited) && !creating && canSelectGroup && onSelectGroup ? (
-                <div className="min-h-0 flex-1 overflow-y-auto p-6">
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5 sm:px-6">
                   <JoinSharedGroupForm
                     active={joinActive}
                     showIntro={false}

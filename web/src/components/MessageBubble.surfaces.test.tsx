@@ -840,3 +840,67 @@ it("renders native external senders for user, system, and bridge IDs without dup
   expect(host.querySelector(".lcd-row-name")?.textContent).toBe("Chet");
   expect([...host.querySelectorAll(".lcd-row-head > .lcd-tag")]).toHaveLength(0);
 });
+
+it("keeps data-plain-ai-head active on consecutive single-actor AI messages while clearing it in multi-actor or filtered views", async () => {
+  const soloActor: Actor = { id: "solo", runtime: "antigravity", title: "Solo", enabled: true };
+  const peerActor: Actor = { id: "peer", runtime: "claude", title: "Peer", enabled: true };
+  const ev: LedgerEvent = {
+    id: "ai-2",
+    kind: "chat.message",
+    by: "solo",
+    ts: "2026-12-28T06:00:00Z",
+    data: { text: "Second consecutive reply", to: ["user"], message_mode: "send" },
+  };
+
+  await act(async () =>
+    root.render(
+      <MessageBubble
+        event={ev}
+        actorById={new Map([["solo", soloActor]])}
+        actors={[soloActor]}
+        displayNameMap={new Map([["solo", "Solo"]])}
+        agentState={null}
+        taskById={new Map()}
+        isDark={false}
+        groupId="g1"
+        groupLabelById={{}}
+        collapseHeader
+        sameSender
+        suppressDirectRoute
+        onReply={() => undefined}
+        onShowRecipients={() => undefined}
+      />,
+    ),
+  );
+  const row = host.querySelector("[data-lcd-row]");
+  expect(row?.getAttribute("data-single-actor-chat")).toBe("true");
+  expect(row?.getAttribute("data-plain-ai-head")).toBe("true");
+
+  await act(async () =>
+    root.render(
+      <MessageBubble
+        event={ev}
+        actorById={
+          new Map([
+            ["solo", soloActor],
+            ["peer", peerActor],
+          ])
+        }
+        actors={[soloActor, peerActor]}
+        displayNameMap={new Map([["solo", "Solo"]])}
+        agentState={null}
+        taskById={new Map()}
+        isDark={false}
+        groupId="g1"
+        groupLabelById={{}}
+        collapseHeader
+        sameSender
+        suppressDirectRoute
+        onReply={() => undefined}
+        onShowRecipients={() => undefined}
+      />,
+    ),
+  );
+  expect(host.querySelector("[data-lcd-row]")?.getAttribute("data-single-actor-chat")).toBeNull();
+  expect(host.querySelector("[data-lcd-row]")?.getAttribute("data-plain-ai-head")).toBeNull();
+});

@@ -348,7 +348,10 @@ export function ChatComposer({
     return rootFontSize / 16;
   };
 
+  const readIsPreviewUiStyle = () =>
+    typeof document !== "undefined" && document.documentElement.dataset.uiStyle === "preview";
   const [rootFontScale, setRootFontScale] = useState(readRootFontScale);
+  const [isPreviewUiStyle, setIsPreviewUiStyle] = useState(readIsPreviewUiStyle);
   const footerRef = useRef<HTMLElement>(null);
   const composerResize = useComposerHeightResize({
     footerRef,
@@ -357,8 +360,6 @@ export function ChatComposer({
     enabled: !compactMode,
     scale: rootFontScale,
   });
-  const isPreviewUiStyle =
-    typeof document !== "undefined" && document.documentElement.dataset.uiStyle === "preview";
   const composerFontSize = (isSmallScreen ? 15 : isPreviewUiStyle ? 14 : 13) * rootFontScale;
   const composerLineHeight = (isSmallScreen ? 22 : isPreviewUiStyle ? 22 : 20) * rootFontScale;
   const minComposerHeight = compactMode
@@ -516,9 +517,13 @@ export function ChatComposer({
   useEffect(() => {
     const observer = new MutationObserver(() => {
       setRootFontScale(readRootFontScale());
+      setIsPreviewUiStyle(readIsPreviewUiStyle());
     });
 
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-ui-style"],
+    });
     return () => observer.disconnect();
   }, []);
 
@@ -1031,16 +1036,42 @@ export function ChatComposer({
     return parts[parts.length - 1] || clean;
   }, [pathRoot]);
   const primaryTargetActor = useMemo(() => {
+    if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return null;
     if (directRecipientId) {
       return actors.find((actor) => actor.id === directRecipientId) ?? null;
     }
-    if (toTokens.length === 1 && !toTokens[0].startsWith("@")) {
-      const picked = actors.find((actor) => actor.id === toTokens[0]);
-      if (picked) return picked;
+    if (toTokens.length > 0) {
+      if (toTokens.length !== 1) return null;
+      const token = toTokens[0];
+      if (!token.startsWith("@")) {
+        return actors.find((actor) => actor.id === token) ?? null;
+      }
+      if (token === "@foreman") {
+        return nonInternalLocalActors.find((actor) => actor.role === "foreman") ?? null;
+      }
+      if (token === "@all" && nonInternalLocalActors.length === 1) {
+        return nonInternalLocalActors[0];
+      }
+      return null;
+    }
+    if (sharedChat) {
+      return sharedDefaultRecipientId
+        ? (actors.find((actor) => actor.id === sharedDefaultRecipientId) ?? null)
+        : null;
     }
     if (nonInternalLocalActors.length === 1) return nonInternalLocalActors[0];
     return nonInternalLocalActors.find((actor) => actor.role === "foreman") ?? null;
-  }, [actors, directRecipientId, nonInternalLocalActors, toTokens]);
+  }, [
+    actors,
+    destGroupId,
+    directRecipientId,
+    fixedReply,
+    nonInternalLocalActors,
+    selectedGroupId,
+    sharedChat,
+    sharedDefaultRecipientId,
+    toTokens,
+  ]);
   const runtimePillInfo = useMemo(() => {
     if (!primaryTargetActor) return null;
     const rawRt = String(
@@ -1523,13 +1554,13 @@ export function ChatComposer({
             <div
               data-composer-action-bar
               className={classNames(
-                "flex flex-wrap items-center gap-1.5 px-1.5 @max-[320px]/composer:gap-x-1 @max-[320px]/composer:px-1 @min-[600px]/composer:flex-nowrap @min-[600px]/composer:justify-between @min-[600px]/composer:gap-2 @min-[600px]/composer:px-2",
+                "flex flex-wrap items-center gap-1.5 px-1.5 @max-[320px]/composer:gap-x-1 @max-[320px]/composer:px-1 @min-[480px]/composer:flex-nowrap @min-[480px]/composer:justify-between @min-[480px]/composer:gap-2 @min-[480px]/composer:px-2",
                 compactViewport ? "pb-1.5 pt-0" : "pb-2 pt-1",
               )}
             >
               <div
                 data-composer-action-group
-                className="contents @min-[600px]/composer:flex @min-[600px]/composer:min-w-0 @min-[600px]/composer:flex-1 @min-[600px]/composer:items-center @min-[600px]/composer:gap-1.5"
+                className="contents @min-[480px]/composer:flex @min-[480px]/composer:min-w-0 @min-[480px]/composer:flex-1 @min-[480px]/composer:items-center @min-[480px]/composer:gap-1.5"
               >
                 <label
                   htmlFor={attachDisabled ? undefined : fileInputId}
@@ -1582,7 +1613,7 @@ export function ChatComposer({
                   <span
                     data-composer-workspace-chip
                     title={pathRoot}
-                    className="hidden max-w-[13.5rem] items-center gap-1.5 truncate rounded-lg bg-[var(--glass-tab-bg)] px-2.5 py-1 text-xs text-[var(--color-text-secondary)] @min-[540px]/composer:inline-flex"
+                    className="hidden max-w-[11.5rem] min-w-0 shrink items-center gap-1.5 truncate rounded-lg bg-[var(--glass-tab-bg)] px-2.5 py-1 text-xs text-[var(--color-text-secondary)] @min-[580px]/composer:inline-flex"
                   >
                     <FolderIcon
                       size={13}
@@ -1602,7 +1633,7 @@ export function ChatComposer({
                     onClick={() => useModalStore.getState().openActorEditor(runtimePillInfo.actor)}
                     title={`${runtimePillInfo.actorTitle} · ${runtimePillInfo.runtimeLabel}${runtimePillInfo.modeLabel ? ` (${runtimePillInfo.modeLabel})` : ""}`}
                     aria-label={`${runtimePillInfo.actorTitle} · ${runtimePillInfo.runtimeLabel}`}
-                    className="hidden h-7 max-w-[14rem] items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50 @min-[600px]/composer:ml-auto @min-[480px]/composer:inline-flex"
+                    className="hidden h-7 max-w-[13.5rem] min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-50 @min-[480px]/composer:ml-auto @min-[480px]/composer:inline-flex"
                   >
                     <span
                       aria-hidden="true"
@@ -1628,8 +1659,8 @@ export function ChatComposer({
                 <div
                   data-composer-voice
                   className={classNames(
-                    "min-w-0 shrink-0 @min-[600px]/composer:shrink",
-                    !runtimePillInfo && "@min-[600px]/composer:ml-auto",
+                    "min-w-0 shrink-0 @min-[480px]/composer:shrink",
+                    !runtimePillInfo && "@min-[480px]/composer:ml-auto",
                   )}
                 >
                   <LazyVoiceSecretaryComposerControl
@@ -1651,7 +1682,7 @@ export function ChatComposer({
                 </div>
               </div>
 
-              <div className="ml-auto flex shrink-0 items-center @min-[600px]/composer:ml-0">
+              <div className="ml-auto flex shrink-0 items-center @min-[480px]/composer:ml-0">
                 <ComposerSendControl
                   onSend={onSendMessage}
                   busy={busy === "send" || sendInFlight}

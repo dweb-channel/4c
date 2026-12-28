@@ -944,7 +944,6 @@ export const MessageBubble = memo(
       nonInternalActorCount <= 1;
     const isPlainAiHead =
       isSingleActorChat &&
-      !collapseHeader &&
       !remoteBadgeLabel &&
       !externalSender.platformBadge &&
       !voiceRelayOrigin &&

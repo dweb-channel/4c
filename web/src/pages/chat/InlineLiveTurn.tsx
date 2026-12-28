@@ -288,11 +288,19 @@ function ActorLiveTurnRow({
   const completedCount = turn.completedTools.length;
   const completedPlanCount = turn.planSteps.filter((step) => step.status === "completed").length;
   const badge = useMemo(() => normalizeAvatarBadge(turn.avatarBadge), [turn.avatarBadge]);
-  const isSingleActorChat = useGroupStore(
-    (state) =>
-      state.actors.filter((actor) => actor && !actor.internal_kind && actor.enabled !== false)
-        .length <= 1,
-  );
+  const isSingleActorChat = useGroupStore((state) => {
+    const activeActors =
+      !state.selectedGroupId || state.selectedGroupId === groupId ? state.actors : [];
+    if (activeActors.length > 0) {
+      return (
+        activeActors.filter((actor) => actor && !actor.internal_kind && actor.enabled !== false)
+          .length <= 1
+      );
+    }
+    const summaryActors =
+      state.groups.find((group) => group.group_id === groupId)?.actor_summaries ?? [];
+    return summaryActors.filter((actor) => actor && actor.enabled !== false).length <= 1;
+  });
 
   const translator = useMemo<WorkTimelineTranslator>(
     () => ({

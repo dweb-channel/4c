@@ -10,7 +10,7 @@
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
-  padding-block: 0.25rem;
+  padding-block: 0.1875rem;
 }
 
 /* 左外挂头像槽（36px）：头像稳稳锚定在阅读列左边界，AI 白卡与顶部用时条向右内收一个头像位，使左右对话重心居中平衡。 */
@@ -178,19 +178,8 @@
 :root[data-ui-style="preview"] .lcd-row-content {
   min-width: 0;
   max-width: 100%;
-  padding: 1.05rem 1.35rem;
-  border: 1px solid var(--glass-bubble-border);
-  border-radius: 1rem;
-  background: var(--glass-bubble-bg);
-  box-shadow: var(--glass-bubble-shadow);
   color: var(--color-text-primary);
-  font-size: 0.89rem;
-  line-height: 1.72;
   overflow-wrap: anywhere;
-}
-
-:root[data-ui-style="preview"] .lcd-row[data-lcd-user] .lcd-row-content {
-  border-radius: 0.9375rem;
 }
 
 /* Cindy 风格安静居中对话时间分隔线（仅在 preview 现代主题显示，像素主题保持原样） */
@@ -251,6 +240,12 @@
     opacity: 0;
     pointer-events: none;
     transition: opacity 140ms ease;
+  }
+
+  :root[data-ui-style="preview"].dark .preview-message-actions {
+    background: color-mix(in srgb, var(--color-bg-elevated) 96%, transparent);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
   }
 
   :root[data-ui-style="preview"] .preview-message-footer[data-reader] .preview-message-actions {

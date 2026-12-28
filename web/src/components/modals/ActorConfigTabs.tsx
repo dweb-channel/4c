@@ -16,6 +16,7 @@ interface ActorConfigTabsProps {
   onChange: (id: string) => void;
   fill?: boolean;
   hideTabs?: boolean;
+  segmented?: boolean;
 }
 
 export function ActorConfigTabs({
@@ -25,6 +26,7 @@ export function ActorConfigTabs({
   onChange,
   fill,
   hideTabs,
+  segmented = false,
 }: ActorConfigTabsProps) {
   const baseId = useId();
   const available = tabs.filter((tab) => !tab.disabledReason);
@@ -57,10 +59,16 @@ export function ActorConfigTabs({
 
   return (
     <div className={fill ? "flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0"}>
-      <div hidden={hideTabs} className="shrink-0">
+      <div
+        hidden={hideTabs}
+        data-segmented-tabs={segmented ? "true" : undefined}
+        className={segmented ? "shrink-0 px-5 pt-1 pb-1 sm:px-6" : "shrink-0"}
+      >
         <UnderlineTabs
           ariaLabel={ariaLabel}
           idBase={baseId}
+          fill={segmented}
+          showDivider={!segmented}
           tabs={tabs.map((tab) => ({
             id: tab.id,
             label: tab.label,

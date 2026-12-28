@@ -206,9 +206,73 @@
   display: none;
 }
 
-/* Inputs inside a dialog sit one step off its surface: lifted in dark, inset in light. */
+/* Inputs inside a dialog sit one step off its surface: lifted in dark, inset in light,
+   with a single soft focus halo instead of a harsh double-outline ring. */
+:root[data-ui-style="preview"] {
+  --focus-ring: 0 0 0 3px rgba(28, 28, 25, 0.06);
+}
+
+:root[data-ui-style="preview"].dark {
+  --focus-ring: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
 :root[data-ui-style="preview"] :is(.glass-modal, [role="dialog"]) .glass-input {
   background: var(--preview-field-bg);
+  border-color: var(--color-border-primary);
+}
+
+:root[data-ui-style="preview"] :is(.glass-modal, [role="dialog"]) .glass-input:focus {
+  background: var(--preview-modal-bg);
+  border-color: var(--color-border-focus);
+  box-shadow: var(--focus-ring);
+}
+
+/* Quiet borderless modal close button & clean unified create-group modal chrome */
+:root[data-ui-style="preview"] [data-modal-close] {
+  min-width: 2rem;
+  min-height: 2rem;
+  width: 2rem;
+  height: 2rem;
+  border-color: transparent !important;
+  background: transparent !important;
+  border-radius: 9px;
+}
+
+:root[data-ui-style="preview"] [data-modal-close]:not(:disabled):hover {
+  background: var(--glass-tab-bg-hover) !important;
+}
+
+:root[data-ui-style="preview"] .create-group-modal > .glass-header {
+  background: transparent !important;
+  border-top-color: transparent !important;
+  padding-top: 0.375rem !important;
+}
+
+/* Segmented capsule track for modal mode switchers (e.g. Create Group tabs) */
+:root[data-ui-style="preview"] [data-segmented-tabs="true"] [data-underline-tabs] {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: var(--preview-field-bg);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+:root[data-ui-style="preview"] [data-segmented-tabs="true"] [role="tab"] {
+  min-height: 2rem;
+  padding: 0.25rem 0.625rem;
+  border-bottom-width: 0 !important;
+  border-radius: 7px;
+  font-size: 0.8125rem;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+:root[data-ui-style="preview"] [data-segmented-tabs="true"] [role="tab"][aria-selected="true"] {
+  background: var(--preview-segment-bg);
+  color: var(--color-text-primary);
+  box-shadow: var(--preview-segment-shadow);
 }
 
 /* Section cards inside modals */
@@ -310,6 +374,16 @@
   --preview-choice-border: rgba(255, 255, 255, 0.08);
   --preview-choice-hover-bg: rgba(255, 255, 255, 0.035);
   --preview-choice-hover-border: rgba(255, 255, 255, 0.14);
+
+  /* Dark member names: eight soft luminous inks legible against graphite cards. */
+  --preview-name-0: #7eb2dc;
+  --preview-name-1: #96a4e6;
+  --preview-name-2: #b49ce6;
+  --preview-name-3: #d696c6;
+  --preview-name-4: #72bccd;
+  --preview-name-5: #72c2b2;
+  --preview-name-6: #92c48a;
+  --preview-name-7: #d4b06a;
 }
 
 /* Light: warm paper canvas (#F3F3EF) paired with a soft warm-grey rail (#EBEBEA) and
@@ -553,7 +627,19 @@
   display: none !important;
 }
 
-/* Warm, restrained inline code & code blocks so technical paragraphs flow naturally */
+/* Warm, restrained Markdown typography, inline code & code blocks */
+:root[data-ui-style="preview"] .markdown-body {
+  --tw-prose-body: var(--color-text-primary);
+  --tw-prose-headings: var(--color-text-primary);
+  --tw-prose-bold: var(--color-text-primary);
+  --tw-prose-quotes: var(--color-text-secondary);
+  --tw-prose-counters: var(--color-text-tertiary);
+  --tw-prose-bullets: var(--color-text-tertiary);
+  --tw-prose-hr: var(--color-border-primary);
+  --tw-prose-th-borders: var(--color-border-secondary);
+  --tw-prose-td-borders: var(--color-border-primary);
+}
+
 :root[data-ui-style="preview"] .markdown-body :not(pre) > code {
   background-color: var(--preview-inline-code-bg);
   border: 1px solid var(--preview-inline-code-border);
@@ -745,10 +831,6 @@
   padding-bottom: 0.625rem;
 }
 
-:root[data-ui-style="preview"] .lcd-row {
-  padding-block: 0.1875rem;
-}
-
 :root[data-ui-style="preview"] .lcd-row[data-lcd-same-sender] {
   padding-top: 0.0625rem;
 }
@@ -768,7 +850,7 @@
 }
 
 :root[data-ui-style="preview"] .glass-modal {
-  border-radius: 14px;
+  border-radius: 18px;
 }
 
 /* Unread counts: a muted warm chip instead of saturated amber. */
