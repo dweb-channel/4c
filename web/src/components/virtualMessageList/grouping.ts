@@ -87,14 +87,37 @@ export function formatTurnDuration(deltaMs: number): string {
 const MAX_EXPLICIT_REPLY_TURN_MS = 2 * 60 * 60 * 1000;
 const MAX_ADJACENT_USER_TURN_MS = 30 * 60 * 1000;
 
+function isUserPromptAddressedToActor(data: ChatMessageData | undefined, actorId: string): boolean {
+  if (!Array.isArray(data?.to) || data.to.length === 0) return true;
+  const targets = data.to.map((item) => String(item || "").trim()).filter(Boolean);
+  if (targets.length === 0) return true;
+  return targets.some(
+    (target) =>
+      target === actorId ||
+      target === "@all" ||
+      target === "all" ||
+      target === "@foreman" ||
+      target === "@peers",
+  );
+}
+
 /**
  * Computes end-to-end turn elapsed labels (e.g. "6s", "1m 12s") for agent replies
- * from ledger timestamps (`reply_to` target timestamp or immediately preceding user prompt).
+ * from ledger timestamps (`reply_to` target timestamp or preceding user prompt).
  */
 export function computeMessageTurnDurations(messages: readonly ChatDisplayEvent[]): string[] {
   const tsById = new Map<string, number>();
   for (const msg of messages) {
-    if (!msg || msg._chatterGroup || !msg.id || !msg.ts) continue;
+    if (!msg) continue;
+    if (msg._chatterGroup?.events) {
+      for (const inner of msg._chatterGroup.events) {
+        if (!inner?.id || !inner.ts) continue;
+        const innerMs = Date.parse(String(inner.ts));
+        if (Number.isFinite(innerMs)) tsById.set(String(inner.id).trim(), innerMs);
+      }
+      continue;
+    }
+    if (!msg.id || !msg.ts) continue;
     const ms = Date.parse(String(msg.ts));
     if (Number.isFinite(ms)) tsById.set(String(msg.id).trim(), ms);
   }
@@ -105,9 +128,18 @@ export function computeMessageTurnDurations(messages: readonly ChatDisplayEvent[
       return "";
     }
     const by = String(msg.by || "").trim();
-    if (!by || by === "user" || by === "system" || by === "svc:chet") return "";
+    if (!by || by === "user" || by === "system" || by === "svc:chet" || by.startsWith("connect:")) {
+      return "";
+    }
     const data = msg.data as ChatMessageData | undefined;
-    if (data?.source_user_id || data?.source_user_name) return "";
+    if (
+      data?.source_user_id ||
+      data?.source_user_name ||
+      data?.src_group_id ||
+      data?.dst_group_id
+    ) {
+      return "";
+    }
 
     const currentMs = Date.parse(String(msg.ts));
     if (!Number.isFinite(currentMs)) return "";
@@ -124,20 +156,26 @@ export function computeMessageTurnDurations(messages: readonly ChatDisplayEvent[
       return "";
     }
 
-    const prev = index > 0 ? messages[index - 1] : undefined;
-    if (
-      prev &&
-      !prev._chatterGroup &&
-      prev.kind === "chat.message" &&
-      String(prev.by || "").trim() === "user" &&
-      prev.ts
-    ) {
-      const prevMs = Date.parse(String(prev.ts));
-      if (Number.isFinite(prevMs)) {
-        const delta = currentMs - prevMs;
-        if (delta >= 200 && delta <= MAX_ADJACENT_USER_TURN_MS) {
-          return formatTurnDuration(delta);
+    // Fallback for PTY / send-without-reply_to: walk back across folded internal chatter
+    // to find the triggering user prompt, stopping if this actor already replied or another user turn passed.
+    for (let cursor = index - 1; cursor >= 0 && index - cursor <= 8; cursor--) {
+      const candidate = messages[cursor];
+      if (!candidate) continue;
+      if (candidate._chatterGroup) continue;
+      if (candidate.kind !== "chat.message") continue;
+      const candidateBy = String(candidate.by || "").trim();
+      if (candidateBy === by) break;
+      if (candidateBy === "user") {
+        const candidateData = candidate.data as ChatMessageData | undefined;
+        if (!candidate.ts || !isUserPromptAddressedToActor(candidateData, by)) return "";
+        const prevMs = Date.parse(String(candidate.ts));
+        if (Number.isFinite(prevMs)) {
+          const delta = currentMs - prevMs;
+          if (delta >= 200 && delta <= MAX_ADJACENT_USER_TURN_MS) {
+            return formatTurnDuration(delta);
+          }
         }
+        return "";
       }
     }
     return "";

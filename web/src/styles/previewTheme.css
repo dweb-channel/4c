@@ -208,14 +208,6 @@
 
 /* Inputs inside a dialog sit one step off its surface: lifted in dark, inset in light,
    with a single soft focus halo instead of a harsh double-outline ring. */
-:root[data-ui-style="preview"] {
-  --focus-ring: 0 0 0 3px rgba(28, 28, 25, 0.06);
-}
-
-:root[data-ui-style="preview"].dark {
-  --focus-ring: 0 0 0 3px rgba(255, 255, 255, 0.08);
-}
-
 :root[data-ui-style="preview"] :is(.glass-modal, [role="dialog"]) .glass-input {
   background: var(--preview-field-bg);
   border-color: var(--color-border-primary);
@@ -326,6 +318,7 @@
   --glass-bg-hover: #27272c;
   --glass-bg-active: #303036;
   --color-border-focus: rgba(255, 255, 255, 0.28);
+  --focus-ring: 0 0 0 3px rgba(255, 255, 255, 0.08);
 
   --color-accent-primary: #e4e4e7;
   --primary-foreground: #141415;
@@ -421,6 +414,7 @@
   --glass-bg-hover: #f2f2ef;
   --glass-bg-active: #e8e8e4;
   --color-border-focus: rgba(28, 28, 25, 0.35);
+  --focus-ring: 0 0 0 3px rgba(28, 28, 25, 0.06);
 
   /* The one solid accent: warm near-black ink with crisp white text. */
   --color-accent-primary: #1d1d1b;

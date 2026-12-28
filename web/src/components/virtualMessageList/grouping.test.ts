@@ -148,5 +148,53 @@ describe("message row grouping", () => {
       "",
       "31s",
     ]);
+
+    // Walks across folded _chatterGroup rows, ignores prompts addressed strictly to another actor, and skips cross-group relays
+    const uToPeerA = {
+      ...message("user", "2026-11-02T15:10:00.000Z", { to: ["peer-a"] }),
+      id: "u-pa",
+    };
+    const foldedChatter = {
+      id: "chatter-1",
+      kind: "chat.message",
+      by: "foreman",
+      ts: "2026-11-02T15:10:05.000Z",
+      data: {},
+      _chatterGroup: {
+        groupId: "cg-1",
+        events: [
+          {
+            ...message("foreman", "2026-11-02T15:10:05.000Z", { to: ["peer-a"] }),
+            id: "inner-dispatch",
+          },
+        ],
+        senders: ["foreman"],
+        recipients: ["peer-a"],
+      },
+    };
+    const peerBUnrelated = { ...message("peer-b", "2026-11-02T15:10:12.000Z"), id: "pb-1" };
+    const peerAReply = { ...message("peer-a", "2026-11-02T15:10:20.000Z"), id: "pa-1" };
+    const peerAReplyInner = {
+      ...message("peer-a", "2026-11-02T15:10:29.000Z", { reply_to: "inner-dispatch" }),
+      id: "pa-2",
+    };
+    const crossGroupRelay = {
+      ...message("claude", "2026-11-02T15:10:35.000Z", {
+        reply_to: "u-pa",
+        src_group_id: "g_other",
+      }),
+      id: "xg-1",
+    };
+
+    expect(
+      computeMessageTurnDurations([
+        uToPeerA,
+        foldedChatter,
+        peerBUnrelated,
+        peerAReply,
+        peerAReplyInner,
+        crossGroupRelay,
+      ]),
+    ).toEqual(["", "", "", "20s", "24s", ""]);
   });
 });
