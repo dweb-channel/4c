@@ -132,9 +132,9 @@ export function MessageRows({
           const message = messages[virtualRow.index];
           const previous = virtualRow.index > 0 ? messages[virtualRow.index - 1] : undefined;
           const grouping = getMessageRowGrouping(previous, message);
-        const timeDivider = shouldShowPreviewTimeDivider(previous, message)
-          ? formatMessageTimestamp(message.ts)
-          : "";
+          const timeDivider = shouldShowPreviewTimeDivider(previous, message)
+            ? formatMessageTimestamp(message.ts)
+            : "";
           return (
             <VirtualMessageRow
               {...common}

@@ -280,7 +280,8 @@
   --glass-tab-bg-hover: rgba(255, 255, 255, 0.085);
   --glass-tab-bg-active: #232327;
   --glass-tab-border-active: rgba(255, 255, 255, 0.1);
-  --glass-tab-shadow-active: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --glass-tab-shadow-active:
+    0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 
   --preview-modal-bg: #19191b;
   --preview-modal-border: rgba(255, 255, 255, 0.08);
@@ -366,24 +367,20 @@
   --glass-tab-bg-hover: rgba(28, 28, 25, 0.075);
   --glass-tab-bg-active: #ffffff;
   --glass-tab-border-active: rgba(28, 28, 25, 0.07);
-  --glass-tab-shadow-active:
-    0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(28, 28, 25, 0.055);
+  --glass-tab-shadow-active: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(28, 28, 25, 0.055);
 
   --preview-modal-bg: #ffffff;
   --preview-modal-border: rgba(28, 28, 25, 0.085);
-  --preview-modal-shadow:
-    0 24px 64px -16px rgba(28, 28, 25, 0.2), 0 2px 6px rgba(28, 28, 25, 0.05);
+  --preview-modal-shadow: 0 24px 64px -16px rgba(28, 28, 25, 0.2), 0 2px 6px rgba(28, 28, 25, 0.05);
   --preview-field-bg: #f6f6f3;
   --preview-card-bg: #fbfbfa;
   --preview-card-border: rgba(28, 28, 25, 0.07);
   --preview-card-shadow: 0 1px 2px rgba(28, 28, 25, 0.03);
-  --preview-raised-shadow:
-    0 6px 24px rgba(0, 0, 0, 0.038), 0 1px 3px rgba(0, 0, 0, 0.02);
+  --preview-raised-shadow: 0 6px 24px rgba(0, 0, 0, 0.038), 0 1px 3px rgba(0, 0, 0, 0.02);
   /* User messages share the same crisp pure-white card elevation on the warm canvas. */
   --preview-bubble-user-bg: #ffffff;
   --preview-bubble-user-border: rgba(28, 28, 25, 0.065);
-  --preview-sidebar-active-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(28, 28, 25, 0.05);
+  --preview-sidebar-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(28, 28, 25, 0.05);
   --preview-inline-code-bg: #f2f2ee;
   --preview-inline-code-border: rgba(28, 28, 25, 0.045);
   --preview-inline-code-fg: #363632;

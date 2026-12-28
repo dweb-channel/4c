@@ -1048,9 +1048,7 @@ export function ChatComposer({
     ).trim();
     if (!rawRt) return null;
     const rawLabel =
-      String(primaryTargetActor.model_label || "").trim() ||
-      RUNTIME_INFO[rawRt]?.label ||
-      rawRt;
+      String(primaryTargetActor.model_label || "").trim() || RUNTIME_INFO[rawRt]?.label || rawRt;
     const runtimeLabel = rawLabel.replace(/\s+CLI$/i, "");
     const rawMode = String(
       primaryTargetActor.effective_runtime_mode ||
@@ -1555,7 +1553,11 @@ export function ChatComposer({
                     }
                   }}
                 >
-                  <AttachmentIcon data-composer-attach-icon="classic" size={18} aria-hidden="true" />
+                  <AttachmentIcon
+                    data-composer-attach-icon="classic"
+                    size={18}
+                    aria-hidden="true"
+                  />
                   <PlusIcon
                     data-composer-attach-icon="preview"
                     size={17}

@@ -376,7 +376,9 @@ function ActorLiveTurnRow({
     turn.phase === "waiting";
   const isErrorPhase = turn.phase === "error";
   const showLiveCardSurface =
-    Boolean(smoothedMarkdown) || turn.planSteps.length > 0 || (turn.mode === "structured" && !readOnly);
+    Boolean(smoothedMarkdown) ||
+    turn.planSteps.length > 0 ||
+    (turn.mode === "structured" && !readOnly);
 
   // 超过 4 步的执行计划默认折叠为当前进行中与相邻步骤，避免长计划挤占过多垂直空间。
   const canCompactPlan = turn.planSteps.length > COMPACT_PLAN_STEP_LIMIT;

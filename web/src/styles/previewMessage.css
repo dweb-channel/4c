@@ -41,7 +41,9 @@
 }
 
 /* 普通本人用户消息隐藏头顶多余的 "You 19:49" 行（对话时间改由时间分隔条与悬停呈现），保留跨群/外部平台/置顶/筛选跳转等有信息量的头部。 */
-:root[data-ui-style="preview"] .lcd-row[data-lcd-user][data-plain-user-head="true"] > .lcd-row-head {
+:root[data-ui-style="preview"]
+  .lcd-row[data-lcd-user][data-plain-user-head="true"]
+  > .lcd-row-head {
   display: none;
 }
 
@@ -300,7 +302,12 @@
   }
 
   :root[data-ui-style="preview"]
-    [data-message-row]:is(:hover, :focus-within, :has([data-state="open"]), :has([aria-expanded="true"])) {
+    [data-message-row]:is(
+      :hover,
+      :focus-within,
+      :has([data-state="open"]),
+      :has([aria-expanded="true"])
+    ) {
     z-index: 25;
   }
 

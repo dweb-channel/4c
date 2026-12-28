@@ -252,6 +252,11 @@ export const LCD_GLYPH_PATHS = {
   "list-checks": [
     "M2 6h2v2H2zm2 2h2v2H4zm2-2h2v2H6zm2-2h2v2H8zm4 2h10v2H12zM2 16h2v2H2zm2 2h2v2H4zm2-2h2v2H6zm2-2h2v2H8zm4 2h10v2H12z",
   ],
+  "arrow-up": ["M11 12H5v-2h2V8h2V6h2V4h2v2h2v2h2v2h2v2h-6v8h-2v-8Z"],
+  forward: ["M6 20h6v-2H6v2Zm-2-2h2v-8H4v8Zm10-4h2v-2h2v-2h2V8h-2V6h-2V4h-2v4H6v2h8v4Z"],
+  "at-sign": [
+    "M6 2h12v2H6zM4 4h2v2H4zm14 0h2v2h-2zM2 6h2v12H2zm18 0h2v8h-2zm-2 8h2v2h-2zm-2 0h2v2h-2zM8 8h6v2H8zm0 6h6v2H8zM6 10h2v4H6zm8-2h2v6h-2zM4 18h2v2H4zm2 2h10v2H6z",
+  ],
 } as const;
 
 export type LcdGlyphName = keyof typeof LCD_GLYPH_PATHS;
