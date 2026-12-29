@@ -13,7 +13,7 @@
 
 让 Codex 修复问题，Claude Code 审查改动。需要你决定时，手机上就能答复。对话和任务记录保存在你的电脑上。
 
-**[下载 Mac 版 · v0.5.1][dmg]** · [SHA-256 校验][sum]<br>
+**[下载 Mac 版 · v0.5.3][dmg]** · [SHA-256 校验][sum]<br>
 Apple 芯片 · macOS 13+ · 已签名并通过 Apple 公证
 
 [命令行和网页端](#命令行和网页端) · [全部下载][all] · [使用文档][docs]
@@ -31,9 +31,9 @@ Apple 芯片 · macOS 13+ · 已签名并通过 Apple 公证
 
 打开 [DMG][dmg]，将 **4C.app** 拖到「应用程序」后启动。使用 v0.5.0 的用户需手动安装一次，之后即可在应用内更新。
 
-当前源码构建的桌面版与命令行共用本机后台和工作组。打开应用就会按需启动后台。旧桌面版独立创建的工作组可在菜单栏「本机后台 → 独立空间（旧版数据）」中查看。使用上面的 v0.5.1 安装包时，仍需先启动原有后台才能复用它。
+桌面版与命令行共用本机后台和工作组。打开应用就会按需启动后台。旧桌面版独立创建的工作组可在菜单栏「本机后台 → 独立空间（旧版数据）」中查看。
 
-在菜单栏选择「主机 → 添加 CCCC 主机…」或按 `⌘⇧N` 添加另一台电脑。用 `⌘1` 到 `⌘9` 切换，`⌘1` 返回本机。想并排看两个项目，在「管理主机…」中选「新窗口」。[查看 Mac 使用说明][mac-guide]
+在菜单栏选择「主机 → 添加主机…」或按 `⌘⇧N` 添加另一台电脑。用 `⌘1` 到 `⌘9` 切换，`⌘1` 返回本机。想并排看两个项目，在「管理主机…」中选「新窗口」。[查看 Mac 使用说明][mac-guide]
 
 ### 命令行和网页端
 
@@ -187,8 +187,8 @@ cd 4c
 
 [问题反馈][issues] · [参与贡献](CONTRIBUTING.md) · [Discord][discord] · [Telegram][telegram] · [Apache 2.0](LICENSE)
 
-[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg
-[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg.sha256
+[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg
+[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg.sha256
 [all]: https://github.com/dweb-channel/4c/releases/latest
 [docs]: https://dweb-channel.github.io/4c/
 [mac-guide]: https://github.com/dweb-channel/4c/tree/main/apps/mac-tauri
@@ -205,7 +205,7 @@ cd 4c
 [mcp]: https://dweb-channel.github.io/4c/reference/cli#mcp-commands
 [arch]: https://dweb-channel.github.io/4c/reference/architecture
 [faq]: https://dweb-channel.github.io/4c/guide/faq
-[notes]: https://dweb-channel.github.io/4c/release/v0.5.1_release_notes
+[notes]: https://dweb-channel.github.io/4c/release/v0.5.3_release_notes
 [sdk]: https://github.com/ChesterRa/cccc-sdk
 [integration]: https://dweb-channel.github.io/4c/sdk/
 [issues]: https://github.com/dweb-channel/4c/issues

@@ -13,7 +13,7 @@
 
 Ask Codex to fix a bug, have Claude Code review the diff, and answer both from your phone. 4C keeps the conversation, tasks and decisions on your own host.
 
-**[Download for Mac · v0.5.1][dmg]** · [SHA-256][sum]<br>
+**[Download for Mac · v0.5.3][dmg]** · [SHA-256][sum]<br>
 Apple Silicon · macOS 13+ · Developer ID signed · Apple notarized
 
 [CLI & Web UI](#cli-and-web-ui) · [All downloads][all] · [Docs][docs]
@@ -31,9 +31,9 @@ Apple Silicon · macOS 13+ · Developer ID signed · Apple notarized
 
 Open the [DMG][dmg], drag **4C.app** to **Applications**, then open it. If you use v0.5.0, install this DMG once to receive future signed updates in the app.
 
-The current source build shares the local backend and groups with the CLI. Open the app to start it automatically. To see groups created in the old desktop space, choose **本机后台 → 独立空间（旧版数据）** in the menu bar. With the v0.5.1 DMG, start your usual server before opening the app to share its groups.
+The app shares the local backend and groups with the CLI, and starts the backend when needed. To see groups created in the old desktop space, choose **本机后台 → 独立空间（旧版数据）** in the menu bar.
 
-Add a computer from **主机 → 添加 CCCC 主机…** (`⌘⇧N`). Use `⌘1` for this Mac and `⌘2`–`⌘9` for other hosts. Choose **管理主机… → 新窗口** to work side by side. [Mac guide][mac-guide]
+Add a computer from **主机 → 添加主机…** (`⌘⇧N`). Use `⌘1` for this Mac and `⌘2`–`⌘9` for other hosts. Choose **管理主机… → 新窗口** to work side by side. [Mac guide][mac-guide]
 
 ### CLI and Web UI
 
@@ -187,8 +187,8 @@ For Docker, run `docker compose up -d` from [docker/](docker/). The [Python, Typ
 
 [Report an issue][issues] · [Contribute](CONTRIBUTING.md) · [Discord][discord] · [Telegram][telegram] · [Apache 2.0](LICENSE)
 
-[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg
-[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg.sha256
+[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg
+[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg.sha256
 [all]: https://github.com/dweb-channel/4c/releases/latest
 [docs]: https://dweb-channel.github.io/4c/
 [mac-guide]: https://github.com/dweb-channel/4c/tree/main/apps/mac-tauri
@@ -205,7 +205,7 @@ For Docker, run `docker compose up -d` from [docker/](docker/). The [Python, Typ
 [mcp]: https://dweb-channel.github.io/4c/reference/cli#mcp-commands
 [arch]: https://dweb-channel.github.io/4c/reference/architecture
 [faq]: https://dweb-channel.github.io/4c/guide/faq
-[notes]: https://dweb-channel.github.io/4c/release/v0.5.1_release_notes
+[notes]: https://dweb-channel.github.io/4c/release/v0.5.3_release_notes
 [sdk]: https://github.com/ChesterRa/cccc-sdk
 [integration]: https://dweb-channel.github.io/4c/sdk/
 [issues]: https://github.com/dweb-channel/4c/issues

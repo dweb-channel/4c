@@ -13,7 +13,7 @@
 
 Codex に修正を、Claude Code にレビューを依頼できます。質問にはスマートフォンから回答でき、会話やタスク、決定事項は自分のホストに残ります。
 
-**[Mac 版をダウンロード · v0.5.1][dmg]** · [SHA-256][sum]<br>
+**[Mac 版をダウンロード · v0.5.3][dmg]** · [SHA-256][sum]<br>
 Apple シリコン · macOS 13 以降 · 署名・Apple 公証済み
 
 [CLI と Web UI](#cli-と-web-ui) · [全リリース][all] · [ガイド][docs]
@@ -31,9 +31,9 @@ Apple シリコン · macOS 13 以降 · 署名・Apple 公証済み
 
 [DMG][dmg] を開き、**4C.app** を「アプリケーション」にドラッグして起動します。v0.5.0 をお使いの場合は、一度この DMG からインストールすると、以降はアプリ内で更新できます。
 
-現行のソースからビルドしたアプリは、CLI と同じローカルサーバーとグループを使い、必要なときにサーバーを起動します。旧デスクトップ版の独立したグループは、メニューバーの「本机后台 → 独立空间（旧版数据）」から開けます。上記の v0.5.1 DMG では、アプリを開く前に普段のサーバーを起動してください。
+デスクトップ版は、CLI と同じローカルサーバーとグループを使い、必要なときにサーバーを起動します。旧デスクトップ版の独立したグループは、メニューバーの「本机后台 → 独立空间（旧版数据）」から開けます。
 
-メニューバーの「主机 → 添加 CCCC 主机…」（`⌘⇧N`）からホストを追加できます。`⌘1` でこの Mac に戻り、`⌘2`～`⌘9` で別のホストに切り替えます。「管理主机… → 新窗口」で複数のウィンドウを並べられます。[Mac 版ガイド][mac-guide]
+メニューバーの「主机 → 添加主机…」（`⌘⇧N`）からホストを追加できます。`⌘1` でこの Mac に戻り、`⌘2`～`⌘9` で別のホストに切り替えます。「管理主机… → 新窗口」で複数のウィンドウを並べられます。[Mac 版ガイド][mac-guide]
 
 ### CLI と Web UI
 
@@ -187,8 +187,8 @@ Docker では [docker/](docker/) で `docker compose up -d` を実行します�
 
 [不具合報告][issues] · [開発に参加](CONTRIBUTING.md) · [Discord][discord] · [Telegram][telegram] · [Apache 2.0](LICENSE)
 
-[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg
-[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.1/4C_0.5.1_aarch64.dmg.sha256
+[dmg]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg
+[sum]: https://github.com/dweb-channel/4c/releases/download/v0.5.3/4C_0.5.3_aarch64.dmg.sha256
 [all]: https://github.com/dweb-channel/4c/releases/latest
 [docs]: https://dweb-channel.github.io/4c/
 [mac-guide]: https://github.com/dweb-channel/4c/tree/main/apps/mac-tauri
@@ -205,7 +205,7 @@ Docker では [docker/](docker/) で `docker compose up -d` を実行します�
 [mcp]: https://dweb-channel.github.io/4c/reference/cli#mcp-commands
 [arch]: https://dweb-channel.github.io/4c/reference/architecture
 [faq]: https://dweb-channel.github.io/4c/guide/faq
-[notes]: https://dweb-channel.github.io/4c/release/v0.5.1_release_notes
+[notes]: https://dweb-channel.github.io/4c/release/v0.5.3_release_notes
 [sdk]: https://github.com/ChesterRa/cccc-sdk
 [integration]: https://dweb-channel.github.io/4c/sdk/
 [issues]: https://github.com/dweb-channel/4c/issues
