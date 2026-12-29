@@ -16,7 +16,7 @@ function isSilentLineToken(token: string): boolean {
   return /^(?:\[no_reply\]|<no_reply>|no_reply)$/i.test(unquoted);
 }
 
-const PARTIAL_SILENT_MARKER_RE = /(?:^|\n)`?[[<](?:n(?:o(?:_(?:r(?:e(?:p(?:l(?:y)?)?)?)?)?)?)?)?$/i;
+const PARTIAL_SILENT_MARKER_RE = /(?:^|\n)`?[[<]n(?:o(?:_(?:r(?:e(?:p(?:l(?:y)?)?)?)?)?)?)?$/i;
 
 export function stripSilentStreamTokens(rawText: string | undefined | null): string {
   let s = String(rawText || "").trim();
@@ -77,16 +77,26 @@ export function stripSettledReplyFromStreamBlock(
   if (!text) return "";
   if (settledReplyTexts.length === 0) return text;
 
-  const currentOneLine = collapseOneLine(text);
-  for (const rawSettled of settledReplyTexts) {
-    const settled = stripSilentStreamTokens(rawSettled);
-    if (!settled) continue;
-    if (collapseOneLine(settled) === currentOneLine) {
-      return "";
-    }
-    if (settled.length >= 20 && text.startsWith(settled)) {
-      text = stripSilentStreamTokens(text.slice(settled.length));
-      if (!text) return "";
+  const normalizedSettled = settledReplyTexts
+    .map((item) => stripSilentStreamTokens(item))
+    .filter(Boolean)
+    .map((raw) => ({ raw, oneLine: collapseOneLine(raw) }));
+  if (normalizedSettled.length === 0) return text;
+
+  let changed = true;
+  while (changed && text) {
+    changed = false;
+    const currentOneLine = collapseOneLine(text);
+    for (const item of normalizedSettled) {
+      if (item.oneLine === currentOneLine) {
+        return "";
+      }
+      if (item.raw.length >= 20 && text.startsWith(item.raw)) {
+        text = stripSilentStreamTokens(text.slice(item.raw.length));
+        if (!text) return "";
+        changed = true;
+        break;
+      }
     }
   }
   return text;
@@ -210,7 +220,7 @@ export function collectSettledActorRepliesForLiveSession(args: {
       results.push(cleaned);
     }
   }
-  return results;
+  return results.reverse();
 }
 
 function skipLeadingSpaces(input: string, from: number): number {
@@ -335,8 +345,21 @@ const ENV_SOURCE_CLAUSE_RE =
   /^(?:source|\.)\s+["']?[^"']*(?:nvm\.sh|\.nvm|\.zshrc|\.bashrc|\.bash_profile|\.zprofile|\.profile|cargo\/env|conda\.sh|activate)\b/i;
 const ENV_EVAL_CLAUSE_RE =
   /^eval\s+["']\$\((?:\/[\w./-]*\/)?(?:brew|pyenv|rbenv|fnm|mise|direnv)\s+/i;
-const PURE_ASSIGNMENT_CLAUSE_RE =
-  /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|]+)\s*)+$/;
+
+function isPureAssignmentClause(clause: string): boolean {
+  let cursor = 0;
+  let count = 0;
+  while (cursor < clause.length) {
+    const unit = readNextShellUnit(clause, cursor);
+    if (unit.kind === "eof") break;
+    if (unit.kind !== "token" || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(unit.token)) {
+      return false;
+    }
+    count += 1;
+    cursor = unit.nextIndex;
+  }
+  return count > 0;
+}
 
 function consumeLeadingEnvClause(input: string): string | null {
   const s = input.trim();
@@ -386,7 +409,7 @@ function consumeLeadingEnvClause(input: string): string | null {
   if (
     ENV_SOURCE_CLAUSE_RE.test(head) ||
     ENV_EVAL_CLAUSE_RE.test(head) ||
-    PURE_ASSIGNMENT_CLAUSE_RE.test(head)
+    isPureAssignmentClause(head)
   ) {
     return rest;
   }

@@ -16,18 +16,31 @@ describe("streamSanitizers", () => {
     ).toBe("现在只需两步：发我邮箱验证码即可。");
     expect(stripSilentStreamTokens("[NO_REPLY][NO_REPLY]确认已修复")).toBe("确认已修复");
     expect(stripSilentStreamTokens("确认已修复[NO_REPLY]")).toBe("确认已修复");
+    expect(stripSilentStreamTokens("[NO_REPLY]\n[NO_RE")).toBe("");
+    expect(stripSilentStreamTokens("JSON 示例：\n[")).toBe("JSON 示例：\n[");
     expect(stripSilentStreamTokens("正文里提到 [NO_REPLY] 标记不应被删掉")).toBe(
       "正文里提到 [NO_REPLY] 标记不应被删掉",
     );
   });
 
-  it("deduplicates already-settled ledger replies even when trailing [NO_REPLY] tokens were appended", () => {
-    const settled = "本机 ego-browser 已打开 Mail SSO 登录页，收到邮件验证码后发给我即可完成回调。";
-    const pollutedStream = `${settled}\n[NO_REPLY]\n[NO_REPLY]`;
-    expect(stripSettledReplyFromStreamBlock(pollutedStream, [settled])).toBe("");
-    expect(stripSettledReplyFromStreamBlock(`${settled}\n\n新的增量跟进结论`, [settled])).toBe(
-      "新的增量跟进结论",
-    );
+  it("deduplicates single and stacked already-settled ledger replies even when trailing [NO_REPLY] tokens were appended", () => {
+    const settled1 = "第一阶段：已完成本机 Mail SSO 页面跳转并通过钉钉登录预认证。";
+    const settled2 =
+      "本机 ego-browser 已打开 Mail SSO 登录页，收到邮件验证码后发给我即可完成回调。";
+    const pollutedStream = `${settled2}\n[NO_REPLY]\n[NO_REPLY]`;
+    expect(stripSettledReplyFromStreamBlock(pollutedStream, [settled1, settled2])).toBe("");
+    expect(
+      stripSettledReplyFromStreamBlock(`${settled1}\n\n${settled2}\n[NO_REPLY]`, [
+        settled1,
+        settled2,
+      ]),
+    ).toBe("");
+    expect(
+      stripSettledReplyFromStreamBlock(`${settled1}\n\n${settled2}\n\n新的增量跟进结论`, [
+        settled1,
+        settled2,
+      ]),
+    ).toBe("新的增量跟进结论");
   });
 
   it("strips leading export PATH / nvm env setup boilerplate from command headlines while keeping raw inputDetail", () => {
