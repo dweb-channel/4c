@@ -58,6 +58,9 @@ jobs:
       - name: Verify CCCC workspace and package version parity
         run: python scripts/check_release_versions.py
 
+      - name: Verify codebase guardrails ratchet
+        run: python scripts/check_codebase_guardrails.py
+
       # The crate-boundary tests run Cargo in both this checkout and temporary
       # workspaces. Use a clean toolchain, independent of the runner's rustup state.
       - name: Prepare Cargo for workspace checks
