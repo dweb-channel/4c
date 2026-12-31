@@ -401,4 +401,48 @@ describe("GroupTasksSidePanel", () => {
     await act(async () => detailsBtn.click());
     expect(onOpenTask).toHaveBeenCalledWith("T2");
   });
+
+  it("shows planned tasks alongside active tasks with explicit status badges and supports starting a planned task", async () => {
+    mockEntries.current = [
+      { id: "T1", title: "Planned work", status: "planned", assignee: "dev" },
+      { id: "T2", title: "Running work", status: "active", assignee: "dev" },
+      { id: "T3", title: "Waiting planned work", status: "planned", waitingOn: "user" },
+    ];
+    api.fetchTaskById.mockResolvedValue({
+      ok: true,
+      result: { task: { id: "T1", rev: 4, status: "planned", checklist: [] } },
+    });
+    await act(async () => root.render(<GroupTasksSidePanel groupId="g1" onClose={vi.fn()} />));
+
+    const items = [...host.querySelectorAll<HTMLButtonElement>("[data-tasks-panel-item]")];
+    // 排序：待用户处理 -> 进行中 -> 计划中
+    expect(items.map((el) => el.dataset.tasksPanelItem)).toEqual(["T3", "T2", "T1"]);
+    expect(items[0].querySelector('[data-task-status="planned"]')?.textContent).toBe(
+      "tasksPanel.statusPlanned",
+    );
+    expect(items[1].querySelector('[data-task-status="active"]')?.textContent).toBe(
+      "tasksPanel.statusActive",
+    );
+    expect(items[2].querySelector('[data-task-status="planned"]')?.textContent).toBe(
+      "tasksPanel.statusPlanned",
+    );
+
+    // 展开 planned 任务时提供「开始」操作，撤销时恢复为 planned
+    await act(async () => items[2].click());
+    const actions = host.querySelector('[data-task-quick-actions="T1"]')!;
+    const startBtn = [...actions.querySelectorAll("button")].find(
+      (button) => button.textContent === "tasksPanel.startTask",
+    )!;
+    expect(startBtn).toBeDefined();
+    expect(
+      [...actions.querySelectorAll("button")].find(
+        (button) => button.textContent === "tasksPanel.setAside",
+      ),
+    ).toBeUndefined();
+
+    await act(async () => startBtn.click());
+    expect(api.moveCoordinationTask).toHaveBeenLastCalledWith("g1", "T1", "active", 4);
+    await act(async () => useUIStore.getState().notice!.onAction!());
+    expect(api.moveCoordinationTask).toHaveBeenLastCalledWith("g1", "T1", "planned", 4);
+  });
 });
