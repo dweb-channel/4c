@@ -19,6 +19,8 @@ interface ModalFrameProps {
   inline?: boolean;
   isDark: boolean;
   surface?: "glass" | "solid";
+  /** Dialog placement: centered modal (default) or right-edge slide-over drawer. */
+  placement?: "center" | "right";
   onClose: () => void;
   titleId: string;
   title: ReactNode;
@@ -49,6 +51,7 @@ export function ModalFrame({
   inline = false,
   isDark: _isDark,
   surface = "glass",
+  placement = "center",
   onClose,
   titleId,
   title,
@@ -69,6 +72,7 @@ export function ModalFrame({
 }: ModalFrameProps) {
   const hasHeaderContent = Boolean(title) || Boolean(headerNav) || Boolean(headerActions);
   const anchored = Boolean(anchor) && !inline;
+  const rightDrawer = placement === "right" && !inline && !anchored;
   // Inline, because glass-modal sets its position outside the utility layer.
   const anchorStyle: CSSProperties | undefined = anchor
     ? {
@@ -110,7 +114,13 @@ export function ModalFrame({
       className={
         inline
           ? `relative flex h-full min-h-0 min-w-0 flex-col ${isOpen ? "" : "hidden"}`
-          : `fixed inset-0 z-50 ${anchored ? "pointer-events-none" : "flex items-stretch justify-center p-0 sm:items-center sm:p-4"} ${
+          : `fixed inset-0 z-50 ${
+              anchored
+                ? "pointer-events-none"
+                : rightDrawer
+                  ? "flex items-stretch justify-end p-0"
+                  : "flex items-stretch justify-center p-0 sm:items-center sm:p-4"
+            } ${
               // A window opens and closes at once: focus can enter it on the frame it
               // opens, and nothing stays on screen that no longer takes clicks. Only its
               // scrim fades in (useScrimEntry).
@@ -133,12 +143,23 @@ export function ModalFrame({
         className={
           inline
             ? "relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
-            : `relative flex flex-col rounded-none border shadow-2xl ${surface === "solid" ? "sm:rounded-2xl overflow-hidden border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]" : "sm:rounded-[28px] glass-modal"} ${panelClassName} ${
-                isOpen ? "opacity-100" : "pointer-events-none opacity-0"
-              } ${anchored && isOpen ? "pointer-events-auto" : ""}`
+            : rightDrawer
+              ? `relative flex h-full flex-col rounded-none border-l shadow-2xl transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none ${
+                  surface === "solid"
+                    ? "overflow-hidden border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]"
+                    : "glass-modal border-[var(--glass-border-subtle)]"
+                } ${panelClassName} ${
+                  isOpen
+                    ? "translate-x-0 opacity-100"
+                    : "pointer-events-none translate-x-full opacity-0"
+                }`
+              : `relative flex flex-col rounded-none border shadow-2xl ${surface === "solid" ? "sm:rounded-2xl overflow-hidden border-[var(--glass-border-subtle)] bg-[var(--color-bg-primary)]" : "sm:rounded-[28px] glass-modal"} ${panelClassName} ${
+                  isOpen ? "opacity-100" : "pointer-events-none opacity-0"
+                } ${anchored && isOpen ? "pointer-events-auto" : ""}`
         }
         style={anchored ? anchorStyle : undefined}
         data-modal-anchored={anchored ? "" : undefined}
+        data-modal-placement={rightDrawer ? "right" : undefined}
         ref={modalRef}
         role={inline ? undefined : "dialog"}
         aria-modal={!inline && isOpen ? "true" : undefined}

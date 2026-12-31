@@ -108,6 +108,9 @@ interface AppModalsProps {
     groupId: string,
     control: import("../utils/groupControls").GroupControl,
   ) => void;
+  onToggleActorEnabled?: (actor: Actor, isRunning?: boolean) => void;
+  onRelaunchActor?: (actor: Actor) => void;
+  onRemoveActor?: (actor: Actor) => void;
   fetchContext: ContextModalFetch;
   canManageGroups: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
@@ -169,6 +172,9 @@ export function AppModals({
   onTextScaleChange,
   onDeleteGroup,
   onControlGroup,
+  onToggleActorEnabled,
+  onRelaunchActor,
+  onRemoveActor,
   onNativeActorCreated,
   fetchContext,
   canManageGroups,
@@ -1904,6 +1910,19 @@ export function AppModals({
           await refreshActors(selectedGroupId || undefined);
           return Boolean(sameVisit);
         }}
+        onToggleEnabled={
+          editingActor && onToggleActorEnabled
+            ? () =>
+                onToggleActorEnabled(
+                  editingActor,
+                  Boolean(editingActor.running ?? editingActor.enabled ?? false),
+                )
+            : undefined
+        }
+        onRelaunch={
+          editingActor && onRelaunchActor ? () => onRelaunchActor(editingActor) : undefined
+        }
+        onRemove={editingActor && onRemoveActor ? () => onRemoveActor(editingActor) : undefined}
         onCancel={handleCancelEditActor}
       />
 

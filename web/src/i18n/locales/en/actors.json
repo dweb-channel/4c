@@ -102,6 +102,7 @@
   "newSessionAgent": "Start a new session",
   "newSessionConfirm": "Start a new session for this agent?",
   "editAgentConfig": "Edit agent",
+  "memberSettings": "Member settings",
   "launchAgentLabel": "Launch agent",
   "inbox": "Inbox",
   "openInbox": "Open inbox",

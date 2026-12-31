@@ -102,6 +102,7 @@
   "newSessionAgent": "启动新会话",
   "newSessionConfirm": "要为这个智能体启动一个新的会话吗？",
   "editAgentConfig": "编辑智能体配置",
+  "memberSettings": "成员设置",
   "launchAgentLabel": "启动智能体",
   "inbox": "收件箱",
   "openInbox": "打开收件箱",

@@ -27,10 +27,11 @@ import { EditActorAdvancedSection } from "./EditActorAdvancedSection";
 import { EditActorDirectorySection, EditActorNotesSection } from "./EditActorDirectorySection";
 import { EditActorFooter } from "./EditActorFooter";
 import { EditActorIdentitySection } from "./EditActorIdentitySection";
+import { EditActorQuickActions } from "./EditActorQuickActions";
 import { EditActorRuntimeSection } from "./EditActorRuntimeSection";
 import { EditWebModelConversationSection } from "./EditWebModelSection";
 import {
-  ACTOR_MODAL_PANEL_CLASS,
+  ACTOR_DRAWER_PANEL_CLASS,
   type AdvancedTabId,
   type ConfigMode,
   type EditActorConfigProps,
@@ -89,6 +90,9 @@ export function EditActorConfigModal({
   onRequestActorProfiles,
   onSaveAsProfile,
   onAvatarChanged,
+  onToggleEnabled,
+  onRelaunch,
+  onRemove,
   inlineNotice,
   onCancel,
 }: EditActorConfigProps) {
@@ -686,6 +690,7 @@ export function EditActorConfigModal({
     <ModalFrame
       isOpen={isOpen && !suspended}
       isDark={isDark}
+      placement="right"
       onClose={closeEdit}
       titleId="edit-actor-title"
       title={
@@ -699,7 +704,7 @@ export function EditActorConfigModal({
       }
       closeAriaLabel={t("common:close")}
       closeDisabled={closeDisabled}
-      panelClassName={ACTOR_MODAL_PANEL_CLASS}
+      panelClassName={ACTOR_DRAWER_PANEL_CLASS}
       modalRef={modalRef}
       footerActions={
         <EditActorFooter
@@ -758,6 +763,22 @@ export function EditActorConfigModal({
           aria-busy={busy === "actor-update" || actorNotesBusy || avatarBusy !== ""}
           className="w-full min-w-0 space-y-4"
         >
+          <EditActorQuickActions
+            actor={savedActor}
+            isRunning={isRunning}
+            runtime={savedRuntime}
+            disabled={closeDisabled || switchPending || managedSwitchBlocked}
+            onToggleEnabled={onToggleEnabled}
+            onRelaunch={onRelaunch}
+            onRemove={
+              onRemove
+                ? () => {
+                    onCancel();
+                    onRemove();
+                  }
+                : undefined
+            }
+          />
           <ActorConfigForm
             identity={
               <EditActorIdentitySection

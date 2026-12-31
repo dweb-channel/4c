@@ -75,10 +75,10 @@ export function GroupCloneTopTab({
       ref={tabRef}
       data-group-clone-tab={clone.id}
       className={classNames(
-        "group/member-tab group/clone-tab relative inline-flex shrink-0 items-center rounded-t-md transition-colors",
-        embedded ? "h-full" : "h-9 pointer-coarse:h-11",
+        "group/member-tab group/clone-tab relative inline-flex shrink-0 items-center rounded-full transition-colors",
+        embedded ? "h-[1.95rem]" : "h-8 pointer-coarse:h-10",
         isActive
-          ? "text-[var(--color-text-primary)]"
+          ? "bg-[var(--glass-tab-bg-active)] text-[var(--color-text-primary)] shadow-[var(--glass-tab-shadow-active)] ring-1 ring-[var(--glass-border-subtle)]"
           : "text-[var(--color-text-secondary)] hover:bg-[var(--glass-tab-bg)]/60 hover:text-[var(--color-text-primary)]",
       )}
     >
@@ -180,14 +180,6 @@ export function GroupCloneTopTab({
         >
           <X size={12} strokeWidth={2} aria-hidden="true" />
         </button>
-      ) : null}
-
-      {isActive ? (
-        <span
-          aria-hidden="true"
-          data-tab-underline=""
-          className="pointer-events-none absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--color-text-primary)]"
-        />
       ) : null}
     </div>
   );

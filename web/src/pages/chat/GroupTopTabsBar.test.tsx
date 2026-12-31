@@ -273,7 +273,7 @@ describe("GroupTopTabsBar", () => {
     expect(helperTab.querySelector('[data-member-tab-dot="working"]')).not.toBeNull();
   });
 
-  it("opens actor quick menu via right-click on any tab and subtle ellipsis on the active tab", async () => {
+  it("opens member settings from the explicit top-bar button, keeps right-click menu, and renders no tab underlines", async () => {
     const onEdit = vi.fn();
     const onToggleEnabled = vi.fn();
     const onRelaunch = vi.fn();
@@ -283,22 +283,33 @@ describe("GroupTopTabsBar", () => {
       { id: "mac", title: "Mac Tauri", runtime: "antigravity", running: false } as Actor,
     ];
 
+    // 停留在「消息」Tab 时不展示成员设置按钮，且全栏无下划线元素。
+    await renderBar({
+      actors,
+      messagesActive: true,
+      activeMemberId: null,
+      actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
+    });
+    expect(host.querySelector("[data-tab-underline]")).toBeNull();
+    expect(host.querySelector("[data-group-tab-member-settings]")).toBeNull();
+
+    // 选中成员后顶栏露出清晰可见的成员设置按钮（不再藏在弱灰 ⋮ 里），点击一步直达右侧抽屉。
     await renderBar({
       actors,
       messagesActive: true,
       activeMemberId: "dev",
       actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
     });
+    expect(host.querySelector("[data-tab-underline]")).toBeNull();
+    expect(host.querySelector('[data-group-tab-member-menu="dev"]')).toBeNull();
+    const settingsBtn = host.querySelector<HTMLButtonElement>(
+      '[data-group-tab-member-settings="dev"]',
+    )!;
+    expect(settingsBtn).not.toBeNull();
+    await act(async () => settingsBtn.click());
+    expect(onEdit).toHaveBeenCalledWith(actors[0]);
 
-    // 每个成员 Tab 固定预留 ⋮ 槽位避免切换抖动：仅当前选中项默认可见，未选中项默认透明隐藏。
-    const devMenuEl = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="dev"]')!;
-    const macMenuEl = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="mac"]')!;
-    expect(devMenuEl).not.toBeNull();
-    expect(devMenuEl.dataset.menuVisible).toBe("true");
-    expect(macMenuEl).not.toBeNull();
-    expect(macMenuEl.dataset.menuVisible).toBe("false");
-
-    // 右键未选中的已停止成员 Tab，一步弹出菜单并可直接编辑。
+    // 右键未选中的已停止成员 Tab，一步弹出快捷菜单并可直接编辑。
     const macTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="mac"]')!;
     await act(async () => {
       macTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
@@ -316,9 +327,11 @@ describe("GroupTopTabsBar", () => {
     await act(async () => editItem.click());
     expect(onEdit).toHaveBeenCalledWith(actors[1]);
 
-    // 点击选中成员 Tab 的 ⋯ 按钮弹出菜单，支持停止/重启/移除。
-    const devMenuBtn = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="dev"]')!;
-    await act(async () => devMenuBtn.click());
+    // 右键当前选中成员 Tab 仍保留停止/重启/移除快捷菜单。
+    const devTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="dev"]')!;
+    await act(async () => {
+      devTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
     const removeItem = document.body.querySelector<HTMLButtonElement>(
       '[role="menuitem"][data-menu-action="remove-actor"]',
     )!;
@@ -331,7 +344,7 @@ describe("GroupTopTabsBar", () => {
     await act(async () => removeItem.click());
     expect(onRemove).toHaveBeenCalledWith(actors[0]);
 
-    // 只读模式隐藏 ⋯ 且右键不弹菜单。
+    // 只读模式隐藏成员设置按钮且右键不弹菜单。
     await renderBar({
       actors,
       readOnly: true,
@@ -339,7 +352,7 @@ describe("GroupTopTabsBar", () => {
       activeMemberId: "dev",
       actorActions: { onEdit, onToggleEnabled, onRelaunch, onRemove },
     });
-    expect(host.querySelector('[data-group-tab-member-menu="dev"]')).toBeNull();
+    expect(host.querySelector('[data-group-tab-member-settings="dev"]')).toBeNull();
   });
 
   it("renders ChetHead plush avatar for group Chet members instead of fallback initials badge", async () => {
@@ -434,9 +447,11 @@ describe("GroupTopTabsBar", () => {
     expect(onRename).toHaveBeenCalledWith(actors[0], "调度助手");
     expect(host.querySelector('[data-group-tab-member-rename-input="chet-1"]')).toBeNull();
 
-    // 2. 通过 ⋮ 菜单点击「重命名」弹出内联输入框，按 Escape 取消不触发保存。
-    const menuBtn = host.querySelector<HTMLButtonElement>('[data-group-tab-member-menu="chet-1"]')!;
-    await act(async () => menuBtn.click());
+    // 2. 通过右键菜单点击「重命名」弹出内联输入框，按 Escape 取消不触发保存。
+    const chetTab = host.querySelector<HTMLButtonElement>('[data-group-tab-member="chet-1"]')!;
+    await act(async () => {
+      chetTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
     const renameItem = document.body.querySelector<HTMLButtonElement>(
       '[role="menuitem"][data-menu-action="rename-actor"]',
     )!;
