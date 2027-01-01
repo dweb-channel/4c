@@ -89,6 +89,13 @@ run_rust_checks() {
   scripts/pre_commit_rust.sh "${rust_args[@]}"
 }
 
+run_guardrails_check() {
+  echo "Checking codebase guardrails ratchet..."
+  python3 scripts/check_codebase_guardrails.py
+  echo "✓ Guardrails check passed"
+  echo ""
+}
+
 print_check_plan() {
   echo "=== Pre-commit check plan ==="
   echo "mode=$([[ "$full" == "1" ]] && echo full || echo impacted)"
@@ -109,6 +116,7 @@ print_check_plan() {
     echo "rust_scope=skip"
   fi
   echo "web=$([[ "$needs_web" == "1" ]] && echo check || echo skip)"
+  echo "guardrails=$([[ "$needs_guardrails" == "1" ]] && echo check || echo skip)"
   echo "tooling=$([[ "$needs_tooling" == "1" ]] && echo check || echo skip)"
 }
 
@@ -132,6 +140,7 @@ if [[ ${#changed_files[@]} -eq 0 && "$full" != "1" ]]; then
 fi
 
 needs_web=0
+needs_guardrails=0
 needs_tooling=0
 needs_rust=0
 rust_files=()
@@ -141,16 +150,31 @@ if [[ ${#changed_files[@]} -gt 0 ]]; then
     case "$file" in
       web/*)
         needs_web=1
+        needs_guardrails=1
         ;;
       package.json|package-lock.json|npm-shrinkwrap.json)
         needs_web=1
         ;;
+      scripts/check_codebase_guardrails.py|scripts/guardrails_baseline.json)
+        needs_tooling=1
+        needs_guardrails=1
+        ;;
       .github/*|scripts/*|tests/*|docs/*|docker/*|pyproject.toml|Dockerfile*|README*.md|SUPPORT.md|.gitignore|.dockerignore)
         needs_tooling=1
+        ;;
+      apps/*)
+        needs_guardrails=1
+        if [[ "$file" == *.rs ]]; then
+          needs_rust=1
+          rust_files+=("$file")
+        fi
         ;;
       Cargo.toml|Cargo.lock|rust-toolchain|rust-toolchain.toml|.cargo/*|crates/*|*.rs)
         needs_rust=1
         rust_files+=("$file")
+        if [[ "$file" == crates/* ]]; then
+          needs_guardrails=1
+        fi
         ;;
     esac
   done
@@ -158,6 +182,7 @@ fi
 
 if [[ "$full" == "1" ]]; then
   needs_web=1
+  needs_guardrails=1
   needs_tooling=1
   needs_rust=1
 fi
@@ -171,6 +196,7 @@ if [[ "$full" == "1" ]]; then
   echo "=== Pre-commit checks (full) ==="
   echo ""
   run_whitespace_check
+  run_guardrails_check
   run_frontend_checks
   npm -C web test
   npm -C web run build
@@ -184,6 +210,13 @@ echo "=== Pre-commit checks (impacted) ==="
 echo ""
 
 run_whitespace_check
+if [[ "$needs_guardrails" == "1" ]]; then
+  run_guardrails_check
+else
+  echo "Skipping guardrails check; no guarded source files changed."
+  echo ""
+fi
+
 if [[ "$needs_rust" == "1" ]]; then
   run_rust_checks
 else
