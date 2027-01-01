@@ -1756,6 +1756,24 @@ mod tests {
                 "chat.message",
                 serde_json::json!({"text": format!("msg-{i}"), "to": ["peer1"], "message_mode": "send"}),
             ));
+            if i == 1 {
+                // Simulate a rejected receipt write. Admission still sees the real group,
+                // but the new job has no valid ledger destination until the next tick.
+                let destination = std::mem::take(&mut jobs[1].group.group_id);
+                assert!(pause_busy_batch(&mut jobs, &group, &actor));
+                assert!(!jobs[0].claimed);
+                assert!(jobs[1].claimed, "a failed settlement must retain its claim");
+                let state = runtime_delivery::latest_state(
+                    &home,
+                    &group.group_id,
+                    &actor.id,
+                    &jobs[1].event.id,
+                )
+                .expect("read state")
+                .expect("recorded claim");
+                assert_eq!(state.0, "claimed");
+                jobs[1].group.group_id = destination;
+            }
             assert!(pause_busy_batch(&mut jobs, &group, &actor));
             assert!(jobs.iter().all(|j| !j.claimed));
         }

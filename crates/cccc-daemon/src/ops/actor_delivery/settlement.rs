@@ -226,29 +226,30 @@ pub(in crate::ops) fn return_paused_jobs(jobs: &[DeliveryJob], message: String) 
 /// (e.g. by `session_owner::controller::delivery` on the owner path), and clear
 /// `job.claimed` so one busy attempt never writes duplicate failure rows.
 pub(in crate::ops) fn settle_busy_jobs(jobs: &mut [DeliveryJob]) {
+    for job in jobs.iter_mut().filter(|job| job.claimed) {
+        match inbox::delivery_is_unsubmitted(&job.home, &job.group, &job.actor.id, &job.event.id) {
+            Ok(true) => job.claimed = false,
+            Ok(false) => record_busy(job),
+            Err(error) => tracing::warn!(%error, "cannot check busy delivery receipt"),
+        }
+    }
+}
+
+// Leave the claim intact on failure. The next tick checks the ledger before retrying.
+fn record_busy(job: &mut DeliveryJob) {
     use crate::ops::runtime_delivery::{
         ACTOR_BUSY_CODE, ACTOR_BUSY_REASON, DeliveryOutcome, OwnerAcknowledgement,
     };
-    for job in jobs.iter_mut().filter(|job| job.claimed) {
-        if inbox::delivery_is_unsubmitted(&job.home, &job.group, &job.actor.id, &job.event.id)
-            .unwrap_or(false)
-        {
-            job.claimed = false;
-            continue;
-        }
-        match write_job_state(
-            job,
-            DeliveryOutcome::Unsubmitted(ACTOR_BUSY_REASON).with_reason_code(Some(ACTOR_BUSY_CODE)),
-            OwnerAcknowledgement::NotOffered,
-        ) {
-            Ok(_) => job.claimed = false,
-            Err(error) => {
-                tracing::warn!(
-                    message = %error.message,
-                    "failed to record busy unsubmitted delivery"
-                );
-            }
-        }
+    match write_job_state(
+        job,
+        DeliveryOutcome::Unsubmitted(ACTOR_BUSY_REASON).with_reason_code(Some(ACTOR_BUSY_CODE)),
+        OwnerAcknowledgement::NotOffered,
+    ) {
+        Ok(_) => job.claimed = false,
+        Err(error) => tracing::warn!(
+            message = %error.message,
+            "failed to record busy unsubmitted delivery"
+        ),
     }
 }
 
@@ -285,33 +286,28 @@ pub(in crate::ops) fn pause_busy_batch(
     group: &GroupDoc,
     actor: &Actor,
 ) -> bool {
-    if jobs.is_empty() {
-        return false;
-    }
     let mut any_waiting = false;
-    let mut fresh_indices = Vec::new();
-    for (idx, job) in jobs.iter().enumerate() {
-        let unsubmitted =
-            inbox::delivery_is_unsubmitted(&job.home, group, &actor.id, &job.event.id)
-                .unwrap_or(false);
-        if unsubmitted {
-            any_waiting = true;
-        } else if job.claimed {
-            fresh_indices.push(idx);
-        } else {
-            return false;
+    for job in jobs.iter_mut() {
+        match inbox::delivery_is_unsubmitted(&job.home, group, &actor.id, &job.event.id) {
+            Ok(true) => {
+                any_waiting = true;
+                job.claimed = false;
+            }
+            Ok(false) if !job.claimed => return false,
+            Ok(false) => {}
+            // The turn is still busy. Retry the read before writing or reclaiming.
+            Err(error) => {
+                tracing::warn!(%error, "cannot check busy backlog");
+                return true;
+            }
         }
     }
-    if !any_waiting {
-        return false;
+    if any_waiting {
+        for job in jobs.iter_mut().filter(|job| job.claimed) {
+            record_busy(job);
+        }
     }
-    for idx in fresh_indices {
-        settle_busy_jobs(&mut jobs[idx..=idx]);
-    }
-    for job in jobs {
-        job.claimed = false;
-    }
-    true
+    any_waiting
 }
 
 /// Close work that will not be retried on its own. What may have reached the
