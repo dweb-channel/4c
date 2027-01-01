@@ -260,6 +260,80 @@ export function projectCrossGroupReceipts(events: LedgerEvent[]): LedgerEvent[] 
     });
 }
 
+function getEventReplyTargetId(event: LedgerEvent): string {
+  const data = event?.data;
+  if (!data || typeof data !== "object") return "";
+  return String((data as { reply_to?: unknown }).reply_to || "").trim();
+}
+
+/**
+ * 按时间戳排序事件，同时保住 `reply_to` 的因果顺序：
+ * 共享群组中跨机器发送的消息使用各自本机时钟，若回复方时钟慢于提问方，
+ * 单纯按 `ts` 排序会把回复排到原消息之前；这里将回复的有效排序时间钳位到
+ * 不早于父消息，并通过因果深度保证父消息始终在回复之前（含链式回复与防环）。
+ */
+export function sortLedgerEventsCausally(events: LedgerEvent[]): LedgerEvent[] {
+  const entries = events.map((event, index) => {
+    const rawTsStr = String(event?.ts || "").trim();
+    const parsed = Date.parse(rawTsStr);
+    const rawTime = Number.isFinite(parsed) ? parsed : Infinity;
+    return {
+      event,
+      index,
+      id: String(event?.id || "").trim(),
+      replyTo: getEventReplyTargetId(event),
+      rawTime,
+      time: rawTime,
+      sortText: Number.isFinite(parsed) ? "" : rawTsStr,
+      depth: 0,
+      visiting: false,
+      resolved: false,
+    };
+  });
+
+  const byId = new Map<string, (typeof entries)[number]>();
+  for (const entry of entries) {
+    if (entry.id && !byId.has(entry.id)) byId.set(entry.id, entry);
+  }
+
+  // Walk each chain once. A page can arrive in reverse order and be much
+  // deeper than the call stack. A back edge ends the walk for cyclic input.
+  type Entry = (typeof entries)[number];
+  const chain: Entry[] = [];
+  for (const entry of entries) {
+    if (entry.resolved) continue;
+    let parent: Entry | undefined = entry;
+    while (parent && !parent.resolved && !parent.visiting) {
+      parent.visiting = true;
+      chain.push(parent);
+      parent = byId.get(parent.replyTo);
+    }
+    if (parent?.visiting) parent = undefined;
+    while (chain.length) {
+      const child = chain.pop()!;
+      if (parent && (!Number.isFinite(child.time) || child.time <= parent.time)) {
+        child.time = parent.time;
+        child.sortText = parent.sortText;
+        child.depth = parent.depth + 1;
+      }
+      child.visiting = false;
+      child.resolved = true;
+      parent = child;
+    }
+  }
+
+  return entries
+    .sort(
+      (a, b) =>
+        a.time - b.time ||
+        a.sortText.localeCompare(b.sortText) ||
+        a.depth - b.depth ||
+        a.rawTime - b.rawTime ||
+        a.index - b.index,
+    )
+    .map(({ event }) => event);
+}
+
 export function mergeLedgerEvents(
   existing: LedgerEvent[],
   incoming: LedgerEvent[],
@@ -297,16 +371,7 @@ export function mergeLedgerEvents(
   });
 
   const merged = projectCrossGroupReceipts(
-    [...hydratedIncoming, ...localOnlyExisting]
-      .map((event, index) => ({ event, index, ts: Date.parse(String(event.ts || "")) }))
-      .sort((left, right) => {
-        const leftValid = Number.isFinite(left.ts);
-        const rightValid = Number.isFinite(right.ts);
-        if (leftValid && rightValid && left.ts !== right.ts) return left.ts - right.ts;
-        if (leftValid !== rightValid) return leftValid ? -1 : 1;
-        return left.index - right.index;
-      })
-      .map((entry) => entry.event),
+    sortLedgerEventsCausally([...hydratedIncoming, ...localOnlyExisting]),
   );
 
   return merged.length > maxEvents ? merged.slice(merged.length - maxEvents) : merged;
