@@ -844,7 +844,7 @@ async fn launch_with(
             "the terminal interface stopped working before the Web listened"
         ));
     }
-    let stop_intent = if result.is_err()
+    let _intent = if result.is_err()
         && listening_port.load(std::sync::atomic::Ordering::Acquire) == 0
         && (interface_failed || !stop.is_some_and(crate::shutdown::Controller::is_requested))
     {
@@ -894,7 +894,7 @@ async fn launch_with(
     #[cfg(not(windows))]
     if daemon_owned {
         daemon_result =
-            match finish_embedded_daemon(&home, &client, embedded_daemon.take(), stop_intent, None)
+            match finish_embedded_daemon(&home, &client, embedded_daemon.take(), _intent, None)
                 .await
             {
                 None => StopResult::Stopped,

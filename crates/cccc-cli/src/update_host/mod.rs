@@ -576,10 +576,13 @@ mod staging;
 pub(crate) use coordinator::{Coordinator, forced_exit_update_hint};
 pub(crate) use reconcile::{agents_line, confirm, name_refusals};
 pub(crate) use recovery::{Resumed, recover, recover_local_before_start, resume};
+#[cfg(unix)]
+pub(crate) use relay::relay;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) use relay::{ApplyOutcome, Relay, abort_unapplied, apply, write_relay};
 pub(crate) use relay::{
-    ApplyOutcome, Handoff, KeepingStop, Relay, abort_unapplied, apply, arm, keep_refused,
-    record_not_started, record_result, recovery_command, refusal_text, relay, request_keeping_stop,
-    write_relay,
+    Handoff, KeepingStop, arm, keep_refused, record_not_started, record_result, recovery_command,
+    refusal_text, request_keeping_stop,
 };
 pub(crate) use staging::self_check;
 
