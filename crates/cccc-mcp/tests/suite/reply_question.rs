@@ -140,18 +140,38 @@ async fn an_actor_asks_the_user_a_question_through_the_send_tool() {
         "{send_on_event}"
     );
 
-    let on_reply = call(
+    let on_reply_plain = call(
         &home,
         group_id,
         "cccc_message_reply",
         json!({"event_id": event["id"], "text": "again", "question": question}),
     )
     .await;
-    assert_eq!(on_reply["isError"], true, "{on_reply}");
+    assert_eq!(on_reply_plain["isError"], true, "{on_reply_plain}");
     assert!(
-        on_reply.to_string().contains("invalid_question"),
-        "{on_reply}"
+        on_reply_plain.to_string().contains("invalid_question"),
+        "{on_reply_plain}"
     );
+
+    // 回复 user 时显式指定 mode=request_reply 可以携带 question，保留 reply_to 并进入待答复
+    let on_reply_request = call(
+        &home,
+        group_id,
+        "cccc_message_reply",
+        json!({
+            "event_id": event["id"],
+            "to": "user",
+            "mode": "request_reply",
+            "text": "Follow-up context.",
+            "question": question
+        }),
+    )
+    .await;
+    assert_ne!(on_reply_request["isError"], true, "{on_reply_request}");
+    let reply_event = &on_reply_request["structuredContent"]["event"];
+    assert_eq!(reply_event["data"]["reply_to"], event["id"]);
+    assert_eq!(reply_event["data"]["message_mode"], "request_reply");
+    assert_eq!(reply_event["data"]["question"]["options"][1]["id"], "B");
 
     daemon.abort();
     let _ = daemon.await;

@@ -307,6 +307,85 @@ fn a_question_to_the_user_is_stored_with_the_text_it_generates() {
 }
 
 #[test]
+fn a_reply_to_user_can_carry_request_reply_and_question_while_peer_replies_cannot() {
+    let f = Fixture::new();
+    f.add_actor("peer");
+    let user_msg_id = f.ok(
+        "send",
+        json!({"by": "user", "to": ["lead"], "message_mode": "send", "text": "Can we ship this?"}),
+    )["event"]["id"]
+        .as_str()
+        .expect("user msg id")
+        .to_owned();
+
+    // 回复 user 时携带 mode=request_reply + question（省略 to 自动沿用原对话指向 user）
+    let replied = f.ok(
+        "reply",
+        json!({
+            "by": "lead",
+            "reply_to": user_msg_id,
+            "message_mode": "request_reply",
+            "text": "Both fixes are conflict-free.",
+            "question": choice(),
+            "client_id": "reply-q-1",
+        }),
+    );
+    let reply_event = &replied["event"];
+    let reply_id = reply_event["id"].as_str().expect("reply id").to_owned();
+    assert_eq!(reply_event["data"]["reply_to"], json!(user_msg_id));
+    assert_eq!(reply_event["data"]["message_mode"], json!("request_reply"));
+    assert_eq!(reply_event["data"]["to"], json!(["user"]));
+    assert_eq!(reply_event["data"]["question"]["options"][1]["id"], "B");
+
+    // 幂等重试返回同一条事件
+    let replayed = f.ok(
+        "reply",
+        json!({
+            "by": "lead",
+            "reply_to": user_msg_id,
+            "message_mode": "request_reply",
+            "text": "Both fixes are conflict-free.",
+            "question": choice(),
+            "client_id": "reply-q-1",
+        }),
+    );
+    assert_eq!(replayed["event"]["id"], json!(reply_id));
+
+    // 进入「待你答复」，用户答复后正常关闭
+    let summary = cccc_core::user_requests::summary(&f.home, &f.group_id).expect("summary");
+    assert_eq!(summary.open, 1);
+    f.answer(&reply_id, "ans-1", json!({"v": 1, "option_id": "A"}));
+    let closed = cccc_core::user_requests::summary(&f.home, &f.group_id).expect("summary");
+    assert_eq!(closed.open, 0);
+
+    // 回复 agent 仍禁止使用 request_reply 或 question，避免 agent 间循环义务
+    assert_eq!(
+        f.fail(
+            "reply",
+            json!({"by": "lead", "reply_to": user_msg_id, "to": ["peer"], "message_mode": "request_reply", "text": "ping"})
+        )
+        .code,
+        "invalid_message_mode"
+    );
+    assert_eq!(
+        f.fail(
+            "reply",
+            json!({"by": "lead", "reply_to": user_msg_id, "to": ["peer"], "message_mode": "request_reply", "text": "ping", "question": choice()})
+        )
+        .code,
+        "invalid_question"
+    );
+    assert_eq!(
+        f.fail(
+            "reply",
+            json!({"by": "user", "reply_to": reply_id, "to": ["user"], "message_mode": "request_reply", "text": "self"})
+        )
+        .code,
+        "invalid_message_mode"
+    );
+}
+
+#[test]
 fn an_answer_closes_the_request_once_and_reaches_the_requester() {
     let f = Fixture::new();
     let id = f.ask(choice());

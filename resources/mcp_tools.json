@@ -461,7 +461,7 @@
   },
   {
     "name": "cccc_message_reply",
-    "description": "Reply to a visible chat message by its current event_id. Defaults to Send; choose Mail only when the recipient is an agent and the reply may wait in Inbox without an immediate prompt. Replies to user must use Send. One reply may address user alone or one/more agents, never both. Either mode fulfills the original reply request. Use only for the thread you are answering; set `to` explicitly if the audience differs. For Connect, use the received local event_id; omit to to address the original participants. Routing comes from that event, without looking up or passing a remote Group ID. A reply cannot carry a question: when the user's decision or information is needed, send a new request_reply message to user with a question.",
+    "description": "Reply to a visible chat message by its current event_id. Defaults to Send; choose Mail only when the recipient is an agent and the reply may wait in Inbox without an immediate prompt. Replies to user must use Send or Request reply (never Mail). When replying to user locally and the user's decision or information is needed to proceed, use mode=request_reply with a question so it enters Pending Replies while keeping the reply context (agent-to-agent replies still use send or mail only). One reply may address user alone or one/more agents, never both. Either mode fulfills the original reply request. Use only for the thread you are answering; set `to` explicitly if the audience differs. For Connect, use the received local event_id; omit to to address the original participants. Routing comes from that event, without looking up or passing a remote Group ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -538,10 +538,80 @@
           "type": "string",
           "enum": [
             "send",
+            "request_reply",
             "mail"
           ],
           "default": "send",
-          "description": "send: prompt the recipient now, and its result may list named recipients it cannot reach for now in send_recipient_advisories; mail: agent-only Inbox storage without an immediate prompt, whose result may list named recipients that cannot act on it yet in mail_recipient_advisories; no list does not mean every recipient will read it. Either fulfills the original reply request. Use mode in MCP calls; message_mode is an IPC field and is rejected here, including when both fields are present."
+          "description": "send: prompt now; request_reply: local replies to user alone when a reply/decision is needed (supports question); mail: agent-only Inbox storage. All fulfill the original reply request. Use mode, never message_mode."
+        },
+        "question": {
+          "type": "object",
+          "description": "Ask user for a decision or info in place: only with mode=request_reply on a local reply to user alone. Offer 2-4 exclusive options with consequences (optional recommendation) or omit options for free text; never ask for secrets. text is context (<=4000 chars); cancel with cccc_reply_request_cancel.",
+          "properties": {
+            "v": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "prompt": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "The decision itself, in one or two sentences."
+            },
+            "options": {
+              "type": "array",
+              "maxItems": 4,
+              "description": "None for a free answer, otherwise 2-4. They are labelled A, B, C, D in this order.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "maxLength": 240,
+                    "description": "What choosing it means, in one line."
+                  }
+                },
+                "required": [
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "recommended": {
+              "type": "object",
+              "description": "Only when you know enough to recommend. It is shown as advice, never preselected.",
+              "properties": {
+                "option_id": {
+                  "type": "string",
+                  "enum": [
+                    "A",
+                    "B",
+                    "C",
+                    "D"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              },
+              "required": [
+                "option_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "v",
+            "prompt"
+          ],
+          "additionalProperties": false
         },
         "refs": {
           "type": "array",

@@ -195,21 +195,21 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
         .map(|mode| mode.trim().to_ascii_lowercase())
         .filter(|mode| !mode.is_empty())
         .unwrap_or_else(|| "send".into());
-    if !matches!(message_mode.as_str(), "send" | "mail") {
+    if !matches!(message_mode.as_str(), "send" | "mail" | "request_reply") {
         return Err(OpError::new(
             "invalid_message_mode",
-            "reply message_mode must be send or mail",
+            "reply message_mode must be send, mail, or request_reply (request_reply is only for local replies to user)",
         ));
     }
     // Idempotency, routing and both ledgers compare and record full IDs only.
     let resolved = super::event_prefix::with_full_reply_target(home, request)?;
     let request = resolved.as_ref().unwrap_or(request);
-    reply_questions::reject_question(&request.args, "a reply")?;
     if request
         .args
         .get("answer")
         .is_some_and(|answer| !answer.is_null())
     {
+        reply_questions::reject_question(&request.args, "an answer")?;
         if message_mode != "send" {
             return Err(OpError::new("invalid_message_mode", "an answer uses send"));
         }
@@ -222,6 +222,13 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     find_reply_retry(home, &group.group_id, &by, request, &reply_to)?;
     let target = find_event(home, &group.group_id, &reply_to)?;
     if target.data.contains_key("connect_message") {
+        reply_questions::reject_question(&request.args, "a Connect reply")?;
+        if message_mode == "request_reply" {
+            return Err(OpError::new(
+                "invalid_message_mode",
+                "Connect reply message_mode must be send or mail",
+            ));
+        }
         reject_remote_reply_route(request)?;
         return super::connect_outbound::reply(
             home,
@@ -237,7 +244,7 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let mut forwarded = request.clone();
     forwarded
         .args
-        .insert("message_mode".into(), Value::String(message_mode));
+        .insert("message_mode".into(), Value::String(message_mode.clone()));
     forwarded
         .args
         .insert("reply_to".into(), Value::String(reply_to));
@@ -254,8 +261,31 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     // send_cross_group instead of failing recipient resolution.
     let routed = routed_reply_recipients(&forwarded.args);
     if !routed.is_empty() {
+        reply_questions::reject_question(&request.args, "a cross-group reply")?;
+        if message_mode == "request_reply" {
+            return Err(OpError::new(
+                "invalid_message_mode",
+                "cross-group reply message_mode must be send or mail",
+            ));
+        }
         reject_remote_reply_route(request)?;
         return reply_cross_group(home, &forwarded, &target, &routed);
+    }
+    let asks_question = request
+        .args
+        .get("question")
+        .is_some_and(|value| !value.is_null());
+    // 回复路径上的 request_reply 仅对本组内发给 user 的回复放开，避免 agent 间产生循环回复义务。
+    // 带 question 的非法调用交给 send_with_audience_policy 里的 require_user_request 统一返回 invalid_question。
+    if message_mode == "request_reply" && !asks_question {
+        let recipients = recipient_tokens(&forwarded.args);
+        let user_only = recipients.len() == 1 && matches!(recipients[0].trim(), "user" | "@user");
+        if service_reply || by == "user" || !user_only {
+            return Err(OpError::new(
+                "invalid_message_mode",
+                "reply message_mode=request_reply is only allowed when replying to user alone",
+            ));
+        }
     }
     send_with_audience_policy(
         home,
