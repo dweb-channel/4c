@@ -108,6 +108,9 @@ interface AppModalsProps {
     groupId: string,
     control: import("../utils/groupControls").GroupControl,
   ) => void;
+  onToggleActorEnabled?: (actor: Actor, isRunning?: boolean) => void;
+  onRelaunchActor?: (actor: Actor) => void;
+  onRemoveActor?: (actor: Actor) => void;
   fetchContext: ContextModalFetch;
   canManageGroups: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
@@ -169,6 +172,9 @@ export function AppModals({
   onTextScaleChange,
   onDeleteGroup,
   onControlGroup,
+  onToggleActorEnabled,
+  onRelaunchActor,
+  onRemoveActor,
   onNativeActorCreated,
   fetchContext,
   canManageGroups,
@@ -1837,7 +1843,9 @@ export function AppModals({
         avatarUrl={editingActor?.avatar_url || undefined}
         avatarBadge={editingActor?.avatar_badge || undefined}
         hasCustomAvatar={!!editingActor?.has_custom_avatar}
-        isRunning={!!(editingActor && (editingActor.running ?? editingActor.enabled ?? false))}
+        isRunning={
+          editingRosterActor?.running ?? editingActor?.running ?? editingActor?.enabled ?? false
+        }
         savedRuntime={editingActor?.runtime || "codex"}
         savedActor={editingActor || undefined}
         savedActorNotes={savedActorNotes}
@@ -1904,6 +1912,21 @@ export function AppModals({
           await refreshActors(selectedGroupId || undefined);
           return Boolean(sameVisit);
         }}
+        onToggleEnabled={
+          editingRosterActor &&
+          typeof editingRosterActor.running === "boolean" &&
+          onToggleActorEnabled
+            ? () => onToggleActorEnabled(editingRosterActor, editingRosterActor.running)
+            : undefined
+        }
+        onRelaunch={
+          editingRosterActor?.running && onRelaunchActor
+            ? () => onRelaunchActor(editingRosterActor)
+            : undefined
+        }
+        onRemove={
+          editingRosterActor && onRemoveActor ? () => onRemoveActor(editingRosterActor) : undefined
+        }
         onCancel={handleCancelEditActor}
       />
 

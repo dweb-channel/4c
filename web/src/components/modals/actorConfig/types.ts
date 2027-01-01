@@ -16,6 +16,9 @@ import type { ConfirmActorSave } from "./useActorSaveConfirmation";
 export const ACTOR_MODAL_PANEL_CLASS =
   "w-full h-full sm:h-auto sm:w-[min(100vw-2rem,39rem)] sm:max-w-[39rem] sm:max-h-[calc(100dvh-4rem)]";
 
+// Right slide-over drawer panel for editing an existing member without obscuring the full chat.
+export const ACTOR_DRAWER_PANEL_CLASS = "w-full h-full sm:w-[min(100vw,28rem)] sm:max-w-[28rem]";
+
 // Adding an Agent keeps one height for every tab, so switching between managed, Web Model,
 // existing sessions and advanced settings never resizes and re-centres the dialog under the
 // pointer. The notes field and the session list absorb the spare room.
@@ -109,6 +112,10 @@ export interface EditActorConfigProps extends ActorConfigBaseProps {
   linkedProfileScope?: "global" | "user";
   linkedProfileOwner?: string;
   onAvatarChanged?: (updated: Actor, previous?: Actor) => Promise<boolean | void>;
+  /** Existing member lifecycle shortcuts surfaced at the top of the right drawer. */
+  onToggleEnabled?: () => void;
+  onRelaunch?: () => void;
+  onRemove?: () => void;
   inlineNotice?: string;
 }
 

@@ -86,6 +86,7 @@ function ChetEditPanel({
     <BodyPortal>
       <ModalFrame
         isDark={isDark}
+        placement="right"
         onClose={close}
         closeDisabled={held}
         titleId="chet-edit-title"
@@ -98,7 +99,7 @@ function ChetEditPanel({
           </h2>
         }
         closeAriaLabel={t("common:close")}
-        panelClassName="w-full max-w-2xl max-h-[100dvh] sm:max-h-[calc(100dvh-8rem)]"
+        panelClassName="w-full h-full sm:w-[min(100vw,28rem)] sm:max-w-[28rem]"
         modalRef={modalRef}
       >
         <div

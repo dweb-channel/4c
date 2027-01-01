@@ -860,6 +860,9 @@ export default function App({
               onTextScaleChange={setTextScale}
               onDeleteGroup={handleDeleteGroup}
               onControlGroup={handleGroupControl}
+              onToggleActorEnabled={toggleActorEnabled}
+              onRelaunchActor={relaunchActor}
+              onRemoveActor={removeActor}
               fetchContext={fetchContext}
               canManageGroups={canManageGroups}
               hostStatusAllowed={hostStatusAllowed}

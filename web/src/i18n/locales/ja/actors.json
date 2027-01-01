@@ -102,6 +102,7 @@
   "newSessionAgent": "新しいセッションを開始",
   "newSessionConfirm": "このエージェントで新しいセッションを開始しますか？",
   "editAgentConfig": "エージェント構成の編集",
+  "memberSettings": "メンバー設定",
   "launchAgentLabel": "エージェントを起動",
   "inbox": "受信トレイ",
   "openInbox": "受信トレイを開く",
