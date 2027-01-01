@@ -16,6 +16,7 @@ import {
   buildWorkTimelineStepFromActivity,
   collapseRepeatedReadSteps,
   MAX_WORK_RHYTHM_BEATS,
+  suppressRecoveredTransientFailures,
 } from "./workRhythmModel";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -593,5 +594,63 @@ describe("Cindy rhythm, activity passthrough & streaming markdown blocks", () =>
       "```ts\nconst a = 1;\n\nconst b = 2;\n```",
       "Trailing active paragraph",
     ]);
+  });
+
+  it("avoids duplicating localized failed labels when summary is already localized", () => {
+    const translator = { failedLabel: (label: string) => `${label}失败` };
+    const alreadyLocalized = buildWorkTimelineStepFromActivity(
+      { id: "t-loc", kind: "tool", status: "failed", summary: "查看成员失败" },
+      translator,
+    );
+    expect(alreadyLocalized.verb).toBe("查看成员失败");
+
+    const freshFailure = buildWorkTimelineStepFromActivity(
+      {
+        id: "t-patch",
+        kind: "patch",
+        status: "failed",
+        summary: "Failed: File src/app.rs",
+        file_paths: ["src/app.rs"],
+      },
+      {
+        verbLabel: (_k, fb) => (fb === "Edit" ? "修改" : fb),
+        failedLabel: (label) => `${label}失败`,
+      },
+    );
+    expect(freshFailure.verb).toBe("修改失败");
+    expect(freshFailure.target).toBe("app.rs");
+  });
+
+  it("suppresses only transient failures that later complete, preserving later regressions", () => {
+    const firstFailed = buildWorkTimelineStepFromActivity({
+      id: "e1",
+      kind: "patch",
+      status: "failed",
+      summary: "Failed: edit a.rs",
+      file_paths: ["src/a.rs"],
+    });
+    const recovered = buildWorkTimelineStepFromActivity({
+      id: "e2",
+      kind: "patch",
+      status: "completed",
+      summary: "edit a.rs",
+      file_paths: ["src/a.rs"],
+    });
+    const laterRegression = buildWorkTimelineStepFromActivity({
+      id: "e3",
+      kind: "patch",
+      status: "failed",
+      summary: "Failed: edit a.rs",
+      file_paths: ["src/a.rs"],
+    });
+
+    expect(suppressRecoveredTransientFailures([firstFailed, recovered]).map((s) => s.id)).toEqual([
+      "e2",
+    ]);
+    expect(
+      suppressRecoveredTransientFailures([firstFailed, recovered, laterRegression]).map(
+        (s) => s.id,
+      ),
+    ).toEqual(["e2", "e3"]);
   });
 });

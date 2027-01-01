@@ -1,567 +1,38 @@
 import { apiForm, apiJson, withAuthToken, type ApiResponse } from "./base";
 import { chetRoute, chetSessionRoute, isGroupCloneSessionScope } from "./chets";
-import type { CodexVoiceAnalystInfo } from "./codexVoice";
 import {
-  type AcpAuthenticationCode,
-  isAcpAuthenticationCode,
-} from "../../utils/runtimeConfirmationKeys";
+  invalidChetResponse,
+  isChetAttachment,
+  isChetObject,
+  isChetQuote,
+  isChetRecord,
+  isHermesStartProblemCode,
+  parseChetLinkedGroupIds,
+  parseChetPage,
+  parseChetSources,
+  parseChetStatusValue,
+  parseChetUnattended,
+} from "./chetParsers";
+import type {
+  ChetApplyOutcome,
+  ChetAttachment,
+  ChetPage,
+  ChetRecord,
+  ChetRegistration,
+  ChetSources,
+  ChetStatus,
+  ChetTextRequest,
+  ChetUnattended,
+} from "./chetTypes";
 
-/** A label captured with an input. It is not an authorization or a workspace path. */
-export type ChetGroupContext = { group_id: string; group_title: string; scope_key: string | null };
-
-/** One file uploaded to a Chet's private storage and attached to a text request. */
-export type ChetAttachment = {
-  path: string;
-  title: string;
-  mime_type: string;
-  bytes: number;
-  sha256: string;
+export * from "./chetTypes";
+export {
+  isChetAttachment,
+  isChetQuote,
+  isChetRecord,
+  isHermesStartProblemCode,
+  parseChetStatusValue,
 };
-
-export const CHET_MAX_GROUPS = 10;
-export const CHET_MAX_ATTACHMENTS = 10;
-
-export type ChetQuote = { role: "user" | "assistant"; text: string };
-
-export function isChetQuote(value: unknown): value is ChetQuote {
-  return (
-    isObject(value) &&
-    (value.role === "user" || value.role === "assistant") &&
-    isString(value.text) &&
-    !!value.text.trim()
-  );
-}
-
-export type ChetTextRequest = {
-  /** Registered record ID in this Chet. Only the host can supply the excerpt. */
-  reply_to?: string;
-  quote?: ChetQuote;
-  text: string;
-  /** Legacy single-group label kept for reading older records; new messages send null. */
-  context: ChetGroupContext | null;
-  /** Groups explicitly mentioned via @ in this request (omitted when empty). */
-  groups?: ChetGroupContext[];
-  /** Uploaded attachments belonging to this Chet (omitted when empty). */
-  attachments?: ChetAttachment[];
-};
-
-export type ChetOutcome = {
-  generation: string;
-  turn_id: string;
-  status: string;
-  text: string;
-  error: string;
-};
-
-/** One turn of a call, written once: when it finished, or as far as it got when the call ended. */
-export type ChetTranscript = {
-  call_id: string;
-  turn_id: string;
-  /** Order in which the call first saw this turn, from 1. */
-  seq: number;
-  role: "user" | "assistant";
-  text: string;
-  final_update: boolean;
-  complete: boolean;
-};
-
-/** Who wrote a Group message to Chet, as the host verified it when it registered the message. */
-export type ChetGroupSender = { kind: "user" } | { kind: "actor"; actor_id: string };
-
-/** A Group message to Chet. The Group ledger holds its text; this names where it is. */
-export type ChetGroupInput = {
-  group_id: string;
-  group_generation: string;
-  event_id: string;
-  sender: ChetGroupSender;
-  reply_to: string | null;
-};
-
-/**
- * A Group message as its ledger shows it now. Unavailable when the Group or the message is
- * gone, the Group was re-created, or its ledger could not be read.
- */
-export type ChetGroupSource =
-  | {
-      status: "available";
-      group_title: string;
-      sender_title: string;
-      text: string;
-      sent_at: string;
-      has_attachments: boolean;
-      /** The text stops at a size limit; the Group holds the rest. */
-      truncated: boolean;
-      /** Sent to the user; Chet held it as an unattended copy. */
-      copy?: boolean;
-      /** True when the Group message explicitly asked for a reply (`request_reply`). */
-      reply_requested?: boolean;
-      /** Optional delivery mode from the Group ledger (`send`, `request_reply`, `mail`). */
-      message_mode?: string;
-      /** Explicit task links on a readable progress update, scoped to the source Group. */
-      task_ids?: string[];
-      /** Chet's reply to the sender that this Group's ledger shows, if any. */
-      reply_event_id: string | null;
-    }
-  | { status: "unavailable" };
-
-/** One attachment stored by the IM adapter before recording an IM input. */
-export type ChetImAttachment = {
-  kind: string;
-  path: string;
-  title: string;
-  mime_type: string;
-  bytes: number;
-  sha256: string;
-};
-
-/** An IM direct message routed to Chet; its text lives in Chet history rather than a Group ledger. */
-export type ChetImInput = {
-  platform: string;
-  robot_code: string;
-  chat_id: string;
-  message_id: string;
-  sender_id: string;
-  sender_name: string;
-  group_id: string;
-  text: string;
-  has_attachments: boolean;
-  /** Files downloaded before this input was written; absent means none. */
-  attachments?: ChetImAttachment[];
-  /** Count of attachments whose download failed; absent means 0. */
-  attachments_failed?: number;
-};
-
-export type ChetImDeliveryStatus = "sent" | "failed" | "covered";
-
-export type ChetImChannelConnectionState = "connected" | "checking" | "disconnected" | "rejected";
-
-/** Summary of an IM direct chat currently routed to Chet. */
-export type ChetImChannel = {
-  platform: string;
-  group_id: string;
-  group_title: string;
-  chat_id: string;
-  owner_name: string;
-  connection_state: ChetImChannelConnectionState;
-};
-
-type Base = { id: string; created_at: string };
-
-/**
- * Durable facts about the global assistant. A registered input is not proof that a
- * Runtime received it, and a voice delegation is the voice model's request, not the
- * user's words.
- */
-/** System-initiated input origins that do not represent a user-spoken bubble. */
-export type ChetInputOrigin = "first_run" | "memory_upkeep";
-
-export type ChetRecord =
-  | (Base & { kind: "input"; request: ChetTextRequest; origin?: ChetInputOrigin })
-  | (Base & {
-      kind: "voice_delegation";
-      delegation: { call_id: string; delegation_id: string; text: string };
-    })
-  /** A progress-only input is context for a later turn, never its own pending request. */
-  | (Base & { kind: "group_input"; input: ChetGroupInput; progress_only?: boolean })
-  /** The host took a Group message to submit: not proof that a Runtime received it. */
-  | (Base & { kind: "group_dispatch"; input_id: string })
-  | (Base & { kind: "im_input"; input: ChetImInput })
-  /** The host took an IM message to submit: not proof that a Runtime received it. */
-  | (Base & { kind: "im_dispatch"; input_id: string })
-  /** Whether Chet's reply was delivered back to the originating IM direct chat. */
-  | (Base & { kind: "im_delivery"; input_id: string; status: ChetImDeliveryStatus; error: string })
-  | (Base & { kind: "receipt"; input_id: string; receipt: { generation: string; turn_id: string } })
-  | (Base & { kind: "result"; input_ids: string[]; outcome: ChetOutcome })
-  | (Base & {
-      kind: "not_started";
-      input_id: string;
-      reason: string;
-      /** A Group input whose wait for Chet expired: it was never sent. */
-      wait_expired?: boolean;
-    })
-  | (Base & { kind: "transcript"; transcript: ChetTranscript });
-
-/**
- * Why Hermes could not start for Chet. The host names the case and never echoes Hermes's own
- * text, paths or credentials.
- */
-export const HERMES_START_PROBLEM_CODES = [
-  "hermes_mcp_entry_conflict",
-  "hermes_profile_unavailable",
-  "hermes_cli_missing",
-  "hermes_setup_required",
-  "hermes_gateway_unavailable",
-  "hermes_start_failed",
-] as const;
-export type HermesStartProblemCode = (typeof HERMES_START_PROBLEM_CODES)[number];
-export function isHermesStartProblemCode(code: unknown): code is HermesStartProblemCode {
-  return (HERMES_START_PROBLEM_CODES as readonly unknown[]).includes(code);
-}
-
-/** A recognized reason the last Chet start failed. */
-export type ChetStartProblem =
-  | { code: "claude_workspace_untrusted"; workspace: string }
-  | { code: HermesStartProblemCode }
-  | { code: AcpAuthenticationCode }
-  | { code: "start_timeout" }
-  | { code: "runtime_retired" }
-  | { code: "start_failed" };
-
-function startProblem(value: unknown): ChetStartProblem | null | undefined {
-  if (value === undefined || value === null) return null;
-  if (!isObject(value) || !isString(value.code)) return undefined;
-  if (isAcpAuthenticationCode(value.code)) return { code: value.code };
-  if (isHermesStartProblemCode(value.code)) return { code: value.code };
-  switch (value.code) {
-    case "claude_workspace_untrusted":
-      return isString(value.workspace)
-        ? { code: "claude_workspace_untrusted", workspace: value.workspace }
-        : { code: "start_failed" };
-    case "start_timeout":
-      return { code: "start_timeout" };
-    case "runtime_retired":
-      return { code: "runtime_retired" };
-    case "start_failed":
-      return { code: "start_failed" };
-    default:
-      // Newer host start-problem codes stay visible as a generic start failure without
-      // invalidating live status or echoing raw fields.
-      return { code: "start_failed" };
-  }
-}
-
-/** One plan item inside Chet's live turn snapshot. */
-export type ChetLivePlanEntry = { content: string; status: string; priority?: string };
-
-/** One tool/plan activity entry in Chet's live turn snapshot (mirrors Group headless.activity.*). */
-export type ChetLiveActivity = {
-  activity_id: string;
-  kind: string;
-  status: string;
-  summary: string;
-  tool_name?: string;
-  raw_item_type?: string;
-  command?: string;
-  detail?: string;
-  ts?: string;
-  file_paths?: string[];
-  query?: string;
-  output_preview?: string;
-  diff_added?: number;
-  diff_removed?: number;
-  plan_entries?: ChetLivePlanEntry[];
-};
-
-/** Bounded in-memory snapshot of Chet's currently active turn (not persisted to history). */
-export type ChetLiveTurn = {
-  turn_id: string;
-  input_ids: string[];
-  revision: number;
-  thinking: string;
-  thinking_truncated: boolean;
-  activities: ChetLiveActivity[];
-  text: string;
-};
-
-/** Live work the Web host can confirm right now; history holds everything else. */
-export type ChetStatus = {
-  generation: string | null;
-  preparing: string[];
-  queued: string[];
-  working: string[];
-  history_write_failed: boolean;
-  /** A recognized reason the last Chet start failed; null while Chet runs or none is known. */
-  start_problem: ChetStartProblem | null;
-  /** The owner was busy, so only `preparing` is known; nothing else may be inferred. */
-  owner_busy: boolean;
-  /** IM direct chats routed to Chet across Groups. */
-  im_channels?: ChetImChannel[];
-  /** True while a one-shot Claude trust/disclaimer confirmation terminal is open for Chet. */
-  confirmation_terminal?: boolean;
-  /** Terminal generation ("chet-confirm-...") to attach via the analyst terminal WebSocket. */
-  confirmation_generation?: string | null;
-  /**
-   * The user stopped Chet: nothing starts it again until they start it. With a `generation`
-   * the stop has not finished yet.
-   */
-  manually_stopped: boolean;
-  /** The Runtime the running Chet was started with; absent while none runs. */
-  runtime?: string;
-  /** 运行中会话实际生效的模型 ID/名称（未知为 null，不猜测）。 */
-  effective_model?: string | null;
-  /** 运行中会话实际生效的思考强度（未知为 null，不猜测）。 */
-  effective_effort?: string | null;
-  /**
-   * The saved settings or the shared Profile they use changed after this Chet started. It keeps
-   * its old Runtime and takes no new input until it is restarted.
-   */
-  restart_required?: boolean;
-  /**
-   * Present only after the host confirmed that the earlier session refuses to resume and no
-   * Chet runs: passing it to `startChet` starts a new session instead of retrying the old one.
-   */
-  fresh_start_token?: string;
-  /** In-memory progress snapshot for the active turn; null/absent when idle or unsupported. */
-  live?: ChetLiveTurn | null;
-};
-
-export type ChetSources = ReadonlyMap<string, ChetGroupSource>;
-
-export type ChetPage = {
-  records: ChetRecord[];
-  /** Group messages this page names, by their input ID. */
-  sources: ChetSources;
-  /** Records this page could not show: malformed, or of a kind this build does not know. */
-  skipped: number;
-  /** Cursor for older records; null at the start of history. */
-  before: string | null;
-  /** Cursor for records appended after this page. */
-  after: string;
-  has_more: boolean;
-};
-
-export type ChetRegistration = "inserted" | "existing";
-
-const isString = (value: unknown): value is string => typeof value === "string";
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(isString);
-
-function isGroupContext(value: unknown): value is ChetGroupContext {
-  return (
-    isObject(value) &&
-    isString(value.group_id) &&
-    isString(value.group_title) &&
-    (value.scope_key === null || value.scope_key === undefined || isString(value.scope_key))
-  );
-}
-
-function isContext(value: unknown): value is ChetGroupContext | null {
-  return value === null || isGroupContext(value);
-}
-
-export function isChetAttachment(value: unknown): value is ChetAttachment {
-  return (
-    isObject(value) &&
-    isString(value.path) &&
-    isString(value.title) &&
-    isString(value.mime_type) &&
-    typeof value.bytes === "number" &&
-    Number.isFinite(value.bytes) &&
-    value.bytes >= 0 &&
-    isString(value.sha256)
-  );
-}
-
-function isGroupInput(value: unknown): value is ChetGroupInput {
-  if (!isObject(value) || !isObject(value.sender)) return false;
-  const { sender } = value;
-  return (
-    isString(value.group_id) &&
-    isString(value.group_generation) &&
-    isString(value.event_id) &&
-    (value.reply_to === null || value.reply_to === undefined || isString(value.reply_to)) &&
-    (sender.kind === "user" || (sender.kind === "actor" && isString(sender.actor_id)))
-  );
-}
-
-function isGroupSource(value: unknown): value is ChetGroupSource {
-  if (!isObject(value)) return false;
-  if (value.status === "unavailable") return true;
-  return (
-    value.status === "available" &&
-    ["group_title", "sender_title", "text", "sent_at"].every((key) => isString(value[key])) &&
-    typeof value.has_attachments === "boolean" &&
-    typeof value.truncated === "boolean" &&
-    (value.copy === undefined || typeof value.copy === "boolean") &&
-    (value.reply_requested === undefined || typeof value.reply_requested === "boolean") &&
-    (value.message_mode === undefined || isString(value.message_mode)) &&
-    (value.task_ids === undefined || isStringArray(value.task_ids)) &&
-    (value.reply_event_id === null || isString(value.reply_event_id))
-  );
-}
-
-/** A source this build cannot read counts as unavailable rather than hiding its input. */
-function sources(value: unknown): ChetSources {
-  const map = new Map<string, ChetGroupSource>();
-  if (!isObject(value)) return map;
-  for (const [id, source] of Object.entries(value)) {
-    map.set(id, isGroupSource(source) ? source : { status: "unavailable" });
-  }
-  return map;
-}
-
-function isTranscript(value: unknown): value is ChetTranscript {
-  return (
-    isObject(value) &&
-    isString(value.call_id) &&
-    isString(value.turn_id) &&
-    Number.isSafeInteger(value.seq) &&
-    (value.seq as number) > 0 &&
-    (value.role === "user" || value.role === "assistant") &&
-    isString(value.text) &&
-    typeof value.final_update === "boolean" &&
-    typeof value.complete === "boolean"
-  );
-}
-
-function isImAttachment(value: unknown): value is ChetImAttachment {
-  return (
-    isObject(value) &&
-    isString(value.kind) &&
-    isString(value.path) &&
-    isString(value.title) &&
-    isString(value.mime_type) &&
-    typeof value.bytes === "number" &&
-    Number.isFinite(value.bytes) &&
-    value.bytes >= 0 &&
-    isString(value.sha256)
-  );
-}
-
-function isImInput(value: unknown): value is ChetImInput {
-  if (!isObject(value)) return false;
-  return (
-    isString(value.platform) &&
-    isString(value.chat_id) &&
-    isString(value.group_id) &&
-    isString(value.text) &&
-    (value.robot_code === undefined || isString(value.robot_code)) &&
-    (value.message_id === undefined || isString(value.message_id)) &&
-    (value.sender_id === undefined || isString(value.sender_id)) &&
-    (value.sender_name === undefined || isString(value.sender_name)) &&
-    (value.has_attachments === undefined || typeof value.has_attachments === "boolean") &&
-    (value.attachments === undefined ||
-      (Array.isArray(value.attachments) && value.attachments.every(isImAttachment))) &&
-    (value.attachments_failed === undefined ||
-      (typeof value.attachments_failed === "number" &&
-        Number.isSafeInteger(value.attachments_failed) &&
-        value.attachments_failed >= 0))
-  );
-}
-
-const IM_CHANNEL_STATES = new Set<ChetImChannelConnectionState>([
-  "connected",
-  "checking",
-  "disconnected",
-  "rejected",
-]);
-
-function parseImChannels(value: unknown): ChetImChannel[] {
-  if (!Array.isArray(value)) return [];
-  const list: ChetImChannel[] = [];
-  for (const item of value) {
-    if (!isObject(item)) continue;
-    if (
-      !isString(item.platform) ||
-      !isString(item.group_id) ||
-      !isString(item.chat_id) ||
-      !isString(item.connection_state) ||
-      !IM_CHANNEL_STATES.has(item.connection_state as ChetImChannelConnectionState)
-    ) {
-      continue;
-    }
-    list.push({
-      platform: item.platform,
-      group_id: item.group_id,
-      group_title: isString(item.group_title) ? item.group_title : item.group_id,
-      chat_id: item.chat_id,
-      owner_name: isString(item.owner_name) ? item.owner_name : "",
-      connection_state: item.connection_state as ChetImChannelConnectionState,
-    });
-  }
-  return list;
-}
-
-/** Whether a value is a record this build can show. */
-export function isChetRecord(value: unknown): value is ChetRecord {
-  if (!isObject(value) || !isString(value.id) || !isString(value.created_at)) return false;
-  switch (value.kind) {
-    case "input":
-      return (
-        isObject(value.request) &&
-        isString(value.request.text) &&
-        isContext(value.request.context) &&
-        (value.request.reply_to === undefined || isString(value.request.reply_to)) &&
-        (value.request.quote === undefined ||
-          (isString(value.request.reply_to) && isChetQuote(value.request.quote))) &&
-        (value.origin === undefined ||
-          value.origin === null ||
-          value.origin === "first_run" ||
-          value.origin === "memory_upkeep") &&
-        (value.request.groups === undefined ||
-          (Array.isArray(value.request.groups) && value.request.groups.every(isGroupContext))) &&
-        (value.request.attachments === undefined ||
-          (Array.isArray(value.request.attachments) &&
-            value.request.attachments.every(isChetAttachment)))
-      );
-    case "voice_delegation":
-      return (
-        isObject(value.delegation) &&
-        isString(value.delegation.call_id) &&
-        isString(value.delegation.delegation_id) &&
-        isString(value.delegation.text)
-      );
-    case "group_input":
-      return (
-        isGroupInput(value.input) &&
-        (value.progress_only === undefined || typeof value.progress_only === "boolean")
-      );
-    case "group_dispatch":
-      return isString(value.input_id);
-    case "im_input":
-      return isImInput(value.input);
-    case "im_dispatch":
-      return isString(value.input_id);
-    case "im_delivery":
-      return (
-        isString(value.input_id) &&
-        (value.status === "sent" || value.status === "failed" || value.status === "covered") &&
-        (value.error === undefined || isString(value.error))
-      );
-    case "receipt":
-      return (
-        isString(value.input_id) &&
-        isObject(value.receipt) &&
-        isString(value.receipt.generation) &&
-        isString(value.receipt.turn_id)
-      );
-    case "result":
-      return (
-        isStringArray(value.input_ids) &&
-        isObject(value.outcome) &&
-        ["generation", "turn_id", "status", "text", "error"].every((key) =>
-          isString((value.outcome as Record<string, unknown>)[key]),
-        )
-      );
-    case "not_started":
-      return isString(value.input_id) && isString(value.reason);
-    case "transcript":
-      return isTranscript(value.transcript);
-    default:
-      return false;
-  }
-}
-
-function page(result: unknown): ChetPage | null {
-  if (!isObject(result) || !Array.isArray(result.records) || !isString(result.after)) return null;
-  if (!(result.before === undefined || result.before === null || isString(result.before)))
-    return null;
-  const records = result.records.filter(isChetRecord);
-  return {
-    records,
-    sources: sources(result.sources),
-    skipped: result.records.length - records.length,
-    before: isString(result.before) ? result.before : null,
-    after: result.after,
-    has_more: result.has_more === true,
-  };
-}
-
-function invalid<T>(message: string): ApiResponse<T> {
-  return { ok: false, error: { code: "invalid_response", message } };
-}
 
 /** The newest records, or the page before `before`. */
 export async function fetchChetHistory(
@@ -577,8 +48,10 @@ export async function fetchChetHistory(
     chetSessionRoute(`/chet/history${suffix}`, chet, sessionId),
   );
   if (!response.ok) return response;
-  const parsed = page(response.result);
-  return parsed ? { ok: true, result: parsed } : invalid("Chet history response is malformed");
+  const parsed = parseChetPage(response.result);
+  return parsed
+    ? { ok: true, result: parsed }
+    : invalidChetResponse("Chet history response is malformed");
 }
 
 /** Records appended after `after`. */
@@ -591,8 +64,10 @@ export async function fetchChetHistoryAfter(
     chetSessionRoute(`/chet/history?after=${encodeURIComponent(after)}`, chet, sessionId),
   );
   if (!response.ok) return response;
-  const parsed = page(response.result);
-  return parsed ? { ok: true, result: parsed } : invalid("Chet history response is malformed");
+  const parsed = parseChetPage(response.result);
+  return parsed
+    ? { ok: true, result: parsed }
+    : invalidChetResponse("Chet history response is malformed");
 }
 
 /**
@@ -608,154 +83,23 @@ export async function fetchChetInput(
     chetSessionRoute(`/chet/inputs/${encodeURIComponent(id)}`, chet, sessionId),
   );
   if (!response.ok) return response;
-  const result = isObject(response.result) ? response.result : undefined;
+  const result = isChetObject(response.result) ? response.result : undefined;
   const records = result?.records;
   // The host answers an unknown ID with `records: null`.
   if (records === null) return { ok: true, result: { records: [], sources: new Map() } };
-  if (!Array.isArray(records)) return invalid("Chet input response is malformed");
+  if (!Array.isArray(records)) return invalidChetResponse("Chet input response is malformed");
   return {
     ok: true,
-    result: { records: records.filter(isChetRecord), sources: sources(result?.sources) },
-  };
-}
-
-function parseLivePlanEntries(value: unknown): ChetLivePlanEntry[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const entries: ChetLivePlanEntry[] = [];
-  for (const item of value) {
-    if (!isObject(item) || !isString(item.content)) continue;
-    const content = item.content.trim();
-    if (!content) continue;
-    entries.push({
-      content,
-      status: isString(item.status) && item.status.trim() ? item.status.trim() : "pending",
-      ...(isString(item.priority) && item.priority.trim()
-        ? { priority: item.priority.trim() }
-        : {}),
-    });
-  }
-  return entries.length > 0 ? entries : undefined;
-}
-
-function parseLiveActivities(value: unknown): ChetLiveActivity[] {
-  if (!Array.isArray(value)) return [];
-  const list: ChetLiveActivity[] = [];
-  for (const item of value) {
-    if (!isObject(item)) continue;
-    const activityId = isString(item.activity_id)
-      ? item.activity_id.trim()
-      : isString(item.id)
-        ? item.id.trim()
-        : "";
-    if (!activityId) continue;
-    const kind = isString(item.kind) && item.kind.trim() ? item.kind.trim() : "tool";
-    const status = isString(item.status) && item.status.trim() ? item.status.trim() : "started";
-    const summary = isString(item.summary) ? item.summary : "";
-    const planEntries = parseLivePlanEntries(item.plan_entries);
-    list.push({
-      activity_id: activityId,
-      kind,
-      status,
-      summary,
-      ...(isString(item.tool_name) && item.tool_name ? { tool_name: item.tool_name } : {}),
-      ...(isString(item.raw_item_type) && item.raw_item_type
-        ? { raw_item_type: item.raw_item_type }
-        : {}),
-      ...(isString(item.command) && item.command ? { command: item.command } : {}),
-      ...(isString(item.detail) && item.detail ? { detail: item.detail } : {}),
-      ...(isString(item.ts) && item.ts ? { ts: item.ts } : {}),
-      ...(isStringArray(item.file_paths) && item.file_paths.length > 0
-        ? { file_paths: item.file_paths }
-        : {}),
-      ...(isString(item.query) && item.query ? { query: item.query } : {}),
-      ...(isString(item.output_preview) && item.output_preview
-        ? { output_preview: item.output_preview }
-        : {}),
-      ...(typeof item.diff_added === "number" && Number.isFinite(item.diff_added)
-        ? { diff_added: item.diff_added }
-        : {}),
-      ...(typeof item.diff_removed === "number" && Number.isFinite(item.diff_removed)
-        ? { diff_removed: item.diff_removed }
-        : {}),
-      ...(planEntries ? { plan_entries: planEntries } : {}),
-    });
-  }
-  return list;
-}
-
-/** 宽容解析活跃 turn 的实时过程快照；缺失或结构不兼容时返回 null，避免影响主状态轮询。 */
-function parseLiveTurn(value: unknown): ChetLiveTurn | null {
-  if (!isObject(value)) return null;
-  if (!isString(value.turn_id) || !value.turn_id.trim()) return null;
-  if (!isStringArray(value.input_ids)) return null;
-  const revision =
-    typeof value.revision === "number" && Number.isFinite(value.revision) && value.revision >= 0
-      ? Math.floor(value.revision)
-      : 0;
-  return {
-    turn_id: value.turn_id,
-    input_ids: value.input_ids,
-    revision,
-    thinking: isString(value.thinking) ? value.thinking : "",
-    thinking_truncated: value.thinking_truncated === true,
-    activities: parseLiveActivities(value.activities),
-    text: isString(value.text) ? value.text : "",
-  };
-}
-
-/** 供单会话状态接口与多会话列表接口共用的状态对象解析器。 */
-export function parseChetStatusValue(value: unknown): ChetStatus | null {
-  if (
-    !isObject(value) ||
-    !(value.generation === null || isString(value.generation)) ||
-    !isStringArray(value.preparing) ||
-    !isStringArray(value.queued) ||
-    !isStringArray(value.working) ||
-    typeof value.history_write_failed !== "boolean" ||
-    typeof value.manually_stopped !== "boolean" ||
-    startProblem(value.start_problem) === undefined
-  ) {
-    return null;
-  }
-  const live = parseLiveTurn(value.live);
-  return {
-    generation: value.generation,
-    preparing: value.preparing,
-    queued: value.queued,
-    working: value.working,
-    history_write_failed: value.history_write_failed,
-    start_problem: startProblem(value.start_problem) ?? null,
-    owner_busy: value.owner_busy === true,
-    im_channels: parseImChannels(value.im_channels),
-    confirmation_terminal: value.confirmation_terminal === true,
-    confirmation_generation:
-      isString(value.confirmation_generation) && value.confirmation_generation.trim()
-        ? value.confirmation_generation
-        : null,
-    manually_stopped: value.manually_stopped,
-    ...(isString(value.runtime) && value.runtime ? { runtime: value.runtime } : {}),
-    ...(isString(value.effective_model) && value.effective_model.trim()
-      ? { effective_model: value.effective_model.trim() }
-      : value.effective_model === null
-        ? { effective_model: null }
-        : {}),
-    ...(isString(value.effective_effort) && value.effective_effort.trim()
-      ? { effective_effort: value.effective_effort.trim() }
-      : value.effective_effort === null
-        ? { effective_effort: null }
-        : {}),
-    restart_required: value.restart_required === true,
-    ...(isString(value.fresh_start_token) && value.fresh_start_token
-      ? { fresh_start_token: value.fresh_start_token }
-      : {}),
-    ...(live ? { live } : {}),
+    result: { records: records.filter(isChetRecord), sources: parseChetSources(result?.sources) },
   };
 }
 
 function chetStatus(response: ApiResponse<unknown>): ApiResponse<ChetStatus> {
   if (!response.ok) return response;
   const parsed = parseChetStatusValue(response.result);
-  return parsed ? { ok: true, result: parsed } : invalid("Chet status response is malformed");
+  return parsed
+    ? { ok: true, result: parsed }
+    : invalidChetResponse("Chet status response is malformed");
 }
 
 export async function fetchChetStatus(
@@ -783,15 +127,6 @@ export async function startChet(
     }),
   );
 }
-
-/** What applying settings or a restart did, as the host reports it. */
-export type ChetApplyOutcome = {
-  analyst: CodexVoiceAnalystInfo | null;
-  restarted: boolean;
-  applied_live?: boolean;
-  started_new_session: boolean;
-  discarded_work: boolean;
-};
 
 /**
  * Restarts the running Chet named by `generation` with its saved settings. A Chet that has
@@ -856,10 +191,10 @@ export async function uploadChetAttachment(
   const response = await apiForm<unknown>(url, form, { signal });
   if (!response.ok) return response;
   const raw = response.result;
-  const candidate = isObject(raw) && isObject(raw.attachment) ? raw.attachment : raw;
+  const candidate = isChetObject(raw) && isChetObject(raw.attachment) ? raw.attachment : raw;
   return isChetAttachment(candidate)
     ? { ok: true, result: candidate }
-    : invalid("Chet attachment upload response is malformed");
+    : invalidChetResponse("Chet attachment upload response is malformed");
 }
 
 /**
@@ -878,10 +213,10 @@ export async function submitChetInput(
     body: JSON.stringify({ id, request: { ...request, quote: undefined } }),
   });
   if (!response.ok) return response;
-  const registration = isObject(response.result) ? response.result.registration : undefined;
+  const registration = isChetObject(response.result) ? response.result.registration : undefined;
   return registration === "inserted" || registration === "existing"
     ? { ok: true, result: registration }
-    : invalid("Chet registration response is malformed");
+    : invalidChetResponse("Chet registration response is malformed");
 }
 
 /**
@@ -913,46 +248,11 @@ export function chetSubmissionRefused(code: string): boolean {
   return REFUSED_BEFORE_REGISTRATION.has(code);
 }
 
-/** The ID already names a different request; the original must be reviewed, not replaced. */
-export const CHET_ID_CONFLICT = "chet_history_id_conflict";
-
-/** The summary is for the sidebar. Only explicit per-Group periods grant coverage. */
-export type ChetUnattended = {
-  enabled: boolean;
-  since: string | null;
-  /** Missing on older hosts that have only an instance-wide switch. */
-  group_since?: Record<string, string>;
-};
-
-function unattended(result: unknown): ApiResponse<ChetUnattended> {
-  const value = isObject(result) ? result.unattended : undefined;
-  if (!isObject(value) || typeof value.enabled !== "boolean") {
-    return invalid("Unattended mode response is malformed");
-  }
-  const periods = value.group_since;
-  if (
-    periods !== undefined &&
-    (!isObject(periods) ||
-      Array.isArray(periods) ||
-      Object.values(periods).some((time) => !isString(time) || !time))
-  ) {
-    return invalid("Invalid unattended Group periods");
-  }
-  return {
-    ok: true,
-    result: {
-      enabled: value.enabled,
-      since: isString(value.since) ? value.since : null,
-      ...(periods === undefined ? {} : { group_since: periods as Record<string, string> }),
-    },
-  };
-}
-
 export async function fetchChetUnattended(
   signal?: AbortSignal,
 ): Promise<ApiResponse<ChetUnattended>> {
   const response = await apiJson<unknown>("/api/v1/chet/unattended", { signal });
-  return response.ok ? unattended(response.result) : response;
+  return response.ok ? parseChetUnattended(response.result) : response;
 }
 
 export async function updateChetUnattended(
@@ -963,23 +263,7 @@ export async function updateChetUnattended(
     method: "PUT",
     body: JSON.stringify({ enabled, group_ids: groupIds }),
   });
-  return response.ok ? unattended(response.result) : response;
-}
-
-function linkedGroupIds(result: unknown): ApiResponse<string[]> {
-  const raw = isObject(result) ? result.group_ids : undefined;
-  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
-    return invalid("Chet linked groups response is malformed");
-  }
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const item of raw) {
-    const id = item.trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    normalized.push(id);
-  }
-  return { ok: true, result: normalized };
+  return response.ok ? parseChetUnattended(response.result) : response;
 }
 
 /** Reads the ordered list of Group IDs pinned to a Chet (empty when none are linked). */
@@ -988,7 +272,7 @@ export async function fetchChetLinkedGroups(
   signal?: AbortSignal,
 ): Promise<ApiResponse<string[]>> {
   const response = await apiJson<unknown>(chetRoute("/chet/linked_groups", chet), { signal });
-  return response.ok ? linkedGroupIds(response.result) : response;
+  return response.ok ? parseChetLinkedGroupIds(response.result) : response;
 }
 
 /** Replaces the ordered list of Group IDs pinned to a Chet and returns the saved list. */
@@ -1000,5 +284,5 @@ export async function updateChetLinkedGroups(
     method: "PUT",
     body: JSON.stringify({ group_ids: [...groupIds] }),
   });
-  return response.ok ? linkedGroupIds(response.result) : response;
+  return response.ok ? parseChetLinkedGroupIds(response.result) : response;
 }

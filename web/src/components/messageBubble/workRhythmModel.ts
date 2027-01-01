@@ -403,8 +403,21 @@ export function buildWorkTimelineStepFromActivity(
     verb,
   });
   const outputPreview = String(activity.output_preview || "").trim();
+  const alreadyFormattedFailed =
+    /^failed[:：]/i.test(verb) ||
+    (translator?.failedLabel
+      ? (() => {
+          const probe = "\u0000";
+          const pattern = translator.failedLabel(probe);
+          const [prefix, suffix = ""] = pattern.split(probe);
+          return (
+            (prefix.length > 0 && verb.startsWith(prefix)) ||
+            (suffix.length > 0 && verb.endsWith(suffix))
+          );
+        })()
+      : false);
   const displayVerb =
-    status === "failed" && translator?.failedLabel && !/^failed[:：]/i.test(verb)
+    status === "failed" && translator?.failedLabel && !alreadyFormattedFailed
       ? translator.failedLabel(verb)
       : verb;
 
@@ -476,6 +489,27 @@ export function collapseRepeatedReadSteps(steps: readonly WorkTimelineStep[]): W
 }
 
 /**
+ * 隐藏同工具/同目标在后续步骤已经明确成功（`completed`）前的瞬时失败重试噪声，
+ * 同时保留真正未恢复的失败，以及先成功后再次失败的情况。
+ */
+export function suppressRecoveredTransientFailures(
+  steps: readonly WorkTimelineStep[],
+): WorkTimelineStep[] {
+  const lastCompletedIndexByLabel = new Map<string, number>();
+  for (let idx = 0; idx < steps.length; idx += 1) {
+    const step = steps[idx];
+    if (step.kind !== "thinking" && step.status === "completed") {
+      lastCompletedIndexByLabel.set(step.summaryLabel, idx);
+    }
+  }
+  return steps.filter((step, idx) => {
+    if (step.kind === "thinking" || step.status !== "failed") return true;
+    const recoveredAt = lastCompletedIndexByLabel.get(step.summaryLabel);
+    return recoveredAt === undefined || recoveredAt < idx;
+  });
+}
+
+/**
  * 构建已落盘消息的完整时间线：
  * 1) 保留真实时间序中的思考步骤与工具步骤（按原序穿插）；
  * 2) 隐去同工具重试成功前的瞬时失败重试噪声；
@@ -512,17 +546,7 @@ export function buildSettledWorkTimelineSteps(
     buildWorkTimelineStepFromActivity(item, translator, { isLive: false }),
   );
 
-  const succeededToolLabels = new Set<string>();
-  for (const step of builtAll) {
-    if (step.kind !== "thinking" && step.status !== "failed") {
-      succeededToolLabels.add(step.summaryLabel);
-    }
-  }
-  const withoutTransientRetries = builtAll.filter(
-    (step) =>
-      step.kind === "thinking" ||
-      !(step.status === "failed" && succeededToolLabels.has(step.summaryLabel)),
-  );
+  const withoutTransientRetries = suppressRecoveredTransientFailures(builtAll);
 
   const hasEmbeddedThinking = withoutTransientRetries.some((step) => step.kind === "thinking");
   const fallbackThought = String(options?.fallbackThoughtText || "").trim();

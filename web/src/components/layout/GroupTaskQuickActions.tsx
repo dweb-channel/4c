@@ -19,7 +19,7 @@ import { SmoothDisclosure } from "../ui/SmoothDisclosure";
 const SHOWN_STEPS = 3;
 const UNDO_MS = 8000;
 
-type QuickMoveTarget = "done" | "planned" | "archived";
+type QuickMoveTarget = "active" | "done" | "planned" | "archived";
 
 /** Moves the task as it stands now; clears waiting_on="user" when deciding to defer, drop, or finish. */
 async function decideTaskStatus(
@@ -29,39 +29,52 @@ async function decideTaskStatus(
 ): Promise<{
   response: Awaited<ReturnType<typeof moveCoordinationTask>>;
   clearedUserWait: boolean;
+  previousStatus: "active" | "planned";
 }> {
   const read = await fetchTaskById(groupId, taskId);
-  if (!read.ok) return { response: read, clearedUserWait: false };
+  if (!read.ok) return { response: read, clearedUserWait: false, previousStatus: "active" };
   const current = read.result.task;
   const rev = current.rev;
-  if (current.waiting_on === "user") {
+  const previousStatus: "active" | "planned" = current.status === "planned" ? "planned" : "active";
+  if (status !== "active" && current.waiting_on === "user") {
     const response = await updateCoordinationTask(
       groupId,
       taskId,
       { status, waiting_on: "none" },
       rev,
     );
-    return { response, clearedUserWait: true };
+    return { response, clearedUserWait: true, previousStatus };
   }
   const response = await moveCoordinationTask(groupId, taskId, status, rev);
-  return { response, clearedUserWait: false };
+  return { response, clearedUserWait: false, previousStatus };
 }
 
-/** Undoes a quick move, restoring waiting_on="user" if the move cleared it. */
-async function undoTaskMove(groupId: string, taskId: string, restoreUserWait: boolean) {
+/** Undoes a quick move, restoring previous status and waiting_on="user" if the move cleared it. */
+async function undoTaskMove(
+  groupId: string,
+  taskId: string,
+  previousStatus: "active" | "planned",
+  restoreUserWait: boolean,
+) {
   const read = await fetchTaskById(groupId, taskId);
   if (!read.ok) return read;
   const rev = read.result.task.rev;
   if (restoreUserWait) {
-    return updateCoordinationTask(groupId, taskId, { status: "active", waiting_on: "user" }, rev);
+    return updateCoordinationTask(
+      groupId,
+      taskId,
+      { status: previousStatus, waiting_on: "user" },
+      rev,
+    );
   }
-  return moveCoordinationTask(groupId, taskId, "active", rev);
+  return moveCoordinationTask(groupId, taskId, previousStatus, rev);
 }
 
-/** What is left of one active task, and quick decisions the user can make without leaving the list. */
+/** What is left of one open task, and quick decisions the user can make without leaving the list. */
 export function GroupTaskQuickActions({
   groupId,
   taskId,
+  status = "active",
   tasksKey,
   open = true,
   assignee,
@@ -73,6 +86,7 @@ export function GroupTaskQuickActions({
 }: {
   groupId: string;
   taskId: string;
+  status?: string;
   /** Changes whenever the task list does, so the steps shown keep up with it. */
   tasksKey: unknown;
   /** False while folding away, so closing does not trigger another fetch. */
@@ -120,26 +134,32 @@ export function GroupTaskQuickActions({
     input.select();
   }, [approvingOpen]);
 
-  const move = async (status: QuickMoveTarget) => {
+  const move = async (targetStatus: QuickMoveTarget) => {
     setMoving(true);
     try {
-      const { response, clearedUserWait } = await decideTaskStatus(groupId, taskId, status);
+      const { response, clearedUserWait, previousStatus } = await decideTaskStatus(
+        groupId,
+        taskId,
+        targetStatus,
+      );
       if (!response.ok) {
         showError(formatDaemonError(response.error, t("tasksPanel.moveFailed")));
         return;
       }
       const messageKey =
-        status === "done"
-          ? "tasksPanel.movedDone"
-          : status === "archived"
-            ? "tasksPanel.movedArchived"
-            : "tasksPanel.movedPlanned";
+        targetStatus === "active"
+          ? "tasksPanel.movedActive"
+          : targetStatus === "done"
+            ? "tasksPanel.movedDone"
+            : targetStatus === "archived"
+              ? "tasksPanel.movedArchived"
+              : "tasksPanel.movedPlanned";
       showNotice({
         message: t(messageKey, { task: taskId }),
         actionLabel: t("tasksPanel.undo"),
         durationMs: UNDO_MS,
         onAction: () => {
-          void undoTaskMove(groupId, taskId, clearedUserWait).then((undone) => {
+          void undoTaskMove(groupId, taskId, previousStatus, clearedUserWait).then((undone) => {
             if (!undone.ok) showError(formatDaemonError(undone.error, t("tasksPanel.moveFailed")));
           });
         },
@@ -354,16 +374,29 @@ export function GroupTaskQuickActions({
         >
           {t("tasksPanel.markDone")}
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="px-2"
-          disabled={moving || sendingApprove}
-          onClick={() => void move("planned")}
-        >
-          {t("tasksPanel.setAside")}
-        </Button>
+        {status === "planned" ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="px-2"
+            disabled={moving || sendingApprove}
+            onClick={() => void move("active")}
+          >
+            {t("tasksPanel.startTask")}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="px-2"
+            disabled={moving || sendingApprove}
+            onClick={() => void move("planned")}
+          >
+            {t("tasksPanel.setAside")}
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"

@@ -775,3 +775,65 @@ it("shows a task as gone when its deletion finds it already gone", async () => {
 
   expect(editor().taskGone).toBe(true);
 });
+
+async function openFocused(handled = vi.fn(), available = true) {
+  mocks.board = null;
+  mocks.taskMap = available ? new Map([[parent.id, parent]]) : new Map();
+  root = createRoot(host);
+  await act(async () => {
+    root.render(
+      <ContextModal
+        isOpen
+        onClose={mocks.close}
+        groupId="g_subtasks"
+        groupTitle="g_subtasks"
+        context={null}
+        initialTaskId={parent.id}
+        onInitialTaskHandled={handled}
+        onOpenContext={async () => {}}
+        onSyncContext={() => mocks.syncContext()}
+        isDark={false}
+      />,
+    );
+    await Promise.resolve();
+  });
+}
+
+it("exits the focused modal on Escape instead of leaving an empty editor", async () => {
+  mocks.loadTaskDetail.mockResolvedValue(parent);
+  await openFocused();
+  expect(editor().selectedTask?.id).toBe(parent.id);
+  await escape();
+  expect(mocks.close).toHaveBeenCalledOnce();
+});
+
+it.each(["missing", "network"])(
+  "returns to the board after a %s detail failure",
+  async (reason) => {
+    if (reason === "network") mocks.loadTaskDetail.mockRejectedValue(new Error("offline"));
+    else mocks.loadTaskDetail.mockResolvedValue(null);
+    const handled = vi.fn();
+    await openFocused(handled, false);
+    expect(handled).toHaveBeenCalledOnce();
+    expect(document.querySelector("[data-task-focused-modal]")).toBeNull();
+    expect(mocks.board).not.toBeNull();
+    expect(document.body.textContent).toContain(parent.id + " could not be loaded");
+  },
+);
+
+it("opens in focused single-task mode when given initialTaskId and expands to the full board on request", async () => {
+  mocks.loadTaskDetail.mockResolvedValue(parent);
+  await openFocused();
+
+  // 聚焦单任务模式：不展示看板和项目级标签页，提供「在看板中打开」入口
+  expect(document.querySelector("[data-task-focused-modal]")).not.toBeNull();
+  expect(mocks.board).toBeNull();
+  expect(editor().selectedTask?.id).toBe(parent.id);
+  expect(editor().onOpenBoard).toBeTypeOf("function");
+
+  // 点击「在看板中打开」后展开为完整的项目上下文看板
+  await act(async () => editor().onOpenBoard?.());
+  expect(document.querySelector("[data-task-focused-modal]")).toBeNull();
+  expect(mocks.board).not.toBeNull();
+  expect(editor().onOpenBoard).toBeUndefined();
+});

@@ -1,5 +1,6 @@
 import type { LedgerEvent } from "../../types";
 import { isInboundCopy } from "../../utils/inboundCopy";
+import { sortLedgerEventsCausally } from "../../utils/mergeLedgerEvents";
 import { getTaskMessageRefs } from "../../utils/taskRefs";
 
 type MessageData = { text?: unknown; refs?: unknown; reply_to?: unknown };
@@ -150,8 +151,6 @@ export function collectTaskConversation(
       queue.push(reply);
     }
   }
-  const events = [...[...shown].map((id) => byId.get(id)!), ...anonymous].sort((a, b) =>
-    String(a.ts || "").localeCompare(String(b.ts || "")),
-  );
+  const events = sortLedgerEventsCausally([...[...shown].map((id) => byId.get(id)!), ...anonymous]);
   return { events, memberIds: visitedReplies, contextIncomplete };
 }

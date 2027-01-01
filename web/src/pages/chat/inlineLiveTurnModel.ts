@@ -26,6 +26,7 @@ export type InlineToolStep = {
   id: string;
   kind: string;
   summary: string;
+  rawSummary?: string;
   detail: string;
   status: string;
   toolName?: string;
@@ -789,6 +790,7 @@ export function buildInlineLiveTurnModel(args: {
                 humanizeLiveToolSummary(act, args.translateToolLabel, args.formatFailedTool),
                 92,
               ),
+              rawSummary: act.summary,
               detail: formatActivityDetail(act),
               status: isFailed ? "failed" : rawStatus,
               toolName: act.tool_name,

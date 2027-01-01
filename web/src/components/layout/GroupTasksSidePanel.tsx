@@ -131,12 +131,20 @@ export function GroupTasksSidePanel({
     !readOnly && Boolean(openTaskId) && hasGroupPending,
   );
 
-  const activeTasks = useMemo(
-    // Those waiting for the user come first; the rest keep their order.
+  const openTasks = useMemo(
+    // 待用户处理的任务优先，其次进行中，最后计划中；各自保持原有顺序。
     () => {
-      const active = taskIndex.entries.filter((entry) => entry.status === "active");
-      const waiting = active.filter((entry) => entry.waitingOn === "user");
-      return [...waiting, ...active.filter((entry) => entry.waitingOn !== "user")];
+      const open = taskIndex.entries.filter(
+        (entry) => entry.status === "active" || entry.status === "planned",
+      );
+      const waiting = open.filter((entry) => entry.waitingOn === "user");
+      const active = open.filter(
+        (entry) => entry.waitingOn !== "user" && entry.status === "active",
+      );
+      const planned = open.filter(
+        (entry) => entry.waitingOn !== "user" && entry.status === "planned",
+      );
+      return [...waiting, ...active, ...planned];
     },
     [taskIndex.entries],
   );
@@ -145,16 +153,16 @@ export function GroupTasksSidePanel({
       taskIndex.entries.filter((entry) => entry.status === "done" || entry.status === "archived"),
     [taskIndex.entries],
   );
-  const activityByTask = useTaskActivityLinks(groupId, activeTasks, actors);
+  const activityByTask = useTaskActivityLinks(groupId, openTasks, actors);
   const normalizedQuery = query.trim().toLowerCase();
   const filteredTasks = useMemo(() => {
-    if (!normalizedQuery) return activeTasks;
-    return activeTasks.filter(
+    if (!normalizedQuery) return openTasks;
+    return openTasks.filter(
       (task) =>
         task.id.toLowerCase().includes(normalizedQuery) ||
         task.title.toLowerCase().includes(normalizedQuery),
     );
-  }, [activeTasks, normalizedQuery]);
+  }, [openTasks, normalizedQuery]);
   const filteredHistoryTasks = useMemo(() => {
     if (!normalizedQuery) return historyTasks;
     return historyTasks.filter(
@@ -187,9 +195,9 @@ export function GroupTasksSidePanel({
         <TimersSection key={groupId} groupId={groupId} />
         <PanelSection
           title={t("tasksPanel.title")}
-          count={taskIndex.ready ? activeTasks.length : undefined}
+          count={taskIndex.ready ? openTasks.length : undefined}
         >
-          {activeTasks.length + historyTasks.length > 6 ? (
+          {openTasks.length + historyTasks.length > 6 ? (
             <div className="relative mx-0.5 mb-1.5">
               <SearchIcon
                 size={13}
@@ -211,7 +219,7 @@ export function GroupTasksSidePanel({
             <div className="px-2 py-6 text-center text-xs text-[var(--color-text-tertiary)]">
               {t("taskView.loading")}
             </div>
-          ) : activeTasks.length === 0 && historyTasks.length === 0 ? (
+          ) : openTasks.length === 0 && historyTasks.length === 0 ? (
             <div className="px-3 py-8 text-center">
               <p className="text-xs text-[var(--color-text-tertiary)]">{t("tasksPanel.empty")}</p>
               {onOpenBoard ? (
@@ -230,7 +238,7 @@ export function GroupTasksSidePanel({
             </div>
           ) : (
             <>
-              {activeTasks.length === 0 && !normalizedQuery ? (
+              {openTasks.length === 0 && !normalizedQuery ? (
                 <p className="px-2.5 py-2 text-xs text-[var(--color-text-tertiary)]">
                   {t("tasksPanel.empty")}
                 </p>
@@ -247,6 +255,10 @@ export function GroupTasksSidePanel({
                         ? t("messageAuthorYou")
                         : task.assignee && (names.get(task.assignee) || task.assignee);
                     const waiting = task.waitingOn === "user";
+                    const isPlanned = task.status === "planned";
+                    const statusLabel = isPlanned
+                      ? t("tasksPanel.statusPlanned")
+                      : t("tasksPanel.statusActive");
                     const activity = activityByTask.get(task.id);
                     return (
                       <div
@@ -273,10 +285,10 @@ export function GroupTasksSidePanel({
                             }
                           }}
                           className={classNames(
-                            "group/task flex w-full min-w-0 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]",
+                            "group/task flex w-full min-w-0 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]",
                             selected
                               ? "font-medium text-[var(--color-text-primary)]"
-                              : "text-[var(--color-text-secondary)] hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)]",
+                              : "text-[var(--color-text-primary)]/90 hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)]",
                           )}
                         >
                           <span
@@ -284,26 +296,37 @@ export function GroupTasksSidePanel({
                               "mt-0.5 min-w-[5ch] shrink-0 font-mono text-[11px] tabular-nums",
                               selected
                                 ? "text-[var(--color-text-primary)]"
-                                : "text-[var(--color-text-tertiary)] group-hover/task:text-[var(--color-text-secondary)]",
+                                : "text-[var(--color-text-secondary)] group-hover/task:text-[var(--color-text-primary)]",
                             )}
                           >
                             {task.id}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="line-clamp-2 leading-4">{task.title || task.id}</span>
-                            {assignee || waiting ? (
-                              <span className="mt-0.5 flex min-w-0 gap-2 font-normal leading-4 text-[var(--color-text-tertiary)]">
-                                {assignee ? <span className="truncate">{assignee}</span> : null}
-                                {activity ? (
-                                  <GroupTaskActivity groupId={groupId} activity={activity} />
-                                ) : null}
-                                {waiting ? (
-                                  <span className="shrink-0 text-amber-700 dark:text-amber-300">
-                                    {t("tasksPanel.waitingForYou")}
-                                  </span>
-                                ) : null}
+                            <span className="line-clamp-2 leading-[1.45]">
+                              {task.title || task.id}
+                            </span>
+                            <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-normal leading-4 text-[var(--color-text-tertiary)]">
+                              <span
+                                data-task-status={task.status}
+                                className={classNames(
+                                  "inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-medium leading-3",
+                                  isPlanned
+                                    ? "bg-[var(--glass-tab-bg)] text-[var(--color-text-secondary)]"
+                                    : "bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
+                                )}
+                              >
+                                {statusLabel}
                               </span>
-                            ) : null}
+                              {assignee ? <span className="truncate">{assignee}</span> : null}
+                              {activity ? (
+                                <GroupTaskActivity groupId={groupId} activity={activity} />
+                              ) : null}
+                              {waiting ? (
+                                <span className="shrink-0 text-amber-700 dark:text-amber-300">
+                                  {t("tasksPanel.waitingForYou")}
+                                </span>
+                              ) : null}
+                            </span>
                           </span>
                         </button>
                         {readOnly ? null : (
@@ -312,6 +335,7 @@ export function GroupTasksSidePanel({
                               <GroupTaskQuickActions
                                 groupId={groupId}
                                 taskId={task.id}
+                                status={task.status}
                                 tasksKey={taskIndex.entries}
                                 open={selected}
                                 assignee={task.assignee}
@@ -348,7 +372,7 @@ export function GroupTasksSidePanel({
                     aria-controls={historyListId}
                     onClick={() => setShowHistory((current) => !current)}
                     data-tasks-panel-history-toggle
-                    className="flex w-full items-center gap-1 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-border-focus)]"
+                    className="flex w-full items-center gap-1 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-border-focus)]"
                   >
                     {t("tasksPanel.historyCount", { count: filteredHistoryTasks.length })}
                     <ChevronRight
@@ -408,25 +432,28 @@ export function GroupTasksSidePanel({
                                   }
                                 }}
                                 className={classNames(
-                                  "flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]",
+                                  "flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-border-focus)]",
                                   selected
                                     ? "font-medium text-[var(--color-text-primary)]"
-                                    : "text-[var(--color-text-tertiary)] hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)]",
+                                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-sidebar-item-hover)] hover:text-[var(--color-text-primary)]",
                                 )}
                               >
-                                <span className="mt-0.5 inline-flex min-w-[5ch] shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-                                  <Check
-                                    size={11}
-                                    aria-hidden="true"
-                                    className="shrink-0 opacity-70"
-                                  />
+                                <span
+                                  className={classNames(
+                                    "mt-0.5 inline-flex min-w-[5ch] shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums",
+                                    selected
+                                      ? "text-[var(--color-text-primary)]"
+                                      : "text-[var(--color-text-tertiary)] group-hover/history:text-[var(--color-text-secondary)]",
+                                  )}
+                                >
+                                  <Check size={11} aria-hidden="true" className="shrink-0" />
                                   {task.id}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <span className="line-clamp-2 leading-4">
+                                  <span className="line-clamp-2 leading-[1.45]">
                                     {task.title || task.id}
                                   </span>
-                                  <span className="mt-0.5 flex min-w-0 gap-2 font-normal leading-4 opacity-80">
+                                  <span className="mt-0.5 flex min-w-0 gap-2 text-xs font-normal leading-4 text-[var(--color-text-tertiary)]">
                                     {assignee ? <span className="truncate">{assignee}</span> : null}
                                     <span className="shrink-0">{statusLabel}</span>
                                   </span>

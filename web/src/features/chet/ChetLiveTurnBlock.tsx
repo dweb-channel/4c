@@ -9,6 +9,7 @@ import { WorkStepTimeline } from "../../components/messageBubble/WorkStepTimelin
 import {
   buildWorkTimelineStepFromActivity,
   collapseRepeatedReadSteps,
+  suppressRecoveredTransientFailures,
   type WorkTimelineStep,
   type WorkTimelineTranslator,
 } from "../../components/messageBubble/workRhythmModel";
@@ -138,7 +139,7 @@ export const ChetLiveTurnBlock = memo(function ChetLiveTurnBlock({
     });
 
     return {
-      timelineSteps: collapseRepeatedReadSteps(mappedTools),
+      timelineSteps: collapseRepeatedReadSteps(suppressRecoveredTransientFailures(mappedTools)),
       activeToolStep: runningStep as WorkTimelineStep | null,
     };
   }, [live, translator]);

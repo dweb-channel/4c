@@ -1,4 +1,4 @@
-import { workspaceRelativePath } from "../components/workspace/workspacePath";
+import { workspaceRelativePath } from "./workspacePath";
 import { findMessageLinkRanges } from "./mentionHighlight";
 import { fileKindForName } from "./messageAttachments";
 

@@ -8,7 +8,7 @@ import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { workspaceContentUrl } from "../../services/api/workspace";
 import { WorkspaceChangesPanel } from "./WorkspaceChangesPanel";
 import { useWorkspaceActions } from "./useWorkspaceActions";
-import { workspaceAbsolutePath, workspaceRelativePath } from "./workspacePath";
+import { workspaceAbsolutePath, workspaceRelativePath } from "../../utils/workspacePath";
 import type { WorkspaceEntry } from "../../types";
 import { WorkspaceEntryMenu, type WorkspaceMenuItem } from "./WorkspaceEntryMenu";
 import { WorkspaceTree } from "./WorkspaceTree";

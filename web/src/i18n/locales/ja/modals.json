@@ -549,6 +549,7 @@
       "done": "完了済みタスクはありません",
       "archived": "アーカイブ済みタスクはありません"
     },
+    "moreTaskFields": "その他の項目",
     "advancedTaskFields": "詳細設定",
     "taskBoardHint": "共有作業はここで計画します。ブロッカー、引き継ぎ、メモ、チェックリストの詳細が必要なときだけカードを開きます。",
     "needsCloseout": "完了の記録が不十分",
@@ -672,6 +673,8 @@
     "saveTaskFirst": "先に変更を保存するか破棄してください。",
     "taskUpdateSource": "元の項目を更新…",
     "taskPutBack": "バックログに戻す",
+    "taskDetailsTitle": "タスク詳細",
+    "openInBoard": "ボードで開く",
     "viewTaskConversation": "関連する会話を表示",
     "trackerImportIssues": "課題をインポート",
     "trackerImportHeading": "GitHub または Jira からインポート",

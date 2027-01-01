@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { workspaceRelativePath } from "./workspacePath";
+import { workspaceRelativePath } from "../../utils/workspacePath";
 import type { WorkspaceEntry } from "../../types";
 import { WorkspaceEntryDialog, type WorkspaceEntryAction as Action } from "./WorkspaceEntryDialog";
 import type { WorkspaceMenuItem } from "./WorkspaceEntryMenu";

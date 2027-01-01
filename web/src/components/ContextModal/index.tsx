@@ -153,6 +153,10 @@ export function ContextModal({
   const [editingBrief, setEditingBrief] = useState(false);
   const [briefDraft, setBriefDraft] = useState<BriefDraft>(briefToDraft(null));
   const [taskEditorMode, setTaskEditorMode] = useState<"none" | "create" | "edit">("none");
+  const failedInitialTask = useRef<string | null>(null);
+  const [focusedTaskOnly, setFocusedTaskOnly] = useState(() =>
+    Boolean(isOpen && initialTaskId?.trim()),
+  );
   const [selectedTaskId, setSelectedTaskId] = useState("");
   const selectedTaskIdRef = useRef(selectedTaskId);
   selectedTaskIdRef.current = selectedTaskId;
@@ -767,17 +771,37 @@ export function ContextModal({
   );
 
   useEffect(() => {
-    if (!isOpen || savingTaskSession.current === editorSessionRef.current) return;
-    const targetTaskId = String(initialTaskId || "").trim();
-    if (!targetTaskId) return;
+    if (!isOpen || !initialTaskId?.trim()) {
+      failedInitialTask.current = null;
+      if (!isOpen) setFocusedTaskOnly(false);
+      return;
+    }
+    if (savingTaskSession.current === editorSessionRef.current) return;
+    const targetTaskId = initialTaskId.trim();
+    const targetKey = JSON.stringify([groupId, targetTaskId]);
+    if (failedInitialTask.current === targetKey) return;
+    failedInitialTask.current = null;
     if (selectedTaskId === targetTaskId && taskEditorMode === "edit") return;
+    setFocusedTaskOnly(true);
     setTaskFilter("all");
     setAssigneeFilter("__all__");
     setTaskQuery("");
     let cancelled = false;
     void (async () => {
-      const task = taskMap.get(targetTaskId) || (await loadTaskDetail(targetTaskId));
-      if (cancelled || !task || savingTaskSession.current === editorSessionRef.current) return;
+      const task =
+        taskMap.get(targetTaskId) ?? (await loadTaskDetail(targetTaskId).catch(() => null));
+      if (cancelled || savingTaskSession.current === editorSessionRef.current) return;
+      if (!task) {
+        failedInitialTask.current = targetKey;
+        setFocusedTaskOnly(false);
+        setBoardError(
+          tr("context.taskNotLoaded", "{{id}} could not be loaded. Try again.", {
+            id: targetTaskId,
+          }),
+        );
+        onInitialTaskHandled?.();
+        return;
+      }
       if (taskStatus(task) === "archived") setArchivedExpanded(true);
       selectTask(task);
       onInitialTaskHandled?.();
@@ -786,6 +810,7 @@ export function ContextModal({
       cancelled = true;
     };
   }, [
+    groupId,
     initialTaskId,
     isOpen,
     loadTaskDetail,
@@ -795,6 +820,7 @@ export function ContextModal({
     syncBusy,
     taskEditorMode,
     taskMap,
+    tr,
   ]);
 
   const closeTaskEditor = useCallback(() => {
@@ -820,6 +846,7 @@ export function ContextModal({
     (intent: BacklogIntent) => {
       if (!confirmDiscardTaskChanges()) return;
       editorSessionRef.current += 1;
+      setFocusedTaskOnly(false);
       setTaskStale("");
       setTaskEditorMode("none");
       setSelectedTaskId("");
@@ -1051,9 +1078,16 @@ export function ContextModal({
   // handling hears it after this modal does, whatever the modal does with it.
   const handleModalEscape = useCallback(() => {
     if (dragTaskId) return;
-    if (taskEditorVisible && activeView === "tasks") closeTaskEditor();
+    if (!focusedTaskOnly && taskEditorVisible && activeView === "tasks") closeTaskEditor();
     else handleModalClose();
-  }, [activeView, closeTaskEditor, dragTaskId, handleModalClose, taskEditorVisible]);
+  }, [
+    activeView,
+    closeTaskEditor,
+    dragTaskId,
+    focusedTaskOnly,
+    handleModalClose,
+    taskEditorVisible,
+  ]);
   const { modalRef } = useModalA11y(isOpen, handleModalEscape);
   useChatObscuringView(isOpen);
 
@@ -1376,6 +1410,7 @@ export function ContextModal({
         await applyContextWriteback(resp);
         if (!isCurrent()) return;
         if (inEditor()) {
+          setFocusedTaskOnly(false);
           editorSessionRef.current += 1;
           setTaskEditorMode("none");
           setSelectedTaskId("");
@@ -1592,7 +1627,8 @@ export function ContextModal({
         setTaskDraft((prev) => (prev ? { ...prev, taskType: nextTaskTypeId } : prev))
       }
       onResetTask={() => void handleResetTask()}
-      onClose={closeTaskEditor}
+      onClose={focusedTaskOnly ? handleModalClose : closeTaskEditor}
+      onOpenBoard={focusedTaskOnly ? () => setFocusedTaskOnly(false) : undefined}
       onViewConversation={
         !webReadOnly && selectedTask && taskEditorMode !== "create"
           ? () => {
@@ -1679,161 +1715,197 @@ export function ContextModal({
         onClose={handleModalClose}
         titleId="context-modal-title"
         title={
-          <span className="flex min-w-0 items-baseline gap-x-3">
-            <span className="max-w-full shrink-0 truncate font-semibold">
-              <span className="sm:hidden">{tr("layout:contextButton", "Context")}</span>
-              <span className="hidden sm:inline">{tr("context.title", "Project Context")}</span>
+          focusedTaskOnly ? (
+            <span className="flex min-w-0 items-baseline gap-x-3">
+              <span className="max-w-full shrink-0 truncate font-semibold">
+                {tr("context.taskDetailsTitle", "Task details")}
+              </span>
+              <span
+                title={groupTitle || groupId}
+                className="min-w-0 truncate text-sm font-normal text-[var(--color-text-secondary)]"
+              >
+                {groupTitle || groupId}
+              </span>
             </span>
-            <span
-              title={groupTitle || groupId}
-              className="min-w-0 truncate text-sm font-normal text-[var(--color-text-secondary)]"
-            >
-              {groupTitle || groupId}
+          ) : (
+            <span className="flex min-w-0 items-baseline gap-x-3">
+              <span className="max-w-full shrink-0 truncate font-semibold">
+                <span className="sm:hidden">{tr("layout:contextButton", "Context")}</span>
+                <span className="hidden sm:inline">{tr("context.title", "Project Context")}</span>
+              </span>
+              <span
+                title={groupTitle || groupId}
+                className="min-w-0 truncate text-sm font-normal text-[var(--color-text-secondary)]"
+              >
+                {groupTitle || groupId}
+              </span>
             </span>
-          </span>
+          )
         }
-        headerNav={navigation}
+        headerNav={focusedTaskOnly ? undefined : navigation}
         closeAriaLabel={tr("context.closeAria", "Close context modal")}
-        panelClassName="h-full w-full overflow-hidden rounded-none sm:h-[94vh] sm:max-w-[96vw]"
-        headerClassName="!gap-x-4 !gap-y-1 !px-4 !pt-2.5 !pb-0 sm:!px-5 md:!py-0 md:min-h-[3.25rem]"
+        panelClassName={
+          focusedTaskOnly
+            ? "h-full w-full overflow-hidden rounded-none sm:h-[86vh] sm:max-w-2xl"
+            : "h-full w-full overflow-hidden rounded-none sm:h-[94vh] sm:max-w-[96vw]"
+        }
+        headerClassName={
+          focusedTaskOnly
+            ? "!gap-x-4 !gap-y-1 !px-4 !py-3 sm:!px-5"
+            : "!gap-x-4 !gap-y-1 !px-4 !pt-2.5 !pb-0 sm:!px-5 md:!py-0 md:min-h-[3.25rem]"
+        }
         modalRef={modalRef}
       >
-        <TaskDetailLayout
-          scrollRef={contentRef}
-          isDark={isDark}
-          detailLabel={
-            taskEditorMode === "create"
-              ? tr("context.newTask", "New task")
-              : tr("context.taskDetails", "Task editor")
-          }
-          resizeLabel={tr("context.resizeTaskDetail", "Resize task details")}
-          renderDetail={taskEditorVisible && activeView === "tasks" ? renderTaskEditor : undefined}
-        >
-          <div className="flex min-h-full flex-col gap-3 p-3.5 sm:p-4">
-            {[boardError, taskEditorVisible ? "" : syncError].map((message, index) =>
-              message ? (
-                <SettingsNotice key={index} tone="error" className="break-words">
-                  {message}
-                </SettingsNotice>
-              ) : null,
-            )}
-
-            {views.map(({ value }) => (
-              <div
-                key={value}
-                role="tabpanel"
-                id={`${navigationId}-panel-${value}`}
-                aria-labelledby={`${navigationId}-tab-${value}`}
-                hidden={activeView !== value}
-                tabIndex={0}
-                className="min-w-0 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
-              >
-                {activeView === value &&
-                  (value === "tasks" ? (
-                    showingBacklog ? (
-                      <BacklogPanel
-                        // What it says and asks belongs to one Group's folder.
-                        key={`${groupId}\n${backlogScopeKey}\n${backlogScopeUrl}`}
-                        leading={tasksViewSwitch}
-                        backlog={backlog}
-                        scopeState={backlogScopeState}
-                        form={backlogForm}
-                        setForm={updateBacklogForm}
-                        intent={backlogIntent}
-                        onIntentDone={clearBacklogIntent}
-                        isDark={isDark}
-                        tr={tr}
-                        ui={ui}
-                        onOpenTask={(taskId) => void openTaskById(taskId)}
-                        onTaskPromoted={showPromotedTask}
-                        onLinkSource={linkTaskSource}
-                        onArchiveTask={archiveTaskFromBacklog}
-                      />
-                    ) : (
-                      <div className="space-y-3">
-                        <WorkingSummaryPanel
-                          leading={tasksViewSwitch}
-                          tr={tr}
-                          ui={ui}
-                          brief={brief}
-                          tasksSummary={tasksSummary}
-                          attentionCounts={attentionCounts}
-                          unassignedCount={unassignedCount}
-                          editingBrief={editingBrief}
-                          briefDraft={briefDraft}
-                          syncBusy={syncBusy}
-                          onStartBriefEdit={startBriefEdit}
-                          onCancelBriefEdit={cancelBriefEdit}
-                          onSaveBrief={() => void handleSaveBrief()}
-                          onBriefDraftChange={(updater) => setBriefDraft((prev) => updater(prev))}
-                        />
-
-                        <TaskBoard
-                          trackerGroupId={webReadOnly ? undefined : groupId}
-                          tr={tr}
-                          ui={ui}
-                          syncBusy={syncBusy}
-                          taskQuery={taskQuery}
-                          assigneeFilter={assigneeFilter}
-                          assigneeOptions={assigneeOptions}
-                          taskFilter={taskFilter}
-                          tasksSummary={tasksSummary}
-                          attentionCounts={attentionCounts}
-                          unassignedCount={unassignedCount}
-                          hasArchivedTasks={hasArchivedTasks}
-                          archivedExpanded={archivedExpanded}
-                          hasVisibleTasks={hasVisibleTasks}
-                          hiddenArchivedMatches={hiddenArchivedMatches}
-                          filteredBoard={filteredBoard}
-                          columnPages={taskColumnPages}
-                          taskLoading={taskLoading}
-                          taskLoadError={taskLoadError}
-                          matchingCount={taskMatchingCount}
-                          searchQuery={taskSearchQuery}
-                          taskMap={taskMap}
-                          subtaskProgress={subtaskProgress}
-                          selectedTaskId={selectedTaskId}
-                          dragTaskId={dragTaskId}
-                          sensors={sensors}
-                          onTaskQueryChange={setTaskQuery}
-                          onAssigneeFilterChange={setAssigneeFilter}
-                          onTaskFilterChange={setTaskFilter}
-                          onClearFilters={() => {
-                            setTaskQuery("");
-                            setTaskFilter("all");
-                            setAssigneeFilter("__all__");
-                          }}
-                          onArchivedExpandedChange={setArchivedExpanded}
-                          onOpenCreate={handleOpenCreate}
-                          onDragStart={handleDragStart}
-                          onDragEnd={handleDragEnd}
-                          onDragCancel={() => setDragTaskId("")}
-                          onSelectTask={selectTask}
-                          onMoveTaskToStatus={(task, nextStatus) =>
-                            void moveTaskToStatus(task, nextStatus)
-                          }
-                          onRestoreTask={(task) => void restoreTask(task)}
-                          onLoadMore={(status) => void loadMoreTasks(status)}
-                          onRetryLoad={() => void refreshTasks()}
-                        />
-                      </div>
-                    )
-                  ) : value === "instructions" ? (
-                    agentsMdPanel
-                  ) : value === "agents" ? (
-                    <AgentsView agents={agents} tr={tr} ui={ui} />
-                  ) : (
-                    <CapabilitiesTab
-                      isDark={isDark}
-                      isActive={isOpen && activeView === "self_evolving_skills"}
-                      groupId={groupId}
-                      surface="selfEvolving"
-                    />
-                  ))}
+        {focusedTaskOnly ? (
+          <div data-task-focused-modal="" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {taskEditorVisible ? (
+              renderTaskEditor(true)
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--color-text-tertiary)]">
+                {tr("context.loading", "Loading…")}
               </div>
-            ))}
+            )}
           </div>
-        </TaskDetailLayout>
+        ) : (
+          <TaskDetailLayout
+            scrollRef={contentRef}
+            isDark={isDark}
+            detailLabel={
+              taskEditorMode === "create"
+                ? tr("context.newTask", "New task")
+                : tr("context.taskDetails", "Task editor")
+            }
+            resizeLabel={tr("context.resizeTaskDetail", "Resize task details")}
+            renderDetail={
+              taskEditorVisible && activeView === "tasks" ? renderTaskEditor : undefined
+            }
+          >
+            <div className="flex min-h-full flex-col gap-3 p-3.5 sm:p-4">
+              {[boardError, taskEditorVisible ? "" : syncError].map((message, index) =>
+                message ? (
+                  <SettingsNotice key={index} tone="error" className="break-words">
+                    {message}
+                  </SettingsNotice>
+                ) : null,
+              )}
+
+              {views.map(({ value }) => (
+                <div
+                  key={value}
+                  role="tabpanel"
+                  id={`${navigationId}-panel-${value}`}
+                  aria-labelledby={`${navigationId}-tab-${value}`}
+                  hidden={activeView !== value}
+                  tabIndex={0}
+                  className="min-w-0 focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
+                >
+                  {activeView === value &&
+                    (value === "tasks" ? (
+                      showingBacklog ? (
+                        <BacklogPanel
+                          // What it says and asks belongs to one Group's folder.
+                          key={`${groupId}\n${backlogScopeKey}\n${backlogScopeUrl}`}
+                          leading={tasksViewSwitch}
+                          backlog={backlog}
+                          scopeState={backlogScopeState}
+                          form={backlogForm}
+                          setForm={updateBacklogForm}
+                          intent={backlogIntent}
+                          onIntentDone={clearBacklogIntent}
+                          isDark={isDark}
+                          tr={tr}
+                          ui={ui}
+                          onOpenTask={(taskId) => void openTaskById(taskId)}
+                          onTaskPromoted={showPromotedTask}
+                          onLinkSource={linkTaskSource}
+                          onArchiveTask={archiveTaskFromBacklog}
+                        />
+                      ) : (
+                        <div className="space-y-3">
+                          <WorkingSummaryPanel
+                            leading={tasksViewSwitch}
+                            tr={tr}
+                            ui={ui}
+                            brief={brief}
+                            tasksSummary={tasksSummary}
+                            attentionCounts={attentionCounts}
+                            unassignedCount={unassignedCount}
+                            editingBrief={editingBrief}
+                            briefDraft={briefDraft}
+                            syncBusy={syncBusy}
+                            onStartBriefEdit={startBriefEdit}
+                            onCancelBriefEdit={cancelBriefEdit}
+                            onSaveBrief={() => void handleSaveBrief()}
+                            onBriefDraftChange={(updater) => setBriefDraft((prev) => updater(prev))}
+                          />
+
+                          <TaskBoard
+                            trackerGroupId={webReadOnly ? undefined : groupId}
+                            tr={tr}
+                            ui={ui}
+                            syncBusy={syncBusy}
+                            taskQuery={taskQuery}
+                            assigneeFilter={assigneeFilter}
+                            assigneeOptions={assigneeOptions}
+                            taskFilter={taskFilter}
+                            tasksSummary={tasksSummary}
+                            attentionCounts={attentionCounts}
+                            unassignedCount={unassignedCount}
+                            hasArchivedTasks={hasArchivedTasks}
+                            archivedExpanded={archivedExpanded}
+                            hasVisibleTasks={hasVisibleTasks}
+                            hiddenArchivedMatches={hiddenArchivedMatches}
+                            filteredBoard={filteredBoard}
+                            columnPages={taskColumnPages}
+                            taskLoading={taskLoading}
+                            taskLoadError={taskLoadError}
+                            matchingCount={taskMatchingCount}
+                            searchQuery={taskSearchQuery}
+                            taskMap={taskMap}
+                            subtaskProgress={subtaskProgress}
+                            selectedTaskId={selectedTaskId}
+                            dragTaskId={dragTaskId}
+                            sensors={sensors}
+                            onTaskQueryChange={setTaskQuery}
+                            onAssigneeFilterChange={setAssigneeFilter}
+                            onTaskFilterChange={setTaskFilter}
+                            onClearFilters={() => {
+                              setTaskQuery("");
+                              setTaskFilter("all");
+                              setAssigneeFilter("__all__");
+                            }}
+                            onArchivedExpandedChange={setArchivedExpanded}
+                            onOpenCreate={handleOpenCreate}
+                            onDragStart={handleDragStart}
+                            onDragEnd={handleDragEnd}
+                            onDragCancel={() => setDragTaskId("")}
+                            onSelectTask={selectTask}
+                            onMoveTaskToStatus={(task, nextStatus) =>
+                              void moveTaskToStatus(task, nextStatus)
+                            }
+                            onRestoreTask={(task) => void restoreTask(task)}
+                            onLoadMore={(status) => void loadMoreTasks(status)}
+                            onRetryLoad={() => void refreshTasks()}
+                          />
+                        </div>
+                      )
+                    ) : value === "instructions" ? (
+                      agentsMdPanel
+                    ) : value === "agents" ? (
+                      <AgentsView agents={agents} tr={tr} ui={ui} />
+                    ) : (
+                      <CapabilitiesTab
+                        isDark={isDark}
+                        isActive={isOpen && activeView === "self_evolving_skills"}
+                        groupId={groupId}
+                        surface="selfEvolving"
+                      />
+                    ))}
+                </div>
+              ))}
+            </div>
+          </TaskDetailLayout>
+        )}
       </ModalFrame>
 
       {agentsMdExpanded && typeof document !== "undefined"

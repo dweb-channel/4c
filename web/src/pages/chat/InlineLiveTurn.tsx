@@ -13,6 +13,7 @@ import { WorkStepTimeline } from "../../components/messageBubble/WorkStepTimelin
 import {
   buildWorkTimelineStepFromActivity,
   collapseRepeatedReadSteps,
+  suppressRecoveredTransientFailures,
   type WorkTimelineStep,
   type WorkTimelineTranslator,
 } from "../../components/messageBubble/workRhythmModel";
@@ -196,7 +197,7 @@ function inlineToolToTimelineStep(
       id: step.id,
       kind: step.kind,
       status: isLive ? "started" : step.status,
-      summary: step.summary,
+      summary: step.rawSummary ?? step.summary,
       detail:
         step.rawDetail ??
         (step.command || step.filePaths?.length || step.query ? undefined : step.detail),
@@ -333,7 +334,7 @@ const ActorLiveTurnRow = memo(function ActorLiveTurnRow({
           step.status === "running" || step === turn.activeTool,
         ),
       );
-    return collapseRepeatedReadSteps(mapped);
+    return collapseRepeatedReadSteps(suppressRecoveredTransientFailures(mapped));
   }, [translator, turn.activeTool, turn.completedTools, turn.mode, turn.timelineSteps]);
 
   const rawMarkdown = useMemo(

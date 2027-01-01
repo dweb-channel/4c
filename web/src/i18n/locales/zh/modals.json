@@ -549,6 +549,7 @@
       "done": "暂无已完成任务",
       "archived": "暂无已归档任务"
     },
+    "moreTaskFields": "更多字段",
     "advancedTaskFields": "高级细节",
     "taskBoardHint": "在这里规划共享工作。只有在需要处理阻塞、交接、备注或清单细节时再打开任务卡片。",
     "needsCloseout": "收尾记录不完整",
@@ -672,6 +673,8 @@
     "saveTaskFirst": "请先保存或放弃修改。",
     "taskUpdateSource": "更新来源条目…",
     "taskPutBack": "放回 Backlog",
+    "taskDetailsTitle": "任务详情",
+    "openInBoard": "在看板中打开",
     "viewTaskConversation": "查看相关对话",
     "trackerImportIssues": "导入议题",
     "trackerImportHeading": "从 GitHub 或 Jira 导入",

@@ -321,4 +321,73 @@ describe("InlineLiveTurn multi-actor compact row & live timeline", () => {
       "MessageBubbleBody.tsx",
     );
   });
+
+  it("suppresses a transient failed step in the live timeline once a subsequent retry completes", async () => {
+    const recoveredTurn: InlineLiveActorTurn = {
+      ...makePtyTurn("claude-1"),
+      mode: "structured",
+      phase: "working",
+      statusKey: "working",
+      needsTerminalFallback: false,
+      completedTools: [],
+      activeTool: {
+        id: "cmd-1",
+        kind: "command",
+        summary: "cargo test",
+        command: "cargo test",
+        detail: "",
+        status: "running",
+      },
+      timelineSteps: [
+        {
+          id: "edit-failed",
+          kind: "patch",
+          summary: "Failed: Edit messaging.rs",
+          rawSummary: "Failed: File messaging.rs",
+          filePaths: ["src/messaging.rs"],
+          detail: "",
+          status: "failed",
+        },
+        {
+          id: "edit-ok",
+          kind: "patch",
+          summary: "Edit messaging.rs",
+          rawSummary: "File messaging.rs",
+          filePaths: ["src/messaging.rs"],
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "cmd-1",
+          kind: "command",
+          summary: "cargo test",
+          command: "cargo test",
+          detail: "",
+          status: "running",
+        },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        <InlineLiveTurn
+          groupId="g1"
+          model={{
+            turns: [recoveredTurn],
+            delegations: [],
+            activeCount: 1,
+            headline: "claude-1",
+            activeActorIds: new Set(["claude-1"]),
+            settledActorIds: new Set(),
+          }}
+          isDark
+          onOpenRuntimeActor={vi.fn()}
+        />,
+      );
+    });
+
+    expect(host.querySelector('[data-work-step="edit-failed"]')).toBeNull();
+    expect(host.querySelector('[data-work-step="edit-ok"]')).not.toBeNull();
+    expect(host.querySelector('[data-work-step="cmd-1"]')).not.toBeNull();
+  });
 });
