@@ -19,7 +19,13 @@ export function TurnClock({
   const tool = turn.activeTool;
   const waitingOnTimer =
     !!tool && /^(?:run\s+)?schedule(?:\s|$)/i.test((tool.toolName || tool.summary).trim());
+  const waitingOnTool = !!tool && !waitingOnTimer;
   return (
-    <LiveElapsedTimer {...props} activityAtMs={activityAtMs} waitingOnTimer={waitingOnTimer} />
+    <LiveElapsedTimer
+      {...props}
+      activityAtMs={activityAtMs}
+      waitingOnTimer={waitingOnTimer}
+      waitingOnTool={waitingOnTool}
+    />
   );
 }

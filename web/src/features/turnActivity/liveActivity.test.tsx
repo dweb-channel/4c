@@ -15,7 +15,7 @@ import { collapseInternalAgentChatter } from "../../hooks/chat/chatInternalChatt
 import { LiveTurnScope, TurnClock } from "./TurnClock";
 import { UnpublishedReport } from "./UnpublishedReport";
 import { InterruptNext } from "./InterruptNext";
-import { QUIET_MS } from "./threshold";
+import { ACTIVE_TOOL_STUCK_MS, QUIET_MS } from "./threshold";
 
 vi.mock("../../services/api/context", async (orig) => ({
   ...(await orig<typeof import("../../services/api/context")>()),
@@ -266,6 +266,49 @@ it("identifies a quiet schedule while the active tool is still waiting", async (
     "turnActivity.timerWait",
   );
   expect(prioritizeMessage).not.toHaveBeenCalled();
+});
+
+it("uses a neutral wait label for long-running commands at 3m and escalates to stuck after 15m", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(4000));
+  append(progress(4000));
+  const activeTool = {
+    id: "cmd-1",
+    kind: "command",
+    toolName: "Run cargo test",
+    summary: "Run cargo test",
+    command: "cargo test",
+    detail: "",
+    status: "started",
+  };
+  await act(async () =>
+    root.render(
+      <TurnClock
+        turn={{ ...turn, activeTool }}
+        startedAtMs={turn.startedAtMs}
+        format={formatElapsedSeconds}
+        showDot
+      />,
+    ),
+  );
+
+  // At 3m (QUIET_MS), active command uses neutral waiting-tool state, not amber "possibly stuck".
+  await act(async () => {
+    vi.advanceTimersByTime(QUIET_MS);
+  });
+  const freshness = () => host.querySelector("[data-turn-freshness]");
+  expect(freshness()?.getAttribute("data-turn-freshness")).toBe("waiting-tool");
+  expect(freshness()?.textContent).toContain("turnActivity.toolWait");
+  expect(freshness()?.className).not.toContain("amber");
+  expect(host.querySelector("[data-live-time-dot]")?.textContent).toBe("·");
+
+  // Past 15m (ACTIVE_TOOL_STUCK_MS), escalate to amber quiet/possibly-stuck warning.
+  await act(async () => {
+    vi.advanceTimersByTime(ACTIVE_TOOL_STUCK_MS - QUIET_MS);
+  });
+  expect(freshness()?.getAttribute("data-turn-freshness")).toBe("quiet");
+  expect(freshness()?.textContent).toContain("turnActivity.quiet");
+  expect(freshness()?.className).toContain("amber");
 });
 
 it("rejects stale report markers, replacements and read-only access", async () => {

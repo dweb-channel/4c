@@ -1600,6 +1600,7 @@
     "minutes": "{{count}} 分钟前活跃",
     "quiet": "疑似卡住 · 已静默 {{count}} 分钟",
     "timerWait": "定时等待 · 已静默 {{count}} 分钟",
+    "toolWait": "等待工具输出 · 已静默 {{count}} 分钟",
     "unsentDraft": "{{actor}} 的回复已中断，草稿未发送。",
     "viewDraft": "查看草稿",
     "draftTitle": "{{actor}} 的未发送草稿",

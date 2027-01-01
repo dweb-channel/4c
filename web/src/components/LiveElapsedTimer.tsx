@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { QUIET_MS } from "../features/turnActivity/threshold";
+import { ACTIVE_TOOL_STUCK_MS, QUIET_MS } from "../features/turnActivity/threshold";
 
 export interface LiveElapsedTimerProps {
   /** 计时起点（毫秒时间戳）；为 null 时不渲染也不启动定时器。 */
@@ -16,6 +16,7 @@ export interface LiveElapsedTimerProps {
   dataElapsed?: boolean;
   activityAtMs?: number | null;
   waitingOnTimer?: boolean;
+  waitingOnTool?: boolean;
 }
 
 /**
@@ -31,6 +32,7 @@ export const LiveElapsedTimer = memo(function LiveElapsedTimer({
   dataElapsed = false,
   activityAtMs,
   waitingOnTimer,
+  waitingOnTool,
 }: LiveElapsedTimerProps) {
   const { t } = useTranslation("chat");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -64,13 +66,26 @@ export const LiveElapsedTimer = memo(function LiveElapsedTimer({
   if (!text) return null;
   const age = activityAtMs == null ? null : Math.max(0, Math.floor((nowMs - activityAtMs) / 1000));
   const quiet = age !== null && age >= QUIET_MS / 1000;
+  const toolStillWithinGrace =
+    Boolean(waitingOnTool) && !waitingOnTimer && age !== null && age < ACTIVE_TOOL_STUCK_MS / 1000;
+  const warnQuiet = quiet && !toolStillWithinGrace;
+  const freshnessState = warnQuiet
+    ? "quiet"
+    : quiet && toolStillWithinGrace
+      ? "waiting-tool"
+      : "active";
   const freshness =
     age === null
       ? ""
       : quiet
-        ? t(waitingOnTimer ? "turnActivity.timerWait" : "turnActivity.quiet", {
-            count: Math.floor(age / 60),
-          })
+        ? t(
+            waitingOnTimer
+              ? "turnActivity.timerWait"
+              : toolStillWithinGrace
+                ? "turnActivity.toolWait"
+                : "turnActivity.quiet",
+            { count: Math.floor(age / 60) },
+          )
         : age < 5
           ? t("turnActivity.justNow")
           : age < 60
@@ -83,15 +98,22 @@ export const LiveElapsedTimer = memo(function LiveElapsedTimer({
       data-live-time={freshness ? "" : undefined}
       data-inline-live-elapsed={dataElapsed ? "" : undefined}
     >
-      {freshness && (
-        <span
-          data-turn-freshness={quiet ? "quiet" : "active"}
-          className={quiet ? "font-medium text-amber-700 dark:text-amber-400" : undefined}
-        >
-          {freshness}
-          {showDot || prefix ? "" : " · "}
-        </span>
-      )}
+      {freshness ? (
+        <>
+          {showDot ? (
+            <span aria-hidden="true" className="opacity-50" data-live-time-dot>
+              ·
+            </span>
+          ) : null}
+          <span
+            data-turn-freshness={freshnessState}
+            className={warnQuiet ? "font-medium text-amber-700 dark:text-amber-400" : undefined}
+          >
+            {freshness}
+            {showDot || prefix ? "" : " · "}
+          </span>
+        </>
+      ) : null}
       {showDot ? (
         <>
           <span aria-hidden="true" className="opacity-50">
