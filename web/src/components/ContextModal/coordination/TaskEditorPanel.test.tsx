@@ -486,3 +486,18 @@ it("offers the task's conversation for an existing task only", () => {
   render({ onViewConversation: undefined });
   expect(host.querySelector("[data-task-view-conversation]")).toBeNull();
 });
+
+it("collapses empty secondary fields by default and expands them when populated or offers Open in board", () => {
+  const onOpenBoard = vi.fn();
+  render({ onOpenBoard });
+  const secondary = host.querySelector<HTMLDetailsElement>("[data-task-secondary-fields]")!;
+  expect(secondary.open).toBe(false);
+
+  const openBoard = host.querySelector<HTMLButtonElement>("[data-task-open-board]")!;
+  expect(openBoard.textContent).toBe("Open in board");
+  act(() => openBoard.click());
+  expect(onOpenBoard).toHaveBeenCalledTimes(1);
+
+  act(() => replaceDraft(taskToDraft({ ...task, priority: "high" })));
+  expect(host.querySelector<HTMLDetailsElement>("[data-task-secondary-fields]")!.open).toBe(true);
+});

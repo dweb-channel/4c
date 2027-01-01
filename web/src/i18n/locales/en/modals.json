@@ -549,6 +549,7 @@
       "done": "No done tasks",
       "archived": "No archived tasks"
     },
+    "moreTaskFields": "More fields",
     "advancedTaskFields": "Advanced details",
     "taskBoardHint": "Plan shared work here. Open a card only when you need blockers, handoffs, notes, or checklist detail.",
     "needsCloseout": "Closeout incomplete",
@@ -672,6 +673,8 @@
     "taskPutBack": "Put back in the backlog",
     "backlogProblemBlocked_one": "{{count}} entry needs its heading fixed in the file before it can be changed here.",
     "backlogProblemMissingId_one": "{{count}} entry has no ID yet; it gets one the first time it is changed here.",
+    "taskDetailsTitle": "Task details",
+    "openInBoard": "Open in board",
     "viewTaskConversation": "View conversation",
     "trackerImportIssues": "Import issues",
     "trackerImportHeading": "Import from GitHub or Jira",

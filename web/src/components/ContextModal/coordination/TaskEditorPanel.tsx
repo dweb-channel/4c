@@ -88,6 +88,8 @@ interface TaskEditorPanelProps {
   /** Drop the edits: a new task starts over, an existing one loads its latest version. */
   onResetTask: () => void;
   onClose: () => void;
+  /** Opens the full task board view when currently shown in focused single-task mode. */
+  onOpenBoard?: () => void;
   /** Shows the task's messages in the chat; absent for a task not yet created. */
   onViewConversation?: () => void;
   onDeleteSelectedTask: () => void;
@@ -129,6 +131,7 @@ export function TaskEditorPanel({
   onTaskTypeChange,
   onResetTask,
   onClose,
+  onOpenBoard,
   onViewConversation,
   onDeleteSelectedTask,
   onSaveTask,
@@ -138,6 +141,22 @@ export function TaskEditorPanel({
   trackerActions,
 }: TaskEditorPanelProps) {
   const { i18n } = useTranslation("modals");
+  const hasSecondaryValues = Boolean(
+    taskDraft &&
+    (taskDraft.priority ||
+      (taskDraft.waitingOn && taskDraft.waitingOn !== "none") ||
+      taskDraft.handoffTo ||
+      taskDraft.blockedBy.trim()),
+  );
+  const [secondaryManuallyOpened, setSecondaryManuallyOpened] = useState(false);
+  const currentTaskKey = taskEditorMode === "edit" ? selectedTask?.id || "" : "__create__";
+  const prevTaskKeyRef = useRef(currentTaskKey);
+  if (prevTaskKeyRef.current !== currentTaskKey) {
+    prevTaskKeyRef.current = currentTaskKey;
+    if (secondaryManuallyOpened) setSecondaryManuallyOpened(false);
+  }
+  const secondaryOpen = hasSecondaryValues || secondaryManuallyOpened;
+
   useLayoutEffect(() => {
     if (taskEditorMode === "create") titleRef?.current?.focus({ preventScroll: true });
   }, [taskEditorMode, titleRef]);
@@ -274,6 +293,19 @@ export function TaskEditorPanel({
               data-task-view-conversation=""
             >
               {tr("context.viewTaskConversation", "View conversation")}
+            </button>
+          ) : null}
+          {onOpenBoard ? (
+            <button
+              type="button"
+              onClick={onOpenBoard}
+              className={classNames(
+                ui.buttonSecondaryClass,
+                "max-sm:min-h-9 max-sm:px-2.5 max-sm:py-1.5 max-sm:text-xs",
+              )}
+              data-task-open-board=""
+            >
+              {tr("context.openInBoard", "Open in board")}
             </button>
           ) : null}
           <button
@@ -440,55 +472,70 @@ export function TaskEditorPanel({
               })}
             </div>
           </div>
-          {field(
-            tr("context.assignee", "Assignee"),
-            <SelectCombobox
-              items={actorItems(
-                tr("context.unassigned", "Unassigned"),
-                assigneeChoices,
-                taskDraft.assignee,
-              )}
-              value={asOption(taskDraft.assignee)}
-              onChange={(value) => update({ assignee: fromOption(value) })}
-              ariaLabel={tr("context.assignee", "Assignee")}
-              className={ui.inputClass}
-              disabled={locked}
-              searchable
-            />,
-          )}
-          {field(
-            tr("context.priority", "Priority"),
-            <SelectCombobox
-              items={[
-                { value: NONE, label: tr("context.noPriority", "No priority") },
-                ...priorityValues.map((value) => ({
-                  value: asOption(value),
-                  label: priorityLabel(value, tr),
-                })),
-              ]}
-              value={asOption(taskDraft.priority)}
-              onChange={(value) => update({ priority: fromOption(value) })}
-              ariaLabel={tr("context.priority", "Priority")}
-              className={ui.inputClass}
-              disabled={locked}
-            />,
-          )}
-          {field(
-            tr("context.waitingOn", "Waiting on"),
-            <SelectCombobox
-              items={getWaitingOnOptions(tr)}
-              value={taskDraft.waitingOn}
-              onChange={(value) => update({ waitingOn: value as TaskWaitingOn })}
-              ariaLabel={tr("context.waitingOn", "Waiting on")}
-              className={ui.inputClass}
-              disabled={locked}
-            />,
-          )}
-          {handoffField}
-          <div data-task-editor-blocked="" className="min-w-0 sm:col-span-2">
-            {blockedField}
+          <div className="min-w-0 sm:col-span-2">
+            {field(
+              tr("context.assignee", "Assignee"),
+              <SelectCombobox
+                items={actorItems(
+                  tr("context.unassigned", "Unassigned"),
+                  assigneeChoices,
+                  taskDraft.assignee,
+                )}
+                value={asOption(taskDraft.assignee)}
+                onChange={(value) => update({ assignee: fromOption(value) })}
+                ariaLabel={tr("context.assignee", "Assignee")}
+                className={ui.inputClass}
+                disabled={locked}
+                searchable
+              />,
+            )}
           </div>
         </div>
+
+        <details
+          data-task-secondary-fields=""
+          open={secondaryOpen}
+          onToggle={(event) => setSecondaryManuallyOpened(event.currentTarget.open)}
+          className="rounded-xl border border-[var(--glass-border-subtle)] px-3 py-2.5"
+        >
+          <summary className="cursor-pointer text-xs font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]">
+            {tr("context.moreTaskFields", "More fields")}
+          </summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {field(
+              tr("context.priority", "Priority"),
+              <SelectCombobox
+                items={[
+                  { value: NONE, label: tr("context.noPriority", "No priority") },
+                  ...priorityValues.map((value) => ({
+                    value: asOption(value),
+                    label: priorityLabel(value, tr),
+                  })),
+                ]}
+                value={asOption(taskDraft.priority)}
+                onChange={(value) => update({ priority: fromOption(value) })}
+                ariaLabel={tr("context.priority", "Priority")}
+                className={ui.inputClass}
+                disabled={locked}
+              />,
+            )}
+            {field(
+              tr("context.waitingOn", "Waiting on"),
+              <SelectCombobox
+                items={getWaitingOnOptions(tr)}
+                value={taskDraft.waitingOn}
+                onChange={(value) => update({ waitingOn: value as TaskWaitingOn })}
+                ariaLabel={tr("context.waitingOn", "Waiting on")}
+                className={ui.inputClass}
+                disabled={locked}
+              />,
+            )}
+            {handoffField}
+            <div data-task-editor-blocked="" className="min-w-0 sm:col-span-2">
+              {blockedField}
+            </div>
+          </div>
+        </details>
 
         {field(
           tr("context.outcome", "Outcome"),
@@ -520,7 +567,7 @@ export function TaskEditorPanel({
             value={taskDraft.notes}
             readOnly={locked}
             onChange={(event) => update({ notes: event.target.value })}
-            className={classNames(ui.textareaClass, "min-h-[180px]")}
+            className={classNames(ui.textareaClass, "min-h-[96px]")}
           />,
         )}
 
