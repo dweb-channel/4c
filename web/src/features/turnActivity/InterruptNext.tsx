@@ -13,7 +13,7 @@ import { useGroupStore, useUIStore } from "../../stores";
 import type { InlineLiveActorTurn } from "../../pages/chat/inlineLiveTurnModel";
 import type { TurnStopControl } from "../../pages/chat/useTurnStop";
 import { latestProgress, useLastActivity, useQueuedTurn } from "./liveActivity";
-import { QUIET_MS } from "./threshold";
+import { QUEUED_WAIT_MS, QUIET_MS, toolWait } from "./threshold";
 
 export function InterruptNext({
   groupId,
@@ -57,30 +57,44 @@ function InterruptPrompt({
 }) {
   const { t } = useTranslation("chat");
   const last = useLastActivity(turn);
+  const wait = toolWait(turn);
+  const knownWait = wait === "timer" || wait === "background";
+  const delayMs = knownWait ? QUEUED_WAIT_MS : QUIET_MS;
+  // A priority acknowledgement can arrive after a different turn replaced
+  // the one the person reviewed, even with no further stream events.
+  const live = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const [prompt, setPrompt] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [quietAt, setQuietAt] = useState<number>();
   useEffect(() => {
     setPrompt(false);
+    setQuietAt(undefined);
     if (last == null) return;
-    const delay = last + QUIET_MS - Date.now();
+    const delay = last + delayMs - Date.now();
     if (delay <= 0) {
       setQuietAt(last);
       return;
     }
     const timer = window.setTimeout(() => setQuietAt(last), delay);
     return () => window.clearTimeout(timer);
-  }, [last]);
+  }, [last, delayMs]);
   if (last == null || last !== quietAt) return null;
   function stillQuiet() {
     const state = useGroupStore.getState();
-    if (state.selectedGroupId !== groupId || useUIStore.getState().webReadOnly) return false;
+    if (!live.current || state.selectedGroupId !== groupId || useUIStore.getState().webReadOnly)
+      return false;
     const current = latestProgress(
       turn,
       state.chatByGroup[groupId]?.rawHeadlessEventsByActorId[turn.actorId],
     );
-    return current === last && current != null && Date.now() - current >= QUIET_MS;
+    return current === last && current != null && Date.now() - current >= delayMs;
   }
   async function interrupt() {
     if (lock.current || stop.isStopping(turn)) return;
@@ -109,6 +123,11 @@ function InterruptPrompt({
   }
   return (
     <>
+      {knownWait && (
+        <span className="text-[var(--color-text-tertiary)]">
+          {t(wait === "timer" ? "turnActivity.timerQueued" : "turnActivity.commandQueued")}
+        </span>
+      )}
       <button
         type="button"
         data-interrupt-next={turn.actorId}
@@ -123,6 +142,13 @@ function InterruptPrompt({
           <DialogContent className="max-w-md gap-4 p-5">
             <DialogTitle className="pr-8">{t("turnActivity.interrupt")}</DialogTitle>
             <DialogDescription className="overflow-y-auto leading-relaxed [overflow-wrap:anywhere]">
+              {knownWait && (
+                <span className="mb-2 block">
+                  {t(
+                    wait === "timer" ? "turnActivity.timerConfirm" : "turnActivity.commandConfirm",
+                  )}
+                </span>
+              )}
               {t("turnActivity.confirm", { actor: turn.actorLabel })}
             </DialogDescription>
             <DialogFooter>

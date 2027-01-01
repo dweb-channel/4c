@@ -259,10 +259,10 @@ pub(super) fn select_final_reply_text(segments: &TurnTextSegments) -> Cow<'_, st
     }
 }
 
-/// A pending timer says nothing about whether the text is finished. Keep
+/// An outstanding tool says nothing about whether the text is finished. Keep
 /// recovery local to a single unresolved user input, never a peer relay,
 /// shared user or a turn with multiple possible addressees.
-pub(super) fn cancelled_schedule_draft(
+pub(super) fn cancelled_wait_draft(
     home: &HomeLayout,
     group_id: &str,
     actor_id: &str,
@@ -270,7 +270,7 @@ pub(super) fn cancelled_schedule_draft(
     segments: &TurnTextSegments,
 ) -> Option<(String, String)> {
     let [source] = sources else { return None };
-    let draft = select_cancelled_schedule_reply_text(segments)?;
+    let draft = select_cancelled_wait_reply_text(segments)?;
     let store = GroupStore::new(home.clone()).ok()?;
     let group = store.load(group_id).ok()?;
     let path = store.ledger_path(group_id).ok()?;
@@ -280,7 +280,7 @@ pub(super) fn cancelled_schedule_draft(
     }
 }
 
-fn select_cancelled_schedule_reply_text(segments: &TurnTextSegments) -> Option<String> {
+fn select_cancelled_wait_reply_text(segments: &TurnTextSegments) -> Option<String> {
     let selected = select_final_reply_text(segments);
     let draft = selected.trim();
     (!is_silent_or_housekeeping(draft) && is_substantive_pre_tool_body(draft))
@@ -840,7 +840,7 @@ mod tests {
             ..Default::default()
         };
         let draft = |ids: &[String]| {
-            cancelled_schedule_draft(&home, &group.group_id, "lead", ids, &interrupted)
+            cancelled_wait_draft(&home, &group.group_id, "lead", ids, &interrupted)
         };
         assert!(draft(std::slice::from_ref(&peer)).is_none());
         assert!(draft(&[user.clone(), peer.clone()]).is_none());
@@ -1567,7 +1567,7 @@ mod tests {
             &mut after_schedule.current_segment,
             "半场复盘已完成：前 10 分钟转化稳定，发现 2 处口误需要立刻在提词器中修正。",
         );
-        assert!(select_cancelled_schedule_reply_text(&after_schedule).is_some());
+        assert!(select_cancelled_wait_reply_text(&after_schedule).is_some());
 
         // Substantive answer written right before starting a trailing schedule timer is preserved.
         let mut before_schedule = TurnTextSegments::default();
@@ -1576,17 +1576,17 @@ mod tests {
             "已完成初验报告并核对全部重点指标，后续将按既定计划继续跟进复盘结果。",
         );
         on_tool_started(&mut before_schedule, "Run schedule");
-        assert!(select_cancelled_schedule_reply_text(&before_schedule).is_some());
+        assert!(select_cancelled_wait_reply_text(&before_schedule).is_some());
 
         // Transitional preambles, short fragments, and silent markers are never published on cancel.
         let mut preamble = TurnTextSegments::default();
         append_text(&mut preamble.current_segment, "我先查一下实时数据，稍等...");
         on_tool_started(&mut preamble, "Run schedule");
-        assert_eq!(select_cancelled_schedule_reply_text(&preamble), None);
+        assert_eq!(select_cancelled_wait_reply_text(&preamble), None);
 
         let mut silent = TurnTextSegments::default();
         on_tool_started(&mut silent, "Run schedule");
         append_text(&mut silent.current_segment, "[NO_REPLY]");
-        assert_eq!(select_cancelled_schedule_reply_text(&silent), None);
+        assert_eq!(select_cancelled_wait_reply_text(&silent), None);
     }
 }

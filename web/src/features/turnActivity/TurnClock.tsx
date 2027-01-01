@@ -1,3 +1,4 @@
+import { toolWait } from "./threshold";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { LiveElapsedTimer, type LiveElapsedTimerProps } from "../../components/LiveElapsedTimer";
 import type { InlineLiveActorTurn } from "../../pages/chat/inlineLiveTurnModel";
@@ -16,16 +17,13 @@ export function TurnClock({
   ...props
 }: LiveElapsedTimerProps & { turn: InlineLiveActorTurn }) {
   const activityAtMs = useLastActivity(turn);
-  const tool = turn.activeTool;
-  const waitingOnTimer =
-    !!tool && /^(?:run\s+)?schedule(?:\s|$)/i.test((tool.toolName || tool.summary).trim());
-  const waitingOnTool = !!tool && !waitingOnTimer;
+  const wait = toolWait(turn);
   return (
     <LiveElapsedTimer
       {...props}
       activityAtMs={activityAtMs}
-      waitingOnTimer={waitingOnTimer}
-      waitingOnTool={waitingOnTool}
+      waitingOnTimer={wait === "timer"}
+      waitingOnTool={wait === "background" || wait === "tool"}
     />
   );
 }

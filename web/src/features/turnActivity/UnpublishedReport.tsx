@@ -58,7 +58,7 @@ export function UnpublishedReport({
   const actor = report && actors.find((a) => a.id === report.actor_id);
   if (!actor || !report?.id) return null;
   const id = report.id;
-  const candidate = report.data?.cancelled_schedule_draft;
+  const candidate = report.data?.cancelled_schedule_draft ?? report.data?.cancelled_command_draft;
   const draft = typeof candidate === "string" && candidate.trim() ? candidate : null;
   const name = actor.title || actor.id;
   const dismiss = () => setDismissed((old) => new Set(old).add(id));

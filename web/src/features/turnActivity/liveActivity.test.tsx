@@ -213,35 +213,38 @@ it("lets the user request a fresh report once, without copying peer content", as
   );
   expect(host.querySelector("[data-unpublished-report]")).toBeNull();
 });
-it("only opens a cancelled timer draft on request, never posting the fragment", async () => {
-  const draft = "Unfinished <strong>text</strong>...";
-  append({ ...marker, data: { ...marker.data, cancelled_schedule_draft: draft } });
-  vi.mocked(sendMessage).mockResolvedValue({ ok: true, result: {} });
-  await act(async () =>
-    root.render(<UnpublishedReport actors={[actor]} messages={events} groupId="g" />),
-  );
-  expect(host.textContent).toContain("turnActivity.unsentDraft");
-  expect(document.body.textContent).not.toContain(draft);
-  const button = (key: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.textContent === key)!;
-  await act(async () => button("turnActivity.viewDraft").click());
-  expect(document.querySelector("[data-schedule-draft]")?.textContent).toBe(draft);
-  expect(document.querySelector("[data-schedule-draft] strong")).toBeNull();
-  expect(sendMessage).not.toHaveBeenCalled();
-  await act(async () => {
-    document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click();
-  });
-  await act(async () => button("turnActivity.request").click());
-  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
-    "g",
-    "turnActivity.resumeText",
-    ["worker"],
-    undefined,
-    "send",
-    "report-request:mark",
-  );
-  expect(host.querySelector("[data-unpublished-report]")).toBeNull();
-});
+it.each(["cancelled_schedule_draft", "cancelled_command_draft"])(
+  "only opens %s on request, never posting the fragment",
+  async (field) => {
+    const draft = "Unfinished <strong>text</strong>...";
+    append({ ...marker, data: { ...marker.data, [field]: draft } });
+    vi.mocked(sendMessage).mockResolvedValue({ ok: true, result: {} });
+    await act(async () =>
+      root.render(<UnpublishedReport actors={[actor]} messages={events} groupId="g" />),
+    );
+    expect(host.textContent).toContain("turnActivity.unsentDraft");
+    expect(document.body.textContent).not.toContain(draft);
+    const button = (key: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === key)!;
+    await act(async () => button("turnActivity.viewDraft").click());
+    expect(document.querySelector("[data-schedule-draft]")?.textContent).toBe(draft);
+    expect(document.querySelector("[data-schedule-draft] strong")).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click();
+    });
+    await act(async () => button("turnActivity.request").click());
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      "g",
+      "turnActivity.resumeText",
+      ["worker"],
+      undefined,
+      "send",
+      "report-request:mark",
+    );
+    expect(host.querySelector("[data-unpublished-report]")).toBeNull();
+  },
+);
 
 it("identifies a quiet schedule while the active tool is still waiting", async () => {
   append(progress(Date.now() - QUIET_MS - 1000));
@@ -366,3 +369,86 @@ it.each(["next", "steer", "changed", "resumed"])(
     expect(sendMessage).not.toHaveBeenCalled();
   },
 );
+
+it.each(["timer", "command", "overlap"])(
+  "offers early recovery only for a known wait (%s)",
+  async (kind) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(4000));
+    const stop = { requestStop: vi.fn(), isStopping: () => false };
+    append(progress(4000));
+    const tool = {
+      id: "one",
+      kind: kind === "timer" ? "tool" : "command",
+      toolName: kind === "timer" ? "Run schedule" : "Run tests",
+      summary: "work",
+      detail: "",
+      status: "running",
+    };
+    const timelineSteps =
+      kind === "overlap"
+        ? [tool, { ...tool, id: "two", kind: "read", status: "completed" }]
+        : [tool];
+    const active = { ...turn, activeTool: tool, timelineSteps };
+    await act(async () =>
+      root.render(
+        <LiveTurnScope groupId="g" turns={[active]} stop={stop}>
+          <InterruptNext groupId="g" actorId="worker" eventId="queued" />
+        </LiveTurnScope>,
+      ),
+    );
+    const control = () => host.querySelector("[data-interrupt-next]");
+    expect(control()).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(15000);
+    });
+    expect(!!control()).toBe(kind !== "command");
+    if (kind !== "command") {
+      expect(host.textContent).toContain(
+        kind === "timer" ? "turnActivity.timerQueued" : "turnActivity.commandQueued",
+      );
+      await act(async () => {
+        append(progress(Date.now()));
+      });
+      expect(control()).toBeNull();
+    }
+    expect(stop.requestStop).not.toHaveBeenCalled();
+    expect(prioritizeMessage).not.toHaveBeenCalled();
+  },
+);
+
+it("does not interrupt a replacement turn while priority is being confirmed", async () => {
+  const stop = { requestStop: vi.fn(), isStopping: () => false };
+  let unlock!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    unlock = resolve;
+  });
+  vi.mocked(prioritizeMessage).mockImplementation(async () => {
+    await gate;
+    return { ok: true, result: { priority: "next" as const } };
+  });
+  append(progress(Date.now() - QUIET_MS - 1000));
+  const render = (id: string) =>
+    root.render(
+      <LiveTurnScope
+        groupId="g"
+        turns={[{ ...turn, cancelTarget: { generation: "gen", turnId: id } }]}
+        stop={stop}
+      >
+        <InterruptNext groupId="g" actorId="worker" eventId="queued" />
+      </LiveTurnScope>,
+    );
+  await act(async () => render("1"));
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-interrupt-next]")!.click());
+  await act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((b) => b.closest('[role="dialog"]') && b.textContent === "turnActivity.interrupt")!
+      .click(),
+  );
+  await act(async () => render("2"));
+  await act(async () => {
+    unlock();
+  });
+  expect(prioritizeMessage).toHaveBeenCalledTimes(1);
+  expect(stop.requestStop).not.toHaveBeenCalled();
+});

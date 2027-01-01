@@ -362,15 +362,22 @@ visible event and carries on as new steps arrive. While a member works, you can
 see the latest action and two recent steps. Open the earlier steps for details.
 The preview folds as the answer arrives.
 
-On live turns with activity timestamps, the time since the last update appears
-beside the elapsed time. Three quiet minutes turn the indicator amber. A quiet
-turn can still be working, so this warning alone never stops it.
+On live turns with activity timestamps, three quiet minutes normally trigger
+a warning. An active tool shows a neutral waiting label until 15 quiet minutes.
+A scheduled wait has its own label. Silence alone never stops a turn.
 
-For an idle-looking Antigravity turn, choose **Interrupt and send next** on
-a queued message and confirm. 4C gives that message priority and checks that
-the same turn is still quiet before asking it to stop. If Antigravity does
-not confirm within eight seconds, 4C closes the ACP connection and marks the
-turn failed. External work may continue. Check the result before retrying.
+If a message is queued behind Antigravity, **Interrupt and send next** becomes
+available after 15 quiet seconds when a timer is pending or an earlier command
+remains open after a later step finished. Other turns retain the three-minute
+wait. Confirm only if you can interrupt the current work. A scheduled follow-up
+may be cancelled and external processes can keep running. Use group automation
+for future reminders and give network commands a timeout.
+
+4C prioritizes the existing message and checks the same turn is still quiet
+before asking it to stop. If Antigravity does not confirm within eight seconds,
+4C closes the ACP connection and marks the turn failed. Check the result before
+retrying. A confirmed cancellation during one of these waits can leave an
+unsent draft for a single local user request. It is never posted automatically.
 
 When you follow the latest messages in an unfiltered group chat, 4C can release older
 pages from memory after the list settles. Scroll up to load them again. Reading older

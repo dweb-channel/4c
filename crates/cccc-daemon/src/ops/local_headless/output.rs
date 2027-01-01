@@ -134,24 +134,11 @@ fn project_structured_event(session: &Session, message: &Value) {
                         && let Some(turn) = active.as_mut()
                         && turn.turn_id == turn_id
                     {
-                        let tool_title = activity
-                            .get("tool_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let activity_id = activity
-                            .get("activity_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        if kind == "headless.activity.started" {
-                            super::direct_reply::on_tool_started(&mut turn.segments, tool_title);
-                            if !activity_id.is_empty()
-                                && super::direct_reply::is_long_wait_schedule_tool(tool_title)
-                            {
-                                turn.active_schedule_calls.insert(activity_id.to_owned());
-                            }
-                        } else if kind == "headless.activity.completed" && !activity_id.is_empty() {
-                            turn.active_schedule_calls.remove(activity_id);
-                        }
+                        turn.note_activity(
+                            kind,
+                            &activity,
+                            session.managed.runtime() == cccc_contracts::ActorRuntime::Antigravity,
+                        );
                     }
                     data.extend(activity);
                     kind
@@ -676,7 +663,7 @@ fn observe_started_turn(
                 event_id: source.map(str::to_owned),
                 joined: Vec::new(),
                 segments: super::direct_reply::TurnTextSegments::default(),
-                active_schedule_calls: std::collections::BTreeSet::new(),
+                waits: Default::default(),
             });
             StartedTurnDisposition::Adopted
         }
@@ -698,14 +685,13 @@ fn complete_turn(session: &Session, message: &Value) {
     let source = current.event_id.clone();
     let mut data = turn_fields(session.managed.generation(), &turn_id, Some(current));
     let segments = current.segments.clone();
-    let had_pending_schedule = !current.active_schedule_calls.is_empty();
+    let draft_field = current.waits.draft_field();
     let mut sources = current.joined.clone();
     sources.splice(0..0, source.clone());
     active_turn.take();
     drop(active_turn);
     let completed_ok = matches!(settled.outcome, TurnSettle::Completed);
-    let cancelled_while_scheduled =
-        matches!(settled.outcome, TurnSettle::Cancelled) && had_pending_schedule;
+    let cancelled = matches!(settled.outcome, TurnSettle::Cancelled);
     // A completed turn is not automatically a successful turn. Providers report
     // failure out of band (ACP stopReason, a model API error surfaced as an
     // errored assistant message), and reporting "idle" for a rejected turn hid
@@ -790,15 +776,15 @@ fn complete_turn(session: &Session, message: &Value) {
             &text,
         )
         .map(|source| (source, None))
-    } else if cancelled_while_scheduled {
-        super::direct_reply::cancelled_schedule_draft(
+    } else if cancelled && let Some(field) = draft_field {
+        super::direct_reply::cancelled_wait_draft(
             &session.home,
             &session.group_id,
             &session.actor_id,
             &sources,
             &segments,
         )
-        .map(|(source, draft)| (source, Some(draft)))
+        .map(|(source, draft)| (source, Some((field, draft))))
     } else {
         None
     };
@@ -809,9 +795,9 @@ fn complete_turn(session: &Session, message: &Value) {
             "actor_generation".into(),
             json!(session.workspace.actor_generation),
         );
-        if let Some(draft) = draft {
+        if let Some((field, draft)) = draft {
             notice.insert(
-                "cancelled_schedule_draft".into(),
+                field.into(),
                 json!(redact_tool_text(&draft, &session.journal_private)),
             );
         }

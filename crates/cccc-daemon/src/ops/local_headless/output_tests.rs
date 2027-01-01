@@ -956,7 +956,7 @@ async fn codex_structured_bridges_submitted_turn_and_never_bridges_unsolicited_t
 }
 
 #[tokio::test]
-async fn only_a_cancelled_pending_schedule_offers_a_draft_without_publishing() {
+async fn only_cancelled_timers_and_background_commands_offer_drafts_without_publishing() {
     let fixture = Fixture::new(true, "local-fixture-value");
     let session = &fixture.session;
     let store = GroupStore::new(session.home.clone()).expect("store");
@@ -1086,12 +1086,61 @@ async fn only_a_cancelled_pending_schedule_offers_a_draft_without_publishing() {
     );
     fixture.complete("private", "cancelled", Value::Null);
 
+    // Commands can outlive the work that followed them. Offer a draft only for
+    // a confirmed cancellation while such a command is still outstanding.
+    for (turn, finished, overlapped) in [
+        ("foreground", false, false),
+        ("finished", true, true),
+        ("background", false, true),
+    ] {
+        let source = append_user_msg("Test a queued follow-up");
+        handle_message(
+            session,
+            json!({"method":"turn/started","params":{
+            "threadId":"abcdef01","turn":{"id":turn},"event_id":source}}),
+        );
+        let command = |phase| {
+            ProtocolEvent::Tool(ToolActivity {
+                title: "Run command",
+                item: Some("command"),
+                phase: Some(phase),
+                item_type: Some("commandExecution"),
+                detail: None,
+                facts: Default::default(),
+            })
+            .frame("abcdef01", turn)
+        };
+        handle_message(session, command("started"));
+        if overlapped {
+            handle_message(session, tool_frame(turn, "other", "Read file", "started"));
+            handle_message(session, tool_frame(turn, "other", "Read file", "completed"));
+        }
+        if finished {
+            handle_message(session, command("completed"));
+        }
+        handle_message(
+            session,
+            json!({"method":"item/agentMessage/delta","params":{
+            "threadId":"abcdef01","turnId":turn,"itemId":"draft","delta":expected_report}}),
+        );
+        fixture.complete(turn, "cancelled", Value::Null);
+        let drafts = fixture
+            .events()
+            .into_iter()
+            .filter(|ev| {
+                ev["data"]["cancelled_command_draft"] == expected_report
+                    && ev["data"]["event_id"] == source
+            })
+            .count();
+        assert_eq!(drafts, usize::from(overlapped && !finished), "{turn}");
+    }
+
     let notices: Vec<_> = fixture
         .events()
         .into_iter()
         .filter(|ev| ev["type"] == "headless.reply.unpublished")
         .collect();
-    assert_eq!(notices.len(), 3);
+    assert_eq!(notices.len(), 4);
     assert!(!notices[2].to_string().contains("local-fixture-value"));
     assert_eq!(notices[0]["data"]["event_id"], user_3);
     assert_eq!(
