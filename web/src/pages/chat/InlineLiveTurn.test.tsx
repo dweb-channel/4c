@@ -390,4 +390,205 @@ describe("InlineLiveTurn multi-actor compact row & live timeline", () => {
     expect(host.querySelector('[data-work-step="edit-ok"]')).not.toBeNull();
     expect(host.querySelector('[data-work-step="cmd-1"]')).not.toBeNull();
   });
+
+  it("shows an earlier still-running background command in the header and live preview instead of blaming the last completed step", async () => {
+    const hungBackgroundCmd = {
+      id: "bg-db-query",
+      kind: "command",
+      summary: "Tool call",
+      rawSummary: "Tool call",
+      toolName: "Tool call",
+      command: "node -e 'client.connect()'",
+      detail: "",
+      status: "running",
+    };
+    const stuckTurn: InlineLiveActorTurn = {
+      ...makePtyTurn("claude-1"),
+      mode: "structured",
+      phase: "working",
+      statusKey: "working",
+      needsTerminalFallback: false,
+      completedTools: [
+        {
+          id: "step-2",
+          kind: "read",
+          summary: "Read config.json",
+          filePaths: ["config.json"],
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "step-3",
+          kind: "tool",
+          summary: "Send attachment",
+          toolName: "Run mcp_cccc_cccc_file_send",
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "step-4",
+          kind: "tool",
+          summary: "Update state",
+          toolName: "Run mcp_cccc_cccc_agent_state",
+          detail: "",
+          status: "completed",
+        },
+      ],
+      activeTool: hungBackgroundCmd,
+      timelineSteps: [
+        hungBackgroundCmd,
+        {
+          id: "step-2",
+          kind: "read",
+          summary: "Read config.json",
+          filePaths: ["config.json"],
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "step-3",
+          kind: "tool",
+          summary: "Send attachment",
+          toolName: "Run mcp_cccc_cccc_file_send",
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "step-4",
+          kind: "tool",
+          summary: "Update state",
+          toolName: "Run mcp_cccc_cccc_agent_state",
+          detail: "",
+          status: "completed",
+        },
+      ],
+    };
+
+    const renderTurn = async (turn: InlineLiveActorTurn) => {
+      await act(async () => {
+        root.render(
+          <InlineLiveTurn
+            groupId="g1"
+            model={{
+              turns: [turn],
+              delegations: [],
+              activeCount: 1,
+              headline: "claude-1",
+              activeActorIds: new Set(["claude-1"]),
+              settledActorIds: new Set(),
+            }}
+            isDark
+            onOpenRuntimeActor={vi.fn()}
+          />,
+        );
+      });
+    };
+    // The running command and both tail steps already fill the whole timeline.
+    await renderTurn({
+      ...stuckTurn,
+      timelineSteps: stuckTurn.timelineSteps.filter((step) => step.id !== "step-2"),
+    });
+    expect(host.querySelectorAll("[data-work-timeline-list] [data-work-step]")).toHaveLength(3);
+    expect(host.querySelector("[data-work-timeline-expand-all]")).toBeNull();
+    await renderTurn(stuckTurn);
+    expect(host.querySelector("[data-work-timeline-expand-all]")).not.toBeNull();
+    // 顶部标题必须指向真正仍在 running 的后台命令，绝不能显示已完成的 Update state
+    const headerText = host.querySelector("[data-inline-live-rhythm]")?.textContent ?? "";
+    expect(headerText).toContain("Run node -e 'client.conne…");
+    expect(headerText).not.toContain("Update state");
+
+    // 实时折叠预览区必须直接露出那条仍在运行的早期后台命令，且 DOM 中严格不重复渲染
+    const visibleIds = Array.from(
+      host.querySelectorAll("[data-work-timeline-list] [data-work-step]"),
+    ).map((el) => el.getAttribute("data-work-step"));
+    expect(visibleIds).toEqual(["bg-db-query", "step-3", "step-4"]);
+    expect(host.querySelectorAll('[data-work-step="bg-db-query"]')).toHaveLength(1);
+
+    // 展开全部后恢复完整原始时间序，同样不重复
+    const expandAll = host.querySelector<HTMLButtonElement>("[data-work-timeline-expand-all]")!;
+    await act(async () => expandAll.click());
+    const allIds = Array.from(host.querySelectorAll("[data-work-step]")).map((el) =>
+      el.getAttribute("data-work-step"),
+    );
+    expect(allIds).toEqual(["bg-db-query", "step-2", "step-3", "step-4"]);
+    expect(host.querySelectorAll('[data-work-step="bg-db-query"]')).toHaveLength(1);
+  });
+
+  it("keeps the running read step in the header when collapsed with an earlier read of the same file", async () => {
+    const secondRead = {
+      id: "read-2",
+      kind: "read",
+      summary: "Read app.ts",
+      filePaths: ["src/app.ts"],
+      detail: "",
+      status: "running",
+    };
+    const collapsedReadTurn: InlineLiveActorTurn = {
+      ...makePtyTurn("claude-1"),
+      mode: "structured",
+      phase: "working",
+      statusKey: "working",
+      needsTerminalFallback: false,
+      completedTools: [
+        {
+          id: "read-1",
+          kind: "read",
+          summary: "Read app.ts",
+          filePaths: ["src/app.ts"],
+          detail: "",
+          status: "completed",
+        },
+        {
+          id: "state-1",
+          kind: "tool",
+          summary: "Update state",
+          toolName: "Run mcp_cccc_cccc_agent_state",
+          detail: "",
+          status: "completed",
+        },
+      ],
+      activeTool: secondRead,
+      timelineSteps: [
+        {
+          id: "read-1",
+          kind: "read",
+          summary: "Read app.ts",
+          filePaths: ["src/app.ts"],
+          detail: "",
+          status: "completed",
+        },
+        secondRead,
+        {
+          id: "state-1",
+          kind: "tool",
+          summary: "Update state",
+          toolName: "Run mcp_cccc_cccc_agent_state",
+          detail: "",
+          status: "completed",
+        },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        <InlineLiveTurn
+          groupId="g1"
+          model={{
+            turns: [collapsedReadTurn],
+            delegations: [],
+            activeCount: 1,
+            headline: "claude-1",
+            activeActorIds: new Set(["claude-1"]),
+            settledActorIds: new Set(),
+          }}
+          isDark
+          onOpenRuntimeActor={vi.fn()}
+        />,
+      );
+    });
+
+    const headerText = host.querySelector("[data-inline-live-rhythm]")?.textContent ?? "";
+    expect(headerText).toContain("Read app.ts");
+    expect(headerText).not.toContain("Update state");
+  });
 });

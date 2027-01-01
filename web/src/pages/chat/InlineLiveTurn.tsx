@@ -30,6 +30,7 @@ import {
   type InlineLiveTurnModel,
   type InlineToolStep,
 } from "./inlineLiveTurnModel";
+import { resolveLiveActionHeadline, statusTextForTurn } from "./liveTurnHeadline";
 
 export type InlineLiveTurnProps = {
   groupId: string;
@@ -150,41 +151,6 @@ function useCalmLiveHeadline(rawHeadline: string, calmMs = CALM_HEADLINE_MS): st
   }, [calmMs, rawHeadline, shown]);
 
   return shown;
-}
-
-function statusTextForTurn(
-  turn: InlineLiveActorTurn,
-  t: (key: string, opts?: Record<string, unknown>) => string,
-): string {
-  if (turn.activeTool) return turn.activeTool.summary;
-  const activePlan = turn.planSteps.find((step) => step.status === "in_progress");
-  if (activePlan) return activePlan.content;
-  if (turn.mode === "pty" && turn.statusLine && turn.statusKey === "ptyWorking") {
-    return turn.statusLine;
-  }
-  switch (turn.statusKey) {
-    case "thinking":
-      return t("inlineLive.statusThinking", { defaultValue: "Thinking" });
-    case "queued":
-      return t("inlineLive.statusQueued", { defaultValue: "Queued" });
-    case "waiting":
-      return t("inlineLive.statusWaiting", { defaultValue: "Waiting for input or confirmation" });
-    case "error":
-      return t("inlineLive.statusError", { defaultValue: "Runtime error, check terminal" });
-    case "ptyPermission":
-      return t("inlineLive.statusPtyPermission", {
-        defaultValue: "Waiting for terminal permission",
-      });
-    case "ptyAuth":
-      return t("inlineLive.statusPtyAuth", { defaultValue: "Waiting for terminal sign-in" });
-    case "ptyQuestion":
-      return t("inlineLive.statusPtyQuestion", { defaultValue: "Waiting for terminal input" });
-    case "ptyWorking":
-      return t("inlineLive.statusPtyWorking", { defaultValue: "Working" });
-    case "working":
-    default:
-      return t("inlineLive.statusWorking", { defaultValue: "Working" });
-  }
 }
 
 function inlineToolToTimelineStep(
@@ -359,17 +325,10 @@ const ActorLiveTurnRow = memo(function ActorLiveTurnRow({
   const headerDisclosureExpanded = timelineExpanded;
 
   // 冷静节流仅作用于变化频繁的动作文本；耗时秒数直接拼接，保证计时顺畅不卡顿。
-  const rawActionHeadline = useMemo(() => {
-    const latest = liveTimelineSteps[liveTimelineSteps.length - 1];
-    if (turn.activeTool) return latest?.summaryLabel || turn.activeTool.summary;
-    if (rawMarkdown) return t("inlineLive.responding", { defaultValue: "Responding" });
-    if (turn.thoughtText && !turn.planSteps.length) {
-      return t("inlineLive.statusThinking", { defaultValue: "Thinking" });
-    }
-    if (latest && !turn.planSteps.some((step) => step.status === "in_progress"))
-      return latest.summaryLabel;
-    return statusTextForTurn(turn, t);
-  }, [liveTimelineSteps, rawMarkdown, t, turn]);
+  const rawActionHeadline = useMemo(
+    () => resolveLiveActionHeadline(turn, liveTimelineSteps, rawMarkdown, t),
+    [liveTimelineSteps, rawMarkdown, t, turn],
+  );
   const calmActionHeadline = useCalmLiveHeadline(rawActionHeadline, CALM_HEADLINE_MS);
   const isAttentionTerminal =
     turn.statusKey === "ptyPermission" ||

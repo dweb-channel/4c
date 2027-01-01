@@ -246,24 +246,33 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
   const { t } = useTranslation("chat");
   const [allExpanded, setAllExpanded] = useState(false);
 
-  const shouldTruncate = previewLimit > 0 && steps.length > previewLimit;
-  const hiddenSteps = shouldTruncate ? steps.slice(0, steps.length - previewLimit) : [];
-  const visibleSteps = shouldTruncate ? steps.slice(steps.length - previewLimit) : steps;
+  // Running steps are already visible. Only offer disclosure for history it can reveal.
+  const tailStart = previewLimit > 0 ? Math.max(0, steps.length - previewLimit) : 0;
+  const earlier = steps.slice(0, tailStart);
+  const canExpand = earlier.some((step) => !live || step.status !== "running");
+  const pin = live && !allExpanded;
+  const hiddenSteps = pin ? earlier.filter((step) => step.status !== "running") : earlier;
+  const visibleSteps = canExpand
+    ? [
+        ...(pin ? earlier.filter((step) => step.status === "running") : []),
+        ...steps.slice(tailStart),
+      ]
+    : steps;
+
+  const highlightedInHidden =
+    Boolean(highlightedStepId) && hiddenSteps.some((step) => step.id === highlightedStepId);
 
   // 若定位目标位于被折叠的历史步中，自动展开全部使其可见。
   useEffect(() => {
-    if (!highlightedStepId || highlightNonce <= 0 || !shouldTruncate) return;
-    const cutoff = steps.length - previewLimit;
-    if (steps.slice(0, cutoff).some((step) => step.id === highlightedStepId)) {
-      setAllExpanded(true);
-    }
-  }, [highlightNonce, highlightedStepId, previewLimit, shouldTruncate, steps]);
+    if (!highlightedInHidden || highlightNonce <= 0) return;
+    setAllExpanded(true);
+  }, [highlightNonce, highlightedInHidden]);
 
   if (steps.length === 0) return null;
 
   return (
     <div className={classNames("min-w-0", className)} data-work-step-timeline>
-      {shouldTruncate ? (
+      {canExpand ? (
         <div>
           <button
             type="button"
@@ -308,7 +317,7 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
         className="workbench-work-timeline"
         data-work-timeline-list
         data-live={live ? "true" : undefined}
-        data-continues-rail={shouldTruncate && allExpanded ? "true" : undefined}
+        data-continues-rail={canExpand && allExpanded ? "true" : undefined}
       >
         {visibleSteps.map((step, index) => (
           <WorkStepRow
