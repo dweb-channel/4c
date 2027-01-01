@@ -41,8 +41,9 @@ pub use lifecycle::{
 pub(super) use priority::{prioritize, priority_mode};
 pub(super) use settlement::{
     append_job_state, close_rejected, complete_job, finish_job, finish_job_with_owner,
-    finish_native_before_submit_failure, release_in_flight, return_paused_jobs, tell_sender,
-    tell_sender_not_sent_to_chet, withdraw_jobs, write_job_state,
+    finish_native_before_submit_failure, pause_busy_batch, pause_unsubmitted, release_in_flight,
+    return_paused_jobs, settle_busy_jobs, tell_sender, tell_sender_not_sent_to_chet, withdraw_jobs,
+    write_job_state,
 };
 use settlement::{clear_in_flight, close_jobs};
 pub(crate) use terminal::{submit_terminal_text_for_session, submit_viewer_text};

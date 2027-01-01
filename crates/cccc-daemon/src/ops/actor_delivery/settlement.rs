@@ -222,6 +222,98 @@ pub(in crate::ops) fn return_paused_jobs(jobs: &[DeliveryJob], message: String) 
     }
 }
 
+/// Record `actor_busy` only for claimed jobs not already settled as unsubmitted
+/// (e.g. by `session_owner::controller::delivery` on the owner path), and clear
+/// `job.claimed` so one busy attempt never writes duplicate failure rows.
+pub(in crate::ops) fn settle_busy_jobs(jobs: &mut [DeliveryJob]) {
+    use crate::ops::runtime_delivery::{
+        ACTOR_BUSY_CODE, ACTOR_BUSY_REASON, DeliveryOutcome, OwnerAcknowledgement,
+    };
+    for job in jobs.iter_mut().filter(|job| job.claimed) {
+        if inbox::delivery_is_unsubmitted(&job.home, &job.group, &job.actor.id, &job.event.id)
+            .unwrap_or(false)
+        {
+            job.claimed = false;
+            continue;
+        }
+        match write_job_state(
+            job,
+            DeliveryOutcome::Unsubmitted(ACTOR_BUSY_REASON).with_reason_code(Some(ACTOR_BUSY_CODE)),
+            OwnerAcknowledgement::NotOffered,
+        ) {
+            Ok(_) => job.claimed = false,
+            Err(error) => {
+                tracing::warn!(
+                    message = %error.message,
+                    "failed to record busy unsubmitted delivery"
+                );
+            }
+        }
+    }
+}
+
+/// Keep the in-memory slots and order. A new source in the batch still needs
+/// its first real attempt, even if another source is already waiting.
+pub(in crate::ops) fn pause_unsubmitted(
+    jobs: &mut [DeliveryJob],
+    group: &GroupDoc,
+    actor: &Actor,
+) -> bool {
+    if jobs.is_empty()
+        || !jobs.iter().all(|job| {
+            inbox::delivery_is_unsubmitted(&job.home, group, &actor.id, &job.event.id)
+                .unwrap_or(false)
+        })
+    {
+        return false;
+    }
+    for job in jobs {
+        job.claimed = false;
+    }
+    true
+}
+
+/// Keep an already-waiting busy backlog paused without re-claiming or repeating
+/// `actor_busy` for prior entries when newer sources join the batch.
+///
+/// The first source to hit a busy turn still makes one real submission attempt
+/// (`any_waiting == false` returns `false`). Once at least one queued source is
+/// confirmed unsubmitted and the live generation is still busy, newly-claimed
+/// arrivals are settled once as `actor_busy` while preserving queue order.
+pub(in crate::ops) fn pause_busy_batch(
+    jobs: &mut [DeliveryJob],
+    group: &GroupDoc,
+    actor: &Actor,
+) -> bool {
+    if jobs.is_empty() {
+        return false;
+    }
+    let mut any_waiting = false;
+    let mut fresh_indices = Vec::new();
+    for (idx, job) in jobs.iter().enumerate() {
+        let unsubmitted =
+            inbox::delivery_is_unsubmitted(&job.home, group, &actor.id, &job.event.id)
+                .unwrap_or(false);
+        if unsubmitted {
+            any_waiting = true;
+        } else if job.claimed {
+            fresh_indices.push(idx);
+        } else {
+            return false;
+        }
+    }
+    if !any_waiting {
+        return false;
+    }
+    for idx in fresh_indices {
+        settle_busy_jobs(&mut jobs[idx..=idx]);
+    }
+    for job in jobs {
+        job.claimed = false;
+    }
+    true
+}
+
 /// Close work that will not be retried on its own. What may have reached the
 /// runtime stays uncertain: calling it undelivered would invite a second copy.
 pub(super) fn close_jobs(
