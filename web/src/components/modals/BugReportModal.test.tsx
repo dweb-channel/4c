@@ -122,16 +122,59 @@ describe("bugReportModel", () => {
     const parsed = new URL(res.url);
     expect(parsed.searchParams.get("labels")).toBe("bug");
     expect(parsed.searchParams.get("title")).toBe("Long bug");
-    expect(parsed.searchParams.get("body")).toContain("copied to your clipboard");
+    expect(parsed.searchParams.get("body")).not.toContain("copied to your clipboard");
+  });
+
+  it("bounds long multi-byte titles and avoids a partial Unicode character", () => {
+    const result = buildGithubIssueUrl({
+      kind: "bug",
+      title: "测试".repeat(500),
+      body: "😀".repeat(2000),
+    });
+    expect(result.url.length).toBeLessThanOrEqual(MAX_GITHUB_ISSUE_URL_CHARS);
+    expect(new URL(result.url).searchParams.get("body")).not.toContain("\uFFFD");
   });
 });
 
+async function includeLogs() {
+  await act(async () => {
+    document.querySelector<HTMLInputElement>("[data-bug-report-include-diagnostics]")!.click();
+  });
+  await flushMicrotasks();
+}
+
 describe("BugReportModal", () => {
+  it("never carries a previous group's logs, edits or consent into a new report", async () => {
+    fetchBugReportContextMock
+      .mockResolvedValueOnce({ ok: true, result: sampleContext })
+      .mockReturnValueOnce(new Promise(() => {}));
+    const props = await mount();
+    expect(fetchBugReportContextMock).not.toHaveBeenCalled();
+    await includeLogs();
+    expect(document.querySelector("[data-bug-report-preview-text]")?.textContent).toContain(
+      "actor_busy",
+    );
+    await act(async () => root!.render(<BugReportModal {...props} groupId="other" />));
+    expect(
+      document.querySelector<HTMLInputElement>("[data-bug-report-include-diagnostics]")!.checked,
+    ).toBe(false);
+    expect(document.body.textContent).not.toContain("actor_busy");
+    await includeLogs();
+    expect(document.querySelector<HTMLButtonElement>("[data-bug-report-submit]")!.disabled).toBe(
+      true,
+    );
+    expect(document.querySelector<HTMLButtonElement>("[data-bug-report-copy]")!.disabled).toBe(
+      true,
+    );
+    expect(document.body.textContent).not.toContain("actor_busy");
+  });
+
   it("loads redacted diagnostics, renders summary chips, supports preview edit and copy", async () => {
     fetchBugReportContextMock.mockResolvedValue({ ok: true, result: sampleContext });
     copyTextToClipboardMock.mockResolvedValue(true);
 
     await mount();
+    await includeLogs();
     expect(fetchBugReportContextMock).toHaveBeenCalledWith("g_demo");
 
     const modal = document.querySelector<HTMLElement>("[data-bug-report-modal]")!;
@@ -140,11 +183,6 @@ describe("BugReportModal", () => {
     expect(modal.textContent).toContain("antigravity (acp) ×2");
     expect(modal.textContent).toContain('bugReport.warnErrorChip:{"count":2}');
 
-    // Preview is collapsed by default; expand and edit draft
-    expect(document.querySelector("[data-bug-report-preview-text]")).toBeNull();
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>("[data-bug-report-preview-toggle]")!.click();
-    });
     const pre = document.querySelector<HTMLElement>("[data-bug-report-preview-text]")!;
     expect(pre.textContent).toContain("[daemon] WARN actor_busy in [REDACTED:path]");
 
@@ -185,6 +223,7 @@ describe("BugReportModal", () => {
 
     await mount();
 
+    await includeLogs();
     const checkbox = document.querySelector<HTMLInputElement>(
       "[data-bug-report-include-diagnostics]",
     )!;
@@ -209,9 +248,9 @@ describe("BugReportModal", () => {
     expect(copyTextToClipboardMock).not.toHaveBeenCalled();
   });
 
-  it("copies full report to clipboard when GitHub URL body is truncated", async () => {
+  it.each([true, false])("reports clipboard outcome for oversized reports (%s)", async (copied) => {
     fetchBugReportContextMock.mockResolvedValue({ ok: true, result: sampleContext });
-    copyTextToClipboardMock.mockResolvedValue(true);
+    copyTextToClipboardMock.mockResolvedValue(copied);
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
 
     await mount();
@@ -230,9 +269,12 @@ describe("BugReportModal", () => {
 
     expect(copyTextToClipboardMock).toHaveBeenCalledOnce();
     expect(openSpy).toHaveBeenCalledOnce();
+    expect(new URL(String(openSpy.mock.calls[0][0])).searchParams.get("body")).not.toContain(
+      "was copied",
+    );
     expect(String(openSpy.mock.calls[0][0]).length).toBeLessThanOrEqual(MAX_GITHUB_ISSUE_URL_CHARS);
     expect(document.querySelector("[data-bug-report-status]")?.textContent).toBe(
-      "bugReport.openedWithClipboard",
+      copied ? "bugReport.openedWithClipboard" : "bugReport.openedTruncated",
     );
   });
 
@@ -243,12 +285,10 @@ describe("BugReportModal", () => {
     });
 
     await mount();
+    await includeLogs();
     const modal = document.querySelector<HTMLElement>("[data-bug-report-modal]")!;
     expect(modal.textContent).toContain("admin required");
 
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>("[data-bug-report-preview-toggle]")!.click();
-    });
     const pre = document.querySelector<HTMLElement>("[data-bug-report-preview-text]")!;
     expect(pre.textContent).toContain("client-only fallback");
   });

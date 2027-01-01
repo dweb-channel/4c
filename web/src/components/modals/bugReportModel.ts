@@ -6,6 +6,7 @@ export const BUG_REPORT_REPO = "dweb-channel/4c";
 export const BUG_REPORT_NEW_ISSUE_URL = `https://github.com/${BUG_REPORT_REPO}/issues/new`;
 // Keep well under browser/GitHub query-string limits so opening never drops content silently.
 export const MAX_GITHUB_ISSUE_URL_CHARS = 7_200;
+export const MAX_REPORT_TITLE_CHARS = 180;
 
 export function formatRuntimeSummary(context: BugReportContext): string {
   if (!context.active_runtimes.length) return "none";
@@ -100,9 +101,10 @@ export function buildGithubIssueUrl(args: { kind: BugReportKind; title: string; 
   bodyTruncated: boolean;
 } {
   const label = args.kind === "bug" ? "bug" : "enhancement";
+  const title = Array.from(args.title.trim()).slice(0, MAX_REPORT_TITLE_CHARS).join("");
   const makeUrl = (bodyText: string) => {
     const params = new URLSearchParams();
-    if (args.title.trim()) params.set("title", args.title.trim());
+    if (title) params.set("title", title);
     if (bodyText) params.set("body", bodyText);
     params.set("labels", label);
     return `${BUG_REPORT_NEW_ISSUE_URL}?${params.toString()}`;
@@ -114,19 +116,21 @@ export function buildGithubIssueUrl(args: { kind: BugReportKind; title: string; 
   }
 
   const notice =
-    "\n\n---\n_Full redacted report was copied to your clipboard — press Cmd/Ctrl+V to replace this body._";
+    "\n\n---\n_This preview is incomplete. Replace it with the full report from 4C before submitting._";
   // Binary-search largest body prefix that fits within MAX_GITHUB_ISSUE_URL_CHARS.
   let lo = 0;
-  let hi = args.body.length;
+  const chars = Array.from(args.body.slice(0, MAX_GITHUB_ISSUE_URL_CHARS + 1));
+  let hi = chars.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    const candidate = makeUrl(`${args.body.slice(0, mid)}${notice}`);
+    const candidate = makeUrl(`${chars.slice(0, mid).join("")}${notice}`);
     if (candidate.length <= MAX_GITHUB_ISSUE_URL_CHARS) {
       lo = mid;
     } else {
       hi = mid - 1;
     }
   }
-  const truncatedBody = lo > 0 ? `${args.body.slice(0, lo).trimEnd()}${notice}` : notice.trim();
+  const truncatedBody =
+    lo > 0 ? `${chars.slice(0, lo).join("").trimEnd()}${notice}` : notice.trim();
   return { url: makeUrl(truncatedBody), bodyTruncated: true };
 }

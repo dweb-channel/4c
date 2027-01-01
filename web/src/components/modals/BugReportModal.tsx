@@ -17,6 +17,7 @@ import { ModalFrame } from "./ModalFrame";
 import { SegmentedChoice } from "../ui/segmented-choice";
 import {
   BUG_REPORT_REPO,
+  MAX_REPORT_TITLE_CHARS,
   buildBugReportMarkdown,
   buildDiagnosticsMarkdown,
   buildGithubIssueUrl,
@@ -31,7 +32,12 @@ export interface BugReportModalProps {
   onClose: () => void;
 }
 
-export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportModalProps) {
+export function BugReportModal(props: BugReportModalProps) {
+  if (!props.isOpen) return null;
+  return <BugReportDraft key={props.groupId} {...props} />;
+}
+
+function BugReportDraft({ isOpen, isDark, groupId, onClose }: BugReportModalProps) {
   const { t, i18n } = useTranslation("modals");
   const titleId = useId();
   const titleInputId = useId();
@@ -41,7 +47,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
   const [kind, setKind] = useState<BugReportKind>("bug");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [editingDraft, setEditingDraft] = useState(false);
   const [customDiagnostics, setCustomDiagnostics] = useState<string | null>(null);
@@ -56,6 +62,10 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
   const loadContext = useCallback(async () => {
     const seq = ++requestSeq.current;
     setLoading(true);
+    setEditingDraft(false);
+    setPreviewExpanded(true);
+    setCustomDiagnostics(null);
+    setContext(null);
     setLoadFailed(false);
     setLoadErrorMessage("");
     try {
@@ -79,12 +89,24 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
     }
   }, [groupId]);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  useEffect(
+    () => () => {
+      requestSeq.current++;
+    },
+    [],
+  );
+  const toggleDiagnostics = (checked: boolean) => {
+    setIncludeDiagnostics(checked);
     setFeedback("");
-    setEditingDraft(false);
-    void loadContext();
-  }, [isOpen, loadContext]);
+    if (checked) {
+      void loadContext();
+    } else {
+      requestSeq.current++;
+      setLoading(false);
+      setContext(null);
+      setCustomDiagnostics(null);
+    }
+  };
 
   const generatedDiagnostics = useMemo(
     () => buildDiagnosticsMarkdown(context, i18n.language || "en"),
@@ -102,8 +124,6 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
     return trimmedTitle ? `# ${trimmedTitle}\n\n${fullReportBody}` : fullReportBody;
   }, [fullReportBody, title]);
 
-  if (!isOpen) return null;
-
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(fullClipboardText);
     setFeedback(ok ? t("bugReport.copied") : t("bugReport.copyFailed"));
@@ -111,13 +131,15 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
 
   const handleSubmitGithub = async () => {
     const { url, bodyTruncated } = buildGithubIssueUrl({ kind, title, body: fullReportBody });
-    if (bodyTruncated) {
-      const copied = await copyTextToClipboard(fullReportBody);
+    // Keep window.open inside the user's click, even when the clipboard is asynchronous.
+    const copy = bodyTruncated ? copyTextToClipboard(fullReportBody).catch(() => false) : null;
+    window.open(url, "_blank", "noopener,noreferrer");
+    if (copy) {
+      const copied = await copy;
       setFeedback(copied ? t("bugReport.openedWithClipboard") : t("bugReport.openedTruncated"));
     } else {
       setFeedback(t("bugReport.openedGithub"));
     }
-    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const versionChip = context
@@ -160,6 +182,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
             <button
               type="button"
               onClick={() => void handleCopy()}
+              disabled={loading}
               data-bug-report-copy
               className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-[var(--glass-border)] bg-[var(--glass-tab-bg)] px-3.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)]"
             >
@@ -169,6 +192,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
             <button
               type="button"
               onClick={() => void handleSubmitGithub()}
+              disabled={loading}
               data-bug-report-submit
               className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[var(--color-text-primary)] px-4 text-xs font-semibold text-[var(--color-bg-primary)] transition-opacity hover:opacity-90"
             >
@@ -209,6 +233,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
           </div>
           <input
             id={titleInputId}
+            maxLength={MAX_REPORT_TITLE_CHARS}
             type="text"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
@@ -257,7 +282,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
               <input
                 type="checkbox"
                 checked={includeDiagnostics}
-                onChange={(event) => setIncludeDiagnostics(event.target.checked)}
+                onChange={(event) => toggleDiagnostics(event.target.checked)}
                 data-bug-report-include-diagnostics
                 className="h-4 w-4 accent-blue-500"
               />
@@ -313,7 +338,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
                     data-bug-report-preview-toggle
                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                   >
-                    {previewExpanded ? (
+                    {previewExpanded && !loading ? (
                       <ChevronDown className="h-3.5 w-3.5 shrink-0" />
                     ) : (
                       <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -335,6 +360,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
                     </button>
                     <button
                       type="button"
+                      disabled={loading}
                       onClick={() => {
                         setPreviewExpanded(true);
                         setEditingDraft((prev) => !prev);
@@ -350,7 +376,7 @@ export function BugReportModal({ isOpen, isDark, groupId, onClose }: BugReportMo
                   </div>
                 </div>
 
-                {previewExpanded ? (
+                {previewExpanded && !loading ? (
                   <div className="mt-2">
                     {editingDraft ? (
                       <textarea

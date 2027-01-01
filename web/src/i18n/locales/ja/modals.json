@@ -1494,7 +1494,7 @@
   },
   "bugReport": {
     "title": "不具合を報告",
-    "subtitle": "開発者モードを有効にせずにマスク済みの環境情報と直近ログを自動収集します。送信前に全文を確認・編集できます。",
+    "subtitle": "問題を説明してください。診断情報は任意で、送信前に確認・編集できます。",
     "close": "不具合報告を閉じる",
     "kindLabel": "報告の種類",
     "kindBug": "不具合報告",
@@ -1505,11 +1505,11 @@
     "titlePlaceholderFeature": "例：グループ切り替えのショートカットを追加してほしい",
     "descriptionFieldBug": "発生した現象",
     "descriptionFieldFeature": "改善したい点",
-    "descriptionHint": "再現手順は任意。環境情報とログは自動で添付されます",
+    "descriptionHint": "再現手順を記載できます",
     "descriptionPlaceholderBug": "実際の挙動、期待した動作、再現手順を簡潔に記載してください。",
     "descriptionPlaceholderFeature": "利用シーンと期待する動作を記載してください。",
     "includeDiagnostics": "マスク済みの環境情報と直近ログを添付する",
-    "redactedBadge": "自動マスク済み・機密情報なし",
+    "redactedBadge": "共有前に確認",
     "loadingDiagnostics": "マスク済み診断情報を収集中…",
     "loadFallback": "ローカル診断エンドポイントに接続できなかったため、基本クライアント情報のみ使用します。",
     "warnErrorChip": "直近の警告/エラー {{count}} 件",
@@ -1517,14 +1517,14 @@
     "refresh": "再取得",
     "editDraft": "下書きを編集",
     "doneEditing": "完了",
-    "privacyNote": "ホワイトリスト収集：チャット本文、グループ名、メンバー名、ローカルパス、メールアドレス、IP、シークレットは一切読み取りません。",
-    "footerHint": "GitHub アカウントがない場合はレポートをコピーして共有できます。",
-    "copyReport": "マスク済みレポートをコピー",
+    "privacyNote": "ログには他のグループの情報が含まれる場合があります。自動マスクから漏れた個人情報を共有前に削除してください。",
+    "footerHint": "GitHub を開くと入力内容が GitHub に送信され、投稿後に公開されます。",
+    "copyReport": "レポートをコピー",
     "submitGithub": "GitHub で起票",
-    "copied": "マスク済みレポートをクリップボードにコピーしました。",
+    "copied": "レポートをコピーしました。",
     "copyFailed": "クリップボードへのコピーに失敗しました。",
     "openedGithub": "入力済みの GitHub Issue ページを開きました。",
     "openedWithClipboard": "URL 上限を超えたため全文をクリップボードにコピーしました（Cmd/Ctrl+V で貼り付けてください）。",
-    "openedTruncated": "省略版の本文で GitHub Issue ページを開きました。"
+    "openedTruncated": "コピーに失敗しました。GitHub に収まらない部分は手動でコピーしてください。"
   }
 }

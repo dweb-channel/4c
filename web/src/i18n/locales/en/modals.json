@@ -1494,7 +1494,7 @@
   },
   "bugReport": {
     "title": "Report a bug",
-    "subtitle": "Collects redacted environment info and recent logs without enabling Developer Mode. Review or edit everything before submitting.",
+    "subtitle": "Describe the problem. You can review and edit optional diagnostics below.",
     "close": "Close bug report",
     "kindLabel": "Report type",
     "kindBug": "Bug report",
@@ -1505,11 +1505,11 @@
     "titlePlaceholderFeature": "e.g. Support keyboard shortcut to jump between groups",
     "descriptionFieldBug": "What happened",
     "descriptionFieldFeature": "What would you like to improve",
-    "descriptionHint": "Optional steps to reproduce; environment and logs are attached below",
+    "descriptionHint": "Include steps to reproduce",
     "descriptionPlaceholderBug": "Describe what you saw, what you expected, and how to reproduce it.",
     "descriptionPlaceholderFeature": "Describe the use case and expected behavior.",
     "includeDiagnostics": "Include redacted environment info & recent logs",
-    "redactedBadge": "Auto-redacted · no private content",
+    "redactedBadge": "Review before sharing",
     "loadingDiagnostics": "Collecting redacted diagnostics…",
     "loadFallback": "Could not reach local diagnostics endpoint; falling back to basic client info.",
     "warnErrorChip": "{{count}} recent WARN/ERROR",
@@ -1517,14 +1517,14 @@
     "refresh": "Refresh",
     "editDraft": "Edit draft",
     "doneEditing": "Done",
-    "privacyNote": "Whitelist-only collection: never reads chat messages, group titles, member names, local paths, emails, IPs, or secrets.",
-    "footerHint": "No GitHub account? Copy the redacted report to share directly.",
-    "copyReport": "Copy redacted report",
+    "privacyNote": "Logs may cover multiple groups. Automatic redaction can miss private details. Remove them before sharing.",
+    "footerHint": "Opening GitHub sends the form contents to GitHub. The issue is public once submitted.",
+    "copyReport": "Copy report",
     "submitGithub": "Submit on GitHub",
-    "copied": "Redacted report copied to clipboard.",
+    "copied": "Report copied.",
     "copyFailed": "Failed to copy to clipboard.",
     "openedGithub": "Opened prefilled GitHub issue form.",
     "openedWithClipboard": "Report exceeded URL limit — full Markdown copied to clipboard (paste with Cmd/Ctrl+V).",
-    "openedTruncated": "Opened GitHub issue form with truncated body (clipboard unavailable)."
+    "openedTruncated": "Copy failed. Only part of the report fits on GitHub. Copy the full text manually."
   }
 }
