@@ -18,7 +18,8 @@ import {
   CloseIcon,
 } from "../Icons";
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
-import { AppWindow, ListTodo, Smartphone } from "lucide-react";
+import { AppWindow, Bug, ListTodo, Smartphone } from "lucide-react";
+import { useModalStore } from "../../stores/useModalStore";
 import { BookmarkIcon, LcdIcon } from "../Icons";
 import { RouteLabel } from "./RouteLabel";
 
@@ -50,6 +51,7 @@ export interface MobileMenuSheetProps {
   presentation?: { attention: boolean; onOpen: () => void };
   onOpenSettings: () => void;
   onOpenConnectPhone?: () => void;
+  onOpenBugReport?: () => void;
   canAccessAccount: boolean;
   /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
   hostStatusAllowed?: boolean;
@@ -78,6 +80,7 @@ export function MobileMenuSheet({
   presentation,
   onOpenSettings,
   onOpenConnectPhone,
+  onOpenBugReport,
   canAccessAccount,
   hostStatusAllowed = false,
   accountLabel,
@@ -355,6 +358,20 @@ export function MobileMenuSheet({
               <div className="flex items-center gap-3">
                 <SettingsIcon size={18} />
                 <span>{t("settingsButton")}</span>
+              </div>
+            </button>
+            <button
+              className={rowButtonClass}
+              onClick={() => {
+                onClose();
+                if (onOpenBugReport) onOpenBugReport();
+                else useModalStore.getState().openModal("bugReport");
+              }}
+              data-mobile-menu-report-bug
+            >
+              <div className="flex items-center gap-3">
+                <Bug className="h-[18px] w-[18px]" strokeWidth={1.65} />
+                <span>{t("reportBug")}</span>
               </div>
             </button>
             {onOpenGroupEdit ? (

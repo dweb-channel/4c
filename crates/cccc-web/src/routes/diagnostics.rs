@@ -12,6 +12,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/debug/snapshot", get(snapshot))
         .route("/api/v1/debug/tail_logs", get(tail_logs))
         .route("/api/v1/debug/clear_logs", post(clear_logs))
+        .route("/api/v1/debug/bug_report_context", get(bug_report_context))
 }
 
 async fn snapshot(
@@ -46,4 +47,23 @@ async fn tail_logs(
 
 async fn clear_logs(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
     call(&state, "debug_clear_logs", body_object(body)?).await
+}
+
+async fn bug_report_context(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let Json(mut body) = call(
+        &state,
+        "debug_bug_report_context",
+        object(json!({
+            "group_id": query.get("group_id").cloned().unwrap_or_default(),
+            "by": "user"
+        })),
+    )
+    .await?;
+    if let Some(result) = body.get_mut("result").and_then(Value::as_object_mut) {
+        result.insert("web_version".into(), json!(env!("CARGO_PKG_VERSION")));
+    }
+    Ok(Json(body))
 }

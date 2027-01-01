@@ -1,6 +1,6 @@
 import { useUIStore } from "../../stores/useUIStore";
 import { useModalStore } from "../../stores/useModalStore";
-import { type ReactNode, type Ref } from "react";
+import { lazy, Suspense, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { GroupDoc, GroupRuntimeStatus, TextScale, Theme } from "../../types";
 import { SearchIcon, MoreIcon } from "../Icons";
@@ -12,6 +12,10 @@ import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { aggregatePendingIndicator } from "../../features/pendingReplies/indicator";
 import { MobileSidebarKey } from "./MobileSidebarKey";
+
+const BugReportModal = lazy(() =>
+  import("../modals/BugReportModal").then((module) => ({ default: module.BugReportModal })),
+);
 
 export interface AppHeaderProps {
   theme: Theme;
@@ -83,6 +87,14 @@ export function AppHeader({
       ? Object.keys(state.presentationAttention[selectedGroupId] || {}).length > 0
       : false,
   );
+  const bugReportOpen = useModalStore((state) => state.modals.bugReport);
+  const openModal = useModalStore((state) => state.openModal);
+  const closeModal = useModalStore((state) => state.closeModal);
+  const isDarkTheme =
+    theme === "dark" ||
+    (theme === "system" &&
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
   const pending = useVisiblePendingSummary();
   const totalPending = pending
     ? aggregatePendingIndicator(pending.summaries, Object.keys(pending.summaries))
@@ -297,6 +309,7 @@ export function AppHeader({
                 onOpenAccount={onOpenAccount}
                 onOpenSettings={onOpenSettings}
                 onOpenConnectPhone={onOpenConnectPhone}
+                onOpenBugReport={() => openModal("bugReport")}
                 statusBarChoices={hostStatusAllowed}
               />
             </div>
@@ -321,6 +334,16 @@ export function AppHeader({
           </>
         )}
       </div>
+      {bugReportOpen && !webReadOnly ? (
+        <Suspense fallback={null}>
+          <BugReportModal
+            isOpen={bugReportOpen}
+            isDark={isDarkTheme}
+            groupId={selectedGroupId || undefined}
+            onClose={() => closeModal("bugReport")}
+          />
+        </Suspense>
+      ) : null}
     </header>
   );
 }

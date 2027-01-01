@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::dispatch::{OpError, OpResult, object, required_arg, store, string_arg};
+mod bug_report;
 mod tail;
 
 pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
@@ -16,6 +17,7 @@ pub(super) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         "debug_snapshot" => Operation::new(Read, snapshot),
         "debug_tail_logs" => Operation::new(Read, tail_logs),
         "debug_clear_logs" => Operation::new(Write, clear_logs),
+        "debug_bug_report_context" => Operation::new(Read, bug_report::context),
         _ => return None,
     })
 }
