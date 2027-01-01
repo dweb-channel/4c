@@ -246,22 +246,18 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
   const { t } = useTranslation("chat");
   const [allExpanded, setAllExpanded] = useState(false);
 
-  const shouldTruncate = previewLimit > 0 && steps.length > previewLimit;
-  const tailStart = shouldTruncate ? steps.length - previewLimit : 0;
-  // 实时折叠预览时，将历史区中仍在 running 的后台步骤置顶露出，避免被埋进「展开全部」里；
-  // 展开全部后恢复完整原始时间序，且任意时刻每个 step.id 在 DOM 中严格只渲染一次。
-  const pinnedRunningSteps =
-    shouldTruncate && live && !allExpanded
-      ? steps.slice(0, tailStart).filter((step) => step.status === "running")
-      : [];
-  const pinnedRunningIds =
-    pinnedRunningSteps.length > 0 ? new Set(pinnedRunningSteps.map((step) => step.id)) : null;
-  const hiddenSteps = shouldTruncate
-    ? pinnedRunningIds
-      ? steps.slice(0, tailStart).filter((step) => !pinnedRunningIds.has(step.id))
-      : steps.slice(0, tailStart)
-    : [];
-  const visibleSteps = shouldTruncate ? [...pinnedRunningSteps, ...steps.slice(tailStart)] : steps;
+  // Running steps are already visible. Only offer disclosure for history it can reveal.
+  const tailStart = previewLimit > 0 ? Math.max(0, steps.length - previewLimit) : 0;
+  const earlier = steps.slice(0, tailStart);
+  const canExpand = earlier.some((step) => !live || step.status !== "running");
+  const pin = live && !allExpanded;
+  const hiddenSteps = pin ? earlier.filter((step) => step.status !== "running") : earlier;
+  const visibleSteps = canExpand
+    ? [
+        ...(pin ? earlier.filter((step) => step.status === "running") : []),
+        ...steps.slice(tailStart),
+      ]
+    : steps;
 
   const highlightedInHidden =
     Boolean(highlightedStepId) && hiddenSteps.some((step) => step.id === highlightedStepId);
@@ -276,7 +272,7 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
 
   return (
     <div className={classNames("min-w-0", className)} data-work-step-timeline>
-      {shouldTruncate ? (
+      {canExpand ? (
         <div>
           <button
             type="button"
@@ -321,7 +317,7 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
         className="workbench-work-timeline"
         data-work-timeline-list
         data-live={live ? "true" : undefined}
-        data-continues-rail={shouldTruncate && allExpanded ? "true" : undefined}
+        data-continues-rail={canExpand && allExpanded ? "true" : undefined}
       >
         {visibleSteps.map((step, index) => (
           <WorkStepRow

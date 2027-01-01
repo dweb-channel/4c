@@ -464,24 +464,34 @@ describe("InlineLiveTurn multi-actor compact row & live timeline", () => {
       ],
     };
 
-    await act(async () => {
-      root.render(
-        <InlineLiveTurn
-          groupId="g1"
-          model={{
-            turns: [stuckTurn],
-            delegations: [],
-            activeCount: 1,
-            headline: "claude-1",
-            activeActorIds: new Set(["claude-1"]),
-            settledActorIds: new Set(),
-          }}
-          isDark
-          onOpenRuntimeActor={vi.fn()}
-        />,
-      );
+    const renderTurn = async (turn: InlineLiveActorTurn) => {
+      await act(async () => {
+        root.render(
+          <InlineLiveTurn
+            groupId="g1"
+            model={{
+              turns: [turn],
+              delegations: [],
+              activeCount: 1,
+              headline: "claude-1",
+              activeActorIds: new Set(["claude-1"]),
+              settledActorIds: new Set(),
+            }}
+            isDark
+            onOpenRuntimeActor={vi.fn()}
+          />,
+        );
+      });
+    };
+    // The running command and both tail steps already fill the whole timeline.
+    await renderTurn({
+      ...stuckTurn,
+      timelineSteps: stuckTurn.timelineSteps.filter((step) => step.id !== "step-2"),
     });
-
+    expect(host.querySelectorAll("[data-work-timeline-list] [data-work-step]")).toHaveLength(3);
+    expect(host.querySelector("[data-work-timeline-expand-all]")).toBeNull();
+    await renderTurn(stuckTurn);
+    expect(host.querySelector("[data-work-timeline-expand-all]")).not.toBeNull();
     // 顶部标题必须指向真正仍在 running 的后台命令，绝不能显示已完成的 Update state
     const headerText = host.querySelector("[data-inline-live-rhythm]")?.textContent ?? "";
     expect(headerText).toContain("Run node -e 'client.conne…");
