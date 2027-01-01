@@ -419,6 +419,7 @@ fn requires_admin(method: &Method, path: &str) -> bool {
         || path.starts_with("/api/v1/update/")
         || path == "/api/v1/debug/tail_logs"
         || path == "/api/v1/debug/clear_logs"
+        || path == "/api/v1/debug/bug_report_context"
         || path.starts_with("/api/v1/capabilities/allowlist")
         || path == "/api/v1/capabilities/block"
         || path == "/api/v1/capabilities/update"

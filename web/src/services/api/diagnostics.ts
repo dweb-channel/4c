@@ -58,6 +58,32 @@ export async function fetchLogTail(component: LogComponent, groupId: string, lin
   return apiJson<{ lines: string[] }>(`/api/v1/debug/tail_logs?${params.toString()}`);
 }
 
+export interface BugReportRuntimeSummary {
+  runtime: string;
+  runtime_mode: string;
+  runner: string;
+  running: boolean | null;
+  count: number;
+}
+
+export interface BugReportContext {
+  web_version?: string;
+  daemon_version: string;
+  os: string;
+  arch: string;
+  developer_mode: boolean;
+  active_runtimes: BugReportRuntimeSummary[];
+  log_excerpt: string[];
+  log_total_candidates: number;
+  log_warn_error_count: number;
+  redacted_hits: number;
+}
+
+export async function fetchBugReportContext(groupId?: string) {
+  const query = groupId ? `?group_id=${encodeURIComponent(groupId)}` : "";
+  return apiJson<BugReportContext>(`/api/v1/debug/bug_report_context${query}`);
+}
+
 export async function clearLogs(component: LogComponent, groupId: string) {
   return apiJson("/api/v1/debug/clear_logs", {
     method: "POST",

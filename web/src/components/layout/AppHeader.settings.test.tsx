@@ -16,6 +16,8 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("../modals/BugReportModal", () => ({ BugReportModal: () => null }));
+
 const noop = () => undefined;
 const props: AppHeaderProps = {
   theme: "light",
@@ -68,7 +70,10 @@ afterEach(async () => {
   host?.remove();
   vi.clearAllMocks();
   useUIStore.setState({ chatSessions: {} });
-  useModalStore.setState({ presentationAttention: {} });
+  useModalStore.setState({
+    presentationAttention: {},
+    modals: { ...useModalStore.getState().modals, bugReport: false },
+  });
 });
 
 describe("header settings menu", () => {
@@ -121,6 +126,20 @@ describe("header settings menu", () => {
     await mount({ canAccessAccount: false, onOpenConnectPhone });
     const panelNoAdmin = await openMenu();
     expect(panelNoAdmin.querySelector("[data-app-settings-connect-phone]")).toBeNull();
+  });
+
+  it("opens the bug report modal from the settings menu", async () => {
+    await mount();
+    const panel = await openMenu();
+    const reportBtn = panel.querySelector<HTMLButtonElement>("[data-app-settings-report-bug]")!;
+    expect(reportBtn).not.toBeNull();
+    expect(useModalStore.getState().modals.bugReport).toBe(false);
+    await act(async () => {
+      reportBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useModalStore.getState().modals.bugReport).toBe(true);
   });
 });
 

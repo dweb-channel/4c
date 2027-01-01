@@ -185,6 +185,10 @@ mod tests {
             assert!(!is_read_only_safe(&method, "/api/v1/usage-limits"));
             assert!(!is_read_only_safe(&method, "/api/v1/debug/snapshot"));
             assert!(!is_read_only_safe(&method, "/api/v1/debug/tail_logs"));
+            assert!(!is_read_only_safe(
+                &method,
+                "/api/v1/debug/bug_report_context"
+            ));
         }
     }
 

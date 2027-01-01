@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Smartphone } from "lucide-react";
+import { Bug, Smartphone } from "lucide-react";
 import { classNames } from "../../utils/classNames";
 import { AccountIcon, SettingsIcon } from "../Icons";
 import { IconButton } from "../ui/icon-button";
@@ -14,6 +14,7 @@ export function AppSettingsMenu({
   onOpenAccount,
   onOpenSettings,
   onOpenConnectPhone,
+  onOpenBugReport,
   triggerClassName,
   ...appearance
 }: AppearancePreferencesProps & {
@@ -23,6 +24,7 @@ export function AppSettingsMenu({
   onOpenAccount: () => void;
   onOpenSettings: () => void;
   onOpenConnectPhone?: () => void;
+  onOpenBugReport?: () => void;
   triggerClassName?: string;
 }) {
   const { t } = useTranslation("layout");
@@ -149,6 +151,22 @@ export function AppSettingsMenu({
           </span>
           <span className="flex-1">{t("allSettings")}</span>
         </button>
+        {onOpenBugReport ? (
+          <button
+            type="button"
+            className={row}
+            onClick={() => openDialog(onOpenBugReport)}
+            data-app-settings-report-bug
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-8 shrink-0 items-center justify-center text-[var(--color-text-secondary)]"
+            >
+              <Bug className="h-[17px] w-[17px]" strokeWidth={1.65} />
+            </span>
+            <span className="flex-1">{t("reportBug")}</span>
+          </button>
+        ) : null}
         {divider}
         <AppearancePreferences {...appearance} />
       </PopoverContent>
