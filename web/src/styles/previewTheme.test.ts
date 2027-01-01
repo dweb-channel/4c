@@ -44,4 +44,14 @@ describe("previewTheme light architectural surfaces and rich-text contrast", () 
     expect(darkRoot).toContain("--color-sidebar-bg: #19191b;");
     expect(darkRoot).toContain("--preview-bubble-user-bg: #2f313a;");
   });
+
+  it("gives the preview composer a symmetric horizontal overhang wider than the reading column", () => {
+    const readingColumn = extractBlock(':root[data-ui-style="preview"] .chat-reading-width {');
+    expect(readingColumn).toContain("--preview-reading-width:");
+    expect(readingColumn).toContain("--preview-composer-overhang: 1.5rem;");
+    expect(readingColumn).toContain("max-width: var(--preview-reading-width);");
+    expect(css).toContain(
+      "max-width: calc(var(--preview-reading-width) + var(--preview-composer-overhang) * 2);",
+    );
+  });
 });

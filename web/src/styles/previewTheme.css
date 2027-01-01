@@ -495,11 +495,21 @@
   --preview-name-7: #96651c;
 }
 
-/* 阅读区与输入框响应式栏宽：随视口在 58rem(928px)–72rem(1152px) 间平滑舒展，窄屏贴合 100%，左右基准线贯通对齐。 */
+/* 阅读区与输入框响应式栏宽：消息阅读列居中收束，底部输入框左右各对称宽出 1.5rem(24px) 形成稳重底座感，窄屏贴合 100%。 */
 :root[data-ui-style="preview"] .chat-reading-width {
+  --preview-reading-width: clamp(54rem, 64vw, 66rem);
+  --preview-composer-overhang: 1.5rem;
   width: 100%;
-  max-width: clamp(58rem, 68vw, 72rem);
+  max-width: var(--preview-reading-width);
   margin-inline: auto;
+}
+
+:root[data-ui-style="preview"]
+  :is(
+    .chat-reading-width[data-composer-surface],
+    .chat-reading-width:has(> [data-composer-surface])
+  ) {
+  max-width: calc(var(--preview-reading-width) + var(--preview-composer-overhang) * 2);
 }
 
 /* AI 回复：暗色保留极轻哑光轻卡片，浅色纯白画布下采用无盒通透排版（消除灰底白盒割裂）。 */

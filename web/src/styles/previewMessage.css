@@ -232,15 +232,15 @@
 :root[data-ui-style="preview"] .lcd-row-body {
   position: relative;
   width: fit-content;
-  max-width: min(100%, 68rem);
+  max-width: min(100%, 66rem);
   min-width: 0;
   margin-inline-start: 0;
 }
 
-/* AI 纯白圆角卡片与上方头像共享同一左基准线，最大伸展至阅读栏 ~88% 处，与右侧用户气泡形成舒展呼应；短句自然贴合文字。 */
+/* AI 回复卡片与阅读列左右边界对称贴齐（由底部更宽的输入框左右各对称托出 24px），短句自然贴合文字。 */
 :root[data-ui-style="preview"] .lcd-row:not([data-lcd-user]) .lcd-row-body {
   width: fit-content;
-  max-width: min(100%, 64rem);
+  max-width: 100%;
 }
 
 :root[data-ui-style="preview"] .lcd-row[data-inline-live-actor] .lcd-row-body {
