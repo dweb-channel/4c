@@ -135,6 +135,20 @@ class CodebaseGuardrailsTest(unittest.TestCase):
                 {"web/src/pages/LegacyPage.tsx": 820},
             )
 
+    def test_only_generated_ios_bindings_are_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            write_baseline(work)
+            sources = work / "apps/ios/Sources"
+            write_lines(sources / "CcccClientCoreBindings/CcccClientCore.swift", 3628)
+            result = run_check(work)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            write_lines(sources / "App/CcccClientCore.swift", 801)
+            result = run_check(work)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("App/CcccClientCore.swift: 801 lines", result.stderr)
+
     def test_test_files_and_rust_inline_test_modules_are_exempt_without_truncating_prod(
         self,
     ) -> None:

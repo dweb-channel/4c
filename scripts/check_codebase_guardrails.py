@@ -139,6 +139,9 @@ _JS_DYNAMIC_IMPORT_RE = re.compile(r"""\bimport\s*\(\s*["']([^"']+)["']\s*\)""")
 
 
 def _is_excluded(rel: PurePosixPath) -> bool:
+    # build-rust-xcframework.sh stages this generated UniFFI file on developer Macs.
+    if rel.as_posix() == "apps/ios/Sources/CcccClientCoreBindings/CcccClientCore.swift":
+        return True
     if any(part in EXCLUDED_DIR_NAMES for part in rel.parts):
         return True
     name = rel.name
