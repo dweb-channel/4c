@@ -1600,6 +1600,7 @@
     "minutes": "Active {{count}}m ago",
     "quiet": "Possibly stuck · quiet for {{count}}m",
     "timerWait": "Timer pending · quiet for {{count}}m",
+    "toolWait": "Waiting on tool · quiet for {{count}}m",
     "unsentDraft": "{{actor}} stopped with an unsent draft.",
     "viewDraft": "View draft",
     "draftTitle": "Unsent draft from {{actor}}",

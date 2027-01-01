@@ -58,6 +58,26 @@ describe("LiveElapsedTimer", () => {
     await act(async () =>
       root.render(<LiveElapsedTimer startedAtMs={null} format={formatSeconds} dataElapsed />),
     );
+    expect(host.querySelector("[data-inline-live-elapsed]")?.textContent).toBeUndefined();
     expect(host.querySelector("[data-inline-live-elapsed]")).toBeNull();
+  });
+
+  it("inserts a leading dot separator before freshness when showDot is enabled", async () => {
+    const startMs = Date.parse("2026-12-29T00:00:00Z");
+    await act(async () =>
+      root.render(
+        <LiveElapsedTimer
+          startedAtMs={startMs}
+          activityAtMs={startMs + 8000}
+          format={formatSeconds}
+          showDot
+          dataElapsed
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-live-time-dot]")?.textContent).toBe("·");
+    expect(host.querySelector("[data-inline-live-elapsed]")?.textContent).toBe(
+      "·turnActivity.justNow·10s",
+    );
   });
 });

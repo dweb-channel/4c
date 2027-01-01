@@ -1600,6 +1600,7 @@
     "minutes": "{{count}} 分前に活動",
     "quiet": "停止の可能性 · {{count}} 分間更新なし",
     "timerWait": "タイマー待ち · {{count}}分間更新なし",
+    "toolWait": "ツール待機中 · {{count}}分間更新なし",
     "unsentDraft": "{{actor}} の応答が中断され、未送信の下書きがあります。",
     "viewDraft": "下書きを表示",
     "draftTitle": "{{actor}} の未送信の下書き",
