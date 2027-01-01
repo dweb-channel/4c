@@ -247,17 +247,30 @@ export const WorkStepTimeline = memo(function WorkStepTimeline({
   const [allExpanded, setAllExpanded] = useState(false);
 
   const shouldTruncate = previewLimit > 0 && steps.length > previewLimit;
-  const hiddenSteps = shouldTruncate ? steps.slice(0, steps.length - previewLimit) : [];
-  const visibleSteps = shouldTruncate ? steps.slice(steps.length - previewLimit) : steps;
+  const tailStart = shouldTruncate ? steps.length - previewLimit : 0;
+  // 实时折叠预览时，将历史区中仍在 running 的后台步骤置顶露出，避免被埋进「展开全部」里；
+  // 展开全部后恢复完整原始时间序，且任意时刻每个 step.id 在 DOM 中严格只渲染一次。
+  const pinnedRunningSteps =
+    shouldTruncate && live && !allExpanded
+      ? steps.slice(0, tailStart).filter((step) => step.status === "running")
+      : [];
+  const pinnedRunningIds =
+    pinnedRunningSteps.length > 0 ? new Set(pinnedRunningSteps.map((step) => step.id)) : null;
+  const hiddenSteps = shouldTruncate
+    ? pinnedRunningIds
+      ? steps.slice(0, tailStart).filter((step) => !pinnedRunningIds.has(step.id))
+      : steps.slice(0, tailStart)
+    : [];
+  const visibleSteps = shouldTruncate ? [...pinnedRunningSteps, ...steps.slice(tailStart)] : steps;
+
+  const highlightedInHidden =
+    Boolean(highlightedStepId) && hiddenSteps.some((step) => step.id === highlightedStepId);
 
   // 若定位目标位于被折叠的历史步中，自动展开全部使其可见。
   useEffect(() => {
-    if (!highlightedStepId || highlightNonce <= 0 || !shouldTruncate) return;
-    const cutoff = steps.length - previewLimit;
-    if (steps.slice(0, cutoff).some((step) => step.id === highlightedStepId)) {
-      setAllExpanded(true);
-    }
-  }, [highlightNonce, highlightedStepId, previewLimit, shouldTruncate, steps]);
+    if (!highlightedInHidden || highlightNonce <= 0) return;
+    setAllExpanded(true);
+  }, [highlightNonce, highlightedInHidden]);
 
   if (steps.length === 0) return null;
 

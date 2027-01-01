@@ -437,6 +437,20 @@ export function buildWorkTimelineStepFromActivity(
   };
 }
 
+export function findRunningTimelineStep(
+  steps: readonly WorkTimelineStep[],
+  activeToolId?: string | null,
+): WorkTimelineStep | undefined {
+  if (activeToolId) {
+    const exact = steps.find((step) => step.id === activeToolId && step.status === "running");
+    if (exact) return exact;
+  }
+  for (let idx = steps.length - 1; idx >= 0; idx -= 1) {
+    if (steps[idx].status === "running") return steps[idx];
+  }
+  return activeToolId ? steps.find((step) => step.id === activeToolId) : undefined;
+}
+
 /**
  * 同路径重复读取自动折叠计数（参考 Cindy `workActivityProjection.ts`）：
  * - 同阶段内多次 `read` 同一规范化文件路径自动合并为一条并累积 `repeatCount`（渲染为 `×N`）；

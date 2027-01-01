@@ -169,7 +169,7 @@ fn render_with_body(
             format!("- {label} to user: when answering a normal chat message from `user`, write your final answer directly as assistant output — CCCC delivers it automatically. Do NOT call `cccc_message_reply` for normal user replies. On turns triggered by a teammate (`@peer`) or system notice, direct assistant output is NOT auto-delivered to `user` — call `cccc_message_send(to=[\"user\"])` whenever you need to report results back to `user`."),
             "- Silent turn: if a turn needs no visible reply to `user`, output `[NO_REPLY]` (or keep assistant output empty)."
                 .into(),
-            "- Do not hold turns open with schedule, long sleeps or polling for a future time. Finish this turn. For requested reminders or scheduled follow-ups, use cccc_automation (pack:automation) if authorized, or tell the requester when scheduling is unavailable."
+            "- Do not hold turns open with schedule, long sleeps, polling for a future time, or orphaned background commands. Put timeouts on network/DB commands and stop any unneeded background task before finishing the turn, or it keeps the turn locked and blocks later messages. For requested reminders or scheduled follow-ups, use cccc_automation (pack:automation) if authorized, or tell the requester when scheduling is unavailable."
                 .into(),
             format!("- {NEW_MESSAGE_MODE_GUIDANCE}"),
             format!("- {CHET_PROGRESS_GUIDANCE}"),
@@ -343,6 +343,7 @@ mod tests {
             "{prompt}"
         );
         assert!(prompt.contains("Do not hold turns open"), "{prompt}");
+        assert!(prompt.contains("orphaned background commands"), "{prompt}");
         assert!(prompt.contains("pack:automation"), "{prompt}");
         assert!(!prompt.contains("MCP-only"), "{prompt}");
         assert!(
