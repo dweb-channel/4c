@@ -1633,6 +1633,7 @@
     "statusWorking": "Working",
     "responding": "Responding",
     "openTerminal": "Open terminal",
+    "reportBug": "Report",
     "planProgress": "Plan · {{done}}/{{total}}",
     "showAllSteps": "Show all ({{count}})",
     "collapseSteps": "Collapse",

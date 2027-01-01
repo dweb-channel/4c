@@ -11,6 +11,7 @@ import { getSelectedGroupStatus } from "../../utils/groupStatus";
 import { AppSettingsMenu } from "./AppSettingsMenu";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import { aggregatePendingIndicator } from "../../features/pendingReplies/indicator";
+import { buildSseDisconnectBugReportPrefill } from "../modals/bugReportPrefills";
 import { MobileSidebarKey } from "./MobileSidebarKey";
 
 const BugReportModal = lazy(() =>
@@ -88,7 +89,9 @@ export function AppHeader({
       : false,
   );
   const bugReportOpen = useModalStore((state) => state.modals.bugReport);
+  const bugReportPrefill = useModalStore((state) => state.bugReportPrefill);
   const openModal = useModalStore((state) => state.openModal);
+  const openBugReport = useModalStore((state) => state.openBugReport);
   const closeModal = useModalStore((state) => state.closeModal);
   const isDarkTheme =
     theme === "dark" ||
@@ -101,6 +104,7 @@ export function AppHeader({
     : null;
   const isSmallScreen = useUIStore((state) => state.isSmallScreen);
   const controlsBusy = useUIStore((state) => state.busy.startsWith("group-"));
+  const sseError = useUIStore((state) => state.sseError);
   const sseErrorDetail = useSseErrorDetailText();
   const groupStatus = selectedGroupId
     ? getSelectedGroupStatus(selectedGroupRunning, selectedGroupRuntimeStatus, groupDoc?.state)
@@ -253,23 +257,36 @@ export function AppHeader({
         ) : null}
 
         {connectionWarning ? (
-          <span
-            role="status"
-            data-connection-state={sseStatus}
-            title={connectionWarning.label}
-            aria-label={connectionWarning.label}
-            className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300"
-          >
+          <div className="inline-flex shrink-0 items-center gap-1">
             <span
-              aria-hidden="true"
-              className={
-                sseStatus === "connecting"
-                  ? "h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse dark:bg-amber-400"
-                  : "h-1.5 w-1.5 rounded-full bg-rose-500 dark:bg-rose-400"
-              }
-            />
-            <span className="hidden sm:inline">{connectionWarning.text}</span>
-          </span>
+              role="status"
+              data-connection-state={sseStatus}
+              title={connectionWarning.label}
+              aria-label={connectionWarning.label}
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300"
+            >
+              <span
+                aria-hidden="true"
+                className={
+                  sseStatus === "connecting"
+                    ? "h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse dark:bg-amber-400"
+                    : "h-1.5 w-1.5 rounded-full bg-rose-500 dark:bg-rose-400"
+                }
+              />
+              <span className="hidden sm:inline">{connectionWarning.text}</span>
+            </span>
+            {!webReadOnly && sseStatus === "disconnected" ? (
+              <button
+                type="button"
+                data-connection-report-bug
+                onClick={() => openBugReport(buildSseDisconnectBugReportPrefill(sseError))}
+                title={t("reportConnectionIssue")}
+                className="inline-flex h-6 shrink-0 items-center rounded-full border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)]/70 px-2 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
+              >
+                {t("reportBugShort")}
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {!isSmallScreen ? (
@@ -340,6 +357,7 @@ export function AppHeader({
             isOpen={bugReportOpen}
             isDark={isDarkTheme}
             groupId={selectedGroupId || undefined}
+            prefill={bugReportPrefill}
             onClose={() => closeModal("bugReport")}
           />
         </Suspense>

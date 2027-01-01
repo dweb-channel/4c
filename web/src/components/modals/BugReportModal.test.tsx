@@ -292,4 +292,26 @@ describe("BugReportModal", () => {
     const pre = document.querySelector<HTMLElement>("[data-bug-report-preview-text]")!;
     expect(pre.textContent).toContain("client-only fallback");
   });
+
+  it("initializes title and description from prefill while keeping diagnostics opt-in", async () => {
+    await mount({
+      prefill: {
+        kind: "bug",
+        title: "Web realtime event stream disconnected",
+        description: "Stream state: disconnected (socket)",
+        nonce: 7,
+      },
+    });
+
+    expect(fetchBugReportContextMock).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLInputElement>("[data-bug-report-title]")!.value).toBe(
+      "Web realtime event stream disconnected",
+    );
+    expect(
+      document.querySelector<HTMLTextAreaElement>("[data-bug-report-description]")!.value,
+    ).toBe("Stream state: disconnected (socket)");
+    expect(
+      document.querySelector<HTMLInputElement>("[data-bug-report-include-diagnostics]")!.checked,
+    ).toBe(false);
+  });
 });

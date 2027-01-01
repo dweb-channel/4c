@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import { Check, ChevronDown, ChevronRight, Circle, ListChecks, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { InlineTurnStopButton } from "./InlineTurnStopButton";
+import { InlineTurnReportButton } from "./InlineTurnReportButton";
 import type { TurnStopControl } from "./useTurnStop";
 
 import { ActorAvatar } from "../../components/ActorAvatar";
@@ -448,6 +449,7 @@ const ActorLiveTurnRow = memo(function ActorLiveTurnRow({
               </button>
 
               <InlineTurnStopButton turn={turn} control={stopControl} />
+              <InlineTurnReportButton turn={turn} readOnly={readOnly} />
               {turn.needsTerminalFallback ? (
                 <button
                   type="button"

@@ -10,6 +10,13 @@ interface RelaySource {
   event: LedgerEvent;
 }
 
+export interface BugReportPrefill {
+  kind?: "bug" | "feature";
+  title?: string;
+  description?: string;
+  nonce: number;
+}
+
 interface PresentationViewerState {
   groupId: string;
   slotId: string;
@@ -64,6 +71,7 @@ interface ModalState {
   visiblePresentationResources: Map<symbol, VisiblePresentationResource>;
   editingActor: Actor | null;
   editingActorSection: "chatgpt" | "fallback_replace" | null;
+  bugReportPrefill: BugReportPrefill | null;
   settingsTarget: {
     scope?: "group" | "global";
     tab?: string;
@@ -79,6 +87,7 @@ interface ModalState {
   // Actions
   openModal: (name: keyof ModalState["modals"]) => void;
   closeModal: (name: keyof ModalState["modals"]) => void;
+  openBugReport: (prefill?: Omit<BugReportPrefill, "nonce">) => void;
   openCreateGroup: (tab?: "blank" | "join") => void;
   openExistingSessions: (groupId: string) => void;
   openSettingsTarget: (target: {
@@ -129,6 +138,8 @@ export function retireGroupEditors(): void {
   }
 }
 
+let bugReportPrefillSeq = 0;
+
 export const useModalStore = create<ModalState>((set) => ({
   cancelPendingJump: null,
   modals: {
@@ -158,6 +169,7 @@ export const useModalStore = create<ModalState>((set) => ({
   visiblePresentationResources: new Map(),
   editingActor: null,
   editingActorSection: null,
+  bugReportPrefill: null,
   settingsTarget: null,
 
   openModal: (name) =>
@@ -165,6 +177,7 @@ export const useModalStore = create<ModalState>((set) => ({
       modals: { ...state.modals, [name]: true },
       ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
       ...(name === "createGroup" ? { createGroupInitialTab: "blank" as const } : {}),
+      ...(name === "bugReport" ? { bugReportPrefill: null } : {}),
     })),
 
   closeModal: (name) =>
@@ -174,6 +187,20 @@ export const useModalStore = create<ModalState>((set) => ({
       ...(name === "settings" ? { settingsTarget: null } : {}),
       ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
       ...(name === "createGroup" ? { createGroupInitialTab: "blank" as const } : {}),
+      ...(name === "bugReport" ? { bugReportPrefill: null } : {}),
+    })),
+
+  openBugReport: (prefill) =>
+    set((state) => ({
+      modals: { ...state.modals, bugReport: true },
+      bugReportPrefill: prefill
+        ? {
+            kind: prefill.kind,
+            title: prefill.title,
+            description: prefill.description,
+            nonce: ++bugReportPrefillSeq,
+          }
+        : null,
     })),
 
   openCreateGroup: (tab = "blank") =>

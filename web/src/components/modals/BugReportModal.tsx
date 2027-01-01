@@ -12,6 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { fetchBugReportContext, type BugReportContext } from "../../services/api/diagnostics";
+import type { BugReportPrefill } from "../../stores/useModalStore";
 import { copyTextToClipboard } from "../../utils/copy";
 import { ModalFrame } from "./ModalFrame";
 import { SegmentedChoice } from "../ui/segmented-choice";
@@ -29,24 +30,25 @@ export interface BugReportModalProps {
   isOpen: boolean;
   isDark: boolean;
   groupId?: string;
+  prefill?: BugReportPrefill | null;
   onClose: () => void;
 }
 
 export function BugReportModal(props: BugReportModalProps) {
   if (!props.isOpen) return null;
-  return <BugReportDraft key={props.groupId} {...props} />;
+  return <BugReportDraft key={`${props.groupId ?? ""}:${props.prefill?.nonce ?? 0}`} {...props} />;
 }
 
-function BugReportDraft({ isOpen, isDark, groupId, onClose }: BugReportModalProps) {
+function BugReportDraft({ isOpen, isDark, groupId, prefill, onClose }: BugReportModalProps) {
   const { t, i18n } = useTranslation("modals");
   const titleId = useId();
   const titleInputId = useId();
   const descInputId = useId();
   const { modalRef } = useModalA11y(isOpen, onClose);
 
-  const [kind, setKind] = useState<BugReportKind>("bug");
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
+  const [kind, setKind] = useState<BugReportKind>(prefill?.kind ?? "bug");
+  const [title, setTitle] = useState(() => (prefill?.title ?? "").slice(0, MAX_REPORT_TITLE_CHARS));
+  const [description, setDescription] = useState(prefill?.description ?? "");
   const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [editingDraft, setEditingDraft] = useState(false);

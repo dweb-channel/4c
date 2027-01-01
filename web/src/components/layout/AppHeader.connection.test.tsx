@@ -3,7 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { AppHeader, type AppHeaderProps } from "./AppHeader";
+import { useModalStore } from "../../stores/useModalStore";
 import { useUIStore } from "../../stores/useUIStore";
+
+vi.mock("../modals/BugReportModal", () => ({ BugReportModal: () => null }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -39,6 +42,10 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
   useUIStore.setState({ sseError: null });
+  useModalStore.setState({
+    bugReportPrefill: null,
+    modals: { ...useModalStore.getState().modals, bugReport: false },
+  });
 });
 
 it("shows a compact connection status pill only when reconnecting or disconnected", async () => {
@@ -70,6 +77,23 @@ it("shows which call failed and the retry countdown when disconnected", async ()
   const badge = host.querySelector("[data-connection-state]")!;
   const label = badge.getAttribute("aria-label") || "";
   expect(label).toContain("disconnected · realtimeSocketUnreachable · retryingIn");
+  const reportBtn = host.querySelector<HTMLButtonElement>("[data-connection-report-bug]")!;
+  expect(reportBtn).not.toBeNull();
+  await act(async () => {
+    reportBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(useModalStore.getState().modals.bugReport).toBe(true);
+  expect(useModalStore.getState().bugReportPrefill?.title).toContain("disconnected");
+  expect(useModalStore.getState().bugReportPrefill?.description).toContain("socket");
+
+  // read-only views and connecting state omit the report shortcut
+  await act(async () => root.render(<AppHeader {...props} sseStatus="disconnected" webReadOnly />));
+  expect(host.querySelector("[data-connection-report-bug]")).toBeNull();
+  await act(async () => root.render(<AppHeader {...props} sseStatus="connecting" />));
+  expect(host.querySelector("[data-connection-report-bug]")).toBeNull();
+
   // connected removes the transient pill again
   useUIStore.setState({ sseError: null });
   await act(async () => root.render(<AppHeader {...props} sseStatus="connected" />));
