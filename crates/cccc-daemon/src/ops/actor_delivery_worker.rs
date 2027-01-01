@@ -325,11 +325,20 @@ pub(super) fn process_batch_tracked(
         };
         // A member kept across an upgrade has no target, but its live state
         // still says that it is busy. Without this each retry claims again.
-        let blocked = match &target {
+        let wait = match &target {
             Some(target) => target.observe(waiting),
             None => waiting(),
         };
-        if blocked && pause_unsubmitted(jobs, &current_group, &current_actor) {
+        let paused = match wait {
+            ManagedWait::None => false,
+            ManagedWait::ViewerHeld => {
+                super::actor_delivery::pause_unsubmitted(jobs, &current_group, &current_actor)
+            }
+            ManagedWait::BusyTurn => {
+                super::actor_delivery::pause_busy_batch(jobs, &current_group, &current_actor)
+            }
+        };
+        if paused {
             return BatchOutcome::RetryBusy;
         }
     }
@@ -904,13 +913,20 @@ fn defer_external_job(job: &mut DeliveryJob) -> BatchOutcome {
     BatchOutcome::Retry
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagedWait {
+    None,
+    ViewerHeld,
+    BusyTurn,
+}
+
 /// A reason to wait is not evidence that a previous submission wrote nothing.
 fn managed_waiting(
     group: &str,
     actor: &str,
     owner: Option<&actor_runtime::RegisteredOwner>,
     jobs: &[DeliveryJob],
-) -> bool {
+) -> ManagedWait {
     use actor_runtime::{OwnerIdentity, OwnerState, RegisteredOwner};
     let Some(RegisteredOwner {
         identity: OwnerIdentity::Managed {
@@ -919,21 +935,29 @@ fn managed_waiting(
         state: OwnerState::Running,
     }) = owner
     else {
-        return false;
+        return ManagedWait::None;
     };
     let Some(state) = super::local_headless::structured_state(group, actor) else {
-        return false;
+        return ManagedWait::None;
     };
     if state["generation"].as_str() != Some(generation.as_str()) || state["running"] != true {
-        return false;
+        return ManagedWait::None;
     }
     // Without a terminal, Codex has no viewer to wait for.
     if state["runtime"] == "codex" && state["runner"] != "headless" {
-        return cccc_runtime::status(group, actor).is_ok_and(|viewer| {
+        return if cccc_runtime::status(group, actor).is_ok_and(|viewer| {
             viewer.running && viewer.launch.is_none() && viewer.startup_input_pending
-        });
+        }) {
+            ManagedWait::ViewerHeld
+        } else {
+            ManagedWait::None
+        };
     }
-    busy_single_turn(&state, jobs)
+    if busy_single_turn(&state, jobs) {
+        ManagedWait::BusyTurn
+    } else {
+        ManagedWait::None
+    }
 }
 
 fn busy_single_turn(state: &serde_json::Value, jobs: &[DeliveryJob]) -> bool {
@@ -945,23 +969,6 @@ fn busy_single_turn(state: &serde_json::Value, jobs: &[DeliveryJob]) -> bool {
             super::codex_voice_analyst::AnalystSession::owns_conversation_in(runtime, mode)
         })
         && !super::local_headless::held_batch(jobs.iter().map(|j| &j.event), chrono::Utc::now())
-}
-
-/// Keep the in-memory slots and order. A new source in the batch still needs
-/// its first real attempt, even if another source is already waiting.
-fn pause_unsubmitted(jobs: &mut [DeliveryJob], group: &cccc_core::GroupDoc, actor: &Actor) -> bool {
-    if jobs.is_empty()
-        || !jobs.iter().all(|job| {
-            cccc_core::inbox::delivery_is_unsubmitted(&job.home, group, &actor.id, &job.event.id)
-                .unwrap_or(false)
-        })
-    {
-        return false;
-    }
-    for job in jobs {
-        job.claimed = false;
-    }
-    true
 }
 
 /// An in-memory job can outlive an Unsubmitted or Failed settlement. Reclaim
@@ -1217,22 +1224,7 @@ fn settle_managed_batch(
             return BatchOutcome::Retry;
         }
         crate::ops::local_headless::BatchSubmission::Busy => {
-            use super::runtime_delivery::{
-                ACTOR_BUSY_CODE, ACTOR_BUSY_REASON, DeliveryOutcome, OwnerAcknowledgement,
-            };
-            for job in jobs.iter_mut().filter(|job| job.claimed) {
-                match super::actor_delivery::write_job_state(
-                    job,
-                    DeliveryOutcome::Unsubmitted(ACTOR_BUSY_REASON)
-                        .with_reason_code(Some(ACTOR_BUSY_CODE)),
-                    OwnerAcknowledgement::NotOffered,
-                ) {
-                    Ok(_) => job.claimed = false,
-                    Err(error) => {
-                        tracing::warn!(message = %error.message, "failed to record busy unsubmitted delivery")
-                    }
-                }
-            }
+            super::actor_delivery::settle_busy_jobs(jobs);
             return BatchOutcome::RetryBusy;
         }
         crate::ops::local_headless::BatchSubmission::Deferred => return BatchOutcome::Retry,
@@ -1558,6 +1550,7 @@ mod tests {
                 .expect("read receipts")
                 .len()
         };
+        use super::super::actor_delivery::pause_unsubmitted;
         let mut jobs = vec![claim()];
         assert!(!pause_unsubmitted(&mut jobs, &group, &actor));
         assert_eq!(
@@ -1613,6 +1606,258 @@ mod tests {
             busy_single_turn(&state, &jobs),
             "ordinary work remains in a mixed batch"
         );
+    }
+
+    #[test]
+    fn busy_batch_settlement_does_not_duplicate_owner_recorded_actor_busy() {
+        use super::super::runtime_delivery::{
+            self, ACTOR_BUSY_CODE, ACTOR_BUSY_REASON, DeliveryOutcome, OwnerAcknowledgement,
+            append_state_with_owner,
+        };
+        use crate::ops::local_headless::BatchSubmission;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = cccc_core::HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let mut group = store.create("busy dedupe", "").expect("group");
+        let actor = Actor::new("peer1");
+        group.actors.push(actor.clone());
+        store.save(&group).expect("save group");
+        let ledger = store.ledger_path(&group.group_id).expect("ledger");
+
+        let make_claimed = |text: &str| {
+            let mut event = Event::new("chat.message", &group.group_id);
+            event.by = "user".into();
+            event.data = serde_json::json!({"text": text, "to": ["peer1"], "message_mode": "send"})
+                .as_object()
+                .expect("message fields")
+                .clone();
+            cccc_core::ledger::append(&ledger, &event).expect("source");
+            runtime_delivery::claim(&home, &group, &actor, &event.id, "managed_session", false)
+                .expect("claim");
+            DeliveryJob {
+                home: home.clone(),
+                group: group.clone(),
+                actor: actor.clone(),
+                event,
+                claimed: true,
+                transport: "managed_session",
+            }
+        };
+
+        // 1. Owner path: session_owner::controller::delivery already recorded actor_busy
+        //    before submit_batch_marked returns BatchSubmission::Busy to settle_managed_batch.
+        let mut owner_jobs = vec![make_claimed("owner-path")];
+        append_state_with_owner(
+            &home,
+            &group.group_id,
+            &actor.id,
+            &actor.created_at,
+            &owner_jobs[0].event.id,
+            "managed_session",
+            DeliveryOutcome::Unsubmitted(ACTOR_BUSY_REASON).with_reason_code(Some(ACTOR_BUSY_CODE)),
+            OwnerAcknowledgement::KnownAttempt,
+        )
+        .expect("controller actor_busy record");
+        assert_eq!(
+            settle_managed_batch(&mut owner_jobs, BatchSubmission::Busy),
+            BatchOutcome::RetryBusy
+        );
+        assert!(!owner_jobs[0].claimed);
+
+        // 2. Direct path: no prior owner write; settle_managed_batch records actor_busy once.
+        let mut direct_jobs = vec![make_claimed("direct-path")];
+        assert_eq!(
+            settle_managed_batch(&mut direct_jobs, BatchSubmission::Busy),
+            BatchOutcome::RetryBusy
+        );
+        assert!(!direct_jobs[0].claimed);
+
+        let all = cccc_core::ledger::read_all(&ledger).expect("read ledger");
+        for source_id in [&owner_jobs[0].event.id, &direct_jobs[0].event.id] {
+            let receipts: Vec<_> = all
+                .iter()
+                .filter(|ev| {
+                    ev.kind == "runtime.delivery"
+                        && ev.data.get("source_event_id").and_then(|v| v.as_str())
+                            == Some(source_id.as_str())
+                })
+                .collect();
+            let claimed = receipts
+                .iter()
+                .filter(|ev| ev.data.get("state").and_then(|v| v.as_str()) == Some("claimed"))
+                .count();
+            let busy_failed = receipts
+                .iter()
+                .filter(|ev| {
+                    ev.data.get("state").and_then(|v| v.as_str()) == Some("failed")
+                        && ev.data.get("reason_code").and_then(|v| v.as_str())
+                            == Some(ACTOR_BUSY_CODE)
+                })
+                .count();
+            assert_eq!(claimed, 1, "expected 1 claimed for {source_id}");
+            assert_eq!(
+                busy_failed, 1,
+                "expected 1 actor_busy failed for {source_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn busy_backlog_records_each_new_arrival_once_and_delivers_all_once_in_order() {
+        use super::super::actor_delivery::pause_busy_batch;
+        use super::super::runtime_delivery::{self, ACTOR_BUSY_CODE};
+        use crate::ops::local_headless::BatchSubmission;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = cccc_core::HomeLayout::from_path(temp.path().join("home")).expect("home");
+        let store = GroupStore::new(home.clone()).expect("store");
+        let mut group = store.create("busy queue", "").expect("group");
+        let actor = Actor::new("peer1");
+        group.actors.push(actor.clone());
+        store.save(&group).expect("save group");
+        let ledger = store.ledger_path(&group.group_id).expect("ledger");
+
+        let enqueue_source = |kind: &str, data: serde_json::Value| {
+            let mut event = Event::new(kind, &group.group_id);
+            event.by = if kind == "system.notify" {
+                "system".into()
+            } else {
+                "user".into()
+            };
+            event.data = data.as_object().expect("event data").clone();
+            cccc_core::ledger::append(&ledger, &event).expect("append source");
+            runtime_delivery::claim(&home, &group, &actor, &event.id, "managed_session", false)
+                .expect("initial claim");
+            DeliveryJob {
+                home: home.clone(),
+                group: group.clone(),
+                actor: actor.clone(),
+                event,
+                claimed: true,
+                transport: "managed_session",
+            }
+        };
+
+        // First Send hits busy turn: makes one real attempt and records 1 actor_busy.
+        let mut jobs = vec![enqueue_source(
+            "chat.message",
+            serde_json::json!({"text": "msg-0", "to": ["peer1"], "message_mode": "send"}),
+        )];
+        assert!(!pause_busy_batch(&mut jobs, &group, &actor));
+        assert_eq!(
+            settle_managed_batch(&mut jobs, BatchSubmission::Busy),
+            BatchOutcome::RetryBusy
+        );
+
+        // 7 more Sends + 1 mail_notice arrive sequentially during the same busy turn.
+        for i in 1..=7 {
+            jobs.push(enqueue_source(
+                "chat.message",
+                serde_json::json!({"text": format!("msg-{i}"), "to": ["peer1"], "message_mode": "send"}),
+            ));
+            if i == 1 {
+                // Simulate a rejected receipt write. Admission still sees the real group,
+                // but the new job has no valid ledger destination until the next tick.
+                let destination = std::mem::take(&mut jobs[1].group.group_id);
+                assert!(pause_busy_batch(&mut jobs, &group, &actor));
+                assert!(!jobs[0].claimed);
+                assert!(jobs[1].claimed, "a failed settlement must retain its claim");
+                let state = runtime_delivery::latest_state(
+                    &home,
+                    &group.group_id,
+                    &actor.id,
+                    &jobs[1].event.id,
+                )
+                .expect("read state")
+                .expect("recorded claim");
+                assert_eq!(state.0, "claimed");
+                jobs[1].group.group_id = destination;
+            }
+            assert!(pause_busy_batch(&mut jobs, &group, &actor));
+            assert!(jobs.iter().all(|j| !j.claimed));
+        }
+        jobs.push(enqueue_source(
+            "system.notify",
+            serde_json::json!({"kind": "mail_notice", "target_actor_id": "peer1"}),
+        ));
+        assert!(pause_busy_batch(&mut jobs, &group, &actor));
+
+        // Additional retry ticks while still busy emit zero new receipts.
+        let count_before_ticks = cccc_core::ledger::read_all(&ledger).expect("read").len();
+        for _ in 0..3 {
+            assert!(pause_busy_batch(&mut jobs, &group, &actor));
+        }
+        assert_eq!(
+            cccc_core::ledger::read_all(&ledger).expect("read").len(),
+            count_before_ticks
+        );
+
+        // Verify exact 1:1 claimed/failed(actor_busy) per source across all 9 sources.
+        let expected_order: Vec<String> = jobs.iter().map(|j| j.event.id.clone()).collect();
+        assert_eq!(expected_order.len(), 9);
+        let busy_events = cccc_core::ledger::read_all(&ledger).expect("read busy ledger");
+        for source_id in &expected_order {
+            let for_source: Vec<_> = busy_events
+                .iter()
+                .filter(|ev| {
+                    ev.kind == "runtime.delivery"
+                        && ev.data.get("source_event_id").and_then(|v| v.as_str())
+                            == Some(source_id.as_str())
+                })
+                .collect();
+            assert_eq!(
+                for_source
+                    .iter()
+                    .filter(|ev| ev.data.get("state").and_then(|v| v.as_str()) == Some("claimed"))
+                    .count(),
+                1,
+                "source {source_id} should be claimed once while busy"
+            );
+            assert_eq!(
+                for_source
+                    .iter()
+                    .filter(|ev| {
+                        ev.data.get("state").and_then(|v| v.as_str()) == Some("failed")
+                            && ev.data.get("reason_code").and_then(|v| v.as_str())
+                                == Some(ACTOR_BUSY_CODE)
+                    })
+                    .count(),
+                1,
+                "source {source_id} should record actor_busy once while busy"
+            );
+        }
+
+        // Once the busy turn ends, all 9 sources reclaim once and are accepted once in order.
+        assert!(refresh_claims(&mut jobs, &group, &actor, false));
+        let delivered_order: Vec<String> = jobs.iter().map(|j| j.event.id.clone()).collect();
+        assert_eq!(delivered_order, expected_order);
+        assert_eq!(
+            settle_managed_batch(
+                &mut jobs,
+                BatchSubmission::Accepted(Some(
+                    cccc_contracts::event::DeliveryEvidence::ChannelAccepted
+                ))
+            ),
+            BatchOutcome::Delivered
+        );
+
+        let final_events = cccc_core::ledger::read_all(&ledger).expect("read final ledger");
+        for source_id in &expected_order {
+            let accepted = final_events
+                .iter()
+                .filter(|ev| {
+                    ev.kind == "runtime.delivery"
+                        && ev.data.get("source_event_id").and_then(|v| v.as_str())
+                            == Some(source_id.as_str())
+                        && ev.data.get("state").and_then(|v| v.as_str()) == Some("accepted")
+                })
+                .count();
+            assert_eq!(
+                accepted, 1,
+                "source {source_id} must be accepted exactly once"
+            );
+        }
     }
 
     #[test]
