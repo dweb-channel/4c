@@ -1843,7 +1843,9 @@ export function AppModals({
         avatarUrl={editingActor?.avatar_url || undefined}
         avatarBadge={editingActor?.avatar_badge || undefined}
         hasCustomAvatar={!!editingActor?.has_custom_avatar}
-        isRunning={!!(editingActor && (editingActor.running ?? editingActor.enabled ?? false))}
+        isRunning={
+          editingRosterActor?.running ?? editingActor?.running ?? editingActor?.enabled ?? false
+        }
         savedRuntime={editingActor?.runtime || "codex"}
         savedActor={editingActor || undefined}
         savedActorNotes={savedActorNotes}
@@ -1911,18 +1913,20 @@ export function AppModals({
           return Boolean(sameVisit);
         }}
         onToggleEnabled={
-          editingActor && onToggleActorEnabled
-            ? () =>
-                onToggleActorEnabled(
-                  editingActor,
-                  Boolean(editingActor.running ?? editingActor.enabled ?? false),
-                )
+          editingRosterActor &&
+          typeof editingRosterActor.running === "boolean" &&
+          onToggleActorEnabled
+            ? () => onToggleActorEnabled(editingRosterActor, editingRosterActor.running)
             : undefined
         }
         onRelaunch={
-          editingActor && onRelaunchActor ? () => onRelaunchActor(editingActor) : undefined
+          editingRosterActor?.running && onRelaunchActor
+            ? () => onRelaunchActor(editingRosterActor)
+            : undefined
         }
-        onRemove={editingActor && onRemoveActor ? () => onRemoveActor(editingActor) : undefined}
+        onRemove={
+          editingRosterActor && onRemoveActor ? () => onRemoveActor(editingRosterActor) : undefined
+        }
         onCancel={handleCancelEditActor}
       />
 
