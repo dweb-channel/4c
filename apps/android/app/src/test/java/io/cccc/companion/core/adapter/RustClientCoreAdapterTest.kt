@@ -193,6 +193,32 @@ class RustClientCoreAdapterTest {
             )
             assertTrue(failedRes.isFailure)
             assertEquals("别丢草稿", adapter.snapshot.value.drafts["fail_item"])
+            // 7. 验证 cancelReplyRequest、sendGroupMessage 与 lan_url QR 透传
+            fakeCore.nextSubmitState = ActionState.DONE
+            assertTrue(adapter.cancelReplyRequest("h1", "g1", "evt_2").isSuccess)
+            assertEquals(Triple("h1", "g1", "evt_2"), fakeCore.lastCancelReply)
+
+            adapter.saveDraft("group::h1::g1", "请继续推进")
+            assertTrue(adapter.sendGroupMessage("h1", "g1", "请继续推进").isSuccess)
+            val sentReq = fakeCore.submittedRequests.last() as ActionRequest.Send
+            assertEquals("g1", sentReq.groupId)
+            assertEquals(listOf("@foreman"), sentReq.to)
+            assertEquals("请继续推进", sentReq.text)
+            assertNull(adapter.snapshot.value.drafts["group::h1::g1"])
+
+            val uriPayload = DevicePairingPayload(
+                v = 1,
+                pairingId = "p3",
+                pairingCode = "112233",
+                hostId = "h3",
+                baseUrl = "https://studio.example.com/ui/",
+                lanUrl = "http://192.168.1.9:8848/ui",
+                label = "Office",
+                expiresAt = "2026-12-26T01:00:00Z"
+            )
+            assertTrue(adapter.pairHost(uriPayload, "Pixel").isSuccess)
+            assertEquals("https://studio.example.com", fakeCore.lastPairBaseUrl)
+            assertTrue(fakeCore.lastPairQr.orEmpty().contains(""""lan_url":"http://192.168.1.9:8848""""))
         } finally {
             scope.cancel()
         }
@@ -201,6 +227,7 @@ class RustClientCoreAdapterTest {
     private class FakeClientCore : ClientCoreInterface {
         val submittedRequests = mutableListOf<ActionRequest>()
         var lastMarkRead: Triple<String, String, String>? = null
+        var lastCancelReply: Triple<String, String, String>? = null
         var lastPairBaseUrl: String? = "UNSET"
         var lastPairQr: String? = null
         var lastRelayAuthToken: String? = null
@@ -222,6 +249,9 @@ class RustClientCoreAdapterTest {
         )
 
         override fun actions(hostId: String): List<ActionView> = emptyList()
+        override suspend fun cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) {
+            lastCancelReply = Triple(hostId, groupId, sourceEventId)
+        }
         override fun discardAction(hostId: String, actionId: String): Boolean = true
         override fun hosts(): List<HostView> = listOf(host)
 

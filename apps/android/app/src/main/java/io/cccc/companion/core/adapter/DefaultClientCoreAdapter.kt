@@ -295,6 +295,27 @@ class DefaultClientCoreAdapter(
         )
     }
 
+    override suspend fun cancelReplyRequest(
+        hostId: String,
+        groupId: String,
+        sourceEventId: String
+    ): Result<Unit> {
+        val host = _snapshot.value.hosts.firstOrNull { it.hostId == hostId }
+            ?: return Result.failure(IllegalStateException("未找到对应主机"))
+        if (!host.isDemo) {
+            return Result.failure(UnsupportedOperationException("当前回退模式暂不支持取消回复请求"))
+        }
+        updateSnapshot { snap ->
+            snap.copy(
+                items = snap.items.filterNot {
+                    it.hostId == hostId && it.groupId == groupId && it.resolutionEventId == sourceEventId
+                },
+                lastUpdatedAt = Instant.now().toString()
+            )
+        }
+        return Result.success(Unit)
+    }
+
     override suspend fun flushOfflineQueue(): FlushReport {
         if (_snapshot.value.isOfflineSimulated) {
             return FlushReport(remaining = queue.snapshotActions().size)

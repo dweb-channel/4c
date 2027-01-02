@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
@@ -59,15 +60,31 @@ fun GroupDetailSheet(
     detailState: DetailSheetState,
     draft: String,
     onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
     onDraftChange: (String) -> Unit,
     onReply: (NeedsYouItem, String) -> Unit,
+    onSendGroupMessage: (hostId: String, groupId: String, text: String) -> Unit,
     onApprove: (NeedsYouItem) -> Unit,
     onReject: (NeedsYouItem) -> Unit,
-    onRequestVoiceInput: (NeedsYouItem) -> Unit
+    onRequestVoiceInput: () -> Unit
 ) {
-    val item = detailState.item ?: return
+    val item = detailState.item
+    val group = detailState.group
+    if (item == null && group == null) return
+
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hostId = item?.hostId ?: group!!.hostId
+    val groupId = item?.groupId ?: group!!.groupId
+    val groupTitle = item?.groupTitle?.ifBlank { item.groupId }
+        ?: group!!.title.ifBlank { group.groupId }
+    val hostLabel = detailState.hostName.ifBlank { item?.hostName.orEmpty() }.ifBlank { hostId }
+    val subtitle = if (item != null) {
+        "$hostLabel · @${item.actorId}"
+    } else {
+        "$hostLabel · @foreman"
+    }
+    val replyTarget = item?.actorId ?: "foreman"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -80,17 +97,30 @@ fun GroupDetailSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
-            // 标题区
-            Text(
-                text = "#${item.groupTitle.ifBlank { item.groupId }}",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "${item.hostName.ifBlank { item.hostId }} · @${item.actorId}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // 标题区 + 刷新按钮
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "#$groupTitle",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onRefresh, enabled = !detailState.isLoading) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.common_refresh)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
@@ -99,7 +129,7 @@ fun GroupDetailSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 160.dp, max = 360.dp)
+                    .heightIn(min = 160.dp, max = 380.dp)
             ) {
                 when {
                     detailState.isLoading -> {
@@ -116,6 +146,17 @@ fun GroupDetailSheet(
                             text = detailState.error.resolve(context),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(16.dp)
+                        )
+                    }
+
+                    detailState.messages.isEmpty() -> {
+                        Text(
+                            text = stringResource(R.string.detail_empty_messages),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(16.dp)
@@ -139,7 +180,10 @@ fun GroupDetailSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             // 若是待审批条目，在详情底部保留直达按钮
-            if (item.kind == NeedsYouKind.WAITING_APPROVAL && item.bucket == NeedsYouBucket.NEEDS_YOU) {
+            if (item != null &&
+                item.kind == NeedsYouKind.WAITING_APPROVAL &&
+                item.bucket == NeedsYouBucket.NEEDS_YOU
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -172,7 +216,7 @@ fun GroupDetailSheet(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // 底部回复栏（文字 + 语音）
+            // 底部回复 / 发消息栏（文字 + 语音）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,12 +229,12 @@ fun GroupDetailSheet(
                     onValueChange = onDraftChange,
                     modifier = Modifier.weight(1f),
                     placeholder = {
-                        Text(stringResource(R.string.item_reply_placeholder, item.actorId))
+                        Text(stringResource(R.string.item_reply_placeholder, replyTarget))
                     },
                     maxLines = 3,
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
-                        IconButton(onClick = { onRequestVoiceInput(item) }) {
+                        IconButton(onClick = onRequestVoiceInput) {
                             Icon(
                                 Icons.Outlined.Mic,
                                 contentDescription = stringResource(R.string.item_cd_voice_input)
@@ -201,7 +245,11 @@ fun GroupDetailSheet(
                 IconButton(
                     onClick = {
                         if (draft.isNotBlank()) {
-                            onReply(item, draft)
+                            if (item != null) {
+                                onReply(item, draft)
+                            } else {
+                                onSendGroupMessage(hostId, groupId, draft)
+                            }
                         }
                     },
                     enabled = draft.isNotBlank()

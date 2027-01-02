@@ -67,6 +67,9 @@
     <string name="inbox_empty_working_subtitle">Live status appears here while members are working</string>
     <string name="inbox_empty_settled_title">No settled items yet</string>
     <string name="inbox_empty_settled_subtitle">Completed approvals and replies are collected here</string>
+    <string name="inbox_onboarding_title">Pair your first CCCC host</string>
+    <string name="inbox_onboarding_subtitle">Open CCCC on your computer, generate a companion QR code, and scan it here to manage approvals and groups.</string>
+    <string name="inbox_onboarding_action">Scan QR to pair</string>
 
     <!-- Item Row & Group Detail -->
     <string name="item_queued_badge">Queued to sync</string>
@@ -79,10 +82,14 @@
     <string name="item_action_send_command">Send instruction</string>
     <string name="item_action_acknowledge">Got it</string>
     <string name="item_action_view_result">View result</string>
+    <string name="item_action_cancel_reply">Dismiss</string>
     <string name="item_reply_placeholder">Reply to @%1$s…</string>
     <string name="item_cd_voice_input">Voice input</string>
     <string name="working_members_running">%1$d running</string>
+    <string name="working_group_idle">Idle</string>
+    <string name="working_group_tap_to_chat">Tap to open group chat</string>
     <string name="detail_load_failed">Unable to load group transcript</string>
+    <string name="detail_empty_messages">No recent messages in this group yet</string>
 
     <!-- Hosts Screen -->
     <string name="hosts_title">Paired Hosts</string>
@@ -116,9 +123,11 @@
     <string name="pair_parse_verify">Parse &amp; verify</string>
     <string name="pair_parse_error">Unable to parse pairing payload</string>
     <string name="pair_confirm_title">Confirm Host Pairing</string>
+    <string name="pair_lan_badge">LAN · %1$s</string>
     <string name="pair_relay_badge">E2EE Relay · %1$s</string>
     <string name="pair_host_url_label">Host URL</string>
     <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_loopback_hint">The QR code used localhost. Enter your computer\'s LAN IP address reachable from this phone.</string>
     <string name="pair_relay_token_label">Relay access token (optional)</string>
     <string name="pair_relay_token_placeholder">Fill only if your relay requires an auth token</string>
     <string name="pair_scopes_label">Granted scopes</string>
@@ -180,6 +189,8 @@
     <string name="feedback_rejected">Rejected</string>
     <string name="feedback_selected_option">Selected %1$s</string>
     <string name="feedback_replied">Reply sent</string>
+    <string name="feedback_message_sent">Message sent</string>
+    <string name="feedback_reply_cancelled">Reply request dismissed</string>
     <string name="feedback_acknowledged">Archived</string>
     <string name="feedback_queued_offline">Offline · queued for sync</string>
     <string name="feedback_action_failed">Unable to submit action</string>

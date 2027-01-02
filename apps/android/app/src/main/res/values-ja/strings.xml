@@ -67,6 +67,9 @@
     <string name="inbox_empty_working_subtitle">メンバーが作業を始めると状態がここに同期されます</string>
     <string name="inbox_empty_settled_title">対応済みの履歴はありません</string>
     <string name="inbox_empty_settled_subtitle">承認や返信を完了した項目がここに収まります</string>
+    <string name="inbox_onboarding_title">最初の CCCC ホストをペアリング</string>
+    <string name="inbox_onboarding_subtitle">PC 側の CCCC でコンパニオン用 QR コードを表示し、スキャンすると承認・返信やグループ閲覧ができます。</string>
+    <string name="inbox_onboarding_action">QR でペアリング</string>
 
     <!-- Item Row & Group Detail -->
     <string name="item_queued_badge">同期待ち</string>
@@ -79,10 +82,14 @@
     <string name="item_action_send_command">指示を送る</string>
     <string name="item_action_acknowledge">確認済み</string>
     <string name="item_action_view_result">結果を見る</string>
+    <string name="item_action_cancel_reply">取り下げ</string>
     <string name="item_reply_placeholder">@%1$s に返信…</string>
     <string name="item_cd_voice_input">音声入力</string>
     <string name="working_members_running">%1$d 名が実行中</string>
+    <string name="working_group_idle">待機中</string>
+    <string name="working_group_tap_to_chat">タップしてグループ履歴を開く</string>
     <string name="detail_load_failed">グループの履歴を読み込めませんでした</string>
+    <string name="detail_empty_messages">このグループにはまだ最近のメッセージがありません</string>
 
     <!-- Hosts Screen -->
     <string name="hosts_title">ペアリング済みホスト</string>
@@ -116,9 +123,11 @@
     <string name="pair_parse_verify">解析して確認</string>
     <string name="pair_parse_error">ペアリング情報を解析できませんでした</string>
     <string name="pair_confirm_title">ホストのペアリングを確認</string>
+    <string name="pair_lan_badge">LAN · %1$s</string>
     <string name="pair_relay_badge">暗号化リレー · %1$s</string>
     <string name="pair_host_url_label">ホスト URL</string>
     <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_loopback_hint">QR コードが localhost を指しています。この端末から到達できる PC の LAN IP を入力してください。</string>
     <string name="pair_relay_token_label">リレーアクセストークン（任意）</string>
     <string name="pair_relay_token_placeholder">リレー側で認証が必要な場合のみ入力</string>
     <string name="pair_scopes_label">付与する権限</string>
@@ -180,6 +189,8 @@
     <string name="feedback_rejected">拒否しました</string>
     <string name="feedback_selected_option">%1$s を選択しました</string>
     <string name="feedback_replied">返信を送信しました</string>
+    <string name="feedback_message_sent">メッセージを送信しました</string>
+    <string name="feedback_reply_cancelled">返信リクエストを取り下げました</string>
     <string name="feedback_acknowledged">確認済みにしました</string>
     <string name="feedback_queued_offline">オフラインのため同期待ちキューに追加しました</string>
     <string name="feedback_action_failed">操作を送信できませんでした</string>

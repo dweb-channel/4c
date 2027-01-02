@@ -67,6 +67,9 @@
     <string name="inbox_empty_working_subtitle">成员开始执行任务后会实时同步状态</string>
     <string name="inbox_empty_settled_title">暂无已处理记录</string>
     <string name="inbox_empty_settled_subtitle">完成审批或回复后的记录会收纳于此</string>
+    <string name="inbox_onboarding_title">配对你的第一台 CCCC 主机</string>
+    <string name="inbox_onboarding_subtitle">在电脑端打开 CCCC 生成伴侣配对二维码，扫码即可实时审批、回复并查看群聊。</string>
+    <string name="inbox_onboarding_action">扫码配对主机</string>
 
     <!-- Item Row & Group Detail -->
     <string name="item_queued_badge">已排队待同步</string>
@@ -79,10 +82,14 @@
     <string name="item_action_send_command">发送指令</string>
     <string name="item_action_acknowledge">知道了</string>
     <string name="item_action_view_result">查看结果</string>
+    <string name="item_action_cancel_reply">忽略</string>
     <string name="item_reply_placeholder">回复 @%1$s…</string>
     <string name="item_cd_voice_input">语音输入</string>
     <string name="working_members_running">%1$d 位成员执行中</string>
+    <string name="working_group_idle">待命</string>
+    <string name="working_group_tap_to_chat">点击查看群聊并发送消息</string>
     <string name="detail_load_failed">无法加载群聊记录</string>
+    <string name="detail_empty_messages">该群组暂无最近消息</string>
 
     <!-- Hosts Screen -->
     <string name="hosts_title">已配对主机</string>
@@ -116,9 +123,11 @@
     <string name="pair_parse_verify">解析并校验</string>
     <string name="pair_parse_error">无法解析配对信息</string>
     <string name="pair_confirm_title">确认配对主机</string>
+    <string name="pair_lan_badge">局域网 · %1$s</string>
     <string name="pair_relay_badge">端到端加密中转 · %1$s</string>
     <string name="pair_host_url_label">主机地址</string>
     <string name="pair_host_url_placeholder">http://192.168.1.10:8848</string>
+    <string name="pair_loopback_hint">二维码包含的是本机回环地址，请填写手机可访问的电脑局域网 IP 地址。</string>
     <string name="pair_relay_token_label">中转访问口令（可选）</string>
     <string name="pair_relay_token_placeholder">仅在自建中转启用口令时填写</string>
     <string name="pair_scopes_label">授予权限</string>
@@ -180,6 +189,8 @@
     <string name="feedback_rejected">已拒绝</string>
     <string name="feedback_selected_option">已选 %1$s</string>
     <string name="feedback_replied">已回复</string>
+    <string name="feedback_message_sent">消息已发送</string>
+    <string name="feedback_reply_cancelled">已忽略该回复请求</string>
     <string name="feedback_acknowledged">已归档</string>
     <string name="feedback_queued_offline">当前离线，已加入待同步队列</string>
     <string name="feedback_action_failed">操作未能提交</string>

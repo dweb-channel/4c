@@ -39,8 +39,13 @@ object PairingPayloadParser {
     }
 
     private fun parseJson(raw: String): Result<DevicePairingPayload> = runCatching {
-        json.decodeFromString(DevicePairingPayload.serializer(), raw)
-            .copy(rawQrPayload = raw)
+        val decoded = json.decodeFromString(DevicePairingPayload.serializer(), raw)
+        decoded.copy(
+            baseUrl = normalizeHostBaseUrl(decoded.baseUrl),
+            lanUrl = normalizeHostBaseUrl(decoded.lanUrl),
+            relayUrl = normalizeHostBaseUrl(decoded.relayUrl),
+            rawQrPayload = raw
+        )
     }
 
     private fun parseUri(raw: String): Result<DevicePairingPayload> = runCatching {
@@ -52,8 +57,9 @@ object PairingPayloadParser {
         val pairingId = params["pairing_id"].orEmpty().trim()
         val pairingCode = params["pairing_code"].orEmpty().trim()
         val hostId = params["host_id"].orEmpty().trim()
-        val baseUrl = params["base_url"].orEmpty().trim()
-        val relayUrl = params["relay_url"].orEmpty().trim()
+        val baseUrl = normalizeHostBaseUrl(params["base_url"].orEmpty())
+        val lanUrl = normalizeHostBaseUrl(params["lan_url"].orEmpty())
+        val relayUrl = normalizeHostBaseUrl(params["relay_url"].orEmpty())
         val hostE2eePublicKey = params["host_e2ee_public_key"].orEmpty().trim()
         val expiresAt = params["expires_at"].orEmpty().trim()
         val label = params["label"].orEmpty().trim().ifEmpty { hostId }
@@ -78,6 +84,7 @@ object PairingPayloadParser {
             hostId = hostId,
             hostPublicKey = hostPublicKey,
             baseUrl = baseUrl,
+            lanUrl = lanUrl,
             relayUrl = relayUrl,
             hostE2eePublicKey = hostE2eePublicKey,
             label = label,
@@ -85,6 +92,36 @@ object PairingPayloadParser {
             allowedGroups = allowedGroups,
             expiresAt = expiresAt
         )
+    }
+
+    /**
+     * 规范化主机/中转地址：去掉空白、浏览器复制带来的 `/ui` 入口后缀及尾部斜杠。
+     */
+    fun normalizeHostBaseUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val withoutTrailingSlash = trimmed.trimEnd('/')
+        val lower = withoutTrailingSlash.lowercase()
+        return if (lower.endsWith("/ui")) {
+            withoutTrailingSlash.dropLast(3).trimEnd('/')
+        } else {
+            withoutTrailingSlash
+        }
+    }
+
+    /**
+     * 判断主机地址是否指向本机回环（例如 Host 端在 `localhost` 打开时生成的不可跨设备访问地址）。
+     */
+    fun isLoopbackHostUrl(raw: String): Boolean {
+        val normalized = normalizeHostBaseUrl(raw)
+        if (normalized.isEmpty()) return false
+        val host = runCatching { URI(normalized).host?.lowercase()?.trim('[', ']') }.getOrNull()
+            ?: return false
+        return host == "localhost" ||
+            host.endsWith(".localhost") ||
+            host == "0.0.0.0" ||
+            host == "::1" ||
+            host.startsWith("127.")
     }
 
     private fun parseQueryParams(rawQuery: String): Map<String, String> {
@@ -116,6 +153,11 @@ object PairingPayloadParser {
         if (payload.baseUrl.isNotBlank()) {
             require(payload.baseUrl.startsWith("http://") || payload.baseUrl.startsWith("https://")) {
                 "主机地址必须以 http:// 或 https:// 开头"
+            }
+        }
+        if (payload.lanUrl.isNotBlank()) {
+            require(payload.lanUrl.startsWith("http://") || payload.lanUrl.startsWith("https://")) {
+                "局域网地址必须以 http:// 或 https:// 开头"
             }
         }
         require(payload.scopes.isNotEmpty()) { "至少需要授予一项设备权限" }

@@ -138,28 +138,28 @@ private fun CompanionAppRoot(
     val scope = rememberCoroutineScope()
 
     var currentLanguage by remember { mutableStateOf(AppLocaleController.currentLanguage(activity)) }
-    var voiceTargetItem by remember { mutableStateOf<NeedsYouItem?>(null) }
+    var voiceTargetDraftKey by remember { mutableStateOf<String?>(null) }
 
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val target = voiceTargetItem
-        voiceTargetItem = null
-        if (result.resultCode == Activity.RESULT_OK && target != null) {
+        val targetKey = voiceTargetDraftKey
+        voiceTargetDraftKey = null
+        if (result.resultCode == Activity.RESULT_OK && targetKey != null) {
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
                 ?.trim()
             if (!spoken.isNullOrBlank()) {
-                val existing = uiState.snapshot.drafts[target.stableKey].orEmpty()
+                val existing = uiState.snapshot.drafts[targetKey].orEmpty()
                 val merged = if (existing.isBlank()) spoken else "$existing $spoken"
-                viewModel.saveDraft(target.stableKey, merged)
+                viewModel.saveDraft(targetKey, merged)
                 viewModel.emitFeedback(R.string.feedback_voice_inserted)
             }
         }
     }
 
-    fun launchVoiceInput(item: NeedsYouItem) {
+    fun launchVoiceInputForKey(draftKey: String, targetLabel: String) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -168,7 +168,7 @@ private fun CompanionAppRoot(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, AppLocaleController.currentSpeechLocale(activity))
             putExtra(
                 RecognizerIntent.EXTRA_PROMPT,
-                activity.getString(R.string.voice_prompt_reply, item.actorId)
+                activity.getString(R.string.voice_prompt_reply, targetLabel)
             )
         }
         val canHandle = intent.resolveActivity(activity.packageManager) != null
@@ -176,8 +176,12 @@ private fun CompanionAppRoot(
             viewModel.emitFeedback(R.string.feedback_voice_unavailable)
             return
         }
-        voiceTargetItem = item
+        voiceTargetDraftKey = draftKey
         speechLauncher.launch(intent)
+    }
+
+    fun launchVoiceInput(item: NeedsYouItem) {
+        launchVoiceInputForKey(item.stableKey, item.actorId)
     }
 
     fun requestUnlock() {
@@ -264,9 +268,11 @@ private fun CompanionAppRoot(
                     onSelectOption = viewModel::selectOption,
                     onReply = viewModel::replyItem,
                     onAcknowledge = viewModel::acknowledgeItem,
+                    onCancelReplyRequest = viewModel::cancelReplyRequest,
                     onSaveDraft = viewModel::saveDraft,
                     onRequestVoiceInput = ::launchVoiceInput,
                     onOpenDetail = viewModel::openItemDetail,
+                    onOpenGroup = viewModel::openGroupDetail,
                     onFlushOfflineQueue = viewModel::flushOfflineQueue,
                     onOpenHosts = { navController.navigate(Routes.HOSTS) },
                     onOpenPair = { navController.navigate(Routes.PAIR) },
@@ -360,18 +366,21 @@ private fun CompanionAppRoot(
             }
         }
 
-        // 按需懒加载单群聊详情抽屉
-        val activeDetailItem = detailState.item
-        if (activeDetailItem != null) {
+        // 按需懒加载单群聊详情抽屉（支持从待处理条目或任意群组进入）
+        val activeDraftKey = detailState.draftKey
+        if (detailState.isOpen && activeDraftKey != null) {
+            val voiceTarget = detailState.item?.actorId ?: "foreman"
             GroupDetailSheet(
                 detailState = detailState,
-                draft = uiState.snapshot.drafts[activeDetailItem.stableKey].orEmpty(),
+                draft = uiState.snapshot.drafts[activeDraftKey].orEmpty(),
                 onDismiss = viewModel::closeItemDetail,
-                onDraftChange = { viewModel.saveDraft(activeDetailItem.stableKey, it) },
+                onRefresh = viewModel::refreshOpenDetail,
+                onDraftChange = { viewModel.saveDraft(activeDraftKey, it) },
                 onReply = viewModel::replyItem,
+                onSendGroupMessage = viewModel::sendGroupMessage,
                 onApprove = viewModel::approveItem,
                 onReject = viewModel::rejectItem,
-                onRequestVoiceInput = ::launchVoiceInput
+                onRequestVoiceInput = { launchVoiceInputForKey(activeDraftKey, voiceTarget) }
             )
         }
 

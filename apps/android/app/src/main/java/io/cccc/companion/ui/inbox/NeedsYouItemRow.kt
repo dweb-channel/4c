@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +73,7 @@ fun NeedsYouItemRow(
     onSelectOption: (optionId: String, label: String) -> Unit,
     onReply: (String) -> Unit,
     onAcknowledge: () -> Unit,
+    onCancelReplyRequest: () -> Unit,
     onDraftChange: (String) -> Unit,
     onRequestVoiceInput: () -> Unit,
     onOpenDetail: () -> Unit,
@@ -282,7 +284,10 @@ fun NeedsYouItemRow(
                             Spacer(modifier = Modifier.height(6.dp))
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             FilledTonalButton(
                                 onClick = { inlineReplyExpanded = !inlineReplyExpanded },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
@@ -309,6 +314,14 @@ fun NeedsYouItemRow(
                                 Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(stringResource(R.string.item_action_voice))
+                            }
+                            if (!item.resolutionEventId.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = onCancelReplyRequest,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Text(stringResource(R.string.item_action_cancel_reply))
+                                }
                             }
                         }
                     }
@@ -423,12 +436,15 @@ fun NeedsYouItemRow(
 fun WorkingGroupRow(
     group: GroupSummary,
     hostName: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalCompanionColors.current
+    val isActive = group.runningCount > 0
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
@@ -438,7 +454,7 @@ fun WorkingGroupRow(
                 .padding(top = 6.dp)
                 .size(9.dp)
                 .clip(CircleShape)
-                .background(semantic.onlineDot)
+                .background(if (isActive) semantic.onlineDot else semantic.offlineDot)
         )
         Column(modifier = Modifier.weight(1f)) {
             Row(
@@ -451,10 +467,14 @@ fun WorkingGroupRow(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = stringResource(R.string.working_members_running, group.runningCount),
+                    text = if (isActive) {
+                        stringResource(R.string.working_members_running, group.runningCount)
+                    } else {
+                        stringResource(R.string.working_group_idle)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = semantic.onlineDot
+                    color = if (isActive) semantic.onlineDot else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -466,8 +486,14 @@ fun WorkingGroupRow(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
             }
+            val actors = group.activeActors.joinToString(", ")
+            val subtitle = if (actors.isNotBlank()) {
+                "${hostName.substringBefore(" · ")} · $actors"
+            } else {
+                "${hostName.substringBefore(" · ")} · ${stringResource(R.string.working_group_tap_to_chat)}"
+            }
             Text(
-                text = "${hostName.substringBefore(" · ")} · ${group.activeActors.joinToString(", ")}",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

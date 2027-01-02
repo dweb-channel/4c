@@ -84,6 +84,7 @@ data class DevicePairingPayload(
     @SerialName("host_id") val hostId: String,
     @SerialName("host_public_key") val hostPublicKey: String = "",
     @SerialName("base_url") val baseUrl: String = "",
+    @SerialName("lan_url") val lanUrl: String = "",
     @SerialName("relay_url") val relayUrl: String = "",
     @SerialName("host_e2ee_public_key") val hostE2eePublicKey: String = "",
     val label: String = "",
