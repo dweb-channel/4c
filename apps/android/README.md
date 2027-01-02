@@ -7,7 +7,7 @@ Strict companion boundary: no local daemon or agent runtime runs on the phone.
 
 - **Shared Rust Core (`crates/cccc-client-core` via UniFFI)**: Ed25519 request signing (no plaintext bearer tokens), automatic `LAN -> Direct -> E2EE Relay` routing with DHCP self-healing, isolated per-host state and revocation, and SQLite-backed offline idempotent action queues.
 - **Cross-Host `Needs You` Inbox**: Prioritized `Waiting approval`, `Waiting reply`, `Member error`, and `Done unread` items with inline approve/reject, option chips, quick reply, voice input, and reply-request dismissal.
-- **Group Chat Access**: Tap any item or group to lazily load recent messages and send instructions directly to `@foreman`.
+- **Group Chat Access**: Tap any item or group to lazily load recent messages and send instructions directly to `@foreman`. While a message is being submitted, you can keep drafting the next one. The send button is disabled for that group until the submission returns. The app distinguishes queued offline messages from confirmed sends.
 - **Native Device Capabilities**: CameraX + ZXing QR pairing (no Google Play Services hard dependency), `cccc://pair` deep links, Android Keystore AES-256-GCM secret storage, BiometricPrompt app lock, Jetpack Glance home-screen widget, and `en` / `zh-CN` / `ja` localization.
 
 See [PARITY.md](PARITY.md) for detailed iOS/Android contract alignment.
@@ -42,7 +42,9 @@ See [PARITY.md](PARITY.md) for detailed iOS/Android contract alignment.
 ./apps/android/scripts/build-apk.sh --release --abi arm64-v8a
 ```
 
-Outputs are staged to `dist/android/` (gitignored) along with `SHA256SUMS`.
+For a debug JNI library only, run `./apps/android/scripts/build-rust-jni.sh --debug --abi arm64-v8a`. The APK builder uses optimized Rust libraries for both APK variants.
+
+APK outputs are staged to `dist/android/` (gitignored) along with `SHA256SUMS`.
 
 ### Release Signing (Self-Signed or Distribution Keystore)
 

@@ -126,9 +126,9 @@ for abi in "${TARGETS[@]}"; do
   NDK_ARGS+=(-t "$abi")
 done
 
-CARGO_PROFILE_ARGS=()
+CARGO_ARGS=(-p cccc-client-core --lib --features mobile --locked)
 if [[ "$PROFILE" == "release" ]]; then
-  CARGO_PROFILE_ARGS+=(--release)
+  CARGO_ARGS+=(--release)
 fi
 
 echo "正在使用 NDK ($ANDROID_NDK_HOME) 构建 libcccc_client_core.so [${TARGETS[*]}] ($PROFILE)..."
@@ -137,10 +137,7 @@ echo "正在使用 NDK ($ANDROID_NDK_HOME) 构建 libcccc_client_core.so [${TARG
 if grep -Eq 'crate-type\s*=.*cdylib' "$CRATE_DIR/Cargo.toml"; then
   (
     cd "$REPO_ROOT"
-    cargo ndk "${NDK_ARGS[@]}" build \
-      -p cccc-client-core \
-      --features mobile \
-      "${CARGO_PROFILE_ARGS[@]}"
+    cargo ndk "${NDK_ARGS[@]}" build "${CARGO_ARGS[@]}"
   )
 else
   for abi in "${TARGETS[@]}"; do
@@ -149,14 +146,9 @@ else
     mkdir -p "$out_dir"
     (
       cd "$REPO_ROOT"
-      cargo ndk --platform "$MIN_SDK_LEVEL" -t "$abi" rustc \
-        -p cccc-client-core \
-        --lib \
-        --features mobile \
-        --crate-type cdylib \
-        "${CARGO_PROFILE_ARGS[@]}"
+      cargo ndk --platform "$MIN_SDK_LEVEL" -t "$abi" rustc "${CARGO_ARGS[@]}" --crate-type cdylib
     )
-    so_src="$REPO_ROOT/target/$triple/$PROFILE/libcccc_client_core.so"
+    so_src="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/$triple/$PROFILE/libcccc_client_core.so"
     if [[ ! -f "$so_src" ]]; then
       echo "错误: 构建完成但未找到产物 $so_src" >&2
       exit 1
