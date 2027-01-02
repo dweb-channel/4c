@@ -222,6 +222,7 @@ class RustClientCoreAdapterTest {
         )
 
         override fun actions(hostId: String): List<ActionView> = emptyList()
+        override suspend fun cancelReplyRequest(hostId: String, groupId: String, sourceEventId: String) = Unit
         override fun discardAction(hostId: String, actionId: String): Boolean = true
         override fun hosts(): List<HostView> = listOf(host)
 

@@ -1,0 +1,116 @@
+name: Android Companion
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/android/**"
+      - "crates/cccc-client-core/**"
+      - "crates/cccc-contracts/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - "crates/cccc-client-core/**"
+      - "crates/cccc-contracts/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@62b06d8e4ae0728df1020d4e7e75e9a881fca394 # 1.91.0
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Verify client-core UniFFI bindings parity
+        run: bash scripts/generate_client_core_bindings.sh --check
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Run Android JVM unit tests
+        run: ./apps/android/gradlew -p apps/android testDebugUnitTest --no-daemon
+
+  android-apk:
+    needs: android-test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Rust toolchain with Android arm64 target
+        uses: dtolnay/rust-toolchain@62b06d8e4ae0728df1020d4e7e75e9a881fca394 # 1.91.0
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build arm64-v8a Rust JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$NDK_HOME" && -d "$SDK_ROOT/ndk" ]]; then
+            NDK_HOME="$SDK_ROOT/ndk/$(ls -1 "$SDK_ROOT/ndk" | sort -V | tail -n 1)"
+          fi
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          cargo ndk --platform 26 -t arm64-v8a rustc \
+            -p cccc-client-core --lib --features mobile --crate-type cdylib --release
+          mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libcccc_client_core.so \
+            apps/android/app/src/main/jniLibs/arm64-v8a/libcccc_client_core.so
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+
+      - name: Assemble arm64-v8a Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./apps/android/gradlew -p apps/android -PccccAndroidAbis=arm64-v8a assembleDebug --no-daemon
+          mkdir -p dist/android
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk \
+            dist/android/4C-companion-arm64-v8a-debug.apk
+          (cd dist/android && sha256sum 4C-companion-arm64-v8a-debug.apk > SHA256SUMS)
+          ls -lh dist/android/
+
+      - name: Upload Android arm64 APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: 4C-android-arm64-apk
+          path: dist/android/
+          if-no-files-found: error
