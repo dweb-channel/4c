@@ -1,32 +1,24 @@
 // IMBridgeTab configures IM bridge settings.
-import { useState, useEffect, useCallback, useRef } from "react";
-import { useTranslation, Trans } from "react-i18next";
-import QRCode from "qrcode";
+import { useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { IMStatus, IMPlatform, WeixinLoginStatus } from "../../../types";
-import * as api from "../../../services/api";
-import { cn } from "../../../lib/utils";
-import { SelectCombobox } from "../../SelectCombobox";
-import { SettingsCard, SettingsNotice, SettingsSwitch } from "./SettingsKit";
+import { SettingsCard } from "./SettingsKit";
 import {
   dangerButtonClass,
-  inputClass,
-  labelClass,
   primaryButtonClass,
   secondaryButtonClass,
-  settingsWorkspaceBodyClass,
   settingsWorkspaceActionBarClass,
+  settingsWorkspaceBodyClass,
   settingsWorkspaceHeaderClass,
-  settingsWorkspacePanelClass,
   settingsWorkspaceSectionClass,
   settingsWorkspaceShellClass,
-  settingsWorkspaceSoftPanelClass,
 } from "./types";
-import { copyTextToClipboard } from "../../../utils/copy";
-import { truncateChatId } from "../../../features/chet/chetText";
 import { canStartIMBridge, type IMSecretSlot, isValidMattermostUrl } from "./imBridgeConfig";
-import { imRevokeKey, revokeIMChatAuthorization } from "./imBridgeRevoke";
-
-const IM_PENDING_AUTO_REFRESH_MS = 12000;
+import { IMBridgeAuthorizedSection } from "./IMBridgeAuthorizedSection";
+import { IMBridgePendingSection } from "./IMBridgePendingSection";
+import { IMBridgePlatformForm } from "./IMBridgePlatformForm";
+import { IMBridgeWeixinSection } from "./IMBridgeWeixinSection";
+import { useIMBridgeAuthController } from "./useIMBridgeAuthController";
 
 interface IMBridgeTabProps {
   isDark: boolean;
@@ -79,70 +71,6 @@ interface IMBridgeTabProps {
   focusTarget?: { section: "authorized"; nonce: number };
 }
 
-function WeixinQrCode({
-  value,
-  loadingLabel,
-  errorLabel,
-}: {
-  value: string;
-  loadingLabel: string;
-  errorLabel: string;
-}) {
-  const [dataUrl, setDataUrl] = useState("");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    const content = String(value || "").trim();
-    if (!content) return;
-
-    void QRCode.toDataURL(content, {
-      errorCorrectionLevel: "M",
-      margin: 2,
-      width: 320,
-      color: { dark: "#334155", light: "#ffffff" },
-    })
-      .then((nextUrl) => {
-        if (cancelled) return;
-        setDataUrl(nextUrl);
-        setError("");
-      })
-      .catch((nextError: unknown) => {
-        if (cancelled) return;
-        setDataUrl("");
-        setError(nextError instanceof Error ? nextError.message : String(nextError));
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [value]);
-
-  if (error) {
-    return (
-      <SettingsNotice tone="error" role={null} className="mt-3 break-words">
-        {errorLabel}: {error}
-      </SettingsNotice>
-    );
-  }
-
-  if (!dataUrl) {
-    return (
-      <div className="mt-3 flex h-56 w-56 items-center justify-center rounded-lg border border-black/10 bg-white p-2 text-xs text-[var(--color-text-muted)]">
-        {loadingLabel}
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={dataUrl}
-      alt="Weixin QR Code"
-      className="h-56 w-56 rounded-lg border border-black/10 bg-white p-2"
-    />
-  );
-}
-
 export function IMBridgeTab({
   isDark: _isDark,
   groupId,
@@ -187,9 +115,6 @@ export function IMBridgeTab({
   focusTarget,
 }: IMBridgeTabProps) {
   const { t } = useTranslation("settings");
-  const [weixinQrCopyState, setWeixinQrCopyState] = useState<"idle" | "done" | "failed">("idle");
-  const [weixinVerifyCode, setWeixinVerifyCode] = useState("");
-  const [copiedChatId, setCopiedChatId] = useState<string | null>(null);
   const authorizedSectionRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledNonceRef = useRef<number>(0);
 
@@ -203,83 +128,25 @@ export function IMBridgeTab({
     node.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }, [focusTarget, imStatus?.configured]);
 
-  useEffect(() => {
-    if (!copiedChatId) return;
-    const timer = window.setTimeout(() => setCopiedChatId(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copiedChatId]);
-
-  const formatPlatformDisplay = (platform: string) => {
-    const normalized = String(platform || "")
-      .trim()
-      .toLowerCase();
-    const fallbacks: Record<string, string> = {
-      dingtalk: "DingTalk",
-      feishu: "Feishu",
-      telegram: "Telegram",
-      slack: "Slack",
-      discord: "Discord",
-      mattermost: "Mattermost",
-      wecom: "WeCom",
-      weixin: "Weixin",
-    };
-    return t(`imBridge.platforms.${normalized}`, {
-      defaultValue: fallbacks[normalized] || platform,
-    });
-  };
   const sectionTitleClass = "text-sm font-semibold text-[var(--color-text-primary)]";
-  const compactSecondaryButtonClass = secondaryButtonClass("sm");
-  const compactDangerButtonClass = dangerButtonClass("sm");
-  const weixinStatus = String(weixinLoginStatus?.status || "")
-    .trim()
-    .toLowerCase();
-  const weixinErrorText = String(weixinLoginStatus?.error || "").trim();
   const weixinLoggedIn = !!weixinLoginStatus?.logged_in;
-  const weixinHasQr = !!String(weixinLoginStatus?.qrcode_url || "").trim();
-  const weixinHasCustomAdvanced = !!String(imWeixinAccountId || "").trim();
   const bridgeCanStart = canStartIMBridge(imPlatform, weixinLoggedIn);
   const usesAutomaticAuthorization = imPlatform === "weixin";
-  const subscriptionGuide = (platform: string) => {
-    const mattermost = platform === "mattermost";
-    return t(mattermost ? "imBridge.mattermostSetupStep4" : "imBridge.setupStep4", {
-      command: mattermost ? "@Bot /subscribe" : "/subscribe",
-      pending: t("imBridge.pendingRequests"),
-      approve: t("imBridge.approve"),
-    });
-  };
-  const getBotTokenLabel = () => {
-    switch (imPlatform) {
-      case "telegram":
-        return t("imBridge.botTokenTelegram");
-      case "slack":
-        return t("imBridge.botTokenSlack");
-      case "discord":
-        return t("imBridge.botTokenDiscord");
-      default:
-        return t("imBridge.botToken");
-    }
-  };
 
-  const getBotTokenPlaceholder = () => {
-    switch (imPlatform) {
-      case "telegram":
-        return "TELEGRAM_BOT_TOKEN (or 123456:ABC...)";
-      case "slack":
-        return "SLACK_BOT_TOKEN (or xoxb-...)";
-      case "discord":
-        return "DISCORD_BOT_TOKEN (or <token>)";
-      case "mattermost":
-        return "MATTERMOST_BOT_TOKEN (or <token>)";
-      default:
-        return "";
-    }
-  };
+  const subscriptionGuide = useCallback(
+    (platform: string) => {
+      const mattermost = platform === "mattermost";
+      return t(mattermost ? "imBridge.mattermostSetupStep4" : "imBridge.setupStep4", {
+        command: mattermost ? "@Bot /subscribe" : "/subscribe",
+        pending: t("imBridge.pendingRequests"),
+        approve: t("imBridge.approve"),
+      });
+    },
+    [t],
+  );
 
   // A saved credential counts as filled: the server keeps it while the field stays empty.
   const hasSecret = (value: string, slot: IMSecretSlot) => !!value || imSecretSaved(slot);
-  // An empty field with a saved credential says so instead of showing an example value.
-  const secretPlaceholder = (value: string, slot: IMSecretSlot, example: string) =>
-    !value && imSecretSaved(slot) ? t("assistants.externalAsr.keepSecret") : example;
 
   const canSaveIM = () => {
     if (imPlatform === "feishu") {
@@ -300,355 +167,14 @@ export function IMBridgeTab({
     return true;
   };
 
-  const needsBotToken =
-    imPlatform === "telegram" ||
-    imPlatform === "slack" ||
-    imPlatform === "discord" ||
-    imPlatform === "mattermost";
-
-  const mattermostUrlInvalid =
-    imPlatform === "mattermost" &&
-    !!imMattermostUrl.trim() &&
-    !isValidMattermostUrl(imMattermostUrl);
-
-  // Authorized chats state
-  const [authChats, setAuthChats] = useState<api.IMAuthorizedChat[]>([]);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState("");
-  const [authInfo, setAuthInfo] = useState("");
-  const [revoking, setRevoking] = useState<string | null>(null);
-  const [pausing, setPausing] = useState<string | null>(null);
-  const [routing, setRouting] = useState<string | null>(null);
-  // The saved answer until the next status read reports it; null follows the status.
-  const [chatManagementOverride, setChatManagementOverride] = useState<boolean | null>(null);
-  const [chatManagementSaving, setChatManagementSaving] = useState(false);
-  const [pendingRequests, setPendingRequests] = useState<api.IMPendingRequest[]>([]);
-  const [pendingLoading, setPendingLoading] = useState(false);
-  const [pendingError, setPendingError] = useState("");
-  const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
-  const [showBindInput, setShowBindInput] = useState(false);
-  const [bindKey, setBindKey] = useState("");
-  const [binding, setBinding] = useState(false);
-  const weixinAuthorizedChatCount = authChats.filter(
-    (chat) =>
-      String(chat.platform || "")
-        .trim()
-        .toLowerCase() === "weixin",
-  ).length;
-
-  const loadAuthorizedChats = useCallback(async () => {
-    if (!groupId) return;
-    setAuthLoading(true);
-    setAuthError("");
-    try {
-      const resp = await api.fetchIMAuthorized(groupId);
-      if (resp.ok) {
-        setAuthChats(resp.result?.authorized ?? []);
-      } else {
-        setAuthError(resp.error?.message || t("imBridge.loadAuthorizedFailed"));
-      }
-    } catch {
-      setAuthError(t("imBridge.loadAuthorizedFailed"));
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [groupId, t]);
-
-  const loadPendingRequests = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (!groupId) return;
-      const silent = !!opts?.silent;
-      if (!silent) {
-        setPendingLoading(true);
-        setPendingError("");
-      }
-      try {
-        const resp = await api.fetchIMPending(groupId);
-        if (resp.ok) {
-          setPendingRequests(resp.result?.pending ?? []);
-        } else {
-          if (!silent) {
-            setPendingError(resp.error?.message || t("imBridge.loadPendingFailed"));
-          }
-        }
-      } catch {
-        if (!silent) {
-          setPendingError(t("imBridge.loadPendingFailed"));
-        }
-      } finally {
-        if (!silent) {
-          setPendingLoading(false);
-        }
-      }
-    },
-    [groupId, t],
-  );
-
-  const onCopyWeixinQrLink = useCallback(async () => {
-    const link = String(weixinLoginStatus?.qrcode_url || "").trim();
-    if (!link) {
-      setWeixinQrCopyState("failed");
-      return;
-    }
-    const ok = await copyTextToClipboard(link);
-    if (ok) {
-      setWeixinQrCopyState("done");
-    } else {
-      setWeixinQrCopyState("failed");
-    }
-  }, [weixinLoginStatus?.qrcode_url]);
-
-  useEffect(() => {
-    if (weixinQrCopyState === "idle") return;
-    const timer = window.setTimeout(() => setWeixinQrCopyState("idle"), 1800);
-    return () => window.clearTimeout(timer);
-  }, [weixinQrCopyState]);
-
-  const getWeixinStatusLabel = () => {
-    if (weixinLoggedIn) return t("imBridge.weixinStatusLoggedIn");
-    if (weixinStatus === "waiting_scan") return t("imBridge.weixinStatusWaitingScan");
-    if (weixinStatus === "scanned") return t("imBridge.weixinStatusScanned");
-    if (weixinStatus === "need_verify_code") return t("imBridge.weixinStatusNeedVerifyCode");
-    if (weixinStatus === "starting_login") return t("imBridge.weixinStatusStarting");
-    if (weixinStatus === "error") return t("imBridge.weixinStatusError");
-    return t("imBridge.weixinNotLoggedIn");
-  };
-
-  const getWeixinHint = () => {
-    if (weixinStatus === "need_verify_code") return t("imBridge.weixinHintNeedVerifyCode");
-    if (weixinStatus === "scanned") return t("imBridge.weixinHintScanned");
-    if (weixinHasQr || weixinStatus === "waiting_scan") return t("imBridge.weixinHintWaitingScan");
-    if (weixinLoggedIn) return t("imBridge.weixinHintLoggedIn");
-    if (weixinStatus === "error") return t("imBridge.weixinHintError");
-    return t("imBridge.weixinHintIdle");
-  };
-
-  const getWeixinAuthorizationBodyKey = () => {
-    if (weixinAuthorizedChatCount > 0) return "imBridge.weixinSubscribeBoundBody";
-    if (!imStatus?.configured) return "imBridge.weixinSubscribeNeedsConfigBody";
-    if (!imStatus.running) return "imBridge.weixinSubscribeNeedsRunningBody";
-    return "imBridge.weixinSubscribeNextBody";
-  };
-
-  const loadIMAuthState = useCallback(async () => {
-    if (usesAutomaticAuthorization) {
-      await loadAuthorizedChats();
-      return;
-    }
-    await Promise.all([loadAuthorizedChats(), loadPendingRequests()]);
-  }, [loadAuthorizedChats, loadPendingRequests, usesAutomaticAuthorization]);
-
-  useEffect(() => {
-    if (imStatus?.configured) {
-      loadIMAuthState();
-    }
-  }, [imStatus?.configured, loadIMAuthState, weixinLoggedIn]);
-
-  useEffect(() => {
-    if (!imStatus?.configured || usesAutomaticAuthorization) return;
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        return;
-      }
-      void loadPendingRequests({ silent: true });
-    }, IM_PENDING_AUTO_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [imStatus?.configured, loadPendingRequests, usesAutomaticAuthorization]);
-
-  const handleRevoke = async (chatId: string, threadId: number | string) => {
-    if (!groupId) return;
-    const key = imRevokeKey(chatId, threadId);
-    setRevoking(key);
-    setAuthError("");
-    setAuthInfo("");
-    try {
-      const error = await revokeIMChatAuthorization({
-        request: () => api.revokeIMChat(groupId, chatId, threadId),
-        refresh: loadIMAuthState,
-        fallbackError: t("imBridge.revokeError", "Failed to revoke chat authorization."),
-      });
-      if (error) setAuthError(error);
-    } finally {
-      setRevoking(null);
-    }
-  };
-
-  const handleApprovePending = async (request: api.IMPendingRequest) => {
-    if (!groupId) return;
-    setPendingActionKey(`approve:${request.key}`);
-    setPendingError("");
-    setAuthError("");
-    setAuthInfo("");
-    try {
-      const resp = await api.bindIMChat(groupId, request.key);
-      if (resp.ok) {
-        setAuthInfo(t("imBridge.pendingApproveSuccess", "Request approved and chat bound."));
-      } else {
-        const code = resp.error?.code;
-        setPendingError(
-          code === "invalid_key"
-            ? t("imBridge.bindError", "Key does not exist or has expired")
-            : resp.error?.message ||
-                t("imBridge.pendingApproveError", "Failed to approve request."),
-        );
-      }
-      await loadIMAuthState();
-    } catch {
-      setPendingError(t("imBridge.pendingApproveError", "Failed to approve request."));
-      await loadPendingRequests();
-    } finally {
-      setPendingActionKey(null);
-    }
-  };
-
-  const handleRejectPending = async (request: api.IMPendingRequest) => {
-    if (!groupId) return;
-    setPendingActionKey(`reject:${request.key}`);
-    setPendingError("");
-    setAuthError("");
-    setAuthInfo("");
-    try {
-      const resp = await api.rejectIMPending(groupId, request.key);
-      if (resp.ok) {
-        setAuthInfo(t("imBridge.pendingRejectSuccess", "Pending request rejected."));
-      } else {
-        setPendingError(
-          resp.error?.message || t("imBridge.pendingRejectError", "Failed to reject request."),
-        );
-      }
-      await loadPendingRequests();
-    } catch {
-      setPendingError(t("imBridge.pendingRejectError", "Failed to reject request."));
-    } finally {
-      setPendingActionKey(null);
-    }
-  };
-
-  const handleSetVerbose = async (chatId: string, threadId: number | string, verbose: boolean) => {
-    if (!groupId) return;
-    try {
-      const resp = await api.setIMVerbose(groupId, chatId, verbose, threadId);
-      if (resp.ok) {
-        setAuthChats((prev) =>
-          prev.map((c) =>
-            c.chat_id === chatId && c.thread_id === threadId ? { ...c, verbose } : c,
-          ),
-        );
-      }
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Failed to update verbose mode.");
-    }
-  };
-
-  const handleSetRoute = async (
-    chatId: string,
-    threadId: number | string,
-    route: api.IMChatRoute,
-  ) => {
-    if (!groupId) return;
-    const key = imRevokeKey(chatId, threadId);
-    setRouting(key);
-    setAuthError("");
-    setAuthInfo("");
-    try {
-      const resp = await api.setIMRoute(groupId, chatId, route, threadId);
-      if (resp.ok) {
-        const saved = resp.result.route;
-        setAuthChats((prev) =>
-          prev.map((c) =>
-            c.chat_id === chatId && c.thread_id === threadId ? { ...c, route: saved } : c,
-          ),
-        );
-      } else if (resp.error?.code === "route_requires_direct_chat") {
-        setAuthError(
-          t(
-            "imBridge.routeRequiresDirectChat",
-            "Only direct chats can be routed to Chet. Group chats stay in this Group.",
-          ),
-        );
-      } else {
-        setAuthError(
-          resp.error?.message || t("imBridge.routeUpdateFailed", "Failed to update chat routing."),
-        );
-      }
-    } catch (error) {
-      setAuthError(
-        error instanceof Error
-          ? error.message
-          : t("imBridge.routeUpdateFailed", "Failed to update chat routing."),
-      );
-    } finally {
-      setRouting(null);
-    }
-  };
-
-  const handleSetPaused = async (chatId: string, threadId: number | string, paused: boolean) => {
-    if (!groupId) return;
-    const key = imRevokeKey(chatId, threadId);
-    setPausing(key);
-    try {
-      const resp = await api.setIMPaused(groupId, chatId, paused, threadId);
-      if (resp.ok) {
-        const saved = resp.result.paused;
-        setAuthChats((prev) =>
-          prev.map((c) =>
-            c.chat_id === chatId && c.thread_id === threadId ? { ...c, paused: saved } : c,
-          ),
-        );
-      } else {
-        setAuthError(
-          resp.error?.message || t("imBridge.pauseFailed", "Couldn't pause or resume this chat."),
-        );
-      }
-    } catch (error) {
-      setAuthError(
-        error instanceof Error
-          ? error.message
-          : t("imBridge.pauseFailed", "Couldn't pause or resume this chat."),
-      );
-    } finally {
-      setPausing(null);
-    }
-  };
-
-  // Only a status read for this Group counts; the tab is remounted for each Group.
-  const statusAllowsChatManagement =
-    imStatus && imStatus.group_id === groupId ? imStatus.allow_chat_management : undefined;
-  const allowChatManagement = chatManagementOverride ?? statusAllowsChatManagement ?? true;
-
-  useEffect(() => {
-    setChatManagementOverride(null);
-  }, [statusAllowsChatManagement]);
-
-  const handleSetChatManagement = async (allowed: boolean) => {
-    if (!groupId) return;
-    setChatManagementSaving(true);
-    try {
-      const resp = await api.setIMChatManagement(groupId, allowed);
-      if (resp.ok) {
-        setChatManagementOverride(resp.result.allow_chat_management);
-      } else {
-        setAuthError(
-          resp.error?.message ||
-            t("imBridge.chatManagementSaveFailed", "Couldn't save this setting."),
-        );
-      }
-    } catch (error) {
-      setAuthError(
-        error instanceof Error
-          ? error.message
-          : t("imBridge.chatManagementSaveFailed", "Couldn't save this setting."),
-      );
-    } finally {
-      setChatManagementSaving(false);
-    }
-  };
-
-  const maskKey = (value: string) => {
-    const key = String(value || "");
-    if (key.length <= 8) return key;
-    return `${key.slice(0, 4)}...${key.slice(-3)}`;
-  };
+  const auth = useIMBridgeAuthController({
+    groupId,
+    imStatus,
+    imPlatform,
+    weixinLoggedIn,
+    usesAutomaticAuthorization,
+    subscriptionGuide,
+  });
 
   return (
     <div className="space-y-5">
@@ -703,422 +229,47 @@ export function IMBridgeTab({
           {/* Configuration */}
           <div className={settingsWorkspaceSectionClass}>
             <div className="space-y-3">
-              <div>
-                <label className={labelClass()}>{t("imBridge.platform")}</label>
-                <SelectCombobox
-                  items={[
-                    { value: "telegram", label: "Telegram" },
-                    { value: "slack", label: "Slack" },
-                    { value: "discord", label: "Discord" },
-                    { value: "mattermost", label: "Mattermost" },
-                    { value: "feishu", label: "Feishu/Lark" },
-                    { value: "dingtalk", label: "DingTalk" },
-                    { value: "wecom", label: t("imBridge.wecom") },
-                    { value: "weixin", label: t("imBridge.weixin") },
-                  ]}
-                  value={imPlatform}
-                  onChange={(value) => onPlatformChange(value as IMPlatform)}
-                  ariaLabel={t("imBridge.platform")}
-                  className={inputClass()}
-                />
-              </div>
-
-              {imPlatform === "mattermost" && (
-                <div>
-                  <label htmlFor="im-mattermost-url" className={labelClass()}>
-                    {t("imBridge.mattermostUrl")}
-                  </label>
-                  <input
-                    id="im-mattermost-url"
-                    type="url"
-                    value={imMattermostUrl}
-                    onChange={(e) => setImMattermostUrl(e.target.value)}
-                    placeholder="https://mattermost.example.com"
-                    aria-invalid={mattermostUrlInvalid}
-                    aria-describedby={
-                      mattermostUrlInvalid
-                        ? "im-mattermost-url-hint im-mattermost-url-error"
-                        : "im-mattermost-url-hint"
-                    }
-                    className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                  />
-                  <p
-                    id="im-mattermost-url-hint"
-                    className="text-xs mt-1 text-[var(--color-text-muted)]"
-                  >
-                    {t("imBridge.mattermostUrlHint")}
-                  </p>
-                  {mattermostUrlInvalid && (
-                    <p
-                      id="im-mattermost-url-error"
-                      role="alert"
-                      className="mt-2 break-words text-xs text-red-600 dark:text-red-400"
-                      data-status-tone="error"
-                    >
-                      {t("imBridge.mattermostUrlInvalid")}
-                    </p>
-                  )}
-                  <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                    {t("imBridge.mattermostUsageHint")}
-                  </p>
-                  <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                    {t("imBridge.mattermostBotIsolationHint")}
-                  </p>
-                </div>
-              )}
-
-              {/* Bot Token (Telegram/Slack/Discord/Mattermost) */}
-              {needsBotToken && (
-                <div>
-                  <label className={labelClass()}>{getBotTokenLabel()}</label>
-                  <input
-                    type="text"
-                    value={imBotTokenEnv}
-                    onChange={(e) => setImBotTokenEnv(e.target.value)}
-                    placeholder={secretPlaceholder(
-                      imBotTokenEnv,
-                      "bot_token",
-                      getBotTokenPlaceholder(),
-                    )}
-                    className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                  />
-                  <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                    {imPlatform === "slack"
-                      ? t("imBridge.botTokenHintSlack")
-                      : t("imBridge.botTokenHint")}
-                  </p>
-                </div>
-              )}
-
-              {/* App Token (Slack only) */}
-              {imPlatform === "slack" && (
-                <div>
-                  <label className={labelClass()}>{t("imBridge.appToken")}</label>
-                  <input
-                    type="text"
-                    value={imAppTokenEnv}
-                    onChange={(e) => setImAppTokenEnv(e.target.value)}
-                    placeholder={secretPlaceholder(
-                      imAppTokenEnv,
-                      "app_token",
-                      "SLACK_APP_TOKEN (or xapp-...)",
-                    )}
-                    className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                  />
-                  <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                    {t("imBridge.appTokenHint")}
-                  </p>
-                </div>
-              )}
-
-              {/* Feishu fields */}
-              {imPlatform === "feishu" && (
-                <>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.apiRegion")}</label>
-                    <SelectCombobox
-                      items={[
-                        { value: "https://open.feishu.cn", label: t("imBridge.feishuCn") },
-                        { value: "https://open.larkoffice.com", label: t("imBridge.larkGlobal") },
-                      ]}
-                      value={imFeishuDomain}
-                      onChange={setImFeishuDomain}
-                      ariaLabel={t("imBridge.apiRegion")}
-                      className={inputClass()}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.feishuRegionHint")}
-                    </p>
-                  </div>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.appId")}</label>
-                    <input
-                      type="text"
-                      value={imFeishuAppId}
-                      onChange={(e) => setImFeishuAppId(e.target.value)}
-                      placeholder="FEISHU_APP_ID (or cli_xxx...)"
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.appIdHint")}
-                    </p>
-                  </div>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.appSecret")}</label>
-                    <input
-                      type="password"
-                      value={imFeishuAppSecret}
-                      onChange={(e) => setImFeishuAppSecret(e.target.value)}
-                      placeholder={secretPlaceholder(
-                        imFeishuAppSecret,
-                        "feishu_app_secret",
-                        "FEISHU_APP_SECRET (or secret)",
-                      )}
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.appSecretHint")}
-                    </p>
-                  </div>
-                </>
-              )}
-
-              {/* DingTalk fields */}
-              {imPlatform === "dingtalk" && (
-                <>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.appKey")}</label>
-                    <input
-                      type="text"
-                      value={imDingtalkAppKey}
-                      onChange={(e) => setImDingtalkAppKey(e.target.value)}
-                      placeholder="DINGTALK_APP_KEY (or key)"
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.appKeyHint")}
-                    </p>
-                  </div>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.appSecret")}</label>
-                    <input
-                      type="password"
-                      value={imDingtalkAppSecret}
-                      onChange={(e) => setImDingtalkAppSecret(e.target.value)}
-                      placeholder={secretPlaceholder(
-                        imDingtalkAppSecret,
-                        "dingtalk_app_secret",
-                        "DINGTALK_APP_SECRET (or secret)",
-                      )}
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.appSecretHint")}
-                    </p>
-                  </div>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.robotCode")}</label>
-                    <input
-                      type="text"
-                      value={imDingtalkRobotCode}
-                      onChange={(e) => setImDingtalkRobotCode(e.target.value)}
-                      placeholder="DINGTALK_ROBOT_CODE (or robotCode)"
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.robotCodeHint")}
-                    </p>
-                  </div>
-                </>
-              )}
-
-              {/* WeCom fields */}
-              {imPlatform === "wecom" && (
-                <>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.wecomBotId")}</label>
-                    <input
-                      type="text"
-                      value={imWecomBotId}
-                      onChange={(e) => setImWecomBotId(e.target.value)}
-                      placeholder="WECOM_BOT_ID"
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.wecomBotIdHint")}
-                    </p>
-                  </div>
-                  <div>
-                    <label className={labelClass()}>{t("imBridge.wecomSecret")}</label>
-                    <input
-                      type="password"
-                      value={imWecomSecret}
-                      onChange={(e) => setImWecomSecret(e.target.value)}
-                      placeholder={secretPlaceholder(
-                        imWecomSecret,
-                        "wecom_secret",
-                        "WECOM_SECRET (or secret)",
-                      )}
-                      className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                    />
-                    <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                      {t("imBridge.wecomSecretHint")}
-                    </p>
-                  </div>
-                </>
-              )}
+              <IMBridgePlatformForm
+                imPlatform={imPlatform}
+                onPlatformChange={onPlatformChange}
+                imBotTokenEnv={imBotTokenEnv}
+                setImBotTokenEnv={setImBotTokenEnv}
+                imAppTokenEnv={imAppTokenEnv}
+                setImAppTokenEnv={setImAppTokenEnv}
+                imMattermostUrl={imMattermostUrl}
+                setImMattermostUrl={setImMattermostUrl}
+                imFeishuDomain={imFeishuDomain}
+                setImFeishuDomain={setImFeishuDomain}
+                imFeishuAppId={imFeishuAppId}
+                setImFeishuAppId={setImFeishuAppId}
+                imFeishuAppSecret={imFeishuAppSecret}
+                setImFeishuAppSecret={setImFeishuAppSecret}
+                imDingtalkAppKey={imDingtalkAppKey}
+                setImDingtalkAppKey={setImDingtalkAppKey}
+                imDingtalkAppSecret={imDingtalkAppSecret}
+                setImDingtalkAppSecret={setImDingtalkAppSecret}
+                imDingtalkRobotCode={imDingtalkRobotCode}
+                setImDingtalkRobotCode={setImDingtalkRobotCode}
+                imWecomBotId={imWecomBotId}
+                setImWecomBotId={setImWecomBotId}
+                imWecomSecret={imWecomSecret}
+                setImWecomSecret={setImWecomSecret}
+                imSecretSaved={imSecretSaved}
+              />
 
               {imPlatform === "weixin" && (
-                <>
-                  <div className={settingsWorkspaceSoftPanelClass(_isDark)}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-medium text-[var(--color-text-primary)]">
-                          {t("imBridge.weixinLoginTitle")}
-                        </div>
-                        <div
-                          className="mt-2 inline-flex items-center gap-1 text-xs"
-                          data-status-label
-                        >
-                          {t("imBridge.weixinLoginStatus")}: {getWeixinStatusLabel()}
-                        </div>
-                        {weixinLoginStatus?.account_id && (
-                          <div className="text-xs mt-2 text-[var(--color-text-muted)]">
-                            {t("imBridge.weixinCurrentAccount")}: {weixinLoginStatus.account_id}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={onStartWeixinLogin}
-                          disabled={imBusy || !!weixinLoginStatus?.running}
-                          className={primaryButtonClass(imBusy)}
-                        >
-                          {weixinLoggedIn
-                            ? t("imBridge.weixinRefreshQr")
-                            : t("imBridge.weixinStartLogin")}
-                        </button>
-                        <button
-                          onClick={onLogoutWeixin}
-                          disabled={imBusy || !weixinLoggedIn}
-                          className={dangerButtonClass()}
-                        >
-                          {t("imBridge.weixinLogout")}
-                        </button>
-                      </div>
-                    </div>
-                    {weixinErrorText && (
-                      <SettingsNotice tone="error" role={null} className="mt-3">
-                        <div className="font-medium">{t("imBridge.weixinErrorDetails")}</div>
-                        <div className="mt-1 break-words">{weixinErrorText}</div>
-                        {weixinLoginStatus?.updated_at && (
-                          <div className="mt-2 text-[var(--color-text-secondary)]">
-                            {t("imBridge.weixinLastUpdated")}: {weixinLoginStatus.updated_at}
-                          </div>
-                        )}
-                      </SettingsNotice>
-                    )}
-                    {weixinLoginStatus?.qrcode_url && (
-                      <div className="mt-3 flex flex-col items-start gap-2">
-                        <WeixinQrCode
-                          value={weixinLoginStatus.qrcode_url}
-                          loadingLabel={t("imBridge.weixinQrRendering")}
-                          errorLabel={t("imBridge.weixinQrRenderFailed")}
-                        />
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={onCopyWeixinQrLink}
-                            className={compactSecondaryButtonClass}
-                          >
-                            {t("imBridge.weixinCopyQrLink")}
-                          </button>
-                          {weixinQrCopyState === "done" && (
-                            <span className="text-emerald-600" data-status-tone="ok">
-                              {t("imBridge.weixinCopySuccess")}
-                            </span>
-                          )}
-                          {weixinQrCopyState === "failed" && (
-                            <span className="text-red-500" data-status-tone="error">
-                              {t("imBridge.weixinCopyFailed")}
-                            </span>
-                          )}
-                        </div>
-                        <details
-                          className={`w-full ${settingsWorkspaceSoftPanelClass(_isDark)} px-3 py-2`}
-                        >
-                          <summary className="cursor-pointer text-xs text-[var(--color-text-primary)]">
-                            {t("imBridge.weixinQrLinkLabel")}
-                          </summary>
-                          <p className="mt-2 break-all text-xs text-[var(--color-text-muted)]">
-                            {weixinLoginStatus.qrcode_url}
-                          </p>
-                        </details>
-                      </div>
-                    )}
-                    {!weixinLoginStatus?.qrcode_url && weixinLoginStatus?.qr_ascii && (
-                      <pre className="mt-3 overflow-auto rounded-lg bg-black/5 p-3 text-[0.625rem] leading-none text-[var(--color-text-secondary)]">
-                        {weixinLoginStatus.qr_ascii}
-                      </pre>
-                    )}
-                    {(weixinLoginStatus?.verification_required ||
-                      weixinStatus === "need_verify_code") && (
-                      <div className="mt-3 flex flex-wrap items-end gap-2">
-                        <div className="min-w-48 flex-1">
-                          <label className={labelClass()}>{t("imBridge.weixinVerifyCode")}</label>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            value={weixinVerifyCode}
-                            onChange={(event) => setWeixinVerifyCode(event.target.value.trim())}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" && weixinVerifyCode && !imBusy) {
-                                onVerifyWeixin(weixinVerifyCode);
-                              }
-                            }}
-                            placeholder={t("imBridge.weixinVerifyCodePlaceholder")}
-                            className={inputClass()}
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          disabled={imBusy || !weixinVerifyCode}
-                          onClick={() => onVerifyWeixin(weixinVerifyCode)}
-                          className={primaryButtonClass(imBusy)}
-                        >
-                          {t("imBridge.weixinVerifySubmit")}
-                        </button>
-                      </div>
-                    )}
-                    <p className="text-xs mt-2 text-[var(--color-text-muted)]">{getWeixinHint()}</p>
-                    {weixinLoggedIn && (
-                      <div
-                        className={`mt-3 ${settingsWorkspaceSoftPanelClass(_isDark)} text-xs text-[var(--color-text-muted)]`}
-                      >
-                        <div className="font-medium text-[var(--color-text-primary)]">
-                          {t("imBridge.weixinSubscribeTitle")}
-                        </div>
-                        <p className="mt-1 leading-relaxed">
-                          <Trans
-                            i18nKey={getWeixinAuthorizationBodyKey()}
-                            ns="settings"
-                            values={{ count: weixinAuthorizedChatCount }}
-                            components={[
-                              <code
-                                key="command"
-                                className="rounded bg-black/5 px-1 py-0.5 font-mono text-xs text-[var(--color-text-secondary)]"
-                              />,
-                            ]}
-                          />
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  <details
-                    className={settingsWorkspaceSoftPanelClass(_isDark)}
-                    open={weixinHasCustomAdvanced}
-                  >
-                    <summary className="cursor-pointer text-sm font-medium text-[var(--color-text-primary)]">
-                      {t("imBridge.weixinAdvanced")}
-                    </summary>
-                    <div className="mt-3 space-y-3">
-                      <div>
-                        <label className={labelClass()}>{t("imBridge.weixinAccountId")}</label>
-                        <input
-                          type="text"
-                          value={imWeixinAccountId}
-                          onChange={(e) => setImWeixinAccountId(e.target.value)}
-                          placeholder={t("imBridge.weixinAccountIdPlaceholder")}
-                          className={`${inputClass()} placeholder-[var(--color-text-muted)]`}
-                        />
-                        <p className="text-xs mt-1 text-[var(--color-text-muted)]">
-                          {t("imBridge.weixinAccountIdHint")}
-                        </p>
-                      </div>
-                    </div>
-                  </details>
-                </>
+                <IMBridgeWeixinSection
+                  isDark={_isDark}
+                  imStatus={imStatus}
+                  imWeixinAccountId={imWeixinAccountId}
+                  setImWeixinAccountId={setImWeixinAccountId}
+                  weixinLoginStatus={weixinLoginStatus}
+                  weixinAuthorizedChatCount={auth.weixinAuthorizedChatCount}
+                  imBusy={imBusy}
+                  onStartWeixinLogin={onStartWeixinLogin}
+                  onVerifyWeixin={onVerifyWeixin}
+                  onLogoutWeixin={onLogoutWeixin}
+                />
               )}
             </div>
           </div>
@@ -1181,533 +332,56 @@ export function IMBridgeTab({
 
           {/* Pending Requests */}
           {imStatus?.configured && !usesAutomaticAuthorization && (
-            <div className={settingsWorkspacePanelClass(_isDark)}>
-              <div className="flex items-center justify-between">
-                <h3 className={sectionTitleClass}>
-                  {t("imBridge.pendingRequests", "Pending Requests")}
-                </h3>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={loadIMAuthState}
-                    disabled={pendingLoading || authLoading}
-                    className={compactSecondaryButtonClass}
-                  >
-                    {pendingLoading || authLoading ? "..." : "↻"}
-                  </button>
-                </div>
-              </div>
-
-              {pendingError && (
-                <p className="text-xs text-red-500" data-status-tone="error">
-                  {pendingError}
-                </p>
-              )}
-
-              {!pendingLoading && pendingRequests.length === 0 && !pendingError && (
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  {t("imBridge.noPendingRequests", "No pending requests.")}
-                </p>
-              )}
-
-              {pendingRequests.length > 0 && (
-                <div
-                  className={`${settingsWorkspaceSoftPanelClass(_isDark)} mt-3 space-y-0 divide-y divide-[var(--glass-border-subtle)]`}
-                >
-                  {pendingRequests.map((request) => {
-                    const approveKey = `approve:${request.key}`;
-                    const rejectKey = `reject:${request.key}`;
-                    const actionBusy =
-                      pendingActionKey === approveKey || pendingActionKey === rejectKey;
-                    return (
-                      <div
-                        key={request.key}
-                        className="flex items-center justify-between py-2 first:pt-0 last:pb-0 gap-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm truncate text-[var(--color-text-secondary)]">
-                            {request.chat_id}
-                            {request.thread_id ? ` (thread: ${request.thread_id})` : ""}
-                          </div>
-                          <div className="text-xs text-[var(--color-text-muted)]">
-                            {request.platform}
-                            {` • `}
-                            {t("imBridge.pendingKey", "key")}: {maskKey(request.key)}
-                            {` • `}
-                            {t("imBridge.expiresIn", {
-                              seconds: Math.max(0, Math.floor(request.expires_in_seconds || 0)),
-                              defaultValue: "expires in {{seconds}}s",
-                            })}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            onClick={() => handleApprovePending(request)}
-                            disabled={actionBusy}
-                            className="inline-flex items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/12 px-3 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/18 dark:text-emerald-300 disabled:opacity-50"
-                            data-status-tone="ok"
-                          >
-                            {pendingActionKey === approveKey
-                              ? "..."
-                              : t("imBridge.approve", "Approve")}
-                          </button>
-                          <button
-                            onClick={() => handleRejectPending(request)}
-                            disabled={actionBusy}
-                            className={compactDangerButtonClass}
-                          >
-                            {pendingActionKey === rejectKey
-                              ? "..."
-                              : t("imBridge.rejectPending", "Reject")}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <IMBridgePendingSection
+              isDark={_isDark}
+              pendingRequests={auth.pendingRequests}
+              pendingLoading={auth.pendingLoading}
+              authLoading={auth.authLoading}
+              pendingError={auth.pendingError}
+              pendingActionKey={auth.pendingActionKey}
+              onRefresh={() => void auth.loadIMAuthState()}
+              onApprove={(request) => void auth.handleApprovePending(request)}
+              onReject={(request) => void auth.handleRejectPending(request)}
+            />
           )}
 
           {/* Authorized Chats */}
           {imStatus?.configured && (
-            <div
-              ref={authorizedSectionRef}
-              data-im-authorized-section
-              className={settingsWorkspacePanelClass(_isDark)}
-            >
-              <div className="flex items-center justify-between">
-                <h3 className={sectionTitleClass}>
-                  {t("imBridge.authorizedChats", "Authorized Chats")}
-                </h3>
-                <div className="flex items-center gap-1">
-                  {!usesAutomaticAuthorization && (
-                    <>
-                      <button
-                        onClick={async () => {
-                          setAuthError("");
-                          setPendingError("");
-                          const copied = await copyTextToClipboard("/subscribe");
-                          const instructions = t("imBridge.requestHint", {
-                            guide: subscriptionGuide(imStatus.platform || imPlatform),
-                            bind: t("imBridge.bind"),
-                          });
-                          setAuthInfo(
-                            copied ? t("imBridge.requestCopied", { instructions }) : instructions,
-                          );
-                        }}
-                        className={compactSecondaryButtonClass}
-                      >
-                        {t("imBridge.requestKey", "Request Key")}
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowBindInput((v) => !v);
-                          setBindKey("");
-                          setAuthError("");
-                          setAuthInfo("");
-                        }}
-                        className={compactSecondaryButtonClass}
-                      >
-                        + {t("imBridge.bind", "Bind")}
-                      </button>
-                    </>
-                  )}
-                  <button
-                    onClick={loadIMAuthState}
-                    disabled={authLoading}
-                    className={compactSecondaryButtonClass}
-                  >
-                    {authLoading ? "..." : "↻"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p
-                    id="im-chat-management-label"
-                    className="text-sm text-[var(--color-text-secondary)]"
-                  >
-                    {t("imBridge.chatManagement", "Allow bridge settings commands in chats")}
-                  </p>
-                  <p className="mt-0.5 text-xs leading-5 text-[var(--color-text-muted)]">
-                    <Trans
-                      t={t}
-                      i18nKey="imBridge.chatManagementHint"
-                      components={{ command: <code className="whitespace-nowrap" /> }}
-                    />
-                  </p>
-                </div>
-                <SettingsSwitch
-                  checked={allowChatManagement}
-                  labelledBy="im-chat-management-label"
-                  busy={chatManagementSaving}
-                  onChange={(allowed) => void handleSetChatManagement(allowed)}
-                />
-              </div>
-
-              {showBindInput && !usesAutomaticAuthorization && (
-                <div
-                  className={`${settingsWorkspaceSoftPanelClass(_isDark)} mt-3 flex items-center gap-2`}
-                >
-                  <span className="text-xs shrink-0 text-[var(--color-text-tertiary)]">
-                    {t("imBridge.bindKey", "Key")}:
-                  </span>
-                  <input
-                    type="text"
-                    value={bindKey}
-                    onChange={(e) => setBindKey(e.target.value)}
-                    placeholder={t("imBridge.bindPlaceholder", "Paste bind key")}
-                    className={`${inputClass()} flex-1 text-xs`}
-                    disabled={binding}
-                  />
-                  <button
-                    onClick={async () => {
-                      if (!groupId || !bindKey.trim()) return;
-                      setBinding(true);
-                      setAuthError("");
-                      setAuthInfo("");
-                      try {
-                        const resp = await api.bindIMChat(groupId, bindKey.trim());
-                        if (resp.ok) {
-                          setShowBindInput(false);
-                          setBindKey("");
-                          setAuthInfo(t("imBridge.bindSuccess", "Chat bound successfully."));
-                          await loadIMAuthState();
-                        } else {
-                          const code = resp.error?.code;
-                          setAuthError(
-                            code === "invalid_key"
-                              ? t("imBridge.bindError", "Key does not exist or has expired")
-                              : resp.error?.message || t("imBridge.bindFailed"),
-                          );
-                        }
-                      } catch {
-                        setAuthError(t("imBridge.bindError", "Key does not exist or has expired"));
-                      } finally {
-                        setBinding(false);
-                      }
-                    }}
-                    disabled={binding || !bindKey.trim()}
-                    className={cn(
-                      primaryButtonClass(binding),
-                      "text-xs pointer-fine:min-h-8 pointer-fine:py-1 pointer-fine:text-[13px]",
-                    )}
-                  >
-                    {binding ? "..." : t("imBridge.bind", "Bind")}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowBindInput(false);
-                      setBindKey("");
-                      setAuthError("");
-                      setAuthInfo("");
-                    }}
-                    className={compactSecondaryButtonClass}
-                  >
-                    ✕
-                  </button>
-                </div>
-              )}
-
-              {authError && (
-                <p className="text-xs text-red-500" data-status-tone="error">
-                  {authError}
-                </p>
-              )}
-              {!authError && authInfo && (
-                <p className="text-xs text-emerald-600 dark:text-emerald-400" data-status-tone="ok">
-                  {authInfo}
-                </p>
-              )}
-
-              {!authLoading && authChats.length === 0 && !authError && (
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  {t("imBridge.noAuthorizedChats", "No authorized chats yet.")}
-                </p>
-              )}
-
-              {authChats.length > 0 && (
-                <div
-                  className={`${settingsWorkspaceSoftPanelClass(_isDark)} mt-3 space-y-0 divide-y divide-[var(--glass-border-subtle)]`}
-                >
-                  {authChats.map((chat) => {
-                    const key = imRevokeKey(chat.chat_id, chat.thread_id);
-                    const isRevoking = revoking === key;
-                    const isPausing = pausing === key;
-                    const isRouting = routing === key;
-                    const isDirect = chat.chat_type === "direct";
-                    const isGroupChat = chat.chat_type === "group";
-                    const route: api.IMChatRoute = chat.route === "chet" ? "chet" : "group";
-                    const isChetRoute = route === "chet";
-                    const ownerName = String(chat.owner_name || "").trim();
-                    const primaryLabel = ownerName || chat.chat_id;
-                    const platformDisplay = formatPlatformDisplay(chat.platform);
-                    const bridgeRunning = Boolean(imStatus?.running);
-                    const chetStatusKind = chat.paused
-                      ? "paused"
-                      : bridgeRunning
-                        ? "connected"
-                        : "disconnected";
-                    const isChatIdCopied = copiedChatId === key;
-                    return (
-                      <div
-                        key={key}
-                        data-im-authorized-chat={chat.chat_id}
-                        data-im-chat-route={route}
-                        className="space-y-2 py-2.5 first:pt-0 last:pb-0"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className={cn("min-w-[10rem] flex-1", chat.paused && "opacity-60")}>
-                            <div className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--color-text-secondary)]">
-                              {isDirect ? (
-                                <span
-                                  data-im-chat-type="direct"
-                                  className="shrink-0 rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--color-text-secondary)]"
-                                >
-                                  {t("imBridge.chatTypeDirect", "Direct")}
-                                </span>
-                              ) : isGroupChat ? (
-                                <span
-                                  data-im-chat-type="group"
-                                  className="shrink-0 rounded-md bg-[var(--color-bg-tertiary)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--color-text-muted)]"
-                                >
-                                  {t("imBridge.chatTypeGroup", "Group")}
-                                </span>
-                              ) : null}
-                              <span
-                                title={chat.chat_id}
-                                className="min-w-0 truncate font-medium text-[var(--color-text-primary)]"
-                              >
-                                {primaryLabel}
-                                {chat.thread_id ? ` (thread: ${chat.thread_id})` : ""}
-                              </span>
-                              {isChetRoute ? (
-                                <span
-                                  data-im-chat-owner
-                                  className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium leading-none text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-200"
-                                >
-                                  {t("imBridge.ownerBadge", "Owner")}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-text-muted)]">
-                              <span className="shrink-0">{platformDisplay}</span>
-                              {chat.authorized_at ? (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="shrink-0 tabular-nums">
-                                    {new Date(chat.authorized_at * 1000).toLocaleDateString()}
-                                  </span>
-                                </>
-                              ) : null}
-                              {ownerName ? (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <button
-                                    type="button"
-                                    data-im-chat-id-copy
-                                    title={t("imBridge.copyChatIdHint", {
-                                      chatId: chat.chat_id,
-                                      defaultValue: "{{chatId}} (click to copy)",
-                                    })}
-                                    onClick={async () => {
-                                      const copied = await copyTextToClipboard(chat.chat_id);
-                                      if (copied) setCopiedChatId(key);
-                                    }}
-                                    className="max-w-full truncate rounded-sm font-mono text-[11px] text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
-                                  >
-                                    {isChatIdCopied
-                                      ? t("imBridge.chatIdCopied", "Copied")
-                                      : truncateChatId(chat.chat_id)}
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-                            {isDirect || isChetRoute ? (
-                              <SelectCombobox
-                                items={[
-                                  {
-                                    value: "group",
-                                    label: t("imBridge.routeGroup", "This Group"),
-                                    description: t(
-                                      "imBridge.routeGroupDescription",
-                                      "Forward messages to this Group (default)",
-                                    ),
-                                  },
-                                  {
-                                    value: "chet",
-                                    label: t("imBridge.routeChet", "Chet"),
-                                    description: t(
-                                      "imBridge.routeChetDescription",
-                                      "Talk directly with the global assistant Chet",
-                                    ),
-                                  },
-                                ]}
-                                value={route}
-                                disabled={isRouting}
-                                onChange={(value) => {
-                                  const nextRoute: api.IMChatRoute =
-                                    value === "chet" ? "chet" : "group";
-                                  if (nextRoute !== route) {
-                                    void handleSetRoute(chat.chat_id, chat.thread_id, nextRoute);
-                                  }
-                                }}
-                                ariaLabel={t("imBridge.routeLabel", "Route for this direct chat")}
-                                className={cn(inputClass(), "w-28")}
-                                contentClassName="min-w-[16rem]"
-                                wrapOptionLabels
-                              />
-                            ) : null}
-                            {!isChetRoute ? (
-                              <SelectCombobox
-                                items={[
-                                  {
-                                    value: "all",
-                                    label: t("imBridge.verboseAll", "All messages"),
-                                    description: t(
-                                      "imBridge.relayAllDescription",
-                                      "Includes messages between agents",
-                                    ),
-                                  },
-                                  {
-                                    value: "user",
-                                    label: t("imBridge.verboseUserOnly", "User only"),
-                                    description: t(
-                                      "imBridge.relayUserOnlyDescription",
-                                      "Messages for you and the whole group",
-                                    ),
-                                  },
-                                ]}
-                                value={chat.verbose ? "all" : "user"}
-                                onChange={(value) => {
-                                  const verbose = value === "all";
-                                  if (verbose !== Boolean(chat.verbose)) {
-                                    void handleSetVerbose(chat.chat_id, chat.thread_id, verbose);
-                                  }
-                                }}
-                                ariaLabel={t(
-                                  "imBridge.relayLabel",
-                                  "Messages forwarded to this chat",
-                                )}
-                                className={cn(inputClass(), "w-32")}
-                                contentClassName="min-w-[16rem]"
-                                wrapOptionLabels
-                              />
-                            ) : null}
-                            <button
-                              onClick={() => {
-                                // Not disabled while saving: a disabled button would drop keyboard focus.
-                                if (pausing !== null) return;
-                                void handleSetPaused(chat.chat_id, chat.thread_id, !chat.paused);
-                              }}
-                              aria-disabled={pausing !== null || undefined}
-                              title={
-                                chat.paused
-                                  ? t(
-                                      "imBridge.resumeHint",
-                                      "Paused. Resuming keeps the forwarding choice.",
-                                    )
-                                  : t(
-                                      "imBridge.pauseHint",
-                                      "Stop forwarding to and from this chat until resumed.",
-                                    )
-                              }
-                              className={cn(
-                                compactSecondaryButtonClass,
-                                "aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
-                              )}
-                            >
-                              {isPausing
-                                ? "..."
-                                : chat.paused
-                                  ? t("imBridge.resume", "Resume")
-                                  : t("imBridge.pause", "Pause")}
-                            </button>
-                            {chat.authorization_source !== "weixin_login" && (
-                              <button
-                                onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
-                                disabled={isRevoking}
-                                className={compactDangerButtonClass}
-                              >
-                                {isRevoking ? "..." : t("imBridge.revoke", "Revoke")}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        {isChetRoute ? (
-                          <div
-                            data-im-chet-route-info
-                            data-im-chet-status={chetStatusKind}
-                            className={cn(
-                              "space-y-1 rounded-r-md border-l-2 bg-[var(--color-bg-secondary)]/45 px-2.5 py-1.5 text-xs leading-5",
-                              chetStatusKind === "connected"
-                                ? "border-l-emerald-500/50"
-                                : "border-l-amber-500/60",
-                            )}
-                          >
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[var(--color-text-secondary)]">
-                              <span className="inline-flex items-center gap-1.5 font-medium">
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    "h-1.5 w-1.5 rounded-full",
-                                    chetStatusKind === "connected"
-                                      ? "bg-emerald-500"
-                                      : "bg-amber-500",
-                                  )}
-                                />
-                                {chetStatusKind === "connected"
-                                  ? t("imBridge.chetStateConnected", "Connected")
-                                  : chetStatusKind === "paused"
-                                    ? t("imBridge.chetStatePaused", "Paused")
-                                    : t("imBridge.chetStateDisconnected", "Disconnected")}
-                              </span>
-                              <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-                                ·
-                              </span>
-                              <span>
-                                {t("imBridge.chetConnectedAs", {
-                                  owner: primaryLabel,
-                                  defaultValue: "Connected as {{owner}}",
-                                })}
-                              </span>
-                              {chat.authorization_source !== "weixin_login" ? (
-                                <>
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-[var(--color-text-muted)]"
-                                  >
-                                    ·
-                                  </span>
-                                  <button
-                                    type="button"
-                                    data-im-chet-not-you
-                                    disabled={isRevoking}
-                                    onClick={() => handleRevoke(chat.chat_id, chat.thread_id)}
-                                    className="rounded-sm text-[var(--color-text-secondary)] underline decoration-dotted underline-offset-2 transition-colors hover:text-[var(--color-text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--color-border-focus)]"
-                                  >
-                                    {t("imBridge.chetNotYou", "Not you?")}
-                                  </button>
-                                </>
-                              ) : null}
-                            </div>
-                            <p className="text-[11px] text-[var(--color-text-muted)]">
-                              {t(
-                                "imBridge.chetRouteHint",
-                                "Talks directly to Chet instead of this Group. Use /send @actor <message> in this chat to reach Group members.",
-                              )}
-                            </p>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <IMBridgeAuthorizedSection
+              isDark={_isDark}
+              sectionRef={authorizedSectionRef}
+              bridgeRunning={Boolean(imStatus?.running)}
+              usesAutomaticAuthorization={usesAutomaticAuthorization}
+              authChats={auth.authChats}
+              authLoading={auth.authLoading}
+              authError={auth.authError}
+              authInfo={auth.authInfo}
+              revoking={auth.revoking}
+              pausing={auth.pausing}
+              routing={auth.routing}
+              allowChatManagement={auth.allowChatManagement}
+              chatManagementSaving={auth.chatManagementSaving}
+              showBindInput={auth.showBindInput}
+              bindKey={auth.bindKey}
+              binding={auth.binding}
+              onRequestKey={() => void auth.handleRequestKey()}
+              onToggleBindInput={auth.toggleBindInput}
+              onCloseBindInput={auth.closeBindInput}
+              onBindKeyChange={auth.setBindKey}
+              onBindChat={() => void auth.handleBindChat()}
+              onRefresh={() => void auth.loadIMAuthState()}
+              onSetChatManagement={(allowed) => void auth.handleSetChatManagement(allowed)}
+              onSetRoute={(chatId, threadId, route) =>
+                void auth.handleSetRoute(chatId, threadId, route)
+              }
+              onSetVerbose={(chatId, threadId, verbose) =>
+                void auth.handleSetVerbose(chatId, threadId, verbose)
+              }
+              onSetPaused={(chatId, threadId, paused) =>
+                void auth.handleSetPaused(chatId, threadId, paused)
+              }
+              onRevoke={(chatId, threadId) => void auth.handleRevoke(chatId, threadId)}
+            />
           )}
 
           {/* Help */}
