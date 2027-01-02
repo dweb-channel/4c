@@ -121,7 +121,7 @@ fi
 
 mkdir -p "$JNILIBS_DIR"
 
-NDK_ARGS=(-p "$MIN_SDK_LEVEL" -o "$JNILIBS_DIR")
+NDK_ARGS=(--platform "$MIN_SDK_LEVEL" -o "$JNILIBS_DIR")
 for abi in "${TARGETS[@]}"; do
   NDK_ARGS+=(-t "$abi")
 done
@@ -144,17 +144,17 @@ if grep -Eq 'crate-type\s*=.*cdylib' "$CRATE_DIR/Cargo.toml"; then
   )
 else
   for abi in "${TARGETS[@]}"; do
-    triple="${ABI_TO_TRIPLE[$abi]}"
+    triple="$(abi_to_triple "$abi")"
     out_dir="$JNILIBS_DIR/$abi"
     mkdir -p "$out_dir"
     (
       cd "$REPO_ROOT"
-      cargo ndk -p "$MIN_SDK_LEVEL" -t "$abi" rustc \
+      cargo ndk --platform "$MIN_SDK_LEVEL" -t "$abi" rustc \
         -p cccc-client-core \
         --lib \
         --features mobile \
-        "${CARGO_PROFILE_ARGS[@]}" \
-        -- --crate-type cdylib
+        --crate-type cdylib \
+        "${CARGO_PROFILE_ARGS[@]}"
     )
     so_src="$REPO_ROOT/target/$triple/$PROFILE/libcccc_client_core.so"
     if [[ ! -f "$so_src" ]]; then
