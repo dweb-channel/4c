@@ -1,40 +1,7 @@
-import { requestWorkspaceNavigation } from "../stores/workspaceNavigation";
-import { useChatOutboxStore } from "../stores/chatOutboxStore";
-import { useGroupResourcePanel, useResourcePanelStore } from "../stores/useResourcePanelStore";
 // AppModals renders all modal components in one place.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { LcdSpinner } from "./LcdSpinner";
-import { ErrorBoundary } from "./ErrorBoundary";
-import { MobileMenuSheet } from "./layout/MobileMenuSheet";
-import { CreateGroupModal } from "./modals/CreateGroupModal";
-import { useCreateGroupDirectoryBrowser } from "./modals/useCreateGroupDirectoryBrowser";
-import { ActorConfigModal } from "./modals/ActorConfigModal";
-import { useAppModalActorActions } from "./modals/useAppModalActorActions";
-import { useActorSaveConfirmation } from "./modals/actorConfig/useActorSaveConfirmation";
-import { useScrimEntry } from "./ui/useScrimEntry";
-import { ClearGroupDataDialog } from "./modals/ClearGroupDataDialog";
-import { GroupEditModal } from "./modals/GroupEditModal";
-import { InboxModal } from "./modals/InboxModal";
-import { PresentationPinModal } from "./presentation/PresentationPinModal";
-import { RelayMessageModal } from "./modals/RelayMessageModal";
-import { RecipientsModal } from "./modals/RecipientsModal";
-import {
-  openContextModalData,
-  syncContextModalData,
-  type ContextModalFetch,
-} from "../features/contextModal/contextRead";
-import { findPresentationSlot } from "../utils/presentation";
-import { buildPresentationRefForSlot } from "../utils/presentationRefs";
-import { formatGroupSettingsUpdateError } from "../utils/groupSettingsErrors";
-import { formatDaemonError } from "../utils/daemonErrorText";
-import { appendQuotedOriginalPerspective, getMessageInsight } from "../utils/messagePerspective";
-import { installedRuntimeFor } from "../utils/installedRuntime";
-import { actorGenerationIdentity, sameActorConfiguration } from "../utils/actorIdentity";
-import { projectCrossGroupRecipients, projectMessageMode } from "../utils/crossGroupRecipients";
-import { CHET_NAME, CHET_PRINCIPAL } from "../utils/chetIdentity";
-import { hasPendingActorSwitch } from "../features/runtimeSwitch/runtimeSwitchState";
-import { keepLiveReceipts } from "../utils/mergeLedgerEvents";
+import { lazy, Suspense, useEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useGroupResourcePanel, useResourcePanelStore } from "../stores/useResourcePanelStore";
 import {
   useGroupStore,
   useUIStore,
@@ -44,34 +11,30 @@ import {
   useFormStore,
   selectChatBucketState,
 } from "../stores";
-import { getRecipientActorIdsForEvent } from "../hooks/useSSE";
-import { useActorDisplayNameMap } from "../hooks/useActorDisplayName";
-import { buildToLabel } from "./messageBubble/model";
-import * as api from "../services/api";
-import { fetchLocalSessionRecovery } from "../services/api/localSessions";
-import {
-  type Actor,
-  LedgerEvent,
-  LedgerEventStatusPayload,
-  GroupSettings,
-  ChatMessageData,
-  PresentationMessageRef,
-  type SupportedRuntime,
-  TextScale,
-  Theme,
-} from "../types";
-import { useShallow } from "zustand/react/shallow";
+import { openContextModalData, syncContextModalData } from "../features/contextModal/contextRead";
+import type { Actor } from "../types";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { MobileMenuSheet } from "./layout/MobileMenuSheet";
+import { ClearGroupDataDialog } from "./modals/ClearGroupDataDialog";
+import { CreateGroupModal } from "./modals/CreateGroupModal";
+import { GroupEditModal } from "./modals/GroupEditModal";
+import { InboxModal } from "./modals/InboxModal";
+import { RecipientsModal } from "./modals/RecipientsModal";
+import { RelayMessageModal } from "./modals/RelayMessageModal";
+import { useCreateGroupDirectoryBrowser } from "./modals/useCreateGroupDirectoryBrowser";
+import { LazyModalFallback } from "./appModals/LazyModalFallback";
+import { AppModalActorModals } from "./appModals/AppModalActorModals";
+import { AppModalPresentationLayer } from "./appModals/AppModalPresentationLayer";
+import { useAppModalGroupActions } from "./appModals/useAppModalGroupActions";
+import { useAppModalPresentation } from "./appModals/useAppModalPresentation";
+import { useAppModalRecipients } from "./appModals/useAppModalRecipients";
+import type { AppModalsProps } from "./appModals/types";
 
 const ContextModal = lazy(() =>
   import("./ContextModal/index").then((module) => ({ default: module.ContextModal })),
 );
 const SettingsModal = lazy(() =>
   import("./SettingsModal").then((module) => ({ default: module.SettingsModal })),
-);
-const PresentationViewerModal = lazy(() =>
-  import("./presentation/PresentationViewerModal").then((module) => ({
-    default: module.PresentationViewerModal,
-  })),
 );
 const CapabilityCenterWorkspace = lazy(() =>
   import("./capabilities/CapabilityCenterWorkspace").then((module) => ({
@@ -88,74 +51,6 @@ const ConnectPhoneModal = lazy(() =>
 );
 
 const NO_ACTORS: Actor[] = [];
-
-interface AppModalsProps {
-  codexVoice: import("../features/codexVoice/useCodexVoiceShell").CodexVoiceShellState;
-  /** The app header shows the realtime voice key, so narrow phones list Presentation in ⋮. */
-  voiceHeaderKey?: boolean;
-  isDark: boolean;
-  theme: Theme;
-  textScale: TextScale;
-  readOnly?: boolean;
-  notificationsAllowed?: boolean;
-  ccccHome: string;
-  composerRef: React.RefObject<HTMLTextAreaElement | null>;
-  onStartReply: (ev: LedgerEvent) => void;
-  onThemeChange: (theme: Theme) => void;
-  onTextScaleChange: (scale: TextScale) => void;
-  onDeleteGroup: (groupId: string, afterConfirm?: () => void) => Promise<void>;
-  onControlGroup?: (
-    groupId: string,
-    control: import("../utils/groupControls").GroupControl,
-  ) => void;
-  onToggleActorEnabled?: (actor: Actor, isRunning?: boolean) => void;
-  onRelaunchActor?: (actor: Actor) => void;
-  onRemoveActor?: (actor: Actor) => void;
-  fetchContext: ContextModalFetch;
-  canManageGroups: boolean;
-  /** This viewer may read the CCCC host: a confirmed administrator of the private Web. */
-  hostStatusAllowed?: boolean;
-  accountLabel?: string | null;
-  onSelectGroup?: (groupId: string) => void;
-  onOpenMember?: (groupId: string, actorId: string) => void;
-  onNativeActorCreated?: (
-    visit: import("../hooks/useAppTabState").CreatedNativeActorNavigation,
-  ) => void;
-}
-
-function sortPresentationSlotIds(slotIds: string[]): string[] {
-  return [...slotIds].sort((left, right) => {
-    const leftIndex = Number(String(left || "").replace("slot-", "")) || 0;
-    const rightIndex = Number(String(right || "").replace("slot-", "")) || 0;
-    return leftIndex - rightIndex;
-  });
-}
-
-function LazyModalFallback() {
-  const { t } = useTranslation("common");
-  const scrimRef = useScrimEntry<HTMLDivElement>();
-  return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center">
-      <div ref={scrimRef} className="absolute inset-0 glass-overlay" aria-hidden="true" />
-      <div className="relative flex min-w-[120px] items-center justify-center gap-2 px-5 py-4 text-sm font-medium text-[var(--color-text-secondary)] glass-modal">
-        <LcdSpinner className="h-4 w-4" />
-        <span>{t("loading")}</span>
-      </div>
-    </div>
-  );
-}
-
-function findChatMessageInLists(
-  lists: ReadonlyArray<LedgerEvent[] | undefined>,
-  eventId: string,
-): LedgerEvent | null {
-  if (!eventId) return null;
-  for (const list of lists) {
-    const hit = list?.find((x) => x.kind === "chat.message" && String(x.id || "") === eventId);
-    if (hit) return hit;
-  }
-  return null;
-}
 
 export function AppModals({
   codexVoice,
@@ -183,8 +78,6 @@ export function AppModals({
   onSelectGroup,
   onOpenMember,
 }: AppModalsProps) {
-  const { t } = useTranslation(["actors", "chat", "modals"]);
-  // Stores
   const {
     groups,
     selectedGroupId,
@@ -260,7 +153,7 @@ export function AppModals({
 
   const {
     modals,
-    recipientsEventId: _recipientsEventId,
+    recipientsEventId,
     relayEventId,
     relaySource,
     presentationViewer,
@@ -329,58 +222,8 @@ export function AppModals({
   }, [inboxTarget, selectedGroupId, clearInbox, closeModal]);
   const setQuotedPresentationRef = useComposerStore((state) => state.setQuotedPresentationRef);
   const setComposerDestGroupId = useComposerStore((state) => state.setDestGroupId);
-  const [messageActionBusy, setMessageActionBusy] = useState("");
-  const [clearDialog, setClearDialog] = useState<{ groupId: string; title: string } | null>(null);
 
-  const {
-    editGroupTitle,
-    editGroupTopic,
-    setEditGroupTitle,
-    setEditGroupTopic,
-    editActorRuntime,
-    editActorCommand,
-    editActorTitle,
-    editActorNotes,
-    editActorCapabilityAutoloadText,
-    setEditActorRuntime,
-    setEditActorCommand,
-    setEditActorTitle,
-    setEditActorNotes,
-    setEditActorCapabilityAutoloadText,
-    newActorId,
-    newActorRole,
-    newActorRuntime,
-    newActorCommand,
-    newActorUseDefaultCommand,
-    newActorSecretsSetText,
-    newActorCapabilityAutoloadText,
-    newActorNotes,
-    newActorUseProfile,
-    newActorProfileId,
-    addActorError,
-    setNewActorId,
-    setNewActorRole,
-    setNewActorRuntime,
-    setNewActorCommand,
-    setNewActorUseDefaultCommand,
-    setNewActorSecretsSetText,
-    setNewActorCapabilityAutoloadText,
-    setNewActorNotes,
-    setNewActorUseProfile,
-    setNewActorProfileId,
-    setAddActorError,
-    resetAddActorForm,
-    createGroupPath,
-    createGroupName,
-    dirItems,
-    dirSuggestions,
-    currentDir,
-    parentDir,
-    showDirBrowser,
-    setCreateGroupPath,
-    setCreateGroupName,
-    resetCreateGroupForm,
-  } = useFormStore(
+  const form = useFormStore(
     useShallow((s) => ({
       editGroupTitle: s.editGroupTitle,
       editGroupTopic: s.editGroupTopic,
@@ -433,1070 +276,82 @@ export function AppModals({
   );
 
   const directoryBrowser = useCreateGroupDirectoryBrowser();
-  const handleActorScopeAttached = useCallback(
-    (groupId: string, scope: api.AttachScopeResult["scope"]) => {
-      useGroupStore.setState((state) => {
-        const doc = state.groupDoc;
-        if (state.selectedGroupId !== groupId || doc?.group_id !== groupId) return state;
-        const scopes = doc.scopes || [];
-        return {
-          groupDoc: {
-            ...doc,
-            scopes: scopes.some((item) => item.scope_key === scope.scope_key)
-              ? scopes.map((item) => (item.scope_key === scope.scope_key ? scope : item))
-              : [...scopes, scope],
-          },
-        };
-      });
-    },
-    [],
-  );
-  const [presentationViewerCacheByGroup, setPresentationViewerCacheByGroup] = useState<
-    Record<string, string[]>
-  >({});
-  const sharedGroup =
-    groupDoc?.group_id === selectedGroupId
-      ? groupDoc.shared_group
-      : groups.find((group) => group.group_id === selectedGroupId)?.shared;
-  const memberHandle = sharedGroup?.owner === false ? sharedGroup.handle : undefined;
-  // Only the owner's instance supplies the shared Group's foreman.
-  const creationRole = memberHandle ? "peer" : newActorRole;
-  const { confirmSave, saveDialog } = useActorSaveConfirmation(selectedGroupId, editingActor);
-  const {
-    actorProfiles,
-    actorProfilesBusy,
-    actorProfilesError,
-    editActorNotesBusy,
-    editActorNotesError,
-    savedActorNotes,
-    retryEditActorNotes,
-    loadActorProfiles,
-    handleSaveEditActorOnly,
-    handleSaveEditActorAndRestart,
-    handleSaveEditActorBasics,
-    handleSetEditActorForeman,
-    handleSaveEditActorAsProfile,
-    handleAddActor,
-    handleSaveNewActorAsProfile,
-    suggestedActorId,
-    canAddActor,
-    addActorDisabledReason,
-    handleCloseAddActor,
-    handleCancelEditActor,
-  } = useAppModalActorActions({
-    confirmSave,
-    selectedGroupId,
-    memberHandle,
-    actors,
-    runtimes,
-    runtimeDetectionStatus,
-    busy,
-    setBusy,
-    showError,
-    showNotice,
-    addActorModalOpen: modals.addActor,
-    editingActor,
-    setEditingActor,
-    closeModal,
-    refreshActors,
-    onNativeActorCreated,
-    editActorRuntime,
-    editActorCommand,
-    editActorTitle,
-    editActorNotes,
-    editActorCapabilityAutoloadText,
-    setEditActorNotes,
-    newActorId,
-    newActorRole: creationRole,
-    newActorRuntime,
-    newActorCommand,
-    newActorUseDefaultCommand,
-    newActorSecretsSetText,
-    newActorCapabilityAutoloadText,
-    newActorNotes,
-    newActorUseProfile,
-    newActorProfileId,
-    setAddActorError,
-    resetAddActorForm,
-    t,
-  });
 
-  // The form opens on Codex. When Codex is not installed but another command-line runtime is, as
-  // for someone with only Claude Code, show that one instead of a disabled Add. Detection can finish
-  // after the reader has started, so leave the runtime alone once they have picked one themselves
-  // (the same one included), or while they use their own command or a Runtime Profile.
-  const newActorRuntimePickedRef = useRef(false);
-  useEffect(() => {
-    if (modals.addActor) newActorRuntimePickedRef.current = false;
-  }, [modals.addActor]);
-  useEffect(() => {
-    if (!modals.addActor || runtimeDetectionStatus !== "ready") return;
-    if (newActorRuntimePickedRef.current || !newActorUseDefaultCommand || newActorUseProfile)
-      return;
-    const installed = installedRuntimeFor(newActorRuntime, runtimes);
-    if (!installed || installed === newActorRuntime) return;
-    // As when the reader switches: a command typed for the old runtime must not come back with it.
-    setNewActorRuntime(installed);
-    setNewActorCommand(
-      String(runtimes.find((item) => item.name === installed)?.recommended_command || "").trim(),
-    );
-  }, [
-    modals.addActor,
-    newActorRuntime,
-    newActorUseDefaultCommand,
-    newActorUseProfile,
-    runtimeDetectionStatus,
-    runtimes,
-    setNewActorCommand,
-    setNewActorRuntime,
-  ]);
-  const pickNewActorRuntime = useCallback(
-    (runtime: SupportedRuntime) => {
-      newActorRuntimePickedRef.current = true;
-      setNewActorRuntime(runtime);
-    },
-    [setNewActorRuntime],
-  );
-
-  const rememberPresentationViewerSlot = useCallback((groupId: string, slotId: string) => {
-    const normalizedGroupId = String(groupId || "").trim();
-    const normalizedSlotId = String(slotId || "").trim();
-    if (!normalizedGroupId || !normalizedSlotId) return;
-    setPresentationViewerCacheByGroup((current) => {
-      const existing = current[normalizedGroupId] || [];
-      if (existing.includes(normalizedSlotId)) return current;
-      return {
-        ...current,
-        [normalizedGroupId]: sortPresentationSlotIds([...existing, normalizedSlotId]),
-      };
-    });
-  }, []);
-
-  const forgetPresentationViewerSlot = useCallback((groupId: string, slotId: string) => {
-    const normalizedGroupId = String(groupId || "").trim();
-    const normalizedSlotId = String(slotId || "").trim();
-    if (!normalizedGroupId || !normalizedSlotId) return;
-    setPresentationViewerCacheByGroup((current) => {
-      const existing = current[normalizedGroupId] || [];
-      if (!existing.includes(normalizedSlotId)) return current;
-      const nextSlots = existing.filter((item) => item !== normalizedSlotId);
-      if (nextSlots.length === existing.length) return current;
-      if (nextSlots.length === 0) {
-        const next = { ...current };
-        delete next[normalizedGroupId];
-        return next;
-      }
-      return { ...current, [normalizedGroupId]: nextSlots };
-    });
-  }, []);
-
-  useEffect(() => {
-    if (presentationViewer && presentationViewer.groupId !== selectedGroupId) {
-      setPresentationViewer(null);
-    }
-  }, [presentationViewer, selectedGroupId, setPresentationViewer]);
-
-  useEffect(() => {
-    if (!presentationViewer) return;
-    if (presentationViewer.groupId !== selectedGroupId) return;
-    if (findPresentationSlot(groupPresentation, presentationViewer.slotId)?.card) return;
-    if (presentationViewer.focusRef) return;
-    setPresentationViewer(null);
-  }, [groupPresentation, presentationViewer, selectedGroupId, setPresentationViewer]);
-
-  useEffect(() => {
-    if (!presentationViewer) return;
-    rememberPresentationViewerSlot(presentationViewer.groupId, presentationViewer.slotId);
-  }, [presentationViewer, rememberPresentationViewerSlot]);
-
-  useEffect(() => {
-    if (presentationPin && presentationPin.groupId !== selectedGroupId) {
-      setPresentationPin(null);
-    }
-  }, [presentationPin, selectedGroupId, setPresentationPin]);
-
-  const presentationViewerSlotIds = useMemo(() => {
-    const gid = String(selectedGroupId || "").trim();
-    if (!gid) return [];
-    const cachedSlots = (presentationViewerCacheByGroup[gid] || []).filter(
-      (slotId) => !!findPresentationSlot(groupPresentation, slotId)?.card,
-    );
-    const activeSlotId =
-      presentationViewer && presentationViewer.groupId === gid
-        ? String(presentationViewer.slotId || "").trim()
-        : "";
-    if (activeSlotId && !cachedSlots.includes(activeSlotId)) {
-      cachedSlots.push(activeSlotId);
-    }
-    return sortPresentationSlotIds(cachedSlots);
-  }, [groupPresentation, presentationViewer, presentationViewerCacheByGroup, selectedGroupId]);
-
-  // Computed
   const selectedGroupRunning = useGroupStore((s) => {
     const group = s.groups.find((g) => String(g.group_id || "") === s.selectedGroupId);
     return group?.runtime_status?.available === false ? null : (group?.running ?? false);
   });
-  const hasForeman = actors.some((a) => a.role === "foreman");
-  // The editor keeps its draft while the member list refreshes, so the Group role comes
-  // from the current list and not from the copy taken when the editor opened. A member
-  // removed and added again under the same ID is someone else: no role change for it here.
-  const editingGeneration = editingActor ? actorGenerationIdentity(editingActor) : undefined;
-  const editingRosterActor = editingGeneration
-    ? actors.find(
-        (actor) =>
-          actor.id === editingActor?.id && actorGenerationIdentity(actor) === editingGeneration,
-      )
-    : undefined;
-  // Every listed member, disabled ones included, must be seen stopped; the daemon checks
-  // again, internal members included.
-  const membersSeenStopped = actors.length > 0 && actors.every((a) => a.running === false);
 
-  // Recipients read as the message head's To line reads: members by name, the user as the
-  // message head names them.
-  const actorDisplayNames = useActorDisplayNameMap(actors);
-  const userRecipientLabel = readOnly ? t("chat:senderUser") : t("chat:messageAuthorYou");
-
-  // Compute messageMeta for RecipientsModal (moved from App.tsx)
-  const messageMetaEvent = useMemo(() => {
-    if (!_recipientsEventId) return null;
-    return findChatMessageInLists(
-      [events, chatWindow?.events, senderHistoryEvents],
-      _recipientsEventId,
-    );
-  }, [chatWindow?.events, events, senderHistoryEvents, _recipientsEventId]);
-
-  const messageMeta = useMemo(() => {
-    if (!messageMetaEvent) return null;
-    // Type guard: ensure data.to is an array.
-    const metaData = messageMetaEvent.data as ChatMessageData | undefined;
-    const dstGroupId = String(metaData?.dst_group_id || "").trim();
-    const toTokensList = dstGroupId
-      ? projectCrossGroupRecipients(metaData)
-      : (Array.isArray(metaData?.to) ? metaData.to : [])
-          .map((x) => String(x || "").trim())
-          .filter((s) => s.length > 0);
-    const toLabel = buildToLabel({
-      hasDestination: !!dstGroupId,
-      dstGroupId,
-      dstTo: toTokensList,
-      groupLabelById: {},
-      // An old record without recipients lists the whole Group below, so it reads as @all.
-      recipients: toTokensList.length > 0 ? toTokensList : ["@all"],
-      displayNameMap: actorDisplayNames,
-      userLabel: userRecipientLabel,
-    });
-    const messageMode = projectMessageMode(metaData) || "send";
-    const rs =
-      messageMetaEvent._read_status && typeof messageMetaEvent._read_status === "object"
-        ? messageMetaEvent._read_status
-        : null;
-
-    const os =
-      messageMetaEvent._obligation_status && typeof messageMetaEvent._obligation_status === "object"
-        ? messageMetaEvent._obligation_status
-        : null;
-    if (metaData?.dst_instance_id) {
-      const delivery = messageMetaEvent._connect_delivery || { state: "queued" as const };
-      const titles = metaData.dst_actor_titles || {};
-      return {
-        sourceEventId: String(messageMetaEvent.id || ""),
-        toLabel: toTokensList.map((id) => titles[id] || id).join(", "),
-        entries: toTokensList.map((id) => ({
-          id,
-          label: titles[id] || id,
-          cleared:
-            messageMode === "request_reply"
-              ? !!os?.[id]?.replied || !!os?.[id]?.cancelled
-              : delivery.state === "sent",
-          deliveryState: "",
-          read: false,
-          replied: !!os?.[id]?.replied,
-          replyRequested: messageMode === "request_reply",
-          cancelled: !!os?.[id]?.cancelled,
-        })),
-        statusKind: messageMode === "request_reply" ? ("reply" as const) : ("delivery" as const),
-        messageMode,
-        remoteDelivery: delivery,
-        canCancelReply:
-          messageMode === "request_reply" &&
-          !messageMetaEvent._connect_cancellation &&
-          toTokensList.some((id) => !os?.[id]?.replied && !os?.[id]?.cancelled),
-      };
-    }
-    if (os) {
-      const recipientIds = Object.keys(os);
-      const recipientIdSet = new Set(recipientIds);
-      const entries = [
-        ...actors
-          .map((a) => String(a.id || ""))
-          .filter((id) => id && recipientIdSet.has(id))
-          .map((id) => {
-            const deliveryState = String(os[id]?.delivery_state || "");
-            return {
-              id,
-              label: actorDisplayNames.get(id),
-              cleared:
-                messageMode === "mail"
-                  ? !!rs?.[id]
-                  : messageMode === "request_reply"
-                    ? !!os[id]?.replied || !!os[id]?.cancelled
-                    : ["accepted", "ambiguous"].includes(deliveryState),
-              deliveryState,
-              deliveryReason: String(os[id]?.delivery_reason || ""),
-              deliveryReasonCode: String(os[id]?.delivery_reason_code || "") || undefined,
-              deliveryEvidence: String(os[id]?.delivery_evidence || "") || undefined,
-              waitingReason: String(os[id]?.waiting_reason || "") || undefined,
-              read: !!rs?.[id],
-              replied: !!os[id]?.replied,
-              replyRequested: !!os[id]?.reply_requested,
-              cancelled: !!os[id]?.cancelled,
-            };
-          }),
-        recipientIdSet.has("user")
-          ? {
-              id: "user",
-              label: userRecipientLabel,
-              cleared:
-                messageMode === "mail"
-                  ? !!rs?.user
-                  : messageMode === "request_reply"
-                    ? !!os.user?.replied || !!os.user?.cancelled
-                    : ["accepted", "ambiguous"].includes(String(os.user?.delivery_state || "")),
-              deliveryState: String(os["user"]?.delivery_state || ""),
-              read: !!rs?.user,
-              replied: !!os["user"]?.replied,
-              replyRequested: !!os["user"]?.reply_requested,
-              cancelled: !!os["user"]?.cancelled,
-            }
-          : null,
-        // Chet takes a message in its own panel, which this Group's ledger does not
-        // record, so only a request's reply or cancellation is shown for it.
-        os[CHET_PRINCIPAL]?.reply_requested
-          ? {
-              id: CHET_PRINCIPAL,
-              label: CHET_NAME,
-              cleared: !!os[CHET_PRINCIPAL]?.replied || !!os[CHET_PRINCIPAL]?.cancelled,
-              deliveryState: "",
-              read: false,
-              replied: !!os[CHET_PRINCIPAL]?.replied,
-              replyRequested: true,
-              cancelled: !!os[CHET_PRINCIPAL]?.cancelled,
-            }
-          : null,
-      ].filter(Boolean) as Array<{
-        id: string;
-        label?: string;
-        cleared: boolean;
-        deliveryState: string;
-        deliveryReason?: string;
-        deliveryReasonCode?: string;
-        deliveryEvidence?: string;
-        waitingReason?: string;
-        read: boolean;
-        replied: boolean;
-        replyRequested: boolean;
-        cancelled: boolean;
-      }>;
-      return {
-        sourceEventId: String(messageMetaEvent.id || ""),
-        toLabel,
-        entries,
-        statusKind:
-          messageMode === "mail"
-            ? ("read" as const)
-            : messageMode === "request_reply"
-              ? ("reply" as const)
-              : ("delivery" as const),
-        messageMode,
-        canCancelReply: recipientIds.some(
-          (id) => !!os[id]?.reply_requested && !os[id]?.replied && !os[id]?.cancelled,
-        ),
-      };
-    }
-
-    const recipientIds = rs
-      ? Object.keys(rs)
-      : getRecipientActorIdsForEvent(messageMetaEvent, actors);
-    const recipientIdSet = new Set(recipientIds);
-    const entries = actors
-      .map((a) => String(a.id || ""))
-      .filter((id) => id && recipientIdSet.has(id))
-      .map((id) => ({
-        id,
-        label: actorDisplayNames.get(id),
-        cleared: !!(rs && rs[id]),
-        deliveryState: "",
-        read: !!(rs && rs[id]),
-        replied: false,
-        replyRequested: false,
-        cancelled: false,
-      }));
-
-    return {
-      sourceEventId: String(messageMetaEvent.id || ""),
-      toLabel,
-      entries,
-      statusKind:
-        messageMode === "mail"
-          ? ("read" as const)
-          : messageMode === "request_reply"
-            ? ("reply" as const)
-            : ("delivery" as const),
-      messageMode,
-      canCancelReply: false,
-    };
-  }, [actorDisplayNames, actors, messageMetaEvent, userRecipientLabel]);
-
-  const recipientsStatusRefreshRef = useRef<{ seq: number; controller: AbortController | null }>({
-    seq: 0,
-    controller: null,
+  const recipients = useAppModalRecipients({
+    selectedGroupId,
+    groups,
+    groupDoc,
+    actors,
+    events,
+    chatWindowEvents: chatWindow?.events,
+    senderHistoryEvents,
+    recipientsEventId,
+    readOnly,
+    canManageGroups,
+    onOpenMember,
+    mergeEventStatuses,
+    showError,
+    showNotice,
   });
 
-  const cancelMessageStatusRefresh = useCallback(() => {
-    recipientsStatusRefreshRef.current.seq += 1;
-    recipientsStatusRefreshRef.current.controller?.abort();
-    recipientsStatusRefreshRef.current.controller = null;
-  }, []);
-
-  const refreshMessageStatus = useCallback(
-    async (eventId: string, options?: { groupId?: string; requireOpen?: boolean }) => {
-      const targetGroupId = String(options?.groupId ?? selectedGroupId ?? "").trim();
-      const targetEventId = String(eventId || "").trim();
-      if (!targetGroupId || !targetEventId) return;
-      cancelMessageStatusRefresh();
-      const seq = recipientsStatusRefreshRef.current.seq;
-      const controller = new AbortController();
-      recipientsStatusRefreshRef.current.controller = controller;
-      const beforeBucket = useGroupStore.getState().chatByGroup[targetGroupId];
-      const beforeEvent = findChatMessageInLists(
-        [
-          beforeBucket?.events,
-          beforeBucket?.chatWindow?.events,
-          beforeBucket?.senderHistory?.events,
-        ],
-        targetEventId,
-      );
-      try {
-        const statusResp = await api.fetchLedgerStatuses(targetGroupId, [targetEventId], {
-          noCache: true,
-          signal: controller.signal,
-        });
-        if (recipientsStatusRefreshRef.current.seq === seq) {
-          recipientsStatusRefreshRef.current.controller = null;
-        }
-        if (
-          !statusResp.ok ||
-          controller.signal.aborted ||
-          recipientsStatusRefreshRef.current.seq !== seq
-        ) {
-          return;
-        }
-        if (
-          options?.requireOpen &&
-          (useGroupStore.getState().selectedGroupId !== targetGroupId ||
-            useModalStore.getState().recipientsEventId !== targetEventId)
-        ) {
-          return;
-        }
-        const statuses: Record<string, LedgerEventStatusPayload> | undefined =
-          statusResp.result.statuses;
-        const rawStatus = statuses?.[targetEventId];
-        if (!rawStatus) return;
-        const liveBucket = useGroupStore.getState().chatByGroup[targetGroupId];
-        const liveEvent = findChatMessageInLists(
-          [liveBucket?.events, liveBucket?.chatWindow?.events, liveBucket?.senderHistory?.events],
-          targetEventId,
-        );
-        const nextStatus =
-          beforeEvent && liveEvent
-            ? keepLiveReceipts(rawStatus, beforeEvent, liveEvent)
-            : rawStatus;
-        mergeEventStatuses({ [targetEventId]: nextStatus }, targetGroupId);
-      } catch {
-        if (recipientsStatusRefreshRef.current.seq === seq) {
-          recipientsStatusRefreshRef.current.controller = null;
-        }
-      }
-    },
-    [cancelMessageStatusRefresh, mergeEventStatuses, selectedGroupId],
-  );
-
-  const handleDeliverMessage = useCallback(
-    async (actorId: string, forceAmbiguous: boolean) => {
-      const targetGroupId = String(selectedGroupId || "").trim();
-      const eventId = String(messageMeta?.sourceEventId || "").trim();
-      if (!targetGroupId || !eventId || !actorId) return;
-      const recipient =
-        canManageGroups && !readOnly && !forceAmbiguous && onOpenMember
-          ? actors.find((actor) => actor.id === actorId)
-          : undefined;
-      const sourceId =
-        recipient?.external_session_kind === "device" ? recipient.external_session_id : undefined;
-      const generation = recipient && actorGenerationIdentity(recipient);
-      cancelMessageStatusRefresh();
-      setMessageActionBusy(`deliver:${actorId}`);
-      try {
-        const resp = await api.deliverMessage(targetGroupId, eventId, [actorId], forceAmbiguous);
-        if (!resp.ok) {
-          if (
-            resp.error?.code === "delivery_in_progress" &&
-            sourceId &&
-            generation &&
-            onOpenMember
-          ) {
-            const stillBound = () => {
-              const state = useGroupStore.getState();
-              if (
-                state.selectedGroupId !== targetGroupId ||
-                state.selectedGroupActorStatusProvisional
-              ) {
-                return false;
-              }
-              const current = state.actors.find((actor) => actor.id === actorId);
-              return (
-                current?.external_session_id === sourceId &&
-                actorGenerationIdentity(current) === generation
-              );
-            };
-            const actionIsCurrent = () =>
-              useModalStore.getState().recipientsEventId === eventId && stillBound();
-            if (actionIsCurrent()) {
-              const status = await fetchLocalSessionRecovery(targetGroupId, actorId);
-              if (
-                status.ok &&
-                status.result.group_id === targetGroupId &&
-                status.result.actor_id === actorId &&
-                status.result.source_id === sourceId &&
-                status.result.remote === true &&
-                status.result.recovery.state === "device_access_ended" &&
-                actionIsCurrent()
-              ) {
-                showNotice({
-                  message: t("nativeSession.recovery.states.device_access_ended"),
-                  actionLabel: t("settings:update.viewMember"),
-                  onAction: () => {
-                    if (stillBound()) onOpenMember(targetGroupId, actorId);
-                  },
-                });
-                return;
-              }
-            }
-          }
-          if (useGroupStore.getState().selectedGroupId === targetGroupId) {
-            showError(formatDaemonError(resp.error));
-          }
-          return;
-        }
-        if (
-          useGroupStore.getState().selectedGroupId === targetGroupId &&
-          useModalStore.getState().recipientsEventId === eventId
-        ) {
-          await refreshMessageStatus(eventId, { groupId: targetGroupId, requireOpen: true });
-        }
-      } finally {
-        setMessageActionBusy("");
-      }
-    },
-    [
-      actors,
-      canManageGroups,
-      cancelMessageStatusRefresh,
-      messageMeta?.sourceEventId,
-      onOpenMember,
-      readOnly,
-      refreshMessageStatus,
-      selectedGroupId,
-      showError,
-      showNotice,
-      t,
-    ],
-  );
-
-  const handleCancelReplyRequest = useCallback(async () => {
-    const targetGroupId = String(selectedGroupId || "").trim();
-    const eventId = String(messageMeta?.sourceEventId || "").trim();
-    if (!targetGroupId || !eventId) return;
-    cancelMessageStatusRefresh();
-    setMessageActionBusy("cancel-reply");
-    try {
-      const resp = await api.cancelReplyRequest(targetGroupId, eventId);
-      if (!resp.ok) {
-        if (useGroupStore.getState().selectedGroupId === targetGroupId) {
-          showError(formatDaemonError(resp.error));
-        }
-        return;
-      }
-      if (
-        useGroupStore.getState().selectedGroupId === targetGroupId &&
-        useModalStore.getState().recipientsEventId === eventId
-      ) {
-        await refreshMessageStatus(eventId, { groupId: targetGroupId, requireOpen: true });
-      }
-    } finally {
-      setMessageActionBusy("");
-    }
-  }, [
-    cancelMessageStatusRefresh,
-    messageMeta?.sourceEventId,
-    refreshMessageStatus,
+  const presentation = useAppModalPresentation({
     selectedGroupId,
+    events,
+    chatWindow,
+    senderHistoryEvents,
+    groupPresentation,
+    presentationViewer,
+    presentationPin,
+    composerRef,
+    onStartReply,
+    setBusy,
     showError,
-  ]);
+    setGroupPresentation,
+    setPresentationViewer,
+    setPresentationPin,
+    clearPresentationSlotAttention,
+    setQuotedPresentationRef,
+    setComposerDestGroupId,
+    setActiveTab,
+    setChatMobileSurface,
+    setGroupWorkView,
+    openChatWindow,
+  });
 
-  const recipientsSourceEventId = String(messageMeta?.sourceEventId || "").trim();
-  const recipientsLifecycleKey = useMemo(() => {
-    if (!selectedGroupId || !recipientsSourceEventId || !messageMeta) return "";
-    const selectedGroupMeta =
-      groups.find((g) => String(g.group_id || "") === selectedGroupId) || null;
-    const groupState = String(
-      (groupDoc?.group_id === selectedGroupId ? groupDoc.state : undefined) ??
-        selectedGroupMeta?.state ??
-        "",
-    );
-    const actorById = new Map(actors.map((actor) => [String(actor.id || ""), actor]));
-    const recipientStates = messageMeta.entries
-      .filter((entry) => entry.id !== "user" && entry.id !== CHET_PRINCIPAL)
-      .map((entry) => {
-        const actor = actorById.get(entry.id);
-        if (!actor) return `${entry.id}:missing`;
-        const enabled = actor.enabled === false ? "0" : "1";
-        const switching = hasPendingActorSwitch(groupDoc, actor, selectedGroupId) ? "1" : "0";
-        return `${entry.id}:${enabled}:${switching}`;
-      })
-      .sort()
-      .join("|");
-    return `${groupState}#${recipientStates}`;
-  }, [actors, groupDoc, groups, messageMeta, recipientsSourceEventId, selectedGroupId]);
-
-  useEffect(() => {
-    if (!selectedGroupId || !recipientsSourceEventId) return;
-    void refreshMessageStatus(recipientsSourceEventId, {
-      groupId: selectedGroupId,
-      requireOpen: true,
-    });
-    return () => {
-      cancelMessageStatusRefresh();
-    };
-  }, [
-    cancelMessageStatusRefresh,
-    recipientsLifecycleKey,
-    recipientsSourceEventId,
-    refreshMessageStatus,
+  const groupActions = useAppModalGroupActions({
     selectedGroupId,
-  ]);
-
-  // Handlers
-  const handleUpdateSettings = async (settings: Partial<GroupSettings>): Promise<boolean> => {
-    const targetGroupId = String(selectedGroupId || "").trim();
-    if (!targetGroupId) return false;
-    setBusy("settings-update");
-    try {
-      const resp = await api.updateSettings(targetGroupId, settings);
-      if (!resp.ok) {
-        throw new Error(formatGroupSettingsUpdateError(t, resp.error));
-      }
-      await refreshSettings(targetGroupId);
-      return true;
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const handleMarkAllRead = async () => {
-    if (!inboxTarget || inboxTarget.groupId !== selectedGroupId) return;
-    const { groupId, actorId } = inboxTarget;
-    if (inboxMessages.length === 0) return;
-    const busyKey = `inbox-read:${groupId}:${actorId}`;
-    setBusy(busyKey);
-    try {
-      const resp = await api.readInbox(groupId, actorId, inboxMessages.length);
-      if (!resp.ok) {
-        if (useInboxStore.getState().inboxTarget === inboxTarget) {
-          showError(formatDaemonError(resp.error));
-        }
-        return;
-      }
-      const [inboxResp] = await Promise.all([
-        api.fetchInbox(groupId, actorId),
-        refreshActors(groupId, { includeUnread: true }),
-      ]);
-      if (inboxResp.ok) {
-        setInboxMessages(inboxTarget, inboxResp.result.messages || []);
-      }
-    } finally {
-      if (useUIStore.getState().busy === busyKey) setBusy("");
-    }
-  };
-
-  const handleSaveGroupEdit = async () => {
-    const targetGroupId = String(selectedGroupId || "").trim();
-    if (!targetGroupId) return;
-    setBusy("group-update");
-    try {
-      const resp = await api.updateGroup(targetGroupId, editGroupTitle, editGroupTopic);
-      if (!resp.ok) {
-        if (useGroupStore.getState().selectedGroupId === targetGroupId) {
-          showError(formatDaemonError(resp.error));
-        }
-        return;
-      }
-      if (useGroupStore.getState().selectedGroupId === targetGroupId) {
-        closeModal("groupEdit");
-      }
-      await refreshGroups();
-      if (useGroupStore.getState().selectedGroupId === targetGroupId) {
-        await loadGroup(targetGroupId);
-      }
-    } finally {
-      setBusy("");
-    }
-  };
-
-  // The editor closes only once the deletion is confirmed; cancelling keeps its unsaved edits.
-  const handleDeleteGroup = () => onDeleteGroup(selectedGroupId, () => closeModal("groupEdit"));
-
-  const openClearDialog = () => {
-    if (selectedGroupId)
-      setClearDialog({ groupId: selectedGroupId, title: groupDoc?.title || selectedGroupId });
-  };
-
-  const handleClearGroupData = async () => {
-    if (!clearDialog) return;
-    const { groupId } = clearDialog;
-    setBusy("group-clear");
-    const resp = await api.clearGroupData(groupId);
-    if (!resp.ok) {
-      showError(formatDaemonError(resp.error));
-      setBusy("");
-      return;
-    }
-    useChatOutboxStore.getState().clearGroup(groupId);
-    // The Group keeps its ID, so everything this page cached for it is out of date.
-    const reload = () => window.location.reload();
-    if (resp.result.cleanup_error) {
-      showError(t("clearDataLeftover"));
-      window.setTimeout(reload, 5000);
-    } else reload();
-  };
-
-  const handleCreateGroup = async () => {
-    const path = createGroupPath.trim();
-    if (!path) return;
-    const dirName = path.split("/").filter(Boolean).pop() || "working-group";
-    const title = createGroupName.trim() || dirName;
-    setBusy("create");
-    directoryBrowser.setError("");
-    try {
-      const resp = await api.createGroupWithScope(title, path);
-      if (!resp.ok) {
-        const message = formatDaemonError(resp.error);
-        directoryBrowser.setError(message);
-        showError(message);
-        return;
-      }
-      const groupId = resp.result.group_id;
-      resetCreateGroupForm();
-      closeModal("createGroup");
-      await refreshGroups();
-      // Like a click in the Group list, this also leaves a remote Group or the waiting list.
-      requestWorkspaceNavigation(() => (onSelectGroup ?? setSelectedGroupId)(groupId));
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const relaySourceGroupId = useMemo(() => {
-    const fromStore = relaySource?.groupId ? String(relaySource.groupId) : "";
-    if (fromStore.trim()) return fromStore.trim();
-    return String(selectedGroupId || "").trim();
-  }, [relaySource, selectedGroupId]);
-
-  const relaySourceEvent = useMemo(() => {
-    if (relaySource?.event) return relaySource.event;
-    const eid = String(relayEventId || "").trim();
-    if (!eid) return null;
-    const fromWindow =
-      chatWindow && String(chatWindow.groupId || "") === String(selectedGroupId || "")
-        ? (chatWindow.events || []).find((ev) => String(ev.id || "") === eid) || null
-        : null;
-    if (fromWindow) return fromWindow;
-    const fromLive = (events || []).find((ev) => String(ev.id || "") === eid) || null;
-    if (fromLive) return fromLive;
-    return (senderHistoryEvents || []).find((ev) => String(ev.id || "") === eid) || null;
-  }, [chatWindow, events, relayEventId, relaySource, selectedGroupId, senderHistoryEvents]);
-
-  const presentationReferenceEvents = useMemo(() => {
-    const next = new Map<string, LedgerEvent>();
-    for (const event of events || []) {
-      if (!event?.id) continue;
-      next.set(String(event.id), event);
-    }
-    for (const event of senderHistoryEvents || []) {
-      if (!event?.id) continue;
-      next.set(String(event.id), event);
-    }
-    if (chatWindow?.groupId === selectedGroupId) {
-      for (const event of chatWindow.events || []) {
-        if (!event?.id) continue;
-        next.set(String(event.id), event);
-      }
-    }
-    return Array.from(next.values());
-  }, [chatWindow, events, selectedGroupId, senderHistoryEvents]);
-
-  const presentationViewerSourceEvent = useMemo(() => {
-    const focusEventId = String(presentationViewer?.focusEventId || "").trim();
-    if (!focusEventId || presentationViewer?.groupId !== selectedGroupId) return null;
-    return (
-      presentationReferenceEvents.find((event) => String(event.id || "").trim() === focusEventId) ||
-      null
-    );
-  }, [presentationReferenceEvents, presentationViewer, selectedGroupId]);
-
-  const handleRelayMessage = async (dstGroupId: string, toTokens: string[], note: string) => {
-    const src = relaySourceEvent;
-    const srcGroupId = relaySourceGroupId;
-    const dstGroup = String(dstGroupId || "").trim();
-    const srcEventId = src?.id ? String(src.id) : "";
-    if (!src || !srcGroupId || !srcEventId) return;
-    if (!dstGroup) return;
-    if (dstGroup === srcGroupId) {
-      showError(t("destGroupDifferent"));
-      return;
-    }
-
-    const d = src.data as ChatMessageData | undefined;
-    const srcText = typeof d?.text === "string" ? d.text : "";
-    const srcInsight = getMessageInsight(d);
-    const srcQuoteText = typeof d?.quote_text === "string" ? d.quote_text.trim() : "";
-    const noteText = String(note || "").trim();
-    const relayBody = [noteText, String(srcText || "").trim()].filter(Boolean).join("\n\n");
-    const relayText = appendQuotedOriginalPerspective(relayBody, srcInsight, src.by || "sender");
-    if (!relayText.trim()) {
-      showError(t("relayTextEmpty"));
-      return;
-    }
-
-    const to = (toTokens || []).map((t) => String(t || "").trim()).filter((t) => t);
-
-    setBusy("relay");
-    try {
-      const resp = await api.relayMessage(
-        dstGroup,
-        relayText,
-        to,
-        { groupId: srcGroupId, eventId: srcEventId },
-        srcQuoteText,
-      );
-      if (!resp.ok) {
-        showError(formatDaemonError(resp.error));
-        return;
-      }
-      setRelayModal(null);
-      await refreshGroups();
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const handlePresentationPublishUrl = useCallback(
-    async (payload: { slotId: string; url: string; title: string; summary: string }) => {
-      const gid = String(selectedGroupId || "").trim();
-      if (!gid) return;
-      setBusy("presentation-pin");
-      try {
-        const resp = await api.publishPresentationUrl(gid, payload);
-        if (!resp.ok) {
-          showError(formatDaemonError(resp.error));
-          return;
-        }
-        setGroupPresentation(resp.result.presentation);
-        setPresentationPin(null);
-        setPresentationViewer({
-          groupId: gid,
-          slotId: resp.result.slot_id || payload.slotId,
-          surface: "split",
-        });
-      } finally {
-        setBusy("");
-      }
-    },
-    [
-      selectedGroupId,
-      setBusy,
-      setGroupPresentation,
-      setPresentationPin,
-      setPresentationViewer,
-      showError,
-    ],
-  );
-
-  const handlePresentationPublishFile = useCallback(
-    async (payload: { slotId: string; file: File; title: string; summary: string }) => {
-      const gid = String(selectedGroupId || "").trim();
-      if (!gid) return;
-      setBusy("presentation-pin");
-      try {
-        const resp = await api.publishPresentationUpload(gid, payload);
-        if (!resp.ok) {
-          showError(formatDaemonError(resp.error));
-          return;
-        }
-        setGroupPresentation(resp.result.presentation);
-        setPresentationPin(null);
-        setPresentationViewer({
-          groupId: gid,
-          slotId: resp.result.slot_id || payload.slotId,
-          surface: "split",
-        });
-      } finally {
-        setBusy("");
-      }
-    },
-    [
-      selectedGroupId,
-      setBusy,
-      setGroupPresentation,
-      setPresentationPin,
-      setPresentationViewer,
-      showError,
-    ],
-  );
-
-  const handlePresentationPublishWorkspace = useCallback(
-    async (payload: { slotId: string; path: string; title: string; summary: string }) => {
-      const gid = String(selectedGroupId || "").trim();
-      if (!gid) return;
-      setBusy("presentation-pin");
-      try {
-        const resp = await api.publishPresentationWorkspace(gid, payload);
-        if (!resp.ok) {
-          showError(formatDaemonError(resp.error));
-          return;
-        }
-        setGroupPresentation(resp.result.presentation);
-        setPresentationPin(null);
-        setPresentationViewer({
-          groupId: gid,
-          slotId: resp.result.slot_id || payload.slotId,
-          surface: "split",
-        });
-      } finally {
-        setBusy("");
-      }
-    },
-    [
-      selectedGroupId,
-      setBusy,
-      setGroupPresentation,
-      setPresentationPin,
-      setPresentationViewer,
-      showError,
-    ],
-  );
-
-  const handlePresentationClear = useCallback(
-    async (slotId: string) => {
-      const gid = String(selectedGroupId || "").trim();
-      const normalizedSlotId = String(slotId || "").trim();
-      if (!gid || !normalizedSlotId) return;
-      const confirmed = window.confirm(
-        t("chat:presentationClearConfirm", {
-          index: Number(normalizedSlotId.replace("slot-", "") || 0) || normalizedSlotId,
-          defaultValue: `Clear ${normalizedSlotId}?`,
-        }),
-      );
-      if (!confirmed) return;
-      setBusy("presentation-clear");
-      try {
-        const resp = await api.clearPresentationSlot(gid, normalizedSlotId);
-        if (!resp.ok) {
-          showError(formatDaemonError(resp.error));
-          return;
-        }
-        setGroupPresentation(resp.result.presentation);
-        setPresentationViewer(null);
-        setPresentationPin(null);
-        clearPresentationSlotAttention(gid, normalizedSlotId);
-        forgetPresentationViewerSlot(gid, normalizedSlotId);
-      } finally {
-        setBusy("");
-      }
-    },
-    [
-      clearPresentationSlotAttention,
-      forgetPresentationViewerSlot,
-      selectedGroupId,
-      setBusy,
-      setGroupPresentation,
-      setPresentationViewer,
-      setPresentationPin,
-      showError,
-      t,
-    ],
-  );
-
-  const handleQuotePresentationReference = useCallback(
-    (payload: { slotId: string; ref?: PresentationMessageRef | null }) => {
-      const gid = String(selectedGroupId || "").trim();
-      const normalizedSlotId = String(payload.slotId || "").trim();
-      if (!gid || !normalizedSlotId) return;
-      const slot = findPresentationSlot(groupPresentation, normalizedSlotId);
-      const ref = payload.ref || buildPresentationRefForSlot(slot);
-      if (!ref) {
-        showError(
-          t("chat:presentationMissingCard", { defaultValue: "This presentation slot is empty." }),
-        );
-        return;
-      }
-      setQuotedPresentationRef(ref);
-      setComposerDestGroupId(gid);
-      setActiveTab("chat");
-      setChatMobileSurface(gid, "messages");
-      setGroupWorkView(gid, "messages");
-      setPresentationViewer(null);
-      window.setTimeout(() => composerRef.current?.focus(), 0);
-    },
-    [
-      composerRef,
-      groupPresentation,
-      selectedGroupId,
-      setActiveTab,
-      setChatMobileSurface,
-      setComposerDestGroupId,
-      setGroupWorkView,
-      setPresentationViewer,
-      setQuotedPresentationRef,
-      showError,
-      t,
-    ],
-  );
-
-  const handleOpenPresentationMessageContext = useCallback(
-    async (eventId: string) => {
-      const gid = String(selectedGroupId || "").trim();
-      const eid = String(eventId || "").trim();
-      if (!gid || !eid) return;
-      if (
-        !(await openChatWindow(gid, eid, { mode: "go" })) &&
-        useGroupStore.getState().selectedGroupId === gid
-      )
-        showError(t("chat:notifications.messageUnavailable"));
-    },
-    [openChatWindow, selectedGroupId, showError, t],
-  );
-
-  const handleReplyToPresentationMessage = useCallback(
-    async (event: LedgerEvent) => {
-      const gid = String(selectedGroupId || "").trim();
-      const eid = String(event.id || "").trim();
-      if (!gid || !eid) return;
-      const opening = handleOpenPresentationMessageContext(eid);
-      onStartReply(event);
-      await opening;
-    },
-    [handleOpenPresentationMessageContext, onStartReply, selectedGroupId],
-  );
+    groupDoc,
+    events,
+    chatWindow,
+    senderHistoryEvents,
+    relayEventId,
+    relaySource,
+    inboxTarget,
+    inboxMessages,
+    editGroupTitle: form.editGroupTitle,
+    editGroupTopic: form.editGroupTopic,
+    createGroupPath: form.createGroupPath,
+    createGroupName: form.createGroupName,
+    setDirectoryBrowseError: directoryBrowser.setError,
+    setBusy,
+    showError,
+    closeModal,
+    setRelayModal,
+    setInboxMessages,
+    resetCreateGroupForm: form.resetCreateGroupForm,
+    refreshGroups,
+    refreshSettings,
+    refreshActors,
+    loadGroup,
+    setSelectedGroupId,
+    onSelectGroup,
+    onDeleteGroup,
+  });
 
   return (
     <>
@@ -1564,8 +419,8 @@ export function AppModals({
           canManageGroups
             ? () => {
                 if (groupDoc) {
-                  setEditGroupTitle(groupDoc.title || "");
-                  setEditGroupTopic(groupDoc.topic || "");
+                  form.setEditGroupTitle(groupDoc.title || "");
+                  form.setEditGroupTopic(groupDoc.topic || "");
                   openModal("groupEdit");
                 }
               }
@@ -1580,120 +435,38 @@ export function AppModals({
           key={`${selectedGroupId}:${relayEventId}`}
           isOpen={true}
           busy={busy === "relay"}
-          srcGroupId={relaySourceGroupId}
-          srcEvent={relaySourceEvent}
-          srcActors={relaySourceGroupId === selectedGroupId ? actors : NO_ACTORS}
+          srcGroupId={groupActions.relaySourceGroupId}
+          srcEvent={groupActions.relaySourceEvent}
+          srcActors={groupActions.relaySourceGroupId === selectedGroupId ? actors : NO_ACTORS}
           groups={groups}
           onCancel={() => setRelayModal(null)}
-          onSubmit={(dstGroupId, to, note) => void handleRelayMessage(dstGroupId, to, note)}
+          onSubmit={(dstGroupId, to, note) =>
+            void groupActions.handleRelayMessage(dstGroupId, to, note)
+          }
         />
       ) : null}
 
-      <PresentationPinModal
-        key={
-          presentationPin
-            ? `${presentationPin.groupId}:${presentationPin.slotId}:${
-                findPresentationSlot(groupPresentation, presentationPin?.slotId || "")?.card
-                  ?.published_at || "empty"
-              }:${presentationPin.workspacePath || ""}`
-            : "presentation-pin-closed"
-        }
-        isOpen={!!presentationPin && presentationPin.groupId === selectedGroupId}
-        groupId={selectedGroupId}
+      <AppModalPresentationLayer
+        selectedGroupId={selectedGroupId}
         isDark={isDark}
-        slot={
-          presentationPin?.groupId === selectedGroupId
-            ? findPresentationSlot(groupPresentation, presentationPin?.slotId || "")
-            : null
-        }
-        initialWorkspaceRelPath={presentationPin?.workspacePath || ""}
-        busy={busy === "presentation-pin"}
-        onClose={() => setPresentationPin(null)}
-        onSubmitUrl={handlePresentationPublishUrl}
-        onSubmitWorkspace={handlePresentationPublishWorkspace}
-        onSubmitFile={handlePresentationPublishFile}
+        readOnly={readOnly}
+        isSmallScreen={isSmallScreen}
+        busy={busy}
+        groupPresentation={groupPresentation}
+        presentationPin={presentationPin}
+        presentationViewer={presentationViewer}
+        presentationViewerSlotIds={presentation.presentationViewerSlotIds}
+        presentationViewerSourceEvent={presentation.presentationViewerSourceEvent}
+        setPresentationPin={setPresentationPin}
+        setPresentationViewer={setPresentationViewer}
+        onPublishUrl={presentation.handlePresentationPublishUrl}
+        onPublishWorkspace={presentation.handlePresentationPublishWorkspace}
+        onPublishFile={presentation.handlePresentationPublishFile}
+        onQuoteInChat={presentation.handleQuotePresentationReference}
+        onOpenMessageContext={presentation.handleOpenPresentationMessageContext}
+        onReplyToMessage={presentation.handleReplyToPresentationMessage}
+        onClearSlot={presentation.handlePresentationClear}
       />
-
-      {presentationViewerSlotIds.length > 0 ? (
-        <ErrorBoundary overlay>
-          <Suspense fallback={<LazyModalFallback />}>
-            {presentationViewerSlotIds.map((slotId) => {
-              const slot = findPresentationSlot(groupPresentation, slotId);
-              const version = String(slot?.card?.published_at || "empty").trim() || "empty";
-              return (
-                <PresentationViewerModal
-                  key={`${selectedGroupId}:${slotId}:${version}`}
-                  isOpen={
-                    !!presentationViewer &&
-                    presentationViewer.surface !== "split" &&
-                    presentationViewer.groupId === selectedGroupId &&
-                    presentationViewer.slotId === slotId
-                  }
-                  isDark={isDark}
-                  readOnly={readOnly}
-                  groupId={selectedGroupId}
-                  slotId={slotId}
-                  presentation={groupPresentation}
-                  reuseExistingSession={
-                    presentationViewer?.groupId === selectedGroupId &&
-                    presentationViewer.slotId === slotId &&
-                    presentationViewer.reuseExistingSession === true
-                  }
-                  focusRef={
-                    presentationViewer?.groupId === selectedGroupId &&
-                    presentationViewer.slotId === slotId
-                      ? presentationViewer.focusRef || null
-                      : null
-                  }
-                  focusEventId={
-                    presentationViewer?.groupId === selectedGroupId &&
-                    presentationViewer.slotId === slotId
-                      ? presentationViewer.focusEventId || null
-                      : null
-                  }
-                  sourceEvent={
-                    presentationViewer?.groupId === selectedGroupId &&
-                    presentationViewer.slotId === slotId
-                      ? presentationViewerSourceEvent
-                      : null
-                  }
-                  onSelectSlot={(nextSlotId) =>
-                    setPresentationViewer({
-                      groupId: selectedGroupId,
-                      slotId: nextSlotId,
-                      surface: "modal",
-                      reuseExistingSession: presentationViewer?.reuseExistingSession,
-                    })
-                  }
-                  onPinSlot={(nextSlotId) => {
-                    setPresentationViewer(null);
-                    setPresentationPin({ groupId: selectedGroupId, slotId: nextSlotId });
-                  }}
-                  onQuoteInChat={handleQuotePresentationReference}
-                  onOpenMessageContext={(eventId) =>
-                    void handleOpenPresentationMessageContext(eventId)
-                  }
-                  onReplyToMessage={(event) => void handleReplyToPresentationMessage(event)}
-                  onReplaceSlot={(nextSlotId) => {
-                    const gid = String(selectedGroupId || "").trim();
-                    if (!gid || !nextSlotId) return;
-                    setPresentationViewer(null);
-                    setPresentationPin({ groupId: gid, slotId: nextSlotId });
-                  }}
-                  onClearSlot={(nextSlotId) => void handlePresentationClear(nextSlotId)}
-                  supportsSplit={!isSmallScreen}
-                  onOpenSplit={() => {
-                    const gid = String(selectedGroupId || "").trim();
-                    if (!gid || !presentationViewer) return;
-                    setPresentationViewer({ ...presentationViewer, surface: "split" });
-                  }}
-                  onClose={() => setPresentationViewer(null)}
-                />
-              );
-            })}
-          </Suspense>
-        </ErrorBoundary>
-      ) : null}
 
       {modals.context ? (
         <ErrorBoundary overlay>
@@ -1722,7 +495,7 @@ export function AppModals({
               isOpen={modals.settings}
               onClose={() => closeModal("settings")}
               settings={groupSettings}
-              onUpdateSettings={handleUpdateSettings}
+              onUpdateSettings={groupActions.handleUpdateSettings}
               onRegistryChanged={refreshGroups}
               busy={busy.startsWith("settings")}
               isDark={isDark}
@@ -1730,7 +503,7 @@ export function AppModals({
               groupDoc={groupDoc}
               notificationsAllowed={notificationsAllowed === true}
               onSelectGroup={onSelectGroup}
-              onClearGroupData={openClearDialog}
+              onClearGroupData={groupActions.openClearDialog}
               onOpenMember={onOpenMember}
             />
           </Suspense>
@@ -1752,23 +525,25 @@ export function AppModals({
       ) : null}
 
       <RecipientsModal
-        isOpen={!!messageMeta}
+        isOpen={!!recipients.messageMeta}
         isDark={isDark}
-        toLabel={messageMeta?.toLabel || ""}
-        statusKind={messageMeta?.statusKind || "read"}
-        entries={messageMeta?.entries || []}
-        messageMode={messageMeta?.messageMode || "send"}
-        busyAction={messageActionBusy}
+        toLabel={recipients.messageMeta?.toLabel || ""}
+        statusKind={recipients.messageMeta?.statusKind || "read"}
+        entries={recipients.messageMeta?.entries || []}
+        messageMode={recipients.messageMeta?.messageMode || "send"}
+        busyAction={recipients.messageActionBusy}
         remoteDelivery={
-          messageMeta && "remoteDelivery" in messageMeta ? messageMeta.remoteDelivery : undefined
+          recipients.messageMeta && "remoteDelivery" in recipients.messageMeta
+            ? recipients.messageMeta.remoteDelivery
+            : undefined
         }
-        remoteCancellation={messageMetaEvent?._connect_cancellation}
-        canCancelReply={Boolean(messageMeta?.canCancelReply)}
+        remoteCancellation={recipients.messageMetaEvent?._connect_cancellation}
+        canCancelReply={Boolean(recipients.messageMeta?.canCancelReply)}
         onDeliver={(actorId, forceAmbiguous) => {
-          void handleDeliverMessage(actorId, forceAmbiguous);
+          void recipients.handleDeliverMessage(actorId, forceAmbiguous);
         }}
         onCancelReply={() => {
-          void handleCancelReplyRequest();
+          void recipients.handleCancelReplyRequest();
         }}
         onClose={() => setRecipientsModal(null)}
       />
@@ -1784,7 +559,7 @@ export function AppModals({
           clearInbox();
           closeModal("inbox");
         }}
-        onMarkAllRead={handleMarkAllRead}
+        onMarkAllRead={groupActions.handleMarkAllRead}
       />
 
       <GroupEditModal
@@ -1800,134 +575,86 @@ export function AppModals({
           const url = String(active?.url || scopes[0]?.url || "").trim();
           return url;
         })()}
-        title={editGroupTitle}
-        topic={editGroupTopic}
-        onChangeTitle={setEditGroupTitle}
-        onChangeTopic={setEditGroupTopic}
-        onSave={handleSaveGroupEdit}
+        title={form.editGroupTitle}
+        topic={form.editGroupTopic}
+        onChangeTitle={form.setEditGroupTitle}
+        onChangeTopic={form.setEditGroupTopic}
+        onSave={groupActions.handleSaveGroupEdit}
         onCancel={() => closeModal("groupEdit")}
-        onReset={openClearDialog}
-        onDelete={handleDeleteGroup}
+        onReset={groupActions.openClearDialog}
+        onDelete={groupActions.handleDeleteGroup}
       />
 
-      {clearDialog ? (
+      {groupActions.clearDialog ? (
         <ClearGroupDataDialog
-          key={clearDialog.groupId}
-          groupId={clearDialog.groupId}
-          groupTitle={clearDialog.title}
+          key={groupActions.clearDialog.groupId}
+          groupId={groupActions.clearDialog.groupId}
+          groupTitle={groupActions.clearDialog.title}
           isDark={isDark}
           busy={busy === "group-clear"}
-          onConfirm={() => void handleClearGroupData()}
-          onCancel={() => setClearDialog(null)}
+          onConfirm={() => void groupActions.handleClearGroupData()}
+          onCancel={() => groupActions.setClearDialog(null)}
         />
       ) : null}
 
-      {saveDialog}
-      <ActorConfigModal
-        mode="edit"
-        confirmSave={confirmSave}
-        initialSection={editingActorSection}
-        isOpen={!!editingActor}
+      <AppModalActorModals
+        selectedGroupId={selectedGroupId}
+        groups={groups}
+        groupDoc={groupDoc}
+        actors={actors}
+        runtimes={runtimes}
+        runtimeDetectionStatus={runtimeDetectionStatus}
         isDark={isDark}
         busy={busy}
-        groupId={selectedGroupId || groupDoc?.group_id || ""}
-        scopes={groupDoc?.group_id === selectedGroupId ? groupDoc.scopes : undefined}
-        activeScopeKey={
-          groupDoc?.group_id === selectedGroupId ? groupDoc.active_scope_key : undefined
-        }
-        onScopeAttached={
-          groupDoc?.group_id === selectedGroupId ? handleActorScopeAttached : undefined
-        }
-        actorId={editingActor?.id || ""}
-        groupRole={editingRosterActor?.role || editingActor?.role || "peer"}
-        avatarUrl={editingActor?.avatar_url || undefined}
-        avatarBadge={editingActor?.avatar_badge || undefined}
-        hasCustomAvatar={!!editingActor?.has_custom_avatar}
-        isRunning={
-          editingRosterActor?.running ?? editingActor?.running ?? editingActor?.enabled ?? false
-        }
-        savedRuntime={editingActor?.runtime || "codex"}
-        savedActor={editingActor || undefined}
-        savedActorNotes={savedActorNotes}
-        runtimes={runtimes}
-        runtime={editActorRuntime}
-        onChangeRuntime={setEditActorRuntime}
-        command={editActorCommand}
-        onChangeCommand={setEditActorCommand}
-        title={editActorTitle}
-        onChangeTitle={setEditActorTitle}
-        actorNotes={editActorNotes}
-        onChangeActorNotes={setEditActorNotes}
-        actorNotesBusy={editActorNotesBusy}
-        actorNotesError={editActorNotesError}
-        onRetryActorNotes={retryEditActorNotes}
-        capabilityAutoloadText={editActorCapabilityAutoloadText}
-        onChangeCapabilityAutoloadText={setEditActorCapabilityAutoloadText}
-        onSave={handleSaveEditActorOnly}
-        onSaveAndRestart={handleSaveEditActorAndRestart}
-        onSaveBasics={handleSaveEditActorBasics}
-        onSetForeman={editingRosterActor ? handleSetEditActorForeman : undefined}
-        setForemanBlockedReason={
-          editingRosterActor?.runtime_retired
-            ? t("common:daemonErrors.runtime_retired")
-            : groupDoc?.group_id === selectedGroupId &&
-                groupDoc?.state === "stopped" &&
-                groupDoc.running === false &&
-                membersSeenStopped
-              ? undefined
-              : t("actors:setForemanStopFirst")
-        }
-        linkedProfileId={String(editingActor?.profile_id || "") || undefined}
-        linkedProfileScope={
-          (String(editingActor?.profile_scope || "global").trim() || "global") as "global" | "user"
-        }
-        linkedProfileOwner={String(editingActor?.profile_owner || "").trim() || undefined}
-        actorProfiles={actorProfiles}
-        actorProfilesBusy={actorProfilesBusy}
-        actorProfilesError={actorProfilesError}
-        onRequestActorProfiles={loadActorProfiles}
-        onSaveAsProfile={handleSaveEditActorAsProfile}
-        onAvatarChanged={async (updated, previous) => {
-          const current = useModalStore.getState().editingActor;
-          const sameVisit =
-            useGroupStore.getState().selectedGroupId === selectedGroupId &&
-            current &&
-            previous &&
-            current.updated_at === previous.updated_at &&
-            sameActorConfiguration(current, previous) &&
-            // Listing computes the effective role from Group order, while an
-            // actor_update response can contain the absent stored role.
-            sameActorConfiguration(previous, { ...updated, role: previous.role }) &&
-            typeof updated.updated_at === "string";
-          if (sameVisit) {
-            setEditingActor(
-              api.actorWithAvatar(selectedGroupId || "", {
-                ...current,
-                updated_at: updated.updated_at,
-                avatar_asset_path: updated.avatar_asset_path,
-                avatar_badge: updated.avatar_badge,
-              }),
-            );
-          }
-          await refreshActors(selectedGroupId || undefined);
-          return Boolean(sameVisit);
-        }}
-        onToggleEnabled={
-          editingRosterActor &&
-          typeof editingRosterActor.running === "boolean" &&
-          onToggleActorEnabled
-            ? () => onToggleActorEnabled(editingRosterActor, editingRosterActor.running)
-            : undefined
-        }
-        onRelaunch={
-          editingRosterActor?.running && onRelaunchActor
-            ? () => onRelaunchActor(editingRosterActor)
-            : undefined
-        }
-        onRemove={
-          editingRosterActor && onRemoveActor ? () => onRemoveActor(editingRosterActor) : undefined
-        }
-        onCancel={handleCancelEditActor}
+        setBusy={setBusy}
+        showError={showError}
+        showNotice={showNotice}
+        addActorModalOpen={modals.addActor}
+        existingSessionsGroupId={existingSessionsGroupId}
+        editingActor={editingActor}
+        editingActorSection={editingActorSection}
+        setEditingActor={setEditingActor}
+        closeModal={closeModal}
+        refreshActors={refreshActors}
+        onSelectGroup={onSelectGroup}
+        onNativeActorCreated={onNativeActorCreated}
+        onToggleActorEnabled={onToggleActorEnabled}
+        onRelaunchActor={onRelaunchActor}
+        onRemoveActor={onRemoveActor}
+        onActorScopeAttached={groupActions.handleActorScopeAttached}
+        editActorRuntime={form.editActorRuntime}
+        editActorCommand={form.editActorCommand}
+        editActorTitle={form.editActorTitle}
+        editActorNotes={form.editActorNotes}
+        editActorCapabilityAutoloadText={form.editActorCapabilityAutoloadText}
+        setEditActorRuntime={form.setEditActorRuntime}
+        setEditActorCommand={form.setEditActorCommand}
+        setEditActorTitle={form.setEditActorTitle}
+        setEditActorNotes={form.setEditActorNotes}
+        setEditActorCapabilityAutoloadText={form.setEditActorCapabilityAutoloadText}
+        newActorId={form.newActorId}
+        newActorRole={form.newActorRole}
+        newActorRuntime={form.newActorRuntime}
+        newActorCommand={form.newActorCommand}
+        newActorUseDefaultCommand={form.newActorUseDefaultCommand}
+        newActorSecretsSetText={form.newActorSecretsSetText}
+        newActorCapabilityAutoloadText={form.newActorCapabilityAutoloadText}
+        newActorNotes={form.newActorNotes}
+        newActorUseProfile={form.newActorUseProfile}
+        newActorProfileId={form.newActorProfileId}
+        addActorError={form.addActorError}
+        setNewActorId={form.setNewActorId}
+        setNewActorRole={form.setNewActorRole}
+        setNewActorRuntime={form.setNewActorRuntime}
+        setNewActorCommand={form.setNewActorCommand}
+        setNewActorUseDefaultCommand={form.setNewActorUseDefaultCommand}
+        setNewActorSecretsSetText={form.setNewActorSecretsSetText}
+        setNewActorCapabilityAutoloadText={form.setNewActorCapabilityAutoloadText}
+        setNewActorNotes={form.setNewActorNotes}
+        setNewActorUseProfile={form.setNewActorUseProfile}
+        setNewActorProfileId={form.setNewActorProfileId}
+        setAddActorError={form.setAddActorError}
+        resetAddActorForm={form.resetAddActorForm}
       />
 
       <CreateGroupModal
@@ -1935,15 +662,15 @@ export function AppModals({
         initialTab={createGroupInitialTab}
         isDark={isDark}
         busy={busy}
-        dirSuggestions={dirSuggestions}
-        dirItems={dirItems}
-        currentDir={currentDir}
-        parentDir={parentDir}
-        showDirBrowser={showDirBrowser}
-        createGroupPath={createGroupPath}
-        setCreateGroupPath={setCreateGroupPath}
-        createGroupName={createGroupName}
-        setCreateGroupName={setCreateGroupName}
+        dirSuggestions={form.dirSuggestions}
+        dirItems={form.dirItems}
+        currentDir={form.currentDir}
+        parentDir={form.parentDir}
+        showDirBrowser={form.showDirBrowser}
+        createGroupPath={form.createGroupPath}
+        setCreateGroupPath={form.setCreateGroupPath}
+        createGroupName={form.createGroupName}
+        setCreateGroupName={form.setCreateGroupName}
         dirBrowseError={directoryBrowser.error}
         dirCreateError={directoryBrowser.createError}
         onClearDirCreateError={directoryBrowser.clearCreateError}
@@ -1955,68 +682,15 @@ export function AppModals({
         creatingDirectory={directoryBrowser.creating}
         onFetchDirContents={directoryBrowser.fetchContents}
         onCreateDirectory={directoryBrowser.createDirectory}
-        onCreateGroup={handleCreateGroup}
+        onCreateGroup={groupActions.handleCreateGroup}
         onSelectGroup={onSelectGroup ?? setSelectedGroupId}
         onClose={() => closeModal("createGroup")}
         onCancelAndReset={() => {
           closeModal("createGroup");
-          resetCreateGroupForm();
+          form.resetCreateGroupForm();
           directoryBrowser.setError("");
           directoryBrowser.clearCreateError();
         }}
-      />
-
-      <ActorConfigModal
-        key={`create-actor-${selectedGroupId}`}
-        mode="create"
-        initialExistingSessions={!!selectedGroupId && existingSessionsGroupId === selectedGroupId}
-        onSelectGroup={onSelectGroup}
-        groupId={selectedGroupId || groupDoc?.group_id || ""}
-        scopes={groupDoc?.group_id === selectedGroupId ? groupDoc.scopes : undefined}
-        activeScopeKey={
-          groupDoc?.group_id === selectedGroupId ? groupDoc.active_scope_key : undefined
-        }
-        onScopeAttached={
-          groupDoc?.group_id === selectedGroupId ? handleActorScopeAttached : undefined
-        }
-        isOpen={modals.addActor}
-        isDark={isDark}
-        busy={busy}
-        sharedHandle={sharedGroup?.handle}
-        hasForeman={!!memberHandle || hasForeman}
-        runtimes={runtimes}
-        suggestedActorId={suggestedActorId}
-        actorId={newActorId}
-        onChangeActorId={setNewActorId}
-        role={creationRole}
-        onChangeRole={setNewActorRole}
-        useProfile={newActorUseProfile}
-        onChangeUseProfile={setNewActorUseProfile}
-        profileId={newActorProfileId}
-        onChangeProfileId={setNewActorProfileId}
-        actorProfiles={actorProfiles}
-        actorProfilesBusy={actorProfilesBusy}
-        actorProfilesError={actorProfilesError}
-        onRequestActorProfiles={loadActorProfiles}
-        runtime={newActorRuntime}
-        onChangeRuntime={pickNewActorRuntime}
-        command={newActorCommand}
-        onChangeCommand={setNewActorCommand}
-        useDefaultCommand={newActorUseDefaultCommand}
-        onChangeUseDefaultCommand={setNewActorUseDefaultCommand}
-        secretsSetText={newActorSecretsSetText}
-        onChangeSecretsSetText={setNewActorSecretsSetText}
-        capabilityAutoloadText={newActorCapabilityAutoloadText}
-        onChangeCapabilityAutoloadText={setNewActorCapabilityAutoloadText}
-        actorNotes={newActorNotes}
-        onChangeActorNotes={setNewActorNotes}
-        error={addActorError}
-        onChangeError={setAddActorError}
-        canSubmit={canAddActor}
-        submitDisabledReason={addActorDisabledReason}
-        onCreate={handleAddActor}
-        onSaveAsProfile={handleSaveNewActorAsProfile}
-        onCancel={handleCloseAddActor}
       />
 
       {modals.connectPhone && canManageGroups && !readOnly ? (
