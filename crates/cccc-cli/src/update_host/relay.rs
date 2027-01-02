@@ -31,6 +31,10 @@ pub(crate) fn arm(context: &UpdateContext, prepared: &Prepared) -> Result<()> {
     Ok(())
 }
 
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 pub(crate) enum ApplyOutcome {
     /// The new files are in place.
     Applied,
@@ -41,6 +45,10 @@ pub(crate) enum ApplyOutcome {
 }
 
 /// Replace the files while holding the stopped daemon's lock.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 pub(crate) async fn apply(
     context: &UpdateContext,
     prepared: &Prepared,
@@ -62,6 +70,10 @@ pub(crate) async fn apply(
     }
 }
 
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 async fn abort_after_failed_apply(
     context: &UpdateContext,
     transaction: &Transaction,
@@ -79,6 +91,10 @@ async fn abort_after_failed_apply(
 }
 
 /// Release the install lock and the staged files without touching the daemon.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 pub(crate) async fn abort_unapplied(context: &UpdateContext, prepared: &Prepared) -> Result<()> {
     let run = run_phase(context, &prepared.transaction, "abort", None, PHASE_TIMEOUT).await?;
     if !run.aborted(&prepared.transaction) {
@@ -87,6 +103,10 @@ pub(crate) async fn abort_unapplied(context: &UpdateContext, prepared: &Prepared
     Ok(())
 }
 
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 pub(crate) fn write_relay(
     context: &UpdateContext,
     prepared: &Prepared,
@@ -113,6 +133,10 @@ pub(crate) fn write_relay(
 /// that reads only version 1, such as an earlier build chosen for a local restart, gets the
 /// receipt without the Group terminals the stop ended; one that would lose a kept or
 /// unconfirmed Group terminal that way is refused.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 pub(super) fn relay_receipt(
     stopped: Option<ShutdownReport>,
     owner_contracts: &[u32],
