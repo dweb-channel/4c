@@ -57,13 +57,12 @@ pub(super) fn run(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let mut rows = catalog
         .iter()
         .filter(|capability| !removed.contains(&capability.id) && matching.contains(&capability.id))
-        .cloned()
         .map(|capability| {
             let blocked = effective.blocked.contains(&capability.id);
-            let detail = projection.detail(&capability, "user", &locale, &known_groups);
+            let detail = projection.detail(capability, "user", &locale, &known_groups);
             let global_blocked = state.blocked.contains(&capability.id);
             let mut row = overview_row(
-                cccc_core::capability_recommendations::localized(&capability, &locale),
+                cccc_core::capability_recommendations::localized(capability, &locale),
                 blocked,
             );
             row.as_object_mut()

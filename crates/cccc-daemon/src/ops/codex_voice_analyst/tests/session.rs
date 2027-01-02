@@ -412,13 +412,6 @@ async fn disconnected_start_is_reported_and_the_ambiguous_delegation_is_not_repl
     server.await.expect("disconnecting fake server");
 }
 
-/// Real exchanges with a Codex 0.159.1 app-server whose config.toml names
-/// gpt-6.1-sol, for a command that declares gpt-6-luna. Each ran on a fresh
-/// app-server with the params a managed session sends, once without a model
-/// and once with the declared one; the resumed thread was opened without one.
-const DECLARED_MODEL_CAPTURE: &str =
-    include_str!("../../fixtures/codex_thread_model_0_159_1.jsonl");
-
 /// Non-Claude/Codex runtimes are rejected before launching any executable under `structured`.
 #[tokio::test]
 async fn structured_mode_rejects_unsupported_runtimes_without_launching() {

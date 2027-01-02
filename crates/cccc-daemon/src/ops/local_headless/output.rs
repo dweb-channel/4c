@@ -807,6 +807,7 @@ fn complete_turn(session: &Session, message: &Value) {
 
 /// Detects quota / rate-limit errors so Antigravity can urgently refresh usage
 /// limits (bypassing the normal 2-minute turn cooldown) to capture reset times.
+#[cfg(not(test))]
 fn is_quota_or_rate_limit_error(error: &Value, reason: &str) -> bool {
     let code = error
         .get("code")
