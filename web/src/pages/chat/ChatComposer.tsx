@@ -1,304 +1,113 @@
-import { TriggerMenuInput } from "@ui-sdk/react/trigger-menu";
-import { ComposerSuggestionPopup } from "./ComposerSuggestionPopup";
-import { ComposerTriggerMenu } from "./ComposerTriggerMenu";
-import { ComposerSendControl } from "./ComposerSendControl";
-import { ComposerTypingPlaceholder } from "./ComposerTypingPlaceholder";
-import { ComposerResizeHandle } from "./ComposerResizeHandle";
-import { ChetWaitingNotice } from "./ChetWaitingNotice";
-import { ComposerFailedSends } from "./ComposerFailedSends";
-import { useComposerHeightResize } from "./useComposerHeightResize";
-
 // ChatComposer renders the chat message composer.
-import type { Dispatch, RefObject, SetStateAction } from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from "react";
-import {
-  Actor,
-  GroupMeta,
-  LedgerEvent,
-  PresentationMessageRef,
-  ReplyTarget,
-  SharedGroupPerson,
-  SharedGroupAgent,
-  Task,
-  VoiceDocumentMessageRef,
-} from "../../types";
+import type { RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { classNames } from "../../utils/classNames";
-import { ComposerReplyBar } from "./ComposerReplyBar";
-import { AttachmentIcon, CloseIcon, SparklesIcon } from "../../components/Icons";
 import { getPresentationRefChipLabel } from "../../utils/presentationRefs";
 import { getVoiceDocumentRefLabel } from "../../utils/voiceDocumentRefs";
-import { useTranslation } from "react-i18next";
-import {
-  LazyVoiceSecretaryComposerControl,
-  type VoiceSecretaryCaptureMode,
-} from "./LazyVoiceSecretaryComposerControl";
-import { SlashCommandMenu } from "./SlashCommandMenu";
-import { AppNoticeFeedback } from "../../components/app/AppFeedback";
-import { useGroupStore, useModalStore } from "../../stores";
+import { parseSlashCommandInput } from "../../utils/slashCommands";
+import { useGroupStore } from "../../stores";
 import { getChatSession, useUIStore } from "../../stores/useUIStore";
-import {
-  filterSlashCommands,
-  normalizeSlashCommandInput,
-  parseSlashCommandInput,
-  getVisibleSlashCommandPage,
-  type SlashCommandItem,
-} from "../../utils/slashCommands";
-import type { DirectMemberWake } from "../../hooks/chat/useDirectMemberWake";
-import { getComposerCanSend } from "./chatComposerActions";
-import { ComposerFileTray } from "./ComposerFileTray";
-import { ComposerMentionOverlay } from "./ComposerMentionOverlay";
-import { getMentionMenuLeft, getMentionTriggerX } from "./mentionMenuPosition";
-import { ChatMentionMenu } from "./ChatMentionMenu";
-import { useComposerMentionInput } from "./useComposerMentionInput";
-import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
-import { useGroupTaskIndex } from "../../hooks/chat/useGroupTaskIndex";
-import {
-  extractMessageTaskCandidateIds,
-  type MessageTaskToken,
-} from "../../utils/mentionHighlight";
-import {
-  addComposerTaskMentionSuggestions,
-  isComposerTaskMentionFilter,
-  resolveComposerHashRouting,
-  type ComposerMentionKind,
-  type ComposerMentionSuggestion,
-} from "./chatMentionSuggestions";
-import type {
-  ComposerAgentMentionToken,
-  ComposerGroupMentionToken,
-} from "../../hooks/composerGroupMentions";
-import {
-  pruneComposerAgentMentionTokens,
-  pruneComposerGroupMentionTokens,
-} from "../../hooks/composerGroupMentions";
-import {
-  composerTargetAllowsSuggestedUserMessage,
-  consumeSuggestedUserMessage,
-  latestSuggestedUserMessage,
-  readConsumedSuggestedUserMessageIds,
-} from "../../utils/suggestedUserMessage";
-import { ComposerRecipientsRow } from "./ComposerRecipientsRow";
-import { useComposerTextareaAutoResize } from "./useComposerTextareaAutoResize";
-import { ComposerModelQuickSwitch } from "../../components/modals/ComposerModelQuickSwitch";
-import {
-  actorCommandIsCurrent,
-  canSwitchActorModel,
-} from "../../components/modals/runtimeModelCommand";
-import { saveActorModel } from "../../components/modals/saveActorModel";
-import { restartActor } from "../../services/api/actors";
-import { formatDaemonError } from "../../utils/daemonErrorText";
-import { mergeVoiceComposerDraftText } from "./voice-secretary/voiceComposerDraftRouting";
-import { useShortTouchViewport } from "../../hooks/useShortTouchViewport";
-import { clipboardFiles } from "../../utils/clipboardFiles";
-import { isComposerSendKeystroke } from "../../stores/composerSendKey";
-import {
-  buildComposerHistoryEntries,
-  canStartComposerHistory,
-  getComposerHistoryText,
-  moveComposerHistory,
-  startComposerHistory,
-  type ComposerHistorySession,
-} from "./chatComposerHistory";
-import { prepareMarkdownRenderer } from "../../components/markdownRendererLoader";
 import { useComposerStore } from "../../stores/useComposerStore";
+import { useActorDisplayNameMap } from "../../hooks/useActorDisplayName";
+import type { DirectMemberWake } from "../../hooks/chat/useDirectMemberWake";
+import { AppNoticeFeedback } from "../../components/app/AppFeedback";
+import { prepareMarkdownRenderer } from "../../components/markdownRendererLoader";
+import type { VoiceSecretaryCaptureMode } from "./LazyVoiceSecretaryComposerControl";
+import { getComposerCanSend } from "./chatComposerActions";
+import type { ComposerHistorySession } from "./chatComposerHistory";
+import { ChetWaitingNotice } from "./ChetWaitingNotice";
+import { ComposerFailedSends } from "./ComposerFailedSends";
+import { ComposerFileTray } from "./ComposerFileTray";
+import { ComposerRecipientsRow } from "./ComposerRecipientsRow";
+import { ComposerReplyBar } from "./ComposerReplyBar";
+import { ComposerResizeHandle } from "./ComposerResizeHandle";
+import { mergeVoiceComposerDraftText } from "./voice-secretary/voiceComposerDraftRouting";
+import {
+  buildRecentChatExcerptForVoicePrompt,
+  resolveComposerPlaceholder,
+  resolveRetiredRecipients,
+  type ChatComposerProps,
+} from "./chatComposerHelpers";
+import { useComposerSuggestedMessage } from "./useComposerSuggestedMessage";
+import { useComposerRuntimeTarget } from "./useComposerRuntimeTarget";
+import { useComposerInputHandlers } from "./useComposerInputHandlers";
+import { useComposerLayoutState } from "./useComposerLayoutState";
+import { ComposerQuotedRefs } from "./ComposerQuotedRefs";
+import { ComposerInputField } from "./ComposerInputField";
+import { ComposerActionBar } from "./ComposerActionBar";
 
-const SLASH_COMMAND_PAGE_SIZE = 8;
-const MENTION_MENU_DESKTOP_WIDTH = 320;
-const COLLAPSE_AFTER_TAP_MS = 350;
-const EMPTY_TASK_IDS: string[] = [];
-const EMPTY_SLASH_SUGGESTIONS: ReturnType<typeof filterSlashCommands> = [];
+export type { ChatComposerProps };
 
-/** A tap moves focus just before its click. Collapsing the composer at once
- *  would slide the controls above it out from under that click. */
-function afterTap(apply: () => void) {
-  window.setTimeout(apply, COLLAPSE_AFTER_TAP_MS);
-}
+export function ChatComposer(props: ChatComposerProps) {
+  const {
+    isDark,
+    isSmallScreen,
+    keepExpanded = false,
+    onHoldChange,
+    onCompactChange,
+    selectedGroupId,
+    actors,
+    recipientActorsBusy,
+    destGroupId,
+    setDestGroupId,
+    composerGroupSettled,
+    composerRouteGroups = [],
+    selectedGroupActorsHydrating,
+    busy,
+    sendInFlight,
+    uploadInFlight,
+    onStopUploadWaiting,
+    canStopActiveTurn,
+    stoppingActiveTurn,
+    onStopActiveTurn,
+    recentMessages = [],
+    suggestionSourceMessages,
+    replyTarget,
+    onCancelReply,
+    quotedPresentationRef,
+    onClearQuotedPresentationRef,
+    quotedVoiceDocumentRef,
+    onQuoteVoiceDocumentRef,
+    onClearQuotedVoiceDocumentRef,
+    directRecipientId = null,
+    directRecipientName,
+    directMemberWake,
+    sharedPeople,
+    sharedChat = false,
+    sharedAgents,
+    sharedDefaultRecipient,
+    toTokens,
+    unavailableRecipients = [],
+    onToggleRecipient,
+    onClearRecipients,
+    composerFiles,
+    onRemoveComposerFile,
+    appendComposerFiles,
+    fileInputRef,
+    composerRef,
+    setComposerText,
+    prefixOnlyDraft,
+    onSendMessage,
+    showMentionMenu,
+    setShowMentionMenu,
+    mentionSuggestions,
+    taskMentionFilter,
+    taskById,
+    pathRoot,
+    connectMentionStatus,
+    setMentionFilter,
+    setMentionKind,
+    setMentionActorScope,
+    setMentionTargetGroupId,
+    setMentionTriggerIndex,
+    composerGroupMentionTokens,
+    setComposerGroupMentionTokens,
+    composerAgentMentionTokens,
+    setComposerAgentMentionTokens,
+    slashCommands,
+  } = props;
 
-/** As afterTap, for a press still held: a slow tap is a tap too. */
-function afterRelease(apply: () => void) {
-  const released = () => {
-    window.removeEventListener("pointerup", released, true);
-    window.removeEventListener("pointercancel", released, true);
-    afterTap(apply);
-  };
-  window.addEventListener("pointerup", released, true);
-  window.addEventListener("pointercancel", released, true);
-}
-
-function cleanVoicePromptContextText(value: unknown, maxLen = 240): string {
-  const text = String(value || "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text.length <= maxLen) return text;
-  return `${text.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
-}
-
-function buildRecentChatExcerptForVoicePrompt(events: LedgerEvent[]): string {
-  const rows: string[] = [];
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (String(event?.kind || "") !== "chat.message") continue;
-    const data =
-      event?.data && typeof event.data === "object" ? (event.data as Record<string, unknown>) : {};
-    const text = cleanVoicePromptContextText(data.text, 220);
-    if (!text) continue;
-    const by = cleanVoicePromptContextText(event.by || data.by || "unknown", 40) || "unknown";
-    rows.push(`${by}: ${text}`);
-    if (rows.length >= 4) break;
-  }
-  return rows.reverse().join("\n").slice(0, 1000);
-}
-
-export interface ChatComposerProps {
-  isDark: boolean;
-  isSmallScreen: boolean;
-  keepExpanded?: boolean;
-  /** Reports activity the composer must stay in view for: recording or an open menu. */
-  onHoldChange?: (state: { groupId: string; held: boolean }) => void;
-  /** Reports each change between the collapsed row and the full composer. */
-  onCompactChange?: (state: { groupId: string; compact: boolean }) => void;
-  selectedGroupId: string;
-  actors: Actor[];
-  recipientActorsBusy?: boolean;
-  destGroupId: string;
-  setDestGroupId: (groupId: string) => void;
-  composerGroupSettled: boolean;
-  composerRouteGroups?: GroupMeta[];
-  selectedGroupActorsHydrating?: boolean;
-  destGroupScopeLabel?: string;
-  busy: string;
-  sendInFlight: boolean;
-  uploadInFlight?: boolean;
-  onStopUploadWaiting?: () => void;
-  canStopActiveTurn?: boolean;
-  stoppingActiveTurn?: boolean;
-  onStopActiveTurn?: () => void;
-  recentMessages?: LedgerEvent[];
-  suggestionSourceMessages?: LedgerEvent[];
-
-  // Reply
-  replyTarget: ReplyTarget;
-  onCancelReply: () => void;
-  quotedPresentationRef: PresentationMessageRef | null;
-  onClearQuotedPresentationRef: () => void;
-  quotedVoiceDocumentRef: VoiceDocumentMessageRef | null;
-  onQuoteVoiceDocumentRef: (ref: VoiceDocumentMessageRef) => void;
-  onClearQuotedVoiceDocumentRef: () => void;
-
-  // Recipients
-  /** 处于成员 Tab 的 1 对 1 对话模式时锁定收件人并隐藏群聊 @ 收件人行。 */
-  directRecipientId?: string | null;
-  directRecipientName?: string;
-  directMemberWake?: DirectMemberWake;
-  sharedPeople?: SharedGroupPerson[];
-  sharedChat?: boolean;
-  sharedAgents?: SharedGroupAgent[];
-  sharedDefaultRecipient?: string;
-  toTokens: string[];
-  unavailableRecipients?: string[];
-  onToggleRecipient: (token: string) => void;
-  onClearRecipients: () => void;
-
-  // Files
-  composerFiles: File[];
-  onRemoveComposerFile: (index: number) => void;
-  appendComposerFiles: (files: File[]) => void;
-  fileInputRef: RefObject<HTMLInputElement | null>;
-
-  // Text input
-  composerRef: RefObject<HTMLTextAreaElement | null>;
-  setComposerText: Dispatch<SetStateAction<string>>;
-  prefixOnlyDraft: boolean;
-  onSendMessage: () => void;
-
-  // Mention menu
-  showMentionMenu: boolean;
-  setShowMentionMenu: Dispatch<SetStateAction<boolean>>;
-  mentionSuggestions: ComposerMentionSuggestion[];
-  taskMentionFilter?: string;
-  taskById?: ReadonlyMap<string, Task>;
-  pathRoot?: string;
-  connectMentionStatus?: "loading" | "incomplete";
-  setMentionFilter: Dispatch<SetStateAction<string>>;
-  setMentionKind: Dispatch<SetStateAction<ComposerMentionKind>>;
-  setMentionActorScope: Dispatch<SetStateAction<"selected" | "destination">>;
-  setMentionTargetGroupId: Dispatch<SetStateAction<string>>;
-  setMentionTriggerIndex?: Dispatch<SetStateAction<number | null>>;
-  composerGroupMentionTokens: ComposerGroupMentionToken[];
-  setComposerGroupMentionTokens: Dispatch<SetStateAction<ComposerGroupMentionToken[]>>;
-  composerAgentMentionTokens: ComposerAgentMentionToken[];
-  setComposerAgentMentionTokens: Dispatch<SetStateAction<ComposerAgentMentionToken[]>>;
-  slashCommands: SlashCommandItem[];
-}
-
-export function ChatComposer({
-  isDark,
-  isSmallScreen,
-  keepExpanded = false,
-  onHoldChange,
-  onCompactChange,
-  selectedGroupId,
-  actors,
-  recipientActorsBusy,
-  destGroupId,
-  setDestGroupId,
-  composerGroupSettled,
-  composerRouteGroups = [],
-  selectedGroupActorsHydrating,
-  destGroupScopeLabel: _destGroupScopeLabel,
-  busy,
-  sendInFlight,
-  uploadInFlight,
-  onStopUploadWaiting,
-  canStopActiveTurn,
-  stoppingActiveTurn,
-  onStopActiveTurn,
-  recentMessages = [],
-  suggestionSourceMessages,
-  replyTarget,
-  onCancelReply,
-  quotedPresentationRef,
-  onClearQuotedPresentationRef,
-  quotedVoiceDocumentRef,
-  onQuoteVoiceDocumentRef,
-  onClearQuotedVoiceDocumentRef,
-  directRecipientId = null,
-  directRecipientName,
-  directMemberWake,
-  sharedPeople,
-  sharedChat = false,
-  sharedAgents,
-  sharedDefaultRecipient,
-  toTokens,
-  unavailableRecipients = [],
-  onToggleRecipient,
-  onClearRecipients,
-  composerFiles,
-  onRemoveComposerFile,
-  appendComposerFiles,
-  fileInputRef,
-  composerRef,
-  setComposerText,
-  prefixOnlyDraft,
-  onSendMessage,
-  showMentionMenu,
-  setShowMentionMenu,
-  mentionSuggestions,
-  taskMentionFilter,
-  taskById,
-  pathRoot,
-  connectMentionStatus,
-  setMentionFilter,
-  setMentionKind,
-  setMentionActorScope,
-  setMentionTargetGroupId,
-  setMentionTriggerIndex,
-  composerGroupMentionTokens,
-  setComposerGroupMentionTokens,
-  composerAgentMentionTokens,
-  setComposerAgentMentionTokens,
-  slashCommands,
-}: ChatComposerProps) {
   // The draft text is owned here, not by ChatTab: only the composer needs a
   // re-render per keystroke.
   const composerText = useComposerStore((s) => s.composerText);
@@ -306,28 +115,14 @@ export function ChatComposer({
   useEffect(() => {
     if (selectedGroupId && !webReadOnly) prepareMarkdownRenderer();
   }, [selectedGroupId, webReadOnly]);
+
   const composerHistoryRef = useRef<ComposerHistorySession | null>(null);
-  const [mentionComposing, setMentionComposing] = useState(false);
-  const [composerFocused, setComposerFocused] = useState(false);
-  // A member key shows its terminal once its click has landed: the composer it took focus
-  // from collapses at once instead of after the tap delay, so the terminal view measures
-  // its final space before placing the member's pane.
-  const terminalRevealNonce = useUIStore((s) => s.terminalRevealNonce);
-  useLayoutEffect(() => {
-    if (!terminalRevealNonce) return;
-    setComposerFocused(document.activeElement === composerRef.current);
-  }, [terminalRevealNonce, composerRef]);
-  const [expandedGroup, setExpandedGroup] = useState("");
-  const [voiceBlocksCompact, setVoiceBlocksCompact] = useState(false);
-  const shortTouchViewport = useShortTouchViewport();
-  const compactViewport = isSmallScreen || shortTouchViewport;
-  // Phones collapse an idle composer to one row.
-  const compactMode = compactViewport;
+  const exitComposerHistory = useCallback(() => {
+    composerHistoryRef.current = null;
+  }, []);
+
   const composerHelpId = useId();
   const fileInputId = useId();
-  const [hintMinHeight, setHintMinHeight] = useState(0);
-  const [showSlashMenu, setShowSlashMenu] = useState(false);
-  const [slashVisibleCount, setSlashVisibleCount] = useState(SLASH_COMMAND_PAGE_SIZE);
   const [voiceStatusTarget, setVoiceStatusTarget] = useState<HTMLDivElement | null>(null);
   const voiceCaptureMode = useUIStore(
     (state) => getChatSession(selectedGroupId, state.chatSessions).voiceCaptureMode,
@@ -338,10 +133,6 @@ export function ChatComposer({
     },
     [selectedGroupId],
   );
-  const [mentionMenuLeft, setMentionMenuLeft] = useState(8);
-  const [composerScrollTop, setComposerScrollTop] = useState(0);
-  const [sessionConsumedSuggestedUserMessageIds, setSessionConsumedSuggestedUserMessageIds] =
-    useState<Set<string>>(() => new Set());
   const { t } = useTranslation("chat");
   const composerNotice = useUIStore((state) =>
     !state.webReadOnly && state.notice?.composerGroupId === selectedGroupId ? state.notice : null,
@@ -351,198 +142,102 @@ export function ChatComposer({
   const groups = useGroupStore((state) => state.groups);
   const routeGroups = composerRouteGroups.length > 0 ? composerRouteGroups : groups;
   const refreshSettings = useGroupStore((state) => state.refreshSettings);
-  const readRootFontScale = () => {
-    if (typeof document === "undefined") return 1;
-    const rootFontSize = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
-    if (!Number.isFinite(rootFontSize) || rootFontSize <= 0) return 1;
-    return rootFontSize / 16;
-  };
-
-  const readIsPreviewUiStyle = () =>
-    typeof document !== "undefined" && document.documentElement.dataset.uiStyle === "preview";
-  const [rootFontScale, setRootFontScale] = useState(readRootFontScale);
-  const [isPreviewUiStyle, setIsPreviewUiStyle] = useState(readIsPreviewUiStyle);
-  const footerRef = useRef<HTMLElement>(null);
-  const composerResize = useComposerHeightResize({
-    footerRef,
-    composerRef,
-    // A dragged height would fight the terminal layout, which keeps its panes while typing.
-    enabled: !compactMode,
-    scale: rootFontScale,
-  });
-  const composerFontSize = (isSmallScreen ? 15 : isPreviewUiStyle ? 14 : 13) * rootFontScale;
-  const composerLineHeight = (isSmallScreen ? 22 : isPreviewUiStyle ? 22 : 20) * rootFontScale;
-  const minComposerHeight = compactMode
-    ? Math.max(36, composerLineHeight + 12 * rootFontScale)
-    : composerResize.minHeight;
-  const maxComposerHeight = compactMode ? 112 * rootFontScale : composerResize.maxHeight;
-  const expandedMinHeight = compactMode
-    ? `${minComposerHeight}px`
-    : `var(--composer-min-height, ${minComposerHeight}px)`;
-  const expandedMaxHeight = compactMode
-    ? `${maxComposerHeight}px`
-    : `var(--composer-max-height, ${maxComposerHeight}px)`;
-  useEffect(() => {
-    if (!compactMode) return;
-    const closeWhenOutside = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element) || footerRef.current?.contains(target)) return;
-      if (target.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return;
-      afterRelease(() => setExpandedGroup(""));
-    };
-    document.addEventListener("pointerdown", closeWhenOutside, true);
-    return () => document.removeEventListener("pointerdown", closeWhenOutside, true);
-  }, [compactMode]);
-
-  const exitComposerHistory = useCallback(() => {
-    composerHistoryRef.current = null;
-  }, []);
-
-  const applyComposerHistoryText = useCallback(
-    (text: string) => {
-      // History recalls text only. Structured mention tokens encode routing context
-      // from an older draft and must never be revived implicitly.
-      setComposerGroupMentionTokens([]);
-      setComposerAgentMentionTokens([]);
-      setComposerText(text);
-      requestAnimationFrame(() => {
-        const textarea = composerRef.current;
-        if (!textarea) return;
-        textarea.focus();
-        const end = textarea.value.length;
-        textarea.setSelectionRange(end, end);
-        textarea.scrollTop = textarea.scrollHeight;
-        setComposerScrollTop(textarea.scrollTop);
-      });
-    },
-    [composerRef, setComposerAgentMentionTokens, setComposerGroupMentionTokens, setComposerText],
-  );
-
-  useEffect(() => {
-    exitComposerHistory();
-  }, [exitComposerHistory, selectedGroupId]);
-
-  useEffect(() => {
-    const session = composerHistoryRef.current;
-    if (!session) return;
-    if (session.groupId !== selectedGroupId || composerText !== getComposerHistoryText(session)) {
-      exitComposerHistory();
-    }
-  }, [composerText, exitComposerHistory, selectedGroupId]);
-
-  const updateMentionMenuPosition = useCallback(
-    (textToTrigger: string) => {
-      const el = composerRef.current;
-      if (!el || isSmallScreen) {
-        setMentionMenuLeft(8);
-        return;
-      }
-      setMentionMenuLeft(
-        getMentionMenuLeft({
-          triggerX: getMentionTriggerX(el, textToTrigger),
-          containerWidth: el.clientWidth,
-          menuWidth: MENTION_MENU_DESKTOP_WIDTH,
-        }),
-      );
-    },
-    [composerRef, isSmallScreen],
-  );
-  const suggestionAnchor = useMemo(
-    () => ({
-      getBoundingClientRect: () => {
-        const box = composerRef.current?.parentElement?.getBoundingClientRect();
-        if (!box) return new DOMRect();
-        const left = isSmallScreen || showSlashMenu ? 8 : mentionMenuLeft;
-        return new DOMRect(
-          box.left + left,
-          box.top,
-          isSmallScreen ? Math.max(0, box.width - 16) : 0,
-          0,
-        );
-      },
-    }),
-    [composerRef, isSmallScreen, mentionMenuLeft, showSlashMenu],
-  );
-  const thread = replyTarget?.crossGroup;
-  const fixedReply = !!thread || !!replyTarget?.connectInstanceId;
-  const canSyncMentionRecipient =
-    !directRecipientId && !fixedReply && (!destGroupId || destGroupId === selectedGroupId);
-  const { clearActiveMention, rememberSelection, selectMention, updateMenu, updateText } =
-    useComposerMentionInput({
-      text: composerText,
-      getState: () => {
-        const state = useComposerStore.getState();
-        return {
-          text: state.composerText,
-          groupTokens: state.composerGroupMentionTokens,
-          agentTokens: state.composerAgentMentionTokens,
-        };
-      },
-      composerRef,
-      setText: setComposerText,
-      setGroupTokens: setComposerGroupMentionTokens,
-      setAgentTokens: setComposerAgentMentionTokens,
-      setShowMenu: setShowMentionMenu,
-      setFilter: setMentionFilter,
-      setKind: setMentionKind,
-      setActorScope: setMentionActorScope,
-      setTargetGroupId: setMentionTargetGroupId,
-      setTriggerIndex: setMentionTriggerIndex,
-      updateMenuPosition: updateMentionMenuPosition,
-      addressSelectedAgents: canSyncMentionRecipient,
-    });
-  const taskFilter =
-    showMentionMenu &&
-    composerGroupSettled &&
-    !mentionComposing &&
-    isComposerTaskMentionFilter(taskMentionFilter)
-      ? taskMentionFilter
-      : undefined;
-  const draftTaskIds = useMemo(() => {
-    if (!composerGroupSettled || (!composerText.includes("T") && !composerText.includes("t"))) {
-      return EMPTY_TASK_IDS;
-    }
-    const ids = extractMessageTaskCandidateIds(composerText);
-    return ids.length > 0 ? ids : EMPTY_TASK_IDS;
-  }, [composerGroupSettled, composerText]);
-  const {
-    ready: taskIndexReady,
-    entries: taskIndex,
-    byId: indexedTasksById,
-  } = useGroupTaskIndex(selectedGroupId, taskFilter !== undefined || draftTaskIds.length > 0);
-  const draftTaskTokens = useMemo<readonly MessageTaskToken[]>(
-    () =>
-      draftTaskIds.flatMap((id) => {
-        const task = indexedTasksById.get(id) ?? taskById?.get(id);
-        return task ? [{ id, muted: task.status === "done" || task.status === "archived" }] : [];
-      }),
-    [draftTaskIds, indexedTasksById, taskById],
-  );
-  const visibleMentions = useMemo(
-    () =>
-      taskFilter !== undefined && taskIndexReady
-        ? addComposerTaskMentionSuggestions(mentionSuggestions, taskFilter, taskIndex)
-        : mentionSuggestions,
-    [taskFilter, taskIndexReady, taskIndex, mentionSuggestions],
-  );
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => {
-      setRootFontScale(readRootFontScale());
-      setIsPreviewUiStyle(readIsPreviewUiStyle());
-    });
-
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["style", "data-ui-style"],
-    });
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     if (!selectedGroupId || groupSettings) return;
     void refreshSettings(selectedGroupId);
   }, [groupSettings, refreshSettings, selectedGroupId]);
+
+  const thread = replyTarget?.crossGroup;
+  const fixedReply = !!thread || !!replyTarget?.connectInstanceId;
+  const canSyncMentionRecipient =
+    !directRecipientId && !fixedReply && (!destGroupId || destGroupId === selectedGroupId);
+  const plainChat = sharedChat && !fixedReply && !replyTarget?.toChet && !toTokens.length;
+  const canSend =
+    !sendInFlight &&
+    (!prefixOnlyDraft || composerFiles.length > 0) &&
+    getComposerCanSend({
+      composerText,
+      composerFilesCount: composerFiles.length,
+      recipientResolutionBusy: selectedGroupActorsHydrating || recipientActorsBusy,
+      messageMode: "send",
+      toTokens,
+    });
+
+  const suggested = useComposerSuggestedMessage({
+    selectedGroupId,
+    destGroupId,
+    composerGroupSettled,
+    composerText,
+    composerFilesCount: composerFiles.length,
+    busy,
+    recentMessages,
+    suggestionSourceMessages,
+    composerRef,
+    setComposerText,
+    onBeforeAccept: exitComposerHistory,
+  });
+
+  const inputHandlers = useComposerInputHandlers({
+    selectedGroupId,
+    destGroupId,
+    setDestGroupId,
+    composerGroupSettled,
+    routeGroups,
+    busy,
+    isSmallScreen,
+    canSyncMentionRecipient,
+    canSend,
+    composerText,
+    setComposerText,
+    composerRef,
+    composerHistoryRef,
+    exitComposerHistory,
+    recentMessages,
+    suggestionSourceMessages,
+    appendComposerFiles,
+    onSendMessage,
+    onCancelReply,
+    showMentionMenu,
+    setShowMentionMenu,
+    mentionSuggestions,
+    taskMentionFilter,
+    taskById,
+    setMentionFilter,
+    setMentionKind,
+    setMentionActorScope,
+    setMentionTargetGroupId,
+    setMentionTriggerIndex,
+    composerGroupMentionTokens,
+    setComposerGroupMentionTokens,
+    composerAgentMentionTokens,
+    setComposerAgentMentionTokens,
+    slashCommands,
+    showSuggestedUserMessage: suggested.showSuggestedUserMessage,
+    markSuggestedUserMessageConsumed: suggested.markSuggestedUserMessageConsumed,
+    acceptSuggestedUserMessage: suggested.acceptSuggestedUserMessage,
+  });
+
+  const layout = useComposerLayoutState({
+    selectedGroupId,
+    destGroupId,
+    composerGroupSettled,
+    isSmallScreen,
+    keepExpanded,
+    composerText,
+    composerFilesCount: composerFiles.length,
+    replyTarget,
+    quotedPresentationRef,
+    quotedVoiceDocumentRef,
+    showSuggestedUserMessage: suggested.showSuggestedUserMessage,
+    showMentionMenu,
+    showSlashMenu: inputHandlers.showSlashMenu,
+    busy,
+    sendInFlight,
+    composerRef,
+    onCompactChange,
+    onHoldChange,
+  });
 
   const storeSharedGroup = useGroupStore((s) =>
     s.groupDoc?.group_id === selectedGroupId ? s.groupDoc.shared_group : undefined,
@@ -555,6 +250,7 @@ export function ChatComposer({
     return { people: sharedPeople, agents: sharedAgents };
   }, [sharedAgents, sharedChat, sharedPeople, storeSharedGroup]);
   const memberNames = useActorDisplayNameMap(actors, sharedDisplayGroup);
+
   // A remote reply can carry a display name rather than a local member ID.
   const replyByDisplayName = useMemo(() => {
     if (thread) {
@@ -568,6 +264,7 @@ export function ChatComposer({
     if (replyTarget.connectInstanceId || replyTarget.toChet) return replyTarget.by;
     return memberNames.get(replyTarget.by) || replyTarget.by;
   }, [groups, thread, replyTarget, memberNames]);
+
   const quotedPresentationRefLabel = useMemo(
     () => (quotedPresentationRef ? getPresentationRefChipLabel(quotedPresentationRef) : ""),
     [quotedPresentationRef],
@@ -576,287 +273,10 @@ export function ChatComposer({
     () => (quotedVoiceDocumentRef ? getVoiceDocumentRefLabel(quotedVoiceDocumentRef) : ""),
     [quotedVoiceDocumentRef],
   );
-  const slashSuggestions = useMemo(() => {
-    if (!showSlashMenu && !composerText.trimStart().startsWith("/")) return EMPTY_SLASH_SUGGESTIONS;
-    const filtered = filterSlashCommands(slashCommands, composerText);
-    return filtered.length > 0 ? filtered : EMPTY_SLASH_SUGGESTIONS;
-  }, [composerText, showSlashMenu, slashCommands]);
-  const visibleSlashSuggestions = useMemo(
-    () => getVisibleSlashCommandPage(slashSuggestions, slashVisibleCount),
-    [slashSuggestions, slashVisibleCount],
-  );
-  const hasMoreSlashSuggestions = visibleSlashSuggestions.length < slashSuggestions.length;
-  const loadMoreSlashCommands = useCallback(() => {
-    setSlashVisibleCount((count) =>
-      Math.min(count + SLASH_COMMAND_PAGE_SIZE, slashSuggestions.length),
-    );
-  }, [slashSuggestions.length]);
-  const hasSuggestionChoices =
-    (showSlashMenu && visibleSlashSuggestions.length > 0) ||
-    (showMentionMenu && visibleMentions.length > 0);
-  const liveGroupMentionTokens = useMemo(
-    () =>
-      composerGroupMentionTokens.length === 0
-        ? composerGroupMentionTokens
-        : pruneComposerGroupMentionTokens({
-            text: composerText,
-            tokens: composerGroupMentionTokens,
-          }),
-    [composerGroupMentionTokens, composerText],
-  );
-  const liveAgentMentionTokens = useMemo(
-    () =>
-      composerAgentMentionTokens.length === 0
-        ? composerAgentMentionTokens
-        : pruneComposerAgentMentionTokens({
-            text: composerText,
-            tokens: composerAgentMentionTokens,
-          }),
-    [composerAgentMentionTokens, composerText],
-  );
-
-  const consumedSuggestedUserMessageIds = useMemo(() => {
-    void selectedGroupId;
-    const ids = readConsumedSuggestedUserMessageIds();
-    for (const eventId of sessionConsumedSuggestedUserMessageIds) {
-      ids.add(eventId);
-    }
-    return ids;
-  }, [selectedGroupId, sessionConsumedSuggestedUserMessageIds]);
-  const suggestedUserMessage = useMemo(
-    () =>
-      latestSuggestedUserMessage(
-        suggestionSourceMessages || recentMessages,
-        consumedSuggestedUserMessageIds,
-      ),
-    [consumedSuggestedUserMessageIds, recentMessages, suggestionSourceMessages],
-  );
-  const canShowSuggestedUserMessageForTarget = composerTargetAllowsSuggestedUserMessage({
-    selectedGroupId,
-    destGroupId,
-    composerGroupSettled,
-  });
-  const showSuggestedUserMessage = Boolean(
-    suggestedUserMessage &&
-    canShowSuggestedUserMessageForTarget &&
-    !composerText.trim() &&
-    composerFiles.length === 0 &&
-    busy !== "send",
-  );
-  const suggestedUserMessageHelpId = showSuggestedUserMessage
-    ? `suggested-user-message-${suggestedUserMessage?.eventId || "current"}`
-    : undefined;
-  const suggestedUserMessageHintLabel = t("suggestedUserMessageHint", {
-    defaultValue: "Suggested next message. Press Tab to use it.",
-  });
-  const suggestedUserMessageUseLabel = t("suggestedUserMessageUse", {
-    defaultValue: "Use suggestion",
-  });
-  const markSuggestedUserMessageConsumed = useCallback(() => {
-    const eventId = String(suggestedUserMessage?.eventId || "").trim();
-    if (!eventId) return;
-    consumeSuggestedUserMessage(eventId);
-    setSessionConsumedSuggestedUserMessageIds((current) => {
-      if (current.has(eventId)) return current;
-      const next = new Set(current);
-      next.add(eventId);
-      return next;
-    });
-  }, [setSessionConsumedSuggestedUserMessageIds, suggestedUserMessage?.eventId]);
-  const acceptSuggestedUserMessage = useCallback(() => {
-    const text = String(suggestedUserMessage?.text || "").trim();
-    if (!showSuggestedUserMessage || !text) return;
-    exitComposerHistory();
-    markSuggestedUserMessageConsumed();
-    setComposerText(text);
-    requestAnimationFrame(() => {
-      const textarea = composerRef.current;
-      if (!textarea) return;
-      textarea.focus();
-      textarea.setSelectionRange(text.length, text.length);
-    });
-  }, [
-    composerRef,
-    exitComposerHistory,
-    markSuggestedUserMessageConsumed,
-    setComposerText,
-    showSuggestedUserMessage,
-    suggestedUserMessage?.text,
-  ]);
-
-  // Handle pasted files (clipboard items).
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    exitComposerHistory();
-    const files = clipboardFiles(e.clipboardData);
-    if (files.length === 0) return;
-    if (!selectedGroupId) return;
-    e.preventDefault();
-    appendComposerFiles(files);
-  };
-
-  // Handle text changes.
-  const applyInput = (
-    value: string,
-    selectionStart: number,
-    selectionEnd: number,
-    composing = false,
-    inputType?: string,
-  ) => {
-    exitComposerHistory();
-    // Rewriting the value mid-composition would break the IME; normalize once committed.
-    const val = composing ? value : normalizeSlashCommandInput(value);
-    if (showSuggestedUserMessage && val.trim()) {
-      markSuggestedUserMessageConsumed();
-    }
-    const caret = updateText(val, selectionStart, selectionEnd, inputType);
-    const slashModeActive =
-      val === val.trimStart() &&
-      normalizeSlashCommandInput(val).startsWith("/") &&
-      !val.slice(1).includes(" ");
-    // A user's `#<group>` token is a local-group agent delegation hint, not a
-    // cross-group route: keep the destination pinned to the local group so the
-    // message is never sent directly to the referenced group. The token itself
-    // stays in the composer text as delegation context for the local agent.
-    const hashRouting = resolveComposerHashRouting({
-      text: val,
-      selectedGroupId,
-      groups: routeGroups,
-    });
-    if (hashRouting.destGroupId !== destGroupId) {
-      setDestGroupId(hashRouting.destGroupId);
-    }
-
-    if (slashModeActive) {
-      const nextSuggestions = filterSlashCommands(slashCommands, val);
-      setShowSlashMenu(nextSuggestions.length > 0 || val === "/");
-      setSlashVisibleCount(SLASH_COMMAND_PAGE_SIZE);
-      setShowMentionMenu(false);
-      setMentionActorScope("selected");
-      setMentionTargetGroupId("");
-      setMentionFilter("");
-      clearActiveMention();
-      return;
-    }
-    setShowSlashMenu(false);
-    setSlashVisibleCount(SLASH_COMMAND_PAGE_SIZE);
-    updateMenu(val, caret, Math.min(selectionEnd, val.length));
-  };
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    applyInput(
-      e.target.value,
-      e.target.selectionStart,
-      e.target.selectionEnd,
-      (e.nativeEvent as InputEvent).isComposing,
-      (e.nativeEvent as InputEvent).inputType,
-    );
-  };
-
-  // Handle keyboard shortcuts and mention navigation.
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (hasSuggestionChoices && ["ArrowDown", "ArrowUp", "Tab", "Enter", "Escape"].includes(e.key))
-      return;
-    if (
-      showSuggestedUserMessage &&
-      e.key === "Tab" &&
-      !e.shiftKey &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey
-    ) {
-      e.preventDefault();
-      acceptSuggestedUserMessage();
-      return;
-    }
-    if (showSuggestedUserMessage && e.key === "Escape") {
-      e.preventDefault();
-      markSuggestedUserMessageConsumed();
-      return;
-    }
-
-    const hasModifier = e.shiftKey || e.ctrlKey || e.metaKey || e.altKey;
-    let historySession = composerHistoryRef.current;
-    if (historySession && historySession.groupId !== selectedGroupId) {
-      exitComposerHistory();
-      historySession = null;
-    }
-
-    if (historySession) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        exitComposerHistory();
-        return;
-      }
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !hasModifier) {
-        e.preventDefault();
-        const move = moveComposerHistory(historySession, e.key === "ArrowUp" ? "older" : "newer");
-        composerHistoryRef.current = move.session;
-        applyComposerHistoryText(move.text);
-        return;
-      }
-      if (!(["Shift", "Control", "Alt", "Meta"] as string[]).includes(e.key)) {
-        exitComposerHistory();
-      }
-    }
-
-    if (
-      e.key === "ArrowUp" &&
-      canStartComposerHistory({
-        composerText,
-        composerGroupSettled,
-        selectedGroupId,
-        busy,
-        menuOpen: showSlashMenu || showMentionMenu,
-        hasModifier,
-      })
-    ) {
-      const entries = buildComposerHistoryEntries(suggestionSourceMessages || recentMessages);
-      const session = startComposerHistory(entries, selectedGroupId, composerText);
-      if (session) {
-        e.preventDefault();
-        composerHistoryRef.current = session;
-        applyComposerHistoryText(getComposerHistoryText(session));
-        return;
-      }
-    }
-
-    if (e.key === "Enter" && (!showMentionMenu || visibleMentions.length === 0)) {
-      if (showSlashMenu) return;
-      if (isComposerSendKeystroke(e)) {
-        e.preventDefault();
-        if (canSend) onSendMessage();
-      }
-    } else if (e.key === "Escape") {
-      setShowMentionMenu(false);
-      clearActiveMention();
-      setShowSlashMenu(false);
-      onCancelReply();
-    }
-  };
-
-  const selectSlashCommand = (selected: SlashCommandItem | undefined) => {
-    if (!selected) return;
-    setComposerText(`/${selected.name} `);
-    setShowSlashMenu(false);
-    requestAnimationFrame(() => composerRef.current?.focus());
-  };
-
-  const plainChat = sharedChat && !fixedReply && !replyTarget?.toChet && !toTokens.length;
-  const canSend =
-    !sendInFlight &&
-    (!prefixOnlyDraft || composerFiles.length > 0) &&
-    getComposerCanSend({
-      composerText,
-      composerFilesCount: composerFiles.length,
-      recipientResolutionBusy: selectedGroupActorsHydrating || recipientActorsBusy,
-      messageMode: "send",
-      toTokens,
-    });
-
   const recentChatExcerpt = useMemo(
     () => buildRecentChatExcerptForVoicePrompt(recentMessages),
     [recentMessages],
   );
-
   const composerAssistantContext = useMemo<Record<string, unknown>>(
     () => ({
       recipients: thread ? thread.to.map((id) => `${thread.groupId}::${id}`) : toTokens,
@@ -904,50 +324,28 @@ export function ChatComposer({
     [focusComposerAfterSpeech, setComposerText],
   );
 
-  const fileDisabledReason = (() => {
-    if (!selectedGroupId) return t("selectGroupFirst");
-    if (busy === "send") return t("busy");
-    return t("attachFile");
-  })();
+  const fileDisabledReason = !selectedGroupId
+    ? t("selectGroupFirst")
+    : busy === "send"
+      ? t("busy")
+      : t("attachFile");
   const composerTextLayout = classNames(
     "whitespace-pre-wrap break-words",
-    compactViewport ? "py-1.5" : "py-2",
-    showSuggestedUserMessage ? "pl-11 pr-4" : compactViewport ? "px-2.5" : "px-4",
-  );
-  const compact = Boolean(
-    compactMode &&
-    selectedGroupId &&
-    composerGroupSettled &&
-    !keepExpanded &&
-    expandedGroup !== selectedGroupId &&
-    !composerFocused &&
-    !composerText &&
-    composerFiles.length === 0 &&
-    !replyTarget &&
-    !quotedPresentationRef &&
-    !quotedVoiceDocumentRef &&
-    !showSuggestedUserMessage &&
-    !showMentionMenu &&
-    !showSlashMenu &&
-    !voiceBlocksCompact &&
-    !busy &&
-    // The compact row has no Send key, so a send in flight keeps its spinner and
-    // the stop-upload key in view.
-    !sendInFlight &&
-    (!destGroupId || destGroupId === selectedGroupId),
+    layout.compactViewport ? "py-1.5" : "py-2",
+    suggested.showSuggestedUserMessage ? "pl-11 pr-4" : layout.compactViewport ? "px-2.5" : "px-4",
   );
   const isDirectMemberChat = Boolean(directRecipientId);
   const directMemberDisplayName =
     directRecipientName ||
     (directRecipientId ? memberNames.get(directRecipientId) || directRecipientId : "");
-  const memberWake =
+  const memberWake: DirectMemberWake =
     isDirectMemberChat &&
     composerGroupSettled &&
     !fixedReply &&
     (!destGroupId || destGroupId === selectedGroupId) &&
     !replyTarget?.toChet &&
     !parseSlashCommandInput(composerText, slashCommands)
-      ? directMemberWake
+      ? (directMemberWake ?? null)
       : null;
   const wakeOnSend = memberWake === "stopped";
   const sendShortcutLabel = "Enter";
@@ -957,82 +355,65 @@ export function ChatComposer({
         shortcut: sendShortcutLabel,
         defaultValue: "Send message ({{shortcut}})",
       });
-  const memberPlaceholder =
-    memberWake === "waking"
-      ? "workView.memberWaking"
-      : memberWake === "manual"
-        ? "workView.memberManualStart"
-        : wakeOnSend
-          ? "workView.memberWakeOnSend"
-          : "workView.directMemberPlaceholder";
+
   const nonInternalLocalActors = useMemo(
     () => actors.filter((a) => a.enabled !== false && !a.internal_kind),
     [actors],
   );
   const showTypingPlaceholder = Boolean(
-    !isPreviewUiStyle &&
+    !layout.isPreviewUiStyle &&
     !sharedChat &&
     !isDirectMemberChat &&
-    !compactViewport &&
+    !layout.compactViewport &&
     selectedGroupId &&
     composerGroupSettled &&
     busy !== "send" &&
     composerText.length === 0 &&
-    !showSuggestedUserMessage,
+    !suggested.showSuggestedUserMessage,
   );
   const sharedPlainTarget =
     plainChat &&
     unavailableRecipients.length === 0 &&
     (!destGroupId || destGroupId === selectedGroupId) &&
-    liveGroupMentionTokens.length === 0 &&
-    liveAgentMentionTokens.length === 0;
+    inputHandlers.liveGroupMentionTokens.length === 0 &&
+    inputHandlers.liveAgentMentionTokens.length === 0;
   const sharedDefaultRecipientId = String(sharedDefaultRecipient || "").trim();
   const sharedDefaultRecipientName =
     sharedPlainTarget && sharedDefaultRecipientId
       ? memberNames.get(sharedDefaultRecipientId) || sharedDefaultRecipientId
       : "";
-  const composerPlaceholder =
-    showSuggestedUserMessage || showTypingPlaceholder
-      ? ""
-      : isDirectMemberChat
-        ? t(memberPlaceholder, { name: directMemberDisplayName })
-        : sharedChat
-          ? sharedDefaultRecipientName
-            ? t("sharedChat.placeholderDefault", { name: sharedDefaultRecipientName })
-            : t(sharedPlainTarget ? "sharedChat.placeholder" : "messagePlaceholder")
-          : compactViewport
-            ? t("messagePlaceholder")
-            : isPreviewUiStyle
-              ? t("composerPromptTask")
-              : t("messagePlaceholderDesktop");
-  useLayoutEffect(() => {
-    onCompactChange?.({ groupId: selectedGroupId, compact });
-  }, [compact, onCompactChange, selectedGroupId]);
-  // Recording keeps its stop key in view, and an open menu stays where it is being used.
-  const held = voiceBlocksCompact || showSlashMenu || showMentionMenu;
-  useLayoutEffect(() => {
-    onHoldChange?.({ groupId: selectedGroupId, held });
-  }, [held, onHoldChange, selectedGroupId]);
+  const composerPlaceholder = resolveComposerPlaceholder({
+    t,
+    showSuggestedUserMessage: suggested.showSuggestedUserMessage,
+    showTypingPlaceholder,
+    isDirectMemberChat,
+    memberWake,
+    wakeOnSend,
+    directMemberDisplayName,
+    sharedChat,
+    sharedDefaultRecipientName,
+    sharedPlainTarget,
+    compactViewport: layout.compactViewport,
+    isPreviewUiStyle: layout.isPreviewUiStyle,
+  });
+
   const visibleUnavailableRecipients =
     selectedGroupActorsHydrating || recipientActorsBusy ? [] : unavailableRecipients;
   // Delivery to a member on a retired runtime is on hold; say so where the recipients are
   // chosen, with the way to switch. With no recipient chosen, the message goes to the Foreman.
-  const retiredRecipients = useMemo(() => {
-    if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return [];
-    if (directRecipientId) {
-      return actors.filter(
-        (actor) => actor.runtime_retired === true && actor.id === directRecipientId,
-      );
-    }
-    const toForeman = (!sharedChat && toTokens.length === 0) || toTokens.includes("@foreman");
-    return actors.filter(
-      (actor) =>
-        actor.runtime_retired === true &&
-        (toTokens.includes(actor.id) ||
-          toTokens.includes("@all") ||
-          (actor.role === "foreman" ? toForeman : toTokens.includes("@peers"))),
-    );
-  }, [actors, destGroupId, directRecipientId, selectedGroupId, fixedReply, toTokens, sharedChat]);
+  const retiredRecipients = useMemo(
+    () =>
+      resolveRetiredRecipients({
+        actors,
+        destGroupId,
+        directRecipientId,
+        selectedGroupId,
+        fixedReply,
+        toTokens,
+        sharedChat,
+      }),
+    [actors, destGroupId, directRecipientId, selectedGroupId, fixedReply, toTokens, sharedChat],
+  );
   const recipientTitles =
     fixedReply || isDirectMemberChat
       ? []
@@ -1043,23 +424,6 @@ export function ChatComposer({
   const compactRecipients = recipientTitles.length
     ? `${recipientTitles[0]}${recipientTitles.length > 1 ? ` +${recipientTitles.length - 1}` : ""}`
     : "";
-  useComposerTextareaAutoResize({
-    composerRef,
-    value: composerText,
-    minHeight: compact ? 36 : minComposerHeight,
-    maxHeight: compact ? 36 : maxComposerHeight,
-  });
-
-  const focusSelectedRecipient = () => {
-    requestAnimationFrame(() => {
-      const row = footerRef.current?.querySelector<HTMLElement>("[data-composer-recipient-row]");
-      (
-        row?.querySelector<HTMLButtonElement>("[data-unavailable-recipient]") ||
-        row?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ||
-        row?.querySelector<HTMLButtonElement>("button")
-      )?.focus();
-    });
-  };
 
   const attachDisabled = !selectedGroupId || busy === "send";
   const isSingleActorDefaultRoute =
@@ -1067,157 +431,35 @@ export function ChatComposer({
     nonInternalLocalActors.length <= 1 &&
     toTokens.length === 0 &&
     visibleUnavailableRecipients.length === 0;
-  // 与 Chet 输入栏一致：仅当目标成员唯一且属于本机工作组时，展示当前引擎、模型与思考强度。
-  const primaryTargetActor = useMemo(() => {
-    if (fixedReply || (destGroupId && destGroupId !== selectedGroupId)) return null;
-    if (directRecipientId) {
-      return actors.find((actor) => actor.id === directRecipientId) ?? null;
-    }
-    if (toTokens.length > 0) {
-      if (toTokens.length !== 1) return null;
-      const token = toTokens[0];
-      if (!token.startsWith("@")) {
-        return actors.find((actor) => actor.id === token) ?? null;
-      }
-      if (token === "@foreman") {
-        return nonInternalLocalActors.find((actor) => actor.role === "foreman") ?? null;
-      }
-      if (token === "@all" && nonInternalLocalActors.length === 1) {
-        return nonInternalLocalActors[0];
-      }
-      return null;
-    }
-    if (sharedChat) {
-      return sharedDefaultRecipientId
-        ? (actors.find((actor) => actor.id === sharedDefaultRecipientId) ?? null)
-        : null;
-    }
-    if (nonInternalLocalActors.length === 1) return nonInternalLocalActors[0];
-    return nonInternalLocalActors.find((actor) => actor.role === "foreman") ?? null;
-  }, [
+
+  const { composerRuntimeTarget, handleSaveActorQuickModel } = useComposerRuntimeTarget({
     actors,
+    nonInternalLocalActors,
     destGroupId,
     directRecipientId,
     fixedReply,
-    nonInternalLocalActors,
     selectedGroupId,
     sharedChat,
     sharedDefaultRecipientId,
     toTokens,
-  ]);
-  const composerRuntimeTarget = useMemo(() => {
-    if (!primaryTargetActor) return null;
-    const runtime = String(
-      primaryTargetActor.effective_runtime || primaryTargetActor.runtime || "",
-    ).trim();
-    if (!runtime) return null;
-    const actorTitle = memberNames.get(primaryTargetActor.id) || primaryTargetActor.id;
-    const canSwitch =
-      !webReadOnly &&
-      !primaryTargetActor.runtime_retired &&
-      Boolean(selectedGroupId) &&
-      canSwitchActorModel(primaryTargetActor);
-    return {
-      actor: primaryTargetActor,
-      runtime,
-      runtimeMode: primaryTargetActor.effective_runtime_mode || primaryTargetActor.runtime_mode,
-      command: actorCommandIsCurrent(primaryTargetActor) ? primaryTargetActor.command : null,
-      effectiveModel: primaryTargetActor.effective_model ?? null,
-      effectiveEffort: primaryTargetActor.effective_effort ?? null,
-      actorTitle,
-      canSwitch,
-      running: Boolean(primaryTargetActor.running),
-    };
-  }, [memberNames, primaryTargetActor, selectedGroupId, webReadOnly]);
-  const handleSaveActorQuickModel = useCallback(
-    async (nextCommand: string, options?: { allowDiscardBusy?: boolean }) => {
-      if (!selectedGroupId || !composerRuntimeTarget) {
-        return { ok: false as const, error: t("common:error") };
-      }
-      const { actor, running } = composerRuntimeTarget;
-      const result = await saveActorModel(
-        selectedGroupId,
-        actor,
-        running,
-        nextCommand,
-        Boolean(options?.allowDiscardBusy),
-        (key) => t(key),
-      );
-      if (!result.ok) return result;
-      if (result.restart) {
-        const restartResponse = await restartActor(selectedGroupId, actor.id);
-        if (!restartResponse.ok) {
-          void useGroupStore.getState().refreshActors(selectedGroupId);
-          return { ok: false as const, error: formatDaemonError(restartResponse.error) };
-        }
-      }
-      await useGroupStore.getState().refreshActors(selectedGroupId);
-      return { ok: true as const };
-    },
-    [composerRuntimeTarget, selectedGroupId, t],
-  );
-  const composerToolButtonClassName = classNames(
-    "relative flex h-8 w-8 !min-h-8 !min-w-8 shrink-0 items-center justify-center rounded-full text-[var(--color-text-secondary)] transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[''] disabled:cursor-not-allowed disabled:text-[var(--color-text-tertiary)] disabled:opacity-60 @min-[480px]/composer:h-9 @min-[480px]/composer:w-9 @min-[480px]/composer:!min-h-9 @min-[480px]/composer:!min-w-9 @min-[480px]/composer:after:inset-0",
-    !attachDisabled
-      ? isDark
-        ? "hover:bg-white/10 hover:text-[var(--color-text-primary)]"
-        : "hover:bg-black/5 hover:text-gray-800"
-      : "",
-  );
+    memberNames,
+    webReadOnly,
+  });
+
   return (
     <footer
-      ref={footerRef}
-      data-composer-compact={compact ? "true" : undefined}
+      ref={layout.footerRef}
+      data-composer-compact={layout.compact ? "true" : undefined}
       data-single-actor-group={isSingleActorDefaultRoute ? "true" : undefined}
-      onPointerDownCapture={(event) => {
-        if (
-          compactMode &&
-          event.target instanceof Element &&
-          event.currentTarget.contains(event.target) &&
-          event.target.closest("button, [data-composer-attach]")
-        ) {
-          // The compact chip leaves the DOM as soon as the row expands, before
-          // a touch click fires. Restore focus after that row is rendered.
-          if (compact && event.target.closest(".compact-composer-recipients")) {
-            setExpandedGroup(selectedGroupId);
-            focusSelectedRecipient();
-          } else if (!compact) {
-            // Keep an already expanded row open while focus moves from the
-            // textarea to a recipient, attachment, or voice control.
-            setExpandedGroup(selectedGroupId);
-          }
-        }
-      }}
-      onClickCapture={(event) => {
-        // 紧凑态下点击原生 <label data-composer-attach> 或模型快切胶囊不在此刻触发展开重排，
-        // 避免 iOS Safari/WKWebView 吞掉系统文件选择器手势或导致模型快切浮层锚点跳动。
-        if (
-          compact &&
-          event.target instanceof Element &&
-          event.target.closest("button") &&
-          !event.target.closest("[data-composer-attach]") &&
-          !event.target.closest("[data-composer-runtime-pill]")
-        ) {
-          // Let the first tap reach the compact control before the layout moves.
-          setExpandedGroup(selectedGroupId);
-        }
-      }}
-      onBlurCapture={(event) => {
-        const next = event.relatedTarget;
-        if (
-          next instanceof Element &&
-          !event.currentTarget.contains(next) &&
-          !next.closest('[role="dialog"], [role="menu"], [role="listbox"]')
-        ) {
-          afterTap(() => setExpandedGroup(""));
-        }
-      }}
+      onPointerDownCapture={layout.onFooterPointerDownCapture}
+      onClickCapture={layout.onFooterClickCapture}
+      onBlurCapture={layout.onFooterBlurCapture}
       className={classNames(
         "relative z-40 flex-shrink-0 px-2 sm:px-4",
         // 手机软键盘弹起时不再保留底部 Home Indicator 安全区，避免键盘上方出现一大块死空白。
-        compactMode && composerFocused
+        layout.compactMode && layout.composerFocused
           ? "pt-1 pb-1.5"
-          : compactMode
+          : layout.compactMode
             ? "pt-1 pb-[max(0.375rem,env(safe-area-inset-bottom,0px))]"
             : "pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]",
         "bg-[var(--color-chat-bg)]",
@@ -1228,14 +470,14 @@ export function ChatComposer({
           <AppNoticeFeedback notice={composerNotice} dismissNotice={dismissNotice} nearComposer />
         </div>
       ) : null}
-      {!compactMode ? (
-        <ComposerResizeHandle {...composerResize} label={t("layout:resizeComposer")} />
+      {!layout.compactMode ? (
+        <ComposerResizeHandle {...layout.composerResize} label={t("layout:resizeComposer")} />
       ) : null}
       <div
         data-composer-surface
         className={classNames(
           "@container/composer chat-reading-width rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-panel-bg)] shadow-sm transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--color-border-secondary)] motion-reduce:transition-none",
-          compactMode ? "px-1 pt-0.5" : "px-1.5 pt-1",
+          layout.compactMode ? "px-1 pt-0.5" : "px-1.5 pt-1",
         )}
       >
         <ComposerFailedSends groupId={selectedGroupId} isDark={isDark} />
@@ -1251,55 +493,14 @@ export function ChatComposer({
           />
         )}
 
-        {quotedPresentationRef && (
-          <div className="mx-1 mb-0.5 flex items-center gap-1.5 border-b border-[var(--glass-border-subtle)]/70 px-2 py-1.5 text-xs text-[var(--color-text-secondary)]">
-            <span className="shrink-0 font-medium text-[var(--color-text-primary)]">
-              {t("presentationQuotedViewLabel", { defaultValue: "Quoted view" })}
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate opacity-80"
-              title={quotedPresentationRef.title || quotedPresentationRefLabel}
-            >
-              {quotedPresentationRefLabel}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 !h-7 !w-7 !min-h-7 !min-w-7 inline-flex items-center justify-center rounded-full text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
-              onClick={onClearQuotedPresentationRef}
-              title={t("presentationRemoveQuotedView", { defaultValue: "Remove quoted view" })}
-              aria-label={t("presentationRemoveQuotedView", { defaultValue: "Remove quoted view" })}
-            >
-              <CloseIcon size={13} />
-            </button>
-          </div>
-        )}
-
-        {quotedVoiceDocumentRef && (
-          <div className="mx-1 mb-0.5 flex items-center gap-1.5 border-b border-[var(--glass-border-subtle)]/70 px-2 py-1.5 text-xs text-[var(--color-text-secondary)]">
-            <span className="shrink-0 font-medium text-[var(--color-text-primary)]">
-              {t("voiceSecretaryQuotedDocumentLabel", { defaultValue: "Quoted document" })}
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate opacity-80"
-              title={quotedVoiceDocumentRef.document_path}
-            >
-              {quotedVoiceDocumentRefLabel}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 !h-7 !w-7 !min-h-7 !min-w-7 inline-flex items-center justify-center rounded-full text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--glass-tab-bg-hover)] hover:text-[var(--color-text-primary)]"
-              onClick={onClearQuotedVoiceDocumentRef}
-              title={t("voiceSecretaryRemoveQuotedDocument", {
-                defaultValue: "Remove quoted document",
-              })}
-              aria-label={t("voiceSecretaryRemoveQuotedDocument", {
-                defaultValue: "Remove quoted document",
-              })}
-            >
-              <CloseIcon size={13} />
-            </button>
-          </div>
-        )}
+        <ComposerQuotedRefs
+          quotedPresentationRef={quotedPresentationRef}
+          quotedPresentationRefLabel={quotedPresentationRefLabel}
+          onClearQuotedPresentationRef={onClearQuotedPresentationRef}
+          quotedVoiceDocumentRef={quotedVoiceDocumentRef}
+          quotedVoiceDocumentRefLabel={quotedVoiceDocumentRefLabel}
+          onClearQuotedVoiceDocumentRef={onClearQuotedVoiceDocumentRef}
+        />
 
         <ComposerFileTray
           groupId={selectedGroupId}
@@ -1349,331 +550,104 @@ export function ChatComposer({
             />
           )}
           <div className="relative flex min-w-0 flex-1 flex-col" data-composer-inner>
-            {retiredRecipients.length > 0 ? (
-              <p
-                data-composer-retired-recipients
-                className="flex flex-wrap items-center gap-x-2 px-3 pb-1 text-xs text-[var(--color-text-secondary)]"
-              >
-                <span>
-                  {t("retiredRecipients", {
-                    names: retiredRecipients
-                      .map((actor) => memberNames.get(actor.id) || actor.id)
-                      .join(", "),
-                  })}
-                </span>
-                <button
-                  type="button"
-                  className="!min-h-0 !min-w-0 font-medium text-[var(--color-text-primary)] underline underline-offset-2"
-                  onClick={() => useModalStore.getState().openActorEditor(retiredRecipients[0])}
-                >
-                  {t("retiredRecipientsAction")}
-                </button>
-              </p>
-            ) : null}
+            <ComposerInputField
+              isDark={isDark}
+              selectedGroupId={selectedGroupId}
+              compact={layout.compact}
+              sharedChat={sharedChat}
+              memberWake={memberWake}
+              composerRef={composerRef}
+              composerText={composerText}
+              composerPlaceholder={composerPlaceholder}
+              composerTextLayout={composerTextLayout}
+              composerScrollTop={inputHandlers.composerScrollTop}
+              setComposerScrollTop={inputHandlers.setComposerScrollTop}
+              composerFocused={layout.composerFocused}
+              setComposerFocused={layout.setComposerFocused}
+              composerFontSize={layout.composerFontSize}
+              composerLineHeight={layout.composerLineHeight}
+              expandedMinHeight={layout.expandedMinHeight}
+              expandedMaxHeight={layout.expandedMaxHeight}
+              hintMinHeight={layout.hintMinHeight}
+              setHintMinHeight={layout.setHintMinHeight}
+              showTypingPlaceholder={showTypingPlaceholder}
+              composerHelpId={composerHelpId}
+              sendShortcutLabel={sendShortcutLabel}
+              pathRoot={pathRoot}
+              retiredRecipients={retiredRecipients}
+              memberNames={memberNames}
+              recipientTitles={recipientTitles}
+              compactRecipients={compactRecipients}
+              onExpandCompactRecipients={layout.expandCompactRecipients}
+              setVoiceStatusTarget={setVoiceStatusTarget}
+              liveGroupMentionTokens={inputHandlers.liveGroupMentionTokens}
+              liveAgentMentionTokens={inputHandlers.liveAgentMentionTokens}
+              draftTaskTokens={inputHandlers.draftTaskTokens}
+              visibleMentions={inputHandlers.visibleMentions}
+              slashSuggestions={inputHandlers.slashSuggestions}
+              visibleSlashSuggestions={inputHandlers.visibleSlashSuggestions}
+              hasMoreSlashSuggestions={inputHandlers.hasMoreSlashSuggestions}
+              loadMoreSlashCommands={inputHandlers.loadMoreSlashCommands}
+              hasSuggestionChoices={inputHandlers.hasSuggestionChoices}
+              suggestionAnchor={inputHandlers.suggestionAnchor}
+              showMentionMenu={showMentionMenu}
+              setShowMentionMenu={setShowMentionMenu}
+              showSlashMenu={inputHandlers.showSlashMenu}
+              setShowSlashMenu={inputHandlers.setShowSlashMenu}
+              connectMentionStatus={connectMentionStatus}
+              onSelectMention={inputHandlers.selectMention}
+              onSelectSlashCommand={inputHandlers.selectSlashCommand}
+              clearActiveMention={inputHandlers.clearActiveMention}
+              rememberSelection={inputHandlers.rememberSelection}
+              updateMenu={inputHandlers.updateMenu}
+              setMentionComposing={inputHandlers.setMentionComposing}
+              exitComposerHistory={exitComposerHistory}
+              handlePaste={inputHandlers.handlePaste}
+              handleChange={inputHandlers.handleChange}
+              handleKeyDown={inputHandlers.handleKeyDown}
+              showSuggestedUserMessage={suggested.showSuggestedUserMessage}
+              suggestedUserMessage={suggested.suggestedUserMessage}
+              suggestedUserMessageHelpId={suggested.suggestedUserMessageHelpId}
+              suggestedUserMessageHintLabel={suggested.suggestedUserMessageHintLabel}
+              suggestedUserMessageUseLabel={suggested.suggestedUserMessageUseLabel}
+              acceptSuggestedUserMessage={suggested.acceptSuggestedUserMessage}
+            />
 
-            <div ref={setVoiceStatusTarget} data-voice-mobile-status-slot />
-
-            {/* Row 2 — Textarea */}
-            <div className="relative min-w-0 flex-1" data-composer-input>
-              {compact && !sharedChat && compactRecipients ? (
-                <button
-                  type="button"
-                  className="compact-composer-recipients"
-                  aria-label={`${t("to", "To")}: ${recipientTitles.join(", ")}`}
-                  title={recipientTitles.join(", ")}
-                  onClick={() => {
-                    setExpandedGroup(selectedGroupId);
-                    focusSelectedRecipient();
-                  }}
-                >
-                  <span>{compactRecipients}</span>
-                </button>
-              ) : null}
-              {liveGroupMentionTokens.length ||
-              liveAgentMentionTokens.length ||
-              draftTaskTokens.length ? (
-                <ComposerMentionOverlay
-                  text={composerText}
-                  groupTokens={liveGroupMentionTokens}
-                  agentTokens={liveAgentMentionTokens}
-                  taskTokens={draftTaskTokens}
-                  pathRoot={pathRoot}
-                  scrollTop={composerScrollTop}
-                  textLayout={composerTextLayout}
-                  minHeight={expandedMinHeight}
-                  maxHeight={expandedMaxHeight}
-                  fontSize={composerFontSize}
-                  lineHeight={composerLineHeight}
-                />
-              ) : null}
-              <ComposerTriggerMenu
-                fieldRef={composerRef}
-                text={composerText}
-                mentions={visibleMentions}
-                commands={slashSuggestions}
-                onMention={selectMention}
-                onCommand={selectSlashCommand}
-                open={hasSuggestionChoices}
-                loading={showMentionMenu && connectMentionStatus === "loading"}
-                onDismiss={() => {
-                  setShowMentionMenu(false);
-                  setShowSlashMenu(false);
-                  clearActiveMention();
-                }}
-              >
-                <TriggerMenuInput
-                  ref={composerRef as RefObject<HTMLTextAreaElement>}
-                  className={classNames(
-                    "relative w-full bg-transparent border-none resize-none overflow-y-auto scrollbar-hide focus:outline-none focus:ring-0 focus-visible:shadow-none text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]",
-                    composerTextLayout,
-                    compact &&
-                      memberWake &&
-                      "placeholder:whitespace-nowrap placeholder:text-ellipsis",
-                  )}
-                  style={{
-                    minHeight: compact
-                      ? "36px"
-                      : showTypingPlaceholder
-                        ? `max(${hintMinHeight}px, ${expandedMinHeight})`
-                        : expandedMinHeight,
-                    maxHeight: compact ? "36px" : expandedMaxHeight,
-                    fontSize: `${composerFontSize}px`,
-                    lineHeight: `${composerLineHeight}px`,
-                    border: "none",
-                    outline: "none",
-                    boxShadow: "none",
-                    // 紧凑态保持完整宽度单行输入，纵向居中贴合下方统一工具栏。
-                    ...(compact
-                      ? { padding: `${Math.max(0, (36 - composerLineHeight) / 2)}px 10px` }
-                      : {}),
-                  }}
-                  placeholder={composerPlaceholder}
-                  rows={1}
-                  value={composerText}
-                  onPaste={handlePaste}
-                  onBeforeInput={(event) => rememberSelection(event.currentTarget)}
-                  onChange={handleChange}
-                  onCompositionStart={() => setMentionComposing(true)}
-                  onCompositionEnd={() => setMentionComposing(false)}
-                  onKeyDown={handleKeyDown}
-                  onKeyDownCapture={(event) => {
-                    // Safari can report an IME confirmation as Enter with keyCode 229.
-                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-                      event.stopPropagation();
-                    }
-                  }}
-                  onPointerDown={exitComposerHistory}
-                  onSelect={(event) => {
-                    const input = event.currentTarget;
-                    rememberSelection(input);
-                    if (showMentionMenu)
-                      updateMenu(input.value, input.selectionStart, input.selectionEnd);
-                  }}
-                  onScroll={(event) => setComposerScrollTop(event.currentTarget.scrollTop)}
-                  onFocus={() => setComposerFocused(true)}
-                  onBlur={() => {
-                    afterTap(() =>
-                      setComposerFocused(document.activeElement === composerRef.current),
-                    );
-                    setTimeout(() => {
-                      const field = composerRef.current;
-                      if (field && field.ownerDocument.activeElement !== field)
-                        setShowMentionMenu(false);
-                    }, 150);
-                  }}
-                  aria-label={t("messageInput")}
-                  aria-describedby={[composerHelpId, suggestedUserMessageHelpId]
-                    .filter(Boolean)
-                    .join(" ")}
-                />
-                {showTypingPlaceholder && (
-                  <ComposerTypingPlaceholder
-                    key={selectedGroupId}
-                    focused={composerFocused}
-                    fontSize={composerFontSize}
-                    lineHeight={composerLineHeight}
-                    onHeightChange={setHintMinHeight}
-                  />
-                )}
-                {showSuggestedUserMessage && suggestedUserMessage ? (
-                  <button
-                    type="button"
-                    className={classNames(
-                      "absolute left-3 top-3 z-10 flex h-6 w-6 !min-h-0 !min-w-0 items-center justify-center rounded-md transition-colors after:absolute after:-inset-1.5 after:content-['']",
-                      isDark
-                        ? "text-white/45 hover:bg-white/10 hover:text-white/75"
-                        : "text-gray-400 hover:bg-black/[0.06] hover:text-gray-600",
-                    )}
-                    onClick={acceptSuggestedUserMessage}
-                    aria-label={suggestedUserMessageUseLabel}
-                    title={suggestedUserMessageUseLabel}
-                  >
-                    <SparklesIcon size={14} aria-hidden="true" />
-                  </button>
-                ) : null}
-                {showSuggestedUserMessage && suggestedUserMessage ? (
-                  <div
-                    className={classNames(
-                      "pointer-events-none absolute inset-x-0 top-0 overflow-hidden py-3 pl-11 pr-4 whitespace-pre-wrap",
-                      isDark ? "text-white/22" : "text-gray-400/80",
-                    )}
-                    style={{
-                      maxHeight: expandedMaxHeight,
-                      fontSize: `${composerFontSize}px`,
-                      lineHeight: `${composerLineHeight}px`,
-                    }}
-                    aria-hidden="true"
-                  >
-                    {suggestedUserMessage.text}
-                  </div>
-                ) : null}
-                {showSuggestedUserMessage && suggestedUserMessageHelpId ? (
-                  <span id={suggestedUserMessageHelpId} className="sr-only">
-                    {suggestedUserMessageHintLabel}
-                  </span>
-                ) : null}
-
-                <ComposerSuggestionPopup
-                  active={hasSuggestionChoices}
-                  anchor={suggestionAnchor}
-                  commands={showSlashMenu}
-                  onLoadMore={
-                    showSlashMenu && hasMoreSlashSuggestions ? loadMoreSlashCommands : undefined
-                  }
-                >
-                  {showSlashMenu ? (
-                    <SlashCommandMenu
-                      isDark={isDark}
-                      suggestions={visibleSlashSuggestions}
-                      onLoadMore={hasMoreSlashSuggestions ? loadMoreSlashCommands : undefined}
-                      loadMoreLabel={t("slashCommandLoadMore", { defaultValue: "Scroll for more" })}
-                    />
-                  ) : (
-                    <ChatMentionMenu items={visibleMentions} status={connectMentionStatus} />
-                  )}
-                </ComposerSuggestionPopup>
-                {showMentionMenu && !visibleMentions.length && connectMentionStatus && (
-                  <div
-                    role="status"
-                    data-lcd-menu
-                    className="glass-panel absolute bottom-full left-2 z-30 mb-3 rounded-xl px-4 py-2 text-xs"
-                  >
-                    {t(
-                      connectMentionStatus === "loading"
-                        ? "connectMentionLoading"
-                        : "connectMentionIncomplete",
-                    )}
-                  </div>
-                )}
-              </ComposerTriggerMenu>
-            </div>
-            <span id={composerHelpId} className="sr-only">
-              {t("composerPromptSkill")} {t("composerPromptActor")} {t("composerPromptGroup")}{" "}
-              {t("composerSendShortcut", { shortcut: sendShortcutLabel })}
-            </span>
             {/* Row 3 — Action bar */}
-            <div
-              data-composer-action-bar
-              className={classNames(
-                "flex flex-nowrap items-center justify-between gap-1.5 px-1.5 @max-[320px]/composer:gap-1 @max-[320px]/composer:px-1 @min-[480px]/composer:gap-2 @min-[480px]/composer:px-2",
-                compactViewport ? "pb-1.5 pt-0.5" : "pb-2 pt-1",
-              )}
-            >
-              <div
-                data-composer-action-group
-                className="flex min-w-0 shrink-0 items-center gap-1 @min-[480px]/composer:flex-1 @min-[480px]/composer:gap-1.5"
-              >
-                <label
-                  htmlFor={attachDisabled ? undefined : fileInputId}
-                  role="button"
-                  tabIndex={attachDisabled ? -1 : 0}
-                  data-composer-attach
-                  aria-disabled={attachDisabled || undefined}
-                  aria-label={t("attachFile")}
-                  title={fileDisabledReason}
-                  className={classNames(
-                    composerToolButtonClassName,
-                    attachDisabled
-                      ? "pointer-events-none cursor-not-allowed text-[var(--color-text-tertiary)] opacity-60"
-                      : "cursor-pointer",
-                  )}
-                  onKeyDown={(event) => {
-                    if (attachDisabled) return;
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      fileInputRef.current?.click();
-                    }
-                  }}
-                >
-                  <AttachmentIcon size={18} aria-hidden="true" />
-                </label>
-
-                <div data-composer-voice className="min-w-0 shrink-0 @min-[480px]/composer:shrink">
-                  <LazyVoiceSecretaryComposerControl
-                    isDark={isDark}
-                    selectedGroupId={selectedGroupId}
-                    busy={busy}
-                    disabled={!selectedGroupId || busy === "send" || !composerGroupSettled}
-                    variant="assistantRow"
-                    statusPortalTarget={voiceStatusTarget}
-                    captureMode={voiceCaptureMode}
-                    onCaptureModeChange={setVoiceCaptureMode}
-                    hasComposerText={Boolean(composerText.trim())}
-                    composerContext={composerAssistantContext}
-                    onQuoteDocument={onQuoteVoiceDocumentRef}
-                    onPromptDraft={fillPromptDraftFromSpeech}
-                    onFocusComposer={focusComposerAfterSpeech}
-                    onCompactBlockChange={setVoiceBlocksCompact}
-                  />
-                </div>
-              </div>
-
-              {memberWake === "waking" ? (
-                <span role="status" className="sr-only">
-                  {t("workView.memberWaking", { name: directMemberDisplayName })}
-                </span>
-              ) : null}
-              <div
-                data-composer-trailing
-                className="ml-auto flex min-w-0 flex-initial items-center gap-1.5 @min-[480px]/composer:ml-0 @min-[480px]/composer:shrink-0"
-              >
-                {composerRuntimeTarget ? (
-                  <ComposerModelQuickSwitch
-                    key={JSON.stringify([
-                      selectedGroupId,
-                      composerRuntimeTarget.actor.id,
-                      composerRuntimeTarget.actor.generation,
-                      composerRuntimeTarget.runtime,
-                    ])}
-                    runtime={composerRuntimeTarget.runtime}
-                    runtimeMode={composerRuntimeTarget.runtimeMode}
-                    command={composerRuntimeTarget.command}
-                    modelLabel={composerRuntimeTarget.actor.model_label}
-                    effectiveModel={composerRuntimeTarget.effectiveModel}
-                    effectiveEffort={composerRuntimeTarget.effectiveEffort}
-                    subjectLabel={composerRuntimeTarget.actorTitle}
-                    canSwitch={composerRuntimeTarget.canSwitch}
-                    running={composerRuntimeTarget.running}
-                    disabled={!selectedGroupId || busy === "send"}
-                    pillAttribute="data-composer-runtime-pill"
-                    onSaveCommand={
-                      composerRuntimeTarget.canSwitch ? handleSaveActorQuickModel : undefined
-                    }
-                  />
-                ) : null}
-                <ComposerSendControl
-                  wakeOnSend={wakeOnSend}
-                  onSend={onSendMessage}
-                  busy={busy === "send" || sendInFlight}
-                  onStopUploadWaiting={uploadInFlight ? onStopUploadWaiting : undefined}
-                  canStopActiveTurn={canStopActiveTurn}
-                  stoppingActiveTurn={stoppingActiveTurn}
-                  onStopActiveTurn={onStopActiveTurn}
-                  canSend={canSend}
-                  title={sendButtonTitle}
-                />
-              </div>
-            </div>
+            <ComposerActionBar
+              isDark={isDark}
+              compactViewport={layout.compactViewport}
+              selectedGroupId={selectedGroupId}
+              busy={busy}
+              composerGroupSettled={composerGroupSettled}
+              composerText={composerText}
+              fileInputId={fileInputId}
+              fileInputRef={fileInputRef}
+              attachDisabled={attachDisabled}
+              fileDisabledReason={fileDisabledReason}
+              voiceStatusTarget={voiceStatusTarget}
+              voiceCaptureMode={voiceCaptureMode}
+              setVoiceCaptureMode={setVoiceCaptureMode}
+              composerAssistantContext={composerAssistantContext}
+              onQuoteVoiceDocumentRef={onQuoteVoiceDocumentRef}
+              fillPromptDraftFromSpeech={fillPromptDraftFromSpeech}
+              focusComposerAfterSpeech={focusComposerAfterSpeech}
+              setVoiceBlocksCompact={layout.setVoiceBlocksCompact}
+              memberWake={memberWake}
+              directMemberDisplayName={directMemberDisplayName}
+              composerRuntimeTarget={composerRuntimeTarget}
+              onSaveActorQuickModel={handleSaveActorQuickModel}
+              wakeOnSend={wakeOnSend}
+              onSendMessage={onSendMessage}
+              sendInFlight={sendInFlight}
+              uploadInFlight={uploadInFlight}
+              onStopUploadWaiting={onStopUploadWaiting}
+              canStopActiveTurn={canStopActiveTurn}
+              stoppingActiveTurn={stoppingActiveTurn}
+              onStopActiveTurn={onStopActiveTurn}
+              canSend={canSend}
+              sendButtonTitle={sendButtonTitle}
+            />
           </div>
         </div>
       </div>
