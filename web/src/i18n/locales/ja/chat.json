@@ -1402,7 +1402,11 @@
     "modeAll": "内部連携を折りたたむ",
     "showEarlier": "さらに古い {{count}} 件を表示（残り {{remaining}} 件）",
     "showEarlierRemaining": "古い {{count}} 件を表示",
-    "showAll": "すべて表示"
+    "showAll": "すべて表示",
+    "fallbackTitle": "内部連携が落ち着きました · あなた宛ての要約返信はまだありません",
+    "fallbackExpandAll": "すべて展開 ({{count}})",
+    "fallbackCount": "{{count}} 件",
+    "fallbackMoreTopics": "他に {{count}} 件の折りたたまれた話題があります"
   },
   "crossGroupExpand": "全文を表示",
   "crossGroupCollapse": "折りたたむ",

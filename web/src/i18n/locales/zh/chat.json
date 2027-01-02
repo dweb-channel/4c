@@ -1402,7 +1402,11 @@
     "modeAll": "折叠内部协作",
     "showEarlier": "显示更早 {{count}} 条（还有 {{remaining}} 条）",
     "showEarlierRemaining": "显示更早 {{count}} 条",
-    "showAll": "全部显示"
+    "showAll": "全部显示",
+    "fallbackTitle": "内部协作已暂告一段落 · 尚未收到面向你的汇总回复",
+    "fallbackExpandAll": "展开全部 ({{count}})",
+    "fallbackCount": "{{count}} 条",
+    "fallbackMoreTopics": "另有 {{count}} 条较早折叠话题"
   },
   "crossGroupExpand": "展开全文",
   "crossGroupCollapse": "收起",

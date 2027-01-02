@@ -10,6 +10,7 @@ import {
 } from "../virtualMessageListHelpers";
 import type { ShowMoreUpdates, ToggleUpdate } from "../timelineUpdates/UpdateFold";
 import { VirtualMessageRow } from "./VirtualMessageRow";
+import { ChatterFallbackDigestCard } from "./ChatterFallbackDigestCard";
 import {
   computeMessageTurnDurations,
   getMessageRowGrouping,
@@ -158,24 +159,38 @@ export function MessageRows({
     );
   };
 
+  const fallbackDigest = (
+    <ChatterFallbackDigestCard
+      messages={messages}
+      displayNameMap={sharedNames?.names ?? displayNameMap}
+      groupId={groupId}
+      groupLabelById={groupLabelById}
+      taskById={taskById}
+      onToggleUpdate={onToggleUpdate}
+    />
+  );
+
   if (shouldVirtualize) {
     return (
-      <div
-        ref={contentRef}
-        className="chat-reading-width"
-        data-message-column
-        style={{
-          height: `${totalVirtualSize}px`,
-          width: "100%",
-          position: "relative",
-          contain: "layout paint",
-          // Paint containment clips at the column edge; let rows paint into the gutter as a
-          // short list does, for the ink bar of a message a jump lands on (lcd.css).
-          overflowClipMargin: "0.5rem",
-        }}
-      >
-        {virtualItems.map(({ index, key, start }) => renderRow(index, key, start))}
-      </div>
+      <>
+        <div
+          ref={contentRef}
+          className="chat-reading-width"
+          data-message-column
+          style={{
+            height: `${totalVirtualSize}px`,
+            width: "100%",
+            position: "relative",
+            contain: "layout paint",
+            // Paint containment clips at the column edge; let rows paint into the gutter as a
+            // short list does, for the ink bar of a message a jump lands on (lcd.css).
+            overflowClipMargin: "0.5rem",
+          }}
+        >
+          {virtualItems.map(({ index, key, start }) => renderRow(index, key, start))}
+        </div>
+        <div className="chat-reading-width empty:hidden">{fallbackDigest}</div>
+      </>
     );
   }
 
@@ -187,6 +202,7 @@ export function MessageRows({
       style={{ marginTop: nonVirtualTopMargin }}
     >
       {messages.map((message, index) => renderRow(index, getStableMessageKey(message, index)))}
+      {fallbackDigest}
       {nonVirtualBottomInset > 0 && (
         <div aria-hidden="true" style={{ height: nonVirtualBottomInset }} />
       )}

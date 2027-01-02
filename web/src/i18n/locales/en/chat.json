@@ -1402,7 +1402,11 @@
     "modeAll": "Fold internal chatter",
     "showEarlier": "Show {{count}} earlier ({{remaining}} hidden)",
     "showEarlierRemaining": "Show {{count}} earlier",
-    "showAll": "Show all"
+    "showAll": "Show all",
+    "fallbackTitle": "Internal collaboration settled · No summary reply to you yet",
+    "fallbackExpandAll": "Expand all ({{count}})",
+    "fallbackCount": "{{count}} msgs",
+    "fallbackMoreTopics": "+ {{count}} earlier collapsed thread(s)"
   },
   "crossGroupExpand": "Show full message",
   "crossGroupCollapse": "Show less",
