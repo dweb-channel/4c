@@ -1,9 +1,50 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+val signingProps = Properties().apply {
+    val propsFile = rootProject.file("signing.properties")
+    if (propsFile.isFile) {
+        propsFile.inputStream().use(::load)
+    }
+}
+
+fun signingValue(envName: String, propName: String): String? {
+    return System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: signingProps.getProperty(propName)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+val configuredAbis: List<String> = (findProperty("ccccAndroidAbis") as? String)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.ifEmpty { listOf("arm64-v8a", "x86_64") }
+    ?: listOf("arm64-v8a", "x86_64")
+
+val configuredVersionName: String = (findProperty("ccccVersionName") as? String)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "0.1.0"
+
+val configuredVersionCode: Int = (findProperty("ccccVersionCode") as? String)
+    ?.trim()
+    ?.toIntOrNull()
+    ?: 1
+
+val releaseStorePath = signingValue("CCCC_ANDROID_KEYSTORE_FILE", "storeFile")
+val releaseStorePassword = signingValue("CCCC_ANDROID_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("CCCC_ANDROID_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("CCCC_ANDROID_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseStorePath).isFile
 
 android {
     namespace = "io.cccc.companion"
@@ -13,21 +54,41 @@ android {
         applicationId = "io.cccc.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = configuredVersionCode
+        versionName = configuredVersionName
+
+        ndk {
+            abiFilters.clear()
+            abiFilters.addAll(configuredAbis)
+        }
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -4,6 +4,7 @@ app/build/
 captures/
 .navigation/
 local.properties
+signing.properties
 *.jks
 *.keystore
 google-services.json
