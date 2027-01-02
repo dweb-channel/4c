@@ -7,6 +7,8 @@ import {
   type ChatDisplayEvent,
 } from "../../hooks/chat/chatInternalChatter";
 
+import { isHumanAuthor } from "./grouping";
+
 export interface ChatterFallbackDigestItem {
   toggleKey: string;
   topicLabel: string;
@@ -96,6 +98,14 @@ export function buildChatterFallbackDigest(args: {
   }
   if (tailStart >= messages.length) return null;
 
+  // The last visible conversation row must start a turn. A reply followed
+  // by more peer chatter, or a truncated history, cannot establish that.
+  const prompt = messages[tailStart - 1];
+  const scheduled =
+    prompt?.kind === "system.notify" && (prompt.data as { kind?: string })?.kind === "automation";
+  if (!scheduled && !(prompt?.kind === "chat.message" && isHumanAuthor(prompt.by ?? "")))
+    return null;
+
   const tail = messages.slice(tailStart);
   let totalMessages = 0;
   const collapsedKeys: string[] = [];
@@ -104,8 +114,8 @@ export function buildChatterFallbackDigest(args: {
   for (const row of tail) {
     if (row._chatterGroup) {
       const group = row._chatterGroup;
-      totalMessages += group.events.length;
       if (group.open) continue;
+      totalMessages += group.events.length;
       collapsedKeys.push(group.groupId);
       const latest = group.events[group.events.length - 1];
       const participants = formatInternalChatterParticipants(
@@ -132,8 +142,8 @@ export function buildChatterFallbackDigest(args: {
     }
 
     if (row._chatterMember?.solo) {
-      totalMessages += 1;
       if (row._chatterMember.open) continue;
+      totalMessages += 1;
       collapsedKeys.push(row._chatterMember.key);
       const direction =
         formatInternalChatterParticipants(

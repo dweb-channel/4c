@@ -29,6 +29,7 @@ function makeTurn(overrides: Partial<InlineLiveActorTurn> = {}): InlineLiveActor
     cancelTarget: { generation: "gen1", turnId: "turn1" },
     activeTool: null,
     toolSteps: [],
+    timelineSteps: [],
     planSteps: [],
     narrativeBlocks: [],
     delegations: [],
@@ -128,3 +129,47 @@ describe("InlineTurnReportButton", () => {
     expect(host.querySelector("[data-inline-live-report-bug]")).toBeNull();
   });
 });
+
+it.each([false, true])(
+  "tracks the quiet warning without polling and cancels on progress (tool=%s)",
+  async (tool) => {
+    vi.useFakeTimers();
+    try {
+      const limit = tool ? ACTIVE_TOOL_STUCK_MS : QUIET_MS;
+      const turn = makeTurn({
+        lastActivityAtMs: Date.now() - limit + 1000,
+        activeTool: tool
+          ? ({
+              id: "cmd",
+              kind: "command",
+              status: "running",
+              toolName: "run",
+              summary: "Run tests",
+            } as InlineLiveActorTurn["activeTool"])
+          : null,
+      });
+      const button = () => host.querySelector<HTMLButtonElement>("[data-inline-live-report-bug]");
+      await act(async () => root.render(<InlineTurnReportButton turn={turn} />));
+      expect(button()).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(button()).not.toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(60000);
+        button()!.click();
+      });
+      expect(useModalStore.getState().bugReportPrefill?.description).toContain(
+        "~" + (limit / 60000 + 1) + " min",
+      );
+      await act(async () =>
+        root.render(<InlineTurnReportButton turn={{ ...turn, lastActivityAtMs: Date.now() }} />),
+      );
+      expect(button()).toBeNull();
+      await act(async () => root.render(<InlineTurnReportButton turn={turn} readOnly />));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

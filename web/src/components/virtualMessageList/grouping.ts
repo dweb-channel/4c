@@ -101,7 +101,7 @@ export function formatTurnDuration(deltaMs: number): string {
 const MAX_EXPLICIT_REPLY_TURN_MS = 2 * 60 * 60 * 1000;
 const MAX_ADJACENT_USER_TURN_MS = 30 * 60 * 1000;
 
-function isHumanAuthor(by: string): boolean {
+export function isHumanAuthor(by: string): boolean {
   return by === "user" || by.startsWith("user:");
 }
 

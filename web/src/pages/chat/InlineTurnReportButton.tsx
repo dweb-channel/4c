@@ -1,13 +1,31 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { Bug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLastActivity } from "../../features/turnActivity/liveActivity";
-import { ACTIVE_TOOL_STUCK_MS, QUIET_MS } from "../../features/turnActivity/threshold";
+import { ACTIVE_TOOL_STUCK_MS, QUIET_MS, toolWait } from "../../features/turnActivity/threshold";
 import { useModalStore } from "../../stores/useModalStore";
 import { buildStuckTurnBugReportPrefill } from "../../components/modals/bugReportPrefills";
 import type { InlineLiveActorTurn } from "./inlineLiveTurnModel";
 
-const CHECK_INTERVAL_MS = 15_000;
+// Only wake this leaf when the warning changes. Stream progress moves
+// the deadline, so React cancels the previous subscription automatically.
+function useDeadlineReached(deadline: number | null) {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (deadline === null) return () => {};
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return () => {};
+      const timer = window.setTimeout(notify, remaining);
+      return () => window.clearTimeout(timer);
+    },
+    [deadline],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => deadline !== null && Date.now() >= deadline,
+    () => false,
+  );
+}
 
 export function InlineTurnReportButton({
   turn,
@@ -18,27 +36,16 @@ export function InlineTurnReportButton({
 }) {
   const { t } = useTranslation("chat");
   const activityAtMs = useLastActivity(turn);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const tool = turn.activeTool;
-  const waitingOnTimer =
-    !!tool && /^(?:run\s+)?schedule(?:\s|$)/i.test((tool.toolName || tool.summary).trim());
-  const waitingOnTool = !!tool && !waitingOnTimer;
+  const wait = toolWait(turn);
+  const waitingOnTimer = wait === "timer";
+  const waitingOnTool = wait === "tool" || wait === "background";
   const isError = turn.phase === "error";
-
-  useEffect(() => {
-    if (readOnly || isError || waitingOnTimer || activityAtMs === null) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), CHECK_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [activityAtMs, isError, readOnly, waitingOnTimer]);
-
-  if (readOnly) return null;
-
-  const quietMs = activityAtMs !== null ? Math.max(0, nowMs - activityAtMs) : 0;
-  const stuckThresholdMs = waitingOnTool ? ACTIVE_TOOL_STUCK_MS : QUIET_MS;
-  const isPossiblyStuck = !waitingOnTimer && activityAtMs !== null && quietMs >= stuckThresholdMs;
-
-  if (!isError && !isPossiblyStuck) return null;
+  const deadline =
+    readOnly || isError || waitingOnTimer || activityAtMs === null
+      ? null
+      : activityAtMs + (waitingOnTool ? ACTIVE_TOOL_STUCK_MS : QUIET_MS);
+  const isPossiblyStuck = useDeadlineReached(deadline);
+  if (readOnly || (!isError && !isPossiblyStuck)) return null;
 
   const handleReport = () => {
     useModalStore
@@ -50,8 +57,11 @@ export function InlineTurnReportButton({
           phase: turn.phase,
           waitingOnTimer,
           waitingOnTool,
-          toolKind: tool?.kind,
-          quietMinutes: isPossiblyStuck ? Math.floor(quietMs / 60_000) : null,
+          toolKind: turn.activeTool?.kind,
+          quietMinutes:
+            isPossiblyStuck && activityAtMs !== null
+              ? Math.floor((Date.now() - activityAtMs) / 60_000)
+              : null,
         }),
       );
   };

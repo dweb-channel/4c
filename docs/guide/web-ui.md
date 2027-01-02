@@ -366,6 +366,11 @@ On live turns with activity timestamps, three quiet minutes normally trigger
 a warning. An active tool shows a neutral waiting label until 15 quiet minutes.
 A scheduled wait has its own label. Silence alone never stops a turn.
 
+In a writable view, use **Report** on a quiet or failed turn or on the
+disconnected indicator to open a draft. Review the description before
+opening GitHub. Diagnostics and recent logs are optional and off by default.
+Closing the dialog discards the draft.
+
 If a message is queued behind Antigravity, **Interrupt and send next** becomes
 available after 15 quiet seconds when a timer is pending or an earlier command
 remains open after a later step finished. Other turns retain the three-minute
@@ -398,6 +403,11 @@ Open it to see the senders, then open an update to read and act on the original
 message. A link to a folded message opens it for you. Messages to you, requests
 for replies and failed deliveries stay visible. Filtering the list shows the
 matching messages individually.
+
+If a prompt or scheduled run ends with at least two folded messages and no
+reply to you or the group, a short digest shows the latest topics. Open a
+topic to read its messages. **Expand all** counts only messages still folded.
+A new reply clears the digest.
 
 During a direct handoff, the folded row shows an arrow toward the member
 working on that message, along with the latest action and elapsed time.

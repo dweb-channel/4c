@@ -229,3 +229,61 @@ describe("ChatterFallbackDigestCard", () => {
     expect(host.querySelector("[data-chatter-fallback-digest]")).toBeNull();
   });
 });
+
+describe("current turn digest boundaries", () => {
+  const prompt = msg("u", "user", ["@foreman"], "Check status", "2027-01-01T10:00:00Z");
+  const tail = ["10:01", "10:02", "10:30", "10:31"].map((t, i) =>
+    msg("e" + i, "foreman", ["peer-a"], "Check " + i, "2027-01-01T" + t + ":00Z"),
+  );
+
+  async function renderRows(events: LedgerEvent[], choices = new Map<string, boolean>()) {
+    const messages = collapseInternalAgentChatter(events, {
+      enabled: true,
+      choices,
+      visibleCounts: new Map(),
+    });
+    await act(async () => {
+      root.render(
+        <ChatterFallbackDigestCard
+          messages={messages}
+          displayNameMap={displayNameMap}
+          groupId="g_main"
+          groupLabelById={{}}
+          taskById={new Map()}
+          onToggleUpdate={vi.fn()}
+        />,
+      );
+    });
+    return host.querySelector<HTMLElement>("[data-chatter-fallback-digest]");
+  }
+
+  it.each(["user", "@all", "@user"])(
+    "stays hidden after a reply to %s followed by internal work",
+    async (target) => {
+      const answer = msg("a", "foreman", [target], "Finished", "2027-01-01T10:00:10Z");
+      expect(await renderRows([prompt, answer, ...tail])).toBeNull();
+      expect(await renderRows([prompt, answer, { ...prompt, id: "u2" }, ...tail])).not.toBeNull();
+    },
+  );
+
+  it("requires a visible prompt, including scheduled runs and shared humans", async () => {
+    expect(await renderRows(tail)).toBeNull();
+    expect(
+      await renderRows([
+        { kind: "system.notify", by: "system", data: { kind: "automation" } },
+        ...tail,
+      ]),
+    ).not.toBeNull();
+    expect(await renderRows([{ ...prompt, by: "user:sample" }, ...tail])).not.toBeNull();
+  });
+
+  it("expands and counts only the remaining folded messages", async () => {
+    const rows = [prompt, ...tail];
+    const first = (await renderRows(rows))!
+      .querySelector("[data-chatter-fallback-item]")!
+      .getAttribute("data-chatter-fallback-item")!;
+    const card = await renderRows(rows, new Map([[first, true]]));
+    expect(card?.querySelectorAll("[data-chatter-fallback-item]")).toHaveLength(1);
+    expect(card?.textContent).toContain('internalChatter.fallbackExpandAll:{"count":2}');
+  });
+});
