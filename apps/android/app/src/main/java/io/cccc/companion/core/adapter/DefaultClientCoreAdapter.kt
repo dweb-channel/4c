@@ -242,11 +242,11 @@ class DefaultClientCoreAdapter(
         val mustQueueOffline = snap.isOfflineSimulated || host.state == HostConnectionState.OFFLINE
         if (mustQueueOffline) {
             val queued = queue.enqueue(action)
-            queue.clearDraft(action.itemKey)
+            queue.clearDraft(action.itemKey, action.text)
             markItemQueued(action.itemKey, queued.idempotencyKey)
             return Result.success(
                 IdempotentActionReceipt(
-                    idempotencyKey = queued.idempotencyKey,
+                    idempotencyKey = queued.idempotencyKey, queued = true,
                     action = queued.kind.wireName,
                     replayed = false,
                     recordedAt = Instant.now().toString()
@@ -257,7 +257,7 @@ class DefaultClientCoreAdapter(
         val remoteResult = executeActionNow(host, action)
         return remoteResult.fold(
             onSuccess = { receipt ->
-                queue.clearDraft(action.itemKey)
+                queue.clearDraft(action.itemKey, action.text)
                 applyActionLocally(action)
                 Result.success(receipt)
             },
@@ -279,11 +279,11 @@ class DefaultClientCoreAdapter(
                     else -> {
                         // 网络瞬断：自动落入幂等队列，保证用户操作不丢
                         val queued = queue.enqueue(action)
-                        queue.clearDraft(action.itemKey)
+                        queue.clearDraft(action.itemKey, action.text)
                         markItemQueued(action.itemKey, queued.idempotencyKey)
                         Result.success(
                             IdempotentActionReceipt(
-                                idempotencyKey = queued.idempotencyKey,
+                                idempotencyKey = queued.idempotencyKey, queued = true,
                                 action = queued.kind.wireName,
                                 replayed = false,
                                 recordedAt = Instant.now().toString()

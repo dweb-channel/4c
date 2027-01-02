@@ -21,6 +21,18 @@ import io.cccc.companion.core.model.DevicePairingPayload
 import io.cccc.companion.core.model.NeedsYouKind
 import io.cccc.companion.core.model.OfflineAction
 import io.cccc.companion.core.model.OfflineActionKind
+import io.cccc.companion.R
+import io.cccc.companion.ui.BiometricPreferenceStore
+import io.cccc.companion.ui.CompanionViewModel
+import io.cccc.companion.ui.i18n.UiText
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -224,7 +236,63 @@ class RustClientCoreAdapterTest {
         }
     }
 
+    @Test
+    fun olderSendCannotClearNewDraftAndFailureKeepsTheCurrentDraft() = runTest {
+        val fake = FakeClientCore()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val adapter = RustClientCoreAdapter(fake, InMemoryQueuePersistence(), scope)
+            val key = "group::h1::g1"
+            adapter.saveDraft(key, "first")
+            fake.onSubmit = { adapter.saveDraft(key, "second") }
+            adapter.sendGroupMessage("h1", "g1", "first").getOrThrow()
+            assertEquals("second", adapter.snapshot.value.drafts[key])
+            fake.onSubmit = {}
+            fake.nextSubmitState = ActionState.FAILED
+            assertTrue(adapter.sendGroupMessage("h1", "g1", "second").isFailure)
+            assertEquals("second", adapter.snapshot.value.drafts[key])
+            fake.nextSubmitState = ActionState.PENDING
+            assertTrue(adapter.sendGroupMessage("h1", "g1", "second").getOrThrow().queued)
+            assertNull(adapter.snapshot.value.drafts[key])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun pendingGroupSendLocksOnlyThatGroupAndReportsQueued() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val release = CompletableDeferred<Unit>()
+        try {
+            val fake = FakeClientCore()
+            fake.nextSubmitState = ActionState.PENDING
+            fake.onSubmit = { release.await() }
+            val vm = CompanionViewModel(
+                RustClientCoreAdapter(fake, InMemoryQueuePersistence(), scope),
+                object : BiometricPreferenceStore {
+                    override fun isEnabled() = false
+                    override fun setEnabled(enabled: Boolean) = Unit
+                }
+            )
+            val feedback = async { vm.feedback.first() }
+            repeat(2) { vm.sendGroupMessage("h1", "g1", "send once") }
+            runCurrent()
+            assertEquals(setOf("h1" to "g1"), vm.sendingGroups.value)
+            release.complete(Unit)
+            assertEquals(R.string.feedback_queued_offline, (feedback.await() as UiText.Resource).resId)
+            assertEquals(1, fake.submittedRequests.size)
+            assertTrue(vm.sendingGroups.value.isEmpty())
+        } finally {
+            release.complete(Unit)
+            scope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
     private class FakeClientCore : ClientCoreInterface {
+        var onSubmit: suspend () -> Unit = {}
         val submittedRequests = mutableListOf<ActionRequest>()
         var lastMarkRead: Triple<String, String, String>? = null
         var lastCancelReply: Triple<String, String, String>? = null
@@ -355,6 +423,7 @@ class RustClientCoreAdapterTest {
             idempotencyKey: String?
         ): ActionView {
             submittedRequests.add(request)
+            onSubmit()
             val state = nextSubmitState
             nextSubmitState = ActionState.DONE
             return ActionView(

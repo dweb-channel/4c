@@ -65,7 +65,9 @@ data class IdempotentActionReceipt(
     val action: String,
     val replayed: Boolean = false,
     val receipt: JsonObject = JsonObject(emptyMap()),
-    @SerialName("recorded_at") val recordedAt: String
+    @SerialName("recorded_at") val recordedAt: String,
+    // Local transport status, not part of the host's receipt format.
+    @kotlinx.serialization.Transient val queued: Boolean = false
 )
 
 /**

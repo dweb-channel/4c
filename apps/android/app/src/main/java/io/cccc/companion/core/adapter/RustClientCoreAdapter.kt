@@ -71,10 +71,9 @@ class RustClientCoreAdapter(
         isLenient = true
     }
 
-    private val drafts = draftPersistence.loadDrafts().toMutableMap()
     private val settledCache = mutableMapOf<String, NeedsYouItem>()
 
-    private val _snapshot = MutableStateFlow(CompanionSnapshot(isDemoMode = false))
+    private val _snapshot = MutableStateFlow(CompanionSnapshot(isDemoMode = false, drafts = draftPersistence.loadDrafts()))
     override val snapshot: StateFlow<CompanionSnapshot> = _snapshot.asStateFlow()
 
     private var eventJob: Job? = null
@@ -179,7 +178,7 @@ class RustClientCoreAdapter(
                     idempotencyKey = view.actionId,
                     action = action.kind.wireName,
                     replayed = false,
-                    recordedAt = view.createdAt
+                    recordedAt = view.createdAt, queued = view.state == ActionState.PENDING
                 )
             }.recoverCatching { err ->
                 reprojectFromCache()
@@ -245,13 +244,13 @@ class RustClientCoreAdapter(
                     ?: "消息被主机拒绝"
                 throw IOException(detail)
             }
-            clearDraft("group::$hostId::$groupId")
+            clearSentDraft("group::$hostId::$groupId", trimmed)
             reprojectFromCache()
             IdempotentActionReceipt(
                 idempotencyKey = view.actionId,
                 action = OfflineActionKind.REPLY.wireName,
                 replayed = false,
-                recordedAt = view.createdAt
+                recordedAt = view.createdAt, queued = view.state == ActionState.PENDING
             )
         }.recoverCatching { err ->
             reprojectFromCache()
@@ -367,21 +366,20 @@ class RustClientCoreAdapter(
         updateSnapshot { it.copy(isOfflineSimulated = offline) }
     }
 
+    @Synchronized
     override fun saveDraft(itemKey: String, text: String) {
-        if (text.isBlank()) {
-            drafts.remove(itemKey)
-        } else {
-            drafts[itemKey] = text
-        }
-        draftPersistence.saveDrafts(drafts.toMap())
-        updateSnapshot { it.copy(drafts = drafts.toMap()) }
+        val before = _snapshot.value.drafts
+        val next = if (text.isBlank()) before - itemKey else before + (itemKey to text)
+        if (next == before) return
+        draftPersistence.saveDrafts(next)
+        updateSnapshot { it.copy(drafts = next) }
     }
 
-    override fun clearDraft(itemKey: String) {
-        if (drafts.remove(itemKey) != null) {
-            draftPersistence.saveDrafts(drafts.toMap())
-            updateSnapshot { it.copy(drafts = drafts.toMap()) }
-        }
+    override fun clearDraft(itemKey: String) = saveDraft(itemKey, "")
+
+    @Synchronized
+    private fun clearSentDraft(key: String, sent: String) {
+        if (_snapshot.value.drafts[key]?.trim() == sent) clearDraft(key)
     }
 
     override suspend fun registerWakePushToken(hostId: String, fcmToken: String): Result<Unit> =
@@ -531,7 +529,6 @@ class RustClientCoreAdapter(
                 items = NeedsYouAggregator.sortItems(activeItems + settledItems),
                 groups = groups,
                 offlineQueue = offlineActions,
-                drafts = drafts.toMap(),
                 isRefreshing = isRefreshing,
                 isDemoMode = false,
                 lastUpdatedAt = Instant.now().toString()

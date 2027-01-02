@@ -52,6 +52,7 @@ class OfflineActionQueue(
 
     fun snapshotActions(): List<OfflineAction> = actions.toList()
 
+    @Synchronized
     fun snapshotDrafts(): Map<String, String> = drafts.toMap()
 
     suspend fun enqueue(action: OfflineAction): OfflineAction = mutex.withLock {
@@ -143,6 +144,7 @@ class OfflineActionQueue(
         )
     }
 
+    @Synchronized
     fun saveDraft(itemKey: String, text: String) {
         if (text.isBlank()) {
             drafts.remove(itemKey)
@@ -152,7 +154,9 @@ class OfflineActionQueue(
         persistence.saveDrafts(drafts.toMap())
     }
 
-    fun clearDraft(itemKey: String) {
+    @Synchronized
+    fun clearDraft(itemKey: String, sentText: String? = null) {
+        if (sentText != null && drafts[itemKey]?.trim() != sentText.trim()) return
         if (drafts.remove(itemKey) != null) {
             persistence.saveDrafts(drafts.toMap())
         }

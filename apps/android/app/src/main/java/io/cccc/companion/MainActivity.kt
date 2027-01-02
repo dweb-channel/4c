@@ -129,6 +129,7 @@ private fun CompanionAppRoot(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailSheet.collectAsStateWithLifecycle()
+    val sendingGroups by viewModel.sendingGroups.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
     val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
     val pendingNotificationRoute by viewModel.pendingNotificationRoute.collectAsStateWithLifecycle()
@@ -373,6 +374,7 @@ private fun CompanionAppRoot(
             GroupDetailSheet(
                 detailState = detailState,
                 draft = uiState.snapshot.drafts[activeDraftKey].orEmpty(),
+                sending = detailState.group?.let { (it.hostId to it.groupId) in sendingGroups } == true,
                 onDismiss = viewModel::closeItemDetail,
                 onRefresh = viewModel::refreshOpenDetail,
                 onDraftChange = { viewModel.saveDraft(activeDraftKey, it) },

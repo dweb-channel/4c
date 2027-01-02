@@ -234,26 +234,40 @@ class CompanionViewModel(
         }
     }
 
+    private val _sendingGroups = MutableStateFlow<Set<Pair<String, String>>>(emptySet())
+    val sendingGroups = _sendingGroups.asStateFlow()
+
     fun sendGroupMessage(hostId: String, groupId: String, text: String) {
         val trimmed = text.trim()
+        val group = hostId to groupId
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val result = adapter.sendGroupMessage(hostId, groupId, trimmed)
-            result.fold(
-                onSuccess = {
-                    emitFeedback(R.string.feedback_message_sent)
-                    val current = _detailSheet.value
-                    if (current.activeHostId == hostId && current.activeGroupId == groupId) {
-                        loadTranscript(hostId, groupId, current.draftKey)
+            // Claim before the first suspension even when Compose hasn't redrawn yet.
+            if (group in _sendingGroups.value) return@launch
+            _sendingGroups.update { it + group }
+            try {
+                adapter.sendGroupMessage(hostId, groupId, trimmed).fold(
+                    onSuccess = { receipt ->
+                        if (receipt.queued) {
+                            emitFeedback(R.string.feedback_queued_offline)
+                        } else {
+                            emitFeedback(R.string.feedback_message_sent)
+                            val current = _detailSheet.value
+                            if (current.activeHostId == hostId && current.activeGroupId == groupId) {
+                                loadTranscript(hostId, groupId, current.draftKey)
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        val msg = err.message?.takeIf { it.isNotBlank() }
+                        emitFeedback(
+                            if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_action_failed)
+                        )
                     }
-                },
-                onFailure = { err ->
-                    val msg = err.message?.takeIf { it.isNotBlank() }
-                    emitFeedback(
-                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_action_failed)
-                    )
-                }
-            )
+                )
+            } finally {
+                _sendingGroups.update { it - group }
+            }
         }
     }
 

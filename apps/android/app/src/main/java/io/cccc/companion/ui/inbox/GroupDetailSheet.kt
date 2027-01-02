@@ -59,6 +59,7 @@ import io.cccc.companion.ui.theme.RelativeTimeFormatter
 fun GroupDetailSheet(
     detailState: DetailSheetState,
     draft: String,
+    sending: Boolean,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
     onDraftChange: (String) -> Unit,
@@ -84,6 +85,7 @@ fun GroupDetailSheet(
     } else {
         "$hostLabel · @foreman"
     }
+    val canSend = draft.isNotBlank() && !sending
     val replyTarget = item?.actorId ?: "foreman"
 
     ModalBottomSheet(
@@ -244,7 +246,7 @@ fun GroupDetailSheet(
                 )
                 IconButton(
                     onClick = {
-                        if (draft.isNotBlank()) {
+                        if (canSend) {
                             if (item != null) {
                                 onReply(item, draft)
                             } else {
@@ -252,12 +254,12 @@ fun GroupDetailSheet(
                             }
                         }
                     },
-                    enabled = draft.isNotBlank()
+                    enabled = canSend
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = stringResource(R.string.common_send),
-                        tint = if (draft.isNotBlank()) {
+                        tint = if (canSend) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
