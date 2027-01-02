@@ -18,6 +18,9 @@ import io.cccc.companion.core.model.OfflineAction
 import io.cccc.companion.core.model.OfflineActionKind
 import io.cccc.companion.nativecap.push.WakeNotificationRoute
 import io.cccc.companion.ui.i18n.UiText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -65,8 +68,9 @@ data class InboxUiState(
 
 class CompanionViewModel(
     private val adapter: ClientCoreAdapter,
-    private val biometricLockStore: BiometricPreferenceStore
-) : ViewModel() {
+    private val biometricLockStore: BiometricPreferenceStore,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+) : ViewModel(scope) {
 
     private val _filter = MutableStateFlow(InboxFilterState())
     private val _detailSheet = MutableStateFlow(DetailSheetState())

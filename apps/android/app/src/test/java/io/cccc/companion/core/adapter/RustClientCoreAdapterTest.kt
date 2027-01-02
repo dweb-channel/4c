@@ -29,10 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -262,7 +259,6 @@ class RustClientCoreAdapterTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun pendingGroupSendLocksOnlyThatGroupAndReportsQueued() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val release = CompletableDeferred<Unit>()
         try {
@@ -274,7 +270,8 @@ class RustClientCoreAdapterTest {
                 object : BiometricPreferenceStore {
                     override fun isEnabled() = false
                     override fun setEnabled(enabled: Boolean) = Unit
-                }
+                },
+                scope = backgroundScope
             )
             val feedback = async { vm.feedback.first() }
             repeat(2) { vm.sendGroupMessage("h1", "g1", "send once") }
@@ -287,7 +284,6 @@ class RustClientCoreAdapterTest {
         } finally {
             release.complete(Unit)
             scope.cancel()
-            Dispatchers.resetMain()
         }
     }
 
