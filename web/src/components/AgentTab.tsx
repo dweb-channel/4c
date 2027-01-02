@@ -1,114 +1,25 @@
-import { NativeSessionPanel } from "../features/localSessions/NativeSessionPanel";
-import { RuntimeSwitchPendingNotice } from "../features/runtimeSwitch/RuntimeSwitchPendingNotice";
-import {
-  ActorFallbackActionButton,
-  ActorFallbackBadge,
-  ActorFallbackErrorBanner,
-  ActorFallbackStatusPill,
-  ActorFallbackTransitionPanel,
-} from "../features/runtimeSwitch/ActorFallbackControls";
-import {
-  actorHasFallbackProfile,
-  describeFallbackHeaderStatus,
-  executeActorFallbackSwitch,
-  inferFallbackProfileLabel,
-  isActorCurrentlyWorking,
-  resolveFallbackProfileName,
-  runtimeDisplayLabel,
-} from "../features/runtimeSwitch/fallbackSwitch";
-import { ActorRuntimeConfirmationNotice } from "./agentTerminal/ActorRuntimeConfirmationNotice";
-import { SettingsNotice } from "./modals/settings/SettingsKit";
-import { useStartupInputWaiting } from "../hooks/useStartupInputWaiting";
-import { isWebModelRuntime } from "../types";
-import {
-  compactIdentityClass,
-  compactTitleBarClass,
-  useTerminalTitlePaging,
-} from "./agentTerminal/useTerminalTitlePaging";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Actor, AgentState, RUNTIME_INFO } from "../types";
-import { useActorDisplayState } from "../hooks/useActorDisplayState";
-import { manualStartHintShown } from "../utils/manualStartHint";
-import { classNames } from "../utils/classNames";
-import { formatFullTime } from "../utils/time";
-import { ActorUsageSummary } from "./usage/ActorUsageSummary";
-import {
-  useGroupStore,
-  useObservabilityStore,
-  useTerminalSignalsStore,
-  useUIStore,
-} from "../stores";
-import { ActorAcpControls } from "./headless/ActorAcpControls";
-import { WebModelRuntimePanel } from "./webModel/WebModelRuntimePanel";
-import { DotsActorPanel } from "./webModel/DotsActorPanel";
-import { GrokActorPanel } from "./webModel/GrokActorPanel";
+import { Actor, AgentState, isWebModelRuntime } from "../types";
 import type { DotsActorState, GrokActorState } from "../services/api";
-import { useModalStore } from "../stores";
-import {
-  AlertIcon,
-  StopIcon,
-  RefreshIcon,
-  InboxIcon,
-  TrashIcon,
-  PlayIcon,
-  EditIcon,
-  TerminalIcon,
-  PlusIcon,
-} from "./Icons";
-import { ActorPaneSizeButton, ActorQuickControls } from "./agentTerminal/ActorQuickControls";
-import { ActorModelSwitch } from "./agentTerminal/ActorModelSwitch";
-import { canSwitchActorModel } from "./modals/runtimeModelCommand";
+import { useGroupStore, useModalStore, useUIStore } from "../stores";
+import { useActorDisplayState } from "../hooks/useActorDisplayState";
+import { useStartupInputWaiting } from "../hooks/useStartupInputWaiting";
+import { formatFullTime } from "../utils/time";
+import { getEffectiveActorRunner } from "../utils/headlessRuntimeSupport";
+import { actorSessionReplacement, actorSupportsNewSession } from "./AgentTab.model";
 import { SessionReplacedMark } from "./agentTerminal/SessionReplacedMark";
-import { TerminalActionBar, TerminalHeader } from "./agentTerminal/TerminalChrome";
-import { Button } from "./ui/button";
-import { getRuntimeIndicatorState } from "../utils/statusIndicators";
-import { UNOBSERVABLE_WORKING_STATE } from "../utils/terminalWorkingState";
-import { webModelDeliveryAttention } from "../utils/webModelDeliveryStatus";
 import {
-  getTerminalProgramReport,
-  terminalProgramStatusLabelKey,
-} from "../utils/terminalProgramStatus";
-import { NATIVE_SESSION_AVAILABLE, nativeSessionStatusKey } from "../utils/nativeSessionStatus";
-import { runtimeConfirmationKeys } from "../utils/runtimeConfirmationKeys";
-import { resumeRefusalReason, resumeRefusalText } from "../utils/resumeRefusal";
-import {
-  getEffectiveActorRunner,
-  hasManagedRuntimeControls,
-} from "../utils/headlessRuntimeSupport";
-import { copyTextToClipboard } from "../utils/copy";
-import { getStoppedTerminalOutputText } from "../utils/stoppedTerminalOutput";
-import { fetchTerminalTail } from "../services/api/diagnostics";
-import { useAgentTerminalConnection } from "./agentTerminal/useAgentTerminalConnection";
-import { attachTerminalTouchScroll } from "./agentTerminal/terminalTouchScroll";
-import { getTerminalTheme } from "./agentTerminal/terminalTheme";
-import { fitTerminalViewport, type TerminalSize } from "./agentTerminal/terminalViewportSize";
-import {
-  actorHasRuntimeResumeFailure,
-  actorSessionReplacement,
-  actorSupportsNewSession,
-  shouldFetchStoppedTerminalTail,
-  shouldReconcileStoppedActorStatus,
-} from "./AgentTab.model";
-import { ActorAvatar } from "./ActorAvatar";
-
-const STOPPED_TAIL_FETCH_DELAY_MS = 350;
-const STOPPED_ACTOR_STATUS_REFRESH_MS = 3000;
-
-const copyToClipboard = copyTextToClipboard;
-
-function normalizeActorGroupRole(role: unknown): "foreman" | "peer" {
-  return String(role || "")
-    .trim()
-    .toLowerCase() === "foreman"
-    ? "foreman"
-    : "peer";
-}
-
-const ACTOR_GROUP_ROLE_BADGE_CLASS = "shrink-0 whitespace-nowrap text-xs font-normal";
+  deriveAgentStatusPresentation,
+  hasAgentSessionNotice,
+} from "./agentTerminal/agentStatusPresentation";
+import { useAgentFallbackSwitch } from "./agentTerminal/useAgentFallbackSwitch";
+import { useAgentTerminalLifecycle } from "./agentTerminal/useAgentTerminalLifecycle";
+import { AgentSessionNotice, AgentTabStatusBanners } from "./agentTerminal/AgentTabSessionNotices";
+import { AgentTabHeader } from "./agentTerminal/AgentTabHeader";
+import { AgentTabViewport } from "./agentTerminal/AgentTabViewport";
+import { AgentTabActionBar } from "./agentTerminal/AgentTabActionBar";
 
 interface AgentTabProps {
   actor: Actor;
@@ -182,6 +93,7 @@ export function AgentTab({
   const accessOnly = isWebModel || isNativeSession;
   const lifecycleActive = accessOnly ? Boolean(actor.enabled) : isRunning;
   const stoppedTerminal = !isNativeSession && !isHeadless && !isRunning;
+
   const groupState = useGroupStore((state) =>
     state.groupDoc?.group_id === groupId ? state.groupDoc.state : undefined,
   );
@@ -192,6 +104,12 @@ export function AgentTab({
   const canInspectBrowserDelivery = useUIStore(
     (state) => state.isWebAdmin === true && !state.webReadOnly,
   );
+  const actorBusy = useUIStore(
+    (state) => (state.actorBusy[JSON.stringify([groupId, actor.id])] || 0) > 0,
+  );
+  const isBusy = actorBusy || busy.includes(actor.id);
+  const canControl = !readOnly;
+
   const [eventSnapshot, setEventSnapshot] = useState<{
     groupId: string;
     actorId: string;
@@ -206,8 +124,9 @@ export function AgentTab({
         currentActorRef.current.groupId !== groupId ||
         currentActorRef.current.actorId !== actor.id ||
         currentActorRef.current.runtime !== actor.runtime
-      )
+      ) {
         return;
+      }
       if (state && (state.group_id !== groupId || state.actor_id !== actor.id)) return;
       setEventSnapshot({ groupId, actorId: actor.id, runtime: actor.runtime, state });
     },
@@ -225,7 +144,53 @@ export function AgentTab({
   const retired = actor.runtime_retired === true;
   const canStartNewSession =
     !accessOnly && !retired && actorSupportsNewSession(actor.runtime, actor.runtime_mode);
-  const hasRuntimeResumeFailure = actorHasRuntimeResumeFailure(actor);
+
+  const fallback = useAgentFallbackSwitch({
+    actor,
+    groupId,
+    isVisible,
+    isNativeSession,
+    isWebModel,
+    locale: i18n?.resolvedLanguage || i18n?.language,
+    t,
+  });
+
+  const terminal = useAgentTerminalLifecycle({
+    actor,
+    groupId,
+    termEpoch,
+    isVisible,
+    isRunning,
+    isHeadless,
+    isBusy,
+    fallbackTransitioning: fallback.fallbackTransitioning,
+    canControl,
+    isSmallScreen,
+    workingState,
+    onStatusChange,
+  });
+
+  const presentation = deriveAgentStatusPresentation({
+    actor,
+    t,
+    groupState,
+    isRunning,
+    workingState,
+    isHeadless,
+    isWebModel,
+    isDots,
+    isEventActor,
+    isNativeSession,
+    canReadEventState,
+    eventState,
+    eventVisit,
+    startupWaiting,
+    fallbackTransitioning: fallback.fallbackTransitioning,
+    connectionStatus: terminal.connectionStatus,
+    terminalReady: terminal.terminalReady,
+    terminalWritable: terminal.terminalWritable,
+  });
+
   const sessionReplacement = actorSessionReplacement(actor);
   const sessionReplacedMark = sessionReplacement ? (
     <SessionReplacedMark
@@ -241,1487 +206,183 @@ export function AgentTab({
       }
     />
   ) : null;
-  const runtimeResumeError = String(actor.runtime_session_last_resume_error || "").trim();
-  const canControl = !readOnly;
-  const actorBusy = useUIStore(
-    (state) => (state.actorBusy[JSON.stringify([groupId, actor.id])] || 0) > 0,
-  );
-  const isBusy = actorBusy || busy.includes(actor.id);
-  const observabilityLoaded = useObservabilityStore((s) => s.loaded);
-  const loadObservability = useObservabilityStore((s) => s.load);
-  const terminalScrollbackLines = useObservabilityStore((s) => s.terminalScrollbackLines);
-  const setTerminalSignal = useTerminalSignalsStore((s) => s.setSignal);
-  const clearTerminalSignal = useTerminalSignalsStore((s) => s.clearSignal);
 
-  const termRef = useRef<HTMLDivElement>(null);
-  const terminalRef = useRef<Terminal | null>(null);
-  // While this window does not write, it shows the PTY at the writer's size.
-  const followSizeRef = useRef<TerminalSize | null>(null);
-  const fitTerminalToContainer = useCallback(
-    (fitAddon: FitAddon | null, container: HTMLDivElement | null) =>
-      fitTerminalViewport({
-        fitAddon,
-        container,
-        terminal: terminalRef.current,
-        followSize: followSizeRef.current,
-      }),
-    [],
-  );
-  const fitAddonRef = useRef<FitAddon | null>(null);
-  const terminalOptionsSnapshotRef = useRef({
-    canControl,
-    scrollbackLines: terminalScrollbackLines,
-  });
-  const [activated, setActivated] = useState(false);
-  // Bumped to trigger a fresh WebSocket connection from the reconnect button
-  const [reconnectTrigger, setReconnectTrigger] = useState(0);
-  const [stoppedTerminalText, setStoppedTerminalText] = useState("");
-  const [stoppedTerminalLoading, setStoppedTerminalLoading] = useState(false);
-  const [fallbackBusy, setFallbackBusy] = useState(false);
-  const fallbackTransitioning = fallbackBusy || Boolean(actor.fallback_switching);
-
-  const pasteStateRef = useRef<{ inFlight: boolean; lastAt: number }>({
-    inFlight: false,
-    lastAt: 0,
-  });
-
-  // Ref to avoid stale closure in WebSocket callbacks
-  const canControlRef = useRef(canControl);
-
-  // Keep ref in sync with prop
-  useEffect(() => {
-    canControlRef.current = canControl;
-  }, [canControl]);
-
-  // Activate the terminal only after the user has visited this actor tab at least once.
-  // The work area retains visited terminals and connections for bounded navigation reuse.
-  useEffect(() => {
-    if (!isVisible) return;
-    const timer = window.setTimeout(() => setActivated(true), 0);
-    return () => window.clearTimeout(timer);
-  }, [isVisible]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let loadingTimer: number | null = null;
-    const clearTextTimer = window.setTimeout(() => {
-      if (!cancelled) setStoppedTerminalText("");
-    }, 0);
-    if (
-      !shouldFetchStoppedTerminalTail({
-        activated,
-        isRunning,
-        isHeadless,
-        groupId,
-        actorId: actor.id,
-        isActorBusy: isBusy || fallbackTransitioning,
-      })
-    ) {
-      loadingTimer = window.setTimeout(() => {
-        if (!cancelled) setStoppedTerminalLoading(false);
-      }, 0);
-      return () => {
-        cancelled = true;
-        window.clearTimeout(clearTextTimer);
-        if (loadingTimer) window.clearTimeout(loadingTimer);
-      };
-    }
-
-    loadingTimer = window.setTimeout(() => {
-      if (!cancelled) setStoppedTerminalLoading(true);
-    }, 0);
-    const timer = window.setTimeout(() => {
-      fetchTerminalTail(groupId, actor.id, 8000, true, true)
-        .then((resp) => {
-          if (cancelled) return;
-          setStoppedTerminalText(
-            resp.ok ? getStoppedTerminalOutputText(resp.result.text || "", workingState) : "",
-          );
-        })
-        .catch(() => {
-          if (!cancelled) setStoppedTerminalText("");
-        })
-        .finally(() => {
-          if (!cancelled) setStoppedTerminalLoading(false);
-        });
-    }, STOPPED_TAIL_FETCH_DELAY_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(clearTextTimer);
-      if (loadingTimer) window.clearTimeout(loadingTimer);
-      window.clearTimeout(timer);
-    };
-  }, [
-    activated,
-    actor.id,
-    fallbackTransitioning,
-    groupId,
-    isBusy,
-    isHeadless,
-    isRunning,
-    termEpoch,
-    workingState,
-  ]);
-
-  useEffect(() => {
-    if (!activated || observabilityLoaded) return;
-    void loadObservability();
-  }, [activated, loadObservability, observabilityLoaded]);
-
-  // A daemon restart can restore an enabled actor after the Web client cached
-  // running=false. While that actor is visible, reconcile against the daemon
-  // until the authoritative running state arrives; otherwise the terminal
-  // never connects and the stale stopped state becomes self-sustaining.
-  useEffect(() => {
-    if (
-      !onStatusChange ||
-      !shouldReconcileStoppedActorStatus({
-        activated,
-        isVisible,
-        isRunning,
-        isActorEnabled: actor.enabled !== false,
-        isActorBusy: isBusy,
-      })
-    ) {
-      return;
-    }
-
-    onStatusChange();
-    const timer = window.setInterval(onStatusChange, STOPPED_ACTOR_STATUS_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [activated, actor.enabled, isBusy, isRunning, isVisible, onStatusChange]);
-
-  const rtInfo =
-    actor.runtime && RUNTIME_INFO[actor.runtime] ? RUNTIME_INFO[actor.runtime] : RUNTIME_INFO.codex;
+  const sessionNotice = hasAgentSessionNotice(actor) ? <AgentSessionNotice actor={actor} /> : null;
   const unreadCount = actor.unread_count ?? 0;
-  const [fallbackPendingDirection, setFallbackPendingDirection] = useState<
-    "activate" | "restore" | null
-  >(null);
-  const [resolvedFallbackName, setResolvedFallbackName] = useState("");
-  const [dismissedAutoError, setDismissedAutoError] = useState("");
-  const [fallbackError, setFallbackError] = useState<{
-    message: string;
-    detail?: string;
-    code?: string;
-    kind?: "start_failed" | "primary_unavailable" | "switch_failed";
-    tone?: "error" | "warning";
-  } | null>(null);
-  const fallbackProfileId = String(actor.fallback_profile_id || "").trim();
-  const fallbackProfileScope = actor.fallback_profile_scope;
-  const fallbackProfileOwner = actor.fallback_profile_owner;
-  useEffect(() => {
-    if (!isVisible || !fallbackProfileId) {
-      setResolvedFallbackName("");
-      return;
-    }
-    let cancelled = false;
-    setResolvedFallbackName(inferFallbackProfileLabel(fallbackProfileId));
-    void resolveFallbackProfileName({
-      fallback_profile_id: fallbackProfileId,
-      fallback_profile_scope: fallbackProfileScope,
-      fallback_profile_owner: fallbackProfileOwner,
-    }).then((name) => {
-      if (!cancelled && name) setResolvedFallbackName(name);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [fallbackProfileId, fallbackProfileOwner, fallbackProfileScope, isVisible]);
-  const fallbackProfileName =
-    resolvedFallbackName || inferFallbackProfileLabel(actor.fallback_profile_id);
-  const fallbackSwitchingText = (() => {
-    if (!fallbackTransitioning) return "";
-    const restoring =
-      fallbackPendingDirection === "restore" ||
-      (!fallbackPendingDirection && Boolean(actor.fallback_active));
-    if (restoring) {
-      const primaryLabel = runtimeDisplayLabel(actor.primary_runtime);
-      return primaryLabel
-        ? t("fallback.restoringPrimary", { name: primaryLabel })
-        : t("fallback.switching");
-    }
-    return fallbackProfileName
-      ? t("fallback.switchingTo", { name: fallbackProfileName })
-      : t("fallback.switchingToFallback");
-  })();
-  const fallbackHeaderStatus = describeFallbackHeaderStatus(
-    actor,
-    (key, params) => t(key, params),
-    { locale: i18n?.resolvedLanguage || i18n?.language },
-  );
-  const autoFallbackErrorMessage =
-    !actor.fallback_active &&
-    actor.fallback_auto_error &&
-    actor.fallback_auto_error !== dismissedAutoError
-      ? actor.fallback_auto_error
-      : "";
-  const handleFallbackSwitch = useCallback(
-    async (active: boolean) => {
-      if (fallbackBusy) return;
-      setFallbackBusy(true);
-      setFallbackPendingDirection(active ? "activate" : "restore");
-      setFallbackError(null);
-      try {
-        const result = await executeActorFallbackSwitch({
-          groupId,
-          actor,
-          active,
-          targetLabel: active ? fallbackProfileName || undefined : undefined,
-          t: (key, params) => t(key, params),
-        });
-        if (result.ok) {
-          if (result.startError) {
-            // 配置已切过去但新引擎未起来：持久化展示简短结论 + 重试 + 可展开原始错误详情。
-            setFallbackError({
-              message: result.startError.summary,
-              detail: result.startError.detail,
-              kind: "start_failed",
-              tone: "warning",
-            });
-          } else {
-            useUIStore.getState().showNotice({ message: result.notice });
-          }
-        } else {
-          // 终端顶栏下方已有紧贴当事成员的错误提示条，不再重复弹全局 toast。
-          setFallbackError({
-            message: result.error,
-            code: result.code,
-            kind:
-              result.code === "fallback_primary_unavailable"
-                ? "primary_unavailable"
-                : "switch_failed",
-            tone: "error",
-          });
-        }
-      } finally {
-        setFallbackBusy(false);
-        setFallbackPendingDirection(null);
-      }
-    },
-    [actor, fallbackBusy, fallbackProfileName, groupId, t],
-  );
-  const fallbackMenuAction =
-    !isNativeSession && !isWebModel && (actor.fallback_active || actorHasFallbackProfile(actor))
-      ? {
-          active: Boolean(actor.fallback_active),
-          label: actor.fallback_active
-            ? runtimeDisplayLabel(actor.primary_runtime)
-              ? t("fallback.restorePrimaryNamed", {
-                  name: runtimeDisplayLabel(actor.primary_runtime),
-                })
-              : t("fallback.restorePrimary")
-            : fallbackProfileName
-              ? t("fallback.switchToFallbackNamed", { name: fallbackProfileName })
-              : t("fallback.switchToFallback"),
-          interruptsTurn: isActorCurrentlyWorking(actor),
-          onTrigger: () => void handleFallbackSwitch(!actor.fallback_active),
-        }
-      : null;
 
-  const nativeStatusKey = nativeSessionStatusKey(actor, groupState);
-  // Without readable event state, the actor record decides, as for other runtimes.
-  const eventPhase = isEventActor && canReadEventState ? eventState?.phase || "" : undefined;
-  const runtimeIndicator = getRuntimeIndicatorState({
-    isRunning: fallbackTransitioning
-      ? true
-      : isNativeSession
-        ? nativeStatusKey === NATIVE_SESSION_AVAILABLE
-        : eventPhase !== undefined
-          ? ["ready", "pending", "delivering", "delivered", "working"].includes(eventPhase)
-          : Boolean(isRunning),
-    workingState: fallbackTransitioning
-      ? "working"
-      : isNativeSession
-        ? "waiting"
-        : eventPhase !== undefined
-          ? eventPhase === "working"
-            ? "working"
-            : eventPhase === "failed" || eventPhase === "interrupted"
-              ? "stuck"
-              : "waiting"
-          : workingState,
-  });
-  const terminalReport = getTerminalProgramReport(actor);
-  const runtimeStatusText = (() => {
-    if (fallbackTransitioning) return t("fallback.switching");
-    if (actor.runtime_confirmation_required)
-      return t(runtimeConfirmationKeys(actor.runtime).pending);
-    if (startupWaiting) return t("runtimeStartupInputPending");
-    if (actor.runtime_confirmation_paused === true)
-      return t(
-        runtimeConfirmationKeys(actor.runtime, actor.runtime_confirmation_pause_reason).paused,
-      );
-    if (isNativeSession) return t(nativeStatusKey);
-    if (isEventActor)
-      return t(
-        !canReadEventState
-          ? // A runtime-neutral short status; the panel shows the full note.
-            "settings:dotsActor.adminStatus"
-          : eventState
-            ? isDots
-              ? `settings:dotsActor.phases.${eventState.phase}`
-              : `settings:grokWebhook.phase.${eventState.phase}`
-            : eventVisit
-              ? "settings:dotsActor.unavailable"
-              : "common:loading",
-      );
-    const deliveryAttention = webModelDeliveryAttention(actor, Boolean(isRunning));
-    if (deliveryAttention) return t(`chat:webModelDelivery.activity.${deliveryAttention}`);
-    if (isWebModel) return t(actor.enabled ? "webAccessEnabled" : "webAccessPaused");
-    if (workingState === UNOBSERVABLE_WORKING_STATE) return t("statusUnknown");
-    if (!isRunning) return t("stopped");
-    if (terminalReport) return t(terminalProgramStatusLabelKey(terminalReport));
-    if (workingState === "error") return t("common:error");
-    if (workingState === "working" || workingState === "waiting" || workingState === "stuck")
-      return t(workingState);
-    return t("running");
-  })();
-  // The LCD shapes reuse the Group's run/idle/stop vocabulary. The accessible
-  // label remains the Actor's more specific status (including waiting/stuck).
-  const lcdStatusShape =
-    runtimeIndicator.tone === "working"
-      ? "run"
-      : runtimeIndicator.tone === "stop"
-        ? "stop"
-        : runtimeIndicator.tone === "error"
-          ? undefined
-          : "idle";
-  const lcdStatusText =
-    runtimeIndicator.tone !== "error"
-      ? ""
-      : workingState === UNOBSERVABLE_WORKING_STATE
-        ? "?"
-        : "×";
-  // Why the status is what it is; the daemon's diagnostic names the next step when it
-  // could not observe the agent.
-  const reportedStartupWait =
-    startupWaiting && terminalReport?.state === "blocked"
-      ? t(terminalProgramStatusLabelKey(terminalReport))
-      : undefined;
-  const runtimeStatusDetail = [
-    !isEventActor && !terminalReport && actor.effective_working_reason,
-    reportedStartupWait,
-    !isEventActor && actor.runtime_observation_error,
-  ]
-    .filter(Boolean)
-    .join("\n");
   const handleNewSession = () => {
     if (!window.confirm(t("newSessionConfirm"))) return;
     onNewSession();
   };
-  const stoppedTerminalOutputText = getStoppedTerminalOutputText(stoppedTerminalText, workingState);
-  const resumeFailureNotice = hasRuntimeResumeFailure ? (
-    <div
-      className={classNames(
-        "flex w-full max-w-xl flex-col items-center rounded-lg border px-4 py-4 text-center",
-        "border-amber-500/30 bg-amber-500/10 text-amber-700",
-        "dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-100",
-      )}
-      data-status-tone="warning"
-    >
-      <AlertIcon size={40} />
-      <div className="mt-3 text-lg font-semibold text-[var(--color-text-primary)]">
-        {t("runtimeResumeFailedTitle")}
-      </div>
-      <div className="mt-2 max-w-md text-sm leading-relaxed text-[var(--color-text-secondary)]">
-        {t("runtimeResumeFailedDescription")}
-      </div>
-      {runtimeResumeError ? (
-        <pre
-          className={classNames(
-            "mt-3 max-h-28 w-full overflow-auto whitespace-pre-wrap break-words rounded-md border px-3 py-2 text-left font-mono text-xs leading-relaxed",
-            "border-amber-500/25 bg-[var(--glass-panel-bg)] text-[var(--color-text-secondary)]",
-          )}
-        >
-          {runtimeResumeError}
-        </pre>
-      ) : null}
-    </div>
-  ) : null;
-  const resumeRefusal = resumeRefusalReason(actor.runtime_session_refused_reason);
-  // A start its saved conversation refused shows where a failed resume does.
-  const resumeRefusalNotice = resumeRefusal ? (
-    <div
-      className={classNames(
-        "flex w-full max-w-xl flex-col items-center rounded-lg border px-4 py-4 text-center",
-        "border-amber-500/30 bg-amber-500/10 text-amber-700",
-        "dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-100",
-      )}
-      data-status-tone="warning"
-      data-resume-refused={resumeRefusal}
-    >
-      <AlertIcon size={40} />
-      <div className="mt-3 text-lg font-semibold text-[var(--color-text-primary)]">
-        {t("common:resumeRefused.title")}
-      </div>
-      <div className="mt-2 max-w-md text-sm leading-relaxed text-[var(--color-text-secondary)]">
-        {resumeRefusalText(t, resumeRefusal)}
-      </div>
-    </div>
-  ) : null;
-  const sessionNotice = resumeRefusalNotice ?? resumeFailureNotice;
-  useEffect(() => {
-    terminalOptionsSnapshotRef.current.canControl = canControl;
-    if (terminalRef.current) {
-      terminalRef.current.options.disableStdin = !canControl || !isVisible;
-      terminalRef.current.options.cursorBlink = canControl && isVisible;
-    }
-  }, [canControl, isVisible]);
-
-  useEffect(() => {
-    terminalOptionsSnapshotRef.current.scrollbackLines = terminalScrollbackLines;
-    if (terminalRef.current) {
-      terminalRef.current.options.scrollback = terminalScrollbackLines;
-    }
-  }, [terminalScrollbackLines]);
-
-  // Initialize once; live option changes above must not recreate the WebSocket-bound xterm.
-  useEffect(() => {
-    if (!termRef.current || isHeadless || !isRunning || !activated) return;
-
-    const term = new Terminal({
-      cursorBlink: terminalOptionsSnapshotRef.current.canControl,
-      // Avoid an extra blinking "outline" cursor when the terminal isn't focused.
-      // Some runtimes render their own cursor; xterm's inactive cursor can look like a second cursor.
-      cursorInactiveStyle: "none",
-      fontSize: 13,
-      fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Monaco, monospace',
-      theme: getTerminalTheme(),
-      disableStdin: !terminalOptionsSnapshotRef.current.canControl,
-      // Bigger scrollback improves history browsing without going "infinite" and hurting perf.
-      // Default is 8k lines; the user can override it in Global → Developer settings.
-      scrollback: terminalOptionsSnapshotRef.current.scrollbackLines || 8000,
-      allowProposedApi: true,
-    });
-
-    const fitAddon = new FitAddon();
-
-    term.loadAddon(fitAddon);
-    term.open(termRef.current);
-    // Ensure focus works consistently across browsers (and prevents the inactive cursor style).
-    const onMouseDown = () => term.focus();
-    term.element?.addEventListener("mousedown", onMouseDown);
-
-    const copySelection = async (): Promise<boolean> => {
-      try {
-        const sel = term.getSelection ? term.getSelection() : "";
-        if (!sel) return false;
-        return await copyToClipboard(sel);
-      } catch {
-        return false;
-      }
-    };
-
-    // High-ROI copy UX:
-    // - If text is selected, Ctrl/Cmd+C copies (instead of sending SIGINT to the runtime)
-    // - Right-click copies selection (common web terminal behavior)
-    term.attachCustomKeyEventHandler((ev) => {
-      const key = (ev.key || "").toLowerCase();
-      const isCopy = (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && key === "c";
-      const isCopyShift = (ev.ctrlKey || ev.metaKey) && ev.shiftKey && key === "c";
-      const isPaste = (ev.ctrlKey || ev.metaKey) && !ev.altKey && key === "v";
-      if (isCopy || isCopyShift) {
-        if (term.hasSelection?.()) {
-          void copySelection();
-          return false; // prevent ^C from reaching the runtime
-        }
-      }
-      if (isPaste && canControlRef.current) {
-        // xterm.js intentionally doesn't map Ctrl+V to paste by default (to preserve terminal semantics),
-        // but for CCCC agents the high-ROI expectation is "Ctrl/Cmd+V pastes text into the PTY".
-        const readText = navigator.clipboard?.readText;
-        if (typeof readText === "function") {
-          // Prevent the browser's default paste behavior (xterm's textarea may also handle paste),
-          // otherwise we can end up pasting the same payload multiple times.
-          ev.preventDefault();
-          ev.stopPropagation();
-
-          const now = Date.now();
-          if (pasteStateRef.current.inFlight) return false;
-          if (now - pasteStateRef.current.lastAt < 250) return false;
-          pasteStateRef.current.inFlight = true;
-          pasteStateRef.current.lastAt = now;
-
-          void readText
-            .call(navigator.clipboard)
-            .then((text: string) => {
-              const t = (text || "").toString();
-              if (!t) return;
-              try {
-                term.paste(t);
-              } catch {
-                // ignore
-              }
-            })
-            .catch(() => {
-              // If clipboard read is blocked, fall back to default behavior.
-            })
-            .finally(() => {
-              pasteStateRef.current.inFlight = false;
-            });
-          return false;
-        }
-      }
-      return true;
-    });
-
-    const onContextMenu = (ev: MouseEvent) => {
-      if (!term.hasSelection?.()) return;
-      ev.preventDefault();
-      void copySelection();
-    };
-    term.element?.addEventListener("contextmenu", onContextMenu);
-
-    terminalRef.current = term;
-    fitAddonRef.current = fitAddon;
-
-    // Initial fit: group/actor switches can mount the terminal before the dock
-    // has its final dimensions. Retry across a few frames so xterm does not
-    // keep a stale tiny geometry until the next manual resize.
-    let fitFrame = 0;
-    let fitAttempts = 0;
-    const scheduleInitialFit = () => {
-      fitFrame = requestAnimationFrame(() => {
-        fitAttempts += 1;
-        const fitted = fitTerminalToContainer(fitAddon, termRef.current);
-        if (!fitted && fitAttempts < 8) scheduleInitialFit();
-      });
-    };
-    scheduleInitialFit();
-
-    return () => {
-      if (fitFrame) cancelAnimationFrame(fitFrame);
-      term.element?.removeEventListener("contextmenu", onContextMenu);
-      term.element?.removeEventListener("mousedown", onMouseDown);
-      term.dispose();
-      terminalRef.current = null;
-      fitAddonRef.current = null;
-      // A new terminal learns the PTY size again from its own attach.
-      followSizeRef.current = null;
-    };
-  }, [actor.id, groupId, isHeadless, isRunning, activated, fitTerminalToContainer]);
-
-  const fitTerminalBeforeAttach = useCallback(() => {
-    fitTerminalToContainer(fitAddonRef.current, termRef.current);
-  }, [fitTerminalToContainer]);
-
-  const {
-    connectionStatus,
-    connectionFailed,
-    terminalReady,
-    terminalWritable,
-    canSendInput,
-    requestReconnect,
-    requestTakeover,
-    sendInterrupt,
-  } = useAgentTerminalConnection({
-    takeoverOnAttach: false,
-    activated,
-    isVisible,
-    isRunning,
-    isHeadless,
-    groupId,
-    actorId: actor.id,
-    actorRuntime: actor.runtime,
-    canControl,
-    termEpoch,
-    reconnectTrigger,
-    terminalRef,
-    fitBeforeAttach: fitTerminalBeforeAttach,
-    followSizeRef,
-    onStatusChange,
-    setTerminalSignal,
-    clearTerminalSignal,
-    setReconnectTrigger,
-  });
-
-  // Follow xterm's lifetime, while reading connection ownership live on each move.
-  useEffect(() => {
-    const term = terminalRef.current;
-    if (!term) return;
-    return attachTerminalTouchScroll(term, canSendInput);
-  }, [actor.id, groupId, isHeadless, isRunning, activated, canSendInput]);
-
-  // Size xterm's wrapper to the full followed PTY grid only while read-only,
-  // clip stale out-of-grid helper textarea coords after shrink/refit,
-  // and clear both those styles and any scroll offset when taking control.
-  useEffect(() => {
-    const termElement = terminalRef.current?.element;
-    if (termElement) {
-      termElement.style.minWidth = terminalWritable ? "" : "100%";
-      termElement.style.width = terminalWritable ? "" : "fit-content";
-      // Use `clip` (not `hidden`) so stale out-of-grid helper textarea coords do not inflate
-      // termRef's scroll size, without making `.xterm` a scroll container that traps wheel chaining.
-      termElement.style.overflow = terminalWritable ? "" : "clip";
-    }
-    if (terminalWritable && termRef.current) {
-      termRef.current.scrollLeft = 0;
-      termRef.current.scrollTop = 0;
-    }
-  }, [actor.id, groupId, isHeadless, isRunning, activated, terminalWritable]);
-
-  // Fit terminal on visibility change and resize (with debounce to reduce jitter)
-  useEffect(() => {
-    if (!isVisible || !fitAddonRef.current) return;
-
-    let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
-
-    const fit = () => {
-      fitTerminalToContainer(fitAddonRef.current, termRef.current);
-    };
-
-    // Debounced fit to prevent jitter during rapid resize events
-    const debouncedFit = () => {
-      if (resizeTimeout) clearTimeout(resizeTimeout);
-      resizeTimeout = setTimeout(fit, 100);
-    };
-
-    // Fit when becoming visible. Multiple frames cover group switches where the
-    // inspector is visible before its flex container has settled.
-    const initialTimers = [
-      window.setTimeout(fit, 0),
-      window.setTimeout(fit, 50),
-      window.setTimeout(fit, 160),
-    ];
-
-    // Fit on window resize (debounced)
-    window.addEventListener("resize", debouncedFit);
-
-    // Observe container resize to catch layout changes (e.g. sidebar toggle, split pane)
-    const container = termRef.current;
-    let ro: ResizeObserver | null = null;
-    if (container) {
-      ro = new ResizeObserver(() => debouncedFit());
-      ro.observe(container);
-    }
-
-    return () => {
-      window.removeEventListener("resize", debouncedFit);
-      if (ro) ro.disconnect();
-      if (resizeTimeout) clearTimeout(resizeTimeout);
-      for (const timer of initialTimers) window.clearTimeout(timer);
-    };
-  }, [activated, actor.id, fitTerminalToContainer, groupId, isHeadless, isRunning, isVisible]);
-
-  // A jump can focus the pane before its PTY is ready. Hand focus to the PTY
-  // once it connects only if that pane still has focus.
-  useEffect(() => {
-    if (!canControl) return;
-    if (!isVisible) return;
-    if (!terminalReady || !terminalWritable) return;
-    if (isSmallScreen) return;
-    const term = terminalRef.current;
-    if (!term) return;
-    const pane = termRef.current?.closest("[data-runtime-actor-id]");
-    if (pane && document.activeElement === pane) {
-      try {
-        term.focus();
-      } catch {
-        // ignore
-      }
-    }
-  }, [canControl, isVisible, isSmallScreen, terminalReady, terminalWritable]);
-
-  const actorGroupRole = normalizeActorGroupRole(actor.role);
-  const pageFromTitle = isVisible ? onPage : undefined;
-  const titlePaging = useTerminalTitlePaging(pageFromTitle);
-  const titleTouchAction = pageFromTitle ? { touchAction: "pan-y pinch-zoom" } : undefined;
-  const actorTitle = actor.title || actor.id;
-
-  const compactStatusText =
-    actor.runtime_confirmation_required || startupWaiting || isNativeSession || isEventActor
-      ? runtimeStatusText
-      : !isRunning || workingState === UNOBSERVABLE_WORKING_STATE
-        ? runtimeStatusText
-        : !isHeadless && connectionStatus !== "connected"
-          ? t(connectionStatus === "disconnected" ? "connectionLost" : "chat:workView.connecting")
-          : workingState === "waiting" || workingState === "stuck" || workingState === "error"
-            ? runtimeStatusText
-            : !isHeadless && terminalReady && !terminalWritable
-              ? t("readOnlyConnection")
-              : "";
-
-  const compactIdentityTitle = [
-    actor.title || actor.id,
-    [
-      rtInfo.label,
-      isHeadless
-        ? (actor.effective_runtime_mode ?? actor.runtime_mode) === "acp"
-          ? "ACP"
-          : (actor.effective_runtime_mode ?? actor.runtime_mode) === "structured"
-            ? t("actors:structuredMode.badge")
-            : ""
-        : "TUI",
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  ].join("\n");
 
   return (
     <div className="@container/actor-view flex min-h-0 min-w-0 flex-col h-full">
-      {compact ? (
-        <div
-          {...titlePaging}
-          data-terminal-title-bar
-          style={titleTouchAction}
-          className={compactTitleBarClass(Boolean(navigation))}
-        >
-          <div className={compactIdentityClass(Boolean(navigation))}>
-            <div
-              key={String(actor.runtime || "default")}
-              className={classNames(
-                "relative h-7 w-7 shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none",
-                fallbackTransitioning
-                  ? "scale-[0.95] opacity-75"
-                  : "fallback-settle scale-100 opacity-100",
-              )}
-              title={compactIdentityTitle}
-            >
-              <span aria-hidden="true">
-                <ActorAvatar
-                  avatarUrl={actor.avatar_url || undefined}
-                  avatarBadge={actor.avatar_badge || undefined}
-                  chetId={actor.chet?.id}
-                  runtime={actor.runtime}
-                  title={actor.title || actor.id}
-                  isDark={isDark}
-                  sizeClassName="h-7 w-7"
-                  textClassName="text-[0.625rem]"
-                  className="lcd-tile"
-                />
-              </span>
-            </div>
-            <span
-              className="lcd-group-symbol"
-              data-lcd-shape={lcdStatusShape}
-              role="img"
-              aria-label={runtimeStatusText}
-              title={[runtimeStatusText, runtimeStatusDetail].filter(Boolean).join("\n")}
-            >
-              {lcdStatusText}
-            </span>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span
-                id={`runtime-inspector-${groupId}-${actor.id}`}
-                className="min-w-0 truncate font-semibold"
-                title={compactIdentityTitle}
-              >
-                {actorTitle}
-              </span>
-              {fallbackHeaderStatus ? (
-                <ActorFallbackStatusPill actor={actor} compact />
-              ) : (
-                <ActorFallbackBadge actor={actor} />
-              )}
-            </span>
-            {compactStatusText ? (
-              <span
-                className="max-w-[32%] shrink-0 truncate text-[var(--color-text-secondary)]"
-                title={[compactStatusText, runtimeStatusDetail].filter(Boolean).join("\n")}
-              >
-                {compactStatusText}
-              </span>
-            ) : null}
-            {sessionReplacedMark}
-          </div>
-          {navigation}
-          {!isNativeSession && !isWebModel ? (
-            <ActorFallbackActionButton
-              actor={actor}
-              fallbackProfileName={fallbackProfileName || undefined}
-              busy={isBusy || fallbackTransitioning}
-              switchingLabel={fallbackSwitchingText}
-              readOnly={!canControl}
-              compact
-              onSwitch={(active) => void handleFallbackSwitch(active)}
-            />
-          ) : null}
-          <ActorQuickControls
-            key={String(isVisible)}
-            actorTitle={actorTitle}
-            running={lifecycleActive || fallbackTransitioning}
-            busy={isBusy || fallbackTransitioning}
-            readOnly={!canControl}
-            hasTerminal={!isHeadless}
-            writable={terminalWritable}
-            connected={terminalReady && connectionStatus === "connected"}
-            connectionFailed={connectionFailed}
-            canStartNewSession={canStartNewSession}
-            pauseCcccAccess={accessOnly}
-            retired={retired}
-            dotsConnected={isNativeSession || Boolean(eventState?.connected)}
-            unreadCount={unreadCount}
-            onInterrupt={sendInterrupt}
-            onLaunch={onLaunch}
-            onReconnect={requestReconnect}
-            onTakeover={requestTakeover}
-            onNewSession={handleNewSession}
-            onRestart={onRelaunch}
-            onStop={onQuit}
-            onEdit={onEdit}
-            onInbox={onInbox}
-            onRemove={onRemove}
-            onMaximize={onMaximize}
-            onRestoreLayout={onRestoreLayout}
-            restoreLayout={restoreLayout}
-            fallbackAction={fallbackMenuAction}
-          />
-        </div>
-      ) : null}
-      <TerminalHeader
-        {...titlePaging}
-        style={titleTouchAction}
-        data-terminal-expanded-header
-        className={compact ? "hidden" : undefined}
+      <AgentTabHeader
+        actor={actor}
+        groupId={groupId}
         isDark={isDark}
-        runtime={actor.runtime}
-        avatarUrl={actor.avatar_url}
-        avatarBadge={actor.avatar_badge}
-        chetId={actor.chet?.id}
-        name={actorTitle}
-        nameId={compact ? undefined : `runtime-inspector-${groupId}-${actor.id}`}
-        transitioning={fallbackTransitioning}
-        badge={
-          <span className="inline-flex shrink-0 items-center gap-1.5">
-            <span className={ACTOR_GROUP_ROLE_BADGE_CLASS} data-role-badge>
-              {actorGroupRole === "foreman"
-                ? t("groupRoleForeman", { defaultValue: "Foreman" })
-                : t("groupRolePeer", { defaultValue: "Peer" })}
-            </span>
-            <ActorFallbackBadge actor={actor} />
-          </span>
-        }
-        status={
-          <>
-            <span
-              className="min-w-0 truncate"
-              title={
-                reportedStartupWait ||
-                (!isEventActor && actor.runtime_observation_error) ||
-                undefined
-              }
-            >
-              {rtInfo?.label || t("custom")} •{" "}
-              <span className="lcd-group-symbol" data-lcd-shape={lcdStatusShape} aria-hidden="true">
-                {lcdStatusText}
-              </span>{" "}
-              {runtimeStatusText}
-            </span>
-            {sessionReplacedMark}
-          </>
-        }
-        mobileDetails={
-          actor.fallback_active || fallbackTransitioning ? (
-            fallbackHeaderStatus ? (
-              <ActorFallbackStatusPill actor={actor} compact className="mt-1 sm:hidden" />
-            ) : actor.usage_limits ? (
-              <ActorUsageSummary
-                usage={actor.usage_limits}
-                variant="compact"
-                className="mt-1 sm:hidden"
-              />
-            ) : null
-          ) : (
-            <ActorUsageSummary
-              usage={actor.usage_limits}
-              variant="compact"
-              className="mt-1 sm:hidden"
-            />
-          )
-        }
-        details={
-          actor.fallback_active || fallbackTransitioning ? (
-            fallbackHeaderStatus ? (
-              <ActorFallbackStatusPill actor={actor} className="hidden sm:inline-flex" />
-            ) : actor.usage_limits ? (
-              <div
-                className={classNames(
-                  "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
-                  isDark
-                    ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
-                    : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
-                )}
-                aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
-                data-terminal-usage
-              >
-                <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
-              </div>
-            ) : null
-          ) : (
-            <div
-              className={classNames(
-                "hidden sm:block min-w-0 flex-1 rounded-xl border px-3 py-1.5 backdrop-blur-sm",
-                isDark
-                  ? "max-w-[min(660px,54vw)] border-white/10 bg-white/[0.035]"
-                  : "max-w-[min(660px,54vw)] border-black/8 bg-white/78",
-              )}
-              aria-label={t("usageCardLabel", { defaultValue: "Usage" })}
-              data-terminal-usage
-            >
-              <ActorUsageSummary usage={actor.usage_limits} variant="compact" />
-            </div>
-          )
-        }
-        actions={
-          !compact ? (
-            <>
-              {!isNativeSession && !isWebModel ? (
-                <ActorFallbackActionButton
-                  actor={actor}
-                  fallbackProfileName={fallbackProfileName || undefined}
-                  busy={isBusy || fallbackTransitioning}
-                  switchingLabel={fallbackSwitchingText}
-                  readOnly={!canControl}
-                  alwaysShowWhenConfigured
-                  onSwitch={(active) => void handleFallbackSwitch(active)}
-                />
-              ) : null}
-              {navigation}
-              <ActorPaneSizeButton
-                actorTitle={actorTitle}
-                onMaximize={onMaximize}
-                onRestoreLayout={onRestoreLayout}
-                restoreLayout={restoreLayout}
-              />
-            </>
-          ) : null
-        }
+        isVisible={isVisible}
+        compact={compact}
+        navigation={navigation}
+        onPage={onPage}
+        onMaximize={onMaximize}
+        onRestoreLayout={onRestoreLayout}
+        restoreLayout={restoreLayout}
+        rtLabel={presentation.rtInfo?.label}
+        runtimeStatusText={presentation.runtimeStatusText}
+        runtimeStatusDetail={presentation.runtimeStatusDetail}
+        reportedStartupWait={presentation.reportedStartupWait}
+        compactStatusText={presentation.compactStatusText}
+        compactIdentityTitle={presentation.compactIdentityTitle}
+        lcdStatusShape={presentation.lcdStatusShape}
+        lcdStatusText={presentation.lcdStatusText}
+        sessionReplacedMark={sessionReplacedMark}
+        isEventActor={isEventActor}
+        isNativeSession={isNativeSession}
+        isWebModel={isWebModel}
+        isHeadless={isHeadless}
+        accessOnly={accessOnly}
+        retired={retired}
+        canControl={canControl}
+        lifecycleActive={lifecycleActive}
+        isBusy={isBusy}
+        fallbackTransitioning={fallback.fallbackTransitioning}
+        fallbackHeaderStatus={fallback.fallbackHeaderStatus}
+        fallbackProfileName={fallback.fallbackProfileName}
+        fallbackSwitchingText={fallback.fallbackSwitchingText}
+        fallbackMenuAction={fallback.fallbackMenuAction}
+        terminalReady={terminal.terminalReady}
+        terminalWritable={terminal.terminalWritable}
+        connectionStatus={terminal.connectionStatus}
+        connectionFailed={terminal.connectionFailed}
+        canStartNewSession={canStartNewSession}
+        dotsConnected={isNativeSession || Boolean(eventState?.connected)}
+        unreadCount={unreadCount}
+        onFallbackSwitch={(active) => void fallback.handleFallbackSwitch(active)}
+        onInterrupt={terminal.sendInterrupt}
+        onLaunch={onLaunch}
+        onReconnect={terminal.requestReconnect}
+        onTakeover={terminal.requestTakeover}
+        onNewSession={handleNewSession}
+        onRestart={onRelaunch}
+        onStop={onQuit}
+        onEdit={onEdit}
+        onInbox={onInbox}
+        onRemove={onRemove}
       />
 
-      <ActorRuntimeConfirmationNotice actor={actor} groupId={groupId} readOnly={readOnly} />
-      <RuntimeSwitchPendingNotice actor={actor} groupId={groupId} />
-      <ActorFallbackErrorBanner
-        error={
-          fallbackError?.message ||
-          (autoFallbackErrorMessage
-            ? t("fallback.autoSwitchFailed", { reason: autoFallbackErrorMessage })
-            : "")
-        }
-        detail={fallbackError?.detail}
-        tone={fallbackError ? fallbackError.tone : "warning"}
-        actionLabel={
-          fallbackError?.kind === "primary_unavailable"
-            ? t("fallback.rechooseRuntime")
-            : fallbackError?.kind === "start_failed" && canControl
-              ? t("fallback.retryStart")
-              : !fallbackError &&
-                  autoFallbackErrorMessage &&
-                  canControl &&
-                  actorHasFallbackProfile(actor)
-                ? t("fallback.switchToFallback")
-                : undefined
-        }
-        onAction={
-          fallbackError?.kind === "primary_unavailable"
-            ? () => {
-                setFallbackError(null);
-                useModalStore.getState().openActorEditor(actor, "fallback_replace");
-              }
-            : fallbackError?.kind === "start_failed" && canControl
-              ? () => {
-                  setFallbackError(null);
-                  onLaunch();
-                }
-              : !fallbackError &&
-                  autoFallbackErrorMessage &&
-                  canControl &&
-                  actorHasFallbackProfile(actor)
-                ? () => {
-                    setDismissedAutoError(autoFallbackErrorMessage);
-                    void handleFallbackSwitch(true);
-                  }
-                : undefined
-        }
-        onDismiss={() => {
-          if (fallbackError) setFallbackError(null);
-          else if (autoFallbackErrorMessage) setDismissedAutoError(autoFallbackErrorMessage);
-        }}
+      <AgentTabStatusBanners
+        actor={actor}
+        groupId={groupId}
+        readOnly={readOnly}
+        canControl={canControl}
+        isRunning={isRunning}
+        fallbackError={fallback.fallbackError}
+        autoFallbackErrorMessage={fallback.autoFallbackErrorMessage}
+        onClearFallbackError={() => fallback.setFallbackError(null)}
+        onDismissAutoError={fallback.setDismissedAutoError}
+        onLaunch={onLaunch}
+        onFallbackSwitch={(active) => void fallback.handleFallbackSwitch(active)}
       />
-      {manualStartHintShown(actor, isRunning) ? (
-        <div
-          role="status"
-          data-manual-start-required
-          className="shrink-0 border-b border-[var(--glass-border-subtle)] px-4 py-2"
-        >
-          <SettingsNotice tone="warning">{t("runtimeManualStartRequired")}</SettingsNotice>
-        </div>
-      ) : null}
 
-      {/* Terminal or Status Area */}
-      {/* contain: layout prevents terminal content changes from triggering parent layout recalculation */}
-      <div
-        className={classNames("flex-1 min-h-0 relative", "bg-[var(--color-bg-secondary)]")}
-        style={{ contain: "layout", overflow: "hidden" }}
-      >
-        {isNativeSession ? (
-          <NativeSessionPanel
-            actor={actor}
-            groupId={groupId}
-            statusText={runtimeStatusText}
-            isVisible={isVisible && !settingsOpen}
-            canAccessRecovery={canAccessGlobalSettings && !readOnly}
-          />
-        ) : isHeadless ? (
-          <div
-            className={classNames(
-              "flex h-full min-h-0 flex-col",
-              compact
-                ? "p-0"
-                : isWebModel
-                  ? "px-3 pb-3 pt-2 sm:px-4 sm:pb-4"
-                  : "px-5 pb-5 pt-3 sm:px-7 sm:pb-6 sm:pt-3",
-            )}
-          >
-            <div
-              className={classNames(
-                "mx-auto flex w-full min-h-0 flex-1 flex-col",
-                compact ? "max-w-none gap-0" : isWebModel ? "max-w-none gap-3" : "max-w-6xl gap-4",
-              )}
-            >
-              {isDots ? (
-                <DotsActorPanel
-                  groupId={groupId}
-                  actorId={actor.id}
-                  isRunning={isRunning}
-                  isVisible={isVisible && !settingsOpen}
-                  readOnly={readOnly}
-                  compact={compact && Boolean(onMaximize)}
-                  onSettings={() => openActorEditor(actor, "chatgpt")}
-                  canAccessConnection={canAccessGlobalSettings}
-                  onStateChange={receiveEventState}
-                  onOpenSharedSettings={
-                    canControl && canAccessGlobalSettings
-                      ? () =>
-                          openSettingsTarget({
-                            scope: "global",
-                            tab: "webModels",
-                            webModelProvider: "chatgpt_web",
-                            webModelSection: "connector",
-                          })
-                      : undefined
-                  }
-                />
-              ) : isGrok ? (
-                <GrokActorPanel
-                  groupId={groupId}
-                  actorId={actor.id}
-                  isVisible={isVisible && !settingsOpen}
-                  compact={compact}
-                  readOnly={readOnly}
-                  onStateChange={receiveEventState}
-                  canAccessConnection={canAccessGlobalSettings}
-                  onSettings={() => openActorEditor(actor, "chatgpt")}
-                  onOpenSharedSettings={
-                    canControl && canAccessGlobalSettings
-                      ? () =>
-                          openSettingsTarget({
-                            scope: "global",
-                            tab: "webModels",
-                            webModelProvider: "grok_web",
-                          })
-                      : undefined
-                  }
-                />
-              ) : isWebModel ? (
-                <WebModelRuntimePanel
-                  groupId={groupId}
-                  actor={actor}
-                  isRunning={isRunning}
-                  isDark={isDark}
-                  isVisible={isVisible}
-                  readOnly={readOnly}
-                  compact={compact}
-                  canAccessConnection={canInspectBrowserDelivery}
-                  onOpenSharedSettings={
-                    canControl && canInspectBrowserDelivery
-                      ? () =>
-                          openSettingsTarget({
-                            scope: "global",
-                            tab: "webModels",
-                            webModelProvider: "chatgpt_web",
-                            webModelSection: "login",
-                          })
-                      : undefined
-                  }
-                />
-              ) : null}
-              {retired ? (
-                <SettingsNotice tone="warning" role="status">
-                  {t("common:daemonErrors.runtime_retired")}
-                </SettingsNotice>
-              ) : null}
-              {hasManagedRuntimeControls(actor) && (
-                <ActorAcpControls
-                  groupId={groupId}
-                  actorId={actor.id}
-                  visible={isVisible}
-                  readOnly={readOnly}
-                  permissionsOnly
-                />
-              )}
-              {!isWebModel && sessionNotice && !isRunning ? (
-                <div
-                  className={`flex min-h-0 flex-1 ${compact ? "overflow-y-auto" : "min-h-[320px]"} items-center justify-center`}
-                >
-                  {sessionNotice}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : isRunning ? (
-          // PTY agent - show terminal
-          // contain: layout paint isolates layout/paint calculations to prevent jitter when terminal content updates
-          // opacity transition hides initial backlog replay scrolling
-          <>
-            <div
-              ref={termRef}
-              className="h-full w-full transition-opacity duration-100"
-              style={{
-                contain: "layout paint",
-                overflow: terminalWritable ? "hidden" : "auto",
-                overscrollBehavior: terminalWritable ? undefined : "contain",
-                // Also under the last whole row of a fitted writer, where the pane would show.
-                backgroundColor: getTerminalTheme().background,
-                opacity: terminalReady ? 1 : 0,
-              }}
-            />
-            {/* Connection error overlay — shown when all reconnect attempts failed and terminal never became ready */}
-            {connectionStatus === "disconnected" && !terminalReady && (
-              <div
-                className={classNames(
-                  compact
-                    ? "absolute inset-0 flex flex-col items-center overflow-y-auto p-2 text-xs"
-                    : "absolute inset-0 flex flex-col items-center justify-center p-8",
-                  "text-[var(--color-text-tertiary)] bg-[var(--glass-panel-bg)]",
-                )}
-              >
-                <div className="mb-4">
-                  <TerminalIcon size={48} />
-                </div>
-                <div className="text-lg font-medium mb-2">{t("connectionLost")}</div>
-                <div className="text-sm text-center max-w-md mb-4">
-                  {t("connectionLostDescription")}
-                </div>
-                {connectionFailed ? (
-                  <div className="mb-4 max-w-md text-center text-xs text-amber-700 dark:text-amber-300">
-                    {t("connectionRejectedHint")}
-                  </div>
-                ) : null}
-                {canControl && (
-                  <Button
-                    type="button"
-                    variant="default"
-                    onClick={requestReconnect}
-                    data-lcd-primary
-                    data-terminal-primary-action
-                  >
-                    <RefreshIcon size={16} />
-                    {t("reconnect")}
-                  </Button>
-                )}
-              </div>
-            )}
-            {!compact &&
-            canControl &&
-            connectionStatus === "connected" &&
-            terminalReady &&
-            !terminalWritable ? (
-              <div
-                className="absolute right-4 top-4 z-10 rounded-lg border border-amber-500/30 bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-700 shadow-sm backdrop-blur dark:text-amber-200"
-                data-terminal-notice
-              >
-                {t("terminalReadOnlyNotice", { defaultValue: "Terminal is connected read-only." })}
-                <button type="button" className="ml-2 underline" onClick={requestTakeover}>
-                  {t("takeControl")}
-                </button>
-              </div>
-            ) : null}
-          </>
-        ) : fallbackTransitioning ? (
-          // 切换进行中（含手动点击与后端自动切换）：成员会短暂停止，展示过程态而不闪出「智能体未运行 / 启动智能体」。
-          <ActorFallbackTransitionPanel
-            label={fallbackSwitchingText || t("fallback.switching")}
-            compact={compact}
-          />
-        ) : (
-          // Stopped agent
-          <div
-            className={classNames(
-              compact
-                ? "flex flex-col items-center h-full p-3 overflow-y-auto"
-                : "flex flex-col items-center h-full p-8 overflow-y-auto",
-              "text-[var(--color-text-tertiary)]",
-            )}
-          >
-            <div className="flex flex-col items-center flex-shrink-0">
-              {retired ? (
-                <>
-                  <div className="mb-4">
-                    <TerminalIcon size={48} />
-                  </div>
-                  <div className="text-sm text-center max-w-md mb-4" role="status">
-                    {t("common:daemonErrors.runtime_retired")}
-                  </div>
-                </>
-              ) : sessionNotice ? (
-                <div className="mb-4">{sessionNotice}</div>
-              ) : (
-                <>
-                  <div className="mb-4">
-                    <TerminalIcon size={48} />
-                  </div>
-                  <div className="text-lg font-medium mb-2">{t("agentNotRunning")}</div>
-                  <div className="text-sm text-center max-w-md mb-4">
-                    {t("agentStoppedDescription")}
-                  </div>
-                </>
-              )}
-              {canControl && !retired ? (
-                <Button
-                  type="button"
-                  variant="default"
-                  onClick={onLaunch}
-                  disabled={isBusy}
-                  aria-label={t("launchAgentLabel")}
-                  data-lcd-primary
-                  data-terminal-primary-action
-                >
-                  <PlayIcon size={16} />
-                  <span>{isBusy ? t("launching") : t("launchAgent")}</span>
-                </Button>
-              ) : null}
-            </div>
-            {stoppedTerminalLoading || stoppedTerminalOutputText ? (
-              <div className="mt-6 w-full max-w-xl flex-shrink-0 text-sm text-[var(--color-text-secondary)]">
-                {stoppedTerminalLoading ? (
-                  t("loadingLastTerminalOutput")
-                ) : (
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-left font-mono text-xs leading-relaxed">
-                    {stoppedTerminalOutputText}
-                  </pre>
-                )}
-              </div>
-            ) : (
-              <div className="mt-3 text-xs text-[var(--color-text-tertiary)]">
-                {t("noRecentTerminalOutput")}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <AgentTabViewport
+        actor={actor}
+        groupId={groupId}
+        isDark={isDark}
+        isVisible={isVisible}
+        settingsOpen={settingsOpen}
+        compact={compact}
+        readOnly={readOnly}
+        canControl={canControl}
+        canAccessGlobalSettings={canAccessGlobalSettings}
+        canInspectBrowserDelivery={canInspectBrowserDelivery}
+        isNativeSession={isNativeSession}
+        isHeadless={isHeadless}
+        isWebModel={isWebModel}
+        isDots={isDots}
+        isGrok={isGrok}
+        isRunning={isRunning}
+        isBusy={isBusy}
+        retired={retired}
+        fallbackTransitioning={fallback.fallbackTransitioning}
+        fallbackSwitchingText={fallback.fallbackSwitchingText}
+        runtimeStatusText={presentation.runtimeStatusText}
+        sessionNotice={sessionNotice}
+        termRef={terminal.termRef}
+        terminalReady={terminal.terminalReady}
+        terminalWritable={terminal.terminalWritable}
+        connectionStatus={terminal.connectionStatus}
+        connectionFailed={terminal.connectionFailed}
+        stoppedTerminalLoading={terminal.stoppedTerminalLoading}
+        stoppedTerminalOutputText={terminal.stoppedTerminalOutputText}
+        hasMaximize={Boolean(onMaximize)}
+        onReceiveEventState={receiveEventState}
+        onOpenChatGptEditor={() => openActorEditor(actor, "chatgpt")}
+        onOpenChatGptConnectorSettings={
+          canControl && canAccessGlobalSettings
+            ? () =>
+                openSettingsTarget({
+                  scope: "global",
+                  tab: "webModels",
+                  webModelProvider: "chatgpt_web",
+                  webModelSection: "connector",
+                })
+            : undefined
+        }
+        onOpenGrokSettings={
+          canControl && canAccessGlobalSettings
+            ? () =>
+                openSettingsTarget({
+                  scope: "global",
+                  tab: "webModels",
+                  webModelProvider: "grok_web",
+                })
+            : undefined
+        }
+        onOpenChatGptLoginSettings={
+          canControl && canInspectBrowserDelivery
+            ? () =>
+                openSettingsTarget({
+                  scope: "global",
+                  tab: "webModels",
+                  webModelProvider: "chatgpt_web",
+                  webModelSection: "login",
+                })
+            : undefined
+        }
+        onReconnect={terminal.requestReconnect}
+        onTakeover={terminal.requestTakeover}
+        onLaunch={onLaunch}
+      />
 
       {/* Action Buttons - 网格多窗格与单窗格底部统一展示控制条，紧凑态使用轻薄尺寸。 */}
       {canControl ? (
-        <TerminalActionBar compact={compact}>
-          {lifecycleActive ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size={compact ? "sm" : undefined}
-                onClick={onQuit}
-                disabled={isBusy}
-                data-lcd-key
-                className={
-                  compact
-                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                    : "flex-shrink-0"
-                }
-                aria-label={t(accessOnly ? "dotsPause" : "quitAgent")}
-                title={accessOnly ? t("dotsPauseHint") : undefined}
-              >
-                <StopIcon size={compact ? 13 : 16} />
-                {!isSmallScreen && t(accessOnly ? "dotsPause" : "quit")}
-              </Button>
-              {!accessOnly ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size={compact ? "sm" : undefined}
-                  onClick={sendInterrupt}
-                  disabled={connectionStatus !== "connected" || !terminalWritable}
-                  data-lcd-key
-                  className={
-                    compact ? "h-7 min-h-7 flex-shrink-0 rounded-lg px-2 text-xs" : "flex-shrink-0"
-                  }
-                  title={t("sendInterruptTitle")}
-                  aria-label={t("sendInterruptLabel")}
-                >
-                  ⌃C
-                </Button>
-              ) : null}
-              {!accessOnly && !retired ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size={compact ? "sm" : undefined}
-                  onClick={onRelaunch}
-                  disabled={isBusy}
-                  data-lcd-key
-                  className={
-                    compact
-                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                      : "flex-shrink-0"
-                  }
-                  aria-label={t("relaunchAgent")}
-                >
-                  <RefreshIcon size={compact ? 13 : 16} />
-                  {!isSmallScreen && t("relaunch")}
-                </Button>
-              ) : null}
-              {canStartNewSession ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size={compact ? "sm" : undefined}
-                  onClick={handleNewSession}
-                  disabled={isBusy}
-                  data-lcd-key
-                  className={
-                    compact
-                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                      : "flex-shrink-0"
-                  }
-                  aria-label={t("newSessionAgent")}
-                >
-                  <PlusIcon size={compact ? 13 : 16} />
-                  {!isSmallScreen && t("newSession")}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size={compact ? "sm" : undefined}
-                onClick={onEdit}
-                disabled={isBusy}
-                data-lcd-key
-                className={
-                  compact
-                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                    : "flex-shrink-0"
-                }
-                aria-label={t("editAgentConfig")}
-              >
-                <EditIcon size={compact ? 13 : 16} />
-                {!isSmallScreen && t("common:edit")}
-              </Button>
-            </>
-          ) : (
-            <>
-              {!stoppedTerminal && !retired && !fallbackTransitioning ? (
-                <Button
-                  type="button"
-                  variant="default"
-                  size={compact ? "sm" : undefined}
-                  onClick={onLaunch}
-                  disabled={isBusy}
-                  className={
-                    compact
-                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2.5 text-xs"
-                      : "flex-shrink-0"
-                  }
-                  aria-label={t(accessOnly ? eventStartKey : "launchAgentLabel")}
-                  data-lcd-primary
-                >
-                  <PlayIcon size={compact ? 13 : 16} />
-                  {isBusy ? t("common:loading") : t(accessOnly ? eventStartKey : "launch")}
-                </Button>
-              ) : null}
-              {canStartNewSession ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size={compact ? "sm" : undefined}
-                  onClick={handleNewSession}
-                  disabled={isBusy}
-                  data-lcd-key
-                  className={
-                    compact
-                      ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                      : "flex-shrink-0"
-                  }
-                  aria-label={t("newSessionAgent")}
-                >
-                  <PlusIcon size={compact ? 13 : 16} />
-                  {t("newSession")}
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size={compact ? "sm" : undefined}
-                onClick={onEdit}
-                disabled={isBusy}
-                data-lcd-key
-                className={
-                  compact
-                    ? "h-7 min-h-7 flex-shrink-0 gap-1 rounded-lg px-2 text-xs"
-                    : "flex-shrink-0"
-                }
-                aria-label={t("editAgentConfig")}
-              >
-                <EditIcon size={compact ? 13 : 16} />
-                {!isSmallScreen && t("common:edit")}
-              </Button>
-            </>
-          )}
-          {!accessOnly && !retired && canSwitchActorModel(actor) ? (
-            <ActorModelSwitch
-              actor={actor}
-              groupId={groupId}
-              running={lifecycleActive}
-              disabled={isBusy}
-              compact={compact}
-              compactLabel={isSmallScreen}
-              onRestart={onRelaunch}
-              onSaved={onStatusChange}
-            />
-          ) : null}
-          <button
-            onClick={onInbox}
-            data-lcd-key
-            data-status-tone="neutral"
-            className={classNames(
-              "ml-auto flex items-center transition-colors flex-shrink-0 whitespace-nowrap border",
-              compact
-                ? "h-7 min-h-7 gap-1 rounded-lg px-2 text-xs"
-                : "gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5",
-              unreadCount > 0
-                ? "border-black/10 bg-[rgb(245,245,245)] text-[rgb(35,36,37)] hover:bg-white dark:border-white/12 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.12]"
-                : "border-black/10 bg-white text-[rgb(35,36,37)] hover:bg-[rgb(245,245,245)] dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
-            )}
-            aria-label={`${t("openInbox")}${unreadCount > 0 ? t("unreadMessages", { count: unreadCount }) : ""}`}
-          >
-            <InboxIcon size={compact ? 13 : 16} />
-            {!isSmallScreen && t("inbox")}
-            {unreadCount > 0 && (
-              <span
-                className="text-xs px-1.5 py-0.5 rounded-full font-semibold tracking-tight shadow-sm bg-[rgb(35,36,37)] text-white dark:bg-white dark:text-[rgb(20,20,22)]"
-                aria-hidden="true"
-                data-terminal-unread-count
-              >
-                {unreadCount > 99 ? "99+" : unreadCount}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={onRemove}
-            disabled={isBusy}
-            className={classNames(
-              "flex items-center disabled:opacity-50 transition-colors flex-shrink-0 whitespace-nowrap",
-              compact
-                ? "h-7 min-h-7 gap-1 rounded-lg px-2 text-xs"
-                : "gap-1.5 rounded-xl px-4 py-2.5 text-sm min-h-[44px] pointer-fine:min-h-9 pointer-fine:py-1.5",
-              "destructive-key text-rose-600 hover:bg-rose-500/10 dark:text-rose-400",
-            )}
-            title={t("removeAgent")}
-            aria-label={t("removeAgent")}
-          >
-            <TrashIcon size={compact ? 13 : 16} />
-            {!isSmallScreen && t("common:remove")}
-          </button>
-        </TerminalActionBar>
+        <AgentTabActionBar
+          actor={actor}
+          groupId={groupId}
+          compact={compact}
+          isSmallScreen={isSmallScreen}
+          lifecycleActive={lifecycleActive}
+          accessOnly={accessOnly}
+          stoppedTerminal={stoppedTerminal}
+          retired={retired}
+          fallbackTransitioning={fallback.fallbackTransitioning}
+          canStartNewSession={canStartNewSession}
+          eventStartKey={eventStartKey}
+          isBusy={isBusy}
+          connectionStatus={terminal.connectionStatus}
+          terminalWritable={terminal.terminalWritable}
+          unreadCount={unreadCount}
+          onQuit={onQuit}
+          onInterrupt={terminal.sendInterrupt}
+          onRelaunch={onRelaunch}
+          onNewSession={handleNewSession}
+          onEdit={onEdit}
+          onLaunch={onLaunch}
+          onInbox={onInbox}
+          onRemove={onRemove}
+          onStatusChange={onStatusChange}
+        />
       ) : null}
     </div>
   );
