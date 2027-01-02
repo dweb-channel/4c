@@ -43,6 +43,31 @@ interface ClientCoreAdapter {
     /** 尝试冲刷本地离线幂等队列。 */
     suspend fun flushOfflineQueue(): FlushReport
 
+    /** 取消一条仍在等待回复的请求，将其从待处理清单移除。 */
+    suspend fun cancelReplyRequest(
+        hostId: String,
+        groupId: String,
+        sourceEventId: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("当前模式暂不支持取消回复请求"))
+
+    /** 向指定群组发送一条新消息（默认发给 `@foreman`）。 */
+    suspend fun sendGroupMessage(
+        hostId: String,
+        groupId: String,
+        text: String,
+        to: List<String> = listOf("@foreman")
+    ): Result<IdempotentActionReceipt> = submitAction(
+        OfflineAction(
+            hostId = hostId,
+            groupId = groupId,
+            actorId = to.firstOrNull().orEmpty().ifBlank { "@foreman" },
+            itemKey = "group::$hostId::$groupId",
+            kind = io.cccc.companion.core.model.OfflineActionKind.REPLY,
+            text = text,
+            createdAt = java.time.Instant.now().toString()
+        )
+    )
+
     /** 使用扫码或粘贴的配对负载执行 Ed25519 密钥交换并加密保存 per-device token。 */
     suspend fun pairHost(
         payload: DevicePairingPayload,

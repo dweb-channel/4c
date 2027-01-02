@@ -91,6 +91,40 @@ object NeedsYouAggregator {
             .sortedByDescending { it.runningCount }
     }
 
+    fun filterAllGroups(
+        groups: List<GroupSummary>,
+        hosts: List<HostRecord>,
+        selectedHostId: String?,
+        selectedGroupId: String?,
+        searchQuery: String
+    ): List<GroupSummary> {
+        val revokedHostIds = hosts
+            .asSequence()
+            .filter { it.state == HostConnectionState.REVOKED }
+            .map { it.hostId }
+            .toSet()
+        val query = searchQuery.trim().lowercase()
+
+        return groups
+            .filter { group ->
+                if (group.hostId in revokedHostIds) return@filter false
+                if (selectedHostId != null && group.hostId != selectedHostId) return@filter false
+                if (selectedGroupId != null && group.groupId != selectedGroupId) return@filter false
+                if (query.isNotEmpty()) {
+                    val matched = group.title.lowercase().contains(query) ||
+                        group.statusNote.lowercase().contains(query) ||
+                        group.activeActors.any { it.lowercase().contains(query) }
+                    if (!matched) return@filter false
+                }
+                true
+            }
+            .sortedWith(
+                compareByDescending<GroupSummary> { it.runningCount }
+                    .thenByDescending { it.needsYouCount }
+                    .thenBy { it.title.lowercase() }
+            )
+    }
+
     private fun parseEpochMillis(iso: String): Long =
         runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(Long.MAX_VALUE)
 }

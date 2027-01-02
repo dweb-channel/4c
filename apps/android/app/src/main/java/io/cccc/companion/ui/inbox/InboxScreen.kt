@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.cccc.companion.R
+import io.cccc.companion.core.model.GroupSummary
 import io.cccc.companion.core.model.HostConnectionState
 import io.cccc.companion.core.model.NeedsYouBucket
 import io.cccc.companion.core.model.NeedsYouItem
@@ -87,9 +89,11 @@ fun InboxScreen(
     onSelectOption: (NeedsYouItem, String, String) -> Unit,
     onReply: (NeedsYouItem, String) -> Unit,
     onAcknowledge: (NeedsYouItem) -> Unit,
+    onCancelReplyRequest: (NeedsYouItem) -> Unit,
     onSaveDraft: (String, String) -> Unit,
     onRequestVoiceInput: (NeedsYouItem) -> Unit,
     onOpenDetail: (NeedsYouItem) -> Unit,
+    onOpenGroup: (GroupSummary, String) -> Unit,
     onFlushOfflineQueue: () -> Unit,
     onOpenHosts: () -> Unit,
     onOpenPair: () -> Unit,
@@ -248,33 +252,39 @@ fun InboxScreen(
             )
 
             // 主列表区域（支持下拉刷新与列表项平滑动画）
-            PullToRefreshBox(
-                isRefreshing = snapshot.isRefreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                AnimatedContent(
-                    targetState = filter.selectedBucket,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "bucket_content"
-                ) { bucket ->
-                    if (bucket == NeedsYouBucket.WORKING) {
-                        WorkingGroupList(
-                            state = state,
-                            onRefresh = onRefresh
-                        )
-                    } else {
-                        NeedsYouList(
-                            state = state,
-                            onApprove = onApprove,
-                            onReject = onReject,
-                            onSelectOption = onSelectOption,
-                            onReply = onReply,
-                            onAcknowledge = onAcknowledge,
-                            onSaveDraft = onSaveDraft,
-                            onRequestVoiceInput = onRequestVoiceInput,
-                            onOpenDetail = onOpenDetail
-                        )
+            if (snapshot.hosts.isEmpty()) {
+                OnboardingEmptyState(onOpenPair = onOpenPair)
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = snapshot.isRefreshing,
+                    onRefresh = onRefresh,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    AnimatedContent(
+                        targetState = filter.selectedBucket,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "bucket_content"
+                    ) { bucket ->
+                        if (bucket == NeedsYouBucket.WORKING) {
+                            WorkingGroupList(
+                                state = state,
+                                onOpenGroup = onOpenGroup,
+                                onRefresh = onRefresh
+                            )
+                        } else {
+                            NeedsYouList(
+                                state = state,
+                                onApprove = onApprove,
+                                onReject = onReject,
+                                onSelectOption = onSelectOption,
+                                onReply = onReply,
+                                onAcknowledge = onAcknowledge,
+                                onCancelReplyRequest = onCancelReplyRequest,
+                                onSaveDraft = onSaveDraft,
+                                onRequestVoiceInput = onRequestVoiceInput,
+                                onOpenDetail = onOpenDetail
+                            )
+                        }
                     }
                 }
             }
@@ -457,6 +467,53 @@ private fun OfflineQueueBanner(
 }
 
 @Composable
+private fun OnboardingEmptyState(
+    onOpenPair: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.QrCodeScanner,
+                contentDescription = null,
+                modifier = Modifier.size(44.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = stringResource(R.string.inbox_onboarding_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.inbox_onboarding_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = onOpenPair,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.inbox_onboarding_action))
+            }
+        }
+    }
+}
+
+@Composable
 private fun NeedsYouList(
     state: InboxUiState,
     onApprove: (NeedsYouItem) -> Unit,
@@ -464,6 +521,7 @@ private fun NeedsYouList(
     onSelectOption: (NeedsYouItem, String, String) -> Unit,
     onReply: (NeedsYouItem, String) -> Unit,
     onAcknowledge: (NeedsYouItem) -> Unit,
+    onCancelReplyRequest: (NeedsYouItem) -> Unit,
     onSaveDraft: (String, String) -> Unit,
     onRequestVoiceInput: (NeedsYouItem) -> Unit,
     onOpenDetail: (NeedsYouItem) -> Unit
@@ -492,6 +550,7 @@ private fun NeedsYouList(
                 onSelectOption = { optId, label -> onSelectOption(item, optId, label) },
                 onReply = { text -> onReply(item, text) },
                 onAcknowledge = { onAcknowledge(item) },
+                onCancelReplyRequest = { onCancelReplyRequest(item) },
                 onDraftChange = { text -> onSaveDraft(item.stableKey, text) },
                 onRequestVoiceInput = { onRequestVoiceInput(item) },
                 onOpenDetail = { onOpenDetail(item) },
@@ -509,9 +568,11 @@ private fun NeedsYouList(
 @Composable
 private fun WorkingGroupList(
     state: InboxUiState,
+    onOpenGroup: (GroupSummary, String) -> Unit,
     onRefresh: () -> Unit
 ) {
-    if (state.workingGroups.isEmpty()) {
+    val groups = state.allGroups
+    if (groups.isEmpty()) {
         EmptyStateView(
             bucket = NeedsYouBucket.WORKING,
             hasSearch = state.filter.searchQuery.isNotBlank()
@@ -525,12 +586,14 @@ private fun WorkingGroupList(
         contentPadding = PaddingValues(top = 6.dp, bottom = 32.dp)
     ) {
         items(
-            items = state.workingGroups,
+            items = groups,
             key = { "${it.hostId}::${it.groupId}" }
         ) { group ->
+            val hostName = hostNameMap[group.hostId] ?: group.hostId
             WorkingGroupRow(
                 group = group,
-                hostName = hostNameMap[group.hostId] ?: group.hostId,
+                hostName = hostName,
+                onClick = { onOpenGroup(group, hostName) },
                 modifier = Modifier.animateItem()
             )
             HorizontalDivider(

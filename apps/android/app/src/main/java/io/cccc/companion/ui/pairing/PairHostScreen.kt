@@ -66,7 +66,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.cccc.companion.BuildConfig
 import io.cccc.companion.R
+import io.cccc.companion.core.adapter.PairingPayloadParser
 import io.cccc.companion.core.model.DevicePairingPayload
 import io.cccc.companion.ui.i18n.labelRes
 import java.time.Instant
@@ -267,21 +269,27 @@ fun PairHostScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = if (BuildConfig.DEBUG) {
+                        Arrangement.SpaceBetween
+                    } else {
+                        Arrangement.End
+                    },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = {
-                            val expires = Instant.now().plus(10, ChronoUnit.MINUTES).toString()
-                            val sample = "cccc://pair?host_id=demo_home_mac&label=Home%20Mac%20Mini" +
-                                "&pairing_id=pair_9012&pairing_code=884219" +
-                                "&base_url=http://home-mac.local:8848" +
-                                "&scopes=read,reply,approve&expires_at=$expires"
-                            manualInput = sample
-                            handleRaw(sample)
+                    if (BuildConfig.DEBUG) {
+                        TextButton(
+                            onClick = {
+                                val expires = Instant.now().plus(10, ChronoUnit.MINUTES).toString()
+                                val sample = "cccc://pair?host_id=demo_home_mac&label=Home%20Mac%20Mini" +
+                                    "&pairing_id=pair_9012&pairing_code=884219" +
+                                    "&base_url=http://home-mac.local:8848" +
+                                    "&scopes=read,reply,approve&expires_at=$expires"
+                                manualInput = sample
+                                handleRaw(sample)
+                            }
+                        ) {
+                            Text(stringResource(R.string.pair_fill_demo))
                         }
-                    ) {
-                        Text(stringResource(R.string.pair_fill_demo))
                     }
 
                     Button(
@@ -298,9 +306,17 @@ fun PairHostScreen(
     // 解析成功后的权限审查与确认弹窗
     val payload = pendingPayload
     if (payload != null) {
-        var hostBaseUrl by remember(payload.pairingId) { mutableStateOf(payload.baseUrl) }
+        val initialIsLoopback = PairingPayloadParser.isLoopbackHostUrl(payload.baseUrl)
+        val hasLan = payload.lanUrl.isNotBlank()
+        val initialEditableUrl = when {
+            !initialIsLoopback && payload.baseUrl.isNotBlank() -> payload.baseUrl
+            hasLan -> payload.lanUrl
+            else -> ""
+        }
+        var hostBaseUrl by remember(payload.pairingId) { mutableStateOf(initialEditableUrl) }
         var relayAuthToken by remember(payload.pairingId) { mutableStateOf(payload.relayAuthToken.orEmpty()) }
         val hasRelay = payload.relayUrl.isNotBlank() && payload.hostE2eePublicKey.isNotBlank()
+        val needsManualHostUrl = (payload.baseUrl.isBlank() || initialIsLoopback) && !hasLan && !hasRelay
         ModalBottomSheet(
             onDismissRequest = {
                 if (!isSubmitting) pendingPayload = null
@@ -347,6 +363,13 @@ fun PairHostScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (hasLan && payload.lanUrl != hostBaseUrl) {
+                            Text(
+                                text = stringResource(R.string.pair_lan_badge, payload.lanUrl),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (hasRelay) {
                             Text(
                                 text = stringResource(R.string.pair_relay_badge, payload.relayUrl),
@@ -357,13 +380,18 @@ fun PairHostScreen(
                     }
                 }
 
-                if (payload.baseUrl.isBlank() && !hasRelay) {
+                if (needsManualHostUrl) {
                     OutlinedTextField(
                         value = hostBaseUrl,
                         onValueChange = { hostBaseUrl = it },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.pair_host_url_label)) },
                         placeholder = { Text(stringResource(R.string.pair_host_url_placeholder)) },
+                        supportingText = if (initialIsLoopback) {
+                            { Text(stringResource(R.string.pair_loopback_hint)) }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
                     )
@@ -407,8 +435,12 @@ fun PairHostScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
 
+                val normalizedBaseUrl = PairingPayloadParser.normalizeHostBaseUrl(hostBaseUrl)
                 val validUrl =
-                    hostBaseUrl.startsWith("http://") || hostBaseUrl.startsWith("https://") || hasRelay
+                    ((normalizedBaseUrl.startsWith("http://") || normalizedBaseUrl.startsWith("https://")) &&
+                        !PairingPayloadParser.isLoopbackHostUrl(normalizedBaseUrl)) ||
+                        hasLan ||
+                        hasRelay
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -426,7 +458,7 @@ fun PairHostScreen(
                         onClick = {
                             isSubmitting = true
                             val finalPayload = payload.copy(
-                                baseUrl = hostBaseUrl.trim(),
+                                baseUrl = normalizedBaseUrl,
                                 relayAuthToken = relayAuthToken.trim().takeIf { it.isNotEmpty() }
                             )
                             onConfirmPairing(finalPayload, deviceName.ifBlank { defaultDeviceName }) { ok ->

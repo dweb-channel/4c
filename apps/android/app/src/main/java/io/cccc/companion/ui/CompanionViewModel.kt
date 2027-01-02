@@ -41,16 +41,25 @@ data class InboxFilterState(
 
 data class DetailSheetState(
     val item: NeedsYouItem? = null,
+    val group: GroupSummary? = null,
+    val hostName: String = "",
     val messages: List<GroupTranscriptMessage> = emptyList(),
     val isLoading: Boolean = false,
     val error: UiText? = null
-)
+) {
+    val isOpen: Boolean get() = item != null || group != null
+    val activeHostId: String? get() = item?.hostId ?: group?.hostId
+    val activeGroupId: String? get() = item?.groupId ?: group?.groupId
+    val draftKey: String?
+        get() = item?.stableKey ?: group?.let { "group::${it.hostId}::${it.groupId}" }
+}
 
 data class InboxUiState(
     val snapshot: CompanionSnapshot = CompanionSnapshot(),
     val filter: InboxFilterState = InboxFilterState(),
     val visibleItems: List<NeedsYouItem> = emptyList(),
     val workingGroups: List<GroupSummary> = emptyList(),
+    val allGroups: List<GroupSummary> = emptyList(),
     val availableGroups: List<GroupSummary> = emptyList()
 )
 
@@ -103,12 +112,20 @@ class CompanionViewModel(
             selectedGroupId = effectiveFilter.selectedGroupId,
             searchQuery = effectiveFilter.searchQuery
         )
+        val allGroups = NeedsYouAggregator.filterAllGroups(
+            groups = snap.groups,
+            hosts = snap.hosts,
+            selectedHostId = effectiveFilter.selectedHostId,
+            selectedGroupId = effectiveFilter.selectedGroupId,
+            searchQuery = effectiveFilter.searchQuery
+        )
 
         InboxUiState(
             snapshot = snap,
             filter = effectiveFilter,
             visibleItems = visibleItems,
             workingGroups = workingGroups,
+            allGroups = allGroups,
             availableGroups = availableGroups
         )
     }.stateIn(
@@ -196,6 +213,50 @@ class CompanionViewModel(
         )
     }
 
+    fun cancelReplyRequest(item: NeedsYouItem) {
+        val eventId = item.resolutionEventId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val result = adapter.cancelReplyRequest(item.hostId, item.groupId, eventId)
+            result.fold(
+                onSuccess = {
+                    emitFeedback(R.string.feedback_reply_cancelled)
+                    if (_detailSheet.value.item?.stableKey == item.stableKey) {
+                        closeItemDetail()
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    emitFeedback(
+                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_action_failed)
+                    )
+                }
+            )
+        }
+    }
+
+    fun sendGroupMessage(hostId: String, groupId: String, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val result = adapter.sendGroupMessage(hostId, groupId, trimmed)
+            result.fold(
+                onSuccess = {
+                    emitFeedback(R.string.feedback_message_sent)
+                    val current = _detailSheet.value
+                    if (current.activeHostId == hostId && current.activeGroupId == groupId) {
+                        loadTranscript(hostId, groupId, current.draftKey)
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    emitFeedback(
+                        if (msg != null) UiText.Dynamic(msg) else UiText.Resource(R.string.feedback_action_failed)
+                    )
+                }
+            )
+        }
+    }
+
     private fun submitItemAction(
         item: NeedsYouItem,
         kind: OfflineActionKind,
@@ -262,8 +323,25 @@ class CompanionViewModel(
      * 按需懒加载单群聊详情，仅在用户点开时触发。
      */
     fun openItemDetail(item: NeedsYouItem) {
-        _detailSheet.value = DetailSheetState(item = item, isLoading = true)
-        loadTranscript(item)
+        _detailSheet.value = DetailSheetState(item = item, hostName = item.hostName, isLoading = true)
+        loadTranscript(item.hostId, item.groupId, item.stableKey)
+    }
+
+    /**
+     * 从群组列表直接打开群聊详情，支持查看上下文并向 `@foreman` 发送新指令。
+     */
+    fun openGroupDetail(group: GroupSummary, hostName: String) {
+        val key = "group::${group.hostId}::${group.groupId}"
+        _detailSheet.value = DetailSheetState(group = group, hostName = hostName, isLoading = true)
+        loadTranscript(group.hostId, group.groupId, key)
+    }
+
+    fun refreshOpenDetail() {
+        val current = _detailSheet.value
+        val hostId = current.activeHostId ?: return
+        val groupId = current.activeGroupId ?: return
+        _detailSheet.update { it.copy(isLoading = true, error = null) }
+        loadTranscript(hostId, groupId, current.draftKey)
     }
 
     fun closeItemDetail() {
@@ -271,12 +349,16 @@ class CompanionViewModel(
     }
 
     private fun loadTranscript(item: NeedsYouItem) {
+        loadTranscript(item.hostId, item.groupId, item.stableKey)
+    }
+
+    private fun loadTranscript(hostId: String, groupId: String, expectedDraftKey: String?) {
         viewModelScope.launch {
-            val result = adapter.fetchGroupTranscript(item.hostId, item.groupId)
+            val result = adapter.fetchGroupTranscript(hostId, groupId)
             result.fold(
                 onSuccess = { messages ->
                     _detailSheet.update { state ->
-                        if (state.item?.stableKey == item.stableKey) {
+                        if (state.draftKey == expectedDraftKey) {
                             state.copy(messages = messages, isLoading = false, error = null)
                         } else state
                     }
@@ -285,7 +367,7 @@ class CompanionViewModel(
                     val errText = err.message?.takeIf { it.isNotBlank() }?.let { UiText.Dynamic(it) }
                         ?: UiText.Resource(R.string.detail_load_failed)
                     _detailSheet.update { state ->
-                        if (state.item?.stableKey == item.stableKey) {
+                        if (state.draftKey == expectedDraftKey) {
                             state.copy(isLoading = false, error = errText)
                         } else state
                     }

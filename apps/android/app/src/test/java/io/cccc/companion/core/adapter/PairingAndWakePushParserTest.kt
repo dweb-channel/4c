@@ -53,4 +53,28 @@ class PairingAndWakePushParserTest {
         )
         assertTrue(leakedBody.isFailure)
     }
+
+    @Test
+    fun normalizesUiSuffixPreservesLanUrlAndDetectsLoopback() {
+        val now = Instant.parse("2026-12-25T12:00:00Z")
+        val uri = "cccc://pair?host_id=mac_02&label=Desk" +
+            "&pairing_id=p2&pairing_code=654321" +
+            "&base_url=https://desk.example.com/ui/" +
+            "&lan_url=http://192.168.1.22:8848/ui" +
+            "&expires_at=2026-12-25T12:10:00Z"
+
+        val parsed = PairingPayloadParser.parse(uri, now).getOrThrow()
+        assertEquals("https://desk.example.com", parsed.baseUrl)
+        assertEquals("http://192.168.1.22:8848", parsed.lanUrl)
+
+        val jsonPayload = """
+            {"v":1,"host_id":"mac_03","pairing_id":"p3","pairing_code":"111222","expires_at":"2026-12-25T12:10:00Z","base_url":"http://127.0.0.1:8848/ui","lan_url":"http://10.0.0.8:8848/"}
+        """.trimIndent()
+        val parsedJson = PairingPayloadParser.parse(jsonPayload, now).getOrThrow()
+        assertEquals("http://127.0.0.1:8848", parsedJson.baseUrl)
+        assertEquals("http://10.0.0.8:8848", parsedJson.lanUrl)
+        assertTrue(PairingPayloadParser.isLoopbackHostUrl(parsedJson.baseUrl))
+        assertTrue(!PairingPayloadParser.isLoopbackHostUrl(parsedJson.lanUrl))
+        assertTrue(PairingPayloadParser.isLoopbackHostUrl("http://localhost:8848"))
+    }
 }

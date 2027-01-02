@@ -207,6 +207,58 @@ class RustClientCoreAdapter(
         }
     }
 
+    override suspend fun cancelReplyRequest(
+        hostId: String,
+        groupId: String,
+        sourceEventId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            core.cancelReplyRequest(hostId, groupId, sourceEventId)
+            reprojectFromCache()
+        }.recoverCatching { err ->
+            throw mapClientException(err)
+        }
+    }
+
+    override suspend fun sendGroupMessage(
+        hostId: String,
+        groupId: String,
+        text: String,
+        to: List<String>
+    ): Result<IdempotentActionReceipt> = withContext(Dispatchers.IO) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("消息内容不能为空"))
+        }
+        val recipients = to.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("@foreman") }
+        val key = java.util.UUID.randomUUID().toString()
+        runCatching {
+            val view = core.submit(
+                hostId = hostId,
+                request = ActionRequest.Send(groupId = groupId, to = recipients, text = trimmed),
+                idempotencyKey = key
+            )
+            if (view.state == ActionState.FAILED) {
+                reprojectFromCache()
+                val detail = view.errorDetail?.takeIf { it.isNotBlank() }
+                    ?: view.errorCode?.takeIf { it.isNotBlank() }
+                    ?: "消息被主机拒绝"
+                throw IOException(detail)
+            }
+            clearDraft("group::$hostId::$groupId")
+            reprojectFromCache()
+            IdempotentActionReceipt(
+                idempotencyKey = view.actionId,
+                action = OfflineActionKind.REPLY.wireName,
+                replayed = false,
+                recordedAt = view.createdAt
+            )
+        }.recoverCatching { err ->
+            reprojectFromCache()
+            throw mapClientException(err)
+        }
+    }
+
     override suspend fun flushOfflineQueue(): FlushReport = withContext(Dispatchers.IO) {
         val hosts = runCatching { core.hosts() }.getOrDefault(emptyList())
         val beforePending = countPendingActions(hosts)
@@ -411,10 +463,13 @@ class RustClientCoreAdapter(
             put("pairing_code", payload.pairingCode)
             put("expires_at", payload.expiresAt)
             if (payload.baseUrl.isNotBlank()) {
-                put("base_url", payload.baseUrl)
+                put("base_url", PairingPayloadParser.normalizeHostBaseUrl(payload.baseUrl))
+            }
+            if (payload.lanUrl.isNotBlank()) {
+                put("lan_url", PairingPayloadParser.normalizeHostBaseUrl(payload.lanUrl))
             }
             if (payload.relayUrl.isNotBlank()) {
-                put("relay_url", payload.relayUrl)
+                put("relay_url", PairingPayloadParser.normalizeHostBaseUrl(payload.relayUrl))
             }
             if (payload.hostE2eePublicKey.isNotBlank()) {
                 put("host_e2ee_public_key", payload.hostE2eePublicKey)
@@ -424,8 +479,8 @@ class RustClientCoreAdapter(
     }
 
     internal fun resolveBaseUrlOverride(payload: DevicePairingPayload): String? {
-        val desired = payload.baseUrl.trim()
-        if (desired.isEmpty()) return null
+        val desired = PairingPayloadParser.normalizeHostBaseUrl(payload.baseUrl)
+        if (desired.isEmpty() || PairingPayloadParser.isLoopbackHostUrl(desired)) return null
         val raw = payload.rawQrPayload?.trim()
         if (!raw.isNullOrBlank() && raw.startsWith("{")) {
             val embeddedUrl = runCatching {
@@ -433,7 +488,7 @@ class RustClientCoreAdapter(
                     ?.get("base_url")
                     ?.jsonPrimitive
                     ?.contentOrNull
-                    ?.trim()
+                    ?.let { PairingPayloadParser.normalizeHostBaseUrl(it) }
             }.getOrNull()
             if (embeddedUrl == desired) {
                 return null

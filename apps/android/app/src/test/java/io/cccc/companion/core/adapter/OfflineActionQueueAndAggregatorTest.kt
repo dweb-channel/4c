@@ -1,5 +1,6 @@
 package io.cccc.companion.core.adapter
 
+import io.cccc.companion.core.model.GroupSummary
 import io.cccc.companion.core.model.HostConnectionState
 import io.cccc.companion.core.model.HostRecord
 import io.cccc.companion.core.model.IdempotentActionReceipt
@@ -142,5 +143,22 @@ class OfflineActionQueueAndAggregatorTest {
             filtered.map { it.kind }
         )
         assertTrue(filtered.none { it.hostId == "h2" })
+    }
+
+    @Test
+    fun filterAllGroupsIncludesIdleGroupsSortedAfterActiveAndIsolatesRevoked() {
+        val hosts = listOf(
+            HostRecord("h1", "Mac", "http://mac.local:8848", "d1", state = HostConnectionState.ONLINE),
+            HostRecord("h2", "Revoked", "http://old.local:8848", "d2", state = HostConnectionState.REVOKED)
+        )
+        val groups = listOf(
+            GroupSummary("h1", "g_idle", "Alpha", runningCount = 0, needsYouCount = 0),
+            GroupSummary("h1", "g_busy", "Beta", runningCount = 2, needsYouCount = 1),
+            GroupSummary("h1", "g_need", "Gamma", runningCount = 0, needsYouCount = 1),
+            GroupSummary("h2", "g_rev", "RevokedGroup", runningCount = 3, needsYouCount = 2)
+        )
+
+        val all = NeedsYouAggregator.filterAllGroups(groups, hosts, null, null, "")
+        assertEquals(listOf("g_busy", "g_need", "g_idle"), all.map { it.groupId })
     }
 }
