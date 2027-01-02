@@ -108,6 +108,8 @@
   "settingsButton": "设置",
   "allSettings": "全部设置",
   "reportBug": "反馈问题",
+  "reportBugShort": "反馈",
+  "reportConnectionIssue": "反馈连接断开问题",
   "connectPhone": "连接",
   "lightMode": "浅色模式",
   "darkMode": "深色模式",

@@ -1641,6 +1641,7 @@
     "statusWorking": "処理中",
     "responding": "応答を生成中",
     "openTerminal": "ターミナルを開く",
+    "reportBug": "報告",
     "planProgress": "実行計画 · {{done}}/{{total}}",
     "showAllSteps": "すべて表示（{{count}}）",
     "collapseSteps": "折りたたむ",

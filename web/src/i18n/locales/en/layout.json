@@ -108,6 +108,8 @@
   "settingsButton": "Settings",
   "allSettings": "All settings",
   "reportBug": "Report a bug",
+  "reportBugShort": "Report",
+  "reportConnectionIssue": "Report connection issue",
   "connectPhone": "Connect",
   "lightMode": "Light Mode",
   "darkMode": "Dark Mode",

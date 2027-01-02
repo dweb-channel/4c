@@ -1641,6 +1641,7 @@
     "statusWorking": "处理中",
     "responding": "生成回复中",
     "openTerminal": "查看终端",
+    "reportBug": "反馈",
     "planProgress": "执行计划 · {{done}}/{{total}}",
     "showAllSteps": "展开全部（{{count}}）",
     "collapseSteps": "收起",
